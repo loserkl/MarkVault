@@ -20,7 +20,17 @@ import {
   WrapText
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { normalizeScriptForHash, OFFICIAL_BATCH1_UPGRADED_MANIFESTS } from '@shared/officialPluginUpgrades'
+import {
+  generateUuidBatch,
+  getCanonicalOfficialExtId,
+  isWaveBOfficialExtId,
+  runWaveBOfficialExtension,
+  type LocalExtExecutionResult,
+  type LocalExtOptions
+} from '@shared/localExtensionEngine'
+import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
 import { Button, Checkbox, formatShortcut, IconButton, PluginSheet, SegmentedControl, Select, StandalonePluginContext } from '../ui'
 import { executeSandboxedScriptPlugin, executeTransformPlugin } from '../utils/pluginRuntime'
 import {
@@ -37,6 +47,7 @@ import {
 } from '../utils/jsonApiDocFormat'
 import { deriveTransformRunnerState, type TransformExecResult } from '../utils/transformRunnerState'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { TransformWaveBInspector, TransformWaveBToolbar } from './TransformWaveBPanel'
 import { SplitPane } from './workbench/SplitPane'
 import { CodeBlockViewer } from './workbench/WorkbenchLayout'
 
@@ -44,6 +55,9 @@ interface TransformPluginRunnerModalProps {
   open: boolean
   plugin: PluginManifest | null
   initialText?: string | null
+  handoff?: PluginHandoffPayload | null
+  onConsumeHandoff?: (id: string) => void
+  onOpenPluginWithHandoff?: (targetId: string, payload: PluginHandoffPayload) => Promise<boolean>
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   canCreateNote?: boolean
@@ -77,10 +91,31 @@ function isOfficialPasswordExtension(plugin: PluginManifest | null): boolean {
   return normalizeScriptForHash(plugin.scriptCode) === officialCode
 }
 
+const OFFICIAL_CATALOG_BY_ID = new Map<string, PluginManifest>(
+  OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m] as const)
+)
+
+function isUnmodifiedWaveBExtension(plugin: PluginManifest | null): boolean {
+  if (!plugin || !isWaveBOfficialExtId(plugin.id)) return false
+  const canonicalId = getCanonicalOfficialExtId(plugin.id)
+  const official = OFFICIAL_CATALOG_BY_ID.get(canonicalId)
+  if (!official) return false
+  if (plugin.kind === 'script') {
+    return normalizeScriptForHash(plugin.scriptCode) === normalizeScriptForHash(official.scriptCode)
+  }
+  if (plugin.kind === 'transform') {
+    return JSON.stringify(plugin.steps ?? []) === JSON.stringify(official.steps ?? [])
+  }
+  return false
+}
+
 export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProps> = ({
   open,
   plugin,
   initialText,
+  handoff,
+  onConsumeHandoff,
+  onOpenPluginWithHandoff,
   plugins,
   hasActiveNote = false,
   canCreateNote,
@@ -115,6 +150,11 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const [batchValidOnly, setBatchValidOnly] = useState(false)
   const [apiFieldOverrides, setApiFieldOverrides] = useState<Record<string, JsonApiDocFieldOverride>>({})
   const [selectedApiFieldPath, setSelectedApiFieldPath] = useState<string | null>(null)
+  const [waveBOptions, setWaveBOptions] = useState<LocalExtOptions>({})
+  const [waveBViewId, setWaveBViewId] = useState<string>('')
+  const waveBOptionsRef = useRef<LocalExtOptions>(waveBOptions)
+  waveBOptionsRef.current = waveBOptions
+  const lastHandoffIdRef = useRef<string | null>(null)
 
   // Dedicated CSPRNG password form state for official ext.password-gen
   const [pwLength, setPwLength] = useState(16)
@@ -194,6 +234,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     setBatchValidOnly(false)
     setApiFieldOverrides({})
     setSelectedApiFieldPath(null)
+    setWaveBOptions({})
+    setWaveBViewId('')
     setPwResult(null)
     setPwError('')
     setPwRevealedIdx(new Set())
@@ -256,6 +298,28 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     []
   )
 
+  // Accept text-transfer handoff (e.g. Base64 Encode -> Base64 Decode)
+  useEffect(() => {
+    if (!open || !handoff || handoff.kind !== 'text-transfer') return
+    if (handoff.id === lastHandoffIdRef.current) return
+    lastHandoffIdRef.current = handoff.id
+    onConsumeHandoff?.(handoff.id)
+    updateInput(handoff.text, true)
+  }, [open, handoff, onConsumeHandoff, updateInput])
+
+  const updateWaveBOptions = useCallback((patch: Partial<LocalExtOptions>) => {
+    immediateRunRef.current = true
+    inputVersionRef.current += 1
+    setInputVersion(inputVersionRef.current)
+    setWaveBOptions((prev) => ({ ...prev, ...patch }))
+  }, [])
+
+  const handleRegenerateUuids = useCallback(() => {
+    const n = Number(input.trim() || '5')
+    const count = Number.isInteger(n) && n >= 1 && n <= 200 ? n : 5
+    updateWaveBOptions({ uuidSeedBatch: generateUuidBatch(count) })
+  }, [input, updateWaveBOptions])
+
   const runPlugin = useCallback(
     async (targetPlugin: PluginManifest, text: string, version: number, immediateError = false) => {
       if (isOfficialPasswordExtension(targetPlugin)) {
@@ -265,17 +329,66 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       abortRef.current?.abort()
       abortRef.current = null
       const seq = ++runSeqRef.current
-      if (!text.trim()) {
+      if (!text.trim() && !(getCanonicalOfficialExtId(targetPlugin.id) === 'ext.list-set-compare' && waveBOptionsRef.current.listSplitB?.trim())) {
         applyExecResult(targetPlugin.id, version, { ok: true, output: '' }, true)
         setRunning(false)
         return
+      }
+      const started = performance.now()
+      if (isUnmodifiedWaveBExtension(targetPlugin)) {
+        let curOpts = waveBOptionsRef.current
+        if (getCanonicalOfficialExtId(targetPlugin.id) === 'ext.uuid-batch') {
+          const requested = Number(text.trim() || '5')
+          if (
+            Number.isInteger(requested) &&
+            requested >= 1 &&
+            requested <= 200 &&
+            curOpts.uuidSeedBatch?.length !== requested
+          ) {
+            const freshBatch = generateUuidBatch(requested)
+            curOpts = { ...curOpts, uuidSeedBatch: freshBatch }
+            waveBOptionsRef.current = curOpts
+            setWaveBOptions(curOpts)
+          }
+        }
+        const extRes = runWaveBOfficialExtension(targetPlugin.id, text, curOpts)
+        if (extRes) {
+          if (seq !== runSeqRef.current) return
+          setElapsedMs(Math.round(performance.now() - started))
+          if (!extRes.ok) {
+            applyExecResult(targetPlugin.id, version, { ok: false, error: extRes.error || '执行失败' }, immediateError)
+          } else if (extRes.blockingConflict) {
+            applyExecResult(
+              targetPlugin.id,
+              version,
+              {
+                ok: false,
+                error: extRes.conflicts?.[0]?.message || '存在冲突，请先修正后再复制或插入',
+                meta: { kind: 'wave-b-ext', result: extRes }
+              },
+              true
+            )
+          } else {
+            applyExecResult(
+              targetPlugin.id,
+              version,
+              {
+                ok: true,
+                output: extRes.output,
+                meta: { kind: 'wave-b-ext', result: extRes }
+              },
+              immediateError
+            )
+          }
+          setRunning(false)
+          return
+        }
       }
       const effectiveInput =
         (targetPlugin.id === 'ext.radix-unit-calc' || targetPlugin.id === 'ext.radix-unit-calc.official') &&
         radixLegacy1024
           ? `#mode:legacy1024\n${text}`
           : text
-      const started = performance.now()
       if (targetPlugin.kind === 'script' && targetPlugin.scriptCode) {
         const controller = new AbortController()
         abortRef.current = controller
@@ -343,15 +456,35 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         setRunning(false)
       }
     }
-  }, [open, plugin, input, inputVersion, radixLegacy1024, runPlugin])
+  }, [open, plugin, input, inputVersion, radixLegacy1024, waveBOptions, runPlugin])
 
   // Derive active structured output for the enhanced official extensions
   const activeMeta =
     resultPluginId === displayPlugin?.id && resultVersion === inputVersion ? execResult.meta : undefined
 
+  const waveBResult = useMemo<LocalExtExecutionResult | null>(() => {
+    if (activeMeta?.kind === 'wave-b-ext' && activeMeta.result) {
+      return activeMeta.result as LocalExtExecutionResult
+    }
+    return null
+  }, [activeMeta])
+
+  const activeWaveBView = useMemo(() => {
+    if (!waveBResult?.views || waveBResult.views.length === 0) return null
+    return (
+      waveBResult.views.find((v) => v.id === waveBViewId) ??
+      waveBResult.views.find((v) => v.id === waveBResult.defaultViewId) ??
+      waveBResult.views[0]
+    )
+  }, [waveBResult, waveBViewId])
+
   const resolvedOutputText = useMemo(() => {
     if (isOfficialPassword) {
       return pwResult && !pwError ? pwResult.text : ''
+    }
+    if (waveBResult) {
+      if (!execResult.ok || waveBResult.blockingConflict) return ''
+      return activeWaveBView ? activeWaveBView.output : waveBResult.output
     }
     if (activeMeta?.kind === 'md-table-to-tsv' && execResult.ok) {
       const target = mdTableFormat === 'csv' ? activeMeta.csv : activeMeta.tsv
@@ -374,6 +507,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     isOfficialPassword,
     pwResult,
     pwError,
+    waveBResult,
+    activeWaveBView,
     activeMeta,
     execResult,
     mdTableFormat,
@@ -503,9 +638,27 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const activePlugin = displayPlugin
 
   const outLang =
-    activeMeta?.kind === 'md-table-to-tsv'
+    activeWaveBView?.language ??
+    waveBResult?.language ??
+    (activeMeta?.kind === 'md-table-to-tsv'
       ? 'text'
-      : activePlugin.outputLanguage || 'text'
+      : activePlugin.outputLanguage || 'text')
+
+  const allowNoteInsert = activeWaveBView?.allowInsert !== false
+
+  const handleWaveBHandoff = (targetPluginId: string, text?: string) => {
+    if (onOpenPluginWithHandoff && text !== undefined) {
+      void onOpenPluginWithHandoff(targetPluginId, {
+        id: `ext-transfer-${Date.now()}`,
+        kind: 'text-transfer',
+        sourcePluginId: activePlugin.id,
+        text,
+        createdAt: Date.now()
+      })
+    } else {
+      onSwitchPlugin?.(targetPluginId)
+    }
+  }
 
   const formatMarkdownBlock = (body: string) => {
     if (outLang === 'markdown') return `\n${body}\n`
@@ -516,7 +669,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   }
 
   const handleInsert = async () => {
-    if (!liveCanSubmit() || !resolvedOutputText || !onInsertToNote) return
+    if (!liveCanSubmit() || !resolvedOutputText || !onInsertToNote || !allowNoteInsert) return
     const ok = await onInsertToNote(formatMarkdownBlock(resolvedOutputText))
     if (ok !== false && !standaloneCtx?.standalone) onClose()
   }
@@ -822,6 +975,16 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                     ]}
                   />
                 )}
+              {isUnmodifiedWaveBExtension(activePlugin) && (
+                <TransformWaveBToolbar
+                  pluginId={activePlugin.id}
+                  options={waveBOptions}
+                  result={waveBResult}
+                  onChangeOptions={updateWaveBOptions}
+                  onRegenerateUuids={handleRegenerateUuids}
+                  onHandoff={handleWaveBHandoff}
+                />
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -872,12 +1035,20 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 }
                 onClick={() => void handleCopy()}
               >
-                {copied ? '已复制' : mdToTsvMeta ? (mdTableFormat === 'csv' ? '复制 CSV' : '复制 TSV') : '复制结果'}
+                {copied
+                  ? '已复制'
+                  : activeWaveBView?.copyLabel
+                    ? activeWaveBView.copyLabel
+                    : mdToTsvMeta
+                      ? mdTableFormat === 'csv'
+                        ? '复制 CSV'
+                        : '复制 TSV'
+                      : '复制结果'}
               </Button>
               {hasActiveNote && onInsertToNote && (
                 <IconButton
-                  label="插入到当前笔记"
-                  disabled={!canSubmit}
+                  label={allowNoteInsert ? '插入到当前笔记' : '当前二进制预览不可插入为纯文本'}
+                  disabled={!canSubmit || !allowNoteInsert}
                   onClick={() => void handleInsert()}
                 >
                   <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -885,8 +1056,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
               )}
               {(canCreateNote ?? hasActiveNote) && onCreateNoteWithText && (
                 <IconButton
-                  label="另存为新笔记"
-                  disabled={!canSubmit}
+                  label={allowNoteInsert ? '另存为新笔记' : '当前二进制预览不可另存为纯文本笔记'}
+                  disabled={!canSubmit || !allowNoteInsert}
                   onClick={() => void handleCreateNote()}
                 >
                   <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -949,11 +1120,35 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                     immediateRunRef.current = true
                   }}
                   spellCheck={false}
-                  placeholder="输入或粘贴文本"
+                  placeholder={
+                    getCanonicalOfficialExtId(activePlugin.id) === 'ext.list-set-compare'
+                      ? '输入清单 A（或在单框中用 --- 分隔 A 与 B）'
+                      : '输入或粘贴文本'
+                  }
                   className={`flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
                     wrap ? 'whitespace-pre-wrap' : 'whitespace-pre'
                   }`}
                 />
+                {isUnmodifiedWaveBExtension(activePlugin) &&
+                  getCanonicalOfficialExtId(activePlugin.id) === 'ext.list-set-compare' && (
+                    <div className="h-[44%] min-h-[110px] shrink-0 border-t border-separator flex flex-col bg-window">
+                      <div className="h-7 shrink-0 px-3.5 border-b border-separator/50 bg-list/40 flex items-center justify-between text-caption text-secondary">
+                        <span className="font-semibold">清单 B（可选分栏输入，留空则兼容 --- 分隔）</span>
+                        {waveBOptions.listSplitB && (
+                          <Button size="xs" variant="plain" onClick={() => updateWaveBOptions({ listSplitB: '' })}>
+                            清空 B
+                          </Button>
+                        )}
+                      </div>
+                      <textarea
+                        value={waveBOptions.listSplitB ?? ''}
+                        onChange={(e) => updateWaveBOptions({ listSplitB: e.target.value })}
+                        spellCheck={false}
+                        placeholder="粘贴清单 B（每行一项）…"
+                        className="flex-1 min-h-0 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                      />
+                    </div>
+                  )}
               </div>
             }
             second={
@@ -999,6 +1194,24 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                     </IconButton>
                   </div>
                 </div>
+
+                {/* Structured inspection & interactive views for all 28 Wave B official extensions */}
+                {!derived.isStale && waveBResult && (
+                  <TransformWaveBInspector
+                    pluginId={activePlugin.id}
+                    result={waveBResult}
+                    activeViewId={activeWaveBView?.id ?? ''}
+                    options={waveBOptions}
+                    onSelectView={setWaveBViewId}
+                    onChangeOptions={updateWaveBOptions}
+                    onSelectLine={selectInputLine}
+                    onCopyText={(txt, label) => {
+                      void navigator.clipboard.writeText(txt).then(() => {
+                        onToast?.(`已复制 ${label}`, 'success')
+                      })
+                    }}
+                  />
+                )}
 
                 {/* Focused structured inspection strips for Batch 1 official extensions */}
                 {!derived.isStale && sqlInsertMeta?.columns && sqlInsertMeta.columns.length > 0 && (

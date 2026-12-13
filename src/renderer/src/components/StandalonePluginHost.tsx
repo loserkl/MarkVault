@@ -792,6 +792,9 @@ export const StandalonePluginHost: React.FC = () => {
           open
           plugin={activeRecord.manifest}
           initialText={initialText}
+          handoff={handoff}
+          onConsumeHandoff={handleConsumeHandoff}
+          onOpenPluginWithHandoff={handleOpenPluginWithHandoff}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           canCreateNote={noteAvailability.canCreate}
