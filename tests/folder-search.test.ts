@@ -138,10 +138,10 @@ describe('本地文件与文件夹搜索', () => {
     }
   })
 
-  it('支持极深嵌套目录与空格多关键词搜索，不会被同级重型目录（node_modules）阻塞', async () => {
-    const deepDir = path.join(root, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l')
-    const deepFile = path.join(deepDir, 'very-deep-target.ts')
-    const heavyDir = path.join(root, 'node_modules', 'giant-pkg', 'dist')
+  it('支持极深嵌套目录与空格多关键词搜索，不会被同级重型目录（node_modules）及其深层子目录阻塞', async () => {
+    const deepDir = path.join(root, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o')
+    const deepFile = path.join(deepDir, 'E3plusOpenApiClient.java')
+    const heavyDir = path.join(root, 'node_modules', 'giant-pkg', 'src', 'nested', 'sub')
     await Promise.all([
       fs.mkdir(deepDir, { recursive: true }),
       fs.mkdir(heavyDir, { recursive: true })
@@ -152,12 +152,12 @@ describe('本地文件与文件夹搜索', () => {
     ])
 
     const signal = new AbortController().signal
-    const byName = await searchPaths('very-deep-target', root, signal)
+    const byName = await searchPaths('E3plusOpenApiClient', root, signal)
     expect(byName.items.map((item) => item.path)).toEqual([deepFile])
     expect(byName.limited).toBe(false)
 
     // Multi-keyword space-separated path search
-    const multiToken = await searchPaths('a f deep-target', root, signal)
+    const multiToken = await searchPaths('a f E3plusOpenApiClient', root, signal)
     expect(multiToken.items.map((item) => item.path)).toEqual([deepFile])
   })
 

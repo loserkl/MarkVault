@@ -155,13 +155,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     <PluginSheet
       open
       pluginId={tool.pluginId}
-      title="文件夹搜索"
+      title="文件搜索"
       icon={<FolderSearch size={16} strokeWidth={1.75} />}
       onClose={tool.onClose}
       onPrimary={() => { if (selected) void openResult(selected.path) }}
       onFind={() => inputRef.current?.focus({ preventScroll: true })}
       headerExtra={plugin && (
-        <IconButton size="xs" label="设置文件夹搜索快捷键" onClick={() => setShortcutOpen(true)}>
+        <IconButton size="xs" label="设置文件搜索快捷键" onClick={() => setShortcutOpen(true)}>
           <Keyboard size={15} strokeWidth={1.75} />
         </IconButton>
       )}
@@ -255,7 +255,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               <p>正在索引并搜索…</p>
             ) : result ? (
               <>
-                <p>{result.limited ? '结果较多，可输入更多关键词或缩小目录' : '没有匹配结果'}</p>
+                <p>{result.limited ? '当前范围索引未覆盖全部系统目录，可选择目录缩小范围再试' : '没有匹配结果'}</p>
                 {!directory && <p className="text-caption text-tertiary">支持空格分隔多关键词；如需查找系统底层目录，可点击「选择目录」。</p>}
               </>
             ) : null}

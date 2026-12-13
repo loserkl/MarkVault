@@ -223,10 +223,10 @@ export const PLUGIN_CENTER_GUIDES = {
 
 // IDs follow the built-in manifests so usage remains consistent across entry points.
 export const BUILTIN_PLUGIN_GUIDES: Record<string, PageGuideContent> = {
-  'builtin.folder-search': guide('plugin.builtin.folder-search', '文件夹搜索',
+  'builtin.folder-search': guide('plugin.builtin.folder-search', '文件搜索',
     ['按名称搜索', '输入文件名、文件夹名或路径片段。按回车定位文件或打开文件夹。', '[aria-label="搜索文件和文件夹"]'],
     ['选择目录', '默认支持全系统深度搜索（含缓存加速）；也可选择特定目录精准查找。', '[data-guide-target="folder-search-scope"]'],
-    ['全局快捷键', '点击键盘图标设置快捷键，可在其他应用中打开搜索窗口。', '[aria-label="设置文件夹搜索快捷键"]']),
+    ['全局快捷键', '点击键盘图标设置快捷键，可在其他应用中打开搜索窗口。', '[aria-label="设置文件搜索快捷键"]']),
   'builtin.json-workbench': guide('plugin.builtin.json-workbench', 'JSON 工具',
     ['格式化与校验', '粘贴 JSON，可格式化、压缩、修复无效语法、字段排序和数组去重。', '[data-guide-target="json-format"]'],
     ['节点树', '切换分栏、节点树或源码，按键、值或 $.路径搜索，编辑节点并复制路径与值。', ['[aria-label="节点搜索"]', '[aria-label="JSON 布局"]']],

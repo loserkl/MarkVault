@@ -11,7 +11,7 @@ const INDEX_STAT_BATCH = 16
 const SCAN_CONCURRENCY = 32
 const FOLDER_SCAN_BUDGET_MS = 6_000
 const SYSTEM_SCAN_BUDGET_MS = 8_500
-const MAX_CACHE_ENTRIES = 500_000
+const MAX_CACHE_ENTRIES = 800_000
 const MIN_CACHE_ENTRIES = 1_000
 const MAX_CACHED_SCOPES = 2
 const CACHE_TTL_MS = 180_000
@@ -121,7 +121,8 @@ interface CompactScopeIndex {
 }
 
 interface InFlightBuild {
-  promise: Promise<CompactScopeIndex>
+  tier1Promise: Promise<CompactScopeIndex>
+  fullPromise: Promise<CompactScopeIndex>
   startedAt: number
 }
 
@@ -467,13 +468,17 @@ function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathR
   }
 }
 
-async function buildScopeIndex(
+interface BuildIndexHandles {
+  tier1Promise: Promise<CompactScopeIndex>
+  fullPromise: Promise<CompactScopeIndex>
+}
+
+function startScopeIndexBuild(
   scopeKey: string,
   roots: string[],
   isSystemScope: boolean,
-  budgetMs: number,
-  abortSignal?: AbortSignal
-): Promise<CompactScopeIndex> {
+  budgetMs: number
+): BuildIndexHandles {
   const names: string[] = []
   const foldedNames: string[] = []
   const parentList: number[] = []
@@ -505,16 +510,35 @@ async function buildScopeIndex(
 
   const deadline = performance.now() + budgetMs
   let complete = true
-  let active = 0
+  let active1 = 0
+  let active2 = 0
+  let active3 = 0
   let head1 = 0
   let head2 = 0
   let head3 = 0
+  let tier1Resolved = false
+  let resolveTier1!: (index: CompactScopeIndex) => void
+  let resolveFull!: (index: CompactScopeIndex) => void
 
-  function nextDirIndex(): number {
-    if (head1 < tier1.length) return tier1[head1++]
-    if (head2 < tier2.length) return tier2[head2++]
-    if (head3 < tier3.length) return tier3[head3++]
-    return -1
+  const tier1Promise = new Promise<CompactScopeIndex>((resolve) => {
+    resolveTier1 = resolve
+  })
+  const fullPromise = new Promise<CompactScopeIndex>((resolve) => {
+    resolveFull = resolve
+  })
+
+  function snapshot(isComplete: boolean): CompactScopeIndex {
+    return {
+      scopeKey,
+      roots,
+      names: names.slice(),
+      foldedNames: foldedNames.slice(),
+      parents: Int32Array.from(parentList),
+      kinds: Uint8Array.from(kindList),
+      depths: Uint8Array.from(depthList),
+      complete: isComplete,
+      builtAt: Date.now()
+    }
   }
 
   function hasQueuedDirs(): boolean {
@@ -541,101 +565,131 @@ async function buildScopeIndex(
     return ''
   }
 
-  await new Promise<void>((resolve, reject) => {
-    let settled = false
-    const finish = (err?: unknown) => {
-      if (settled) return
-      settled = true
-      if (err) reject(err)
-      else resolve()
+  let finished = false
+  const finishFull = () => {
+    if (finished) return
+    finished = true
+    const finalIndex: CompactScopeIndex = {
+      scopeKey,
+      roots,
+      names,
+      foldedNames,
+      parents: Int32Array.from(parentList),
+      kinds: Uint8Array.from(kindList),
+      depths: Uint8Array.from(depthList),
+      complete,
+      builtAt: Date.now()
     }
+    if (!tier1Resolved) {
+      tier1Resolved = true
+      resolveTier1(finalIndex)
+    }
+    resolveFull(finalIndex)
+  }
 
-    const pump = () => {
-      if (settled) return
-      if (abortSignal?.aborted) {
-        finish(abortSignal.reason)
-        return
+  const pump = () => {
+    if (finished) return
+    while (active1 + active2 + active3 < SCAN_CONCURRENCY) {
+      if (performance.now() >= deadline || names.length >= MAX_CACHE_ENTRIES) {
+        if (hasQueuedDirs()) complete = false
+        break
       }
-      while (active < SCAN_CONCURRENCY) {
-        if (performance.now() >= deadline || names.length >= MAX_CACHE_ENTRIES) {
-          if (hasQueuedDirs()) complete = false
+
+      // Strict tier gating: finish 100% of Tier 1 before opening Tier 2, and Tier 2 before Tier 3,
+      // so OS/system/node_modules directories NEVER starve or crowd out deep user project folders.
+      let dirIdx = -1
+      let currentTier: 1 | 2 | 3 = 1
+      if (head1 < tier1.length) {
+        dirIdx = tier1[head1++]
+        currentTier = 1
+        active1++
+      } else if (active1 === 0) {
+        if (!tier1Resolved) {
+          tier1Resolved = true
+          // Snapshot pure Tier 1 so whole-system searches can return immediately while Tier 2/3 continue in background
+          if (isSystemScope && (head2 < tier2.length || head3 < tier3.length)) {
+            const t1Snap = snapshot(false)
+            storeCachedScope(t1Snap)
+            resolveTier1(t1Snap)
+          }
+        }
+        if (head2 < tier2.length) {
+          dirIdx = tier2[head2++]
+          currentTier = 2
+          active2++
+        } else if (active2 === 0 && head3 < tier3.length) {
+          dirIdx = tier3[head3++]
+          currentTier = 3
+          active3++
+        } else {
           break
         }
-        const dirIdx = nextDirIndex()
-        if (dirIdx < 0) break
-        const dirPath = buildDirPath(dirIdx)
-        const nextDepth = Math.min(255, depthList[dirIdx] + 1)
-        active++
-        readdir(dirPath, { withFileTypes: true })
-          .then((entries) => {
-            if (settled || abortSignal?.aborted) return
-            for (const entry of entries) {
-              const kind = getPathKind(entry)
-              if (!kind) continue
-              if (names.length >= MAX_CACHE_ENTRIES) {
-                complete = false
-                break
-              }
-              const name = entry.name
-              const folded = foldPath(name)
-              const entryIdx = names.length
-              names.push(name)
-              foldedNames.push(folded === name ? name : folded)
-              parentList.push(dirIdx)
-              kindList.push(kind === 'folder' ? 1 : 0)
-              depthList.push(nextDepth)
+      } else {
+        break
+      }
 
-              if (kind === 'folder') {
-                const full = joinChildPath(dirPath, name)
-                if (skipAbs?.has(full)) continue
-                if (tier3Abs?.has(full)) {
-                  tier3.push(entryIdx)
-                } else if (
-                  (isSystemScope && process.platform === 'darwin' && MAC_TIER2_ABS.has(full)) ||
+      const dirPath = buildDirPath(dirIdx)
+      const nextDepth = Math.min(255, depthList[dirIdx] + 1)
+      readdir(dirPath, { withFileTypes: true })
+        .then((entries) => {
+          if (finished) return
+          for (const entry of entries) {
+            const kind = getPathKind(entry)
+            if (!kind) continue
+            if (names.length >= MAX_CACHE_ENTRIES) {
+              complete = false
+              break
+            }
+            const name = entry.name
+            const folded = foldPath(name)
+            const entryIdx = names.length
+            names.push(name)
+            foldedNames.push(folded === name ? name : folded)
+            parentList.push(dirIdx)
+            kindList.push(kind === 'folder' ? 1 : 0)
+            depthList.push(nextDepth)
+
+            if (kind === 'folder') {
+              const full = joinChildPath(dirPath, name)
+              if (skipAbs?.has(full)) continue
+              // Strict tier inheritance: descendants of Tier 2 / Tier 3 stay in their tier (never leak back into Tier 1!)
+              let nextTier: 1 | 2 | 3 = currentTier
+              if (tier3Abs?.has(full)) {
+                nextTier = 3
+              } else if (
+                nextTier < 2 &&
+                ((isSystemScope && process.platform === 'darwin' && MAC_TIER2_ABS.has(full)) ||
                   DEFERRED_DIR_NAMES.has(name) ||
                   name.startsWith('.') ||
-                  (process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(name))
-                ) {
-                  tier2.push(entryIdx)
-                } else {
-                  tier1.push(entryIdx)
-                }
+                  (process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(name)))
+              ) {
+                nextTier = 2
               }
+              if (nextTier === 1) tier1.push(entryIdx)
+              else if (nextTier === 2) tier2.push(entryIdx)
+              else tier3.push(entryIdx)
             }
-          })
-          .catch(() => undefined)
-          .finally(() => {
-            active--
-            if (settled) return
-            if (abortSignal?.aborted) {
-              finish(abortSignal.reason)
-              return
-            }
-            if (performance.now() < deadline && names.length < MAX_CACHE_ENTRIES && hasQueuedDirs()) {
-              pump()
-            } else {
-              if (hasQueuedDirs()) complete = false
-              if (active === 0) finish()
-            }
-          })
-      }
-      if (active === 0) finish()
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (currentTier === 1) active1--
+          else if (currentTier === 2) active2--
+          else active3--
+          if (finished) return
+          if (performance.now() < deadline && names.length < MAX_CACHE_ENTRIES && hasQueuedDirs()) {
+            pump()
+          } else {
+            if (hasQueuedDirs()) complete = false
+            if (active1 + active2 + active3 === 0) finishFull()
+          }
+        })
     }
-
-    pump()
-  })
-
-  return {
-    scopeKey,
-    roots,
-    names,
-    foldedNames,
-    parents: Int32Array.from(parentList),
-    kinds: Uint8Array.from(kindList),
-    depths: Uint8Array.from(depthList),
-    complete,
-    builtAt: Date.now()
+    if (active1 + active2 + active3 === 0) finishFull()
   }
+
+  pump()
+  return { tier1Promise, fullPromise }
 }
 
 function storeCachedScope(index: CompactScopeIndex): void {
@@ -668,48 +722,50 @@ function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
   })
 }
 
-async function getOrBuildScopeIndex(
+function getOrStartScopeBuild(
   scopeKey: string,
   roots: string[],
   isSystemScope: boolean,
-  signal: AbortSignal,
   forceRefresh: boolean
-): Promise<CompactScopeIndex> {
-  signal.throwIfAborted()
-
+): { cached?: CompactScopeIndex; inFlight?: InFlightBuild } {
   if (forceRefresh) {
     scopeCache.delete(scopeKey)
     inFlightBuilds.delete(scopeKey)
   }
 
-  const cached = scopeCache.get(scopeKey)
-  if (cached && Date.now() - cached.builtAt < CACHE_TTL_MS) {
-    // Refresh LRU order
-    scopeCache.delete(scopeKey)
-    scopeCache.set(scopeKey, cached)
-    return cached
-  }
-
-  // Reuse an in-progress build for the same scope so rapid typing never throws away scan progress!
   const existing = inFlightBuilds.get(scopeKey)
   if (existing) {
-    return awaitWithAbort(existing.promise, signal)
+    const cached = scopeCache.get(scopeKey)
+    return { cached, inFlight: existing }
+  }
+
+  const cached = scopeCache.get(scopeKey)
+  if (cached && Date.now() - cached.builtAt < CACHE_TTL_MS) {
+    scopeCache.delete(scopeKey)
+    scopeCache.set(scopeKey, cached)
+    return { cached }
   }
 
   const budgetMs = isSystemScope ? SYSTEM_SCAN_BUDGET_MS : FOLDER_SCAN_BUDGET_MS
-  const buildPromise = buildScopeIndex(scopeKey, roots, isSystemScope, budgetMs)
+  const handles = startScopeIndexBuild(scopeKey, roots, isSystemScope, budgetMs)
+  const fullPromise = handles.fullPromise
     .then((index) => {
       storeCachedScope(index)
       return index
     })
     .finally(() => {
-      if (inFlightBuilds.get(scopeKey)?.promise === buildPromise) {
+      if (inFlightBuilds.get(scopeKey)?.fullPromise === fullPromise) {
         inFlightBuilds.delete(scopeKey)
       }
     })
 
-  inFlightBuilds.set(scopeKey, { promise: buildPromise, startedAt: Date.now() })
-  return awaitWithAbort(buildPromise, signal)
+  const build: InFlightBuild = {
+    tier1Promise: handles.tier1Promise,
+    fullPromise,
+    startedAt: Date.now()
+  }
+  inFlightBuilds.set(scopeKey, build)
+  return { inFlight: build }
 }
 
 async function scanFolderScope(
@@ -721,7 +777,8 @@ async function scanFolderScope(
   if (await getSearchPathKind(directory) !== 'folder') throw new Error('所选目录无法读取')
   signal.throwIfAborted()
   const scopeKey = path.resolve(directory)
-  const index = await getOrBuildScopeIndex(scopeKey, [scopeKey], false, signal, forceRefresh)
+  const { cached, inFlight } = getOrStartScopeBuild(scopeKey, [scopeKey], false, forceRefresh)
+  const index = inFlight ? await awaitWithAbort(inFlight.fullPromise, signal) : cached!
   signal.throwIfAborted()
   return queryCompactIndex(index, parsed)
 }
@@ -733,9 +790,24 @@ async function scanSystemFallback(
 ): Promise<PathResults> {
   const roots = await resolveSystemScanRoots()
   signal.throwIfAborted()
-  const index = await getOrBuildScopeIndex(SYSTEM_SCOPE_KEY, roots, true, signal, forceRefresh)
+  const { cached, inFlight } = getOrStartScopeBuild(SYSTEM_SCOPE_KEY, roots, true, forceRefresh)
+
+  if (!inFlight && cached) {
+    return queryCompactIndex(cached, parsed)
+  }
+
+  // Stage 1: return as soon as pure Tier 1 (all normal user/project dirs, unlimited depth) finishes if matches found!
+  const tier1Index = cached ?? await awaitWithAbort(inFlight!.tier1Promise, signal)
   signal.throwIfAborted()
-  return queryCompactIndex(index, parsed)
+  const tier1Res = queryCompactIndex(tier1Index, parsed)
+  if (tier1Res.paths.length > 0) {
+    return tier1Res
+  }
+
+  // Stage 2: no Tier 1 hit (e.g. searching hidden dotfiles, node_modules, .app bundles, /opt, Library) -> await full Tier 2+3!
+  const fullIndex = await awaitWithAbort(inFlight!.fullPromise, signal)
+  signal.throwIfAborted()
+  return queryCompactIndex(fullIndex, parsed)
 }
 
 export async function searchPaths(
