@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  BookmarkPlus,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
+  FileInput,
   FileText,
   FileUp,
   Layers,
@@ -14,6 +16,7 @@ import {
   WrapText,
   X
 } from 'lucide-react'
+import { buildLogEventExcerpt } from '@shared/waveDBuiltinHelpers'
 import {
   Button,
   Checkbox,
@@ -146,6 +149,9 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   const [viewTab, setViewTab] = useState<'stream' | 'clusters'>('stream')
   const [page, setPage] = useState(0)
   const [selectedRow, setSelectedRow] = useState<LogLine | null>(null)
+  const [excerptEventRow, setExcerptEventRow] = useState<LogLine | null>(null)
+  const [excerptCtxLines, setExcerptCtxLines] = useState(2)
+  const [excerptDraft, setExcerptDraft] = useState('')
   const [errorJumpIdx, setErrorJumpIdx] = useState(-1)
   const [error, setError] = useState('')
 
@@ -246,6 +252,33 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
 
   const totalPages = Math.max(1, Math.ceil((streamFile ? (streamResult?.matched ?? 0) : filtered.rows.length) / PAGE_SIZE))
   const safePage = Math.min(page, totalPages - 1)
+  const excerptBase = useMemo(() => {
+    if (!excerptEventRow) return null
+    const pool = streamFile ? (streamResult?.rows ?? []) : parsedLines
+    const mapped = pool.map((l) => {
+      const tsMatch = /^\s*(?:\[)?(\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)/.exec(l.text)
+      return {
+        lineNo: l.number,
+        level: l.level,
+        timestamp: tsMatch?.[1],
+        raw: l.text
+      }
+    })
+    return buildLogEventExcerpt({
+      allLines: mapped,
+      targetLineNo: excerptEventRow.number,
+      contextCount: excerptCtxLines,
+      sourceLabel: streamFile ? streamFile.name : undefined,
+      coverageNote: streamFile
+        ? `大文件流式切片（当前页第 ${(streamResult?.page ?? 0) + 1} 页，共加载 ${mapped.length} 行）`
+        : undefined
+    })
+  }, [excerptEventRow, excerptCtxLines, parsedLines, streamFile, streamResult])
+
+  useEffect(() => {
+    if (excerptBase) setExcerptDraft(excerptBase.markdown)
+  }, [excerptBase])
+
   const visibleRows = useMemo(
     () => (streamFile ? filtered.rows : filtered.rows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)),
     [streamFile, filtered.rows, safePage]
@@ -795,6 +828,16 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                 </span>
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  size="xs"
+                  variant={excerptEventRow?.number === selectedRow.number ? 'primary' : 'secondary'}
+                  icon={<BookmarkPlus className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() =>
+                    setExcerptEventRow((prev) => (prev?.number === selectedRow.number ? null : selectedRow))
+                  }
+                >
+                  摘录此事件
+                </Button>
                 <IconButton
                   size="xs"
                   label="复制该行"
@@ -811,6 +854,59 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                 </IconButton>
               </div>
             </div>
+            {excerptEventRow && excerptBase && (
+              <div className="shrink-0 border-b border-accent/30 bg-accent-soft/40 p-2.5 space-y-2 text-caption">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-semibold text-primary">
+                    事件摘录 L{excerptBase.fromLine}–L{excerptBase.toLine}
+                  </span>
+                  <Select
+                    controlSize="sm"
+                    className="w-24"
+                    ariaLabel="摘录上下文行数"
+                    value={String(excerptCtxLines)}
+                    onChange={(e) => setExcerptCtxLines(Number(e.target.value))}
+                  >
+                    <option value="0">仅该行</option>
+                    <option value="2">前后 2 行</option>
+                    <option value="5">前后 5 行</option>
+                    <option value="10">前后 10 行</option>
+                  </Select>
+                </div>
+                <div className="text-tertiary">
+                  时间：{excerptBase.timestamp}
+                  {streamFile ? ' · 来源为已加载大文件片段' : ''}
+                </div>
+                <textarea
+                  rows={5}
+                  value={excerptDraft}
+                  onChange={(e) => setExcerptDraft(e.target.value)}
+                  className="w-full p-2 rounded-md border border-separator bg-window font-mono text-caption text-primary resize-none focus:outline-none focus:border-accent"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() =>
+                      void navigator.clipboard
+                        .writeText(excerptDraft)
+                        .then(() => tool.onToast('已复制事件摘录', 'success'))
+                    }
+                  >
+                    复制
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    disabled={!tool.hasActiveNote || !excerptDraft.trim()}
+                    icon={<FileInput className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => void tool.onInsertToNote(excerptDraft)}
+                  >
+                    {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
+                  </Button>
+                </div>
+              </div>
+            )}
             {selectedJsonPretty ? (
               <CodeBlockViewer code={selectedJsonPretty} language="json" wrap />
             ) : (

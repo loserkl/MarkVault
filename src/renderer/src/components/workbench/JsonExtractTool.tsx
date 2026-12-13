@@ -1,6 +1,10 @@
 // 先枚举可选路径，再按用户选择将字段值导出为列表或表格。
 import { useMemo, useState } from 'react'
-import { Braces, ClipboardPaste, Eraser, Sparkles, Wand2 } from 'lucide-react'
+import { Braces, ClipboardPaste, Copy, Eraser, Sparkles, Wand2 } from 'lucide-react'
+import {
+  inspectJsonArrayWildcard,
+  type JsonFieldPresenceStatus
+} from '@shared/waveDBuiltinHelpers'
 import { Button, FilterChip, SegmentedControl } from '../../ui'
 import {
   discoverJsonPaths,
@@ -44,19 +48,29 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
   useInitialToolText(tool.initialText, setSource)
   const [queries, setQueries] = useState(SAMPLE_PATHS)
   const [outputMode, setOutputMode] = useState<JsonExtractOutputMode>('values')
+  const [checkMissingOpen, setCheckMissingOpen] = useState(false)
+  const [missingStatusFilter, setMissingStatusFilter] = useState<'all' | JsonFieldPresenceStatus>('all')
   const [dismissedError, setDismissedError] = useState('')
 
   const discoveredPaths = useMemo(() => discoverJsonPaths(source, 20), [source])
 
-  const activePathSet = useMemo(
+  const activePathList = useMemo(
     () =>
-      new Set(
-        queries
-          .split(/\r\n?|\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-      ),
+      queries
+        .split(/\r\n?|\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
     [queries]
+  )
+  const activePathSet = useMemo(() => new Set(activePathList), [activePathList])
+  const singleArrayWildcardPath =
+    activePathList.length === 1 && activePathList[0].includes('[*]') ? activePathList[0] : null
+  const missingAudit = useMemo(
+    () =>
+      checkMissingOpen && singleArrayWildcardPath && source.trim()
+        ? inspectJsonArrayWildcard(source, singleArrayWildcardPath)
+        : null,
+    [checkMissingOpen, singleArrayWildcardPath, source]
   )
 
   const extracted = useMemo(() => {
@@ -161,6 +175,18 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
             >
               美化原文
             </Button>
+            {singleArrayWildcardPath && (
+              <Button
+                size="xs"
+                variant={checkMissingOpen ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setCheckMissingOpen((v) => !v)
+                  setMissingStatusFilter('all')
+                }}
+              >
+                检查缺失项
+              </Button>
+            )}
             <Button
               size="xs"
               variant="plain"
@@ -258,6 +284,90 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
         }
         second={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window">
+            {checkMissingOpen && singleArrayWildcardPath && (
+              <div className="shrink-0 max-h-[55%] flex flex-col border-b border-separator bg-list/40 text-caption">
+                <div className="px-3 py-2 border-b border-separator/60 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-primary">
+                    缺失项核对：<code className="font-mono text-accent">{singleArrayWildcardPath}</code>
+                  </span>
+                  {missingAudit?.ok && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        [
+                          { id: 'all', label: `全部 (${missingAudit.rows.length})` },
+                          { id: 'missing', label: `缺失 (${missingAudit.rows.filter((r) => r.status === 'missing').length})` },
+                          { id: 'null', label: `null (${missingAudit.rows.filter((r) => r.status === 'null').length})` },
+                          { id: 'empty', label: `空串 (${missingAudit.rows.filter((r) => r.status === 'empty').length})` },
+                          { id: 'value', label: `有值 (${missingAudit.rows.filter((r) => r.status === 'value').length})` }
+                        ] as const
+                      ).map((f) => (
+                        <FilterChip
+                          key={f.id}
+                          active={missingStatusFilter === f.id}
+                          onClick={() => setMissingStatusFilter(f.id)}
+                        >
+                          {f.label}
+                        </FilterChip>
+                      ))}
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        disabled={!missingAudit.rows.some((r) => r.status === 'missing')}
+                        icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => {
+                          const paths = missingAudit.rows
+                            .filter((r) => r.status === 'missing')
+                            .map((r) => r.concretePath)
+                            .join('\n')
+                          void navigator.clipboard
+                            .writeText(paths)
+                            .then(() => tool.onToast(`已复制 ${paths.split('\n').length} 条缺失项路径`, 'success'))
+                        }}
+                      >
+                        仅复制缺失项路径
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2.5 space-y-1">
+                  {missingAudit && !missingAudit.ok ? (
+                    <div className="text-danger">{missingAudit.error}</div>
+                  ) : missingAudit?.ok ? (
+                    missingAudit.rows
+                      .filter((r) => missingStatusFilter === 'all' || r.status === missingStatusFilter)
+                      .map((row) => (
+                        <div
+                          key={row.index}
+                          className="rounded-md border border-separator/60 bg-window px-2.5 py-1 flex items-center justify-between gap-2 font-mono"
+                        >
+                          <span className="text-tertiary w-10 shrink-0 tabular-nums">[{row.index}]</span>
+                          <span className="truncate text-secondary flex-1">{row.concretePath}</span>
+                          <span className="truncate text-primary max-w-[120px]">{row.displayValue}</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-sm font-sans shrink-0 ${
+                              row.status === 'missing'
+                                ? 'bg-danger-soft text-danger'
+                                : row.status === 'null'
+                                  ? 'bg-warning-soft text-warning'
+                                  : row.status === 'empty'
+                                    ? 'bg-subtle text-secondary'
+                                    : 'bg-success-soft text-success'
+                            }`}
+                          >
+                            {row.status === 'missing'
+                              ? '缺失'
+                              : row.status === 'null'
+                                ? 'null'
+                                : row.status === 'empty'
+                                  ? '空串'
+                                  : '有值'}
+                          </span>
+                        </div>
+                      ))
+                  ) : null}
+                </div>
+              </div>
+            )}
             <PaneHeader
               title={
                 outputMode === 'values'

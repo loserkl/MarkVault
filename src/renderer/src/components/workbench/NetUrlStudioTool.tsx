@@ -1,6 +1,7 @@
 // URL 文本与参数表双向更新，CIDR 和状态码查询独立处理。
-import { useMemo, useRef, useState } from 'react'
-import { Check, ClipboardPaste, Copy, Globe2, Network, Plus, Trash2 } from 'lucide-react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { Check, ClipboardPaste, Copy, GitCompare, Globe2, Network, Plus, Trash2, Undo2 } from 'lucide-react'
+import { diffUrlParamSnapshots } from '@shared/waveDBuiltinHelpers'
 import { Button, FilterChip, IconButton, SearchField, SegmentedControl, Switch, TextField } from '../../ui'
 import {
   buildUrlFromParts,
@@ -16,16 +17,19 @@ type NetTab = 'url' | 'cidr' | 'http'
 
 const SAMPLE_URL = 'https://api.example.com/v2/orders/sync?synBillNo=HEX202612090001&warehouse=WH_01&page=1&size=50#summary'
 
+function cloneUrlParts(p: ParsedUrlParts): ParsedUrlParts {
+  return {
+    ...p,
+    params: p.params.map((row) => ({ ...row }))
+  }
+}
+
 export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
   const [tab, setTab] = useState<NetTab>('url')
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
   const searchInputRef = useRef<HTMLInputElement>(null)
 
-  // URL studio state
-  const [rawUrl, setRawUrl] = useState(SAMPLE_URL)
-  useInitialToolText(tool.initialText, setRawUrl)
-  const [urlError, setUrlError] = useState(false)
-  const [parts, setParts] = useState<ParsedUrlParts>(
+  const initialParsed = useMemo<ParsedUrlParts>(
     () =>
       parseUrlParts(SAMPLE_URL) ?? {
         protocol: 'https:',
@@ -33,8 +37,17 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
         pathname: '/',
         hash: '',
         params: []
-      }
+      },
+    []
   )
+
+  // URL studio state
+  const [rawUrl, setRawUrl] = useState(SAMPLE_URL)
+  const [urlError, setUrlError] = useState(false)
+  const [parts, setParts] = useState<ParsedUrlParts>(() => cloneUrlParts(initialParsed))
+  const [baselineParts, setBaselineParts] = useState<ParsedUrlParts>(() => cloneUrlParts(initialParsed))
+  const [undoStack, setUndoStack] = useState<ParsedUrlParts[]>([])
+  const [showCompare, setShowCompare] = useState(false)
 
   // CIDR state
   const [cidrInput, setCidrInput] = useState('192.168.10.25/24')
@@ -58,28 +71,57 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
     return JSON.stringify(obj, null, 2)
   }, [parts.params])
 
-  const handleRawUrlChange = (next: string) => {
+  const handleRawUrlChange = useCallback((next: string, resetBaseline = false) => {
     setRawUrl(next)
     if (!next.trim()) {
-      setParts({ protocol: 'https:', host: '', pathname: '/', hash: '', params: [] })
+      const emptyParts: ParsedUrlParts = { protocol: 'https:', host: '', pathname: '/', hash: '', params: [] }
+      setParts(emptyParts)
+      if (resetBaseline) {
+        setBaselineParts(cloneUrlParts(emptyParts))
+        setUndoStack([])
+      }
       setUrlError(false)
       return
     }
     const parsed = parseUrlParts(next)
     if (parsed) {
       setParts(parsed)
+      if (resetBaseline || !baselineParts.host) {
+        setBaselineParts(cloneUrlParts(parsed))
+        setUndoStack([])
+      }
       setUrlError(false)
     } else {
       setUrlError(true)
     }
-  }
+  }, [baselineParts.host])
+
+  useInitialToolText(tool.initialText, (incoming) => handleRawUrlChange(incoming, true))
 
   const updateParts = (updater: (cur: ParsedUrlParts) => ParsedUrlParts) => {
+    setUndoStack((prev) => [...prev.slice(-19), cloneUrlParts(parts)])
     const next = updater(parts)
     setParts(next)
     setRawUrl(buildUrlFromParts(next))
     setUrlError(false)
   }
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return
+    const prev = undoStack[undoStack.length - 1]
+    setUndoStack((stack) => stack.slice(0, -1))
+    setParts(prev)
+    setRawUrl(buildUrlFromParts(prev))
+    setUrlError(false)
+    tool.onToast('已撤销上一步参数编辑', 'info')
+  }
+
+  const compareDiff = useMemo(
+    () => diffUrlParamSnapshots(baselineParts, parts),
+    [baselineParts, parts]
+  )
+
+  const canExportUrl = !urlError && Boolean(rawUrl.trim()) && Boolean(parts.host.trim())
 
   const copyQuick = (val: string, key: string) => copyText(val, key, '已复制')
 
@@ -90,7 +132,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
         tool.onToast('剪贴板为空', 'info')
         return
       }
-      handleRawUrlChange(text.trim())
+      handleRawUrlChange(text.trim(), true)
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }
@@ -158,10 +200,23 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       actions={
         tab === 'url' ? (
           <>
-            <Button size="sm" variant="secondary" onClick={() => void copyQuick(paramsJson, 'json')}>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!canExportUrl}
+              onClick={() => void copyQuick(paramsJson, 'json')}
+            >
               复制参数 JSON
             </Button>
-            <TextResultActions compact text={rebuiltUrl} title="构建后的 URL" tool={tool} language="text" copyLabel="复制 URL" />
+            <TextResultActions
+              compact
+              text={canExportUrl ? rebuiltUrl : ''}
+              title="构建后的 URL"
+              tool={tool}
+              language="text"
+              copyLabel="复制 URL"
+              disabled={!canExportUrl}
+            />
           </>
         ) : undefined
       }
@@ -172,7 +227,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 truncate text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，编辑参数实时重组）</span>
               <div className="flex items-center gap-1.5 shrink-0">
-                <Button size="xs" variant="plain" onClick={() => handleRawUrlChange(SAMPLE_URL)}>
+                <Button size="xs" variant="plain" onClick={() => handleRawUrlChange(SAMPLE_URL, true)}>
                   示例
                 </Button>
                 <Button
@@ -183,7 +238,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                 >
                   粘贴
                 </Button>
-                <Button size="xs" variant="plain" disabled={!rawUrl && parts.params.length === 0} onClick={() => handleRawUrlChange('')}>
+                <Button size="xs" variant="plain" disabled={!rawUrl && parts.params.length === 0} onClick={() => handleRawUrlChange('', true)}>
                   清空
                 </Button>
               </div>
@@ -225,22 +280,65 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
 
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-footnote font-semibold text-primary">Query 参数明细表（已自动 URL 解码）</span>
-              <Button
-                size="xs"
-                variant="secondary"
-                className="shrink-0"
-                icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() =>
-                  updateParts((c) => ({
-                    ...c,
-                    params: [...c.params, { key: '', value: '', enabled: true }]
-                  }))
-                }
-              >
-                新增参数
-              </Button>
+              <span className="min-w-0 truncate text-footnote font-semibold text-primary">
+                Query 参数明细表（已自动 URL 解码 · 保留重复键顺序）
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  size="xs"
+                  variant="plain"
+                  disabled={undoStack.length === 0}
+                  icon={<Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={handleUndo}
+                >
+                  撤销上一步
+                </Button>
+                <Button
+                  size="xs"
+                  variant={showCompare ? 'primary' : 'secondary'}
+                  icon={<GitCompare className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => setShowCompare((v) => !v)}
+                >
+                  比较原始链接{compareDiff.items.length > 0 || compareDiff.hashChanged ? ` (${compareDiff.items.length + (compareDiff.hashChanged ? 1 : 0)})` : ''}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  className="shrink-0"
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() =>
+                    updateParts((c) => ({
+                      ...c,
+                      params: [...c.params, { key: '', value: '', enabled: true }]
+                    }))
+                  }
+                >
+                  新增参数
+                </Button>
+              </div>
             </div>
+            {showCompare && (
+              <div className="rounded-lg border border-accent/30 bg-accent-soft/20 p-3 space-y-1.5 text-caption">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-primary">与初始加载链接的参数差异</span>
+                  <span className="font-mono text-tertiary">
+                    锚点：{parts.hash ? parts.hash : '无'}
+                    {compareDiff.hashChanged ? `（原为 ${baselineParts.hash || '无'}）` : '（已保留）'}
+                  </span>
+                </div>
+                {compareDiff.items.length === 0 && !compareDiff.hashChanged ? (
+                  <div className="text-tertiary">当前参数与原始链接一致，尚无改动。</div>
+                ) : (
+                  <ul className="space-y-1">
+                    {compareDiff.items.map((item) => (
+                      <li key={`${item.index}-${item.kind}`} className="font-mono text-secondary">
+                        • {item.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <div className="space-y-1.5">
               {parts.params.map((p, idx) => (
                 <div key={idx} className="flex items-center gap-2">

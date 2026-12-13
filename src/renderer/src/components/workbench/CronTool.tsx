@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, Check, Clock, Copy, Download, Sparkles } from 'lucide-react'
+import {
+  formatInstantInTimezone,
+  formatTimezoneUtcOffset,
+  resolveActualTimezoneName
+} from '@shared/waveDBuiltinHelpers'
 import { Button, SegmentedControl, Select, TextField } from '../../ui'
 import {
   convertCronDialect,
@@ -134,6 +139,7 @@ export default function CronTool(tool: WorkbenchToolProps) {
   const [expression, setExpression] = useState('0 9 * * 1-5')
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
   const [timezone, setTimezone] = useState('local')
+  const [compareTimezone, setCompareTimezone] = useState('UTC')
   const [count, setCount] = useState(12)
   const [baseTimeInput, setBaseTimeInput] = useState('')
   const [clockTick, setClockTick] = useState(() => Date.now())
@@ -233,18 +239,23 @@ export default function CronTool(tool: WorkbenchToolProps) {
 
   const exportSummary = useMemo(() => {
     if (!computed.runs.length) return ''
+    const primaryZone = resolveActualTimezoneName(timezone)
+    const primaryOffset = formatTimezoneUtcOffset(computed.runs[0], primaryZone)
+    const hasCompare = compareTimezone !== 'none' && compareTimezone !== primaryZone
+    const compareOffset = hasCompare ? formatTimezoneUtcOffset(computed.runs[0], compareTimezone) : ''
     const lines = [
       `Cron 表达式（${dialect === 'unix' ? 'Linux 5位' : 'Quartz 6位'}）：${expression}`,
       computed.description ? `语义解读：${computed.description}` : '',
-      `时区：${timezone === 'local' ? '本地时区' : timezone}`,
+      `调度时区：${primaryZone} (${primaryOffset})${hasCompare ? ` · 对照时区：${compareTimezone} (${compareOffset})` : ''}`,
       '',
       ...computed.runs.map((d, i) => {
         const f = formatRunDate(d, timezone)
-        return `${String(i + 1).padStart(2, '0')}. ${f.text} (${f.weekday})`
+        const cmp = hasCompare ? formatInstantInTimezone(d, compareTimezone) : null
+        return `${String(i + 1).padStart(2, '0')}. ${f.text} (${f.weekday})${cmp ? `  |  对照 ${compareTimezone}: ${cmp.text} (${cmp.offset})` : ''}`
       })
     ].filter((l, i) => i === 3 || Boolean(l))
     return lines.join('\n')
-  }, [computed, dialect, expression, timezone])
+  }, [computed, dialect, expression, timezone, compareTimezone])
 
   const leftBuilder = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
@@ -474,6 +485,23 @@ export default function CronTool(tool: WorkbenchToolProps) {
             重置为现在
           </Button>
         )}
+        <div className="flex items-center gap-1.5 ml-auto">
+          <span className="text-caption text-secondary whitespace-nowrap">对照显示时区:</span>
+          <Select
+            controlSize="sm"
+            className="w-36"
+            ariaLabel="对照显示时区"
+            value={compareTimezone}
+            onChange={(e) => setCompareTimezone(e.target.value)}
+          >
+            <option value="none">不显示对照</option>
+            <option value="UTC">UTC</option>
+            <option value="Asia/Shanghai">上海 (Asia/Shanghai)</option>
+            <option value="America/New_York">纽约 (America/New_York)</option>
+            <option value="Europe/London">伦敦 (Europe/London)</option>
+            <option value="Asia/Tokyo">东京 (Asia/Tokyo)</option>
+          </Select>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3">
@@ -487,12 +515,17 @@ export default function CronTool(tool: WorkbenchToolProps) {
           <ol className="space-y-1.5">
             {computed.runs.map((run, idx) => {
               const formatted = formatRunDate(run, timezone)
+              const primaryZone = resolveActualTimezoneName(timezone)
+              const compareInfo =
+                compareTimezone !== 'none' && compareTimezone !== primaryZone
+                  ? formatInstantInTimezone(run, compareTimezone)
+                  : null
               return (
                 <li
                   key={idx}
-                  className="rounded-lg border border-separator/70 bg-elevated/40 px-3 py-2 flex items-center justify-between gap-2 text-caption hover:border-accent/40 transition-colors duration-[var(--mv-dur-fast)]"
+                  className="rounded-lg border border-separator/70 bg-elevated/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-caption hover:border-accent/40 transition-colors duration-[var(--mv-dur-fast)]"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="w-6 h-5 rounded-md bg-subtle text-tertiary font-mono inline-flex items-center justify-center shrink-0 tabular-nums">
                       {idx + 1}
                     </span>
@@ -502,6 +535,11 @@ export default function CronTool(tool: WorkbenchToolProps) {
                     <span className="px-1.5 py-0.5 rounded-md bg-accent-soft/70 text-accent shrink-0 whitespace-nowrap">
                       {formatted.weekday}
                     </span>
+                    {compareInfo && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-subtle text-secondary font-mono shrink-0 whitespace-nowrap tabular-nums">
+                        {compareInfo.zoneName}: {compareInfo.text} ({compareInfo.offset})
+                      </span>
+                    )}
                   </div>
                   <span className="text-tertiary shrink-0 whitespace-nowrap tabular-nums">
                     {formatRelativeDelta(run, baseDate)}

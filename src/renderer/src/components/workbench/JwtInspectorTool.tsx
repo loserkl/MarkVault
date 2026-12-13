@@ -1,13 +1,14 @@
 // 解码、过期判断和签名结果独立显示，验签在本地执行。
 import React, { useCallback, useMemo, useState } from 'react'
-import { Check, Copy, KeyRound, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
+import { Check, Copy, FileCheck2, KeyRound, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import {
   base64UrlEncodeBytes,
   base64UrlEncodeUtf8,
   decodeJwtToken,
   formatJwtMarkdownSummary
 } from '@shared/newPlugins'
-import { Button, TextField } from '../../ui'
+import { buildJwtDiagnosticSummary } from '@shared/waveDBuiltinHelpers'
+import { Button, FilterChip, TextField } from '../../ui'
 import { SplitPane } from './SplitPane'
 import {
   CodeBlockViewer,
@@ -59,6 +60,8 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
   useInitialToolText(props.initialText, setToken)
   const [secret, setSecret] = useState('')
   const [verifyState, setVerifyState] = useState<'idle' | 'valid' | 'invalid'>('idle')
+  const [showDiagSummary, setShowDiagSummary] = useState(false)
+  const [excludedClaimNames, setExcludedClaimNames] = useState<string[]>([])
   const verifySeqRef = React.useRef(0)
   const mountedRef = React.useRef(true)
 
@@ -86,6 +89,33 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
   )
 
   const decoded = useMemo(() => decodeJwtToken(token), [token])
+
+  const allClaimNames = useMemo(
+    () => (decoded.ok ? decoded.claims.map((c) => c.key) : []),
+    [decoded]
+  )
+
+  const selectedClaimNames = useMemo(
+    () => allClaimNames.filter((name) => !excludedClaimNames.includes(name)),
+    [allClaimNames, excludedClaimNames]
+  )
+
+  const diagnosticSummary = useMemo(() => {
+    if (!decoded.ok) return ''
+    const findClaimTime = (key: string) => {
+      const c = decoded.claims.find((item) => item.key === key)
+      return c?.humanTime ? `${c.humanTime} (${c.value})` : null
+    }
+    return buildJwtDiagnosticSummary({
+      alg: decoded.alg,
+      statusLabel: decoded.statusLabel,
+      issuedAt: findClaimTime('iat'),
+      expiresAt: findClaimTime('exp'),
+      notBefore: findClaimTime('nbf'),
+      verifyState,
+      claimNames: selectedClaimNames
+    })
+  }, [decoded, selectedClaimNames, verifyState])
 
   const summaryMarkdown = useMemo(
     () => (decoded.ok ? formatJwtMarkdownSummary(decoded) : ''),
@@ -178,7 +208,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
             value={secret}
             onChange={(e) => {
               setSecret(e.target.value)
-              setVerifyState('idle')
+              invalidateVerify()
             }}
             placeholder="输入 HS256 密钥（本地离线验签，不会上传网络）"
             className="w-72 max-w-full"
@@ -192,6 +222,11 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
           >
             离线验签 HS256
           </Button>
+          {decoded.ok && decoded.alg.toUpperCase() !== 'HS256' && (
+            <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full text-caption bg-warning-soft text-warning">
+              {decoded.alg} 暂不支持本地验签
+            </span>
+          )}
           {verifyState !== 'idle' && (
             <span
               className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full text-caption font-medium ${
@@ -202,6 +237,15 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
             </span>
           )}
           <div className="ml-auto flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={showDiagSummary ? 'primary' : 'secondary'}
+              disabled={!decoded.ok}
+              icon={<FileCheck2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => setShowDiagSummary((v) => !v)}
+            >
+              脱敏诊断摘要
+            </Button>
             <Button
               size="sm"
               variant="plain"
@@ -221,15 +265,34 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
         </span>
       }
       actions={
-        <TextResultActions
-          text={summaryMarkdown}
-          title="JWT 解析摘要"
-          tool={props}
-          language=""
-          compact
-          copyLabel="复制摘要"
-          disabled={!decoded.ok}
-        />
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!decoded.ok}
+            icon={
+              copiedKey === 'diag-summary' ? (
+                <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+              ) : (
+                <FileCheck2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )
+            }
+            onClick={() =>
+              void copyText(diagnosticSummary, 'diag-summary', '已复制脱敏诊断摘要（不含令牌原文与密钥）')
+            }
+          >
+            {copiedKey === 'diag-summary' ? '已复制诊断摘要' : '复制诊断摘要'}
+          </Button>
+          <TextResultActions
+            text={showDiagSummary ? diagnosticSummary : summaryMarkdown}
+            title={showDiagSummary ? 'JWT 诊断摘要（脱敏）' : 'JWT 解析摘要'}
+            tool={props}
+            language=""
+            compact
+            copyLabel={showDiagSummary ? '复制当前摘要' : '复制摘要'}
+            disabled={!decoded.ok}
+          />
+        </div>
       }
     >
       <SplitPane
@@ -256,7 +319,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
                   <PasteClipboardButton
                     onPaste={(t) => {
                       setToken(t)
-                      setVerifyState('idle')
+                      invalidateVerify()
                     }}
                     onToast={props.onToast}
                   />
@@ -279,7 +342,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
               value={token}
               onChange={(e) => {
                 setToken(e.target.value)
-                setVerifyState('idle')
+                invalidateVerify()
               }}
               placeholder="粘贴 JWT 令牌（例如：Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...）"
               spellCheck={false}
@@ -326,6 +389,49 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
             />
             {decoded.ok ? (
               <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 flex flex-col gap-3">
+                {showDiagSummary && (
+                  <div className="rounded-xl border border-accent/30 bg-accent-soft/20 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-caption font-semibold text-primary">
+                        脱敏诊断摘要（仅含算法、时间、验签结论与所选字段名，不含原文/密钥/用户标识）
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        onClick={() =>
+                          void copyText(diagnosticSummary, 'diag-summary', '已复制脱敏诊断摘要')
+                        }
+                      >
+                        {copiedKey === 'diag-summary' ? '已复制' : '复制诊断摘要'}
+                      </Button>
+                    </div>
+                    {allClaimNames.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-caption text-tertiary mr-1">包含字段名：</span>
+                        {allClaimNames.map((name) => {
+                          const included = !excludedClaimNames.includes(name)
+                          return (
+                            <FilterChip
+                              key={name}
+                              active={included}
+                              onClick={() =>
+                                setExcludedClaimNames((prev) =>
+                                  prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
+                                )
+                              }
+                            >
+                              {name}
+                            </FilterChip>
+                          )
+                        })}
+                      </div>
+                    )}
+                    <pre className="rounded-lg bg-window border border-separator/70 p-2.5 text-caption font-mono text-primary whitespace-pre-wrap select-text">
+                      {diagnosticSummary}
+                    </pre>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-1.5">
                   <div className="text-caption font-semibold text-secondary">关键字段速览（点击可复制）</div>
                   <div className="grid grid-cols-1 gap-1.5">

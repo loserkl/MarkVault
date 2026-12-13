@@ -707,6 +707,7 @@ export const StandalonePluginHost: React.FC = () => {
           hasActiveNote={noteAvailability.canInsert}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
+          onOpenPluginWithHandoff={handleOpenPluginWithHandoff}
           onOpenPluginCenter={handleOpenPluginCenter}
           onInsertToNote={handleInsertToNote}
           onToast={showToast}

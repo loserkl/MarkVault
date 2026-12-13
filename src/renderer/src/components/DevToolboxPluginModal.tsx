@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useDeferredValue, useEffect, useMemo, u
 import { diffLines } from 'diff'
 import {
   ArrowLeftRight,
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -13,6 +14,7 @@ import {
   Trash2
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
+import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { Button, Checkbox, IconButton, PluginSheet, SegmentedControl, StandalonePluginContext } from '../ui'
 import { unicodeDecodeJson, unicodeEncodeJson } from '../utils/jsonTool'
 import { base64ToUtf8, utf8ToBase64 } from '../utils/pluginRuntime'
@@ -66,6 +68,7 @@ interface DevToolboxPluginModalProps {
   hasActiveNote?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
+  onOpenPluginWithHandoff?: (targetId: string, payload: PluginHandoffPayload) => Promise<boolean>
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
@@ -225,11 +228,13 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   hasActiveNote = false,
   onClose,
   onSwitchPlugin,
+  onOpenPluginWithHandoff,
   onOpenPluginCenter,
   onInsertToNote,
   onToast
 }) => {
   const standaloneCtx = useContext(StandalonePluginContext)
+  const [regexHandoffBlocked, setRegexHandoffBlocked] = useState<'disabled' | 'uninstalled' | null>(null)
   const [tab, setTab] = useState<ToolboxTab>(() => {
     try {
       const saved = localStorage.getItem('mv:devtoolbox:tab') as ToolboxTab | null
@@ -923,6 +928,47 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   <span>提取去重</span>
                 </label>
                 <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => {
+                    const targetPlugin = plugins?.find((p) => p.manifest.id === 'builtin.regex-lab')
+                    if (!targetPlugin) {
+                      setRegexHandoffBlocked('uninstalled')
+                      onToast?.('「正则实验室」尚未安装，不会自动新建空白页；可先复制当前正则或前往插件中心安装', 'info')
+                      return
+                    }
+                    if (!targetPlugin.enabled) {
+                      setRegexHandoffBlocked('disabled')
+                      onToast?.('「正则实验室」当前已停用，不会自动强制启用；可先去插件中心启用或复制当前正则', 'info')
+                      return
+                    }
+                    setRegexHandoffBlocked(null)
+                    const payload: PluginHandoffPayload = {
+                      id: `regex-handoff-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      kind: 'regex-lab-transfer',
+                      sourcePluginId: 'builtin.dev-toolbox',
+                      pattern: regexPattern,
+                      flags: regexFlags,
+                      sampleText: regexSample,
+                      createdAt: Date.now()
+                    }
+                    if (onOpenPluginWithHandoff) {
+                      void onOpenPluginWithHandoff('builtin.regex-lab', payload).then((ok) => {
+                        if (ok) {
+                          onToast?.('已携带当前正则与测试文本打开正则实验室（原输入已保留）', 'success')
+                        } else {
+                          onToast?.('打开正则实验室失败，当前输入已保留', 'error')
+                        }
+                      })
+                    } else if (onSwitchPlugin) {
+                      onSwitchPlugin('builtin.regex-lab')
+                    }
+                  }}
+                >
+                  在正则实验室继续
+                </Button>
+                <Button
                   variant="primary"
                   size="sm"
                   disabled={
@@ -945,6 +991,31 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                       : `复制提取 (${regexResult.matches.length})`}
                 </Button>
               </div>
+
+              {regexHandoffBlocked && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-warning-soft/70 border border-warning/30 text-caption text-primary">
+                  <span>
+                    「正则实验室」当前{regexHandoffBlocked === 'disabled' ? '已停用' : '未安装'}，原输入已完整保留。
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => void copyText(`/${regexPattern}/${regexFlags}`, '当前正则', 'regex-pat-fallback')}
+                    >
+                      复制当前正则
+                    </Button>
+                    {onOpenPluginCenter && (
+                      <Button size="xs" variant="primary" onClick={onOpenPluginCenter}>
+                        打开插件中心
+                      </Button>
+                    )}
+                    <Button size="xs" variant="plain" onClick={() => setRegexHandoffBlocked(null)}>
+                      知道了
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               {!regexResult.ok && (
                 <div className="text-caption text-danger truncate" title={regexResult.error}>

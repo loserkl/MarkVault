@@ -4,6 +4,7 @@ import {
   Copy,
   CopyPlus,
   Download,
+  FileInput,
   FileUp,
   Pencil,
   Plus,
@@ -12,6 +13,7 @@ import {
   Terminal,
   Trash2
 } from 'lucide-react'
+import { formatCommandTemplateForNote } from '@shared/waveDBuiltinHelpers'
 import {
   Button,
   FilterChip,
@@ -195,6 +197,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
   const [sortBy, setSortBy] = useState<'favorite' | 'frequent' | 'recent'>('favorite')
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [templatePreviewOpen, setTemplatePreviewOpen] = useState(false)
 
   const menuBtnRef = useRef<HTMLButtonElement | null>(null)
   const importFileRef = useRef<HTMLInputElement | null>(null)
@@ -754,19 +757,74 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
 
           {/* Rendered Command Card */}
           <div className="rounded-xl border border-separator overflow-hidden shadow-card flex flex-col">
-            <div className="px-3 py-1.5 bg-list/60 border-b border-separator/70 flex items-center justify-between gap-2 min-w-0">
+            <div className="px-3 py-1.5 bg-list/60 border-b border-separator/70 flex flex-wrap items-center justify-between gap-2 min-w-0">
               <span className="min-w-0 truncate text-caption font-semibold text-secondary">最终执行命令（实时替换参数）</span>
-              <Button
-                size="xs"
-                variant="primary"
-                icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
-                onClick={() => void copyCommand(selectedEntry, resolvedCommand)}
-              >
-                复制命令
-              </Button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  size="xs"
+                  variant={templatePreviewOpen ? 'primary' : 'secondary'}
+                  icon={<FileInput className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => setTemplatePreviewOpen((v) => !v)}
+                >
+                  把此模板插入笔记
+                </Button>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => {
+                    const missing = activeParams.filter((p) => !p.defaultValue && !(activeParamValues[p.name] ?? '').trim())
+                    if (missing.length > 0) {
+                      tool.onToast(`请先填写必填参数：${missing.map((m) => m.name).join('、')}`, 'error')
+                      return
+                    }
+                    void copyCommand(selectedEntry, resolvedCommand)
+                  }}
+                >
+                  复制当前填充值
+                </Button>
+              </div>
             </div>
             <CodeBlockViewer code={resolvedCommand} language="bash" wrap showLineNumbers={false} className="max-h-56" />
           </div>
+
+          {templatePreviewOpen && (() => {
+            const tplMarkdown = formatCommandTemplateForNote({
+              title: selectedEntry.title,
+              category: selectedEntry.category,
+              description: selectedEntry.description,
+              templateContent: selectedEntry.content,
+              templateParams: activeParams
+            })
+            return (
+              <div className="rounded-xl border border-accent/30 bg-accent-soft/40 p-3 space-y-2 text-caption">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-primary">
+                    分享模板预览（保留参数槽位，不混入下方临时填值）
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button size="xs" variant="secondary" onClick={() => setTemplatePreviewOpen(false)}>
+                      取消
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={!tool.hasActiveNote}
+                      onClick={() => {
+                        void tool.onInsertToNote(tplMarkdown)
+                        setTemplatePreviewOpen(false)
+                      }}
+                    >
+                      {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
+                    </Button>
+                  </div>
+                </div>
+                <pre className="max-h-36 overflow-auto mv-thin-scroll rounded-md border border-separator/70 bg-window p-2 font-mono text-caption text-primary whitespace-pre-wrap select-text">
+                  {tplMarkdown}
+                </pre>
+              </div>
+            )
+          })()}
 
           {/* Warp-style Live Parameter Inputs */}
           {activeParams.length > 0 && (
@@ -791,28 +849,39 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 </Button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {activeParams.map((p) => (
-                  <div key={p.name} className="space-y-1">
-                    <label className="text-caption font-mono text-accent block">
-                      {p.name}
-                      {p.defaultValue && <span className="text-tertiary font-sans ml-1">默认: {p.defaultValue}</span>}
-                    </label>
-                    <input
-                      type="text"
-                      value={activeParamValues[p.name] ?? ''}
-                      onChange={(e) => {
-                        if (!selectedEntry) return
-                        const val = e.target.value
-                        setParamValuesById((prev) => ({
-                          ...prev,
-                          [selectedEntry.id]: { ...(prev[selectedEntry.id] ?? {}), [p.name]: val }
-                        }))
-                      }}
-                      placeholder={p.defaultValue || `输入 ${p.name}…`}
-                      className="w-full h-8 px-2.5 rounded-md border border-separator bg-window font-mono text-footnote text-primary focus:outline-none focus:border-accent"
-                    />
-                  </div>
-                ))}
+                {activeParams.map((p) => {
+                  const isMissingRequired = !p.defaultValue && !(activeParamValues[p.name] ?? '').trim()
+                  return (
+                    <div key={p.name} className="space-y-1">
+                      <label className="text-caption font-mono text-accent block">
+                        {p.name}
+                        {p.defaultValue ? (
+                          <span className="text-tertiary font-sans ml-1">默认: {p.defaultValue}</span>
+                        ) : (
+                          <span className={`font-sans ml-1 ${isMissingRequired ? 'text-danger font-medium' : 'text-tertiary'}`}>
+                            必填
+                          </span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        value={activeParamValues[p.name] ?? ''}
+                        onChange={(e) => {
+                          if (!selectedEntry) return
+                          const val = e.target.value
+                          setParamValuesById((prev) => ({
+                            ...prev,
+                            [selectedEntry.id]: { ...(prev[selectedEntry.id] ?? {}), [p.name]: val }
+                          }))
+                        }}
+                        placeholder={p.defaultValue || `必填：输入 ${p.name}…`}
+                        className={`w-full h-8 px-2.5 rounded-md border bg-window font-mono text-footnote text-primary focus:outline-none focus:border-accent ${
+                          isMissingRequired ? 'border-danger/60' : 'border-separator'
+                        }`}
+                      />
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}
