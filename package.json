@@ -16,6 +16,8 @@
     "rebuild": "electron-builder install-app-deps",
     "test": "node scripts/check-css.mjs && node scripts/run-tests.mjs",
     "test:desktop:directory": "node scripts/test-desktop-directory.cjs",
+    "test:desktop:note-save": "node scripts/test-desktop-note-save.cjs",
+    "test:desktop:shortcuts": "node scripts/test-desktop-shortcuts.cjs",
     "build:mac": "npm run build && electron-builder --mac",
     "sign:mac": "node scripts/sign-mac-local.mjs /Applications/MarkVault.app",
     "install:mac": "npm run build && electron-builder --mac dir --arm64 && rm -rf /Applications/MarkVault.app && cp -R dist/mac-arm64/MarkVault.app /Applications/MarkVault.app && xattr -cr /Applications/MarkVault.app && npm run sign:mac",

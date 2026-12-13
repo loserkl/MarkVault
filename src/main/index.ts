@@ -6986,7 +6986,7 @@ app.whenReady().then(async () => {
       let visibleStandalonePluginCount = 0
       for (const entry of standalonePluginWindows.values()) {
         if (
-          entry.pluginId !== STANDBY_PLUGIN_ID &&
+          entry.pluginId !== WARM_STANDBY_PLUGIN_ID &&
           !entry.hidden &&
           !entry.win.isDestroyed() &&
           entry.win.isVisible() &&
@@ -7148,7 +7148,7 @@ app.whenReady().then(async () => {
         if (win === alertWindow) return '提醒浮窗'
         for (const entry of standalonePluginWindows.values()) {
           if (entry.win === win) {
-            return entry.pluginId === STANDBY_PLUGIN_ID
+            return entry.pluginId === WARM_STANDBY_PLUGIN_ID
               ? '插件待命窗口'
               : `独立插件：${entry.label}`
           }
