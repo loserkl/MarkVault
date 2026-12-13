@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   Camera,
+  CheckSquare,
   Clipboard,
   Crop,
   Download,
   Eye,
   FileUp,
+  ListChecks,
   RotateCcw,
   RotateCw,
   ScanText,
@@ -14,7 +17,7 @@ import {
   Undo2
 } from 'lucide-react'
 import type { OcrRegion } from '@shared/workbenchTypes'
-import { Button, IconButton, SegmentedControl, Select, Switch } from '../../ui'
+import { Button, Checkbox, IconButton, SegmentedControl, Select, Switch } from '../../ui'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { cropImageDataUrl, imageFileToPng, rotateImageDataUrl } from './imageUtils'
 import { SplitPane } from './SplitPane'
@@ -173,7 +176,12 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   const [table, setTable] = useState('')
   const [regions, setRegions] = useState<OcrRegion[]>([])
   const [showOverlay, setShowOverlay] = useState(true)
-  const [mode, setMode] = useState<'text' | 'markdown' | 'table'>('text')
+  const [mode, setMode] = useState<'text' | 'paragraphs' | 'markdown' | 'table'>('text')
+  const [paragraphs, setParagraphs] = useState<Array<{ id: string; text: string; regionIndex?: number }>>([])
+  const [selectedParagraphIds, setSelectedParagraphIds] = useState<Set<string>>(() => new Set())
+  const [sourceImageName, setSourceImageName] = useState('')
+  const [handoffSourcePluginId, setHandoffSourcePluginId] = useState<string | null>(null)
+  const lastHandledHandoffIdRef = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reading, setReading] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -366,7 +374,19 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         setRawText(res.text)
         setText(res.text)
         setTable(res.table)
-        setRegions(res.regions ?? [])
+        const nextRegions = res.regions ?? []
+        setRegions(nextRegions)
+        const nextParas =
+          nextRegions.length > 0
+            ? nextRegions
+                .map((reg, idx) => ({ id: `p-${idx}`, text: reg.text.trim(), regionIndex: idx }))
+                .filter((p) => p.text.length > 0)
+            : res.text
+                .split(/\r?\n/)
+                .map((line, idx) => ({ id: `l-${idx}`, text: line.trim() }))
+                .filter((p) => p.text.length > 0)
+        setParagraphs(nextParas)
+        setSelectedParagraphIds(new Set())
         if (!res.text) {
           setError('未检测到文字，可尝试旋转或框选裁剪目标区域后重试')
         } else {
@@ -447,6 +467,17 @@ export default function OcrTool(tool: WorkbenchToolProps) {
     setText(item.text)
     setTable(item.table)
     setRegions(item.regions)
+    const nextParas =
+      item.regions.length > 0
+        ? item.regions
+            .map((reg, idx) => ({ id: `p-${idx}`, text: reg.text.trim(), regionIndex: idx }))
+            .filter((p) => p.text.length > 0)
+        : item.text
+            .split(/\r?\n/)
+            .map((line, idx) => ({ id: `l-${idx}`, text: line.trim() }))
+            .filter((p) => p.text.length > 0)
+    setParagraphs(nextParas)
+    setSelectedParagraphIds(new Set())
     setElapsedMs(item.elapsedMs)
     setCropMode(false)
     setCropRect(null)
@@ -513,6 +544,21 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   )
 
   useEffect(() => {
+    const incoming = tool.handoff
+    if (!incoming || incoming.kind !== 'ocr-image-file') return
+    if (incoming.id === lastHandledHandoffIdRef.current) return
+    lastHandledHandoffIdRef.current = incoming.id
+    tool.onConsumeHandoff?.(incoming.id)
+    setSourceImageName(incoming.file.name)
+    setHandoffSourcePluginId(incoming.sourcePluginId)
+    void replaceImage(async () => {
+      const loaded = await window.api.readWorkbenchOcrImageFile(incoming.file.path)
+      setSourceImageName(loaded.name || incoming.file.name)
+      return loaded.dataUrl
+    })
+  }, [replaceImage, tool])
+
+  useEffect(() => {
     const onWindowPaste = (event: ClipboardEvent) => {
       if (reading) return
       const imageFile = Array.from(event.clipboardData?.items ?? [])
@@ -568,7 +614,67 @@ export default function OcrTool(tool: WorkbenchToolProps) {
     setTable(next.map((r) => r.join('\t')).join('\n'))
   }
 
-  const activeOutput = mode === 'text' ? text : mode === 'markdown' ? markdownTable : table
+  const selectedParagraphs = useMemo(
+    () => paragraphs.filter((p) => selectedParagraphIds.has(p.id) && p.text.trim().length > 0),
+    [paragraphs, selectedParagraphIds]
+  )
+  const selectedRegionIndexSet = useMemo(() => {
+    const set = new Set<number>()
+    for (const p of selectedParagraphs) {
+      if (p.regionIndex !== undefined) set.add(p.regionIndex)
+    }
+    return set
+  }, [selectedParagraphs])
+
+  const selectedParagraphsOutput = useMemo(() => {
+    if (selectedParagraphs.length === 0) return ''
+    const header = sourceImageName ? `> 来源图片：${sourceImageName}\n\n` : ''
+    return `${header}${selectedParagraphs.map((p) => p.text.trim()).join('\n')}`
+  }, [selectedParagraphs, sourceImageName])
+
+  const toggleParagraphSelection = useCallback((id: string) => {
+    setSelectedParagraphIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+
+  const handleSendSelectedToAi = useCallback(async () => {
+    if (selectedParagraphs.length === 0) {
+      tool.onToast('请先在「选择段落」中勾选要整理的段落', 'info')
+      return
+    }
+    try {
+      await window.api.sendPluginMaterialToAi({
+        id: `ocr-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sourcePluginId: tool.pluginId,
+        sourceLabel: sourceImageName ? `OCR 识别段落（${sourceImageName}）` : 'OCR 识别段落',
+        taskPreset: 'ocr-to-tasks',
+        instruction:
+          '请将下方勾选并校对过的 OCR 文字整理为清晰、可执行的 Markdown 待办清单（- [ ] 事项），保持原条目顺序，不要编造未出现的信息。',
+        items: selectedParagraphs.map((p, idx) => ({
+          id: p.id,
+          label: `段落 ${idx + 1}`,
+          text: p.text.trim()
+        })),
+        createdAt: Date.now()
+      })
+      tool.onToast(`已将所选 ${selectedParagraphs.length} 段文字送至 AI 助手确认（不含原图和文件路径）`, 'success')
+    } catch (err) {
+      tool.onToast(formatWorkbenchError(err, '发送至 AI 助手失败'), 'error')
+    }
+  }, [selectedParagraphs, sourceImageName, tool])
+
+  const activeOutput =
+    mode === 'paragraphs'
+      ? selectedParagraphsOutput
+      : mode === 'text'
+        ? text
+        : mode === 'markdown'
+          ? markdownTable
+          : table
 
   const leftImagePane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
@@ -706,29 +812,45 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             {/* Interactive Live Text bounding boxes */}
             {showOverlay && !cropMode && regions.length > 0 && (
               <div className="absolute inset-0 pointer-events-none">
-                {regions.map((reg, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    data-composite-row
-                    title={`点击复制：${reg.text}`}
-                    onClick={() =>
-                      void navigator.clipboard
-                        .writeText(reg.text)
-                        .then(
-                          () => tool.onToast(`已复制「${reg.text.slice(0, 28)}」`, 'success'),
-                          () => tool.onToast('复制失败', 'error')
-                        )
-                    }
-                    style={{
-                      left: `${reg.x * 100}%`,
-                      top: `${reg.y * 100}%`,
-                      width: `${reg.width * 100}%`,
-                      height: `${reg.height * 100}%`
-                    }}
-                    className="absolute pointer-events-auto border border-accent/50 bg-accent/10 hover:bg-accent/30 hover:border-accent rounded-sm transition-colors duration-[var(--mv-dur-fast)]"
-                  />
-                ))}
+                {regions.map((reg, idx) => {
+                  const isParaSelected = selectedRegionIndexSet.has(idx)
+                  const matchingPara = paragraphs.find((p) => p.regionIndex === idx)
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      data-composite-row
+                      title={
+                        mode === 'paragraphs'
+                          ? `${isParaSelected ? '取消勾选' : '勾选此段'}：${reg.text}`
+                          : `点击复制：${reg.text}`
+                      }
+                      onClick={() => {
+                        if (mode === 'paragraphs' && matchingPara) {
+                          toggleParagraphSelection(matchingPara.id)
+                          return
+                        }
+                        void navigator.clipboard
+                          .writeText(reg.text)
+                          .then(
+                            () => tool.onToast(`已复制「${reg.text.slice(0, 28)}」`, 'success'),
+                            () => tool.onToast('复制失败', 'error')
+                          )
+                      }}
+                      style={{
+                        left: `${reg.x * 100}%`,
+                        top: `${reg.y * 100}%`,
+                        width: `${reg.width * 100}%`,
+                        height: `${reg.height * 100}%`
+                      }}
+                      className={`absolute pointer-events-auto border rounded-sm transition-colors duration-[var(--mv-dur-fast)] ${
+                        isParaSelected
+                          ? 'border-accent bg-accent/30 ring-1 ring-accent'
+                          : 'border-accent/50 bg-accent/10 hover:bg-accent/30 hover:border-accent'
+                      }`}
+                    />
+                  )
+                })}
               </div>
             )}
             {/* Crop selection box */}
@@ -797,16 +919,42 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       />
 
       <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1.5 flex-wrap">
-        <SegmentedControl<'text' | 'markdown' | 'table'>
+        <SegmentedControl<'text' | 'paragraphs' | 'markdown' | 'table'>
           size="sm"
           value={mode}
           onChange={setMode}
           options={[
             { value: 'text', label: '纯文本' },
+            { value: 'paragraphs', label: `选择段落${selectedParagraphs.length ? ` (${selectedParagraphs.length})` : ''}` },
             { value: 'markdown', label: 'MD 表格' },
             { value: 'table', label: '表格视图' }
           ]}
         />
+        {mode === 'paragraphs' && (
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={paragraphs.length === 0}
+              icon={<CheckSquare className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => {
+                if (selectedParagraphIds.size === paragraphs.length) setSelectedParagraphIds(new Set())
+                else setSelectedParagraphIds(new Set(paragraphs.map((p) => p.id)))
+              }}
+            >
+              {selectedParagraphIds.size === paragraphs.length && paragraphs.length > 0 ? '取消全选' : '全选'}
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={selectedParagraphs.length === 0 || busy || reading}
+              icon={<ListChecks className="w-3 h-3" strokeWidth={2} />}
+              onClick={() => void handleSendSelectedToAi()}
+            >
+              整理成待办 (AI)
+            </Button>
+          </div>
+        )}
         {mode === 'text' && (
           <div className="flex items-center gap-1 flex-wrap ml-auto">
             <Sparkles className="w-3.5 h-3.5 text-accent mr-0.5 shrink-0" strokeWidth={1.75} />
@@ -846,7 +994,49 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         )}
       </div>
 
-      {mode === 'table' ? (
+      {mode === 'paragraphs' ? (
+        paragraphs.length > 0 ? (
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-window p-3 space-y-2">
+            <div className="text-caption text-tertiary">
+              勾选需要摘录或发给 AI 的段落（可直接修改错字；左侧图像识别框同步高亮；即使未配置 AI 模型也可复制或写入笔记）。
+            </div>
+            {paragraphs.map((para, idx) => {
+              const checked = selectedParagraphIds.has(para.id)
+              return (
+                <div
+                  key={para.id}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                    checked ? 'border-accent/60 bg-accent-soft/40' : 'border-separator/70 bg-window'
+                  }`}
+                >
+                  <Checkbox
+                    aria-label={`选择第 ${idx + 1} 段`}
+                    checked={checked}
+                    onChange={() => toggleParagraphSelection(para.id)}
+                  />
+                  <span className="text-caption text-tertiary tabular-nums shrink-0 w-5">{idx + 1}.</span>
+                  <input
+                    type="text"
+                    aria-label={`编辑第 ${idx + 1} 段文字`}
+                    value={para.text}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setParagraphs((prev) =>
+                        prev.map((item) => (item.id === para.id ? { ...item, text: val } : item))
+                      )
+                    }}
+                    className="flex-1 min-w-0 bg-transparent text-footnote text-primary focus:outline-none select-text"
+                  />
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
+            识别文字后可在此逐段勾选、校字并写入笔记或送入 AI 整理待办
+          </div>
+        )
+      ) : mode === 'table' ? (
         tableMatrix.length > 0 ? (
           <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-window p-2">
             <table className="w-full border-collapse text-caption">
@@ -940,6 +1130,16 @@ export default function OcrTool(tool: WorkbenchToolProps) {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {handoffSourcePluginId === 'builtin.folder-search' && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => tool.onSwitchPlugin('builtin.folder-search')}
+              >
+                返回文件搜索
+              </Button>
+            )}
             {busy ? (
               <Button
                 size="sm"

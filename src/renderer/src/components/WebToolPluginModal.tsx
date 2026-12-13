@@ -1,8 +1,9 @@
 import { getPluginPageGuide } from '../data/pageGuides'
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowUpRight, Check, Copy, Globe, Loader2, RotateCw } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, BookmarkPlus, Check, Copy, FileInput, FilePlus2, Globe, Loader2, RotateCw, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { WebToolPageState } from '@shared/workbenchTypes'
+import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
 import { Button, IconButton, PluginSheet, StandalonePluginContext } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
@@ -11,9 +12,15 @@ interface WebToolPluginModalProps {
   plugin: PluginManifest | null
   loadPage?: boolean
   plugins?: InstalledPluginRecord[]
+  hasActiveNote?: boolean
+  activeNoteTitle?: string | null
+  canCreateNote?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
+  onInsertToNote?: (markdown: string) => void | Promise<boolean | void>
+  onCreateNoteWithText?: (title: string, contentMd: string) => void | Promise<boolean | void>
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
 export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
@@ -21,14 +28,26 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   plugin,
   loadPage = true,
   plugins,
+  hasActiveNote = false,
+  activeNoteTitle = null,
+  canCreateNote = false,
   onClose,
   onSwitchPlugin,
-  onOpenPluginCenter
+  onOpenPluginCenter,
+  onInsertToNote,
+  onCreateNoteWithText,
+  onToast
 }) => {
   const visible = useContext(StandalonePluginContext)?.visible ?? open
   const [pageState, setPageState] = useState<WebToolPageState>({ status: 'loading' })
   const [slow, setSlow] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
+  const [saveOpen, setSaveOpen] = useState(false)
+  const [saveTitle, setSaveTitle] = useState('')
+  const [saveUrl, setSaveUrl] = useState('')
+  const [saveVersion, setSaveVersion] = useState('')
+  const [saveError, setSaveError] = useState('')
+  const [saving, setSaving] = useState(false)
   const viewportRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<number | null>(null)
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
@@ -86,6 +105,90 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
 
   if (!displayPlugin || !displayPlugin.webUrl) return null
   const address = pageState.url ?? displayPlugin.webUrl
+  const isDevDocs = displayPlugin.id === 'web.devdocs'
+  const isHomepage = isSameAsHomepageUrl(saveUrl || address, displayPlugin.webUrl)
+  const saveActionLabel = isDevDocs ? '保存本条文档到…' : '保存本页链接到…'
+  const targetNoteLabel = activeNoteTitle ? `插入《${activeNoteTitle}》` : '插入笔记'
+
+  const openSavePanel = async () => {
+    setSaveError('')
+    let liveUrl = address
+    let liveTitle = pageState.title?.trim() || displayPlugin.name
+    try {
+      const info = await window.api.getWebToolPageInfo?.()
+      if (info?.url) liveUrl = info.url
+      if (info?.title?.trim()) liveTitle = info.title.trim()
+    } catch {
+      // fall back to latest pageState
+    }
+    setSaveUrl(liveUrl)
+    setSaveTitle(liveTitle)
+    setSaveVersion('')
+    setSaveOpen(true)
+  }
+
+  const buildSaveResult = () =>
+    formatWebDocLinkMarkdown({
+      title: saveTitle,
+      url: saveUrl,
+      version: isDevDocs ? saveVersion : '',
+      isHomepageSource: isHomepage
+    })
+
+  const handleCopyDocLink = async () => {
+    const res = buildSaveResult()
+    if (!res.ok) {
+      setSaveError(res.error)
+      return
+    }
+    setSaveError('')
+    try {
+      await navigator.clipboard.writeText(res.markdown)
+      onToast?.('已复制 Markdown 链接', 'success')
+    } catch {
+      setSaveError('复制链接失败')
+    }
+  }
+
+  const handleInsertDocLink = async () => {
+    if (!onInsertToNote || !hasActiveNote || saving) return
+    const res = buildSaveResult()
+    if (!res.ok) {
+      setSaveError(res.error)
+      return
+    }
+    setSaveError('')
+    setSaving(true)
+    try {
+      const ok = await onInsertToNote(res.markdown)
+      if (ok !== false) {
+        setSaveOpen(false)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCreateNoteWithDocLink = async () => {
+    if (!onCreateNoteWithText || !canCreateNote || saving) return
+    const res = buildSaveResult()
+    if (!res.ok) {
+      setSaveError(res.error)
+      return
+    }
+    setSaveError('')
+    setSaving(true)
+    try {
+      const noteTitle = saveTitle.trim() || displayPlugin.name
+      const body = `# ${noteTitle}\n\n${res.markdown}\n`
+      const ok = await onCreateNoteWithText(noteTitle, body)
+      if (ok !== false) {
+        setSaveOpen(false)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const reload = () => {
     setSlow(false)
@@ -154,6 +257,14 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           </IconButton>
           <Button
             size="xs"
+            variant={saveOpen ? 'primary' : 'secondary'}
+            icon={<BookmarkPlus className="w-3 h-3" strokeWidth={1.75} />}
+            onClick={() => (saveOpen ? setSaveOpen(false) : void openSavePanel())}
+          >
+            {saveActionLabel}
+          </Button>
+          <Button
+            size="xs"
             variant="secondary"
             icon={<ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />}
             onClick={openExternal}
@@ -161,6 +272,102 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             浏览器打开
           </Button>
         </div>
+
+        {saveOpen && (
+          <div className="shrink-0 border-b border-separator bg-list/70 dark:bg-sidebar/60 px-3 py-2.5 space-y-2 text-caption">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-primary">
+                {isDevDocs ? '保存文档条目到笔记' : '保存网页链接到笔记'}
+              </span>
+              <IconButton size="xs" label="关闭保存面板" onClick={() => setSaveOpen(false)}>
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+            {isHomepage && (
+              <div className="rounded-md border border-warning/40 bg-warning-soft/60 px-2.5 py-1.5 text-warning">
+                当前地址仍停留在站点首页，可手动粘贴具体条目链接，或仅作为「参考站点来源」保存（不会标为具体条目直达）。
+              </div>
+            )}
+            {saveError && (
+              <div className="rounded-md border border-danger/40 bg-danger-soft/60 px-2.5 py-1.5 text-danger">
+                {saveError}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-secondary">条目名称（可编辑）</span>
+                <input
+                  type="text"
+                  value={saveTitle}
+                  onChange={(e) => setSaveTitle(e.target.value)}
+                  placeholder="输入文档标题…"
+                  className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent"
+                />
+              </label>
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-secondary">页面地址（含锚点片段）</span>
+                <input
+                  type="text"
+                  value={saveUrl}
+                  onChange={(e) => {
+                    setSaveUrl(e.target.value)
+                    setSaveError('')
+                  }}
+                  placeholder="https://…"
+                  className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
+                />
+              </label>
+            </div>
+            {isDevDocs && (
+              <label className="flex items-center gap-2">
+                <span className="text-secondary shrink-0">文档版本（可选，留空表示不标版本）：</span>
+                <input
+                  type="text"
+                  value={saveVersion}
+                  onChange={(e) => setSaveVersion(e.target.value)}
+                  placeholder="例如 React 19 / PostgreSQL 16"
+                  className="w-56 max-w-full h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent"
+                />
+              </label>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <span className="text-tertiary truncate">
+                目标：{hasActiveNote ? (activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记') : '主窗口当前无解锁笔记（可复制或新建笔记）'}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => void handleCopyDocLink()}
+                >
+                  复制链接
+                </Button>
+                {canCreateNote && onCreateNoteWithText && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={saving}
+                    icon={<FilePlus2 className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => void handleCreateNoteWithDocLink()}
+                  >
+                    另存为新笔记
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="primary"
+                  disabled={!hasActiveNote || !onInsertToNote || saving}
+                  title={hasActiveNote ? `保存到${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}` : '请先在主窗口打开或解锁一篇笔记'}
+                  icon={<FileInput className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => void handleInsertDocLink()}
+                >
+                  {saving ? '保存中…' : targetNoteLabel}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div ref={viewportRef} className="relative flex-1 min-h-0 overflow-hidden">
           {pageState.status === 'loading' && (

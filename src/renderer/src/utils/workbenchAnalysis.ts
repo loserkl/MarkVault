@@ -416,6 +416,93 @@ export interface DataComparisonRow {
   fields: { field: string; oldValue?: DataValue; newValue?: DataValue }[]
 }
 
+export interface DataComparisonDuplicate {
+  key: string
+  oldRowNumbers: number[]
+  newRowNumbers: number[]
+  reason: 'duplicate-key' | 'missing-key'
+}
+
+export interface DetailedDataComparisonResult {
+  rows: DataComparisonRow[]
+  duplicates: DataComparisonDuplicate[]
+}
+
+/**
+ * Compares two record arrays by keyColumn while isolating duplicate-key or missing-key rows
+ * into `duplicates` ("待核对") so ONLY unique-key rows enter deterministic added/changed/removed stats.
+ */
+export function compareDataRowsDetailed(
+  oldRecords: DataRow[],
+  newRecords: DataRow[],
+  keyColumn: string,
+  strict = false
+): DetailedDataComparisonResult {
+  const keyCol = keyColumn.trim()
+  if (!keyCol) throw new Error('请填写唯一主键字段，例如 id')
+
+  const indexAll = (records: DataRow[]) => {
+    const byKey = new Map<string, Array<{ rowNo: number; row: DataRow; displayKey: string }>>()
+    const missingRows: number[] = []
+    for (const [index, row] of records.entries()) {
+      const value = Object.hasOwn(row, keyCol) ? row[keyCol] : undefined
+      if (value == null || typeof value === 'object' || value === '') {
+        missingRows.push(index + 1)
+        continue
+      }
+      const key = strict ? JSON.stringify(value) : String(value)
+      const displayKey = strict && typeof value === 'string' ? JSON.stringify(value) : String(value)
+      const bucket = byKey.get(key) ?? []
+      bucket.push({ rowNo: index + 1, row, displayKey })
+      byKey.set(key, bucket)
+    }
+    return { byKey, missingRows }
+  }
+
+  const oldIdx = indexAll(oldRecords)
+  const newIdx = indexAll(newRecords)
+  const rows: DataComparisonRow[] = []
+  const duplicates: DataComparisonDuplicate[] = []
+
+  if (oldIdx.missingRows.length > 0 || newIdx.missingRows.length > 0) {
+    duplicates.push({
+      key: `（缺少主键 ${keyCol}）`,
+      oldRowNumbers: oldIdx.missingRows,
+      newRowNumbers: newIdx.missingRows,
+      reason: 'missing-key'
+    })
+  }
+
+  for (const key of new Set([...oldIdx.byKey.keys(), ...newIdx.byKey.keys()])) {
+    const oldList = oldIdx.byKey.get(key) ?? []
+    const newList = newIdx.byKey.get(key) ?? []
+    const displayKey = (oldList[0] ?? newList[0])!.displayKey
+
+    if (oldList.length > 1 || newList.length > 1) {
+      duplicates.push({
+        key: displayKey,
+        oldRowNumbers: oldList.map((e) => e.rowNo),
+        newRowNumbers: newList.map((e) => e.rowNo),
+        reason: 'duplicate-key'
+      })
+      continue
+    }
+
+    const oldRow = oldList[0]?.row
+    const newRow = newList[0]?.row
+    const fields = [...new Set([...Object.keys(oldRow ?? {}), ...Object.keys(newRow ?? {})])]
+      .filter((field) => !equivalent(oldRow?.[field], newRow?.[field], strict))
+      .map((field) => ({ field, oldValue: oldRow?.[field], newValue: newRow?.[field] }))
+    rows.push({
+      key: displayKey,
+      kind: !oldRow ? 'added' : !newRow ? 'removed' : fields.length ? 'changed' : 'same',
+      fields
+    })
+  }
+
+  return { rows, duplicates }
+}
+
 export function compareDataRows(oldRecords: DataRow[], newRecords: DataRow[], keyColumn: string, strict = false): DataComparisonRow[] {
   const keyCol = keyColumn.trim()
   function indexRows(rows: DataRow[], side: string): Map<string, DataRow> {

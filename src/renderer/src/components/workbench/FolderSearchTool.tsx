@@ -16,15 +16,19 @@ import {
   CheckSquare,
   Copy,
   ExternalLink,
+  Eye,
   File,
   FileDiff,
   Folder,
   FolderOpen,
   FolderSearch,
+  GitCompareArrows,
   Keyboard,
   MoreHorizontal,
+  Paperclip,
   RefreshCw,
   RotateCcw,
+  ScanText,
   Search,
   X
 } from 'lucide-react'
@@ -32,13 +36,18 @@ import {
   computeRelativeSearchPath,
   describeSearchEntryActions,
   getParentDirLabel,
-  isComparableDocumentPath
+  getSearchPreviewKind,
+  isAttachableSearchEntry,
+  isComparableDataPath,
+  isComparableDocumentPath,
+  isOcrImagePath
 } from '@shared/folderSearchActions'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '@shared/workbenchPlugins'
 import {
   PATH_SEARCH_QUERY_LIMIT,
   type DocumentDiffHandoffFile,
   type FolderSearchOpenMode,
+  type FolderSearchPreviewResult,
   type PathSearchMatch,
   type PathSearchResult
 } from '@shared/workbenchTypes'
@@ -55,15 +64,22 @@ import {
 } from '../../ui'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
-import type { WorkbenchToolProps } from './WorkbenchLayout'
+import { formatByteCount, type WorkbenchToolProps } from './WorkbenchLayout'
 
 const PluginShortcutDialog = lazy(() => import('../PluginShortcutDialog'))
 const DOC_DIFF_PLUGIN_ID = 'builtin.document-diff'
+const DATA_COMPARE_PLUGIN_ID = 'builtin.data-compare'
+const OCR_PLUGIN_ID = 'builtin.ocr-tool'
 
 interface MenuAnchorState {
   entry: PathSearchMatch
   anchorEl: HTMLElement | null
   anchorPoint: { x: number; y: number } | null
+}
+
+interface CompareConfirmState {
+  targetKind: 'document-diff' | 'data-compare'
+  files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile]
 }
 
 function messageFor(error: unknown, fallback: string): string {
@@ -99,12 +115,25 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const [resultsEvicted, setResultsEvicted] = useState(false)
   const [shortcutOpen, setShortcutOpen] = useState(false)
 
-  // Multi-select & Document Diff handoff state
+  // Multi-select & cross-plugin handoff state (Document Diff + Data Compare + OCR)
   const [multiSelect, setMultiSelect] = useState(false)
   const [selectedEntries, setSelectedEntries] = useState<PathSearchMatch[]>([])
-  const [diffConfirmOrder, setDiffConfirmOrder] = useState<[DocumentDiffHandoffFile, DocumentDiffHandoffFile] | null>(null)
+  const [compareConfirm, setCompareConfirm] = useState<CompareConfirmState | null>(null)
   const [handoffBusy, setHandoffBusy] = useState(false)
-  const [installingDiff, setInstallingDiff] = useState(false)
+  const [installingTargetId, setInstallingTargetId] = useState<string | null>(null)
+
+  // Inline Preview state (strictly single-file, on-demand, zero stale render on cancel)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewEntry, setPreviewEntry] = useState<PathSearchMatch | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewData, setPreviewData] = useState<FolderSearchPreviewResult | null>(null)
+  const [previewError, setPreviewError] = useState('')
+  const previewSeqRef = useRef(0)
+
+  // Attachment confirmation & dedupe state
+  const [attachConfirmEntry, setAttachConfirmEntry] = useState<PathSearchMatch | null>(null)
+  const [attaching, setAttaching] = useState(false)
+  const attachRequestIdRef = useRef<string | null>(null)
 
   // Context / More menu & responsive width
   const [menuState, setMenuState] = useState<MenuAnchorState | null>(null)
@@ -138,19 +167,19 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const resultStale = hasQuery && resultQueryKey !== currentQueryKey
 
   const plugin = tool.plugins.find(({ manifest }) => manifest.id === tool.pluginId)?.manifest
-  const docDiffRecord = useMemo(
-    () => tool.plugins.find(({ manifest }) => manifest.id === DOC_DIFF_PLUGIN_ID) ?? null,
+  const pluginById = useMemo(
+    () => new Map(tool.plugins.map((rec) => [rec.manifest.id, rec] as const)),
     [tool.plugins]
   )
-  const docDiffManifest = useMemo(
-    () => WORKBENCH_PLUGIN_MANIFESTS.find((m) => m.id === DOC_DIFF_PLUGIN_ID) ?? null,
+  const manifestById = useMemo(
+    () => new Map(WORKBENCH_PLUGIN_MANIFESTS.map((m) => [m.id, m] as const)),
     []
   )
 
   const selectedPathSet = useMemo(() => new Set(selectedEntries.map((entry) => entry.path)), [selectedEntries])
   const actionMeta = useMemo(() => describeSearchEntryActions(selected, isMac), [selected, isMac])
 
-  const comparablePair: [PathSearchMatch, PathSearchMatch] | null = useMemo(() => {
+  const comparableDocPair: [PathSearchMatch, PathSearchMatch] | null = useMemo(() => {
     if (selectedEntries.length !== 2) return null
     const [first, second] = selectedEntries
     if (
@@ -164,7 +193,20 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     return null
   }, [selectedEntries])
 
-  // Track width for narrow-window button collapsing into "更多"
+  const comparableDataPair: [PathSearchMatch, PathSearchMatch] | null = useMemo(() => {
+    if (selectedEntries.length !== 2) return null
+    const [first, second] = selectedEntries
+    if (
+      first.kind === 'file' &&
+      second.kind === 'file' &&
+      isComparableDataPath(first.path) &&
+      isComparableDataPath(second.path)
+    ) {
+      return [first, second]
+    }
+    return null
+  }, [selectedEntries])
+
   useEffect(() => {
     const el = containerRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
@@ -174,6 +216,59 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
+
+  const closePreview = useCallback((restoreRowFocus = false) => {
+    previewSeqRef.current += 1
+    setPreviewOpen(false)
+    setPreviewLoading(false)
+    setPreviewData(null)
+    setPreviewError('')
+    setPreviewEntry(null)
+    void window.api.cancelWorkbenchJob?.().catch(() => undefined)
+    if (restoreRowFocus) {
+      requestAnimationFrame(() => {
+        const rowEl = document.getElementById(`${listId}-${activeIndex}`)
+        rowEl?.focus({ preventScroll: true })
+      })
+    }
+  }, [activeIndex, listId])
+
+  const openPreview = useCallback(async (entry: PathSearchMatch) => {
+    if (!getSearchPreviewKind(entry)) return
+    const seq = ++previewSeqRef.current
+    setMenuState(null)
+    setPreviewEntry(entry)
+    setPreviewOpen(true)
+    setPreviewLoading(true)
+    setPreviewError('')
+    setPreviewData(null)
+    try {
+      const data = await window.api.previewWorkbenchSearchResult(entry.path)
+      if (previewSeqRef.current !== seq) return
+      setPreviewData(data)
+    } catch (failure) {
+      if (previewSeqRef.current !== seq) return
+      setPreviewError(messageFor(failure, '无法预览该文件'))
+    } finally {
+      if (previewSeqRef.current === seq) {
+        setPreviewLoading(false)
+      }
+    }
+  }, [])
+
+  // Layered Escape: capture phase so preview closes and returns focus to the same row before Sheet closes
+  useEffect(() => {
+    if (!previewOpen) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closePreview(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [closePreview, previewOpen])
 
   const clearResult = useCallback(() => {
     setResult(null)
@@ -189,10 +284,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     setComposing(false)
     setMultiSelect(false)
     setSelectedEntries([])
-    setDiffConfirmOrder(null)
+    setCompareConfirm(null)
+    setAttachConfirmEntry(null)
     setMenuState(null)
+    closePreview(false)
     clearResult()
-  }, [clearResult])
+  }, [clearResult, closePreview])
 
   useEffect(() => {
     if (!visible) {
@@ -211,7 +308,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         }
       },
       trim: (mode) => {
-        // Never wipe user's query or active IME composition; on unfocused deep trim release only re-queryable results
         if (mode === 'deep' && !document.hasFocus() && !composingRef.current) {
           if (resultRef.current) {
             savedScrollTopRef.current = listRef.current?.scrollTop ?? null
@@ -257,15 +353,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           setError('')
           setResult(next)
           setResultQueryKey(reqKey)
-          // Preserve active item & still-present selections cleanly across rehydration/refreshes
           const nextByPath = new Map(next.items.map((item) => [item.path, item]))
-          if (savedSelectedPathsRef.current.length > 0) {
+          if (savedSelectedPathsRef.current.length > 0 && rehydrateSeq > 0) {
             const kept = savedSelectedPathsRef.current
               .map((p) => nextByPath.get(p))
               .filter((entry): entry is PathSearchMatch => Boolean(entry))
-            if (kept.length > 0 && rehydrateSeq > 0) {
-              setSelectedEntries(kept)
-            }
+            if (kept.length > 0) setSelectedEntries(kept)
           }
           const prevActivePath = activePathRef.current
           const restoredIdx = prevActivePath ? next.items.findIndex((item) => item.path === prevActivePath) : -1
@@ -298,12 +391,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     setActionError('')
     setError('')
     setMenuState(null)
+    if (previewOpen) closePreview(false)
     if (!value.trim()) {
       clearResult()
       setQuery(value)
       return
     }
-    // Keep previous results rendered while typing to prevent blank-frame flicker; actions remain guarded until fresh results settle
     setResultsEvicted(false)
     setQuery(value)
   }
@@ -316,12 +409,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       setMenuState(null)
       setActionError('')
       setError('')
+      if (previewOpen) closePreview(false)
       setResultsEvicted(false)
       setResultQueryKey('')
       setDirectory(nextDir)
       inputRef.current?.focus({ preventScroll: true })
     },
-    [directory]
+    [closePreview, directory, previewOpen]
   )
 
   const chooseDirectory = async () => {
@@ -366,9 +460,178 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     [tool]
   )
 
+  const ensurePluginReady = useCallback(
+    async (targetPluginId: string, label: string): Promise<boolean> => {
+      const rec = pluginById.get(targetPluginId)
+      if (!rec) {
+        const manifest = manifestById.get(targetPluginId)
+        if (!manifest || !tool.onInstallManifest) {
+          tool.onToast(`请在插件中心安装「${label}」插件`, 'info')
+          tool.onOpenPluginCenter()
+          return false
+        }
+        setInstallingTargetId(targetPluginId)
+        try {
+          return await tool.onInstallManifest(manifest)
+        } finally {
+          setInstallingTargetId(null)
+        }
+      }
+      if (!rec.enabled) {
+        if (!tool.onTogglePluginEnabled) {
+          tool.onToast(`请在插件中心启用「${label}」插件`, 'info')
+          tool.onOpenPluginCenter()
+          return false
+        }
+        setInstallingTargetId(targetPluginId)
+        try {
+          await tool.onTogglePluginEnabled(targetPluginId, true)
+          return true
+        } finally {
+          setInstallingTargetId(null)
+        }
+      }
+      return true
+    },
+    [manifestById, pluginById, tool]
+  )
+
+  const handleTriggerCompareFlow = useCallback(
+    async (kind: 'document-diff' | 'data-compare', pair: [PathSearchMatch, PathSearchMatch]) => {
+      if (installingTargetId) return
+      setActionError('')
+      const targetId = kind === 'document-diff' ? DOC_DIFF_PLUGIN_ID : DATA_COMPARE_PLUGIN_ID
+      const label = kind === 'document-diff' ? '文档对比' : '数据比对'
+      const ready = await ensurePluginReady(targetId, label)
+      if (!ready) return
+      setCompareConfirm({
+        targetKind: kind,
+        files: [toHandoffFile(pair[0]), toHandoffFile(pair[1])]
+      })
+    },
+    [ensurePluginReady, installingTargetId]
+  )
+
+  const handleConfirmCompareHandoff = useCallback(async () => {
+    if (!compareConfirm || handoffBusy) return
+    setHandoffBusy(true)
+    setActionError('')
+    try {
+      const checks = await window.api.checkWorkbenchPathsExist([
+        compareConfirm.files[0].path,
+        compareConfirm.files[1].path
+      ])
+      const missing = checks.filter((c) => !c.exists || c.kind !== 'file')
+      if (missing.length > 0) {
+        const missingPaths = new Set(missing.map((m) => m.path))
+        const missingNames = compareConfirm.files
+          .filter((f) => missingPaths.has(f.path))
+          .map((f) => `「${f.name}」（${f.parentDir}）`)
+        const msg = `失效项已移动或不可读取：${missingNames.join('、')}；其余勾选项已保留`
+        setActionError(msg)
+        tool.onToast(msg, 'error')
+        setSelectedEntries((prev) => prev.filter((item) => !missingPaths.has(item.path)))
+        setCompareConfirm(null)
+        return
+      }
+      const targetPluginId =
+        compareConfirm.targetKind === 'document-diff' ? DOC_DIFF_PLUGIN_ID : DATA_COMPARE_PLUGIN_ID
+      const payload = {
+        id: `handoff-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        kind:
+          compareConfirm.targetKind === 'document-diff'
+            ? ('document-diff-files' as const)
+            : ('data-compare-files' as const),
+        sourcePluginId: tool.pluginId,
+        files: compareConfirm.files,
+        createdAt: Date.now()
+      }
+      if (tool.onOpenPluginWithHandoff) {
+        const opened = await tool.onOpenPluginWithHandoff(targetPluginId, payload)
+        if (opened) setCompareConfirm(null)
+      } else {
+        await window.api.openPluginWindow(targetPluginId, { handoff: payload })
+        setCompareConfirm(null)
+      }
+    } catch (failure) {
+      const msg = messageFor(failure, '发送至对比工具失败')
+      setActionError(msg)
+      tool.onToast(msg, 'error')
+    } finally {
+      setHandoffBusy(false)
+    }
+  }, [compareConfirm, handoffBusy, tool])
+
+  const handleSendImageToOcr = useCallback(
+    async (entry: PathSearchMatch) => {
+      if (!isOcrImagePath(entry.path) || handoffBusy || installingTargetId) return
+      setMenuState(null)
+      setActionError('')
+      const ready = await ensurePluginReady(OCR_PLUGIN_ID, 'OCR 文字识别')
+      if (!ready) return
+      setHandoffBusy(true)
+      try {
+        const [check] = await window.api.checkWorkbenchPathsExist([entry.path])
+        if (!check?.exists || check.kind !== 'file') {
+          const msg = `图片「${entry.name}」已移动或无法访问`
+          setActionError(msg)
+          tool.onToast(msg, 'error')
+          return
+        }
+        const payload = {
+          id: `ocr-handoff-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          kind: 'ocr-image-file' as const,
+          sourcePluginId: tool.pluginId,
+          file: toHandoffFile(entry),
+          createdAt: Date.now()
+        }
+        if (tool.onOpenPluginWithHandoff) {
+          await tool.onOpenPluginWithHandoff(OCR_PLUGIN_ID, payload)
+        } else {
+          await window.api.openPluginWindow(OCR_PLUGIN_ID, { handoff: payload })
+        }
+      } catch (failure) {
+        const msg = messageFor(failure, '发送到 OCR 文字识别失败')
+        setActionError(msg)
+        tool.onToast(msg, 'error')
+      } finally {
+        setHandoffBusy(false)
+      }
+    },
+    [ensurePluginReady, handoffBusy, installingTargetId, tool]
+  )
+
+  const handleConfirmAttachToNote = useCallback(async () => {
+    if (!attachConfirmEntry || attaching) return
+    setAttaching(true)
+    setActionError('')
+    const requestId =
+      attachRequestIdRef.current ?? `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    attachRequestIdRef.current = requestId
+    try {
+      const res = await window.api.insertWorkbenchSearchAttachment(attachConfirmEntry.path, requestId)
+      if (res.ok) {
+        const noteName = tool.activeNoteTitle?.trim() ? `《${tool.activeNoteTitle.trim()}》` : '当前笔记'
+        tool.onToast(`已将「${attachConfirmEntry.name}」复制到笔记库并插入${noteName}`, 'success')
+        setAttachConfirmEntry(null)
+        attachRequestIdRef.current = null
+      } else {
+        const msg = res.error || '插入附件失败（已清理未引用附件）'
+        setActionError(msg)
+        tool.onToast(msg, 'error')
+      }
+    } catch (failure) {
+      const msg = messageFor(failure, '插入附件失败')
+      setActionError(msg)
+      tool.onToast(msg, 'error')
+    } finally {
+      setAttaching(false)
+    }
+  }, [attachConfirmEntry, attaching, tool])
+
   const toggleSelection = useCallback((entry: PathSearchMatch) => {
     setActionError('')
-    setDiffConfirmOrder(null)
+    setCompareConfirm(null)
     setSelectedEntries((prev) => {
       const exists = prev.some((item) => item.path === entry.path)
       if (exists) return prev.filter((item) => item.path !== entry.path)
@@ -379,11 +642,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const exitMultiSelect = useCallback(() => {
     setMultiSelect(false)
     setSelectedEntries([])
-    setDiffConfirmOrder(null)
+    setCompareConfirm(null)
   }, [])
 
   const openEntryMenu = useCallback(
     (entry: PathSearchMatch, anchorEl: HTMLElement | null, anchorPoint: { x: number; y: number } | null) => {
+      // Never read file contents when opening the context/More menu
       setMenuState({ entry, anchorEl, anchorPoint })
     },
     []
@@ -394,90 +658,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     setActiveIndex(index)
     openEntryMenu(entry, null, { x: event.clientX, y: event.clientY })
   }
-
-  const handleTriggerDiffFlow = useCallback(async () => {
-    if (!comparablePair || installingDiff) return
-    setActionError('')
-    // Ensure Document Diff plugin is installed & enabled before confirming left/right
-    if (!docDiffRecord) {
-      if (!docDiffManifest || !tool.onInstallManifest) {
-        tool.onToast('请在插件中心安装「文档对比」插件', 'info')
-        tool.onOpenPluginCenter()
-        return
-      }
-      setInstallingDiff(true)
-      try {
-        const ok = await tool.onInstallManifest(docDiffManifest)
-        if (!ok) return
-        setDiffConfirmOrder([toHandoffFile(comparablePair[0]), toHandoffFile(comparablePair[1])])
-      } finally {
-        setInstallingDiff(false)
-      }
-      return
-    }
-    if (!docDiffRecord.enabled) {
-      if (!tool.onTogglePluginEnabled) {
-        tool.onToast('请在插件中心启用「文档对比」插件', 'info')
-        tool.onOpenPluginCenter()
-        return
-      }
-      setInstallingDiff(true)
-      try {
-        await tool.onTogglePluginEnabled(DOC_DIFF_PLUGIN_ID, true)
-        setDiffConfirmOrder([toHandoffFile(comparablePair[0]), toHandoffFile(comparablePair[1])])
-      } finally {
-        setInstallingDiff(false)
-      }
-      return
-    }
-    setDiffConfirmOrder([toHandoffFile(comparablePair[0]), toHandoffFile(comparablePair[1])])
-  }, [comparablePair, docDiffManifest, docDiffRecord, installingDiff, tool])
-
-  const handleConfirmDiffHandoff = useCallback(async () => {
-    if (!diffConfirmOrder || handoffBusy) return
-    setHandoffBusy(true)
-    setActionError('')
-    try {
-      const checks = await window.api.checkWorkbenchPathsExist([
-        diffConfirmOrder[0].path,
-        diffConfirmOrder[1].path
-      ])
-      const missing = checks.filter((c) => !c.exists || c.kind !== 'file')
-      if (missing.length > 0) {
-        const missingPaths = new Set(missing.map((m) => m.path))
-        const missingNames = diffConfirmOrder
-          .filter((f) => missingPaths.has(f.path))
-          .map((f) => `「${f.name}」（${f.parentDir}）`)
-        const msg = `失效项已移动或不可读取：${missingNames.join('、')}；其余勾选项已保留`
-        setActionError(msg)
-        tool.onToast(msg, 'error')
-        // Keep the remaining valid item selected while clearing the broken confirmation strip
-        setSelectedEntries((prev) => prev.filter((item) => !missingPaths.has(item.path)))
-        setDiffConfirmOrder(null)
-        return
-      }
-      const payload = {
-        id: `handoff-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        kind: 'document-diff-files' as const,
-        sourcePluginId: tool.pluginId,
-        files: diffConfirmOrder,
-        createdAt: Date.now()
-      }
-      if (tool.onOpenPluginWithHandoff) {
-        const opened = await tool.onOpenPluginWithHandoff(DOC_DIFF_PLUGIN_ID, payload)
-        if (opened) setDiffConfirmOrder(null)
-      } else {
-        await window.api.openPluginWindow(DOC_DIFF_PLUGIN_ID, { handoff: payload })
-        setDiffConfirmOrder(null)
-      }
-    } catch (failure) {
-      const msg = messageFor(failure, '发送至文档对比失败')
-      setActionError(msg)
-      tool.onToast(msg, 'error')
-    } finally {
-      setHandoffBusy(false)
-    }
-  }, [diffConfirmOrder, handoffBusy, tool])
 
   const handleQueryKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -528,10 +708,18 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       }
       return
     }
-    if (event.key === ' ' && multiSelect) {
-      event.preventDefault()
-      toggleSelection(item)
-      return
+    if (event.key === ' ') {
+      if (multiSelect) {
+        event.preventDefault()
+        toggleSelection(item)
+        return
+      }
+      if (!resultStale && getSearchPreviewKind(item)) {
+        event.preventDefault()
+        if (previewOpen && previewEntry?.path === item.path) closePreview(true)
+        else void openPreview(item)
+        return
+      }
     }
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault()
@@ -544,19 +732,22 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
   }
 
-  const diffActionLabel = !docDiffRecord
-    ? installingDiff
-      ? '正在安装文档对比…'
-      : '安装文档对比…'
-    : !docDiffRecord.enabled
-      ? installingDiff
-        ? '正在启用文档对比…'
-        : '启用文档对比…'
-      : '对比这两份文档'
+  const pluginButtonLabel = (targetId: string, name: string, actionVerb: string) => {
+    const rec = pluginById.get(targetId)
+    if (!rec) return installingTargetId === targetId ? `正在安装${name}…` : `安装${name}…`
+    if (!rec.enabled) return installingTargetId === targetId ? `正在启用${name}…` : `启用${name}…`
+    return actionVerb
+  }
 
   const menuEntry = menuState?.entry
   const menuMeta = menuEntry ? describeSearchEntryActions(menuEntry, isMac) : null
   const menuRelativePath = menuEntry ? computeRelativeSearchPath(menuEntry.path, directory) : null
+  const menuPreviewable = Boolean(getSearchPreviewKind(menuEntry))
+  const menuOcrImage = Boolean(menuEntry && menuEntry.kind === 'file' && isOcrImagePath(menuEntry.path))
+  const menuAttachable = isAttachableSearchEntry(menuEntry, isMac)
+  const attachMenuLabel = tool.activeNoteTitle?.trim()
+    ? `作为附件插入《${tool.activeNoteTitle.trim()}》…`
+    : '作为附件插入当前笔记…'
 
   return (
     <PluginSheet
@@ -567,12 +758,16 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       onClose={tool.onClose}
       onPrimary={() => {
         if (resultStale) return
-        if (diffConfirmOrder) {
-          void handleConfirmDiffHandoff()
+        if (compareConfirm) {
+          void handleConfirmCompareHandoff()
           return
         }
-        if (multiSelect && comparablePair) {
-          void handleTriggerDiffFlow()
+        if (multiSelect && comparableDocPair) {
+          void handleTriggerCompareFlow('document-diff', comparableDocPair)
+          return
+        }
+        if (multiSelect && comparableDataPair) {
+          void handleTriggerCompareFlow('data-compare', comparableDataPair)
           return
         }
         if (selected) void runOpenAction(selected, 'default')
@@ -616,9 +811,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             placeholder="文件名、路径或空格分隔关键词（如 合同 docx）"
             value={query}
             onValueChange={changeQuery}
-            onCompositionStart={() => {
-              setComposing(true)
-            }}
+            onCompositionStart={() => setComposing(true)}
             onCompositionEnd={(event) => {
               setComposing(false)
               changeQuery(event.currentTarget.value)
@@ -684,7 +877,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           )}
         </div>
 
-        <div className="relative min-h-0 flex-1 bg-window">
+        {/* Main Body: Results List + Optional On-Demand Inline Preview Drawer */}
+        <div className="relative min-h-0 flex-1 flex bg-window overflow-hidden">
           <div
             ref={listRef}
             id={listId}
@@ -692,7 +886,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             aria-label="搜索结果"
             aria-multiselectable={multiSelect}
             aria-busy={queryPending}
-            className={`h-full overflow-y-auto overflow-x-hidden mv-thin-scroll px-2 py-1.5 transition-opacity ${
+            className={`min-w-0 flex-1 h-full overflow-y-auto overflow-x-hidden mv-thin-scroll px-2 py-1.5 transition-opacity ${
               resultStale && items.length > 0 ? 'opacity-60' : ''
             }`}
           >
@@ -759,6 +953,76 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               )
             })}
           </div>
+
+          {previewOpen && previewEntry && (
+            <div className="w-[46%] min-w-[230px] max-w-[420px] shrink-0 border-l border-separator bg-list/40 dark:bg-sidebar/30 flex flex-col overflow-hidden">
+              <div className="h-9 shrink-0 px-3 border-b border-separator/70 flex items-center justify-between gap-2 text-caption">
+                <span className="font-semibold text-primary truncate" title={previewEntry.path}>
+                  预览 · {previewEntry.name}
+                </span>
+                <IconButton size="xs" label="关闭预览 (Esc)" onClick={() => closePreview(true)}>
+                  <X size={14} strokeWidth={1.75} />
+                </IconButton>
+              </div>
+              <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3">
+                {previewLoading ? (
+                  <div className="h-full flex items-center justify-center text-caption text-secondary">
+                    正在读取预览…
+                  </div>
+                ) : previewError ? (
+                  <div className="space-y-2 text-caption text-secondary">
+                    <p role="alert" className="text-danger">{previewError}</p>
+                    <div className="flex items-center gap-1.5">
+                      <Button size="xs" variant="secondary" onClick={() => void runOpenAction(previewEntry, 'reveal')}>
+                        定位
+                      </Button>
+                      <Button size="xs" variant="primary" onClick={() => void runOpenAction(previewEntry, 'open')}>
+                        打开文件
+                      </Button>
+                    </div>
+                  </div>
+                ) : previewData?.kind === 'image' ? (
+                  <div className="space-y-2">
+                    <div className="rounded-lg border border-separator/70 bg-window p-1.5 flex items-center justify-center">
+                      <img
+                        src={previewData.dataUrl}
+                        alt={previewData.name}
+                        className="max-w-full max-h-[300px] object-contain rounded-sm"
+                      />
+                    </div>
+                    <div className="text-caption text-tertiary tabular-nums">
+                      {previewData.width} × {previewData.height} · {formatByteCount(previewData.bytes)}
+                      {previewData.truncated ? '（已缩放缩略图）' : ''}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        icon={<ScanText size={13} strokeWidth={1.75} />}
+                        onClick={() => void handleSendImageToOcr(previewEntry)}
+                      >
+                        {pluginButtonLabel(OCR_PLUGIN_ID, 'OCR', '识别文字')}
+                      </Button>
+                      <Button size="xs" variant="secondary" onClick={() => void runOpenAction(previewEntry, 'open')}>
+                        打开文件
+                      </Button>
+                    </div>
+                  </div>
+                ) : previewData?.kind === 'text' ? (
+                  <div className="space-y-2">
+                    <div className="text-caption text-tertiary tabular-nums">
+                      {formatByteCount(previewData.bytes)}
+                      {previewData.truncated ? ' · 仅显示前 16 KB 片段' : ''}
+                    </div>
+                    <pre className="p-2.5 rounded-lg border border-separator/70 bg-window font-mono text-caption text-primary whitespace-pre-wrap break-words select-text leading-relaxed">
+                      {previewData.text || '（文件内容为空）'}
+                    </pre>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          )}
+
           {!items.length && (
             <div
               className={`${
@@ -793,16 +1057,61 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           )}
         </div>
 
-        {/* Left/Right version confirmation bar before sending to Document Diff */}
-        {diffConfirmOrder && (
+        {/* Attachment Insert Confirmation Strip */}
+        {attachConfirmEntry && (
+          <div className="shrink-0 border-t border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-caption">
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-primary truncate">
+                将「{attachConfirmEntry.name}」复制到当前笔记库并插入
+                {tool.activeNoteTitle?.trim() ? `《${tool.activeNoteTitle.trim()}》` : '当前笔记'}
+              </div>
+              <div className="text-tertiary">
+                这会复制文件为独立笔记附件（与「复制本机路径」不同）；若写入失败将自动清理新建文件。
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={attaching}
+                onClick={() => {
+                  setAttachConfirmEntry(null)
+                  attachRequestIdRef.current = null
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={attaching || !tool.hasActiveNote}
+                icon={<Paperclip size={13} strokeWidth={1.75} />}
+                onClick={() => void handleConfirmAttachToNote()}
+              >
+                {attaching ? '正在复制并插入…' : tool.hasActiveNote ? '确认作为附件插入' : '请先在主窗口打开可编辑笔记'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Left/Right Version Confirmation Bar (Document Diff OR Data Compare) */}
+        {compareConfirm && (
           <div className="shrink-0 border-t border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2 text-caption">
-              <span className="font-semibold text-primary">确认文档对比版本（左旧右新）</span>
+              <span className="font-semibold text-primary">
+                {compareConfirm.targetKind === 'document-diff'
+                  ? '确认文档对比版本（左旧右新）'
+                  : '确认数据比对来源（左旧右新）'}
+              </span>
               <Button
                 size="xs"
                 variant="secondary"
                 icon={<ArrowLeftRight size={13} strokeWidth={1.75} />}
-                onClick={() => setDiffConfirmOrder((prev) => (prev ? [prev[1], prev[0]] : null))}
+                onClick={() =>
+                  setCompareConfirm((prev) =>
+                    prev ? { ...prev, files: [prev.files[1], prev.files[0]] } : null
+                  )
+                }
               >
                 交换左右
               </Button>
@@ -811,32 +1120,38 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5 text-caption">
                   <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-medium shrink-0">旧版</span>
-                  <span className="font-medium text-primary truncate">{diffConfirmOrder[0].name}</span>
+                  <span className="font-medium text-primary truncate">{compareConfirm.files[0].name}</span>
                 </div>
-                <div className="truncate text-caption text-tertiary mt-0.5" title={diffConfirmOrder[0].parentDir}>
-                  {diffConfirmOrder[0].parentDir}
+                <div className="truncate text-caption text-tertiary mt-0.5" title={compareConfirm.files[0].parentDir}>
+                  {compareConfirm.files[0].parentDir}
                 </div>
               </div>
               <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
                 <div className="flex items-center gap-1.5 text-caption">
                   <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success font-medium shrink-0">新版</span>
-                  <span className="font-medium text-primary truncate">{diffConfirmOrder[1].name}</span>
+                  <span className="font-medium text-primary truncate">{compareConfirm.files[1].name}</span>
                 </div>
-                <div className="truncate text-caption text-tertiary mt-0.5" title={diffConfirmOrder[1].parentDir}>
-                  {diffConfirmOrder[1].parentDir}
+                <div className="truncate text-caption text-tertiary mt-0.5" title={compareConfirm.files[1].parentDir}>
+                  {compareConfirm.files[1].parentDir}
                 </div>
               </div>
             </div>
             <div className="flex items-center justify-end gap-1.5">
-              <Button size="xs" variant="secondary" disabled={handoffBusy} onClick={() => setDiffConfirmOrder(null)}>
+              <Button size="xs" variant="secondary" disabled={handoffBusy} onClick={() => setCompareConfirm(null)}>
                 取消
               </Button>
               <Button
                 size="xs"
                 variant="primary"
                 disabled={handoffBusy}
-                icon={<FileDiff size={13} strokeWidth={1.75} />}
-                onClick={() => void handleConfirmDiffHandoff()}
+                icon={
+                  compareConfirm.targetKind === 'document-diff' ? (
+                    <FileDiff size={13} strokeWidth={1.75} />
+                  ) : (
+                    <GitCompareArrows size={13} strokeWidth={1.75} />
+                  )
+                }
+                onClick={() => void handleConfirmCompareHandoff()}
               >
                 {handoffBusy ? '正在校验文件…' : '开始对比'}
               </Button>
@@ -857,10 +1172,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             {multiSelect ? (
               <span>
                 已选 {selectedEntries.length} 项
-                {selectedEntries.length === 2 && !comparablePair ? '（需两份 MD / TXT / DOCX 文档才可对比）' : ' · 空格勾选 · Esc 退出'}
+                {selectedEntries.length === 2 && !comparableDocPair && !comparableDataPair
+                  ? '（需同为两份文档或两份数据表才可对比）'
+                  : ' · 空格勾选 · Esc 退出'}
               </span>
             ) : (
-              selected && <span>↑ ↓ 选择 · Enter {actionMeta.enterHint}</span>
+              selected && (
+                <span>
+                  ↑ ↓ 选择 · Enter {actionMeta.enterHint}
+                  {getSearchPreviewKind(selected) ? ' · 空格预览' : ''}
+                </span>
+              )
             )}
           </div>
 
@@ -870,15 +1192,26 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 <Button size="sm" variant="secondary" onClick={exitMultiSelect}>
                   退出多选
                 </Button>
-                {comparablePair && (
+                {comparableDocPair && (
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={installingDiff || handoffBusy}
+                    disabled={Boolean(installingTargetId) || handoffBusy}
                     icon={<FileDiff size={14} strokeWidth={1.75} />}
-                    onClick={() => void handleTriggerDiffFlow()}
+                    onClick={() => void handleTriggerCompareFlow('document-diff', comparableDocPair)}
                   >
-                    {diffActionLabel}
+                    {pluginButtonLabel(DOC_DIFF_PLUGIN_ID, '文档对比', '对比这两份文档')}
+                  </Button>
+                )}
+                {comparableDataPair && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={Boolean(installingTargetId) || handoffBusy}
+                    icon={<GitCompareArrows size={14} strokeWidth={1.75} />}
+                    onClick={() => void handleTriggerCompareFlow('data-compare', comparableDataPair)}
+                  >
+                    {pluginButtonLabel(DATA_COMPARE_PLUGIN_ID, '数据比对', '对比这两份数据')}
                   </Button>
                 )}
               </>
@@ -949,7 +1282,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         anchorEl={menuState?.anchorEl ?? null}
         point={menuState?.anchorPoint ?? null}
         align="right"
-        widthClass="w-52"
+        widthClass="w-56"
         onClose={() => setMenuState(null)}
       >
         {menuEntry && menuMeta && (
@@ -963,6 +1296,20 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 />
                 <MenuSeparator />
               </>
+            )}
+            {menuPreviewable && (
+              <MenuItem
+                icon={<Eye size={14} strokeWidth={1.75} />}
+                label="预览"
+                onSelect={() => void openPreview(menuEntry)}
+              />
+            )}
+            {menuOcrImage && (
+              <MenuItem
+                icon={<ScanText size={14} strokeWidth={1.75} />}
+                label={pluginButtonLabel(OCR_PLUGIN_ID, 'OCR 文字识别', '识别文字 (OCR)')}
+                onSelect={() => void handleSendImageToOcr(menuEntry)}
+              />
             )}
             {menuMeta.canOpenFile && (
               <MenuItem
@@ -990,6 +1337,19 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               label={menuMeta.revealLabel}
               onSelect={() => void runOpenAction(menuEntry, 'reveal')}
             />
+            {menuAttachable && (
+              <>
+                <MenuSeparator />
+                <MenuItem
+                  icon={<Paperclip size={14} strokeWidth={1.75} />}
+                  label={attachMenuLabel}
+                  onSelect={() => {
+                    attachRequestIdRef.current = null
+                    setAttachConfirmEntry(menuEntry)
+                  }}
+                />
+              </>
+            )}
             <MenuSeparator />
             {!isNarrow && (
               <MenuItem

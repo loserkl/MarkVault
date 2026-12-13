@@ -7,6 +7,9 @@ const EXECUTABLE_OR_INSTALLER_RE =
   /\.(exe|bat|cmd|com|msi|scr|vbs|ps1|sh|command|dmg|pkg|run|appimage|bin)$/i
 
 const COMPARABLE_DOC_RE = /\.(md|markdown|txt|docx)$/i
+const COMPARABLE_DATA_RE = /\.(csv|tsv|xlsx|xls|json)$/i
+const OCR_IMAGE_RE = /\.(png|jpe?g)$/i
+const PREVIEW_TEXT_RE = /\.(md|markdown|txt)$/i
 
 export function isMacPackagePath(entryPath: string, isMac: boolean): boolean {
   return isMac && MAC_PACKAGE_RE.test(entryPath.trim())
@@ -28,6 +31,34 @@ export function canDirectOpenSearchEntry(
 
 export function isComparableDocumentPath(entryPath: string): boolean {
   return COMPARABLE_DOC_RE.test(entryPath.trim())
+}
+
+export function isComparableDataPath(entryPath: string): boolean {
+  return COMPARABLE_DATA_RE.test(entryPath.trim())
+}
+
+export function isOcrImagePath(entryPath: string): boolean {
+  return OCR_IMAGE_RE.test(entryPath.trim())
+}
+
+export function getSearchPreviewKind(
+  entry: Pick<PathSearchMatch, 'path' | 'kind'> | undefined
+): 'image' | 'text' | null {
+  if (!entry || entry.kind !== 'file') return null
+  const p = entry.path.trim()
+  if (OCR_IMAGE_RE.test(p)) return 'image'
+  if (PREVIEW_TEXT_RE.test(p)) return 'text'
+  return null
+}
+
+export function isAttachableSearchEntry(
+  entry: Pick<PathSearchMatch, 'path' | 'kind'> | undefined,
+  isMac: boolean
+): boolean {
+  if (!entry || entry.kind !== 'file') return false
+  if (isMacPackagePath(entry.path, isMac)) return false
+  if (isExecutableOrInstallerPath(entry.path)) return false
+  return true
 }
 
 export function getParentDirLabel(entryPath: string): string {

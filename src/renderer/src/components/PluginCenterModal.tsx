@@ -6,6 +6,7 @@ import {
   Download,
   FolderOpen,
   Globe,
+  Pencil,
   Pin,
   Plus,
   Puzzle,
@@ -246,6 +247,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [debouncedStepsText, setDebouncedStepsText] = useState(DEFAULT_CUSTOM_STEPS)
   const [debouncedSample, setDebouncedSample] = useState("SO2026001\nSO2026002\nO'Brien-003")
   const [customWebUrl, setCustomWebUrl] = useState('')
+  const [editingWebEntry, setEditingWebEntry] = useState<{
+    id: string
+    name: string
+    shortName: string
+    webUrl: string
+    origName: string
+    origUrl: string
+  } | null>(null)
+  const [savingWebEntry, setSavingWebEntry] = useState(false)
   const catalogSearchRef = useRef<HTMLInputElement>(null)
 
   const installedById = useMemo(
@@ -581,6 +591,52 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     }
   }
 
+  const handleSaveCustomWebEntry = async (manifest: PluginManifest) => {
+    if (!editingWebEntry || editingWebEntry.id !== manifest.id || savingWebEntry) return
+    const nextName = editingWebEntry.name.trim()
+    if (!nextName) {
+      onToast?.('请输入插件显示名称', 'error')
+      return
+    }
+    const rawUrl = editingWebEntry.webUrl.trim()
+    const candidate = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(rawUrl)
+      ? `http://${rawUrl}`
+      : rawUrl
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(candidate)
+    } catch {
+      onToast?.('请输入完整的 https:// 或 http:// 在线工具地址', 'error')
+      return
+    }
+    if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') || !parsedUrl.hostname) {
+      onToast?.('仅支持 http:// 或 https:// 协议的有效网址', 'error')
+      return
+    }
+    const nextUrl = parsedUrl.toString()
+    const nextShortName = editingWebEntry.shortName.trim() || nextName.slice(0, 6)
+    const nextDesc =
+      manifest.description && manifest.description.startsWith('内嵌在线工具：')
+        ? `内嵌在线工具：${nextUrl}`
+        : manifest.description || `内嵌在线工具：${nextUrl}`
+    setSavingWebEntry(true)
+    try {
+      const updated = await onInstallManifest({
+        ...manifest,
+        name: nextName,
+        shortName: nextShortName,
+        webUrl: nextUrl,
+        description: nextDesc
+      })
+      if (updated !== false) {
+        setEditingWebEntry(null)
+        onToast?.(`已保存网页入口「${nextName}」（原有 ID、排序与启停状态已保留）`, 'success')
+      }
+    } finally {
+      setSavingWebEntry(false)
+    }
+  }
+
   const headerExtra = (
     <PluginQuickSwitcher
       plugins={plugins}
@@ -830,6 +886,29 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
                             {!record.builtin && (
                               <>
+                                {manifest.kind === 'web-tool' && (
+                                  <IconButton
+                                    size="xs"
+                                    label="查看 / 编辑网页入口"
+                                    active={editingWebEntry?.id === manifest.id}
+                                    onClick={() =>
+                                      setEditingWebEntry((prev) =>
+                                        prev?.id === manifest.id
+                                          ? null
+                                          : {
+                                              id: manifest.id,
+                                              name: manifest.name,
+                                              shortName: manifest.shortName || '',
+                                              webUrl: manifest.webUrl || '',
+                                              origName: manifest.name,
+                                              origUrl: manifest.webUrl || ''
+                                            }
+                                      )
+                                    }
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  </IconButton>
+                                )}
                                 {manifest.kind !== 'builtin-ui' && (
                                   <IconButton
                                     size="xs"
@@ -857,6 +936,86 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             />
                           </div>
                         </div>
+                        {editingWebEntry && editingWebEntry.id === manifest.id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-1 pt-2.5 border-t border-separator/70 space-y-2 text-caption"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-primary">查看 / 编辑网页入口</span>
+                              <span className="font-mono text-tertiary truncate">ID: {manifest.id}</span>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <label className="flex flex-col gap-1">
+                                <span className="text-secondary">显示名称（原：{editingWebEntry.origName}）</span>
+                                <input
+                                  type="text"
+                                  value={editingWebEntry.name}
+                                  onChange={(e) =>
+                                    setEditingWebEntry((prev) => (prev ? { ...prev, name: e.target.value } : null))
+                                  }
+                                  className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1">
+                                <span className="text-secondary">简称（侧栏显示）</span>
+                                <input
+                                  type="text"
+                                  value={editingWebEntry.shortName}
+                                  onChange={(e) =>
+                                    setEditingWebEntry((prev) => (prev ? { ...prev, shortName: e.target.value } : null))
+                                  }
+                                  className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
+                                />
+                              </label>
+                            </div>
+                            <label className="flex flex-col gap-1">
+                              <span className="text-secondary truncate" title={editingWebEntry.origUrl}>
+                                入口地址（原：{editingWebEntry.origUrl}）
+                              </span>
+                              <input
+                                type="text"
+                                value={editingWebEntry.webUrl}
+                                onChange={(e) =>
+                                  setEditingWebEntry((prev) => (prev ? { ...prev, webUrl: e.target.value } : null))
+                                }
+                                className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent select-text"
+                              />
+                            </label>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                              <span className="text-tertiary">
+                                保存会保留原 ID、排序与当前{record.enabled ? '启用' : '停用'}状态
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {!record.enabled && (
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    onClick={() => void onToggleEnabled(manifest.id, true)}
+                                  >
+                                    启用
+                                  </Button>
+                                )}
+                                <Button
+                                  size="xs"
+                                  variant="secondary"
+                                  disabled={savingWebEntry}
+                                  onClick={() => setEditingWebEntry(null)}
+                                >
+                                  取消
+                                </Button>
+                                <Button
+                                  size="xs"
+                                  variant="primary"
+                                  disabled={savingWebEntry}
+                                  onClick={() => void handleSaveCustomWebEntry(manifest)}
+                                >
+                                  {savingWebEntry ? '保存中…' : '保存入口'}
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                         {record.officialUpdate && onResolveOfficialUpdate && (
                           <div
                             onClick={(e) => e.stopPropagation()}

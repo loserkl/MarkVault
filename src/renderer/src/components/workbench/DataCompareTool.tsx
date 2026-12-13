@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
@@ -10,6 +12,7 @@ import {
   Sparkles,
   Trash2
 } from 'lucide-react'
+import type { DocumentDiffHandoffFile, PluginHandoffPayload } from '@shared/workbenchTypes'
 import {
   Button,
   Checkbox,
@@ -21,8 +24,9 @@ import {
   TextField
 } from '../../ui'
 import {
-  compareDataRows,
+  compareDataRowsDetailed,
   generateSql,
+  type DataComparisonDuplicate,
   type DataComparisonRow
 } from '../../utils/workbenchAnalysis'
 import {
@@ -90,11 +94,29 @@ function quickExtractCols(text: string, fmt: DataFormat): string[] {
   }
 }
 
+interface DataSourceCardState {
+  path?: string
+  name: string
+  parentDir?: string
+  sheetIndex: number
+  sheetName?: string
+  sheets?: string[]
+  rowCount: number
+  previewHeader?: string
+}
+
 export default function DataCompareTool(tool: WorkbenchToolProps) {
   const [oldFormat, setOldFormat] = useState<DataFormat>('json')
   const [newFormat, setNewFormat] = useState<DataFormat>('json')
   const [oldText, setOldText] = useState(SAMPLE_OLD)
   const [newText, setNewText] = useState(SAMPLE_NEW)
+  const [oldSource, setOldSource] = useState<DataSourceCardState>({ name: '原数据', sheetIndex: 0, rowCount: 3 })
+  const [newSource, setNewSource] = useState<DataSourceCardState>({ name: '新数据', sheetIndex: 0, rowCount: 3 })
+  const [hasUserDraft, setHasUserDraft] = useState(false)
+  const [handoffSourcePluginId, setHandoffSourcePluginId] = useState<string | null>(null)
+  const [pendingHandoff, setPendingHandoff] = useState<PluginHandoffPayload | null>(null)
+  const [pendingFiles, setPendingFiles] = useState<[DocumentDiffHandoffFile, DocumentDiffHandoffFile] | null>(null)
+  const [loadingHandoff, setLoadingHandoff] = useState(false)
   const [inputsOpen, setInputsOpen] = useState(true)
 
   const [keyColumn, setKeyColumn] = useState('id')
@@ -104,6 +126,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   const [ignoredCols, setIgnoredCols] = useState<Set<string>>(() => new Set())
 
   const [rows, setRows] = useState<DataComparisonRow[]>([])
+  const [duplicates, setDuplicates] = useState<DataComparisonDuplicate[]>([])
   const [oldRecordsCache, setOldRecordsCache] = useState<DataRow[]>([])
   const [newRecordsCache, setNewRecordsCache] = useState<DataRow[]>([])
   const [kindFilter, setKindFilter] = useState<'all' | 'added' | 'removed' | 'changed' | 'same'>('all')
@@ -116,6 +139,9 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   const searchRef = useRef<HTMLInputElement | null>(null)
   const oldFileRef = useRef<HTMLInputElement | null>(null)
   const newFileRef = useRef<HTMLInputElement | null>(null)
+  const lastHandledHandoffIdRef = useRef<string | null>(null)
+  const hasUserDraftRef = useRef(hasUserDraft)
+  hasUserDraftRef.current = hasUserDraft
 
   const commonColumns = useMemo(() => {
     const left = quickExtractCols(oldText, oldFormat)
@@ -136,32 +162,145 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
     })
   }
 
-  const [compareMeta, setCompareMeta] = useState<{ key: string; useRowIndex: boolean; strictTypes: boolean }>({
+  const [compareMeta, setCompareMeta] = useState<{
+    key: string
+    useRowIndex: boolean
+    strictTypes: boolean
+    oldLabel: string
+    newLabel: string
+    ignored: string[]
+  }>({
     key: 'id',
     useRowIndex: false,
-    strictTypes: false
+    strictTypes: false,
+    oldLabel: '原数据',
+    newLabel: '新数据',
+    ignored: []
   })
   const runSeqRef = useRef(0)
 
-  const runCompare = async () => {
+  const formatSourceLabel = (src: DataSourceCardState) =>
+    src.sheetName ? `${src.name} [${src.sheetName}]` : src.name
+
+  const loadDataFromPath = useCallback(
+    async (side: 'old' | 'new', file: DocumentDiffHandoffFile, sheetIndex = 0) => {
+      const res = await window.api.readWorkbenchDataFile(file.path, sheetIndex)
+      let fmt: DataFormat = 'json'
+      let text = ''
+      let rowCount = 0
+      let previewHeader = ''
+      if (res.format === 'excel' && Array.isArray(res.rows)) {
+        const records = rowsToData(res.rows)
+        fmt = 'json'
+        text = JSON.stringify(records, null, 2)
+        rowCount = records.length
+        previewHeader = Object.keys(records[0] ?? {}).slice(0, 6).join(', ')
+      } else {
+        fmt = res.format === 'excel' ? 'json' : res.format
+        text = res.text ?? ''
+        try {
+          const parsed = await parseData(text, fmt)
+          const recs = asDataRows(unwrapTabularRecords(parsed))
+          rowCount = recs.length
+          previewHeader = Object.keys(recs[0] ?? {}).slice(0, 6).join(', ')
+        } catch {
+          rowCount = 0
+        }
+      }
+      const nextCard: DataSourceCardState = {
+        path: file.path,
+        name: res.name || file.name,
+        parentDir: file.parentDir,
+        sheetIndex,
+        sheetName: res.sheetName,
+        sheets: res.sheets,
+        rowCount,
+        previewHeader
+      }
+      if (side === 'old') {
+        setOldFormat(fmt)
+        setOldText(text)
+        setOldSource(nextCard)
+      } else {
+        setNewFormat(fmt)
+        setNewText(text)
+        setNewSource(nextCard)
+      }
+      setHasUserDraft(true)
+    },
+    []
+  )
+
+  const applyHandoffDataFiles = useCallback(
+    async (files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile], sourcePluginId: string) => {
+      setLoadingHandoff(true)
+      setError('')
+      try {
+        const [leftRes, rightRes] = await Promise.allSettled([
+          loadDataFromPath('old', files[0], 0),
+          loadDataFromPath('new', files[1], 0)
+        ])
+        const errors: string[] = []
+        if (leftRes.status === 'rejected') {
+          errors.push(`旧表「${files[0].name}」读取失败：${formatWorkbenchError(leftRes.reason, '无法读取')}`)
+        }
+        if (rightRes.status === 'rejected') {
+          errors.push(`新表「${files[1].name}」读取失败：${formatWorkbenchError(rightRes.reason, '无法读取')}`)
+        }
+        setHandoffSourcePluginId(sourcePluginId)
+        setRows([])
+        setDuplicates([])
+        setInputsOpen(true)
+        if (errors.length > 0) {
+          setError(`${errors.join('；')}（未受影响的一侧已保留）`)
+        } else {
+          tool.onToast(`已载入「${files[0].name}」与「${files[1].name}」，请确认工作表和主键后开始比对`, 'success')
+        }
+      } finally {
+        setLoadingHandoff(false)
+      }
+    },
+    [loadDataFromPath, tool]
+  )
+
+  useEffect(() => {
+    const incoming = tool.handoff
+    if (!incoming || incoming.kind !== 'data-compare-files') return
+    if (incoming.id === lastHandledHandoffIdRef.current) return
+    lastHandledHandoffIdRef.current = incoming.id
+    tool.onConsumeHandoff?.(incoming.id)
+    if (hasUserDraftRef.current) {
+      setPendingHandoff(incoming)
+      setPendingFiles([incoming.files[0], incoming.files[1]])
+      return
+    }
+    void applyHandoffDataFiles(incoming.files, incoming.sourcePluginId)
+  }, [applyHandoffDataFiles, tool])
+
+  const executeCompare = async (
+    leftText: string,
+    leftFmt: DataFormat,
+    leftSrc: DataSourceCardState,
+    rightText: string,
+    rightFmt: DataFormat,
+    rightSrc: DataSourceCardState
+  ) => {
     const seq = ++runSeqRef.current
     setError('')
     try {
-      const [rawOld, rawNew] = await Promise.all([
-        parseData(oldText, oldFormat),
-        parseData(newText, newFormat)
-      ])
+      const [rawOld, rawNew] = await Promise.all([parseData(leftText, leftFmt), parseData(rightText, rightFmt)])
       if (seq !== runSeqRef.current) return
       const oldRecs = asDataRows(unwrapTabularRecords(rawOld))
       const newRecs = asDataRows(unwrapTabularRecords(rawNew))
+      const cols = [...new Set([...Object.keys(oldRecs[0] ?? {}), ...Object.keys(newRecs[0] ?? {})])]
       const effectiveKey = useRowIndex
         ? '__row_index__'
-        : commonColumns.length > 0
-          ? commonColumns.includes(keyColumn)
+        : cols.length > 0
+          ? cols.includes(keyColumn)
             ? keyColumn
-            : commonColumns[0]
+            : cols[0]
           : keyColumn.trim() || 'id'
-      const result = compareDataRows(
+      const detailed = compareDataRowsDetailed(
         normalizeForCompare(oldRecs),
         normalizeForCompare(newRecs),
         effectiveKey,
@@ -169,8 +308,18 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       )
       setOldRecordsCache(oldRecs)
       setNewRecordsCache(newRecs)
-      setCompareMeta({ key: effectiveKey, useRowIndex, strictTypes })
-      setRows(result)
+      setOldSource((prev) => ({ ...prev, rowCount: oldRecs.length }))
+      setNewSource((prev) => ({ ...prev, rowCount: newRecs.length }))
+      setCompareMeta({
+        key: effectiveKey,
+        useRowIndex,
+        strictTypes,
+        oldLabel: formatSourceLabel(leftSrc),
+        newLabel: formatSourceLabel(rightSrc),
+        ignored: Array.from(ignoredCols)
+      })
+      setRows(detailed.rows)
+      setDuplicates(detailed.duplicates)
       setKindFilter('all')
       setFieldFilter('')
       setInputsOpen(false)
@@ -178,6 +327,8 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       if (seq === runSeqRef.current) setError(formatWorkbenchError(err, '数据比对失败'))
     }
   }
+
+  const runCompare = () => executeCompare(oldText, oldFormat, oldSource, newText, newFormat, newSource)
 
   const stats = useMemo(() => {
     const s = { added: 0, removed: 0, changed: 0, same: 0 }
@@ -214,9 +365,20 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
 
   const exportPayload = useMemo(() => {
     const nonSame = rows.filter((r) => r.kind !== 'same')
-    if (!nonSame.length) return ''
+    if (!nonSame.length && !duplicates.length) return ''
     if (exportFormat === 'json') {
-      return JSON.stringify(nonSame, null, 2)
+      return JSON.stringify(
+        {
+          oldSource: compareMeta.oldLabel,
+          newSource: compareMeta.newLabel,
+          keyColumn: compareMeta.useRowIndex ? '__row_index__' : compareMeta.key,
+          ignoredFields: compareMeta.ignored,
+          changes: nonSame,
+          pendingReviewDuplicates: duplicates
+        },
+        null,
+        2
+      )
     }
     if (exportFormat === 'csv') {
       const esc = (s: string) => (/[,"\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s)
@@ -225,6 +387,19 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
         for (const f of r.fields) {
           lines.push([r.kind, r.key, f.field, displayCell(f.oldValue), displayCell(f.newValue)].map(esc).join(','))
         }
+      }
+      for (const d of duplicates) {
+        lines.push(
+          [
+            'pending_review',
+            d.key,
+            compareMeta.key,
+            d.oldRowNumbers.length ? `旧表行: ${d.oldRowNumbers.join(',')}` : '—',
+            d.newRowNumbers.length ? `新表行: ${d.newRowNumbers.join(',')}` : '—'
+          ]
+            .map(esc)
+            .join(',')
+        )
       }
       return lines.join('\n')
     }
@@ -248,39 +423,114 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       } catch (err) {
         return `-- SQL 生成提示: ${formatWorkbenchError(err)}`
       }
+      if (duplicates.length) {
+        chunks.push(
+          '-- 待核对（以下重复/缺失主键未生成同步 SQL）：\n' +
+            duplicates
+              .map(
+                (d) =>
+                  `-- ${d.key} (旧表行: ${d.oldRowNumbers.join(',') || '无'} | 新表行: ${d.newRowNumbers.join(',') || '无'})`
+              )
+              .join('\n')
+        )
+      }
       return chunks.join('\n\n')
     }
-    // Markdown report
+    // Markdown report with source names, key, ignored fields, deterministic unique-key changes, and pending-review duplicates
+    const clean = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
     const lines = [
-      `## 数据比对报告（新增 ${stats.added} · 修改 ${stats.changed} · 删除 ${stats.removed} · 相同 ${stats.same}）`,
+      `## 数据比对报告（${compareMeta.oldLabel} → ${compareMeta.newLabel}）`,
       '',
-      '| 类型 | 主键 | 变更字段 | 原值 | 新值 |',
-      '| --- | --- | --- | --- | --- |'
+      `- 比对主键：**${compareMeta.useRowIndex ? '行号' : compareMeta.key}** · 忽略字段：${
+        compareMeta.ignored.length ? compareMeta.ignored.map((c) => `\`${c}\``).join(', ') : '无'
+      }`,
+      `- 唯一键统计：新增 **${stats.added}** · 修改 **${stats.changed}** · 删除 **${stats.removed}** · 相同 **${stats.same}**${
+        duplicates.length ? ` · 待核对（重复/缺失主键）**${duplicates.length}**` : ''
+      }`
     ]
-    for (const r of nonSame) {
-      const label = r.kind === 'added' ? '新增' : r.kind === 'removed' ? '删除' : '修改'
-      for (const f of r.fields) {
-        const clean = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
-        lines.push(`| ${label} | \`${clean(r.key)}\` | ${clean(f.field)} | ${clean(displayCell(f.oldValue))} | ${clean(displayCell(f.newValue))} |`)
+    if (nonSame.length > 0) {
+      lines.push('', '| 类型 | 主键 | 变更字段 | 原值 | 新值 |', '| --- | --- | --- | --- | --- |')
+      for (const r of nonSame) {
+        const label = r.kind === 'added' ? '新增' : r.kind === 'removed' ? '删除' : '修改'
+        for (const f of r.fields) {
+          lines.push(
+            `| ${label} | \`${clean(r.key)}\` | ${clean(f.field)} | ${clean(displayCell(f.oldValue))} | ${clean(displayCell(f.newValue))} |`
+          )
+        }
+      }
+    }
+    if (duplicates.length > 0) {
+      lines.push(
+        '',
+        '### 待核对（主键重复或缺失，未计入确定变更统计）',
+        '',
+        '| 主键值 | 旧表原始行号 | 新表原始行号 | 原因 |',
+        '| --- | --- | --- | --- |'
+      )
+      for (const d of duplicates) {
+        lines.push(
+          `| \`${clean(d.key)}\` | ${d.oldRowNumbers.length ? d.oldRowNumbers.join(', ') : '—'} | ${
+            d.newRowNumbers.length ? d.newRowNumbers.join(', ') : '—'
+          } | ${d.reason === 'missing-key' ? '缺少主键' : '主键重复'} |`
+        )
       }
     }
     return lines.join('\n')
-  }, [rows, exportFormat, stats, compareMeta, newRecordsCache, oldRecordsCache])
+  }, [rows, duplicates, exportFormat, stats, compareMeta, newRecordsCache, oldRecordsCache])
 
   const loadSideFile = async (side: 'old' | 'new', file: File) => {
     setError('')
     try {
       const loaded = await readLocalDataFile(file)
+      let rowCount = 0
+      let previewHeader = ''
+      try {
+        const parsed = await parseData(loaded.text, loaded.format)
+        const recs = asDataRows(unwrapTabularRecords(parsed))
+        rowCount = recs.length
+        previewHeader = Object.keys(recs[0] ?? {}).slice(0, 6).join(', ')
+      } catch {
+        // ignore preview count failure
+      }
+      const nextCard: DataSourceCardState = {
+        name: file.name,
+        sheetIndex: 0,
+        sheetName: loaded.sheets?.[0],
+        sheets: loaded.sheets,
+        rowCount,
+        previewHeader
+      }
       if (side === 'old') {
         setOldFormat(loaded.format)
         setOldText(loaded.text)
+        setOldSource(nextCard)
       } else {
         setNewFormat(loaded.format)
         setNewText(loaded.text)
+        setNewSource(nextCard)
       }
+      setHasUserDraft(true)
       tool.onToast(`已导入${side === 'old' ? '原' : '新'}数据「${loaded.info}」`, 'success')
     } catch (err) {
       setError(formatWorkbenchError(err, '导入文件失败'))
+    }
+  }
+
+  const handleSwapSides = () => {
+    const nextOldText = newText
+    const nextNewText = oldText
+    const nextOldFmt = newFormat
+    const nextNewFmt = oldFormat
+    const nextOldSrc = newSource
+    const nextNewSrc = oldSource
+    setOldText(nextOldText)
+    setNewText(nextNewText)
+    setOldFormat(nextOldFmt)
+    setNewFormat(nextNewFmt)
+    setOldSource(nextOldSrc)
+    setNewSource(nextNewSrc)
+    if (rows.length > 0 || duplicates.length > 0) {
+      void executeCompare(nextOldText, nextOldFmt, nextOldSrc, nextNewText, nextNewFmt, nextNewSrc)
     }
   }
 
@@ -354,12 +604,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                 size="sm"
                 variant="secondary"
                 icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() => {
-                  setOldText(newText)
-                  setNewText(oldText)
-                  setOldFormat(newFormat)
-                  setNewFormat(oldFormat)
-                }}
+                onClick={handleSwapSides}
               >
                 交换
               </Button>
@@ -372,8 +617,12 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   setNewFormat('json')
                   setOldText(SAMPLE_OLD)
                   setNewText(SAMPLE_NEW)
+                  setOldSource({ name: '示例旧表', sheetIndex: 0, rowCount: 3 })
+                  setNewSource({ name: '示例新表', sheetIndex: 0, rowCount: 3 })
+                  setHasUserDraft(false)
                   setKeyColumn('id')
                   setUseRowIndex(false)
+                  setDuplicates([])
                 }}
               >
                 示例
@@ -400,13 +649,19 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       }
       statusBar={
         <>
-          <span>共 {rows.length} 条记录</span>
-          {rows.length > 0 && (
+          <span>唯一键 {rows.length} 条</span>
+          {(rows.length > 0 || duplicates.length > 0) && (
             <>
               <span className="opacity-40">·</span>
               <span className="text-success">+{stats.added}</span>
               <span className="text-warning">~{stats.changed}</span>
               <span className="text-danger">-{stats.removed}</span>
+              {duplicates.length > 0 && (
+                <>
+                  <span className="opacity-40">·</span>
+                  <span className="text-warning font-medium">待核对 {duplicates.length}</span>
+                </>
+              )}
             </>
           )}
         </>
@@ -472,6 +727,128 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       />
 
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+
+      {/* Incoming Handoff Draft-Protection Banner */}
+      {pendingHandoff && pendingFiles && (
+        <div className="shrink-0 border-b border-warning/40 bg-warning-soft/50 px-4 py-2.5 space-y-2 text-caption">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-primary">
+              当前有正在编辑的比对数据，是否载入来自文件搜索的两份数据表？
+            </span>
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => setPendingFiles((prev) => (prev ? [prev[1], prev[0]] : null))}
+            >
+              交换左右
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
+              <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-medium mr-1.5">旧表</span>
+              <span className="font-medium text-primary truncate">{pendingFiles[0].name}</span>
+              <div className="truncate text-tertiary mt-0.5">{pendingFiles[0].parentDir}</div>
+            </div>
+            <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
+              <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success font-medium mr-1.5">新表</span>
+              <span className="font-medium text-primary truncate">{pendingFiles[1].name}</span>
+              <div className="truncate text-tertiary mt-0.5">{pendingFiles[1].parentDir}</div>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={loadingHandoff}
+              onClick={() => {
+                setPendingHandoff(null)
+                setPendingFiles(null)
+              }}
+            >
+              取消并保留草稿
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={loadingHandoff}
+              onClick={() => {
+                const sourceId = pendingHandoff.sourcePluginId
+                const chosen = pendingFiles
+                setPendingHandoff(null)
+                setPendingFiles(null)
+                void applyHandoffDataFiles(chosen, sourceId)
+              }}
+            >
+              {loadingHandoff ? '载入中…' : '载入这两份数据'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Dual Source Cards with Sheet Pickers & Row Counts */}
+      {(oldSource.path || newSource.path || handoffSourcePluginId || oldSource.sheets || newSource.sheets) && (
+        <div className="shrink-0 border-b border-separator/80 bg-list/40 dark:bg-sidebar/30 px-4 py-2 flex flex-wrap items-center gap-2 text-caption">
+          <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {(
+              [
+                { side: 'old' as const, badge: '旧表', badgeCls: 'bg-danger-soft text-danger', src: oldSource },
+                { side: 'new' as const, badge: '新表', badgeCls: 'bg-success-soft text-success', src: newSource }
+              ] as const
+            ).map(({ side, badge, badgeCls, src }) => (
+              <div key={side} className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`px-1.5 py-0.5 rounded-sm font-medium shrink-0 ${badgeCls}`}>{badge}</span>
+                    <span className="font-medium text-primary truncate">{src.name}</span>
+                  </div>
+                  <span className="text-tertiary tabular-nums shrink-0">{src.rowCount} 行</span>
+                </div>
+                {src.sheets && src.sheets.length > 1 && src.path && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-tertiary shrink-0">工作表</span>
+                    <Select
+                      controlSize="sm"
+                      ariaLabel={`${badge}工作表`}
+                      className="flex-1 min-w-0"
+                      value={String(src.sheetIndex)}
+                      onChange={(e) => {
+                        const idx = Number(e.target.value) || 0
+                        void loadDataFromPath(
+                          side,
+                          { path: src.path!, name: src.name, parentDir: src.parentDir ?? '' },
+                          idx
+                        ).catch((err) => setError(formatWorkbenchError(err, '切换工作表失败')))
+                      }}
+                    >
+                      {src.sheets.map((sh, idx) => (
+                        <option key={`${sh}-${idx}`} value={String(idx)}>
+                          {sh}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
+                {src.previewHeader && (
+                  <div className="truncate text-tertiary" title={src.previewHeader}>
+                    首行列：{src.previewHeader}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+          {handoffSourcePluginId === 'builtin.folder-search' && (
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => tool.onSwitchPlugin('builtin.folder-search')}
+            >
+              返回文件搜索
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Collapsible input panes */}
       {inputsOpen && (
@@ -641,8 +1018,30 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       </div>
 
       {/* Full-height results explorer */}
-      <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-window p-3">
-        {rows.length === 0 ? (
+      <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-window p-3 space-y-3">
+        {duplicates.length > 0 && (
+          <div className="rounded-lg border border-warning/40 bg-warning-soft/40 p-3 space-y-2 text-caption">
+            <div className="flex items-center gap-1.5 font-semibold text-warning">
+              <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={2} />
+              <span>待核对：发现 {duplicates.length} 组重复或缺失主键（仅唯一键行计入下方确定变更统计）</span>
+            </div>
+            <div className="space-y-1 font-mono">
+              {duplicates.map((d, idx) => (
+                <div key={`${d.key}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-window border border-separator/70">
+                  <span className="font-semibold text-primary">
+                    {compareMeta.key} = {d.key}
+                  </span>
+                  <span className="text-secondary">
+                    {d.oldRowNumbers.length > 0 && `旧表行号：${d.oldRowNumbers.join('、')}`}
+                    {d.oldRowNumbers.length > 0 && d.newRowNumbers.length > 0 && ' · '}
+                    {d.newRowNumbers.length > 0 && `新表行号：${d.newRowNumbers.join('、')}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {rows.length === 0 && duplicates.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-2">
             <GitCompareArrows className="w-7 h-7 opacity-40" strokeWidth={1.75} />
             <p>配置主键后点击「开始比对」或按 ⌘↵ 查看字段级差异</p>

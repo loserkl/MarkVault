@@ -76,15 +76,25 @@ import type {
   ClipboardPasteResult,
   ClipboardWorkbenchItem,
   FolderSearchOpenMode,
+  FolderSearchPreviewResult,
   PathExistenceCheck,
   PluginHandoffPayload,
   PluginInvocationContext,
   PluginNoteAvailability,
   PluginNoteInsertOptions,
   PluginNoteInsertRequest,
-  PluginNoteInsertResponse
+  PluginNoteInsertResponse,
+  PluginToAiHandoffPayload
 } from '../shared/workbenchTypes'
-import { canDirectOpenSearchEntry, isComparableDocumentPath, isMacPackagePath } from '../shared/folderSearchActions'
+import {
+  canDirectOpenSearchEntry,
+  getSearchPreviewKind,
+  isAttachableSearchEntry,
+  isComparableDataPath,
+  isComparableDocumentPath,
+  isMacPackagePath,
+  isOcrImagePath
+} from '../shared/folderSearchActions'
 import { mergeConfiguredSystemPrompt } from '../shared/aiPromptAssembly'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
@@ -6113,6 +6123,294 @@ function registerIpcHandlers(): void {
     if (content.length > 2 * 1024 * 1024) throw new Error('文本超出 2 Mi 字符上限')
     return { name, content }
   })
+  handle(
+    'workbench:folder-search-preview',
+    (e, entryPath: string): Promise<FolderSearchPreviewResult> =>
+      runWorkbenchJob(
+        e.sender,
+        [FOLDER_SEARCH_PLUGIN_ID],
+        async (signal) => {
+          if (typeof entryPath !== 'string' || !entryPath.trim()) {
+            throw new Error('文件路径无效')
+          }
+          const normalized = path.normalize(entryPath)
+          const previewKind = getSearchPreviewKind({ path: normalized, kind: 'file' })
+          if (!previewKind) {
+            throw new Error('当前仅支持预览 PNG/JPEG 图片与 TXT/Markdown 文本')
+          }
+          let st: fs.Stats
+          try {
+            st = await fs.promises.stat(normalized)
+          } catch {
+            throw new Error('文件已移动或无法访问')
+          }
+          if (signal.aborted) throw new Error('已取消预览')
+          if (!st.isFile()) throw new Error('目标不是普通文件')
+          const name = path.basename(normalized)
+
+          if (previewKind === 'image') {
+            if (st.size > 16 * 1024 * 1024) {
+              throw new Error('图片超过 16 MiB 预览上限，请直接定位或用默认应用打开')
+            }
+            const buf = await fs.promises.readFile(normalized)
+            if (signal.aborted) throw new Error('已取消预览')
+            const img = nativeImage.createFromBuffer(buf)
+            if (img.isEmpty()) throw new Error('无法解码该图片文件')
+            const origSize = img.getSize()
+            const maxEdge = 960
+            const scaled = Math.max(origSize.width, origSize.height) > maxEdge
+            const thumb = scaled
+              ? img.resize(
+                  origSize.width >= origSize.height
+                    ? { width: maxEdge }
+                    : { height: maxEdge }
+                )
+              : img
+            const dataUrl = `data:image/jpeg;base64,${thumb.toJPEG(82).toString('base64')}`
+            return {
+              kind: 'image',
+              path: normalized,
+              name,
+              dataUrl,
+              width: origSize.width,
+              height: origSize.height,
+              bytes: st.size,
+              truncated: scaled
+            }
+          }
+
+          // Text preview: read ONLY the first 16 KiB chunk so large text files never load full body
+          const MAX_PREVIEW_BYTES = 16 * 1024
+          const fh = await fs.promises.open(normalized, 'r')
+          try {
+            const toRead = Math.min(st.size, MAX_PREVIEW_BYTES)
+            const buf = Buffer.alloc(toRead)
+            const { bytesRead } = await fh.read(buf, 0, toRead, 0)
+            if (signal.aborted) throw new Error('已取消预览')
+            const text = buf.subarray(0, bytesRead).toString('utf8').replace(/\uFFFD$/, '')
+            return {
+              kind: 'text',
+              path: normalized,
+              name,
+              text,
+              bytes: st.size,
+              truncated: st.size > MAX_PREVIEW_BYTES
+            }
+          } finally {
+            await fh.close().catch(() => undefined)
+          }
+        },
+        8_000
+      )
+  )
+  handle(
+    'workbench:folder-search-insert-attachment',
+    async (e, filePath: string, requestId?: string) => {
+      requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+      if (typeof filePath !== 'string' || !filePath.trim()) {
+        return { ok: false, status: 'unavailable', error: '文件路径无效' }
+      }
+      const normalized = path.normalize(filePath)
+      const isMac = process.platform === 'darwin'
+      if (!isAttachableSearchEntry({ path: normalized, kind: 'file' }, isMac)) {
+        return { ok: false, status: 'unavailable', error: '应用包或可执行文件不支持作为笔记附件插入' }
+      }
+      let st: fs.Stats
+      try {
+        st = await fs.promises.stat(normalized)
+      } catch {
+        return { ok: false, status: 'unavailable', error: '文件已移动或无法访问' }
+      }
+      if (!st.isFile()) {
+        return { ok: false, status: 'unavailable', error: '仅支持将普通文件作为附件插入' }
+      }
+      if (st.size > 20 * 1024 * 1024) {
+        return { ok: false, status: 'unavailable', error: '文件超过 20 MiB 附件上限' }
+      }
+      const buf = await fs.promises.readFile(normalized)
+      const fileName = path.basename(normalized)
+      const ext = path.extname(fileName).toLowerCase()
+      const mimeMap: Record<string, string> = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.gif': 'image/gif',
+        '.webp': 'image/webp',
+        '.svg': 'image/svg+xml',
+        '.pdf': 'application/pdf',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.csv': 'text/csv',
+        '.txt': 'text/plain',
+        '.md': 'text/markdown',
+        '.json': 'application/json'
+      }
+      const mimeType = mimeMap[ext] ?? 'application/octet-stream'
+      const asImage = mimeType.startsWith('image/')
+      const currentVault = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+      const res = await pluginWriteback.insertAttachmentWithConfirm({
+        requestId,
+        buffer: buf,
+        fileName,
+        mimeType,
+        altText: fileName,
+        asImage,
+        currentVaultPath: currentVault,
+        sessionUnlocked: lockSessionUnlocked,
+        verifyNote: verifyActiveDbNoteState,
+        findExistingBySha256: (sha256) =>
+          activeDb && !activeDb.isClosed() ? activeDb.findAttachmentBySha256(sha256) : null,
+        saveAttachment: async (buffer, name, mime) => {
+          if (!activeDb || activeDb.isClosed()) return null
+          return runDbWrite(() => {
+            const att = requireDb().saveAttachmentBuffer(buffer, name, mime)
+            activeSync?.notifyLocalChange()
+            return { id: att.id, relPath: att.relPath }
+          })
+        },
+        rollbackUnreferencedAttachment: async (attachmentId) => {
+          if (!activeDb || activeDb.isClosed()) return
+          await runDbWrite(() => {
+            if (activeDb && !activeDb.isClosed()) {
+              activeDb.deleteAttachmentIfUnreferenced(attachmentId)
+            }
+          })
+        },
+        sendToRenderer: (req) => {
+          const win = ensureMainWindow(true)
+          if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return false
+          win.webContents.send('plugin-window:insert-request', req)
+          return true
+        }
+      })
+      if (res.ok) clearStandalonePluginBackgroundFlags()
+      return res
+    }
+  )
+  handle('workbench:read-ocr-image-file', async (e, filePath: string): Promise<{ name: string; dataUrl: string }> => {
+    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      throw new Error('图片路径无效')
+    }
+    const normalized = path.normalize(filePath)
+    if (!isOcrImagePath(normalized)) {
+      throw new Error('OCR 仅支持读取 PNG 或 JPEG 图片')
+    }
+    let st: fs.Stats
+    try {
+      st = await fs.promises.stat(normalized)
+    } catch {
+      throw new Error('图片文件已移动或无法访问')
+    }
+    if (!st.isFile()) throw new Error('目标不是有效的图片文件')
+    if (st.size > 16 * 1024 * 1024) throw new Error('图片文件超过 16 MiB 上限')
+    const buf = await fs.promises.readFile(normalized)
+    let img = nativeImage.createFromBuffer(buf)
+    if (img.isEmpty()) throw new Error('无法解码图片文件')
+    const size = img.getSize()
+    const maxDim = 3200
+    if (Math.max(size.width, size.height) > maxDim) {
+      const scale = maxDim / Math.max(size.width, size.height)
+      img = img.resize({
+        width: Math.max(1, Math.round(size.width * scale)),
+        height: Math.max(1, Math.round(size.height * scale))
+      })
+    }
+    const pngBuf = img.toPNG()
+    return {
+      name: path.basename(normalized),
+      dataUrl: `data:image/png;base64,${pngBuf.toString('base64')}`
+    }
+  })
+  handle(
+    'workbench:read-data-file',
+    async (
+      e,
+      filePath: string,
+      sheetIndex = 0
+    ): Promise<{
+      name: string
+      format: 'json' | 'csv' | 'tsv' | 'excel'
+      text?: string
+      rows?: string[][]
+      sheetName?: string
+      sheets?: string[]
+    }> => {
+      requireWorkbench(e.sender, ['builtin.data-compare'])
+      if (typeof filePath !== 'string' || !filePath.trim()) {
+        throw new Error('数据文件路径无效')
+      }
+      const normalized = path.normalize(filePath)
+      if (!isComparableDataPath(normalized)) {
+        throw new Error('仅支持对比 CSV、TSV、Excel (.xlsx/.xls) 或 JSON 数据文件')
+      }
+      let st: fs.Stats
+      try {
+        st = await fs.promises.stat(normalized)
+      } catch {
+        throw new Error('数据文件已移动或无法访问')
+      }
+      if (!st.isFile()) throw new Error('目标不是可读取的普通文件')
+      const name = path.basename(normalized)
+      const ext = path.extname(name).toLowerCase()
+      if (ext === '.xlsx' || ext === '.xls') {
+        if (st.size > 8 * 1024 * 1024) throw new Error('Excel 文件超过 8 MiB 上限')
+        const buf = await fs.promises.readFile(normalized)
+        const { parseExcelForWorkbench } = await import('./plugins/officeBridge')
+        const parsed = await parseExcelForWorkbench(
+          new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+          name,
+          sheetIndex
+        )
+        return {
+          name,
+          format: 'excel',
+          rows: parsed.rows,
+          sheetName: parsed.sheetName,
+          sheets: parsed.sheets
+        }
+      }
+      if (st.size > 2 * 1024 * 1024) throw new Error('数据文件超过 2 MiB 上限')
+      const text = await fs.promises.readFile(normalized, 'utf8')
+      const format = ext === '.tsv' ? 'tsv' : ext === '.csv' ? 'csv' : 'json'
+      return { name, format, text }
+    }
+  )
+  handle('plugin-window:send-to-ai', (e, payload: PluginToAiHandoffPayload) => {
+    requireWorkbench(e.sender, ['builtin.ocr-tool', 'builtin.document-diff'])
+    if (
+      !payload ||
+      !Array.isArray(payload.items) ||
+      payload.items.length === 0 ||
+      payload.items.length > 100
+    ) {
+      throw new Error('请选择至少一条有效文本内容后再发送给 AI')
+    }
+    // Strictly sanitize: only explicit selected text items cross to AI (never images or file paths)
+    const sanitized: PluginToAiHandoffPayload = {
+      id: String(payload.id || randomUUID()).slice(0, 80),
+      sourcePluginId: String(payload.sourcePluginId || '').slice(0, 64),
+      sourceLabel: String(payload.sourceLabel || '插件结果').slice(0, 120),
+      taskPreset: payload.taskPreset === 'diff-summary' ? 'diff-summary' : 'ocr-to-tasks',
+      instruction: String(payload.instruction || '').slice(0, 2000),
+      items: payload.items
+        .map((it, idx) => ({
+          id: String(it.id || `item-${idx}`).slice(0, 64),
+          label: String(it.label || `片段 ${idx + 1}`).slice(0, 120),
+          text: String(it.text || '').slice(0, 12000)
+        }))
+        .filter((it) => it.text.trim().length > 0),
+      createdAt: Number(payload.createdAt) || Date.now()
+    }
+    if (sanitized.items.length === 0) {
+      throw new Error('所选片段内容为空')
+    }
+    const win = ensureMainWindow(true)
+    if (!win || win.isDestroyed()) throw new Error('主窗口暂未就绪')
+    win.webContents.send('ai:plugin-handoff', sanitized)
+    clearStandalonePluginBackgroundFlags()
+    return true
+  })
   handle('workbench:cancel', (e) => {
     cancelWorkbenchJob(e.sender.id)
   })
@@ -6365,31 +6663,53 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           ? options.initialText
           : null
       let handoff: PluginHandoffPayload | null = null
-      if (
-        options?.handoff &&
-        options.handoff.kind === 'document-diff-files' &&
-        Array.isArray(options.handoff.files) &&
-        options.handoff.files.length === 2 &&
-        typeof options.handoff.files[0]?.path === 'string' &&
-        typeof options.handoff.files[1]?.path === 'string'
-      ) {
-        handoff = {
-          id: String(options.handoff.id || randomUUID()).slice(0, 80),
-          kind: 'document-diff-files',
-          sourcePluginId: String(options.handoff.sourcePluginId || '').slice(0, 64),
-          files: [
-            {
-              path: options.handoff.files[0].path.slice(0, 4096),
-              name: String(options.handoff.files[0].name || path.basename(options.handoff.files[0].path)).slice(0, 260),
-              parentDir: String(options.handoff.files[0].parentDir || path.dirname(options.handoff.files[0].path)).slice(0, 4096)
-            },
-            {
-              path: options.handoff.files[1].path.slice(0, 4096),
-              name: String(options.handoff.files[1].name || path.basename(options.handoff.files[1].path)).slice(0, 260),
-              parentDir: String(options.handoff.files[1].parentDir || path.dirname(options.handoff.files[1].path)).slice(0, 4096)
-            }
-          ],
-          createdAt: Number(options.handoff.createdAt) || Date.now()
+      const rawHandoff = options?.handoff
+      if (rawHandoff && typeof rawHandoff === 'object') {
+        const sanitizeFileRef = (f: { path: string; name?: string; parentDir?: string }) => ({
+          path: f.path.slice(0, 4096),
+          name: String(f.name || path.basename(f.path)).slice(0, 260),
+          parentDir: String(f.parentDir || path.dirname(f.path)).slice(0, 4096)
+        })
+        if (
+          (rawHandoff.kind === 'document-diff-files' || rawHandoff.kind === 'data-compare-files') &&
+          Array.isArray(rawHandoff.files) &&
+          rawHandoff.files.length === 2 &&
+          typeof rawHandoff.files[0]?.path === 'string' &&
+          typeof rawHandoff.files[1]?.path === 'string'
+        ) {
+          handoff = {
+            id: String(rawHandoff.id || randomUUID()).slice(0, 80),
+            kind: rawHandoff.kind,
+            sourcePluginId: String(rawHandoff.sourcePluginId || '').slice(0, 64),
+            files: [sanitizeFileRef(rawHandoff.files[0]), sanitizeFileRef(rawHandoff.files[1])],
+            createdAt: Number(rawHandoff.createdAt) || Date.now()
+          }
+        } else if (
+          rawHandoff.kind === 'ocr-image-file' &&
+          rawHandoff.file &&
+          typeof rawHandoff.file.path === 'string'
+        ) {
+          handoff = {
+            id: String(rawHandoff.id || randomUUID()).slice(0, 80),
+            kind: 'ocr-image-file',
+            sourcePluginId: String(rawHandoff.sourcePluginId || '').slice(0, 64),
+            file: sanitizeFileRef(rawHandoff.file),
+            createdAt: Number(rawHandoff.createdAt) || Date.now()
+          }
+        } else if (
+          rawHandoff.kind === 'json-response-snippet' &&
+          typeof rawHandoff.jsonText === 'string' &&
+          rawHandoff.jsonText.length <= 2 * 1024 * 1024
+        ) {
+          handoff = {
+            id: String(rawHandoff.id || randomUUID()).slice(0, 80),
+            kind: 'json-response-snippet',
+            sourcePluginId: String(rawHandoff.sourcePluginId || '').slice(0, 64),
+            title: String(rawHandoff.title || '接口响应').slice(0, 120),
+            jsonText: rawHandoff.jsonText,
+            sourcePath: typeof rawHandoff.sourcePath === 'string' ? rawHandoff.sourcePath.slice(0, 200) : undefined,
+            createdAt: Number(rawHandoff.createdAt) || Date.now()
+          }
         }
       }
       if (options?.toggleIfOpen) {
@@ -6488,6 +6808,11 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
     if (!view) throw new Error('网页视图不可用，请重新打开插件')
     view.reload()
+  })
+  handle('web-tool:get-page-info', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return null
+    return view.getPageInfo()
   })
   handle('plugin-window:get-init-state', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)

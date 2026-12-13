@@ -32,6 +32,8 @@ import {
   X
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
+import type { PluginHandoffPayload } from '@shared/workbenchTypes'
+import { formatJsonNodeExampleMarkdown } from '@shared/pluginCandidateHelpers'
 import { Button, formatShortcut, hasOpenPortalMenu, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet, StandalonePluginContext } from '../ui'
 import { isConfirmDialogOpen } from '../hooks/useHotkeys'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
@@ -83,9 +85,12 @@ type WorkbenchLayout = 'split' | 'tree' | 'code'
 interface JsonToolModalProps {
   open: boolean
   initialText?: string | null
+  handoff?: PluginHandoffPayload | null
+  onConsumeHandoff?: (id: string) => void
   onReadyChange?: (ready: boolean) => void
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  activeNoteTitle?: string | null
   canCreateNote?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
@@ -201,9 +206,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = (props) => {
 const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; needsDiskDraft: boolean }> = ({
   open,
   initialText,
+  handoff,
+  onConsumeHandoff,
   onReadyChange,
   plugins,
   hasActiveNote = false,
+  activeNoteTitle = null,
   canCreateNote,
   onClose,
   onSwitchPlugin,
@@ -376,6 +384,14 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   const treeScrollRef = useRef<HTMLDivElement | null>(null)
   const activeTabBtnRef = useRef<HTMLDivElement | null>(null)
   const lastInitialTextRef = useRef<string | null | undefined>(undefined)
+  const lastHandledHandoffIdRef = useRef<string | null>(null)
+  const [nodeExampleTarget, setNodeExampleTarget] = useState<{
+    id: string
+    jsonPath: string
+    path: JsonPathSegment[]
+    tabId: string
+  } | null>(null)
+  const [insertingNodeExample, setInsertingNodeExample] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
   const tabStatusCacheRef = useRef<
     Map<string, { text: string; status: 'empty' | 'valid' | 'error' }>
@@ -451,6 +467,42 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       setAddingChild(null)
     }
   }, [open, diskLoading, initialText, indent])
+
+  // Incoming API response handoff: always open in an independent new tab preserving all existing JSON drafts!
+  useEffect(() => {
+    if (!open || diskLoading) return
+    if (!handoff || handoff.kind !== 'json-response-snippet') return
+    if (handoff.id === lastHandledHandoffIdRef.current) return
+    lastHandledHandoffIdRef.current = handoff.id
+    onConsumeHandoff?.(handoff.id)
+    const formatted = formatJson(handoff.jsonText, indent)
+    const next = formatted.ok ? formatted.text : handoff.jsonText
+    let nextCollapsed: string[] = []
+    if (formatted.ok) {
+      const diag = parseJsonWithDiagnostics(next)
+      if (diag.ok && diag.stats.nodeCount > 260) {
+        nextCollapsed = Array.from(collectCollapsibleIdsByDepth(diag.value, 2))
+      }
+    }
+    const baseTitle = handoff.title?.trim() || 'API 响应'
+    setTabState((prev) => {
+      const title = nextJsonTabTitle(prev.tabs, baseTitle)
+      const created = createJsonTab({
+        title,
+        rawText: next,
+        collapsedIds: nextCollapsed
+      })
+      const base =
+        prev.tabs.length >= MAX_JSON_WORKBENCH_TABS
+          ? prev.tabs.slice(prev.tabs.length - MAX_JSON_WORKBENCH_TABS + 1)
+          : prev.tabs
+      return { tabs: [...base, created], activeTabId: created.id }
+    })
+    setEditingNode(null)
+    setAddingChild(null)
+    setNodeExampleTarget(null)
+    notify(`已在新标签打开「${baseTitle}」`, 'success')
+  }, [open, diskLoading, handoff, indent, notify, onConsumeHandoff])
 
   // Debounced persist of all tabs to localStorage (+ immediate flush on close/unmount)
   const lastSaved = useRef(initialTabs)
@@ -631,6 +683,63 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       : null
   const treeParsed = isParseCurrent && parsed.ok ? parsed : staleValidParsed
   const isTreeStale = Boolean(staleValidParsed)
+  const canInsertNodeExample = isParseCurrent && parsed.ok && !isTreeStale && !isParsingLarge
+
+  useEffect(() => {
+    setNodeExampleTarget((prev) => (prev && prev.tabId !== activeTabId ? null : prev))
+  }, [activeTabId])
+
+  const liveNodeExample = useMemo(() => {
+    if (!nodeExampleTarget || nodeExampleTarget.tabId !== activeTabId) return null
+    if (!canInsertNodeExample || !parsed.ok) {
+      return {
+        ready: false as const,
+        reason: isParsingLarge || isTreeStale ? 'JSON 节点树正在更新，请稍候…' : '当前 JSON 存在语法错误，修正后才能插入示例'
+      }
+    }
+    let cur: unknown = parsed.value
+    for (const seg of nodeExampleTarget.path) {
+      if (cur == null || typeof cur !== 'object') {
+        return { ready: false as const, reason: `节点「${nodeExampleTarget.jsonPath}」在最新数据中已不存在` }
+      }
+      if (typeof seg === 'number') {
+        if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+          return { ready: false as const, reason: `节点「${nodeExampleTarget.jsonPath}」在最新数据中已不存在` }
+        }
+        cur = cur[seg]
+      } else {
+        const rec = cur as Record<string, unknown>
+        if (!Object.prototype.hasOwnProperty.call(rec, seg)) {
+          return { ready: false as const, reason: `节点「${nodeExampleTarget.jsonPath}」在最新数据中已不存在` }
+        }
+        cur = rec[seg]
+      }
+    }
+    const formatted = formatJsonNodeExampleMarkdown({
+      tabTitle: activeTab.title,
+      jsonPath: nodeExampleTarget.jsonPath,
+      value: cur,
+      indentStr: getIndentString(indent)
+    })
+    return {
+      ready: true as const,
+      serialized: formatted.serialized,
+      markdown: formatted.markdown
+    }
+  }, [activeTab.title, activeTabId, canInsertNodeExample, indent, isParsingLarge, isTreeStale, nodeExampleTarget, parsed])
+
+  const handleInsertNodeExample = useCallback(async () => {
+    if (!onInsertToNote || !hasActiveNote || !liveNodeExample?.ready || insertingNodeExample) return
+    setInsertingNodeExample(true)
+    try {
+      const ok = await onInsertToNote(liveNodeExample.markdown)
+      if (ok !== false) {
+        setNodeExampleTarget(null)
+      }
+    } finally {
+      setInsertingNodeExample(false)
+    }
+  }, [hasActiveNote, insertingNodeExample, liveNodeExample, onInsertToNote])
 
   const deferredSourceQuery = useDeferredValue(sourceFindQuery)
   const sourceSearchReady = isParseCurrent && deferredSourceQuery === sourceFindQuery
@@ -2062,6 +2171,73 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                 </div>
               </div>
 
+              {/* Node-Level Example Insertion Preview & Confirmation Strip */}
+              {nodeExampleTarget && nodeExampleTarget.tabId === activeTabId && (
+                <div className="shrink-0 border-b border-accent/30 bg-accent-soft/40 px-3 py-2 space-y-1.5 font-sans text-caption">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span className="font-semibold text-primary">把此节点作为示例插入</span>
+                      <span className="px-1.5 py-0.5 rounded-sm bg-window border border-separator/70 text-secondary">
+                        标签：{activeTab.title}
+                      </span>
+                      <code className="px-1.5 py-0.5 rounded-sm bg-window border border-separator/70 font-mono text-accent">
+                        {nodeExampleTarget.jsonPath}
+                      </code>
+                    </div>
+                    <IconButton size="xs" label="关闭示例预览" onClick={() => setNodeExampleTarget(null)}>
+                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  </div>
+                  {liveNodeExample?.ready ? (
+                    <pre className="max-h-28 overflow-auto mv-thin-scroll rounded-md border border-separator/70 bg-window px-2.5 py-1.5 font-mono text-caption text-primary select-text">
+                      {liveNodeExample.serialized}
+                    </pre>
+                  ) : (
+                    <div className="rounded-md border border-warning/40 bg-warning-soft/60 px-2.5 py-1.5 text-warning">
+                      {liveNodeExample?.reason || '节点树正在更新…'}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-tertiary truncate">
+                      目标：{hasActiveNote ? (activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记') : '主窗口当前无解锁笔记（可先复制示例）'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        disabled={!liveNodeExample?.ready}
+                        icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => {
+                          if (!liveNodeExample?.ready) return
+                          void handleCopyText(liveNodeExample.markdown, '节点示例', `example:${nodeExampleTarget.id}`)
+                        }}
+                      >
+                        复制示例
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        disabled={!hasActiveNote || !onInsertToNote || !liveNodeExample?.ready || insertingNodeExample}
+                        title={
+                          !liveNodeExample?.ready
+                            ? liveNodeExample?.reason || '当前不可插入'
+                            : hasActiveNote
+                              ? `将 ${nodeExampleTarget.jsonPath} 作为示例插入${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}`
+                              : '请先在主窗口打开或解锁一篇笔记'
+                        }
+                        onClick={() => void handleInsertNodeExample()}
+                      >
+                        {insertingNodeExample
+                          ? '插入中…'
+                          : activeNoteTitle
+                            ? `插入《${activeNoteTitle}》`
+                            : '插入笔记'}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Scrollable Interactive Node Tree Canvas */}
               <div ref={treeScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-body" aria-label="JSON 节点列表">
                 {!rawText.trim() ? (
@@ -2358,6 +2534,26 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                   }}
                                 >
                                   {copiedId === `val:${row.id}` ? '已复制' : '复制'}
+                                </Button>
+
+                                <Button variant="secondary" size="xs"
+                                  type="button"
+                                  disabled={!canInsertNodeExample}
+                                  title={
+                                    canInsertNodeExample
+                                      ? `把此节点（${row.jsonPath}）作为示例插入…`
+                                      : 'JSON 存在语法错误或节点树更新中，暂不可用'
+                                  }
+                                  onClick={() =>
+                                    setNodeExampleTarget({
+                                      id: row.id,
+                                      jsonPath: row.jsonPath,
+                                      path: row.path,
+                                      tabId: activeTab.id
+                                    })
+                                  }
+                                >
+                                  插为示例
                                 </Button>
 
                                 {(row.type === 'object' || row.type === 'array') && (

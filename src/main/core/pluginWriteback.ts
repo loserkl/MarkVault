@@ -392,6 +392,7 @@ export class PluginWritebackCoordinator {
     fileName: string
     mimeType?: string
     altText?: string
+    asImage?: boolean
     currentVaultPath: string | null
     sessionUnlocked: boolean
     verifyNote?: (noteId: string) => VerifiedNoteState | null
@@ -445,10 +446,12 @@ export class PluginWritebackCoordinator {
     }
 
     // 3. Dispatch confirmed insertion through the unified writeback protocol
-    const alt = params.altText ?? '截图'
+    const safeLabel = (params.altText ?? params.fileName ?? '附件').replace(/[\[\]\r\n]/g, '')
+    const isImage = params.asImage !== false
+    const markdown = isImage ? `\n![${safeLabel}](${saved.relPath})\n` : `\n[${safeLabel}](${saved.relPath})\n`
     const res = await this.dispatchInsert({
       requestId,
-      markdown: `\n![${alt}](${saved.relPath})\n`,
+      markdown,
       mode: 'insert',
       currentVaultPath: params.currentVaultPath,
       sessionUnlocked: params.sessionUnlocked,

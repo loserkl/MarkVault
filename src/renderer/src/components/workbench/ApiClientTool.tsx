@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bookmark,
+  Braces,
   ChevronDown,
   Columns2,
   Cookie,
@@ -24,6 +25,7 @@ import {
   X
 } from 'lucide-react'
 import type { ApiWorkbenchResponse } from '@shared/workbenchTypes'
+import { extractJsonSubtree, formatByteSizeLabel } from '@shared/pluginCandidateHelpers'
 import {
   Button,
   Checkbox,
@@ -412,6 +414,9 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
   const [headerFilter, setHeaderFilter] = useState('')
   const [extractPath, setExtractPath] = useState('')
   const [extractVarName, setExtractVarName] = useState('')
+  const [jsonHandoffOpen, setJsonHandoffOpen] = useState(false)
+  const [jsonHandoffPath, setJsonHandoffPath] = useState('$')
+  const [openingJsonWorkbench, setOpeningJsonWorkbench] = useState(false)
   const [newEnvName, setNewEnvName] = useState('')
   const [requestState, setRequestState] = useState<'idle' | 'sending' | 'cancelling' | 'cancelled'>('idle')
   const [curlMenuOpen, setCurlMenuOpen] = useState(false)
@@ -722,6 +727,74 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
   }, [responseLang, activeTab.output])
 
   const suggestedVars = useMemo(() => suggestExtractablePaths(parsedResponseJson), [parsedResponseJson])
+
+  const jsonQuickPaths = useMemo(() => {
+    const out: string[] = ['$']
+    if (parsedResponseJson && typeof parsedResponseJson === 'object' && !Array.isArray(parsedResponseJson)) {
+      const entries = Object.entries(parsedResponseJson as Record<string, unknown>)
+      for (const [k, v] of entries) {
+        if (out.length >= 6) break
+        out.push(k)
+        if (k === 'data' && v && typeof v === 'object' && !Array.isArray(v)) {
+          for (const subKey of Object.keys(v as Record<string, unknown>)) {
+            if (out.length >= 6) break
+            out.push(`data.${subKey}`)
+          }
+        }
+      }
+    }
+    return out
+  }, [parsedResponseJson])
+
+  const jsonSubtreePreview = useMemo(
+    () => (parsedResponseJson !== null ? extractJsonSubtree(parsedResponseJson, jsonHandoffPath) : null),
+    [parsedResponseJson, jsonHandoffPath]
+  )
+
+  const jsonWorkbenchRecord = useMemo(
+    () => tool.plugins.find((p) => p.manifest.id === 'builtin.json-workbench'),
+    [tool.plugins]
+  )
+
+  useEffect(() => {
+    setJsonHandoffOpen(false)
+    setJsonHandoffPath('$')
+  }, [activeTab.id])
+
+  const handleOpenInJsonWorkbench = useCallback(async () => {
+    if (!activeTab.response || !jsonSubtreePreview || !jsonSubtreePreview.ok || openingJsonWorkbench) return
+    if (!tool.onOpenPluginWithHandoff) {
+      tool.onToast('当前宿主暂不支持跨插件传递', 'error')
+      return
+    }
+    setOpeningJsonWorkbench(true)
+    try {
+      if (jsonWorkbenchRecord && !jsonWorkbenchRecord.enabled) {
+        if (!tool.onTogglePluginEnabled) {
+          tool.onToast('JSON 工具已停用，请先在插件中心启用', 'error')
+          return
+        }
+        await tool.onTogglePluginEnabled('builtin.json-workbench', true)
+      }
+      const pathSuffix = jsonSubtreePreview.normalizedPath === '$' ? '' : ` · ${jsonSubtreePreview.normalizedPath}`
+      const baseLabel = activeTab.name?.trim() || 'API 响应'
+      const opened = await tool.onOpenPluginWithHandoff('builtin.json-workbench', {
+        id: `api-json-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        kind: 'json-response-snippet',
+        sourcePluginId: tool.pluginId,
+        title: `${activeTab.method} ${baseLabel}${pathSuffix}`,
+        jsonText: jsonSubtreePreview.serialized,
+        sourcePath: jsonSubtreePreview.normalizedPath,
+        createdAt: Date.now()
+      })
+      if (opened) {
+        setJsonHandoffOpen(false)
+        tool.onToast(`已在 JSON 工具新标签打开 ${jsonSubtreePreview.normalizedPath}`, 'success')
+      }
+    } finally {
+      setOpeningJsonWorkbench(false)
+    }
+  }, [activeTab.method, activeTab.name, activeTab.response, jsonSubtreePreview, jsonWorkbenchRecord, openingJsonWorkbench, tool])
 
   const prettyOutput = useMemo(() => {
     if (!activeTab.output) return ''
@@ -1175,7 +1248,79 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
             ...(responseCookies.length > 0 ? [{ value: 'cookies' as const, label: `Cookie(${responseCookies.length})` }] : [])
           ]}
         />
+        {activeTab.response && parsedResponseJson !== null && (
+          <Button
+            size="xs"
+            variant={jsonHandoffOpen ? 'primary' : 'secondary'}
+            icon={<Braces className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => setJsonHandoffOpen((v) => !v)}
+          >
+            在 JSON 工具中查看…
+          </Button>
+        )}
       </div>
+
+      {jsonHandoffOpen && activeTab.response && parsedResponseJson !== null && (
+        <div className="shrink-0 px-3 py-2 border-b border-accent/30 bg-accent-soft/40 space-y-2 text-caption">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-primary">选择要传给 JSON 工具的响应节点</span>
+            <span className="text-tertiary">仅传输所选响应 JSON，不发送请求头、鉴权凭据或环境变量</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {jsonQuickPaths.map((p) => {
+              const active = (jsonHandoffPath.trim() || '$') === p
+              return (
+                <Button
+                  key={p}
+                  size="xs"
+                  variant={active ? 'primary' : 'secondary'}
+                  onClick={() => setJsonHandoffPath(p)}
+                >
+                  {p}
+                </Button>
+              )
+            })}
+            <input
+              type="text"
+              value={jsonHandoffPath}
+              onChange={(e) => setJsonHandoffPath(e.target.value)}
+              placeholder="输入路径，如 $ 或 data.order"
+              className="flex-1 min-w-[140px] h-7 px-2 rounded-md border border-separator bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              {jsonSubtreePreview && jsonSubtreePreview.ok ? (
+                <span className="text-secondary">
+                  路径 <code className="font-mono text-primary">{jsonSubtreePreview.normalizedPath}</code> · 类型{' '}
+                  <strong className="text-primary">{jsonSubtreePreview.valueType}</strong> · 预计大小{' '}
+                  <strong className="text-primary">{formatByteSizeLabel(jsonSubtreePreview.byteSize)}</strong>
+                </span>
+              ) : (
+                <span className="text-danger">{jsonSubtreePreview?.error || '请输入有效 JSON 路径'}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button size="xs" variant="secondary" onClick={() => setJsonHandoffOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={!jsonSubtreePreview?.ok || openingJsonWorkbench}
+                icon={<Braces className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => void handleOpenInJsonWorkbench()}
+              >
+                {openingJsonWorkbench
+                  ? '打开中…'
+                  : jsonWorkbenchRecord && !jsonWorkbenchRecord.enabled
+                    ? '启用并在 JSON 工具中打开'
+                    : '在 JSON 工具的新标签中打开'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 1-Click Extract JSON Field → Environment Variable Strip (Apifox / Postman killer workflow) */}
       {parsedResponseJson !== null && resTab === 'pretty' && (

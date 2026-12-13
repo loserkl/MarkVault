@@ -1,6 +1,7 @@
 import { BootSplashReady } from './utils/bootSplash'
 import { isPageGuidePreparing } from './ui/PageGuide'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
+import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Xuesong Tang
@@ -869,11 +870,24 @@ export default function App() {
     [createAndOpen]
   )
 
+  const [pluginAiHandoff, setPluginAiHandoff] = useState<PluginToAiHandoffPayload | null>(null)
+  const handleClearPluginAiHandoff = useCallback(() => {
+    setPluginAiHandoff(null)
+  }, [])
+
   const handleOpenAiPanel = useCallback(() => {
     setPref('inspectorTab', 'ai')
     setPref('showInspector', true)
     setMainView('editor')
   }, [setMainView])
+
+  useEffect(() => {
+    if (!window.api?.onAiPluginHandoff) return
+    return window.api.onAiPluginHandoff((payload) => {
+      setPluginAiHandoff(payload)
+      handleOpenAiPanel()
+    })
+  }, [handleOpenAiPanel])
   const handleToggleAiPanel = useCallback(() => {
     if (getPref('showInspector') && getPref('inspectorTab') === 'ai') setPref('showInspector', false)
     else handleOpenAiPanel()
@@ -3478,6 +3492,8 @@ export default function App() {
           onOpenAiPanel={handleOpenAiPanel}
           onOpenAiSettings={handleOpenAiSettings}
           onCreateNoteFromAi={handleCreateNoteFromAi}
+          pluginAiHandoff={pluginAiHandoff}
+          onClearPluginAiHandoff={handleClearPluginAiHandoff}
           focusTrigger={editorFocusTrigger}
           titleFocusTrigger={titleFocusTrigger}
           pendingHeadingJump={pendingHeadingJump}

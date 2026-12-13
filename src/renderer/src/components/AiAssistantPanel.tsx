@@ -1,4 +1,4 @@
-import { FilterChip, Button, SegmentedControl, formatShortcut, IconButton } from '../ui'
+import { FilterChip, Button, Checkbox, SegmentedControl, formatShortcut, IconButton } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -22,9 +22,11 @@ import {
   Settings2,
   Sparkles,
   Square,
-  Wand2
+  Wand2,
+  X
 } from 'lucide-react'
 import type { AiConfig, AiStreamEvent, Note } from '@shared/types'
+import type { PluginToAiHandoffPayload, PluginToAiMaterialItem } from '@shared/workbenchTypes'
 import { assembleAiRequestMessages } from '@shared/aiPromptAssembly'
 import {
   formatAiEndpointBadge,
@@ -60,6 +62,8 @@ export interface AiAssistantPanelProps {
   note: Note | null
   isNoteLocked?: boolean
   selectionRequest?: AiSelectionContext | null
+  pluginHandoff?: PluginToAiHandoffPayload | null
+  onClearPluginHandoff?: () => void
   getCursorContext?: () => EditorCursorContextSnapshot | null
   onFocusEditor?: () => void
   onClearSelectionRequest?: () => void
@@ -419,6 +423,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   isNoteLocked = false,
   recipeRequest,
   selectionRequest,
+  pluginHandoff,
+  onClearPluginHandoff,
   getCursorContext,
   onFocusEditor,
   onClearSelectionRequest,
@@ -444,6 +450,30 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     taskKind: AiTaskKind
     info: OverLimitAiMaterial
   } | null>(null)
+  const [stagedPluginHandoff, setStagedPluginHandoff] = useState<{
+    id: string
+    sourcePluginId: string
+    sourceLabel: string
+    taskPreset: 'ocr-to-tasks' | 'diff-summary'
+    instruction: string
+    items: PluginToAiMaterialItem[]
+  } | null>(null)
+  const [attachHistoryForPlugin, setAttachHistoryForPlugin] = useState(false)
+  const lastHandledPluginHandoffIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!pluginHandoff || pluginHandoff.id === lastHandledPluginHandoffIdRef.current) return
+    lastHandledPluginHandoffIdRef.current = pluginHandoff.id
+    setStagedPluginHandoff({
+      id: pluginHandoff.id,
+      sourcePluginId: pluginHandoff.sourcePluginId,
+      sourceLabel: pluginHandoff.sourceLabel,
+      taskPreset: pluginHandoff.taskPreset,
+      instruction: pluginHandoff.instruction,
+      items: pluginHandoff.items
+    })
+    setAttachHistoryForPlugin(false)
+  }, [pluginHandoff])
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -653,6 +683,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         scopeOverride?: AiScopeChoice
         segmentIndex?: number
         isolateHistory?: boolean
+        materialOverride?: {
+          sourceLabel: string
+          scopeLabel: string
+          text: string
+        } | null
         selectionOverride?: {
           target: AiSelectionTarget
           text: string
@@ -663,7 +698,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const trimmed = promptText.trim()
       if (!trimmed || activeReqIdRef.current) return
 
-      if (isNoteLocked && (includeNoteContext || options?.selectionOverride || activeSelection)) {
+      if (
+        !options?.materialOverride &&
+        isNoteLocked &&
+        (includeNoteContext || options?.selectionOverride || activeSelection)
+      ) {
         onToast('当前笔记已锁定，请先解锁后再读取正文', 'info')
         return
       }
@@ -694,16 +733,26 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             : null
 
       const cursorCtx = getCursorContext?.() ?? null
-      const materialRes = resolveAiMaterial({
-        taskKind,
-        noteTitle: note?.title,
-        noteContentMd: isNoteLocked ? '' : note?.contentMd,
-        includeNoteContext: isNoteLocked ? false : includeNoteContext,
-        selectionText: effectiveSelection?.text ?? null,
-        cursorContext: cursorCtx,
-        scopeChoice: options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
-        segmentIndex: options?.segmentIndex
-      })
+      const materialRes = options?.materialOverride
+        ? {
+            status: 'ready' as const,
+            sourceLabel: options.materialOverride.sourceLabel,
+            scopeLabel: options.materialOverride.scopeLabel,
+            text: options.materialOverride.text,
+            charCount: options.materialOverride.text.length,
+            totalSourceChars: options.materialOverride.text.length,
+            truncated: false
+          }
+        : resolveAiMaterial({
+            taskKind,
+            noteTitle: note?.title,
+            noteContentMd: isNoteLocked ? '' : note?.contentMd,
+            includeNoteContext: isNoteLocked ? false : includeNoteContext,
+            selectionText: effectiveSelection?.text ?? null,
+            cursorContext: cursorCtx,
+            scopeChoice: options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
+            segmentIndex: options?.segmentIndex
+          })
 
       if (materialRes.status === 'no-material') {
         setMaterialNotice(materialRes.reason)
@@ -1090,6 +1139,112 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             )}
           </div>
         )
+      )}
+
+      {/* Staged External Plugin Material Card (OCR paragraphs / Diff hunks — review & remove before sending) */}
+      {stagedPluginHandoff && (
+        <div className="px-3.5 py-2.5 border-b border-accent/30 bg-accent-soft/40 text-caption space-y-2 shrink-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-semibold text-primary truncate">
+                待发送插件材料 · {stagedPluginHandoff.sourceLabel}
+              </div>
+              <div className="text-tertiary tabular-nums">
+                共 {stagedPluginHandoff.items.length} 段 ·{' '}
+                {stagedPluginHandoff.items.reduce((sum, item) => sum + item.text.length, 0).toLocaleString()} 字 ·{' '}
+                {endpointBadge.label}
+              </div>
+            </div>
+            <IconButton
+              size="xs"
+              label="取消本次插件发送"
+              onClick={() => {
+                setStagedPluginHandoff(null)
+                onClearPluginHandoff?.()
+              }}
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+          <div className="max-h-36 overflow-y-auto mv-thin-scroll space-y-1">
+            {stagedPluginHandoff.items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start justify-between gap-1.5 px-2 py-1.5 rounded-md bg-window border border-separator/70"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-tertiary truncate">{item.label}</div>
+                  <div className="text-primary whitespace-pre-wrap break-words line-clamp-2">{item.text}</div>
+                </div>
+                <IconButton
+                  size="xs"
+                  label={`移出材料「${item.label}」`}
+                  onClick={() => {
+                    setStagedPluginHandoff((prev) => {
+                      if (!prev) return null
+                      const nextItems = prev.items.filter((entry) => entry.id !== item.id)
+                      if (nextItems.length === 0) {
+                        onClearPluginHandoff?.()
+                        return null
+                      }
+                      return { ...prev, items: nextItems }
+                    })
+                  }}
+                >
+                  <X className="w-3 h-3" strokeWidth={2} />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+          {messages.length > 0 && (
+            <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
+              <Checkbox
+                checked={attachHistoryForPlugin}
+                onChange={(e) => setAttachHistoryForPlugin(e.target.checked)}
+              />
+              <span>附带当前对话历史（最近 {Math.min(10, messages.filter((m) => !m.error && m.content.trim()).length)} 条）；默认独立对话</span>
+            </label>
+          )}
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => {
+                setStagedPluginHandoff(null)
+                onClearPluginHandoff?.()
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={stagedPluginHandoff.items.length === 0 || Boolean(streamingReqId)}
+              onClick={() => {
+                const payload = stagedPluginHandoff
+                const joinedText = payload.items.map((it) => it.text).join('\n\n')
+                const isolate = !attachHistoryForPlugin
+                setStagedPluginHandoff(null)
+                onClearPluginHandoff?.()
+                void sendPrompt(payload.instruction, {
+                  promptLabel: `${
+                    payload.taskPreset === 'ocr-to-tasks' ? 'OCR 段落整理待办' : '总结选中文档差异'
+                  }（${payload.items.length} 段）`,
+                  taskKind: payload.taskPreset === 'ocr-to-tasks' ? 'tasks' : 'summary',
+                  isolateHistory: isolate,
+                  selectionOverride: null,
+                  materialOverride: {
+                    sourceLabel: payload.sourceLabel,
+                    scopeLabel: `已勾选 ${payload.items.length} 段（仅发送所选文字）`,
+                    text: joinedText
+                  }
+                })
+              }}
+            >
+              确认发送给 AI
+            </Button>
+          </div>
+        </div>
       )}
 
       {/* Missing material inline stop bar */}

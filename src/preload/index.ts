@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchPreviewResult, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -107,8 +107,35 @@ export const api = {
     ipcRenderer.invoke('workbench:folder-search-open', entryPath, mode),
   checkWorkbenchPathsExist: (paths: string[]): Promise<PathExistenceCheck[]> =>
     ipcRenderer.invoke('workbench:folder-search-check-paths', paths),
+  previewWorkbenchSearchResult: (entryPath: string): Promise<FolderSearchPreviewResult> =>
+    ipcRenderer.invoke('workbench:folder-search-preview', entryPath),
+  insertWorkbenchSearchAttachment: (
+    filePath: string,
+    requestId?: string
+  ): Promise<{ ok: boolean; status: string; relPath?: string; error?: string }> =>
+    ipcRenderer.invoke('workbench:folder-search-insert-attachment', filePath, requestId),
   readWorkbenchComparableFile: (filePath: string): Promise<{ name: string; content: string }> =>
     ipcRenderer.invoke('workbench:read-comparable-file', filePath),
+  readWorkbenchOcrImageFile: (filePath: string): Promise<{ name: string; dataUrl: string }> =>
+    ipcRenderer.invoke('workbench:read-ocr-image-file', filePath),
+  readWorkbenchDataFile: (
+    filePath: string,
+    sheetIndex?: number
+  ): Promise<{
+    name: string
+    format: 'json' | 'csv' | 'tsv' | 'excel'
+    text?: string
+    rows?: string[][]
+    sheetName?: string
+    sheets?: string[]
+  }> => ipcRenderer.invoke('workbench:read-data-file', filePath, sheetIndex),
+  sendPluginMaterialToAi: (payload: PluginToAiHandoffPayload): Promise<boolean> =>
+    ipcRenderer.invoke('plugin-window:send-to-ai', payload),
+  onAiPluginHandoff: (callback: (payload: PluginToAiHandoffPayload) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload: PluginToAiHandoffPayload) => callback(payload)
+    ipcRenderer.on('ai:plugin-handoff', handler)
+    return () => ipcRenderer.removeListener('ai:plugin-handoff', handler)
+  },
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
   workbenchParseExcel: (
     bytes: Uint8Array,
@@ -675,6 +702,8 @@ export const api = {
   setWebToolLayout: (bounds: Electron.Rectangle | null, visible: boolean): void =>
     ipcRenderer.send('web-tool:layout', bounds, visible),
   reloadWebTool: (): Promise<void> => ipcRenderer.invoke('web-tool:reload'),
+  getWebToolPageInfo: (): Promise<{ url: string; title: string } | null> =>
+    ipcRenderer.invoke('web-tool:get-page-info'),
   onWebToolState: (callback: (state: WebToolPageState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: WebToolPageState) => callback(state)
     ipcRenderer.on('web-tool:state', handler)

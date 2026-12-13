@@ -5,13 +5,22 @@ import {
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   FileDiff,
+  FileInput,
   FileUp,
   Sparkles,
   Trash2
 } from 'lucide-react'
 import type { DocumentDiffHandoffFile, PluginHandoffPayload } from '@shared/workbenchTypes'
+import {
+  buildDiffHunksAiPayload,
+  extractDiffHunks,
+  formatSelectedDiffHunksMarkdown,
+  type DiffHunk,
+  type PairedDiffRow
+} from '@shared/documentDiffHunks'
 import {
   Button,
   Checkbox,
@@ -57,14 +66,7 @@ const SAMPLE_NEW_DOC = `# MarkVault 同步架构方案（v2）
 ## 3. 插件架构
 插件在独立窗口运行，关掉主窗口后仍可以使用。`
 
-interface PairedRow {
-  id: number
-  kind: 'same' | 'added' | 'removed' | 'modified'
-  leftNo?: number
-  rightNo?: number
-  leftText: string
-  rightText: string
-}
+type PairedRow = PairedDiffRow
 
 function buildPairedRows(
   oldText: string,
@@ -193,6 +195,8 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [exportMode, setExportMode] = useState<'patch' | 'markdown'>('patch')
   const [hunkCursor, setHunkCursor] = useState(-1)
+  const [selectedHunkIds, setSelectedHunkIds] = useState<Set<number>>(() => new Set())
+  const [sendingToAi, setSendingToAi] = useState(false)
   const [error, setError] = useState('')
 
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -260,6 +264,18 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const pairedRows = useMemo(
     () => buildPairedRows(oldText, newText, { ignoreWhitespace, ignoreCase, ignoreBlankLines }),
     [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines]
+  )
+
+  const diffHunks = useMemo(() => extractDiffHunks(pairedRows, 1), [pairedRows])
+  const hunkByStartRow = useMemo(() => {
+    const map = new Map<number, DiffHunk>()
+    for (const h of diffHunks) map.set(h.startRowIndex, h)
+    return map
+  }, [diffHunks])
+
+  const selectedHunks = useMemo(
+    () => diffHunks.filter((h) => selectedHunkIds.has(h.id)),
+    [diffHunks, selectedHunkIds]
   )
 
   const stats = useMemo(() => {
@@ -345,7 +361,69 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     setHunkCursor(-1)
     setExpandedGaps(new Set())
+    setSelectedHunkIds(new Set())
   }, [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines, searchQuery])
+
+  const toggleHunkSelection = useCallback((hunkId: number) => {
+    setSelectedHunkIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(hunkId)) next.delete(hunkId)
+      else next.add(hunkId)
+      return next
+    })
+  }, [])
+
+  const insertTargetLabel = tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'
+
+  const handleInsertHunks = useCallback(
+    async (hunksToInsert: DiffHunk[]) => {
+      if (hunksToInsert.length === 0) return
+      const md = formatSelectedDiffHunksMarkdown({ oldName, newName, hunks: hunksToInsert })
+      await tool.onInsertToNote(md)
+    },
+    [newName, oldName, tool]
+  )
+
+  const handleCopyHunks = useCallback(
+    async (hunksToCopy: DiffHunk[]) => {
+      if (hunksToCopy.length === 0) return
+      const md = formatSelectedDiffHunksMarkdown({ oldName, newName, hunks: hunksToCopy })
+      await navigator.clipboard.writeText(md)
+      tool.onToast(
+        hunksToCopy.length === 1 ? `已复制「${hunksToCopy[0].title}」` : `已复制 ${hunksToCopy.length} 处选中差异`,
+        'success'
+      )
+    },
+    [newName, oldName, tool]
+  )
+
+  const handleSendHunksToAi = useCallback(
+    async (hunksToSend: DiffHunk[]) => {
+      if (hunksToSend.length === 0 || sendingToAi) return
+      setSendingToAi(true)
+      setError('')
+      try {
+        const payload = buildDiffHunksAiPayload({
+          id: `diff-ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          sourcePluginId: tool.pluginId,
+          oldName,
+          newName,
+          hunks: hunksToSend
+        })
+        const ok = await window.api.sendPluginMaterialToAi(payload)
+        if (!ok) {
+          setError('无法发送差异到 AI 助手，请确认主窗口处于可用状态')
+          return
+        }
+        tool.onToast(`已将 ${hunksToSend.length} 处选中差异送往 AI 助手核对（确认后发送）`, 'success')
+      } catch (err) {
+        setError(formatWorkbenchError(err, '发送到 AI 助手失败'))
+      } finally {
+        setSendingToAi(false)
+      }
+    },
+    [newName, oldName, sendingToAi, tool]
+  )
 
   const jumpHunk = (delta: 1 | -1) => {
     if (!hunkStarts.length) return
@@ -795,6 +873,56 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
         </div>
       )}
 
+      {/* Selected Diff Hunks Action Bar */}
+      {selectedHunks.length > 0 && (
+        <div className="shrink-0 border-b border-accent/30 bg-accent-soft/50 px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-caption">
+            <span className="font-semibold text-primary">已勾选 {selectedHunks.length} / {diffHunks.length} 处差异</span>
+            {selectedHunks.length < diffHunks.length && (
+              <Button
+                size="xs"
+                variant="plain"
+                onClick={() => setSelectedHunkIds(new Set(diffHunks.map((h) => h.id)))}
+              >
+                全选
+              </Button>
+            )}
+            <Button size="xs" variant="plain" onClick={() => setSelectedHunkIds(new Set())}>
+              取消选择
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void handleCopyHunks(selectedHunks)}
+            >
+              复制选中
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={!tool.hasActiveNote}
+              title={tool.hasActiveNote ? `仅插入选中的 ${selectedHunks.length} 处差异到当前笔记` : '请先在主窗口打开或解锁一篇笔记'}
+              icon={<FileInput className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void handleInsertHunks(selectedHunks)}
+            >
+              {insertTargetLabel}
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={sendingToAi}
+              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void handleSendHunksToAi(selectedHunks)}
+            >
+              {sendingToAi ? '发送中…' : 'AI 总结选中差异'}
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Full-height Diff Viewer */}
       <div ref={diffScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] font-mono text-footnote leading-[22px] select-text">
         {!oldText && !newText ? (
@@ -851,43 +979,85 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 )
               }
               const { row, index } = item
+              const startHunk = hunkByStartRow.get(index)
               const leftBg =
                 row.kind === 'removed' || row.kind === 'modified' ? 'bg-danger-soft/50' : ''
               const rightBg =
                 row.kind === 'added' || row.kind === 'modified' ? 'bg-success-soft/50' : ''
               return (
-                <div
-                  key={row.id}
-                  data-diff-idx={index}
-                  className="grid grid-cols-2 border-b border-separator/25"
-                >
-                  <div className={`flex items-start border-r border-separator/60 ${leftBg}`}>
-                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
-                      {row.leftNo ?? ''}
-                    </span>
-                    <span className="w-4 shrink-0 text-center text-danger select-none">
-                      {row.kind === 'removed' || row.kind === 'modified' ? '-' : ''}
-                    </span>
-                    <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
-                      {row.kind === 'modified'
-                        ? renderInlineWordDiff(row.leftText, row.rightText, 'left')
-                        : row.leftText || ' '}
-                    </span>
+                <React.Fragment key={row.id}>
+                  {startHunk && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-list/80 dark:bg-sidebar/60 border-y border-separator/70 font-sans text-caption">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-primary font-medium">
+                        <Checkbox
+                          checked={selectedHunkIds.has(startHunk.id)}
+                          onChange={() => toggleHunkSelection(startHunk.id)}
+                        />
+                        <span>{startHunk.title}</span>
+                      </label>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                          onClick={() => void handleCopyHunks([startHunk])}
+                        >
+                          复制
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          disabled={!tool.hasActiveNote}
+                          title={tool.hasActiveNote ? `仅插入此差异块到${tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}` : '请先在主窗口打开或解锁一篇笔记'}
+                          icon={<FileInput className="w-3 h-3" strokeWidth={1.75} />}
+                          onClick={() => void handleInsertHunks([startHunk])}
+                        >
+                          仅插入此差异
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          disabled={sendingToAi}
+                          icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
+                          onClick={() => void handleSendHunksToAi([startHunk])}
+                        >
+                          AI 总结
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  <div
+                    data-diff-idx={index}
+                    className="grid grid-cols-2 border-b border-separator/25"
+                  >
+                    <div className={`flex items-start border-r border-separator/60 ${leftBg}`}>
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
+                        {row.leftNo ?? ''}
+                      </span>
+                      <span className="w-4 shrink-0 text-center text-danger select-none">
+                        {row.kind === 'removed' || row.kind === 'modified' ? '-' : ''}
+                      </span>
+                      <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
+                        {row.kind === 'modified'
+                          ? renderInlineWordDiff(row.leftText, row.rightText, 'left')
+                          : row.leftText || ' '}
+                      </span>
+                    </div>
+                    <div className={`flex items-start ${rightBg}`}>
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
+                        {row.rightNo ?? ''}
+                      </span>
+                      <span className="w-4 shrink-0 text-center text-success select-none">
+                        {row.kind === 'added' || row.kind === 'modified' ? '+' : ''}
+                      </span>
+                      <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
+                        {row.kind === 'modified'
+                          ? renderInlineWordDiff(row.leftText, row.rightText, 'right')
+                          : row.rightText || ' '}
+                      </span>
+                    </div>
                   </div>
-                  <div className={`flex items-start ${rightBg}`}>
-                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
-                      {row.rightNo ?? ''}
-                    </span>
-                    <span className="w-4 shrink-0 text-center text-success select-none">
-                      {row.kind === 'added' || row.kind === 'modified' ? '+' : ''}
-                    </span>
-                    <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
-                      {row.kind === 'modified'
-                        ? renderInlineWordDiff(row.leftText, row.rightText, 'right')
-                        : row.rightText || ' '}
-                    </span>
-                  </div>
-                </div>
+                </React.Fragment>
               )
             })}
           </div>
@@ -908,9 +1078,51 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 )
               }
               const { row, index } = item
+              const startHunk = hunkByStartRow.get(index)
+              const hunkHeaderEl = startHunk ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-list/80 dark:bg-sidebar/60 border-y border-separator/70 font-sans text-caption">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-primary font-medium">
+                    <Checkbox
+                      checked={selectedHunkIds.has(startHunk.id)}
+                      onChange={() => toggleHunkSelection(startHunk.id)}
+                    />
+                    <span>{startHunk.title}</span>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                      onClick={() => void handleCopyHunks([startHunk])}
+                    >
+                      复制
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      disabled={!tool.hasActiveNote}
+                      title={tool.hasActiveNote ? `仅插入此差异块到${tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}` : '请先在主窗口打开或解锁一篇笔记'}
+                      icon={<FileInput className="w-3 h-3" strokeWidth={1.75} />}
+                      onClick={() => void handleInsertHunks([startHunk])}
+                    >
+                      仅插入此差异
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      disabled={sendingToAi}
+                      icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
+                      onClick={() => void handleSendHunksToAi([startHunk])}
+                    >
+                      AI 总结
+                    </Button>
+                  </div>
+                </div>
+              ) : null
               if (row.kind === 'modified') {
                 return (
                   <React.Fragment key={row.id}>
+                    {hunkHeaderEl}
                     <div data-diff-idx={index} className="flex items-start bg-danger-soft/50 px-2">
                       <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                         {row.leftNo}
@@ -941,24 +1153,27 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     ? 'bg-danger-soft/50'
                     : ''
               return (
-                <div key={row.id} data-diff-idx={index} className={`flex items-start px-2 ${bg}`}>
-                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
-                    {row.leftNo ?? ''}
-                  </span>
-                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
-                    {row.rightNo ?? ''}
-                  </span>
-                  <span
-                    className={`w-4 shrink-0 select-none ${
-                      row.kind === 'added' ? 'text-success' : row.kind === 'removed' ? 'text-danger' : 'text-tertiary'
-                    }`}
-                  >
-                    {row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '}
-                  </span>
-                  <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
-                    {row.kind === 'removed' ? row.leftText : row.rightText || ' '}
-                  </span>
-                </div>
+                <React.Fragment key={row.id}>
+                  {hunkHeaderEl}
+                  <div data-diff-idx={index} className={`flex items-start px-2 ${bg}`}>
+                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
+                      {row.leftNo ?? ''}
+                    </span>
+                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
+                      {row.rightNo ?? ''}
+                    </span>
+                    <span
+                      className={`w-4 shrink-0 select-none ${
+                        row.kind === 'added' ? 'text-success' : row.kind === 'removed' ? 'text-danger' : 'text-tertiary'
+                      }`}
+                    >
+                      {row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '}
+                    </span>
+                    <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
+                      {row.kind === 'removed' ? row.leftText : row.rightText || ' '}
+                    </span>
+                  </div>
+                </React.Fragment>
               )
             })}
           </div>

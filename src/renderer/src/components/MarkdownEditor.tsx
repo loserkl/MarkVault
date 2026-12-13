@@ -94,6 +94,7 @@ const EMPTY_FORMAT_STATE: ActiveFormatState = {
 
 const codeCopyTimers = new WeakMap<HTMLButtonElement, number>()
 import type { PreviewPaneHandle } from './editor/PreviewPane'
+import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 import type { AiSelectionContext } from './AiAssistantPanel'
 import {
   verifyAiReplacementPreflight,
@@ -176,6 +177,8 @@ interface MarkdownEditorProps {
   onOpenAiPanel?: () => void
   onOpenAiSettings?: () => void
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
+  pluginAiHandoff?: PluginToAiHandoffPayload | null
+  onClearPluginAiHandoff?: () => void
   plugins?: InstalledPluginRecord[]
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginWithSelection?: (pluginId: string, text: string) => void
@@ -349,6 +352,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onOpenAiPanel,
   onOpenAiSettings,
   onCreateNoteFromAi,
+  pluginAiHandoff,
+  onClearPluginAiHandoff,
   plugins = [],
   onOpenPlugin,
   onOpenPluginWithSelection,
@@ -1567,6 +1572,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
                 <AiAssistantPanel note={note} isNoteLocked={isAiNoteLocked} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
+                  pluginHandoff={pluginAiHandoff}
+                  onClearPluginHandoff={onClearPluginAiHandoff}
                   getCursorContext={handleGetEditorCursorContext}
                   onFocusEditor={handleFocusEditorForSelection}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}

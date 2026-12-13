@@ -663,9 +663,12 @@ export const StandalonePluginHost: React.FC = () => {
         <JsonToolModal
           open
           initialText={initialText}
+          handoff={handoff}
+          onConsumeHandoff={handleConsumeHandoff}
           onReadyChange={setJsonReady}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
+          activeNoteTitle={noteAvailability.activeNoteTitle ?? null}
           canCreateNote={noteAvailability.canCreate}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
@@ -769,9 +772,15 @@ export const StandalonePluginHost: React.FC = () => {
             plugin={activeRecord.manifest}
             loadPage={hasOpened}
             plugins={plugins}
+            hasActiveNote={noteAvailability.canInsert}
+            activeNoteTitle={noteAvailability.activeNoteTitle ?? null}
+            canCreateNote={noteAvailability.canCreate}
             onClose={handleCloseWindow}
             onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
             onOpenPluginCenter={handleOpenPluginCenter}
+            onInsertToNote={handleInsertToNote}
+            onCreateNoteWithText={handleCreateNoteWithText}
+            onToast={showToast}
           />
         )
       }

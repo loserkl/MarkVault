@@ -1,5 +1,5 @@
 // 插件窗口与主进程共用请求结果及笔记插入结构。
-export type WebToolPageState = { url?: string } & (
+export type WebToolPageState = { url?: string; title?: string } & (
   | { status: 'loading' | 'ready' }
   | { status: 'error'; message: string }
 )
@@ -153,13 +153,73 @@ export interface DocumentDiffHandoffFile {
   parentDir: string
 }
 
-export interface PluginHandoffPayload {
+export type PluginHandoffPayload =
+  | {
+      id: string
+      kind: 'document-diff-files'
+      sourcePluginId: string
+      files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile]
+      createdAt: number
+    }
+  | {
+      id: string
+      kind: 'data-compare-files'
+      sourcePluginId: string
+      files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile]
+      createdAt: number
+    }
+  | {
+      id: string
+      kind: 'ocr-image-file'
+      sourcePluginId: string
+      file: DocumentDiffHandoffFile
+      createdAt: number
+    }
+  | {
+      id: string
+      kind: 'json-response-snippet'
+      sourcePluginId: string
+      title: string
+      jsonText: string
+      sourcePath?: string
+      createdAt: number
+    }
+
+export interface PluginToAiMaterialItem {
   id: string
-  kind: 'document-diff-files'
+  label: string
+  text: string
+}
+
+export interface PluginToAiHandoffPayload {
+  id: string
   sourcePluginId: string
-  files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile]
+  sourceLabel: string
+  taskPreset: 'ocr-to-tasks' | 'diff-summary'
+  instruction: string
+  items: PluginToAiMaterialItem[]
   createdAt: number
 }
+
+export type FolderSearchPreviewResult =
+  | {
+      kind: 'image'
+      path: string
+      name: string
+      dataUrl: string
+      width: number
+      height: number
+      bytes: number
+      truncated: boolean
+    }
+  | {
+      kind: 'text'
+      path: string
+      name: string
+      text: string
+      bytes: number
+      truncated: boolean
+    }
 
 export interface PathExistenceCheck {
   path: string

@@ -58,14 +58,17 @@ export class WebToolView {
       return { action: 'deny' }
     })
     contents.on('did-navigate', (_event, url) => {
-      if (isWebsiteUrl(url)) this.updateState({ ...this.state, url })
+      if (isWebsiteUrl(url)) this.updateState({ ...this.state, url, title: contents.getTitle() || this.state.title })
     })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame && isWebsiteUrl(url)) this.updateState({ ...this.state, url })
+      if (isMainFrame && isWebsiteUrl(url)) this.updateState({ ...this.state, url, title: contents.getTitle() || this.state.title })
+    })
+    contents.on('page-title-updated', (_event, title) => {
+      if (title?.trim()) this.updateState({ ...this.state, title: title.trim() })
     })
     contents.on('dom-ready', () => {
       if (this.state.status === 'loading' && isWebsiteUrl(contents.getURL())) {
-        this.updateState({ status: 'ready', url: contents.getURL() })
+        this.updateState({ status: 'ready', url: contents.getURL(), title: contents.getTitle() || this.state.title })
       }
     })
     contents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
@@ -102,6 +105,18 @@ export class WebToolView {
 
   reload(): void {
     this.load(this.state.url ?? this.url)
+  }
+
+  getPageInfo(): { url: string; title: string } {
+    if (this.webContents.isDestroyed()) {
+      return { url: this.state.url ?? this.url, title: this.state.title ?? '' }
+    }
+    const liveUrl = this.webContents.getURL()
+    const liveTitle = this.webContents.getTitle()
+    return {
+      url: isWebsiteUrl(liveUrl) ? liveUrl : (this.state.url ?? this.url),
+      title: liveTitle?.trim() || this.state.title || ''
+    }
   }
 
   private load(url: string): void {
