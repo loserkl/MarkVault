@@ -1,7 +1,7 @@
 import sanitizeHtml from 'sanitize-html'
 
 const dimension = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:em|ex|px|%)?$/
-const imageDataUrl = /^data:image\/(?:png|jpeg|gif|webp|bmp|avif|tiff|x-icon|svg\+xml);base64,/i
+const imageDataUrl = /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|tiff|x-icon|svg\+xml);base64,/i
 const SAFE_LINK_SCHEME_RE = /^(https?:\/\/|mailto:)/i
 const VAULT_ASSET_SCHEME_RE = /^vault-asset:/i
 const DATA_SCHEME_RE = /^data:/i

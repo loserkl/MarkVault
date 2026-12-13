@@ -303,7 +303,7 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
     }
   })
 
-  it('skips an existing note and repeated input paths while preserving same-title updates and other folders', async () => {
+  it('skips identical existing notes across folders and repeated paths while preserving updated content or distinct titles', async () => {
     const vault = makeTempDir('duplicate-notes-vault')
     const source = makeTempDir('duplicate-notes-source')
     const report = path.join(source, '报告.md')
@@ -325,8 +325,15 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
       expect(db.getNote(revised.importedNotes[0].id)?.contentMd).toBe('修订内容')
       expect(db.getNote(existing.id)?.contentMd).toBe('初稿内容')
 
+      // Identical title + content targeting another folder is still deduplicated & skipped
       const otherFolder = db.createFolder('归档')
-      const archived = await importAnySupportedPaths(db, [copy], otherFolder.id)
+      const archivedDup = await importAnySupportedPaths(db, [copy], otherFolder.id)
+      expect(archivedDup).toMatchObject({ importedNotes: [], skippedDuplicates: 1, warnings: [] })
+
+      // Different title with same content is imported into the target folder
+      const renamedCopy = path.join(source, '归档报告.md')
+      fs.writeFileSync(renamedCopy, '初稿内容')
+      const archived = await importAnySupportedPaths(db, [renamedCopy], otherFolder.id)
       expect(archived.importedNotes).toHaveLength(1)
       expect(archived.importedNotes[0].folderId).toBe(otherFolder.id)
     } finally {

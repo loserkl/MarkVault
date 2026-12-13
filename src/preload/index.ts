@@ -321,7 +321,8 @@ export const api = {
   exportNote: (
     noteId: string,
     format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv'
-  ): Promise<{ filePath: string } | null> => ipcRenderer.invoke('export:note', noteId, format),
+  ): Promise<{ filePath: string; assetCount?: number; missingAssets?: string[] } | null> =>
+    ipcRenderer.invoke('export:note', noteId, format),
   exportVaultZip: (
     folderId: string | null
   ): Promise<{ filePath: string; noteCount: number; assetCount: number } | null> =>

@@ -157,7 +157,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
               <p className="text-primary break-words">{warningsList[0]}</p>
             ) : skippedDuplicates === 0 ? <p>没有可导入的文档</p> : null}
             {progress.phase === 'done' && skippedDuplicates > 0 && (
-              <p>已跳过 {skippedDuplicates} 个重复项</p>
+              <p>已忽略 {skippedDuplicates} 个重复项（标题与内容一致）</p>
             )}
           </div>
 

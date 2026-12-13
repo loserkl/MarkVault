@@ -130,22 +130,13 @@ export function extractSummaryAndWordCount(md: string): { summary: string; wordC
 
 /**
  * Extract all vault-relative asset paths referenced in a Markdown string.
- * Supports both ![alt](assets/...) and <img src="assets/..."> (and URL-encoded variants).
+ * Supports Markdown inline images (including spaces/parens/titles/escaped alt),
+ * HTML <img src="...">, reference definitions, Obsidian embeds, and URL-encoded variants.
  */
 export function extractAssetRefsFromMarkdown(md: string): string[] {
   const refs = new Set<string>()
-  const mdImgRegex = /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
-  let match: RegExpExecArray | null
-  while ((match = mdImgRegex.exec(md)) !== null) {
-    const raw = decodeSafe(match[1].replace(/^<|>$/g, ''))
-    const normalized = normalizeVaultAssetRef(raw)
-    if (normalized) refs.add(normalized)
-  }
-
-  const htmlImgRegex = /<img[^>]+src=["']([^"']+)["'][^>]*>/gi
-  while ((match = htmlImgRegex.exec(md)) !== null) {
-    const raw = decodeSafe(match[1])
-    const normalized = normalizeVaultAssetRef(raw)
+  for (const match of findMarkdownImages(md)) {
+    const normalized = normalizeVaultAssetRef(match.src)
     if (normalized) refs.add(normalized)
   }
   return Array.from(refs)
@@ -160,7 +151,14 @@ export function decodeSafe(str: string): string {
 }
 
 export function normalizeVaultAssetRef(raw: string): string | null {
-  const cleaned = raw.replace(/^vault-asset:\/\/vault\//i, '').replace(/^\.[\\/]/, '')
+  const stripped = raw.split(/[?#]/, 1)[0].trim().replace(/^<|>$/g, '').trim()
+  if (!stripped) return null
+  const decoded = decodeSafe(stripped)
+  const cleaned = decoded
+    .replace(/^vault-asset:\/\/vault\//i, '')
+    .replace(/%5c/gi, '/')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
   const posix = toPosixPath(cleaned)
   if (posix.startsWith('assets/')) {
     return posix
@@ -175,36 +173,45 @@ export function normalizeVaultAssetRef(raw: string): string | null {
 
 export interface MarkdownImageMatch {
   fullMatch: string
+  start: number
+  end: number
   alt: string
   src: string
+  titlePart?: string
   isHtml: boolean
   isWikiEmbed?: boolean
   isRefDef?: boolean
 }
 
-function stripMarkdownOutsideFences(md: string): string {
+/**
+ * Mask lines inside fenced code blocks with spaces while preserving exact character offsets.
+ */
+function maskFencedCodeBlocks(md: string): string {
   const lines = md.split('\n')
   const out: string[] = []
   let fenceChar: string | null = null
   let fenceLen = 0
   for (const line of lines) {
-    const m = /^\s*(`{3,}|~{3,})/.exec(line)
+    const lineNoCr = line.endsWith('\r') ? line.slice(0, -1) : line
+    const cr = line.endsWith('\r') ? '\r' : ''
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(lineNoCr)
     if (m) {
       const ch = m[1][0]
       const len = m[1].length
-      if (!fenceChar) {
+      const rest = m[2]
+      if (!fenceChar && !(ch === '`' && rest.includes('`'))) {
         fenceChar = ch
         fenceLen = len
-        out.push('')
+        out.push(' '.repeat(lineNoCr.length) + cr)
         continue
-      } else if (fenceChar === ch && len >= fenceLen && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+      } else if (fenceChar === ch && len >= fenceLen && /^\s*$/.test(rest)) {
         fenceChar = null
         fenceLen = 0
-        out.push('')
+        out.push(' '.repeat(lineNoCr.length) + cr)
         continue
       }
     }
-    out.push(fenceChar ? '' : line)
+    out.push(fenceChar ? ' '.repeat(lineNoCr.length) + cr : line)
   }
   return out.join('\n')
 }
@@ -215,27 +222,72 @@ function isImagePathLike(rawPath: string): boolean {
   return mimeTypeFromExt(path.extname(cleaned)).startsWith('image/')
 }
 
-function parseInlineImageTarget(rawInner: string): string {
+function parseInlineImageTarget(rawInner: string): { src: string; titlePart: string } {
   const trimmed = rawInner.trim()
-  if (!trimmed) return ''
+  if (!trimmed) return { src: '', titlePart: '' }
   if (trimmed.startsWith('<')) {
     const close = trimmed.indexOf('>')
-    if (close > 1) return trimmed.slice(1, close).trim()
+    if (close > 1) {
+      return {
+        src: trimmed.slice(1, close).trim(),
+        titlePart: trimmed.slice(close + 1).trim()
+      }
+    }
   }
-  // Strip optional trailing "title" or 'title'
-  const withoutTitle = trimmed.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim()
-  return withoutTitle
+  // Extract optional trailing "title" or 'title'
+  const titleMatch = /(\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))\s*$/.exec(trimmed)
+  if (titleMatch) {
+    return {
+      src: trimmed.slice(0, titleMatch.index).trim(),
+      titlePart: titleMatch[1].trim()
+    }
+  }
+  return { src: trimmed, titlePart: '' }
+}
+
+function formatMarkdownTarget(target: string): string {
+  if (/[\s()]/.test(target) && !/^data:/i.test(target)) {
+    return `<${target}>`
+  }
+  return target
+}
+
+export function replaceHtmlImgSrc(imgTag: string, nextSrc: string): string {
+  const escapedAttr = nextSrc.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  return imgTag.replace(
+    /(\bsrc\s*=\s*)(?:"[^"]*"|'[^']*')/i,
+    (_m, prefix: string) => `${prefix}"${escapedAttr}"`
+  )
+}
+
+export function formatMarkdownImageReplacement(
+  img: MarkdownImageMatch,
+  nextSrc: string
+): string {
+  if (img.isHtml) {
+    return replaceHtmlImgSrc(img.fullMatch, nextSrc)
+  }
+  if (img.isRefDef) {
+    const targetFormatted = formatMarkdownTarget(nextSrc)
+    return img.fullMatch.replace(
+      /^([ \t]{0,3}\[[^\]]+\]:[ \t]*)(?:<[^>]+>|\S+)/,
+      (_m, prefix: string) => `${prefix}${targetFormatted}`
+    )
+  }
+  const targetFormatted = formatMarkdownTarget(nextSrc)
+  const titleSuffix = img.titlePart ? ` ${img.titlePart}` : ''
+  return `![${img.alt}](${targetFormatted}${titleSuffix})`
 }
 
 /**
  * Extract image URLs/paths (local, remote, data URI, Obsidian `![[...]]`, and reference defs)
- * from Markdown for import rewriting, safely skipping fenced code blocks.
+ * from Markdown with exact offsets, safely skipping fenced code blocks.
  */
 export function findMarkdownImages(md: string): MarkdownImageMatch[] {
   const results: MarkdownImageMatch[] = []
-  const scanText = stripMarkdownOutsideFences(md)
+  const scanText = maskFencedCodeBlocks(md)
 
-  // 1. Standard Markdown inline images: ![alt](url "title") — supports spaces & balanced () in filenames
+  // 1. Standard Markdown inline images: ![alt](url "title") — supports escaped \], spaces & balanced ()
   let i = 0
   while (i < scanText.length) {
     const bangIdx = scanText.indexOf('![', i)
@@ -245,16 +297,24 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
       i = bangIdx + 3
       continue
     }
-    const closeBracket = scanText.indexOf(']', bangIdx + 2)
+    let closeBracket = -1
+    for (let j = bangIdx + 2; j < scanText.length; j++) {
+      const ch = scanText[j]
+      if (ch === '\n' || ch === '\r') break
+      if (ch === '\\') {
+        j++
+        continue
+      }
+      if (ch === ']') {
+        closeBracket = j
+        break
+      }
+    }
     if (closeBracket === -1 || scanText[closeBracket + 1] !== '(') {
       i = bangIdx + 2
       continue
     }
     const alt = scanText.slice(bangIdx + 2, closeBracket)
-    if (alt.includes('\n') || alt.includes('\r')) {
-      i = bangIdx + 2
-      continue
-    }
     let pos = closeBracket + 2
     let depth = 1
     let inAngle = false
@@ -281,13 +341,14 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
       if (depth > 0) pos++
     }
     if (depth === 0) {
-      const fullMatch = scanText.slice(bangIdx, pos + 1)
+      const end = pos + 1
+      const fullMatch = scanText.slice(bangIdx, end)
       const rawInner = scanText.slice(closeBracket + 2, pos)
-      const src = parseInlineImageTarget(rawInner)
+      const { src, titlePart } = parseInlineImageTarget(rawInner)
       if (src) {
-        results.push({ fullMatch, alt, src, isHtml: false })
+        results.push({ fullMatch, start: bangIdx, end, alt, src, titlePart, isHtml: false })
       }
-      i = pos + 1
+      i = end
     } else {
       i = bangIdx + 2
     }
@@ -304,6 +365,8 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
     const alt = /^\d+(?:x\d+)?$/i.test(rawAlias) ? '' : rawAlias
     results.push({
       fullMatch: m[0],
+      start: m.index,
+      end: m.index + m[0].length,
       alt,
       src: target,
       isHtml: false,
@@ -311,32 +374,68 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
     })
   }
 
-  // 3. HTML <img src="..."> tags
-  const htmlRegex = /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi
+  // 3. HTML <img src="..."> tags (supports multi-line tags & '>' inside quoted attributes)
+  const htmlRegex = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
   while ((m = htmlRegex.exec(scanText)) !== null) {
-    const altMatch = /\balt=["']([^"']*)["']/i.exec(m[0])
+    const srcMatch = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(m[0])
+    if (!srcMatch) continue
+    const src = srcMatch[1] ?? srcMatch[2] ?? ''
+    if (!src) continue
+    const altMatch = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[0])
     results.push({
       fullMatch: m[0],
-      alt: altMatch ? altMatch[1] : '',
-      src: m[1],
+      start: m.index,
+      end: m.index + m[0].length,
+      alt: altMatch ? (altMatch[1] ?? altMatch[2] ?? '') : '',
+      src,
       isHtml: true
     })
   }
 
   // 4. Markdown reference-style image definitions: [id]: ./images/logo.png "title" (supports Windows CRLF)
-  const refDefRegex = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(<[^>]+>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\r?$/gm
+  const refDefRegex = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(<[^>]+>|\S+)([ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\r?$/gm
   while ((m = refDefRegex.exec(scanText)) !== null) {
     const rawTarget = m[2].replace(/^<|>$/g, '').trim()
     if (rawTarget.startsWith('data:image/') || isImagePathLike(rawTarget)) {
       results.push({
         fullMatch: m[0],
+        start: m.index,
+        end: m.index + m[0].length,
         alt: '',
         src: rawTarget,
+        titlePart: m[3]?.trim() || '',
         isHtml: false,
         isRefDef: true
       })
     }
   }
 
+  results.sort((a, b) => a.start - b.start)
   return results
+}
+
+/**
+ * Rewrite image references outside fenced code blocks in a single non-overlapping pass,
+ * preserving alt text, titles, HTML attributes, and reference labels.
+ */
+export function rewriteMarkdownImages(
+  md: string,
+  replacer: (img: MarkdownImageMatch) => string | null
+): string {
+  const matches = findMarkdownImages(md)
+  if (matches.length === 0) return md
+
+  let out = ''
+  let cursor = 0
+  for (const img of matches) {
+    if (img.start < cursor) continue
+    const nextSrc = replacer(img)
+    if (nextSrc === null) continue
+    out += md.slice(cursor, img.start)
+    out += formatMarkdownImageReplacement(img, nextSrc)
+    cursor = img.end
+  }
+  if (cursor === 0) return md
+  out += md.slice(cursor)
+  return out
 }

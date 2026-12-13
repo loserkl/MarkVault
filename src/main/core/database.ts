@@ -66,8 +66,10 @@ import {
   extractAssetRefsFromMarkdown,
   extractSummaryAndWordCount,
   mimeTypeFromExt,
+  normalizeVaultAssetRef,
   resolveInsideVault,
   resolveVaultAssetPath,
+  rewriteMarkdownImages,
   sanitizeFileName,
   sha256Buffer,
   sha256String,
@@ -1291,16 +1293,17 @@ flowchart LR
       const tags = tagsByNote.get(row.id) ?? []
       const depth = segs.length + 1 // exports/ + folder segments
       const relPrefix = '../'.repeat(depth)
-      const rewrittenContent = row.content_md.replace(
-        /(!\[[^\]]*\]\()(assets\/[^)\s]+)(\))/g,
-        `$1${relPrefix}$2$3`
-      )
+      const rewrittenContent = rewriteMarkdownImages(row.content_md, (img) => {
+        const assetRel = normalizeVaultAssetRef(img.src)
+        return assetRel ? `${relPrefix}${assetRel}` : null
+      })
 
+      const escapeYaml = (str: string) => str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ')
       const frontmatter = [
         '---',
         `id: "${row.id}"`,
-        `title: "${(row.title || '').replace(/"/g, '\\"')}"`,
-        `tags: [${tags.map((t) => `"${t.name.replace(/"/g, '\\"')}"`).join(', ')}]`,
+        `title: "${escapeYaml(row.title || '')}"`,
+        `tags: [${tags.map((t) => `"${escapeYaml(t.name)}"`).join(', ')}]`,
         `pinned: ${row.is_pinned ? 'true' : 'false'}`,
         `favorite: ${row.is_favorite ? 'true' : 'false'}`,
         `created_at: "${new Date(row.created_at).toISOString()}"`,
@@ -1754,16 +1757,63 @@ flowchart LR
     return this.mapNote(row, this.getTagsForNote(id))
   }
 
-  public createImportedNote(input: Parameters<VaultDatabase['createNote']>[0]): Note | null {
-    const title = input.title?.trim() || '无标题笔记'
-    const contentMd = input.contentMd ?? ''
-    const existing = this.prep(
-      `SELECT 1 FROM notes
-       WHERE is_deleted = 0 AND title = ? COLLATE NOCASE AND folder_id IS ?
-         AND content_hash = ? AND content_md = ?
-       LIMIT 1`
-    ).get(title, input.folderId ?? null, sha256String(`${title}\n${contentMd}`), contentMd)
-    return existing ? null : this.createNote(input)
+  public hasDuplicateImportedNote(
+    title: string | undefined,
+    contentMd: string | undefined
+  ): boolean {
+    const normalizedTitle = (title ?? '').normalize('NFC').trim() || '无标题笔记'
+    const titleNfd = normalizedTitle.normalize('NFD')
+    const targetTitleKey = normalizedTitle.toLowerCase()
+    const targetContent = (contentMd ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim()
+
+    const candidates = this.prep(
+      `SELECT title, content_md FROM notes
+       WHERE is_deleted = 0
+         AND (trim(title) = ? COLLATE NOCASE OR trim(title) = ? COLLATE NOCASE)`
+    ).all(normalizedTitle, titleNfd) as Array<{ title: string; content_md: string }>
+
+    for (const row of candidates) {
+      const existingTitleKey = (row.title.normalize('NFC').trim() || '无标题笔记').toLowerCase()
+      const existingContent = row.content_md.normalize('NFC').replace(/\r\n?/g, '\n').trim()
+      if (existingTitleKey === targetTitleKey && existingContent === targetContent) {
+        return true
+      }
+    }
+    return false
+  }
+
+  public hasRegisteredAttachmentPath(relPath: string): boolean {
+    const normalized = normalizeVaultAssetRef(relPath)
+    if (!normalized) return false
+    const row = this.prep(
+      `SELECT 1 FROM attachments WHERE rel_path = ? AND is_deleted = 0 LIMIT 1`
+    ).get(normalized)
+    if (!row) return false
+    try {
+      const fullPath = resolveVaultAssetPath(this.paths.root, normalized)
+      return Boolean(fs.lstatSync(fullPath, { throwIfNoEntry: false })?.isFile())
+    } catch {
+      return false
+    }
+  }
+
+  public createImportedNote(
+    input: Parameters<VaultDatabase['createNote']>[0] & {
+      resolveFolderId?: () => string | null
+    }
+  ): Note | null {
+    const title = (input.title ?? '').normalize('NFC').trim() || '无标题笔记'
+    const contentMd = (input.contentMd ?? '').normalize('NFC')
+    if (this.hasDuplicateImportedNote(title, contentMd)) {
+      return null
+    }
+    const folderId = input.resolveFolderId ? input.resolveFolderId() : (input.folderId ?? null)
+    return this.createNote({
+      ...input,
+      folderId,
+      title,
+      contentMd
+    })
   }
 
   public createNote(input: {
@@ -2833,7 +2883,7 @@ flowchart LR
   }
 
   private syncNoteAttachmentRefs(noteId: string, contentMd: string, now: number): void {
-    const hasAssetText = contentMd.includes('assets/')
+    const hasAssetText = /assets(?:[\\/]|%5c|%2f)/i.test(contentMd)
     if (!hasAssetText) {
       const hasExisting = this.prep(
         `SELECT 1 FROM note_attachments WHERE note_id = ? AND is_deleted = 0 LIMIT 1`
@@ -3991,6 +4041,7 @@ flowchart LR
   public listReminders(options?: ReminderListOptions): ReminderItem[] {
     const includeDone = options?.includeDone ?? true
     const scheduledOnly = options?.scheduledOnly ?? false
+    const includeUnscheduled = options?.includeUnscheduled ?? false
     const excludePaused = options?.excludePaused ?? false
     const dueBefore =
       typeof options?.dueBefore === 'number' && Number.isFinite(options.dueBefore)
@@ -4001,9 +4052,18 @@ flowchart LR
     const params: unknown[] = []
     if (!includeDone) clauses.push('is_done = 0')
     if (excludePaused) clauses.push('is_paused = 0')
-    if (scheduledOnly || dueBefore !== null) clauses.push('remind_at IS NOT NULL')
-    if (dueBefore !== null) {
-      clauses.push('remind_at < ?')
+    if (scheduledOnly) {
+      clauses.push('remind_at IS NOT NULL')
+      if (dueBefore !== null) {
+        clauses.push('remind_at < ?')
+        params.push(dueBefore)
+      }
+    } else if (dueBefore !== null) {
+      if (includeUnscheduled) {
+        clauses.push('(remind_at IS NULL OR remind_at < ?)')
+      } else {
+        clauses.push('remind_at IS NOT NULL AND remind_at < ?')
+      }
       params.push(dueBefore)
     }
     params.push(limit)

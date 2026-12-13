@@ -16,16 +16,20 @@ import * as XLSX from 'xlsx'
 import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks TS definitions
 import taskLists from 'markdown-it-task-lists'
+import katex from 'katex'
 import hljs from '../../shared/hljsCore'
 import { cjkFriendlyEmphasisPlugin } from '../../shared/markdownCjk'
 import { sanitizeNoteHtml } from '../../shared/noteHtml'
-import { tableLayoutPlugin } from '../../shared/tableLayout'
+import { stripTableLayoutComments, tableLayoutPlugin } from '../../shared/tableLayout'
+import { formatWikiLinkDisplay, parseWikiLinkRaw } from '../../shared/wikiLinks'
 import {
+  AlignmentType,
   BorderStyle,
   Document,
   ExternalHyperlink,
   HeadingLevel,
   ImageRun,
+  LevelFormat,
   Packer,
   Paragraph,
   ShadingType,
@@ -33,7 +37,8 @@ import {
   TableCell,
   TableRow,
   TextRun,
-  WidthType
+  WidthType,
+  convertInchesToTwip
 } from 'docx'
 import type { ImportResult, Note } from '../../shared/types'
 import { VaultDatabase } from './database'
@@ -44,8 +49,10 @@ import {
   extractAssetRefsFromMarkdown,
   findMarkdownImages,
   mimeTypeFromExt,
+  normalizeVaultAssetRef,
   resolveInsideVault,
   resolveVaultAssetPath,
+  rewriteMarkdownImages,
   sanitizeFileName
 } from './pathUtils'
 
@@ -587,6 +594,293 @@ function sniffImageMime(buf: Buffer, declaredMime?: string): string {
   return cleaned || 'image/png'
 }
 
+const EXPORT_CALLOUT_META: Record<
+  'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION',
+  { label: string; kind: string; borderHex: string; fillHex: string; titleHex: string; icon: string }
+> = {
+  NOTE: {
+    label: '说明',
+    kind: 'note',
+    borderHex: '3B82F6',
+    fillHex: 'EFF6FF',
+    titleHex: '1D4ED8',
+    icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>'
+  },
+  TIP: {
+    label: '提示',
+    kind: 'tip',
+    borderHex: '10B981',
+    fillHex: 'ECFDF5',
+    titleHex: '047857',
+    icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>'
+  },
+  IMPORTANT: {
+    label: '重要',
+    kind: 'important',
+    borderHex: '8B5CF6',
+    fillHex: 'F5F3FF',
+    titleHex: '6D28D9',
+    icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25Zm1.75-.25a.25.25 0 0 0-.25.25v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25Zm7 2.25v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 9a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>'
+  },
+  WARNING: {
+    label: '注意',
+    kind: 'warning',
+    borderHex: 'F59E0B',
+    fillHex: 'FFFBEB',
+    titleHex: 'B45309',
+    icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>'
+  },
+  CAUTION: {
+    label: '警告',
+    kind: 'caution',
+    borderHex: 'EF4444',
+    fillHex: 'FEF2F2',
+    titleHex: 'B91C1C',
+    icon: '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M4.47.22A.749.749 0 0 1 5 0h6c.199 0 .389.079.53.22l4.25 4.25c.141.14.22.331.22.53v6a.749.749 0 0 1-.22.53l-4.25 4.25A.749.749 0 0 1 11 16H5a.749.749 0 0 1-.53-.22L.22 11.53A.749.749 0 0 1 0 11V5c0-.199.079-.389.22-.53Zm.84 1.28L1.5 5.31v5.38l3.81 3.81h5.38l3.81-3.81V5.31L10.69 1.5ZM8 4a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 8 4Zm0 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>'
+  }
+}
+
+const EXPORT_CALLOUT_ALIAS_KEYS: Record<string, keyof typeof EXPORT_CALLOUT_META> = {
+  NOTE: 'NOTE',
+  INFO: 'NOTE',
+  ABSTRACT: 'NOTE',
+  SUMMARY: 'NOTE',
+  TLDR: 'NOTE',
+  TODO: 'NOTE',
+  TIP: 'TIP',
+  HINT: 'TIP',
+  SUCCESS: 'TIP',
+  CHECK: 'TIP',
+  DONE: 'TIP',
+  IMPORTANT: 'IMPORTANT',
+  EXAMPLE: 'IMPORTANT',
+  WARNING: 'WARNING',
+  ATTENTION: 'WARNING',
+  QUESTION: 'WARNING',
+  HELP: 'WARNING',
+  FAQ: 'WARNING',
+  CAUTION: 'CAUTION',
+  DANGER: 'CAUTION',
+  ERROR: 'CAUTION',
+  FAILURE: 'CAUTION',
+  FAIL: 'CAUTION',
+  MISSING: 'CAUTION',
+  BUG: 'CAUTION'
+}
+
+const EXPORT_CALLOUT_MARKER_RE =
+  /^\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?\s*/i
+
+function registerMarkVaultMarkdownPlugins(
+  md: MarkdownIt,
+  opts: { renderMathToHtml?: boolean } = {}
+): void {
+  // Block math: $$ ... $$
+  md.block.ruler.after('fence', 'math_block', (state, startLine, endLine, silent) => {
+    const startPos = state.bMarks[startLine] + state.tShift[startLine]
+    const maxPos = state.eMarks[startLine]
+    const firstLine = state.src.slice(startPos, maxPos).trim()
+    if (!firstLine.startsWith('$$')) return false
+    if (silent) return true
+
+    if (firstLine.length > 4 && firstLine.endsWith('$$')) {
+      const token = state.push('math_block', 'div', 0)
+      token.content = firstLine.slice(2, -2).trim()
+      state.line = startLine + 1
+      return true
+    }
+
+    let nextLine = startLine + 1
+    let found = false
+    while (nextLine < endLine) {
+      const p = state.bMarks[nextLine] + state.tShift[nextLine]
+      const m = state.eMarks[nextLine]
+      if (state.src.slice(p, m).trim().endsWith('$$')) {
+        found = true
+        break
+      }
+      nextLine++
+    }
+    if (!found) return false
+
+    const lines: string[] = []
+    const restFirst = firstLine.slice(2).trim()
+    if (restFirst) lines.push(restFirst)
+    for (let i = startLine + 1; i < nextLine; i++) {
+      lines.push(state.src.slice(state.bMarks[i], state.eMarks[i]))
+    }
+    const lastLineText = state.src.slice(state.bMarks[nextLine], state.eMarks[nextLine]).trim()
+    const beforeEnd = lastLineText.slice(0, -2).trim()
+    if (beforeEnd) lines.push(beforeEnd)
+
+    const token = state.push('math_block', 'div', 0)
+    token.content = lines.join('\n').trim()
+    state.line = nextLine + 1
+    return true
+  })
+
+  // Inline math: $ ... $
+  md.inline.ruler.after('escape', 'math_inline', (state, silent) => {
+    const start = state.pos
+    if (state.src[start] !== '$') return false
+    if (state.src[start + 1] === '$' || state.src[start + 1] === ' ') return false
+
+    let end = start + 1
+    while (end < state.posMax) {
+      if (state.src[end] === '\\') {
+        end += 2
+        continue
+      }
+      if (state.src[end] === '$') break
+      if (state.src[end] === '\n') return false
+      end++
+    }
+    if (end >= state.posMax || end === start + 1) return false
+    if (state.src[end - 1] === ' ') return false
+    if (state.src[end + 1] && /\d/.test(state.src[end + 1])) return false
+
+    const latex = state.src.slice(start + 1, end)
+    if (!silent) {
+      const token = state.push('math_inline', 'span', 0)
+      token.content = latex
+    }
+    state.pos = end + 1
+    return true
+  })
+
+  // ==highlight==
+  md.inline.ruler.after('emphasis', 'mark_highlight', (state, silent) => {
+    const start = state.pos
+    if (state.src.slice(start, start + 2) !== '==') return false
+    const end = state.src.indexOf('==', start + 2)
+    if (end === -1 || end === start + 2) return false
+    const inner = state.src.slice(start + 2, end)
+    if (inner.includes('\n')) return false
+    if (!silent) {
+      const token = state.push('mark_highlight', 'mark', 0)
+      token.content = inner
+    }
+    state.pos = end + 2
+    return true
+  })
+
+  // [[WikiLink]]
+  md.inline.ruler.after('mark_highlight', 'wikilink', (state, silent) => {
+    const start = state.pos
+    if (state.src.slice(start, start + 2) !== '[[') return false
+    const end = state.src.indexOf(']]', start + 2)
+    if (end === -1 || end === start + 2) return false
+    const title = state.src.slice(start + 2, end).trim()
+    if (!title || title.includes('\n')) return false
+    if (!silent) {
+      const token = state.push('wikilink', 'span', 0)
+      token.content = title
+    }
+    state.pos = end + 2
+    return true
+  })
+
+  // ^superscript^
+  md.inline.ruler.after('wikilink', 'sup_inline', (state, silent) => {
+    const start = state.pos
+    if (state.src[start] !== '^' || state.src[start + 1] === '^' || state.src[start + 1] === ' ') {
+      return false
+    }
+    const end = state.src.indexOf('^', start + 1)
+    if (end === -1 || end === start + 1) return false
+    const inner = state.src.slice(start + 1, end)
+    if (inner.includes('\n') || inner.includes(' ')) return false
+    if (!silent) {
+      const token = state.push('sup_inline', 'sup', 0)
+      token.content = inner
+    }
+    state.pos = end + 1
+    return true
+  })
+
+  // ~subscript~
+  md.inline.ruler.after('sup_inline', 'sub_inline', (state, silent) => {
+    const start = state.pos
+    if (
+      state.src[start] !== '~' ||
+      state.src[start + 1] === '~' ||
+      state.src[start - 1] === '~' ||
+      state.src[start + 1] === ' '
+    ) {
+      return false
+    }
+    const end = state.src.indexOf('~', start + 1)
+    if (end === -1 || end === start + 1 || state.src[end + 1] === '~') return false
+    const inner = state.src.slice(start + 1, end)
+    if (inner.includes('\n') || inner.includes(' ')) return false
+    if (!silent) {
+      const token = state.push('sub_inline', 'sub', 0)
+      token.content = inner
+    }
+    state.pos = end + 1
+    return true
+  })
+
+  if (opts.renderMathToHtml) {
+    md.renderer.rules.math_block = (tokens, idx) => {
+      const expr = tokens[idx].content
+      try {
+        const rendered = katex.renderToString(expr, {
+          displayMode: true,
+          throwOnError: false,
+          strict: false,
+          output: 'mathml'
+        })
+        return `<div class="math-block">${rendered}</div>\n`
+      } catch {
+        return `<pre class="math-error">${md.utils.escapeHtml(expr)}</pre>\n`
+      }
+    }
+
+    md.renderer.rules.math_inline = (tokens, idx) => {
+      const expr = tokens[idx].content
+      try {
+        return katex.renderToString(expr, {
+          displayMode: false,
+          throwOnError: false,
+          strict: false,
+          output: 'mathml'
+        })
+      } catch {
+        return `<code>${md.utils.escapeHtml(expr)}</code>`
+      }
+    }
+  }
+
+  md.renderer.rules.mark_highlight = (tokens, idx) =>
+    `<mark class="md-highlight">${md.renderInline(tokens[idx].content)}</mark>`
+
+  md.renderer.rules.wikilink = (tokens, idx) => {
+    const parsed = parseWikiLinkRaw(tokens[idx].content)
+    const label = formatWikiLinkDisplay(tokens[idx].content)
+    const escapedTarget = parsed.rawTarget.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    return `<span class="md-wikilink" data-title="${escapedTarget}">${md.utils.escapeHtml(label)}</span>`
+  }
+
+  md.renderer.rules.sup_inline = (tokens, idx) =>
+    `<sup>${md.utils.escapeHtml(tokens[idx].content)}</sup>`
+
+  md.renderer.rules.sub_inline = (tokens, idx) =>
+    `<sub>${md.utils.escapeHtml(tokens[idx].content)}</sub>`
+}
+
+function transformExportCallouts(html: string): string {
+  return html.replace(
+    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?(?:<br\s*\/?>|\n)?([\s\S]*?)<\/blockquote>/gi,
+    (_m, bqAttrs: string, pAttrs: string, rawType: string, rest: string) => {
+      const key = EXPORT_CALLOUT_ALIAS_KEYS[rawType.toUpperCase()] || 'NOTE'
+      const meta = EXPORT_CALLOUT_META[key] || EXPORT_CALLOUT_META.NOTE
+      const cleanedRest = rest.trimStart()
+      return `<div class="md-callout md-callout-${meta.kind}"${bqAttrs}><div class="md-callout-title">${meta.icon}<span>${meta.label}</span></div><div class="md-callout-body"><p${pAttrs}>${cleanedRest}</div></div>`
+    }
+  )
+}
+
 function createMarkdownRenderer(): MarkdownIt {
   const md: MarkdownIt = new MarkdownIt({
     html: true,
@@ -606,7 +900,24 @@ function createMarkdownRenderer(): MarkdownIt {
   md.use(cjkFriendlyEmphasisPlugin)
   md.use(taskLists, { enabled: false, label: true })
   md.use(tableLayoutPlugin)
+  registerMarkVaultMarkdownPlugins(md, { renderMathToHtml: true })
   return md
+}
+
+/**
+ * Normalize Obsidian image embeds (![[...]]) and un-angled spaced image paths so markdown-it
+ * parses every image token reliably during HTML/PDF/DOCX export.
+ */
+function preprocessMarkdownImagesForRender(md: string): string {
+  return rewriteMarkdownImages(md, (img) => {
+    if (img.isWikiEmbed) {
+      return img.src
+    }
+    if (!img.isHtml && !img.isRefDef && /[\s()]/.test(img.src) && !/^data:/i.test(img.src)) {
+      return img.src
+    }
+    return null
+  })
 }
 
 /**
@@ -713,6 +1024,33 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
   }
 }
 
+type FolderIdTarget = string | null | (() => string | null)
+
+function toImportedFolderOption(target: FolderIdTarget): {
+  folderId?: string | null
+  resolveFolderId?: () => string | null
+} {
+  return typeof target === 'function' ? { resolveFolderId: target } : { folderId: target }
+}
+
+function dedupeInputPaths(paths: string[]): { unique: string[]; duplicateCount: number } {
+  const seen = new Set<string>()
+  const unique: string[] = []
+  let duplicateCount = 0
+  const caseInsensitiveFs = process.platform === 'darwin' || process.platform === 'win32'
+  for (const fp of paths) {
+    const resolved = path.resolve(fp)
+    const key = caseInsensitiveFs ? resolved.normalize('NFC').toLowerCase() : resolved
+    if (seen.has(key)) {
+      duplicateCount++
+    } else {
+      seen.add(key)
+      unique.push(fp)
+    }
+  }
+  return { unique, duplicateCount }
+}
+
 /**
  * Import one or more Word documents (.docx / .doc) into the Vault as Markdown notes,
  * extracting all embedded images into Vault/assets/ with POSIX relative paths.
@@ -720,7 +1058,7 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
 export async function importWordFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null,
+  targetFolderId: FolderIdTarget = null,
   onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
@@ -802,7 +1140,7 @@ export async function importWordFiles(
       markdown = markdown.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 
       const note = db.createImportedNote({
-        folderId: targetFolderId,
+        ...toImportedFolderOption(targetFolderId),
         title: rawTitle || '导入的 Word 文档',
         contentMd: markdown
       })
@@ -886,10 +1224,19 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
   const body = normalized.slice(match[0].length)
   const result: ParsedFrontmatter = { tags: [], body }
 
+  const unquoteYamlScalar = (raw: string): string => {
+    const trimmed = raw.trim()
+    if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      return trimmed.slice(1, -1).replace(/\\(["\\])/g, '$1')
+    }
+    if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+      return trimmed.slice(1, -1).replace(/''/g, "'")
+    }
+    return trimmed
+  }
+
   const cleanTag = (raw: string) =>
-    raw
-      .trim()
-      .replace(/^["']|["']$/g, '')
+    unquoteYamlScalar(raw)
       .replace(/^#+/, '')
       .trim()
 
@@ -913,13 +1260,13 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
     const rawVal = kv[2].trim()
 
     if (key === 'title') {
-      result.title = rawVal.replace(/^["']|["']$/g, '')
+      result.title = unquoteYamlScalar(rawVal)
     } else if (key === 'pinned') {
       result.pinned = rawVal.toLowerCase() === 'true'
     } else if (key === 'favorite') {
       result.favorite = rawVal.toLowerCase() === 'true'
     } else if (key === 'created_at' || key === 'date' || key === 'created') {
-      const parsed = Date.parse(rawVal.replace(/^["']|["']$/g, ''))
+      const parsed = Date.parse(unquoteYamlScalar(rawVal))
       if (!Number.isNaN(parsed)) result.createdAt = parsed
     } else if (key === 'tags' || key === 'tag') {
       if (!rawVal) {
@@ -1008,7 +1355,7 @@ function importDataUriImage(db: VaultDatabase, dataUri: string, baseName = 'embe
 async function importSingleTextFile(
   db: VaultDatabase,
   filePath: string,
-  targetFolderId: string | null,
+  targetFolderId: FolderIdTarget,
   options: { localizeRemoteImages?: boolean },
   warnings: string[],
   sourceRoot = path.dirname(filePath),
@@ -1016,10 +1363,10 @@ async function importSingleTextFile(
 ): Promise<{ note: Note | null; extractedImages: number }> {
   const raw = await readTextFileSmart(filePath)
   const extension = path.extname(filePath)
-  const fileBaseName = path.basename(filePath, extension)
+  const fileBaseName = path.basename(filePath, extension).normalize('NFC')
   if (extension.toLowerCase() === '.sql') {
     const note = db.createImportedNote({
-      folderId: targetFolderId,
+      ...toImportedFolderOption(targetFolderId),
       title: fileBaseName,
       contentMd: formatFencedCode('sql', raw).trim()
     })
@@ -1027,23 +1374,14 @@ async function importSingleTextFile(
   }
 
   const parsed = parseYamlFrontmatter(raw)
-  const title = parsed.title || fileBaseName || '无标题笔记'
+  const title = (parsed.title || fileBaseName || '无标题笔记').normalize('NFC')
   const sourceDir = path.dirname(filePath)
 
   let content = parsed.body
   let extractedImages = 0
   const images = findMarkdownImages(content)
   const resolvedCache = new Map<string, string>()
-
-  const formatReplacement = (
-    img: ReturnType<typeof findMarkdownImages>[number],
-    relPath: string
-  ): string => {
-    if (img.isHtml || img.isRefDef) {
-      return img.fullMatch.replace(img.src, relPath)
-    }
-    return `![${img.alt}](${relPath})`
-  }
+  const replacementsByStart = new Map<number, string>()
 
   for (const img of images) {
     const rawSrc = img.src.trim()
@@ -1051,7 +1389,7 @@ async function importSingleTextFile(
 
     const cachedRel = resolvedCache.get(rawSrc)
     if (cachedRel) {
-      content = content.split(img.fullMatch).join(formatReplacement(img, cachedRel))
+      replacementsByStart.set(img.start, cachedRel)
       continue
     }
 
@@ -1061,7 +1399,7 @@ async function importSingleTextFile(
         const att = importDataUriImage(db, rawSrc, fileBaseName)
         extractedImages++
         resolvedCache.set(rawSrc, att.relPath)
-        content = content.split(img.fullMatch).join(formatReplacement(img, att.relPath))
+        replacementsByStart.set(img.start, att.relPath)
       } catch {
         // Leave original inline data URI untouched if invalid
       }
@@ -1076,7 +1414,7 @@ async function importSingleTextFile(
         const att = await downloadImportedImage(db, rawSrc)
         extractedImages++
         resolvedCache.set(rawSrc, att.relPath)
-        content = content.split(img.fullMatch).join(formatReplacement(img, att.relPath))
+        replacementsByStart.set(img.start, att.relPath)
       } catch {
         warnings.push(`下载网络图片失败，已保留原链接: ${rawSrc}`)
       }
@@ -1090,14 +1428,25 @@ async function importSingleTextFile(
       })
       extractedImages++
       resolvedCache.set(rawSrc, att.relPath)
-      content = content.split(img.fullMatch).join(formatReplacement(img, att.relPath))
+      replacementsByStart.set(img.start, att.relPath)
     } catch {
-      warnings.push(`跳过无法安全读取的本地图片: ${rawSrc}`)
+      // Fallback: if this is a re-imported MarkVault note whose assets/ already exist in the current vault, preserve cleanly.
+      const existingVaultAsset = normalizeVaultAssetRef(rawSrc)
+      if (existingVaultAsset && db.hasRegisteredAttachmentPath(existingVaultAsset)) {
+        resolvedCache.set(rawSrc, existingVaultAsset)
+        replacementsByStart.set(img.start, existingVaultAsset)
+      } else {
+        warnings.push(`跳过无法安全读取的本地图片: ${rawSrc}`)
+      }
     }
   }
 
+  if (replacementsByStart.size > 0) {
+    content = rewriteMarkdownImages(content, (img) => replacementsByStart.get(img.start) ?? null)
+  }
+
   const note = db.createImportedNote({
-    folderId: targetFolderId,
+    ...toImportedFolderOption(targetFolderId),
     title,
     contentMd: content.trim(),
     isPinned: parsed.pinned,
@@ -1369,7 +1718,13 @@ export async function importMarkdownFolder(
   for (let i = 0; i < files.length; i++) {
     const filePath = files[i]
     reportProgress(filePath, i)
-    const result = await importFolderDocument(db, filePath, resolveFolderId(path.dirname(filePath)), sourceRoot, options)
+    const result = await importFolderDocument(
+      db,
+      filePath,
+      () => resolveFolderId(path.dirname(filePath)),
+      sourceRoot,
+      options
+    )
     importedNotes.push(...result.importedNotes)
     extractedImages += result.extractedImages
     skippedDuplicates += result.skippedDuplicates
@@ -1383,58 +1738,315 @@ export async function importMarkdownFolder(
 
 // ==================== Export Engine ====================
 
-function buildNoteMarkdownWithFrontmatter(note: Note): string {
-  const fm = [
+const TRANSPARENT_1X1_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+function escapeYamlDoubleQuoted(str: string): string {
+  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ')
+}
+
+function buildNoteMarkdownWithFrontmatter(note: Note, contentOverride?: string): string {
+  const fmLines = [
     '---',
-    `title: "${note.title.replace(/"/g, '\\"')}"`,
-    `tags: [${note.tags.map((t) => `"${t.name.replace(/"/g, '\\"')}"`).join(', ')}]`,
+    `title: "${escapeYamlDoubleQuoted(note.title)}"`,
+    `tags: [${note.tags.map((t) => `"${escapeYamlDoubleQuoted(t.name)}"`).join(', ')}]`,
+    ...(note.isPinned ? ['pinned: true'] : []),
+    ...(note.isFavorite ? ['favorite: true'] : []),
     `created_at: "${new Date(note.createdAt).toISOString()}"`,
     `updated_at: "${new Date(note.updatedAt).toISOString()}"`,
     '---',
     ''
-  ].join('\n')
-  return `${fm}\n${note.contentMd}\n`
+  ]
+  const body = contentOverride !== undefined ? contentOverride : note.contentMd
+  return `${fmLines.join('\n')}\n${body}\n`
+}
+
+interface ResolvedImageData {
+  buffer: Buffer
+  mime: string
+  relPath?: string
+}
+
+function resolveVaultOrInlineImageData(db: VaultDatabase, rawSrc: string): ResolvedImageData | null {
+  const trimmed = rawSrc.trim()
+  if (!trimmed) return null
+
+  const dataMatch = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(trimmed)
+  if (dataMatch) {
+    const base64Body = dataMatch[2].replace(/\s+/g, '')
+    const estimatedBytes = Math.ceil((base64Body.length * 3) / 4)
+    if (estimatedBytes <= 0 || estimatedBytes > MAX_IMPORTED_IMAGE_BYTES) return null
+    const buffer = Buffer.from(base64Body, 'base64')
+    if (buffer.length === 0 || buffer.length > MAX_IMPORTED_IMAGE_BYTES) return null
+    const mime = sniffImageMime(buffer, dataMatch[1])
+    return extFromMimeType(mime) === 'bin' ? null : { buffer, mime }
+  }
+
+  const relPath = normalizeVaultAssetRef(trimmed)
+  if (!relPath) return null
+  try {
+    const fullPath = resolveVaultAssetPath(db.paths.root, relPath)
+    const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+    if (!stat?.isFile() || stat.size === 0 || stat.size > MAX_IMPORTED_IMAGE_BYTES) return null
+    const buffer = fs.readFileSync(fullPath)
+    const mime = sniffImageMime(buffer, mimeTypeFromExt(path.extname(fullPath)))
+    if (!mime.startsWith('image/')) return null
+    return { buffer, mime, relPath }
+  } catch {
+    return null
+  }
+}
+
+function parseImageDimensions(buf: Buffer, mime: string): { width: number; height: number } | null {
+  try {
+    // PNG: IHDR width/height at offsets 16..23
+    if (
+      buf.length >= 24 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    ) {
+      const width = buf.readUInt32BE(16)
+      const height = buf.readUInt32BE(20)
+      if (width > 0 && height > 0) return { width, height }
+    }
+
+    // GIF: logical screen width/height at offsets 6..9
+    if (buf.length >= 10 && buf.subarray(0, 4).toString('ascii') === 'GIF8') {
+      const width = buf.readUInt16LE(6)
+      const height = buf.readUInt16LE(8)
+      if (width > 0 && height > 0) return { width, height }
+    }
+
+    // BMP: DIB header width/height at offsets 18..25
+    if (buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d) {
+      const width = Math.abs(buf.readInt32LE(18))
+      const height = Math.abs(buf.readInt32LE(22))
+      if (width > 0 && height > 0) return { width, height }
+    }
+
+    // JPEG: scan SOF0..SOF15 (excluding DHT 0xC4, JPG 0xC8, DAC 0xCC)
+    if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let offset = 2
+      while (offset + 9 < buf.length) {
+        if (buf[offset] !== 0xff) {
+          offset++
+          continue
+        }
+        while (offset < buf.length && buf[offset] === 0xff) offset++
+        if (offset >= buf.length) break
+        const marker = buf[offset++]
+        if (marker === 0xd9 || marker === 0xda) break
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
+        if (offset + 2 > buf.length) break
+        const segLen = buf.readUInt16BE(offset)
+        if (segLen < 2 || offset + segLen > buf.length) break
+        if (
+          marker >= 0xc0 &&
+          marker <= 0xcf &&
+          marker !== 0xc4 &&
+          marker !== 0xc8 &&
+          marker !== 0xcc &&
+          offset + 7 <= buf.length
+        ) {
+          const height = buf.readUInt16BE(offset + 3)
+          const width = buf.readUInt16BE(offset + 5)
+          if (width > 0 && height > 0) return { width, height }
+        }
+        offset += segLen
+      }
+    }
+
+    // WebP: RIFF....WEBP (VP8, VP8L, VP8X)
+    if (
+      buf.length >= 30 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      const chunk = buf.subarray(12, 16).toString('ascii')
+      if (chunk === 'VP8 ' && buf.length >= 30) {
+        const width = buf.readUInt16LE(26) & 0x3fff
+        const height = buf.readUInt16LE(28) & 0x3fff
+        if (width > 0 && height > 0) return { width, height }
+      } else if (chunk === 'VP8L' && buf.length >= 25) {
+        const bits = buf.readUInt32LE(21)
+        const width = (bits & 0x3fff) + 1
+        const height = ((bits >> 14) & 0x3fff) + 1
+        if (width > 0 && height > 0) return { width, height }
+      } else if (chunk === 'VP8X' && buf.length >= 30) {
+        const width = 1 + buf.readUIntLE(24, 3)
+        const height = 1 + buf.readUIntLE(27, 3)
+        if (width > 0 && height > 0) return { width, height }
+      }
+    }
+
+    // SVG: viewBox or width/height attributes
+    if (mime === 'image/svg+xml') {
+      const head = buf.subarray(0, 2048).toString('utf8')
+      const svgOpen = /<svg\b[^>]*>/i.exec(head)?.[0] || ''
+      const vbMatch = /\bviewBox\s*=\s*["']\s*[-+]?[\d.]+\s+[-+]?[\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(svgOpen)
+      const wMatch = /\bwidth\s*=\s*["']\s*([\d.]+)/i.exec(svgOpen)
+      const hMatch = /\bheight\s*=\s*["']\s*([\d.]+)/i.exec(svgOpen)
+      const width = wMatch ? Number(wMatch[1]) : vbMatch ? Number(vbMatch[1]) : 0
+      const height = hMatch ? Number(hMatch[1]) : vbMatch ? Number(vbMatch[2]) : 0
+      if (width > 0 && height > 0) return { width: Math.round(width), height: Math.round(height) }
+    }
+  } catch {
+    // ignore malformed headers
+  }
+  return null
+}
+
+function computeScaledDocxDimensions(
+  natural: { width: number; height: number } | null,
+  rawWidthAttr?: string,
+  rawHeightAttr?: string,
+  maxWidthPx = 560,
+  maxHeightPx = 720
+): { width: number; height: number } {
+  const natW = natural && natural.width > 0 ? natural.width : 480
+  const natH = natural && natural.height > 0 ? natural.height : 320
+  const aspect = natH / natW
+
+  let targetW = Math.min(natW, maxWidthPx)
+  let targetH = Math.round(targetW * aspect)
+
+  const trimmedW = (rawWidthAttr || '').trim()
+  if (trimmedW) {
+    const pctMatch = /^(\d+(?:\.\d+)?)%$/.exec(trimmedW)
+    const pxMatch = /^(\d+(?:\.\d+)?)(?:px)?$/i.exec(trimmedW)
+    if (pctMatch) {
+      const pct = Math.max(5, Math.min(100, Number(pctMatch[1])))
+      targetW = Math.round((maxWidthPx * pct) / 100)
+      targetH = Math.round(targetW * aspect)
+    } else if (pxMatch) {
+      const px = Math.max(16, Number(pxMatch[1]))
+      targetW = Math.min(px, maxWidthPx)
+      targetH = Math.round(targetW * aspect)
+    }
+  }
+
+  const trimmedH = (rawHeightAttr || '').trim()
+  if (trimmedH && !trimmedW) {
+    const pxH = /^(\d+(?:\.\d+)?)(?:px)?$/i.exec(trimmedH)
+    if (pxH) {
+      targetH = Math.max(16, Math.min(Number(pxH[1]), maxHeightPx))
+      targetW = Math.round(targetH / aspect)
+    }
+  }
+
+  if (targetW > maxWidthPx) {
+    const ratio = maxWidthPx / targetW
+    targetW = maxWidthPx
+    targetH = Math.round(targetH * ratio)
+  }
+  if (targetH > maxHeightPx) {
+    const ratio = maxHeightPx / targetH
+    targetH = maxHeightPx
+    targetW = Math.round(targetW * ratio)
+  }
+
+  return {
+    width: Math.max(16, Math.round(targetW)),
+    height: Math.max(16, Math.round(targetH))
+  }
+}
+
+export interface MarkdownExportOptions {
+  includeAssets?: boolean
+  inlineAssets?: boolean
+}
+
+export interface MarkdownExportResult {
+  assetCount: number
+  missingAssets: string[]
 }
 
 /**
- * Export a single note to a .md file (optionally copying referenced assets beside it).
+ * Export a single note to a .md file (either copying referenced assets beside it,
+ * or inlining vault images as Base64 data URIs for self-contained single-file export/copy).
  */
 export function exportNoteToMarkdownFile(
   db: VaultDatabase,
   noteId: string,
   outputFilePath: string,
-  includeAssets = true
-): void {
+  includeAssetsOrOptions: boolean | MarkdownExportOptions = true
+): MarkdownExportResult {
   const note = db.getNote(noteId)
   if (!note) throw new Error('笔记不存在')
 
-  fs.mkdirSync(path.dirname(outputFilePath), { recursive: true })
-  fs.writeFileSync(outputFilePath, buildNoteMarkdownWithFrontmatter(note), 'utf8')
+  const opts: MarkdownExportOptions =
+    typeof includeAssetsOrOptions === 'boolean'
+      ? { includeAssets: includeAssetsOrOptions, inlineAssets: false }
+      : {
+          includeAssets: includeAssetsOrOptions.includeAssets ?? !includeAssetsOrOptions.inlineAssets,
+          inlineAssets: Boolean(includeAssetsOrOptions.inlineAssets)
+        }
 
-  if (includeAssets) {
+  const exportedAssets = new Set<string>()
+  const missingAssets: string[] = []
+  let contentOut = note.contentMd
+
+  if (opts.inlineAssets) {
+    const dataUriCache = new Map<string, string | null>()
+    contentOut = rewriteMarkdownImages(note.contentMd, (img) => {
+      const rel = normalizeVaultAssetRef(img.src)
+      if (!rel) return null
+      if (!dataUriCache.has(rel)) {
+        const resolved = resolveVaultOrInlineImageData(db, rel)
+        if (resolved) {
+          exportedAssets.add(rel)
+          dataUriCache.set(rel, `data:${resolved.mime};base64,${resolved.buffer.toString('base64')}`)
+        } else {
+          missingAssets.push(rel)
+          dataUriCache.set(rel, null)
+        }
+      }
+      return dataUriCache.get(rel) ?? null
+    })
+  } else {
+    contentOut = rewriteMarkdownImages(note.contentMd, (img) => {
+      const rel = normalizeVaultAssetRef(img.src)
+      if (!rel) return null
+      return img.isWikiEmbed || img.src !== rel ? rel : null
+    })
+  }
+
+  fs.mkdirSync(path.dirname(outputFilePath), { recursive: true })
+  fs.writeFileSync(outputFilePath, buildNoteMarkdownWithFrontmatter(note, contentOut), 'utf8')
+
+  if (opts.includeAssets && !opts.inlineAssets) {
     const outDir = path.dirname(outputFilePath)
     const refs = extractAssetRefsFromMarkdown(note.contentMd)
     for (const rel of refs) {
       try {
         const src = resolveVaultAssetPath(db.paths.root, rel)
-        if (fs.lstatSync(src, { throwIfNoEntry: false })?.isFile()) {
-          const dest = resolveVaultAssetPath(outDir, rel)
-          if (src === dest) continue
-          fs.mkdirSync(path.dirname(dest), { recursive: true })
-          const tmpDir = fs.mkdtempSync(path.join(path.dirname(dest), '.markvault-'))
-          try {
-            const temp = path.join(tmpDir, 'asset')
-            fs.copyFileSync(src, temp)
-            fs.renameSync(temp, dest)
-          } finally {
-            fs.rmSync(tmpDir, { recursive: true, force: true })
-          }
+        if (!fs.lstatSync(src, { throwIfNoEntry: false })?.isFile()) {
+          missingAssets.push(rel)
+          continue
+        }
+        const dest = resolveVaultAssetPath(outDir, rel)
+        exportedAssets.add(rel)
+        if (src === dest) continue
+        fs.mkdirSync(path.dirname(dest), { recursive: true })
+        const tmpDir = fs.mkdtempSync(path.join(path.dirname(dest), '.markvault-'))
+        try {
+          const temp = path.join(tmpDir, 'asset')
+          fs.copyFileSync(src, temp)
+          fs.renameSync(temp, dest)
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true })
         }
       } catch {
-        // skip broken asset ref
+        missingAssets.push(rel)
       }
     }
   }
+
+  return { assetCount: exportedAssets.size, missingAssets }
 }
 
 /**
@@ -1494,15 +2106,13 @@ export async function exportToMarkdownZip(
     usedNames.add(relMd.toLowerCase())
 
     const relPrefix = '../'.repeat(segs.length)
-    const rewrittenNote: Note = {
-      ...note,
-      contentMd: note.contentMd.replace(
-        /(!\[[^\]]*\]\()(assets\/[^)\s]+)(\))/g,
-        `$1${relPrefix}$2$3`
-      )
-    }
+    const rewrittenContent = rewriteMarkdownImages(note.contentMd, (img) => {
+      const assetRel = normalizeVaultAssetRef(img.src)
+      if (!assetRel) return null
+      return `${relPrefix}${assetRel}`
+    })
 
-    zip.file(relMd, buildNoteMarkdownWithFrontmatter(rewrittenNote))
+    zip.file(relMd, buildNoteMarkdownWithFrontmatter(note, rewrittenContent))
 
     for (const assetRel of extractAssetRefsFromMarkdown(note.contentMd)) {
       if (addedAssets.has(assetRel)) continue
@@ -1589,27 +2199,29 @@ function createLazyFileReadStream(filePath: string): Readable {
  * Render a note to a self-contained styled HTML string (with local images inlined as Base64).
  * Used both for Export HTML and for Electron printToPDF!
  */
-export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): { html: string; title: string } {
+export function renderNoteToStandaloneHtml(
+  db: VaultDatabase,
+  noteId: string
+): { html: string; title: string; assetCount: number } {
   const note = db.getNote(noteId)
   if (!note) throw new Error('笔记不存在')
 
   const md = createMarkdownRenderer()
-  const renderedBody = sanitizeNoteHtml(md.render(note.contentMd), {
+  const preparedMd = preprocessMarkdownImagesForRender(note.contentMd)
+  const rawHtml = transformExportCallouts(md.render(preparedMd))
+  const inlinedAssets = new Set<string>()
+  const renderedBody = sanitizeNoteHtml(rawHtml, {
     resolveImageSrc(src) {
-      if (/^(https?:\/\/|data:)/i.test(src)) return src
-      try {
-        const relPath = decodeURIComponent(src).replace(/^\.\//, '')
-        const fullPath = resolveVaultAssetPath(db.paths.root, relPath)
-        const mime = mimeTypeFromExt(path.extname(fullPath))
-        if (mime.startsWith('image/') && fs.lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
-          return `data:${mime};base64,${fs.readFileSync(fullPath).toString('base64')}`
-        }
-      } catch {
-        // Keep the image description when the source cannot be embedded.
+      if (/^https?:\/\//i.test(src)) return src
+      if (/^data:/i.test(src)) return src
+      const resolved = resolveVaultOrInlineImageData(db, src)
+      if (resolved) {
+        if (resolved.relPath) inlinedAssets.add(resolved.relPath)
+        return `data:${resolved.mime};base64,${resolved.buffer.toString('base64')}`
       }
       return null
     }
-  })
+  }).replace(/<img\b([^>]*?)\s+loading=(?:"lazy"|'lazy')([^>]*)>/gi, '<img$1$2>')
 
   const escapedTitle = note.title
     .replace(/&/g, '&amp;')
@@ -1634,6 +2246,7 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
       margin: 0 auto;
       padding: 36px 28px 64px;
       font-size: 15px;
+      word-wrap: break-word;
     }
     h1, h2, h3, h4, h5, h6 {
       color: #111827;
@@ -1648,6 +2261,19 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
     p { margin: 0.8em 0; }
     a { color: #2563eb; text-decoration: none; }
     a:hover { text-decoration: underline; }
+    mark, mark.md-highlight {
+      background: #fef08a;
+      color: #111827;
+      padding: 0.08em 0.3em;
+      border-radius: 3px;
+    }
+    .md-wikilink {
+      color: #2563eb;
+      background: #eff6ff;
+      padding: 0.08em 0.42em;
+      border-radius: 4px;
+      font-weight: 500;
+    }
     code {
       font-family: "SF Mono", Menlo, Consolas, monospace;
       font-size: 0.9em;
@@ -1671,19 +2297,66 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
       padding: 0;
       font-size: 13px;
     }
+    .hljs-comment, .hljs-quote { color: #94a3b8; font-style: italic; }
+    .hljs-keyword, .hljs-selector-tag, .hljs-subst { color: #c084fc; font-weight: 500; }
+    .hljs-string, .hljs-doctag, .hljs-regexp, .hljs-addition { color: #86efac; }
+    .hljs-number, .hljs-literal, .hljs-variable, .hljs-template-variable, .hljs-attr { color: #fdba74; }
+    .hljs-title, .hljs-section, .hljs-selector-id, .hljs-function { color: #60a5fa; }
+    .hljs-type, .hljs-class .hljs-title, .hljs-built_in { color: #fcd34d; }
+    .hljs-tag, .hljs-name, .hljs-attribute { color: #7dd3fc; }
+    .hljs-deletion { color: #fca5a5; }
+    .hljs-meta, .hljs-symbol, .hljs-bullet { color: #f472b6; }
     blockquote {
       border-left: 4px solid #3b82f6;
       background: #f8fafc;
       margin: 1em 0;
       padding: 0.6em 1em;
       color: #475569;
+      border-radius: 0 6px 6px 0;
     }
+    .md-callout {
+      margin: 1em 0;
+      padding: 0.8em 1em;
+      border-radius: 8px;
+      border-left: 4px solid #3b82f6;
+      background: #eff6ff;
+    }
+    .md-callout-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 0.35em;
+      color: #1d4ed8;
+    }
+    .md-callout-body > p:first-child { margin-top: 0; }
+    .md-callout-body > p:last-child { margin-bottom: 0; }
+    .md-callout-tip { border-left-color: #10b981; background: #ecfdf5; }
+    .md-callout-tip .md-callout-title { color: #047857; }
+    .md-callout-important { border-left-color: #8b5cf6; background: #f5f3ff; }
+    .md-callout-important .md-callout-title { color: #6d28d9; }
+    .md-callout-warning { border-left-color: #f59e0b; background: #fffbeb; }
+    .md-callout-warning .md-callout-title { color: #b45309; }
+    .md-callout-caution { border-left-color: #ef4444; background: #fef2f2; }
+    .md-callout-caution .md-callout-title { color: #b91c1c; }
+    details {
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 0.65em 1em;
+      margin: 1em 0;
+      background: #f9fafb;
+    }
+    summary { font-weight: 600; cursor: pointer; color: #111827; }
+    .math-block { margin: 1.1em 0; text-align: center; overflow-x: auto; }
     table {
       width: 100%;
       border-collapse: collapse;
       margin: 1.2em 0;
       font-size: 14px;
     }
+    table[data-mv-table-position="center"] { margin-left: auto; margin-right: auto; }
+    table[data-mv-table-position="right"] { margin-left: auto; margin-right: 0; }
     .mv-table-scroll { overflow-x: auto; }
     th, td {
       border: 1px solid #d1d5db;
@@ -1698,7 +2371,11 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
       margin: 0.8em 0;
       display: block;
     }
+    img[data-align="center"] { margin-left: auto; margin-right: auto; }
+    img[data-align="right"] { margin-left: auto; margin-right: 0; }
+    img[data-align="left"] { margin-left: 0; margin-right: auto; }
     ul.contains-task-list { list-style: none; padding-left: 0.2em; }
+    li.task-list-item input[type="checkbox"] { margin-right: 0.45em; vertical-align: middle; }
     hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.5em 0; }
     .doc-meta {
       font-size: 12px;
@@ -1710,51 +2387,210 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
     @media print {
       body { padding: 0; max-width: none; }
       pre.hljs { white-space: pre-wrap; word-break: break-word; }
+      img, pre, table, blockquote, .md-callout, details { break-inside: avoid; }
+      h1, h2, h3, h4, h5, h6 { break-after: avoid; }
     }
   </style>
 </head>
 <body>
-  <div class="doc-meta">
+  <div class="doc-meta" data-mv-export-meta="true">
     <strong>${escapedTitle}</strong> · 更新于 ${new Date(note.updatedAt).toLocaleString('zh-CN')}
   </div>
   ${renderedBody}
 </body>
 </html>`
 
-  return { html, title: note.title }
+  return { html, title: note.title, assetCount: inlinedAssets.size }
 }
 
-export function exportNoteToHtmlFile(db: VaultDatabase, noteId: string, outputPath: string): void {
-  const { html } = renderNoteToStandaloneHtml(db, noteId)
+export function exportNoteToHtmlFile(
+  db: VaultDatabase,
+  noteId: string,
+  outputPath: string
+): { assetCount: number } {
+  const { html, assetCount } = renderNoteToStandaloneHtml(db, noteId)
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   fs.writeFileSync(outputPath, html, 'utf8')
+  return { assetCount }
+}
+
+export interface DocxExportOptions {
+  /** Optional rasterizer (e.g. Electron nativeImage) to convert WebP/AVIF/TIFF/SVG-fallback to PNG */
+  rasterizeImageToPng?: (buf: Buffer, mime: string) => Buffer | null
+}
+
+function extractHtmlAttr(tag: string, name: string): string {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i')
+  const m = re.exec(tag)
+  return m ? (m[1] ?? m[2] ?? '') : ''
+}
+
+function unescapeHtmlEntities(str: string): string {
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+}
+
+function alignmentFromAttr(align: string): (typeof AlignmentType)[keyof typeof AlignmentType] | undefined {
+  const lower = align.trim().toLowerCase()
+  if (lower === 'center') return AlignmentType.CENTER
+  if (lower === 'right') return AlignmentType.RIGHT
+  if (lower === 'left') return AlignmentType.LEFT
+  return undefined
 }
 
 /**
- * Export a Markdown note to a native Word (.docx) document with headings, formatting,
- * lists, code blocks, GFM tables, and embedded local images.
+ * Export a Markdown note to a native Word (.docx) document with 1:1 headings, rich formatting,
+ * ordered/bullet/task lists, callouts, code blocks, GFM tables, and all embedded images
+ * (including HTML <img> tags with custom width/alignment, Base64 data URIs, SVG, and WebP).
  */
 export async function exportNoteToDocxFile(
   db: VaultDatabase,
   noteId: string,
-  outputPath: string
-): Promise<void> {
+  outputPath: string,
+  options: DocxExportOptions = {}
+): Promise<{ assetCount: number }> {
   const note = db.getNote(noteId)
   if (!note) throw new Error('笔记不存在')
 
-  const md = new MarkdownIt({ html: false, linkify: true })
-  const tokens = md.parse(note.contentMd, {})
+  const md = new MarkdownIt({ html: true, linkify: true })
+  md.use(cjkFriendlyEmphasisPlugin)
+  registerMarkVaultMarkdownPlugins(md, { renderMathToHtml: false })
+
+  const cleanedMd = preprocessMarkdownImagesForRender(
+    stripTableLayoutComments(note.contentMd).replace(/<!--\s*mv-toc:(?:start|end)\s*-->\r?\n?/gi, '')
+  )
+  const tokens = md.parse(cleanedMd, {})
 
   const children: Array<Paragraph | Table> = []
+  const embeddedAssetKeys = new Set<string>()
 
-  // Helper to convert inline Markdown tokens to docx TextRun / ExternalHyperlink / ImageRun
-  const buildInlineRuns = (inlineToken: { children?: ReturnType<typeof md.parse> | null }) => {
+  const buildImageRun = (
+    rawSrc: string,
+    alt: string,
+    widthAttr?: string,
+    heightAttr?: string,
+    maxWidthPx = 560
+  ): ImageRun | null => {
+    const resolved = resolveVaultOrInlineImageData(db, rawSrc)
+    if (!resolved) return null
+
+    const { buffer, mime, relPath } = resolved
+    const natural = parseImageDimensions(buffer, mime)
+    const dims = computeScaledDocxDimensions(natural, widthAttr, heightAttr, maxWidthPx)
+    const altText = alt
+      ? { name: alt.slice(0, 80), description: alt, title: alt.slice(0, 80) }
+      : undefined
+
+    const trackKey = relPath || `inline:${buffer.length}:${buffer.subarray(0, 16).toString('hex')}`
+
+    if (mime === 'image/svg+xml') {
+      const fallbackPng = options.rasterizeImageToPng?.(buffer, mime) || TRANSPARENT_1X1_PNG
+      embeddedAssetKeys.add(trackKey)
+      return new ImageRun({
+        type: 'svg',
+        data: buffer,
+        fallback: { type: 'png', data: fallbackPng },
+        transformation: dims,
+        altText
+      })
+    }
+
+    const nativeType: 'png' | 'jpg' | 'gif' | 'bmp' | null =
+      mime === 'image/png'
+        ? 'png'
+        : mime === 'image/jpeg' || mime === 'image/jpg'
+          ? 'jpg'
+          : mime === 'image/gif'
+            ? 'gif'
+            : mime === 'image/bmp'
+              ? 'bmp'
+              : null
+
+    if (nativeType) {
+      embeddedAssetKeys.add(trackKey)
+      return new ImageRun({
+        data: buffer,
+        type: nativeType,
+        transformation: dims,
+        altText
+      })
+    }
+
+    // WebP / AVIF / TIFF / ICO -> rasterize to PNG when available (Electron nativeImage)
+    const convertedPng = options.rasterizeImageToPng?.(buffer, mime)
+    if (convertedPng && convertedPng.length > 0) {
+      const pngDims = computeScaledDocxDimensions(
+        parseImageDimensions(convertedPng, 'image/png') ?? natural,
+        widthAttr,
+        heightAttr,
+        maxWidthPx
+      )
+      embeddedAssetKeys.add(trackKey)
+      return new ImageRun({
+        data: convertedPng,
+        type: 'png',
+        transformation: pngDims,
+        altText
+      })
+    }
+
+    return null
+  }
+
+  // Helper to convert inline Markdown tokens (including HTML <img>, <u>, <mark>, <br>, etc.) to docx runs
+  const buildInlineRuns = (
+    inlineToken: { children?: ReturnType<typeof md.parse> | null },
+    maxImgWidthPx = 560
+  ): {
+    runs: Array<TextRun | ExternalHyperlink | ImageRun>
+    alignHint?: (typeof AlignmentType)[keyof typeof AlignmentType]
+  } => {
     const runs: Array<TextRun | ExternalHyperlink | ImageRun> = []
     const inlineChildren = inlineToken.children || []
     let bold = false
     let italics = false
     let strike = false
+    let underline = false
+    let highlight = false
+    let superScript = false
+    let subScript = false
     let linkHref: string | null = null
+    let alignHint: (typeof AlignmentType)[keyof typeof AlignmentType] | undefined
+
+    const pushStyledText = (text: string, extra?: { color?: string; font?: string; fill?: string }) => {
+      if (!text) return
+      const runOpts = {
+        text,
+        bold: bold || undefined,
+        italics: italics || undefined,
+        strike: strike || undefined,
+        underline: underline || linkHref ? {} : undefined,
+        superScript: superScript || undefined,
+        subScript: subScript || undefined,
+        color: extra?.color ?? (linkHref ? '2563EB' : undefined),
+        font: extra?.font,
+        shading: extra?.fill
+          ? { type: ShadingType.CLEAR, fill: extra.fill }
+          : highlight
+            ? { type: ShadingType.CLEAR, fill: 'FEF08A' }
+            : undefined
+      }
+      if (linkHref) {
+        runs.push(
+          new ExternalHyperlink({
+            link: linkHref,
+            children: [new TextRun(runOpts)]
+          })
+        )
+      } else {
+        runs.push(new TextRun(runOpts))
+      }
+    }
 
     for (const t of inlineChildren) {
       if (t.type === 'strong_open') bold = true
@@ -1772,66 +2608,93 @@ export async function exportNoteToDocxFile(
           new TextRun({
             text: t.content,
             font: 'Consolas',
+            color: 'BE185D',
             shading: { type: ShadingType.CLEAR, fill: 'F3F4F6' }
+          })
+        )
+      } else if (t.type === 'mark_highlight') {
+        pushStyledText(t.content, { fill: 'FEF08A' })
+      } else if (t.type === 'wikilink') {
+        pushStyledText(formatWikiLinkDisplay(t.content), { color: '2563EB', fill: 'EFF6FF' })
+      } else if (t.type === 'sup_inline') {
+        runs.push(new TextRun({ text: t.content, superScript: true }))
+      } else if (t.type === 'sub_inline') {
+        runs.push(new TextRun({ text: t.content, subScript: true }))
+      } else if (t.type === 'math_inline') {
+        runs.push(
+          new TextRun({
+            text: t.content,
+            font: 'Cambria Math',
+            italics: true,
+            shading: { type: ShadingType.CLEAR, fill: 'F8FAFC' }
           })
         )
       } else if (t.type === 'image') {
         const src = t.attrGet('src') || ''
-        if (src.startsWith('assets/')) {
-          try {
-            const fullPath = resolveVaultAssetPath(db.paths.root, decodeURIComponent(src))
-            if (fs.lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
-              const ext = path.extname(fullPath).toLowerCase().replace('.', '')
-              const imgType =
-                ext === 'png'
-                  ? 'png'
-                  : ext === 'jpg' || ext === 'jpeg'
-                    ? 'jpg'
-                    : ext === 'gif'
-                      ? 'gif'
-                      : ext === 'bmp'
-                        ? 'bmp'
-                        : null
-              if (imgType) {
-                const imgBuf = fs.readFileSync(fullPath)
-                runs.push(
-                  new ImageRun({
-                    data: imgBuf,
-                    type: imgType,
-                    transformation: { width: 480, height: 320 }
-                  })
-                )
-                continue
-              }
-            }
-          } catch {
-            // fallback to text placeholder
+        const alt = t.content || ''
+        const imgRun = buildImageRun(src, alt, undefined, undefined, maxImgWidthPx)
+        if (imgRun) {
+          runs.push(imgRun)
+        } else {
+          runs.push(new TextRun({ text: `[图片: ${alt || src}]`, italics: true, color: '6B7280' }))
+        }
+      } else if (t.type === 'html_inline') {
+        const tag = t.content.trim()
+        if (/^<!--[\s\S]*-->$/.test(tag)) continue
+        if (/^<br\s*\/?>$/i.test(tag)) {
+          runs.push(new TextRun({ break: 1 }))
+        } else if (/^<u\b[^>]*>$/i.test(tag)) {
+          underline = true
+        } else if (/^<\/u>$/i.test(tag)) {
+          underline = false
+        } else if (/^<mark\b[^>]*>$/i.test(tag)) {
+          highlight = true
+        } else if (/^<\/mark>$/i.test(tag)) {
+          highlight = false
+        } else if (/^<(?:s|del|strike)\b[^>]*>$/i.test(tag)) {
+          strike = true
+        } else if (/^<\/(?:s|del|strike)>$/i.test(tag)) {
+          strike = false
+        } else if (/^<(?:strong|b)\b[^>]*>$/i.test(tag)) {
+          bold = true
+        } else if (/^<\/(?:strong|b)>$/i.test(tag)) {
+          bold = false
+        } else if (/^<(?:em|i)\b[^>]*>$/i.test(tag)) {
+          italics = true
+        } else if (/^<\/(?:em|i)>$/i.test(tag)) {
+          italics = false
+        } else if (/^<sup\b[^>]*>$/i.test(tag)) {
+          superScript = true
+        } else if (/^<\/sup>$/i.test(tag)) {
+          superScript = false
+        } else if (/^<sub\b[^>]*>$/i.test(tag)) {
+          subScript = true
+        } else if (/^<\/sub>$/i.test(tag)) {
+          subScript = false
+        } else if (/^<a\b[^>]*>$/i.test(tag)) {
+          const href = extractHtmlAttr(tag, 'href').trim()
+          if (href) linkHref = href
+        } else if (/^<\/a>$/i.test(tag)) {
+          linkHref = null
+        } else if (/^<img\b/i.test(tag)) {
+          const src = unescapeHtmlEntities(extractHtmlAttr(tag, 'src'))
+          const alt = unescapeHtmlEntities(extractHtmlAttr(tag, 'alt'))
+          const width = extractHtmlAttr(tag, 'width')
+          const height = extractHtmlAttr(tag, 'height')
+          const align = alignmentFromAttr(extractHtmlAttr(tag, 'data-align'))
+          if (align) alignHint = align
+          const imgRun = buildImageRun(src, alt, width, height, maxImgWidthPx)
+          if (imgRun) {
+            runs.push(imgRun)
+          } else if (src) {
+            runs.push(new TextRun({ text: `[图片: ${alt || src}]`, italics: true, color: '6B7280' }))
           }
         }
-        runs.push(new TextRun({ text: `[图片: ${t.content || src}]`, italics: true }))
       } else if (t.type === 'text') {
-        if (linkHref) {
-          runs.push(
-            new ExternalHyperlink({
-              link: linkHref,
-              children: [
-                new TextRun({
-                  text: t.content,
-                  color: '2563EB',
-                  underline: {},
-                  bold,
-                  italics,
-                  strike
-                })
-              ]
-            })
-          )
-        } else {
-          runs.push(new TextRun({ text: t.content, bold, italics, strike }))
-        }
+        pushStyledText(t.content)
       }
     }
-    return runs
+    return { runs, alignHint }
   }
 
   const headingLevels: Record<string, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = {
@@ -1843,8 +2706,10 @@ export async function exportNoteToDocxFile(
     h6: HeadingLevel.HEADING_6
   }
 
-  let listLevel = -1
+  const listStack: Array<'bullet' | 'ordered'> = []
+  type ActiveCallout = (typeof EXPORT_CALLOUT_META)[keyof typeof EXPORT_CALLOUT_META] | null
   let inBlockquote = false
+  let activeCallout: ActiveCallout = null
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]
@@ -1852,47 +2717,202 @@ export async function exportNoteToDocxFile(
     if (tok.type === 'heading_open') {
       const level = headingLevels[tok.tag] || HeadingLevel.HEADING_2
       const inline = tokens[i + 1]
+      const { runs } = inline ? buildInlineRuns(inline) : { runs: [] }
       children.push(
         new Paragraph({
           heading: level,
           spacing: { before: 220, after: 120 },
-          children: inline ? buildInlineRuns(inline) : []
+          children: runs
         })
       )
       i += 2
-    } else if (tok.type === 'bullet_list_open' || tok.type === 'ordered_list_open') {
-      listLevel++
+    } else if (tok.type === 'bullet_list_open') {
+      listStack.push('bullet')
+    } else if (tok.type === 'ordered_list_open') {
+      listStack.push('ordered')
     } else if (tok.type === 'bullet_list_close' || tok.type === 'ordered_list_close') {
-      listLevel = Math.max(-1, listLevel - 1)
+      listStack.pop()
     } else if (tok.type === 'blockquote_open') {
       inBlockquote = true
+      activeCallout = null
+      // Detect GitHub/Obsidian Callout (> [!TIP] ...)
+      const pOpen = tokens[i + 1]
+      const inlineTok = tokens[i + 2]
+      if (
+        pOpen?.type === 'paragraph_open' &&
+        inlineTok?.type === 'inline' &&
+        inlineTok.children &&
+        inlineTok.children.length > 0 &&
+        inlineTok.children[0].type === 'text'
+      ) {
+        const m = EXPORT_CALLOUT_MARKER_RE.exec(inlineTok.children[0].content)
+        if (m) {
+          const key = EXPORT_CALLOUT_ALIAS_KEYS[m[1].toUpperCase()] || 'NOTE'
+          activeCallout = EXPORT_CALLOUT_META[key]
+          inlineTok.children[0].content = inlineTok.children[0].content.slice(m[0].length)
+          if (
+            inlineTok.children[0].content === '' &&
+            inlineTok.children.length > 1 &&
+            (inlineTok.children[1].type === 'softbreak' || inlineTok.children[1].type === 'hardbreak')
+          ) {
+            inlineTok.children.splice(0, 2)
+          }
+          children.push(
+            new Paragraph({
+              indent: { left: 360 },
+              border: {
+                left: { style: BorderStyle.SINGLE, size: 20, color: activeCallout.borderHex, space: 10 }
+              },
+              shading: { type: ShadingType.CLEAR, fill: activeCallout.fillHex },
+              spacing: { before: 120, after: 40 },
+              children: [
+                new TextRun({ text: activeCallout.label, bold: true, color: activeCallout.titleHex })
+              ]
+            })
+          )
+        }
+      }
     } else if (tok.type === 'blockquote_close') {
       inBlockquote = false
+      activeCallout = null
     } else if (tok.type === 'paragraph_open') {
       const inline = tokens[i + 1]
-      const runs = inline ? buildInlineRuns(inline) : []
-      if (listLevel >= 0) {
+      let taskCheckboxPrefix: string | null = null
+      if (
+        listStack.length > 0 &&
+        inline?.type === 'inline' &&
+        inline.children &&
+        inline.children.length > 0 &&
+        inline.children[0].type === 'text'
+      ) {
+        const taskMatch = /^\[([ xX])\](?:\s+|$)/.exec(inline.children[0].content)
+        if (taskMatch) {
+          taskCheckboxPrefix = taskMatch[1].toLowerCase() === 'x' ? '☑ ' : '☐ '
+          inline.children[0].content = inline.children[0].content.slice(taskMatch[0].length)
+        }
+      }
+
+      const { runs, alignHint } = inline ? buildInlineRuns(inline) : { runs: [], alignHint: undefined }
+      if (activeCallout && runs.length === 0) {
+        i += 2
+        continue
+      }
+      if (taskCheckboxPrefix !== null) {
+        runs.unshift(new TextRun({ text: taskCheckboxPrefix }))
         children.push(
           new Paragraph({
-            bullet: { level: Math.min(listLevel, 4) },
+            indent: { left: Math.min(listStack.length, 5) * 360 },
             spacing: { after: 80 },
             children: runs
           })
         )
-      } else if (inBlockquote) {
+      } else if (listStack.length > 0) {
+        const level = Math.min(listStack.length - 1, 4)
+        const listKind = listStack[listStack.length - 1]
         children.push(
           new Paragraph({
-            indent: { left: 420 },
-            border: { left: { style: BorderStyle.SINGLE, size: 18, color: '3B82F6', space: 8 } },
-            shading: { type: ShadingType.CLEAR, fill: 'F8FAFC' },
-            spacing: { before: 80, after: 80 },
+            ...(listKind === 'ordered'
+              ? { numbering: { reference: 'mv-ordered', level } }
+              : { bullet: { level } }),
+            spacing: { after: 80 },
+            alignment: alignHint,
+            children: runs
+          })
+        )
+      } else if (inBlockquote) {
+        const borderColor = activeCallout ? activeCallout.borderHex : '3B82F6'
+        const fillColor = activeCallout ? activeCallout.fillHex : 'F8FAFC'
+        children.push(
+          new Paragraph({
+            indent: { left: 360 },
+            border: { left: { style: BorderStyle.SINGLE, size: 18, color: borderColor, space: 10 } },
+            shading: { type: ShadingType.CLEAR, fill: fillColor },
+            spacing: { before: 40, after: 80 },
+            alignment: alignHint,
             children: runs
           })
         )
       } else {
-        children.push(new Paragraph({ spacing: { after: 120 }, children: runs }))
+        children.push(
+          new Paragraph({
+            spacing: { after: 120 },
+            alignment: alignHint,
+            children: runs
+          })
+        )
       }
       i += 2
+    } else if (tok.type === 'html_block') {
+      const rawBlock = tok.content.trim()
+      if (!rawBlock || /^<!--[\s\S]*-->$/.test(rawBlock)) continue
+
+      const summaryMatch = /<summary[^>]*>([\s\S]*?)<\/summary>/i.exec(rawBlock)
+      let blockRemainder = rawBlock
+      if (summaryMatch) {
+        const summaryText = unescapeHtmlEntities(summaryMatch[1].replace(/<[^>]+>/g, '').trim())
+        if (summaryText) {
+          children.push(
+            new Paragraph({
+              spacing: { before: 120, after: 60 },
+              children: [new TextRun({ text: `▸ ${summaryText}`, bold: true })]
+            })
+          )
+        }
+        blockRemainder = rawBlock.replace(summaryMatch[0], '')
+      }
+
+      const imgTags = blockRemainder.match(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)
+      if (imgTags && imgTags.length > 0) {
+        for (const tag of imgTags) {
+          const src = unescapeHtmlEntities(extractHtmlAttr(tag, 'src'))
+          const alt = unescapeHtmlEntities(extractHtmlAttr(tag, 'alt'))
+          const width = extractHtmlAttr(tag, 'width')
+          const height = extractHtmlAttr(tag, 'height')
+          const align = alignmentFromAttr(extractHtmlAttr(tag, 'data-align'))
+          const imgRun = buildImageRun(src, alt, width, height)
+          children.push(
+            new Paragraph({
+              spacing: { before: 80, after: 120 },
+              alignment: align,
+              children: imgRun
+                ? [imgRun]
+                : [new TextRun({ text: `[图片: ${alt || src}]`, italics: true, color: '6B7280' })]
+            })
+          )
+        }
+      } else {
+        const stripped = unescapeHtmlEntities(
+          blockRemainder
+            .replace(/<\/?(?:details|summary)\b[^>]*>/gi, '')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<[^>]+>/g, '')
+        ).trim()
+        if (stripped) {
+          const lines = stripped.split('\n')
+          children.push(
+            new Paragraph({
+              spacing: { after: 120 },
+              children: lines.flatMap((line, idx) => [
+                new TextRun({ text: line }),
+                ...(idx < lines.length - 1 ? [new TextRun({ break: 1 })] : [])
+              ])
+            })
+          )
+        }
+      }
+    } else if (tok.type === 'math_block') {
+      const lines = tok.content.replace(/\n$/, '').split('\n')
+      children.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          shading: { type: ShadingType.CLEAR, fill: 'F8FAFC' },
+          spacing: { before: 120, after: 120 },
+          children: lines.flatMap((line, idx) => [
+            new TextRun({ text: line, font: 'Cambria Math', italics: true }),
+            ...(idx < lines.length - 1 ? [new TextRun({ break: 1 })] : [])
+          ])
+        })
+      )
     } else if (tok.type === 'fence' || tok.type === 'code_block') {
       const lines = tok.content.replace(/\n$/, '').split('\n')
       children.push(
@@ -1921,10 +2941,19 @@ export async function exportNoteToDocxFile(
           }
         } else if (cur.type === 'th_open' || cur.type === 'td_open') {
           const inline = tokens[i + 1]
+          const styleAttr = cur.attrGet('style') || ''
+          const alignMatch = /text-align\s*:\s*(left|center|right)/i.exec(styleAttr)
+          const cellAlign = alignMatch ? alignmentFromAttr(alignMatch[1]) : undefined
+          const { runs, alignHint } = inline ? buildInlineRuns(inline, 360) : { runs: [], alignHint: undefined }
           currentCells.push(
             new TableCell({
               shading: isHeader ? { type: ShadingType.CLEAR, fill: 'F3F4F6' } : undefined,
-              children: [new Paragraph({ children: inline ? buildInlineRuns(inline) : [] })]
+              children: [
+                new Paragraph({
+                  alignment: cellAlign ?? alignHint,
+                  children: runs
+                })
+              ]
             })
           )
           i += 2
@@ -1956,12 +2985,34 @@ export async function exportNoteToDocxFile(
 
   const doc = new Document({
     title: note.title,
+    numbering: {
+      config: [
+        {
+          reference: 'mv-ordered',
+          levels: [0, 1, 2, 3, 4].map((level) => ({
+            level,
+            format: LevelFormat.DECIMAL,
+            text: `%${level + 1}.`,
+            alignment: AlignmentType.START,
+            style: {
+              paragraph: {
+                indent: {
+                  left: convertInchesToTwip(0.35 * (level + 1)),
+                  hanging: convertInchesToTwip(0.25)
+                }
+              }
+            }
+          }))
+        }
+      ]
+    },
     sections: [{ children }]
   })
 
   const buffer = await Packer.toBuffer(doc)
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   fs.writeFileSync(outputPath, buffer)
+  return { assetCount: embeddedAssetKeys.size }
 }
 
 // ==================== Extended Multi-Format Importers (Excel/CSV, PDF, HTML, RTF) ====================
@@ -1980,7 +3031,7 @@ function escapeMdTableCell(val: unknown): string {
 export async function importExcelOrCsvFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null,
+  targetFolderId: FolderIdTarget = null,
   onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
@@ -2063,7 +3114,7 @@ export async function importExcelOrCsvFiles(
         warnings.push(`${fileName} 为空表格，已跳过`)
       } else {
         const note = db.createImportedNote({
-          folderId: targetFolderId,
+          ...toImportedFolderOption(targetFolderId),
           title,
           contentMd: sections.join('\n').trim()
         })
@@ -2100,7 +3151,7 @@ export async function importExcelOrCsvFiles(
 export async function importPdfFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null,
+  targetFolderId: FolderIdTarget = null,
   onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
@@ -2177,7 +3228,7 @@ export async function importPdfFiles(
         }
 
         const note = db.createImportedNote({
-          folderId: targetFolderId,
+          ...toImportedFolderOption(targetFolderId),
           title,
           contentMd: mdParts.join('\n').trim()
         })
@@ -2214,7 +3265,7 @@ export async function importPdfFiles(
 export async function importHtmlFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null,
+  targetFolderId: FolderIdTarget = null,
   sourceRoot?: string,
   onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
@@ -2244,11 +3295,16 @@ export async function importHtmlFiles(
     try {
       const rawHtml = await readTextFileSmart(filePath)
       const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawHtml)
-      const fileBase = path.basename(filePath, path.extname(filePath))
-      const title = (titleMatch ? titleMatch[1].trim() : '') || fileBase || '导入网页'
+      const fileBase = path.basename(filePath, path.extname(filePath)).normalize('NFC')
+      const title =
+        (titleMatch ? unescapeHtmlEntities(titleMatch[1]).trim() : '') || fileBase || '导入网页'
 
       const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml)
-      const cleanHtml = sanitizeNoteHtml(bodyMatch ? bodyMatch[1] : rawHtml)
+      const rawBody = (bodyMatch ? bodyMatch[1] : rawHtml).replace(
+        /<div\b[^>]*\bdata-mv-export-meta\s*=\s*["']true["'][^>]*>[\s\S]*?<\/div>/gi,
+        ''
+      )
+      const cleanHtml = sanitizeNoteHtml(rawBody)
 
       let markdown = turndown.turndown(cleanHtml).replace(/\n{3,}/g, '\n\n').trim()
 
@@ -2258,13 +3314,14 @@ export async function importHtmlFiles(
       const isFolderOrZipScope = path.resolve(effectiveRoot) !== path.resolve(sourceDir)
       const imgs = findMarkdownImages(markdown)
       const resolvedCache = new Map<string, string>()
+      const replacementsByStart = new Map<number, string>()
       let fileImages = 0
       for (const img of imgs) {
         const src = img.src.trim()
         if (!src || /^https?:\/\//i.test(src)) continue
         const cached = resolvedCache.get(src)
         if (cached) {
-          markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${cached})`)
+          replacementsByStart.set(img.start, cached)
           continue
         }
         if (/^data:image\//i.test(src)) {
@@ -2272,7 +3329,7 @@ export async function importHtmlFiles(
             const att = importDataUriImage(db, src, fileBase)
             fileImages++
             resolvedCache.set(src, att.relPath)
-            markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
+            replacementsByStart.set(img.start, att.relPath)
           } catch {
             // keep original data URI if invalid
           }
@@ -2285,14 +3342,18 @@ export async function importHtmlFiles(
           })
           fileImages++
           resolvedCache.set(src, att.relPath)
-          markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
+          replacementsByStart.set(img.start, att.relPath)
         } catch {
           warnings.push(`跳过无法安全读取的本地图片: ${src}`)
         }
       }
 
+      if (replacementsByStart.size > 0) {
+        markdown = rewriteMarkdownImages(markdown, (img) => replacementsByStart.get(img.start) ?? null)
+      }
+
       const note = db.createImportedNote({
-        folderId: targetFolderId,
+        ...toImportedFolderOption(targetFolderId),
         title,
         contentMd: markdown
       })
@@ -2333,7 +3394,7 @@ export async function importHtmlFiles(
 export async function importRtfFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null,
+  targetFolderId: FolderIdTarget = null,
   onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
@@ -2392,7 +3453,7 @@ export async function importRtfFiles(
       }
 
       const note = db.createImportedNote({
-        folderId: targetFolderId,
+        ...toImportedFolderOption(targetFolderId),
         title,
         contentMd: markdown
       })
@@ -2467,7 +3528,7 @@ function isIgnoredImportFileName(name: string): boolean {
 async function importFolderDocument(
   db: VaultDatabase,
   filePath: string,
-  targetFolderId: string | null,
+  targetFolderId: FolderIdTarget,
   sourceRoot: string,
   options: { localizeRemoteImages?: boolean }
 ): Promise<ImportResult> {
@@ -2941,7 +4002,20 @@ export async function importZipFolder(
     const totalDocs = countImportableDocs(walkStartDir)
     let processedDocs = 0
 
-    const rootFolderId = db.findOrCreateFolderPath([rootFolderName], targetFolderId, countCreatedFolder)
+    const zipFolderIds = new Map<string, string | null>()
+    const resolveZipFolderId = (segments: string[]): string | null => {
+      const key = segments.join('\0')
+      if (zipFolderIds.has(key)) return zipFolderIds.get(key)!
+      const parentId =
+        segments.length <= 1 ? targetFolderId : resolveZipFolderId(segments.slice(0, -1))
+      const id = db.findOrCreateFolderPath(
+        [segments[segments.length - 1]],
+        parentId,
+        countCreatedFolder
+      )
+      zipFolderIds.set(key, id)
+      return id
+    }
 
     const absorbSubResult = (r: ImportResult) => {
       importedNotes.push(...r.importedNotes)
@@ -2950,7 +4024,7 @@ export async function importZipFolder(
       warnings.push(...r.warnings)
     }
 
-    const walkExtracted = async (currentDir: string, parentFolderId: string | null): Promise<void> => {
+    const walkExtracted = async (currentDir: string, folderSegments: string[]): Promise<void> => {
       const dirEntries = fs
         .readdirSync(currentDir, { withFileTypes: true })
         .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
@@ -2961,8 +4035,7 @@ export async function importZipFolder(
 
         if (entry.isDirectory()) {
           if (containsImportableDocs(fullPath)) {
-            const subId = db.findOrCreateFolderPath([entry.name], parentFolderId, countCreatedFolder)
-            await walkExtracted(fullPath, subId)
+            await walkExtracted(fullPath, [...folderSegments, entry.name])
           }
           continue
         }
@@ -2985,7 +4058,15 @@ export async function importZipFolder(
           warningsCount: warnings.length
         })
 
-        absorbSubResult(await importFolderDocument(db, fullPath, parentFolderId, extractRoot!, options))
+        absorbSubResult(
+          await importFolderDocument(
+            db,
+            fullPath,
+            () => resolveZipFolderId(folderSegments),
+            extractRoot!,
+            options
+          )
+        )
 
         processedDocs++
         onProgress?.({
@@ -3004,7 +4085,7 @@ export async function importZipFolder(
       }
     }
 
-    await walkExtracted(walkStartDir, rootFolderId)
+    await walkExtracted(walkStartDir, [rootFolderName])
   } catch (err) {
     warnings.push(
       `导入压缩包 "${zipFileName}" 失败: ${err instanceof Error ? err.message : String(err)}`
@@ -3045,9 +4126,9 @@ export async function importZipFolders(
   let importedFolders = 0
   let extractedImages = 0
   const warnings: string[] = []
-  const uniquePaths = [...new Set(zipPaths)]
+  const { unique: uniquePaths, duplicateCount } = dedupeInputPaths(zipPaths)
   const totalZips = uniquePaths.length
-  let skippedDuplicates = zipPaths.length - totalZips
+  let skippedDuplicates = duplicateCount
 
   for (const [i, zipPath] of uniquePaths.entries()) {
     const sliceStart = (i / totalZips) * 100
@@ -3104,8 +4185,8 @@ export async function importAnySupportedPaths(
   const dirs: string[] = []
   const warnings: string[] = []
 
-  const uniquePaths = new Set(filePaths)
-  let skippedDuplicates = filePaths.length - uniquePaths.size
+  const { unique: uniquePaths, duplicateCount } = dedupeInputPaths(filePaths)
+  let skippedDuplicates = duplicateCount
   for (const fp of uniquePaths) {
     if (!fs.existsSync(fp)) continue
     const stat = fs.statSync(fp)

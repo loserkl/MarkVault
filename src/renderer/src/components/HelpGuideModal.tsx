@@ -362,7 +362,7 @@ function OperationGuide({ isMac, onSelectTab }: {
           <li>选择本地目录创建仓库，或通过「从 Git 仓库恢复」拉取已有笔记库。</li>
           <li>按 <Kbd keys={shortcut('newNote')} isMac={isMac} /> 新建笔记，顶部切换写作、源码与阅读视图；按 <Kbd keys={shortcut('search')} isMac={isMac} /> 全局检索或调出命令。</li>
           <li>选中文字可快速排版，输入 <Kbd keys="/" isMac={isMac} /> 可插入标题、表格和待办等内容。</li>
-          <li>在首页或目录右键菜单导入文件，也可拖入。文件夹保留层级，SQL 存为代码块。同一目录内标题和正文都相同的笔记会跳过。</li>
+          <li>在首页或目录右键菜单导入文件，也可拖入。文件夹保留层级，SQL 存为代码块。标题与正文完全相同的笔记会自动去重并忽略导入。</li>
         </ol>
       </GuideSection>
 

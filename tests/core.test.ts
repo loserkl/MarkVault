@@ -311,14 +311,25 @@ describe('Converter: Word (.docx) & Markdown Import/Export Round-Trip', () => {
       expect(fs.existsSync(docxPath)).toBe(true)
       expect(fs.statSync(docxPath).size).toBeGreaterThan(1000)
 
-      // 2. Import that .docx back -> Markdown + extracted image!
-      const wordRes = await importWordFiles(db, [docxPath], null)
-      expect(wordRes.importedNotes.length).toBe(1)
-      expect(wordRes.extractedImages).toBeGreaterThanOrEqual(1)
-      const importedDoc = db.getNote(wordRes.importedNotes[0].id)!
-      expect(importedDoc.contentMd).toContain('核心目标')
-      expect(importedDoc.contentMd).toContain('Word导入')
-      expect(importedDoc.contentMd).toMatch(/!\[.*\]\(assets\//)
+      // 2. Re-importing the exact 1:1 exported .docx into the same vault is deduplicated,
+      // while importing it into a fresh vault restores headings, table, and embedded image 1:1!
+      const dupWordRes = await importWordFiles(db, [docxPath], null)
+      expect(dupWordRes.importedNotes.length).toBe(0)
+      expect(dupWordRes.skippedDuplicates).toBe(1)
+
+      const freshVaultDir = makeTempDir('conv-fresh-vault')
+      const freshDb = new VaultDatabase(freshVaultDir, 'MacBook-Fresh')
+      try {
+        const wordRes = await importWordFiles(freshDb, [docxPath], null)
+        expect(wordRes.importedNotes.length).toBe(1)
+        expect(wordRes.extractedImages).toBeGreaterThanOrEqual(1)
+        const importedDoc = freshDb.getNote(wordRes.importedNotes[0].id)!
+        expect(importedDoc.contentMd).toContain('核心目标')
+        expect(importedDoc.contentMd).toContain('Word导入')
+        expect(importedDoc.contentMd).toMatch(/!\[示意图\]\(assets\//)
+      } finally {
+        freshDb.close()
+      }
 
       // 2b. On macOS, also test legacy .doc conversion via system textutil!
       if (process.platform === 'darwin') {
@@ -343,7 +354,7 @@ describe('Converter: Word (.docx) & Markdown Import/Export Round-Trip', () => {
 
       const zipPath = path.join(outDir, 'vault-export.zip')
       const zipStats = await exportToMarkdownZip(db, zipPath, { folderId: null })
-      expect(zipStats.noteCount).toBeGreaterThanOrEqual(2)
+      expect(zipStats.noteCount).toBeGreaterThanOrEqual(1)
       expect(fs.existsSync(zipPath)).toBe(true)
 
       // 4. Import Markdown folder recursively with frontmatter & relative local image
@@ -365,8 +376,14 @@ describe('Converter: Word (.docx) & Markdown Import/Export Round-Trip', () => {
       expect(reactNote.tags.map((t) => t.name)).toContain('React')
       expect(reactNote.contentMd).toMatch(/!\[图示\]\(assets\//)
 
-      // 5. Single Markdown file import
-      const singleMdImport = await importMarkdownFiles(db, [path.join(subDir, 'React总结.md')], null)
+      // 5. Re-importing the exact same Markdown file into root is deduplicated; a distinct file imports normally
+      const dupSingleImport = await importMarkdownFiles(db, [path.join(subDir, 'React总结.md')], null)
+      expect(dupSingleImport.importedNotes.length).toBe(0)
+      expect(dupSingleImport.skippedDuplicates).toBe(1)
+
+      const uniqueMdPath = path.join(subDir, 'Vue总结.md')
+      fs.writeFileSync(uniqueMdPath, '# Vue 3\n\n组合式 API', 'utf8')
+      const singleMdImport = await importMarkdownFiles(db, [uniqueMdPath], null)
       expect(singleMdImport.importedNotes.length).toBe(1)
     } finally {
       db.close()

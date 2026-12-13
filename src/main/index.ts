@@ -121,7 +121,12 @@ import {
   decideRepeatShortcutWindowAction
 } from './core/windowTogglePolicy'
 import { WriteGate } from './sync/writeGate'
-import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
+import {
+  mimeTypeFromExt,
+  normalizeVaultAssetRef,
+  resolveVaultAssetPath,
+  sanitizeFileName
+} from './core/pathUtils'
 
 // Enable main-process-only manual GC hook for MemoryManager without exposing gc() to renderer contexts.
 let mainProcessGc: (() => void) | null = null
@@ -3715,6 +3720,8 @@ async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> 
   try {
     await fs.promises.writeFile(tmpHtml, html, { encoding: 'utf8', mode: 0o600 })
     await pdfWin.loadFile(tmpHtml)
+    // Allow Blink a brief settle tick to finish decoding large inlined Base64 images before snapshotting PDF.
+    await new Promise<void>((resolve) => setTimeout(resolve, 80))
     const pdfBuffer = await pdfWin.webContents.printToPDF({
       printBackground: true,
       pageSize: 'A4',
@@ -3887,6 +3894,10 @@ function buildAppMenu(): void {
             {
               label: '导出 Markdown (.md)…',
               click: () => sendMenuActionToMainWindow('export-md')
+            },
+            {
+              label: '导出 Markdown 打包 (含图片 .zip)…',
+              click: () => sendMenuActionToMainWindow('export-md-zip')
             },
             {
               label: '导出 Word (.docx)…',
@@ -4462,7 +4473,7 @@ function registerIpcHandlers(): void {
     const title = sanitizeFileName(note.title, '无标题笔记')
     const baseName = Buffer.byteLength(title) > 250 ? [...title].slice(0, 60).join('') : title
     await copyFileToClipboard(`${baseName}.md`, (filePath) =>
-      exportNoteToMarkdownFile(db, noteId, filePath, false)
+      exportNoteToMarkdownFile(db, noteId, filePath, { includeAssets: false, inlineAssets: true })
     )
   })
 
@@ -4726,20 +4737,17 @@ function registerIpcHandlers(): void {
     async (_e, html: string, text: string, theme: PublishTheme = 'apple', title?: string) => {
       const db = activeDb
       const resolvePublishImg = (rawSrc: string): string | null => {
-        const stripped = rawSrc
-          .trim()
-          .replace(/^vault-asset:\/\/vault\//i, '')
-          .replace(/^\.[\\/]/, '')
-        const cleaned = /^assets[\\/]/i.test(stripped) ? stripped.replace(/\\/g, '/') : stripped
-        if (/^https?:\/\//i.test(cleaned) || /^data:image\//i.test(cleaned)) {
-          return cleaned
+        const trimmed = rawSrc.trim()
+        if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
+          return trimmed
         }
-        if (db && cleaned.startsWith('assets/')) {
+        const relPath = normalizeVaultAssetRef(trimmed)
+        if (db && relPath) {
           try {
-            const absPath = resolveVaultAssetPath(db.paths.root, cleaned)
+            const absPath = resolveVaultAssetPath(db.paths.root, relPath)
             if (absPath && fs.existsSync(absPath)) {
               const stat = fs.statSync(absPath)
-              if (stat.size <= 4 * 1024 * 1024) {
+              if (stat.size <= 20 * 1024 * 1024) {
                 const ext = path.extname(absPath).slice(1).toLowerCase()
                 const mime = mimeTypeFromExt(ext)
                 const b64 = fs.readFileSync(absPath).toString('base64')
@@ -5077,23 +5085,43 @@ function registerIpcHandlers(): void {
       const converter = await loadConverter()
       const db = requireSameDb(initialDb)
       assertNoteUnlocked(db, noteId)
+      const rasterizeImageToPng = (buf: Buffer): Buffer | null => {
+        try {
+          const img = nativeImage.createFromBuffer(buf)
+          if (img.isEmpty()) return null
+          const png = img.toPNG()
+          return png.length > 0 ? png : null
+        } catch {
+          return null
+        }
+      }
+      let assetCount: number | undefined
+      let missingAssets: string[] | undefined
       if (format === 'md') {
-        converter.exportNoteToMarkdownFile(db, noteId, res.filePath, true)
+        const mdStats = converter.exportNoteToMarkdownFile(db, noteId, res.filePath, true)
+        assetCount = mdStats.assetCount
+        missingAssets = mdStats.missingAssets
       } else if (format === 'md_zip') {
-        await converter.exportToMarkdownZip(db, res.filePath, { noteId })
+        const zipStats = await converter.exportToMarkdownZip(db, res.filePath, { noteId })
+        assetCount = zipStats.assetCount
       } else if (format === 'docx') {
-        await converter.exportNoteToDocxFile(db, noteId, res.filePath)
+        const docxStats = await converter.exportNoteToDocxFile(db, noteId, res.filePath, {
+          rasterizeImageToPng
+        })
+        assetCount = docxStats.assetCount
       } else if (format === 'html') {
-        converter.exportNoteToHtmlFile(db, noteId, res.filePath)
+        const htmlStats = converter.exportNoteToHtmlFile(db, noteId, res.filePath)
+        assetCount = htmlStats.assetCount
       } else if (format === 'pdf') {
-        const { html } = converter.renderNoteToStandaloneHtml(db, noteId)
+        const { html, assetCount: pdfAssets } = converter.renderNoteToStandaloneHtml(db, noteId)
         await exportHtmlToPdf(html, res.filePath)
+        assetCount = pdfAssets
       } else if (format === 'txt') {
         converter.exportNoteToTxtFile(db, noteId, res.filePath)
       } else if (format === 'csv') {
         converter.exportNoteTablesToCsvFile(db, noteId, res.filePath)
       }
-      return { filePath: res.filePath }
+      return { filePath: res.filePath, assetCount, missingAssets }
     }
   )
 

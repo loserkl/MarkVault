@@ -974,9 +974,16 @@ export default function App() {
       try {
         const res = await window.api.exportNote(curr.id, format)
         if (res) {
+          const assetCount = res.assetCount ?? 0
+          const message =
+            assetCount > 0
+              ? format === 'md'
+                ? `导出完成（已附带 ${assetCount} 张图片至同目录 assets/）`
+                : `导出完成（含 ${assetCount} 张图片）`
+              : '导出完成'
           toast({
             kind: 'success',
-            message: '导出完成',
+            message,
             action: {
               label: platformRef.current === 'darwin' ? '在访达中显示' : '打开所在文件夹',
               onClick: () => void window.api.showItemInFolder(res.filePath)
@@ -1002,7 +1009,10 @@ export default function App() {
       if (res) {
         toast({
           kind: 'success',
-          message: `已导出 ${res.noteCount} 篇笔记`,
+          message:
+            res.assetCount > 0
+              ? `已导出 ${res.noteCount} 篇笔记（含 ${res.assetCount} 张图片）`
+              : `已导出 ${res.noteCount} 篇笔记`,
           action: {
             label: platformRef.current === 'darwin' ? '在访达中显示' : '打开所在文件夹',
             onClick: () => void window.api.showItemInFolder(res.filePath)
@@ -2229,6 +2239,15 @@ export default function App() {
           run: () => void handleSaveAsTemplate(activeNote.id)
         },
         {
+          id: 'export-md-zip',
+          category: '笔记与编辑',
+          label: '导出当前笔记为 Markdown 打包 (含图片 .zip)',
+          description: `将《${activeNote.title}》与关联图片一并打包导出`,
+          keywords: 'export markdown zip image 导出 打包 图片',
+          icon: <Download className="w-3.5 h-3.5" strokeWidth={1.75} />,
+          run: () => void handleExportNote('md_zip')
+        },
+        {
           id: 'export-pdf',
           category: '笔记与编辑',
           label: '导出当前笔记为 PDF',
@@ -2456,6 +2475,7 @@ export default function App() {
       else if (action === 'import-md-folder') void handleImportFolder()
       else if (action === 'import-zip-folder') void handleImportZipFolder()
       else if (action === 'export-md') void handleExportNote('md')
+      else if (action === 'export-md-zip') void handleExportNote('md_zip')
       else if (action === 'export-pdf') void handleExportNote('pdf')
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-zen') toggleSidebar()

@@ -258,6 +258,11 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           onSelect={() => onExportNote('md')}
         />
         <MenuItem
+          icon={<FileArchive className="w-4 h-4" strokeWidth={1.75} />}
+          label="导出 Markdown 打包 (含图片 .zip)"
+          onSelect={() => onExportNote('md_zip')}
+        />
+        <MenuItem
           icon={<FileType2 className="w-4 h-4" strokeWidth={1.75} />}
           label="导出 Word (.docx)"
           onSelect={() => onExportNote('docx')}
