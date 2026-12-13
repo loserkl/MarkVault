@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ClipboardPaste, Copy, Download, FileUp, Image as ImageIcon } from 'lucide-react'
-import { Button, SegmentedControl, Switch, TextField } from '../../ui'
+import { Button, SegmentedControl, Slider, Switch, TextField } from '../../ui'
 import { imageUrlToBlob } from './imageUtils'
 import {
   downloadLocalFile,
   formatByteCount,
   formatWorkbenchError,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
@@ -236,11 +237,13 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="图片压缩工坊"
       subtitle="压缩、缩放、格式转换与文字水印"
       icon={<ImageIcon className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<OutputFormat>
+          size="sm"
           value={format}
           onChange={setFormat}
           options={[
@@ -251,36 +254,36 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
         />
       }
       toolbar={
-        <div className="w-full flex flex-wrap items-center gap-3">
+        <div className="w-full flex flex-wrap items-center gap-2.5">
           <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={event => {
             const file = event.target.files?.[0]
             event.target.value = ''
             if (file) void loadFile(file)
           }} />
-          <Button size="xs" variant="primary" icon={<FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => inputRef.current?.click()}>
+          <Button size="sm" variant="primary" icon={<FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => inputRef.current?.click()}>
             选择图片
           </Button>
-          <Button size="xs" variant="secondary" icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void pasteFromSystemClipboard()}>
+          <Button size="sm" variant="secondary" icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void pasteFromSystemClipboard()}>
             粘贴剪贴板
           </Button>
-          <Button size="xs" variant="plain" disabled={!source && !reading} onClick={reset}>清空</Button>
+          <Button size="sm" variant="plain" disabled={!source && !reading} onClick={reset}>清空</Button>
 
           {format !== 'image/png' && (
-            <label className="inline-flex items-center gap-2 text-caption text-secondary">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 text-caption text-secondary">
               <span>质量</span>
-              <input
-                type="range"
+              <Slider
                 min={10}
                 max={100}
                 value={quality}
                 onChange={(e) => setQuality(Number(e.target.value))}
-                className="w-24 accent-accent"
+                className="w-24"
               />
-              <span className="font-mono text-primary w-8">{quality}%</span>
+              <span className="font-mono text-primary w-9 text-right tabular-nums">{quality}%</span>
             </label>
           )}
 
           <SegmentedControl<string>
+            size="sm"
             label="输出尺寸"
             value={scalePct}
             onChange={setScalePct}
@@ -292,17 +295,18 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
             ]}
           />
 
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
             <TextField
+              controlSize="sm"
               aria-label="文字水印"
               maxLength={100}
               value={watermarkText}
               onChange={(e) => setWatermarkText(e.target.value)}
               placeholder="可选：文字水印（如 内部资料）"
-              className="w-48"
+              className="w-44"
             />
             {watermarkText.trim() && (
-              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer">
                 <Switch checked={watermarkTiled} onChange={setWatermarkTiled} ariaLabel="平铺水印" />
                 <span>平铺</span>
               </label>
@@ -333,11 +337,13 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
         </Button>
       </>}
     >
-      {(error || renderError) && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error || renderError}
-        </div>
-      )}
+      <WorkbenchErrorBanner
+        error={error || renderError}
+        onDismiss={() => {
+          setError('')
+          setRenderError('')
+        }}
+      />
       <div
         className="flex-1 min-h-0 flex items-center justify-center p-5 overflow-auto mv-thin-scroll bg-sidebar/30"
         onDragOver={(e) => {
@@ -356,7 +362,9 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
             <img
               src={previewUrl}
               alt="处理预览"
-              className="max-h-[60vh] max-w-full object-contain rounded-xl border border-separator-strong shadow-card bg-window"
+              className={`max-h-[60vh] max-w-full object-contain rounded-xl border border-separator-strong shadow-card ${
+                format === 'image/png' ? 'mv-thumb-checker' : 'bg-window'
+              }`}
             />
           </div>
         ) : (

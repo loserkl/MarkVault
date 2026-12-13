@@ -113,7 +113,7 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
 }
 
 function InfoRow({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[64px] shrink-0 pt-0.5 text-caption leading-5 text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
+  return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[74px] shrink-0 whitespace-nowrap pt-0.5 text-caption leading-5 text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
 }
 
 function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'canMoveSections' | 'backlinks' | 'onJumpHeading' | 'onMoveSection' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onClose' | 'ai'> & { note: Note }) {
@@ -185,7 +185,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
       <InfoRow label="提醒">
         {skeleton && <Skeleton className="h-7" />}
         {reminders.map((item) => <label key={item.id} className="mb-2 flex items-start gap-1.5">
-          <Checkbox  aria-label={item.title} checked={item.isDone} onChange={(event) => {
+          <Checkbox className="mt-0.5 shrink-0" aria-label={item.title} checked={item.isDone} onChange={(event) => {
             const done = event.target.checked
             setReminders((previous) => previous.map((reminder) => reminder.id === item.id ? { ...reminder, isDone: done } : reminder))
             void attempt(async () => {
@@ -234,7 +234,7 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
         <CloseButton label="收起检查器" className="w-6 h-6" onClick={props.onClose} />
       </div>
-      {tab === 'outline' && <OutlinePanel noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
+      {tab === 'outline' && <OutlinePanel embedded noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
         canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
         onMoveSection={props.onMoveSection} />}

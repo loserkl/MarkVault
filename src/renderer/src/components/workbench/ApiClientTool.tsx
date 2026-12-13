@@ -302,7 +302,7 @@ const KvEditor: React.FC<{
                         : [...rows, newKvRow(k, v)]
                     )
                   }}
-                  className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-hover hover:text-primary"
+                  className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-subtle-hover hover:text-primary"
                 >
                   + {k}
                 </Button>
@@ -847,10 +847,10 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               role="tab"
               aria-selected={reqTab === item.key}
               onClick={() => setReqTab(item.key)}
-              className={`px-2.5 h-7 rounded-md text-caption font-medium inline-flex items-center gap-1 transition-colors duration-[var(--mv-dur-fast)] ${
+              className={`px-2.5 h-7 shrink-0 whitespace-nowrap rounded-md text-caption font-medium inline-flex items-center gap-1 transition-colors duration-[var(--mv-dur-fast)] ${
                 reqTab === item.key
                   ? 'bg-window text-primary shadow-card'
-                  : 'text-secondary hover:text-primary hover:bg-hover/60'
+                  : 'text-secondary hover:text-primary hover:bg-subtle-hover/60'
               }`}
             >
               <span>{item.label}</span>
@@ -928,17 +928,20 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       {reqTab === 'auth' && (
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-3">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-caption text-secondary w-16 shrink-0">认证方式</span>
-            <SegmentedControl<AuthKind>
-              value={activeTab.authKind}
-              onChange={(v) => patchTab({ authKind: v })}
-              options={[
-                { value: 'none', label: '无认证' },
-                { value: 'bearer', label: 'Bearer Token' },
-                { value: 'basic', label: 'Basic Auth' },
-                { value: 'apikey', label: 'API Key' }
-              ]}
-            />
+            <span className="text-caption text-secondary w-16 shrink-0 whitespace-nowrap">认证方式</span>
+            <div className="max-w-full overflow-x-auto mv-thin-scroll">
+              <SegmentedControl<AuthKind>
+                size="sm"
+                value={activeTab.authKind}
+                onChange={(v) => patchTab({ authKind: v })}
+                options={[
+                  { value: 'none', label: '无认证' },
+                  { value: 'bearer', label: 'Bearer Token' },
+                  { value: 'basic', label: 'Basic Auth' },
+                  { value: 'apikey', label: 'API Key' }
+                ]}
+              />
+            </div>
           </div>
           {activeTab.authKind === 'bearer' && (
             <div className="space-y-1.5">
@@ -956,14 +959,14 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
             </div>
           )}
           {activeTab.authKind === 'basic' && (
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <TextField label="用户名" value={activeTab.authUser} onChange={(e) => patchTab({ authUser: e.target.value })} placeholder="username" />
               <TextField label="密码" type="password" value={activeTab.authPass} onChange={(e) => patchTab({ authPass: e.target.value })} placeholder="password" />
             </div>
           )}
           {activeTab.authKind === 'apikey' && (
             <div className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <TextField label="字段名" value={activeTab.authKeyName} onChange={(e) => patchTab({ authKeyName: e.target.value })} placeholder="X-API-Key" />
                 <Select label="传递位置" value={activeTab.authKeyIn} onChange={(e) => patchTab({ authKeyIn: e.target.value as 'header' | 'query' })}>
                   <option value="header">请求头 (Header)</option>
@@ -982,17 +985,20 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       {reqTab === 'body' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-window flex items-center justify-between gap-2 flex-wrap">
-            <SegmentedControl<BodyKind>
-              value={allowsBody ? activeTab.bodyKind : 'none'}
-              onChange={(v) => patchTab({ bodyKind: v })}
-              options={[
-                { value: 'none', label: '无' },
-                { value: 'json', label: 'JSON' },
-                { value: 'form', label: 'Form' },
-                { value: 'graphql', label: 'GraphQL' },
-                { value: 'raw', label: 'Raw' }
-              ]}
-            />
+            <div className="max-w-full overflow-x-auto mv-thin-scroll">
+              <SegmentedControl<BodyKind>
+                size="sm"
+                value={allowsBody ? activeTab.bodyKind : 'none'}
+                onChange={(v) => patchTab({ bodyKind: v })}
+                options={[
+                  { value: 'none', label: '无' },
+                  { value: 'json', label: 'JSON' },
+                  { value: 'form', label: 'Form' },
+                  { value: 'graphql', label: 'GraphQL' },
+                  { value: 'raw', label: 'Raw' }
+                ]}
+              />
+            </div>
             {!allowsBody && <span className="text-caption text-tertiary">{activeTab.method} 请求不发送 Body</span>}
           </div>
           {!allowsBody || activeTab.bodyKind === 'none' ? (
@@ -1117,14 +1123,14 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
         badge={
           activeTab.response ? (
             <div className="flex items-center gap-1.5 font-normal">
-              <span className={`px-1.5 py-0.5 rounded-md text-caption font-semibold tabular-nums ${statusBadgeClass(activeTab.response.status)}`}>
+              <span className={`shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded-md text-caption font-semibold tabular-nums ${statusBadgeClass(activeTab.response.status)}`}>
                 {activeTab.response.status} {activeTab.response.statusText}
               </span>
-              <span className="text-caption text-tertiary tabular-nums">{activeTab.response.elapsedMs} ms</span>
-              <span className="text-caption text-tertiary tabular-nums">{formatByteCount(activeTab.response.bytes)}</span>
+              <span className="shrink-0 whitespace-nowrap text-caption text-tertiary tabular-nums">{activeTab.response.elapsedMs} ms</span>
+              <span className="shrink-0 whitespace-nowrap text-caption text-tertiary tabular-nums">{formatByteCount(activeTab.response.bytes)}</span>
             </div>
           ) : requestState === 'sending' ? (
-            <span className="text-caption text-accent font-normal">请求中…</span>
+            <span className="shrink-0 whitespace-nowrap text-caption text-accent font-normal">请求中…</span>
           ) : null
         }
         actions={
@@ -1147,17 +1153,6 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                 跟随跳转
               </Button>
             )}
-            <SegmentedControl<ResTab>
-              value={resTab === 'cookies' && responseCookies.length === 0 ? 'pretty' : resTab}
-              onChange={setResTab}
-              options={[
-                { value: 'pretty', label: '美化' },
-                { value: 'raw', label: '原始' },
-                { value: 'preview', label: '预览' },
-                { value: 'headers', label: `头(${activeTab.response?.headers.length ?? 0})` },
-                ...(responseCookies.length > 0 ? [{ value: 'cookies' as const, label: `Cookie(${responseCookies.length})` }] : [])
-              ]}
-            />
             {resTab === 'pretty' && (
               <IconButton size="xs" active={resWrap} label="切换自动换行" onClick={() => setResWrap((v) => !v)}>
                 <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -1166,6 +1161,21 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
           </div>
         }
       />
+
+      <div className="shrink-0 px-3 py-1 border-b border-separator/60 bg-list/25 flex items-center justify-between gap-2 overflow-x-auto mv-thin-scroll">
+        <SegmentedControl<ResTab>
+          size="sm"
+          value={resTab === 'cookies' && responseCookies.length === 0 ? 'pretty' : resTab}
+          onChange={setResTab}
+          options={[
+            { value: 'pretty', label: '美化' },
+            { value: 'raw', label: '原始' },
+            { value: 'preview', label: '预览' },
+            { value: 'headers', label: `头(${activeTab.response?.headers.length ?? 0})` },
+            ...(responseCookies.length > 0 ? [{ value: 'cookies' as const, label: `Cookie(${responseCookies.length})` }] : [])
+          ]}
+        />
+      </div>
 
       {/* 1-Click Extract JSON Field → Environment Variable Strip (Apifox / Postman killer workflow) */}
       {parsedResponseJson !== null && resTab === 'pretty' && (
@@ -1184,7 +1194,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               {item.path} → {'{{' + item.varName + '}}'}
             </Button>
           ))}
-          <div className="flex items-center gap-1 ml-auto">
+          <div className="flex flex-wrap items-center gap-1 ml-auto">
             <input
               type="text"
               value={extractPath}
@@ -1286,7 +1296,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               title="HTML 响应预览"
               sandbox=""
               srcDoc={activeTab.output}
-              className="flex-1 w-full h-full border-0 bg-window"
+              className="flex-1 w-full h-full border-0 bg-white text-black"
             />
           ) : (
             <div className="flex-1 flex items-center justify-center text-caption text-tertiary p-6 text-center">
@@ -1306,13 +1316,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               <p className="p-6 text-center text-caption text-tertiary">暂无匹配的响应头</p>
             ) : (
               filteredResponseHeaders.map(([k, v], idx) => (
-                <div key={`${k}-${idx}`} className="px-3 py-1.5 flex items-start gap-2.5 text-caption hover:bg-hover/40 group">
-                  <span className="w-40 shrink-0 font-mono font-medium text-secondary break-all">{k}</span>
-                  <span className="flex-1 min-w-0 font-mono text-primary break-all select-text">{v}</span>
+                <div key={`${k}-${idx}`} className="relative px-3 py-1.5 flex items-start gap-2.5 text-caption hover:bg-subtle-hover/50 group">
+                  <span className="w-32 sm:w-40 shrink-0 font-mono font-medium text-secondary break-all">{k}</span>
+                  <span className="flex-1 min-w-0 font-mono text-primary break-all select-text pr-7">{v}</span>
                   <IconButton
                     size="xs"
                     label="复制"
-                    className="opacity-0 group-hover:opacity-100"
+                    className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1 right-2 bg-elevated/95 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                     onClick={() => void navigator.clipboard.writeText(`${k}: ${v}`).then(() => tool.onToast('已复制响应头', 'success'))}
                   >
                     <Copy className="w-3 h-3" strokeWidth={1.75} />
@@ -1342,7 +1352,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               </thead>
               <tbody className="divide-y divide-separator/50">
                 {responseCookies.map((c, idx) => (
-                  <tr key={idx} className="hover:bg-hover/40">
+                  <tr key={idx} className="hover:bg-subtle-hover/50">
                     <td className="py-1.5 px-2 text-accent font-medium">{c.name}</td>
                     <td className="py-1.5 px-2 text-primary break-all select-text">{c.value}</td>
                     <td className="py-1.5 px-2 text-tertiary break-all">{c.attrs || '—'}</td>
@@ -1396,7 +1406,8 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       toolbar={
         <div className="w-full space-y-2">
           {/* Multi-tab strip */}
-          <div className="flex items-center gap-1 overflow-x-auto mv-thin-scroll pb-0.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-0.5">
             {tabs.map((t) => {
               const isCurrent = t.id === activeTab.id
               const isRenaming = renamingTabId === t.id
@@ -1420,7 +1431,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                   className={`h-7 px-2 rounded-md border text-caption inline-flex items-center gap-1.5 cursor-pointer shrink-0 max-w-[180px] transition-colors duration-[var(--mv-dur-fast)] ${
                     isCurrent
                       ? 'border-accent/40 bg-window text-primary shadow-card font-medium'
-                      : 'border-transparent bg-subtle/60 text-secondary hover:text-primary hover:bg-hover/60'
+                      : 'border-transparent bg-subtle/60 text-secondary hover:text-primary hover:bg-subtle-hover/60'
                   }`}
                 >
                   <span className={`px-1 rounded-sm font-mono text-caption font-semibold ${methodBadgeClass(t.method)}`}>
@@ -1473,8 +1484,9 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
             <IconButton size="xs" label="新建请求标签" onClick={addNewTab}>
               <Plus className="w-3.5 h-3.5" strokeWidth={2} />
             </IconButton>
+            </div>
 
-            <div className="ml-auto flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <Button
                 ref={tplBtnRef}
                 size="xs"
@@ -1561,8 +1573,8 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
           </div>
 
           {/* Unified Postman/Apifox URL Capsule Bar */}
-          <div className="w-full flex items-center gap-2 min-w-0">
-            <div className="flex-1 min-w-0 flex items-center rounded-lg border border-separator-strong bg-window shadow-xs focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-colors duration-[var(--mv-dur-fast)] overflow-hidden">
+          <div className="w-full flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex-1 min-w-[240px] flex items-center rounded-lg border border-separator-strong bg-window shadow-xs focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-colors duration-[var(--mv-dur-fast)] overflow-hidden">
               <div className="w-[100px] shrink-0 border-r border-separator/70 bg-subtle/40">
                 <Select
                   ariaLabel="请求方法"
@@ -1734,11 +1746,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
 
       <WorkbenchErrorBanner error={activeTab.error} onDismiss={() => patchTab({ error: '' })} />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {sidebarOpen && (
-          <aside className="w-56 shrink-0 border-r border-separator bg-sidebar/60 flex flex-col overflow-hidden">
+          <aside className="mv-api-sidebar w-56 shrink-0 border-r border-separator bg-sidebar/60 flex flex-col overflow-hidden">
             <div className="p-2 border-b border-separator/70 space-y-2">
               <SegmentedControl<'bookmarks' | 'history'>
+                size="sm"
+                fullWidth
                 value={sidebarTab}
                 onChange={setSidebarTab}
                 options={[
@@ -1746,7 +1760,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                   { value: 'bookmarks', label: `收藏 (${bookmarks.length})` }
                 ]}
               />
-              <SearchField value={sidebarQuery} onValueChange={setSidebarQuery} placeholder="筛选接口…" />
+              <SearchField controlSize="sm" value={sidebarQuery} onValueChange={setSidebarQuery} placeholder="筛选接口…" />
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-1.5 space-y-1">
@@ -1770,7 +1784,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                     key={item.id}
                     data-composite-row
                     onClick={() => openSavedInTab(item)}
-                    className="group rounded-md px-2 py-1.5 cursor-pointer hover:bg-hover/70 transition-colors duration-[var(--mv-dur-fast)] space-y-0.5"
+                    className="group rounded-md px-2 py-1.5 cursor-pointer hover:bg-subtle-hover/70 transition-colors duration-[var(--mv-dur-fast)] space-y-0.5"
                   >
                     <div className="flex items-center gap-1.5">
                       <span className={`px-1 py-[1px] rounded-sm font-mono text-caption font-semibold shrink-0 ${methodBadgeClass(item.method)}`}>

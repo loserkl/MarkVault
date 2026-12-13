@@ -188,9 +188,9 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             pressed={statsOpen}
             onClick={() => setStatsOpen((v) => !v)}
             aria-label="查看详细字数统计与写作目标"
-            className="-ml-1.5 px-2 tabular-nums"
+            className="-ml-1.5 px-2 min-w-0 shrink tabular-nums"
           >
-            <span className="font-medium text-secondary">
+            <span className="truncate font-medium text-secondary">
               {selectedWords > 0 ? `${selectedWords.toLocaleString()} / ` : ''}
               {wordCount.toLocaleString()} 字
             </span>
@@ -209,7 +209,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
           {statsPresence.present && detailStats && (
             <div
-              className={`absolute bottom-10 left-0 z-editor-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong space-y-3 ${
+              className={`absolute bottom-10 left-0 z-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong space-y-3 ${
                 statsPresence.phase === 'closing'
                   ? 'mv-animate-out pointer-events-none'
                   : 'mv-animate-in'

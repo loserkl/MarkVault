@@ -3,6 +3,8 @@ import { useCallback, useSyncExternalStore } from 'react'
 export const ACCENTS = ['ice', 'indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
 export const DENSITIES = ['comfortable', 'standard', 'compact'] as const
 export const DOC_WIDTHS = ['narrow', 'standard', 'wide', 'full'] as const
+export const LINE_HEIGHTS = ['1.45', '1.6', '1.75', '1.9', '2.1'] as const
+export const PARA_SPACINGS = ['compact', 'standard', 'loose'] as const
 export const CONTENT_ZOOM = { min: 70, max: 160, step: 10, normal: 100 } as const
 export const INSPECTOR_TABS = ['outline', 'links', 'info', 'ai'] as const
 
@@ -30,8 +32,9 @@ const readers = {
   docWidth: choices(DOC_WIDTHS, 'standard'),
   docZoom: number(CONTENT_ZOOM.min, CONTENT_ZOOM.max, CONTENT_ZOOM.normal),
   homeZoom: number(CONTENT_ZOOM.min, CONTENT_ZOOM.max, CONTENT_ZOOM.normal),
-  lineHeight: choices(['1.6', '1.75', '1.9'] as const, '1.75'),
-  paraSpacing: choices(['compact', 'standard', 'loose'] as const, 'standard'),
+  lineHeight: choices(LINE_HEIGHTS, '1.75'),
+  paraSpacing: choices(PARA_SPACINGS, 'standard'),
+  firstLineIndent: enabled,
   nickname: text,
   mainView: choices(['editor', 'home'] as const, 'home'),
   startupView: choices(['editor', 'home'] as const, 'home'),
@@ -155,7 +158,7 @@ export function bindAppearancePreferences() {
     }
   })
   const root = document.documentElement
-  for (const key of ['accent', 'density', 'docWidth', 'lineHeight', 'paraSpacing', 'railLabels'] as const) {
+  for (const key of ['accent', 'density', 'docWidth', 'lineHeight', 'paraSpacing', 'firstLineIndent', 'railLabels'] as const) {
     const sync = () => {
       root.dataset[key] = String(getPref(key))
     }

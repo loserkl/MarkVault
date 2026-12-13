@@ -147,7 +147,8 @@ function scheduleCacheSweep(): void {
   cacheSweepTimer.unref()
 }
 
-export function clearFolderSearchCache(): void {
+export function clearFolderSearchCache(): number {
+  const evicted = scopeCache.size
   scopeCache.clear()
   inFlightBuilds.clear()
   systemIndexEmptyAt = 0
@@ -155,6 +156,7 @@ export function clearFolderSearchCache(): void {
     clearTimeout(cacheSweepTimer)
     cacheSweepTimer = null
   }
+  return evicted
 }
 
 // Windows Search 查询通过 stdin 传入。PowerShell 命令本身与查询内容无关。

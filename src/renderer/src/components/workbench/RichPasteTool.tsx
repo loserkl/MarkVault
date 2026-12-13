@@ -135,32 +135,32 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-3">
           <Button
-            size="xs"
+            size="sm"
             variant="primary"
             icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => void handleReadClipboard()}
           >
             读取剪贴板富文本
           </Button>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
             <Switch checked={keepLinks} onChange={setKeepLinks} ariaLabel="保留链接" />
             <span>保留链接</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
             <Switch checked={keepImages} onChange={setKeepImages} ariaLabel="保留图片" />
             <span>保留图片</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
             <Switch checked={collapseBlankLines} onChange={setCollapseBlankLines} ariaLabel="合并空行" />
             <span>合并空行</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
             <Switch checked={stripFormatting} onChange={setStripFormatting} ariaLabel="去粗斜体" />
             <span>去粗斜体</span>
           </label>
           <div className="flex items-center gap-1 ml-auto">
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
@@ -172,7 +172,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
               示例
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
@@ -186,9 +186,10 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
           </div>
         </div>
       }
-      statusBar={<span>{result.ok ? result.status : result.error}</span>}
+      statusBar={<span className="truncate">{result.ok ? result.status : result.error}</span>}
       actions={
         <TextResultActions
+          compact
           text={result.ok ? result.markdown : ''}
           title="富文本转换笔记"
           tool={tool}
@@ -205,7 +206,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
         first={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <PaneHeader
-              title="粘贴区（直接 Cmd/Ctrl+V 自动捕获富文本 HTML）"
+              title="粘贴区（直接 Cmd/Ctrl+V）"
               badge={sourceKind === 'html' ? 'HTML' : '纯文本'}
             />
             <textarea

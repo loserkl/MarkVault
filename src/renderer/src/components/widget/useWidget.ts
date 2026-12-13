@@ -29,7 +29,12 @@ export function useWidget() {
     floatingPopup: true,
     soundEnabled: true
   })
-  const [data, setData] = useState<WidgetData>({ vaultPath: null, reminders: [], summary: null })
+  const [data, setData] = useState<WidgetData>({
+    vaultPath: null,
+    reminders: [],
+    noteTasks: [],
+    summary: null
+  })
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -150,7 +155,7 @@ export function useWidget() {
   useEffect(() => {
     if (!open) return
     void reload(0)
-    const onChanged = () => void reload()
+    const onChanged = () => void reload(160)
     const stopReminders = window.api.onRemindersChanged(onChanged)
     const stopVault = window.api.onVaultReloaded(onChanged)
     const stopLock = window.api.onLockStateChanged(onChanged)
@@ -163,7 +168,7 @@ export function useWidget() {
     }
   }, [cancelRefresh, open, reload])
 
-  const { vaultPath, reminders, summary } = data
+  const { vaultPath, reminders, noteTasks, summary } = data
   const hasVault = vaultPath !== null
   const paused = !focus.running && focus.remainingSeconds < focus.presetMinutes * 60
 
@@ -271,6 +276,7 @@ export function useWidget() {
     hasVault,
     vaultPath,
     reminders,
+    noteTasks,
     summary,
     loading,
     failed,

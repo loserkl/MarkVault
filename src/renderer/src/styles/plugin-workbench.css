@@ -16,9 +16,16 @@
   border-bottom: 1px solid var(--mv-separator);
 }
 
-@container dialog-heading (max-width: 620px) {
-  .mv-plugin-header:has(.mv-json-heading-tools) :is(.mv-plugin-badge, .mv-plugin-subtitle) {
+@container dialog-heading (max-width: 640px) {
+  .mv-plugin-header :is(.mv-plugin-badge, .mv-plugin-subtitle) {
     display: none;
+  }
+}
+
+@container dialog-heading (max-width: 460px) {
+  .mv-plugin-header {
+    padding-inline: 10px;
+    gap: 6px;
   }
 }
 
@@ -112,6 +119,30 @@
   }
 }
 
+@container sheet-body (max-width: 760px) {
+  .mv-json-tab-shortcuts {
+    display: none;
+  }
+  .mv-api-sidebar {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    z-index: 20;
+    width: min(240px, 82%);
+    box-shadow: var(--mv-shadow-popover);
+    background: var(--mv-bg-sidebar);
+  }
+  .mv-log-detail-aside {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    z-index: 20;
+    width: min(320px, 88%);
+    box-shadow: var(--mv-shadow-popover);
+    background: var(--mv-bg-window);
+  }
+}
+
 /* Plugin Center elevated Craft cards */
 .mv-plugin-card {
   position: relative;
@@ -194,6 +225,10 @@
 [data-plugin-drop-edge='bottom']::before { bottom: 0; }
 
 /* Apple / Craft Clipboard History card */
+.mv-clip-list {
+  container: clip-list / inline-size;
+}
+
 .mv-clip-card {
   position: relative;
   border-radius: var(--mv-radius-lg);
@@ -203,6 +238,17 @@
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+@container clip-list (max-width: 270px) {
+  .mv-clip-card[data-kind='image'] {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mv-clip-card[data-kind='image'] .mv-clip-thumb {
+    width: 100%;
+    height: 88px;
+  }
 }
 
 .mv-clip-card::before {

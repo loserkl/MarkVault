@@ -26,6 +26,7 @@ import {
   PaneHeader,
   PasteClipboardButton,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   useInitialToolText,
@@ -336,6 +337,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       onFind={() => searchRef.current?.focus()}
       headerActions={
         <SegmentedControl<'side-by-side' | 'unified'>
+          size="sm"
           value={viewMode}
           onChange={setViewMode}
           options={[
@@ -347,31 +349,29 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       toolbar={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="w-48">
-              <SearchField ref={searchRef} value={searchQuery} onValueChange={setSearchQuery} placeholder="搜索差异内容…" />
-            </div>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <SearchField ref={searchRef} controlSize="sm" className="w-48 max-w-full" value={searchQuery} onValueChange={setSearchQuery} placeholder="搜索差异内容…" />
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Checkbox checked={collapseUnchanged} onChange={(e) => setCollapseUnchanged(e.target.checked)} />
               <span>折叠相同行 (±3)</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Checkbox checked={ignoreWhitespace} onChange={(e) => setIgnoreWhitespace(e.target.checked)} />
               <span>忽略空白</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Checkbox checked={ignoreCase} onChange={(e) => setIgnoreCase(e.target.checked)} />
               <span>忽略大小写</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Checkbox checked={ignoreBlankLines} onChange={(e) => setIgnoreBlankLines(e.target.checked)} />
               <span>忽略空行</span>
             </label>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {hunkStarts.length > 0 && (
-              <div className="inline-flex items-center gap-0.5 pr-1.5 mr-0.5 border-r border-separator">
-                <span className="text-caption text-secondary tabular-nums mr-0.5">
+              <div className="inline-flex shrink-0 items-center gap-0.5 pr-1.5 mr-0.5 border-r border-separator">
+                <span className="text-caption text-secondary tabular-nums whitespace-nowrap mr-0.5">
                   差异 {hunkCursor >= 0 ? `${hunkCursor + 1}/` : ''}
                   {hunkStarts.length}
                 </span>
@@ -384,9 +384,9 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               </div>
             )}
             <Button
-              size="xs"
+              size="sm"
               variant="secondary"
-              icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+              icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 setOldText(newText)
                 setNewText(oldText)
@@ -397,9 +397,9 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               交换
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant="secondary"
-              icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
+              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 setOldName('方案_v1.md')
                 setNewName('方案_v2.md')
@@ -411,9 +411,9 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               示例
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant={inputsOpen ? 'primary' : 'secondary'}
-              icon={inputsOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+              icon={inputsOpen ? <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} /> : <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
               data-guide-target="diff-inputs"
               onClick={() => setInputsOpen((v) => !v)}
             >
@@ -434,12 +434,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       }
       actions={
         <>
-          <div className="w-36">
-            <Select ariaLabel="导出格式" value={exportMode} onChange={(e) => setExportMode(e.target.value as 'patch' | 'markdown')}>
-              <option value="patch">Git Unified Patch</option>
-              <option value="markdown">Markdown 摘要</option>
-            </Select>
-          </div>
+          <Select controlSize="sm" className="w-[164px]" ariaLabel="导出格式" value={exportMode} onChange={(e) => setExportMode(e.target.value as 'patch' | 'markdown')}>
+            <option value="patch">Git Unified Patch</option>
+            <option value="markdown">Markdown 摘要</option>
+          </Select>
           <Button
             size="sm"
             variant="secondary"
@@ -487,11 +485,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
         }}
       />
 
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
 
       {/* Collapsible dual document editor */}
       {inputsOpen && (
@@ -520,20 +514,19 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         }}
                         onToast={tool.onToast}
                       />
-                      <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
-                        导入 .docx/.md
+                      <Button size="xs" variant="secondary" title="导入 .docx / .md / .txt 文档" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
+                        导入
                       </Button>
-                      <Button
+                      <IconButton
                         size="xs"
-                        variant="plain"
-                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        label="清空原文档"
                         onClick={() => {
                           setOldText('')
                           setOldName('原文档')
                         }}
                       >
-                        清空
-                      </Button>
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                     </div>
                   }
                 />
@@ -567,20 +560,19 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         }}
                         onToast={tool.onToast}
                       />
-                      <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => newFileRef.current?.click()}>
-                        导入 .docx/.md
+                      <Button size="xs" variant="secondary" title="导入 .docx / .md / .txt 文档" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => newFileRef.current?.click()}>
+                        导入
                       </Button>
-                      <Button
+                      <IconButton
                         size="xs"
-                        variant="plain"
-                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        label="清空新文档"
                         onClick={() => {
                           setNewText('')
                           setNewName('新文档')
                         }}
                       >
-                        清空
-                      </Button>
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                     </div>
                   }
                 />
@@ -633,7 +625,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
             两份文档内容完全一致（0 处差异）
           </div>
         ) : viewMode === 'side-by-side' ? (
-          <div className="min-w-[640px]">
+          <div className="min-w-[540px]">
             <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-separator bg-list text-caption font-sans font-semibold text-secondary">
               <div className="px-3 py-1.5 border-r border-separator truncate">原文档 · {oldName}</div>
               <div className="px-3 py-1.5 truncate">新文档 · {newName}</div>
@@ -646,7 +638,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     type="button"
                     data-composite-row
                     onClick={() => setExpandedGaps((prev) => new Set(prev).add(item.gapId))}
-                    className="w-full py-1 px-3 bg-subtle/80 hover:bg-hover text-center text-caption font-sans text-secondary border-y border-separator/50 transition-colors duration-[var(--mv-dur-fast)]"
+                    className="w-full py-1 px-3 bg-subtle/80 hover:bg-subtle-hover text-center text-caption font-sans text-secondary border-y border-separator/50 transition-colors duration-[var(--mv-dur-fast)]"
                   >
                     ⋯ 展开 {item.count} 行未变更上下文 ⋯
                   </button>
@@ -703,7 +695,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     type="button"
                     data-composite-row
                     onClick={() => setExpandedGaps((prev) => new Set(prev).add(item.gapId))}
-                    className="w-full py-1 px-3 bg-subtle/80 hover:bg-hover text-center text-caption font-sans text-secondary border-y border-separator/50"
+                    className="w-full py-1 px-3 bg-subtle/80 hover:bg-subtle-hover text-center text-caption font-sans text-secondary border-y border-separator/50"
                   >
                     ⋯ 展开 {item.count} 行未变更上下文 ⋯
                   </button>

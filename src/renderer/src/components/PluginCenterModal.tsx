@@ -42,6 +42,7 @@ import { handleSpotlightPointerMove } from '../utils/spotlight'
 import { usePluginCardInteractions, type PluginCardActions } from './PluginCardInteractions'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { SplitPane } from './workbench/SplitPane'
 
 type CenterTab = 'installed' | 'catalog' | 'create'
 type InstalledFilter = 'all' | 'pinned' | 'developer' | 'data' | 'text' | 'format' | 'external'
@@ -679,7 +680,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   </FilterChip>
                 ))}
               </div>
-              <div className="w-60">
+              <div className="w-full max-w-[240px]">
                 <SearchField
                   ref={installedSearchRef}
                   controlSize="sm"
@@ -709,7 +710,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   }
                 />
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <div className="mv-sheet-grid-2 gap-3">
                   {filteredInstalled.map((record) => {
                     const { manifest } = record
                     const badge = getKindBadge(manifest, record.builtin)
@@ -726,7 +727,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             openPluginFromCenter(manifest.id)
                           }
                         }}
-                        className={`group mv-plugin-card p-3.5 flex flex-col justify-between gap-2.5 ${
+                        className={`group mv-plugin-card overflow-hidden p-3.5 flex flex-col justify-between gap-2.5 ${
                           record.enabled ? 'cursor-pointer mv-spotlight-card' : 'mv-plugin-card-disabled'
                         }`}
                       >
@@ -771,7 +772,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               v{manifest.version}
                             </span>
                             {record.builtin && (
-                              <span className="text-caption text-tertiary">内置</span>
+                              <span className="shrink-0 whitespace-nowrap text-caption text-tertiary">内置</span>
                             )}
                             <span className="text-caption text-tertiary tabular-nums whitespace-nowrap">
                               打开 {openCount} 次
@@ -873,7 +874,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     if (e.key === 'Enter') void handleInstallDirectUrl()
                   }}
                   placeholder="粘贴 .json 或 .js 插件链接…"
-                  className="flex-1 min-w-0 h-8 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  className="flex-1 min-w-0 h-7 px-2.5 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <Button
                   variant="primary"
@@ -931,8 +932,8 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       key={reg.id}
                       className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-caption text-secondary"
                     >
-                      <Globe className="w-3 h-3 text-accent" strokeWidth={1.75} />
-                      <span>{reg.name}</span>
+                      <Globe className="w-3 h-3 shrink-0 text-accent" strokeWidth={1.75} />
+                      <span className="max-w-[160px] truncate">{reg.name}</span>
                       <IconButton
                         size="xs"
                         danger
@@ -976,22 +977,17 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       : [])
                   ] as Array<{ id: CatalogFilter; label: string }>
                 ).map((f) => (
-                  <Button
-                    variant={catalogFilter === f.id ? 'primary' : 'secondary'}
-                    size="sm"
+                  <FilterChip
                     key={f.id}
-                    type="button"
+                    active={catalogFilter === f.id}
                     onClick={() => setCatalogFilter(f.id)}
-                    className={`h-7 px-2.5 text-caption ${
-                      catalogFilter === f.id ? '' : 'bg-subtle border-transparent text-secondary hover:text-primary'
-                    }`}
                   >
                     {f.label}
-                  </Button>
+                  </FilterChip>
                 ))}
               </div>
 
-              <div className="w-60">
+              <div className="w-full max-w-[240px]">
                 <SearchField
                   ref={catalogSearchRef}
                   controlSize="sm"
@@ -1023,7 +1019,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 }
               />
             ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="mv-sheet-grid-2 gap-3">
               {filteredCatalog.map(({ manifest: item, sourceName }) => {
                 const installed = installedIdSet.has(item.id)
                 const installing = busyId === item.id
@@ -1058,14 +1054,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1">
+                    <div className="flex items-center justify-between gap-2 pt-1">
                       <span className="text-caption text-tertiary truncate">
                         v{item.version} · {sourceName}
                       </span>
 
                       {installed ? (
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="inline-flex items-center gap-1 text-caption text-success font-medium">
+                          <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-success font-medium">
                             <Check className="w-3.5 h-3.5" strokeWidth={2} />
                             已安装
                           </span>
@@ -1109,8 +1105,8 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {/* Tab 3: Create Custom Transform Plugin OR Embed Online Web Tool */}
         {tab === 'create' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2">
-              <div data-guide-target="plugin-create-types" className="flex items-center gap-1.5">
+            <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex flex-wrap items-center justify-between gap-2">
+              <div data-guide-target="plugin-create-types" className="flex flex-wrap items-center gap-1.5">
                 <Button
                   variant={createMode === 'transform' ? 'primary' : 'secondary'}
                   size="sm"
@@ -1135,7 +1131,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   接入在线 Web 工具网址
                 </Button>
               </div>
-              <span className="text-caption text-tertiary">
+              <span className="min-w-0 truncate text-caption text-tertiary">
                 创建后自动保存并固定到快捷区
               </span>
             </div>
@@ -1209,141 +1205,148 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="flex-1 min-h-0 flex overflow-hidden">
-                <div className="w-[54%] min-w-0 h-full overflow-y-auto mv-thin-scroll p-5 border-r border-separator/70 space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-caption font-semibold text-secondary">快速套用模板</span>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {CUSTOM_TEMPLATES.map((tpl) => (
-                        <Button variant="plain" size="xs"
-                          key={tpl.label}
-                          type="button"
-                          onClick={() => {
-                            setCustomName(tpl.name)
-                            setCustomShortName(tpl.shortName)
-                            setCustomDesc(tpl.desc)
-                            const formatted = JSON.stringify(tpl.steps, null, 2)
-                            setCustomSample(tpl.sample)
-                            setDebouncedSample(tpl.sample)
-                            setCustomOutputLang(tpl.outputLang)
-                            setCustomStepsText(formatted)
-                            setDebouncedStepsText(formatted)
-                          }}
+              <SplitPane
+                storageKey="mv:split:plugin-create"
+                defaultRatio={54}
+                minFirstPx={280}
+                minSecondPx={220}
+                stackBelowPx={640}
+                first={
+                  <div className="flex-1 min-w-0 h-full overflow-y-auto mv-thin-scroll p-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-caption font-semibold text-secondary">快速套用模板</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {CUSTOM_TEMPLATES.map((tpl) => (
+                          <Button variant="plain" size="xs"
+                            key={tpl.label}
+                            type="button"
+                            onClick={() => {
+                              setCustomName(tpl.name)
+                              setCustomShortName(tpl.shortName)
+                              setCustomDesc(tpl.desc)
+                              const formatted = JSON.stringify(tpl.steps, null, 2)
+                              setCustomSample(tpl.sample)
+                              setDebouncedSample(tpl.sample)
+                              setCustomOutputLang(tpl.outputLang)
+                              setCustomStepsText(formatted)
+                              setDebouncedStepsText(formatted)
+                            }}
+                          >
+                            {tpl.label}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="space-y-1 min-w-0">
+                        <span className="text-caption text-secondary">插件名称 *</span>
+                        <input
+                          type="text"
+                          data-guide-target="plugin-create-form"
+                          value={customName}
+                          onChange={(e) => setCustomName(e.target.value)}
+                          placeholder="如：ERP 单号转 SQL"
+                          className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                        />
+                      </label>
+                      <label className="space-y-1 min-w-0">
+                        <span className="text-caption text-secondary">侧边栏简称</span>
+                        <input
+                          type="text"
+                          value={customShortName}
+                          onChange={(e) => setCustomShortName(e.target.value)}
+                          placeholder="如：单号SQL"
+                          className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-2.5">
+                      <label className="flex-1 min-w-[160px] space-y-1">
+                        <span className="text-caption text-secondary">功能说明</span>
+                        <input
+                          type="text"
+                          value={customDesc}
+                          onChange={(e) => setCustomDesc(e.target.value)}
+                          placeholder="简短描述此插件的转换用途"
+                          className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                        />
+                      </label>
+                      <label className="w-[120px] shrink-0 space-y-1">
+                        <span className="text-caption text-secondary">输出语言</span>
+                        <Select controlSize="md"
+                          value={customOutputLang}
+                          onChange={(e) => setCustomOutputLang(e.target.value)}
                         >
-                          {tpl.label}
-                        </Button>
-                      ))}
+                          <option value="sql">SQL</option>
+                          <option value="json">JSON</option>
+                          <option value="text">纯文本</option>
+                          <option value="markdown">Markdown</option>
+                        </Select>
+                      </label>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <label className="space-y-1">
-                      <span className="text-caption text-secondary">插件名称 *</span>
-                      <input
-                        type="text"
-                        data-guide-target="plugin-create-form"
-                        value={customName}
-                        onChange={(e) => setCustomName(e.target.value)}
-                        placeholder="如：ERP 单号转 SQL"
-                        className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    <label className="block space-y-1">
+                      <span className="text-caption text-secondary">转换流水线步骤 (JSON steps)</span>
+                      <textarea
+                        value={customStepsText}
+                        onChange={(e) => setCustomStepsText(e.target.value)}
+                        spellCheck={false}
+                        rows={9}
+                        className="w-full p-2.5 rounded-lg bg-[var(--mv-code-card-bg)] border border-separator/80 focus:border-accent font-mono text-footnote leading-[19px] text-primary focus:outline-none select-text"
                       />
                     </label>
-                    <label className="space-y-1">
-                      <span className="text-caption text-secondary">侧边栏简称</span>
-                      <input
-                        type="text"
-                        value={customShortName}
-                        onChange={(e) => setCustomShortName(e.target.value)}
-                        placeholder="如：单号SQL"
-                        className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
-                      />
-                    </label>
-                  </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <label className="col-span-2 space-y-1">
-                      <span className="text-caption text-secondary">功能说明</span>
-                      <input
-                        type="text"
-                        value={customDesc}
-                        onChange={(e) => setCustomDesc(e.target.value)}
-                        placeholder="简短描述此插件的转换用途"
-                        className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-caption text-secondary">输出语言</span>
-                      <Select controlSize="sm"
-                        value={customOutputLang}
-                        onChange={(e) => setCustomOutputLang(e.target.value)}
-
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busyId === 'custom-create' || !customPreview.ok}
+                        onClick={() => void handleInstallCustom(false)}
                       >
-                        <option value="sql">SQL</option>
-                        <option value="json">JSON</option>
-                        <option value="text">纯文本</option>
-                        <option value="markdown">Markdown</option>
-                      </Select>
-                    </label>
-                  </div>
-
-                  <label className="block space-y-1">
-                    <span className="text-caption text-secondary">转换流水线步骤 (JSON steps)</span>
-                    <textarea
-                      value={customStepsText}
-                      onChange={(e) => setCustomStepsText(e.target.value)}
-                      spellCheck={false}
-                      rows={9}
-                      className="w-full p-2.5 rounded-lg bg-[var(--mv-code-card-bg)] border border-separator/80 focus:border-accent font-mono text-footnote leading-[19px] text-primary focus:outline-none select-text"
-                    />
-                  </label>
-
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busyId === 'custom-create' || !customPreview.ok}
-                      onClick={() => void handleInstallCustom(false)}
-                    >
-                      仅安装
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={busyId === 'custom-create' || !customPreview.ok}
-                      icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
-                      onClick={() => void handleInstallCustom(true)}
-                    >
-                      安装并立即使用
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="flex-1 min-w-0 h-full flex flex-col p-5 space-y-3 bg-list/30 dark:bg-sidebar/20">
-                  <div className="text-caption font-semibold text-secondary">实时试运行预览</div>
-                  <label className="flex-1 min-h-0 flex flex-col space-y-1">
-                    <span className="text-caption text-tertiary">测试输入</span>
-                    <textarea
-                      value={customSample}
-                      onChange={(e) => setCustomSample(e.target.value)}
-                      spellCheck={false}
-                      className="flex-1 min-h-[110px] w-full p-2.5 rounded-lg bg-window border border-separator/80 font-mono text-footnote leading-[19px] text-primary resize-none focus:outline-none focus:border-accent select-text"
-                    />
-                  </label>
-
-                  <div className="flex-1 min-h-0 flex flex-col space-y-1">
-                    <span className="text-caption text-tertiary">实时输出</span>
-                    <div
-                      className={`flex-1 min-h-[110px] p-2.5 rounded-lg border font-mono text-footnote leading-[19px] overflow-auto mv-thin-scroll whitespace-pre-wrap select-text ${
-                        customPreview.ok
-                          ? 'bg-[var(--mv-code-card-bg)] border-separator/80 text-primary'
-                          : 'bg-danger-soft/50 border-danger/40 text-danger'
-                      }`}
-                    >
-                      {customPreview.ok ? customPreview.output : `语法或执行错误：${customPreview.error}`}
+                        仅安装
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={busyId === 'custom-create' || !customPreview.ok}
+                        icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                        onClick={() => void handleInstallCustom(true)}
+                      >
+                        安装并立即使用
+                      </Button>
                     </div>
                   </div>
-                </div>
-              </div>
+                }
+                second={
+                  <div className="flex-1 min-w-0 h-full overflow-y-auto mv-thin-scroll flex flex-col p-5 space-y-3 bg-list/30 dark:bg-sidebar/20">
+                    <div className="text-caption font-semibold text-secondary shrink-0">实时试运行预览</div>
+                    <label className="flex-1 min-h-[120px] flex flex-col space-y-1">
+                      <span className="text-caption text-tertiary shrink-0">测试输入</span>
+                      <textarea
+                        value={customSample}
+                        onChange={(e) => setCustomSample(e.target.value)}
+                        spellCheck={false}
+                        className="flex-1 min-h-[96px] w-full p-2.5 rounded-lg bg-window border border-separator/80 font-mono text-footnote leading-[19px] text-primary resize-none focus:outline-none focus:border-accent select-text"
+                      />
+                    </label>
+
+                    <div className="flex-1 min-h-[120px] flex flex-col space-y-1">
+                      <span className="text-caption text-tertiary shrink-0">实时输出</span>
+                      <div
+                        className={`flex-1 min-h-[96px] p-2.5 rounded-lg border font-mono text-footnote leading-[19px] overflow-auto mv-thin-scroll whitespace-pre-wrap select-text ${
+                          customPreview.ok
+                            ? 'bg-[var(--mv-code-card-bg)] border-separator/80 text-primary'
+                            : 'bg-danger-soft/50 border-danger/40 text-danger'
+                        }`}
+                      >
+                        {customPreview.ok ? customPreview.output : `语法或执行错误：${customPreview.error}`}
+                      </div>
+                    </div>
+                  </div>
+                }
+              />
             )}
           </div>
         )}

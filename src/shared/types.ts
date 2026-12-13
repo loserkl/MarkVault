@@ -384,6 +384,8 @@ export interface IntervalScheduleConfig {
 export interface ReminderListOptions {
   includeDone?: boolean
   scheduledOnly?: boolean
+  /** When combined with `dueBefore`, also keeps unscheduled plain todos (`remindAt === null`). */
+  includeUnscheduled?: boolean
   dueBefore?: number
   excludePaused?: boolean
   limit?: number
@@ -479,6 +481,7 @@ export interface DailySummary {
 export interface WidgetData {
   vaultPath: string | null
   reminders: ReminderItem[]
+  noteTasks: NoteTaskItem[]
   summary: DailySummary | null
 }
 
@@ -859,7 +862,15 @@ export interface MemorySubsystemsStats {
   screenshots: {
     historyCount: number
     historyBytes: number
+    historyDiskBytes?: number
     pinBytes: number
+  }
+  clipboard?: {
+    itemCount: number
+    imageCount: number
+    inMemoryBytes: number
+    diskBlobCount: number
+    diskBlobBytes: number
   }
 }
 
@@ -909,14 +920,104 @@ export interface AppMemoryStats {
   history: AppMemorySample[]
 }
 
+export interface MemoryTrimMeta {
+  requestId?: string
+  reason?: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep'
+  windowVisible?: boolean
+  clearBlinkCache?: boolean
+  hiddenWindowsOnly?: boolean
+}
+
+export type MemoryTrimWindowReceiptStatus = 'ok' | 'closed' | 'timeout' | 'error'
+
+export interface MemoryTrimAckPayload {
+  requestId: string
+  status: 'ok' | 'error'
+  durationMs: number
+  beforeEntries: number
+  afterEntries: number
+  beforeApproxBytes: number
+  afterApproxBytes: number
+  blinkCacheCleared: boolean
+  error?: string
+}
+
+export interface MemoryTrimWindowReceipt {
+  webContentsId: number
+  windowRole: string
+  windowVisible: boolean
+  status: MemoryTrimWindowReceiptStatus
+  durationMs: number
+  beforeEntries: number
+  afterEntries: number
+  evictedEntries: number
+  beforeApproxBytes: number
+  afterApproxBytes: number
+  evictedApproxBytes: number
+  blinkCacheCleared: boolean
+  error?: string
+}
+
+export interface WorkingSetObservation {
+  phase: 'before' | 'after_1s' | 'after_5s'
+  at: number
+  totalWorkingSetBytes: number
+  mainBytes: number
+  rendererBytes: number
+  gpuBytes: number
+  windowCount: number
+  /** Signed working-set change relative to `before` (negative = drop, positive = rise). Shared pages may be double-counted across processes. */
+  deltaTotalBytes: number
+}
+
+export interface MemoryReleaseObservationRecord {
+  requestId: string
+  startedAt: number
+  finishedAt: number
+  durationMs: number
+  mode: MemoryReleaseMode
+  target: MemoryReleaseTarget
+  reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep'
+  actionsExecuted: string[]
+  cacheEviction: {
+    rendererEntriesEvicted: number
+    rendererApproxBytesEvicted: number
+    mainReloadableBytesEvicted: number
+    folderSearchScopesEvicted: number
+    receipts: MemoryTrimWindowReceipt[]
+  }
+  diskBlobs: {
+    screenshotDiskBytes: number
+    clipboardDiskBytes: number
+    ocrDiskBytes: number
+  }
+  workingSet: {
+    note: string
+    before: WorkingSetObservation
+    after1s: WorkingSetObservation | null
+    after5s: WorkingSetObservation | null
+  }
+}
+
+export interface PostTrimDbLatencySample {
+  trimAt: number
+  mode: MemoryReleaseMode
+  reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep'
+  nextSaveMs: number | null
+  nextSearchMs: number | null
+}
+
 export interface MemoryReleaseResult {
+  requestId?: string
   mode: MemoryReleaseMode
   target: MemoryReleaseTarget
   reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep'
   beforeBytes: number
   afterBytes: number
   freedBytes: number
+  workingSetDeltaBytes?: number
   actions: string[]
+  observation?: MemoryReleaseObservationRecord
   stats: AppMemoryStats
 }
 

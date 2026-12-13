@@ -258,4 +258,60 @@ describe('Rendering & UX invariants', () => {
     expect(segSource).not.toContain('translate3d(')
     expect(satinCollapseOpenRule).toContain('transform: none;')
   })
+
+  it('prevents undefined Tailwind semantic tokens, pill-bar scrollbars, and broken dark-on-dark HUD badges', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const srcRoot = path.join(process.cwd(), 'src/renderer/src')
+
+    const walk = (dir: string, acc: string[] = []): string[] => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walk(full, acc)
+        else if (/\.(?:tsx?|css)$/.test(entry.name)) acc.push(full)
+      }
+      return acc
+    }
+
+    const deadTokenChecks: Array<{ label: string; pattern: RegExp }> = [
+      { label: 'bg-hover', pattern: /\b(?:hover:|focus:|active:|dark:)?bg-hover(?:\/\d+)?\b/ },
+      { label: 'bg-surface', pattern: /\b(?:hover:|focus:|active:|dark:)?bg-surface(?:\/\d+)?\b/ },
+      { label: 'text-heading', pattern: /\btext-heading\b/ },
+      { label: 'shadow-elevated', pattern: /\bshadow-elevated\b/ },
+      { label: 'border-subtle', pattern: /\bborder-subtle(?:\/\d+)?\b/ },
+      { label: 'text-hud (use text-hud-text)', pattern: /\btext-hud(?!-text)\b/ }
+    ]
+
+    const violations: string[] = []
+    for (const file of walk(srcRoot)) {
+      if (!file.endsWith('.tsx') && !file.endsWith('.ts')) continue
+      const content = fs.readFileSync(file, 'utf8')
+      const rel = path.relative(srcRoot, file)
+      for (const { label, pattern } of deadTokenChecks) {
+        if (pattern.test(content)) {
+          violations.push(`${rel}: contains dead/invalid token "${label}"`)
+        }
+      }
+    }
+    expect(violations).toEqual([])
+
+    // Quick plugin switcher must collapse cleanly via container query instead of spawning an internal horizontal scrollbar
+    const switcherSrc = fs.readFileSync(path.join(srcRoot, 'components/PluginQuickSwitcher.tsx'), 'utf8')
+    expect(switcherSrc).not.toContain('overflow-x-auto')
+
+    // All 6 light-mode custom accents must define --mv-btn-ink-hover
+    const tokensCss = fs.readFileSync(path.join(srcRoot, 'styles/tokens.css'), 'utf8')
+    for (const accent of ['indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite']) {
+      const re = new RegExp(`:root\\[data-accent="${accent}"\\]\\s*\\{[^}]*--mv-btn-ink-hover:`, 's')
+      expect(tokensCss, `missing --mv-btn-ink-hover for accent "${accent}"`).toMatch(re)
+    }
+
+    // Overdue reminder timestamp color in HomeDashboard must win over base .mv-home-row-time
+    const homeCss = fs.readFileSync(path.join(srcRoot, 'components/home/HomeDashboard.css'), 'utf8')
+    expect(homeCss).toContain('.mv-home-row-time.text-danger')
+
+    // JsonSourceEditor must reset global Markdown CodeMirror scroller bottom padding
+    const indexCss = fs.readFileSync(path.join(srcRoot, 'index.css'), 'utf8')
+    expect(indexCss).toMatch(/\.mv-json-source-editor\s+\.cm-scroller\s*\{[^}]*padding:\s*0/)
+  })
 })

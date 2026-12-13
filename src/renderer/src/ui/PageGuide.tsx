@@ -88,12 +88,24 @@ function releaseGuide(token: symbol) {
   if (currentGuide?.token === token) setCurrentGuide(nextGuide())
 }
 
-export function PageGuide({ guide, active = true, scope }: { guide: PageGuideContent; active?: boolean; scope?: string | null }) {
+export function PageGuide({
+  guide,
+  active = true,
+  scope,
+  size = 'sm'
+}: {
+  guide: PageGuideContent
+  active?: boolean
+  scope?: string | null
+  size?: 'xs' | 'sm'
+}) {
   const sheetScope = useContext(PageGuideScopeContext)
-  return active ? <ActivePageGuide key={guide.id} guide={guide} scope={scope === undefined ? sheetScope : scope} /> : null
+  return active ? (
+    <ActivePageGuide key={guide.id} guide={guide} scope={scope === undefined ? sheetScope : scope} size={size} />
+  ) : null
 }
 
-function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: string | null }) {
+function ActivePageGuide({ guide, scope, size }: { guide: PageGuideContent; scope: string | null; size: 'xs' | 'sm' }) {
   const [token] = useState(() => Symbol(guide.id))
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [ready, setReady] = useState(() => {
@@ -138,7 +150,7 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
     <>
       <IconButton
         ref={setAnchor}
-        size="sm"
+        size={size}
         nativeTooltip
         label={label}
         aria-expanded={open}
@@ -150,7 +162,7 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
           else requestGuide({ token, id: guide.id, scope }, true)
         }}
       >
-        <CircleHelp size={16} strokeWidth={1.75} />
+        <CircleHelp size={size === 'xs' ? 14 : 16} strokeWidth={1.75} />
       </IconButton>
       {open && anchor && <PageGuideTour guide={guide} anchor={anchor} id={contentId} onClose={close} />}
     </>

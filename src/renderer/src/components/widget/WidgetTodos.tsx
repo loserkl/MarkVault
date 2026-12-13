@@ -1,7 +1,7 @@
 // 快速添加支持自然语言与「时间 / 每隔…」直达，列表按到期与周期状态分组。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, ChevronDown, Plus, X, CalendarClock, Repeat } from 'lucide-react'
-import type { ReminderItem, ReminderMode, ReminderRepeatRule } from '@shared/types'
+import { Bell, BellPlus, ChevronDown, FileText, Plus, X, CalendarClock, Repeat } from 'lucide-react'
+import type { NoteTaskItem, ReminderItem, ReminderMode, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
 import {
   DEFAULT_INTERVAL_DAYS,
@@ -9,7 +9,7 @@ import {
   DEFAULT_INTERVAL_WINDOW_END,
   DEFAULT_INTERVAL_WINDOW_START
 } from '@shared/reminderSchedule'
-import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
+import { Button, Card, Checkbox, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
 import type { WidgetController } from './useWidget'
@@ -18,6 +18,7 @@ export interface ReminderDraft {
   item?: ReminderItem
   title?: string
   detail?: string
+  noteId?: string | null
   mode?: ReminderMode
   remindAt?: number | null
   repeatRule?: ReminderRepeatRule
@@ -41,7 +42,7 @@ interface Props {
 }
 
 export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQuickDraft, saving, setSaving }: Props) {
-  const { reminders, now, summary, prefs, vaultPath, reload, report, toast, run } = controller
+  const { reminders, noteTasks, now, summary, prefs, vaultPath, reload, report, toast, run } = controller
   const { text: quick, ignoreNatural: ignored, pickedTime } = quickDraft
   const refocusAfterSave = useRef(false)
   useEffect(() => {
@@ -53,8 +54,11 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   const setPickedTime = (value: number | null) => setQuickDraft((previous) => ({ ...previous, pickedTime: value }))
   const [completedOpen, setCompletedOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [noteTasksOpen, setNoteTasksOpen] = useState(true)
   const busyRef = useRef(new Set<string>())
   const [busy, setBusy] = useState(new Set<string>())
+  const busyTaskRef = useRef(new Set<string>())
+  const [busyTasks, setBusyTasks] = useState(new Set<string>())
   const natural = useMemo(
     () => (ignored || !quick.trim() ? null : parseNaturalReminderInput(quick, now)),
     [ignored, quick, now]
@@ -227,6 +231,29 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     (id: string) => void run('打开笔记', () => window.api.showMainWindow(id)),
     [run]
   )
+  const toggleNoteTask = useCallback(
+    async (task: NoteTaskItem) => {
+      const key = `${task.noteId}:${task.lineIndex}`
+      if (busyTaskRef.current.has(key)) return
+      busyTaskRef.current.add(key)
+      setBusyTasks(new Set(busyTaskRef.current))
+      try {
+        const updated = await window.api.toggleNoteTaskLine(task.noteId, task.lineIndex)
+        if (!updated) {
+          toast({ kind: 'info', message: '该行内容已变更，已同步最新列表' })
+        } else {
+          toast({ kind: 'success', message: '已完成并同步写回原笔记' })
+        }
+        await reload(0)
+      } catch (error) {
+        report('完成笔记待办', error)
+      } finally {
+        busyTaskRef.current.delete(key)
+        setBusyTasks(new Set(busyTaskRef.current))
+      }
+    },
+    [reload, report, toast]
+  )
 
   const { pending, groups, completed, historical, dayStartMs } = useMemo(() => {
     const dayStart = new Date(now)
@@ -387,12 +414,12 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
-        {!pending && (
+        {!pending && noteTasks.length === 0 && (
           <EmptyState
             compact
             icon={<Icon as={Bell} size="lg" />}
             title="暂无待办"
-            description="输入标题直接添加，或点「每隔…」创建间隔提醒"
+            description="输入标题直接添加，或在主笔记中写 - [ ] 自动同步至此"
             actions={
               <Button
                 variant="primary"
@@ -415,6 +442,68 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
               {group.items.map(row)}
             </section>
           ))}
+        {noteTasks.length > 0 && (
+          <section className="space-y-1">
+            <Button
+              variant="plain"
+              size="xs"
+              className="w-full justify-start"
+              onClick={() => setNoteTasksOpen((value) => !value)}
+            >
+              <Icon as={ChevronDown} size="xs" className={noteTasksOpen ? '' : '-rotate-90'} />
+              笔记中的待办（{noteTasks.length}）
+            </Button>
+            {noteTasksOpen && (
+              <div className="space-y-1">
+                {noteTasks.map((task) => {
+                  const key = `${task.noteId}:${task.lineIndex}`
+                  const isBusy = busyTasks.has(key)
+                  return (
+                    <div
+                      key={key}
+                      className="group flex items-start gap-2 rounded-md border border-separator bg-window px-2.5 py-2 transition-colors hover:border-separator-strong"
+                    >
+                      <Checkbox
+                        aria-label={`完成笔记待办 ${task.text}`}
+                        checked={false}
+                        disabled={isBusy}
+                        onChange={() => void toggleNoteTask(task)}
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="text-body text-primary break-words leading-snug">{task.text}</p>
+                        <Button
+                          variant="link"
+                          size="xs"
+                          className="!px-0 !h-auto text-caption text-tertiary hover:text-accent max-w-full"
+                          icon={<Icon as={FileText} size="xs" />}
+                          onClick={() => openNote(task.noteId)}
+                        >
+                          <span className="truncate">{task.noteTitle || '未命名笔记'}</span>
+                        </Button>
+                      </div>
+                      <IconButton
+                        size="xs"
+                        label="设为定时提醒"
+                        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+                        onClick={() =>
+                          openDraft({
+                            title: task.text.slice(0, 80),
+                            detail: `来自笔记《${task.noteTitle || '未命名笔记'}》`,
+                            noteId: task.noteId,
+                            remindAt: Date.now() + 30 * 60_000
+                          })
+                        }
+                      >
+                        <Icon as={BellPlus} size="sm" />
+                      </IconButton>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+        )}
         {(completed.length > 0 || historical.length > 0) && (
           <section className="space-y-1">
             <Button

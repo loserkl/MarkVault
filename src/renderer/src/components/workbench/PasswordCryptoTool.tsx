@@ -1,5 +1,5 @@
 // 密码生成、加密和摘要计算都在本机执行。
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
   Copy,
@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   Unlock
 } from 'lucide-react'
-import { Button, IconButton, SegmentedControl, Switch, TextField } from '../../ui'
+import { Button, IconButton, SegmentedControl, Slider, Switch, TextField } from '../../ui'
 import {
   computeHashHex,
   computeHmacSha256Hex,
@@ -40,6 +40,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   const [tab, setTab] = useState<TabMode>('password')
   const [error, setError] = useState('')
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
+  const hashFileInputRef = useRef<HTMLInputElement>(null)
 
   // Password generator state
   const [pwOpts, setPwOpts] = useState<PasswordOptions>({
@@ -194,8 +195,9 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
       title="密码与加解密"
       subtitle="离线强密码、AES-256 加解密、哈希与 ID 生成"
       icon={<ShieldCheck className="w-4 h-4 text-accent" strokeWidth={1.75} />}
-      headerActions={
+      toolbar={
         <SegmentedControl<TabMode>
+          size="sm"
           value={tab}
           onChange={(v) => {
             setError('')
@@ -210,7 +212,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
         />
       }
       statusBar={
-        <span>
+        <span className="truncate">
           {tab === 'password'
             ? `熵值 ${passwords[0]?.entropyBits ?? 0} bits · 强度 ${passwords[0]?.strength ?? '强'}`
             : tab === 'aes'
@@ -222,11 +224,11 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
       }
       actions={
         tab === 'password' ? (
-          <TextResultActions text={allPasswordsText} title="随机密码列表" tool={tool} language="text" copyLabel="复制全部" />
+          <TextResultActions compact text={allPasswordsText} title="随机密码列表" tool={tool} language="text" copyLabel="复制全部" />
         ) : tab === 'aes' ? (
-          <TextResultActions text={aesOutput} title="AES 加解密结果" tool={tool} language="text" disabled={!aesOutput} />
+          <TextResultActions compact text={aesOutput} title="AES 加解密结果" tool={tool} language="text" disabled={!aesOutput} />
         ) : tab === 'ids' ? (
-          <TextResultActions text={allIdsText} title={`${idKind.toUpperCase()} 列表`} tool={tool} language="text" copyLabel="复制全部" />
+          <TextResultActions compact text={allIdsText} title={`${idKind.toUpperCase()} 列表`} tool={tool} language="text" copyLabel="复制全部" />
         ) : undefined
       }
     >
@@ -234,11 +236,11 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
 
       {tab === 'password' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="shrink-0 px-4 py-3 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-4">
-            <label className="inline-flex items-center gap-2 text-caption text-secondary">
+          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="inline-flex items-center gap-2 text-caption text-secondary whitespace-nowrap">
               <span>长度</span>
-              <input
-                type="range"
+              <Slider
+                aria-label="密码长度"
                 min={8}
                 max={48}
                 value={pwOpts.length}
@@ -247,12 +249,12 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                   setPwOpts(next)
                   regeneratePasswords(next, pwCount)
                 }}
-                className="w-28 accent-accent"
+                className="w-28"
               />
               <span className="font-mono font-semibold text-primary tabular-nums w-6">{pwOpts.length}</span>
             </label>
 
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
               <Switch
                 checked={pwOpts.upper}
                 onChange={(v) => toggleCharset('upper', v)}
@@ -260,7 +262,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               />
               <span>A-Z</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
               <Switch
                 checked={pwOpts.lower}
                 onChange={(v) => toggleCharset('lower', v)}
@@ -268,7 +270,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               />
               <span>a-z</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
               <Switch
                 checked={pwOpts.digits}
                 onChange={(v) => toggleCharset('digits', v)}
@@ -276,7 +278,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               />
               <span>0-9</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
               <Switch
                 checked={pwOpts.symbols}
                 onChange={(v) => toggleCharset('symbols', v)}
@@ -284,7 +286,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               />
               <span>符号</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
               <Switch
                 checked={pwOpts.excludeAmbiguous}
                 onChange={(v) => {
@@ -299,6 +301,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
 
             <div className="ml-auto flex items-center gap-2">
               <SegmentedControl<string>
+                size="sm"
                 value={String(pwCount)}
                 onChange={(v) => {
                   const n = Number(v)
@@ -312,7 +315,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 ]}
               />
               <Button
-                size="xs"
+                size="sm"
                 variant="primary"
                 icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => regeneratePasswords()}
@@ -328,14 +331,14 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 key={`${idx}-${item.value}`}
                 data-composite-row
                 onClick={() => void copyQuick(item.value, `pw-${idx}`, '已复制密码')}
-                className="flex items-center gap-3 rounded-xl border border-separator/70 bg-elevated/60 hover:border-accent/60 hover:bg-hover/60 px-3.5 py-2.5 cursor-pointer transition-colors"
+                className="flex items-center gap-3 rounded-xl border border-separator/70 bg-elevated/60 hover:border-accent/60 hover:bg-subtle-hover/60 px-3.5 py-2.5 cursor-pointer transition-colors"
               >
                 <KeyRound className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
                 <code className="flex-1 min-w-0 font-mono text-body text-primary break-all select-all">
                   {item.value}
                 </code>
                 <span
-                  className={`shrink-0 px-2 py-0.5 rounded-full text-caption font-medium ${
+                  className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full text-caption font-medium ${
                     item.strength === '极强' || item.strength === '强'
                       ? 'bg-success-soft text-success'
                       : item.strength === '中'
@@ -367,9 +370,10 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
 
       {tab === 'aes' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2.5">
-            <div className="w-64">
+          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2">
+            <div className="w-full max-w-[260px]">
               <TextField
+                controlSize="sm"
                 type="password"
                 value={aesPassphrase}
                 onChange={(e) => setAesPassphrase(e.target.value)}
@@ -377,7 +381,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               />
             </div>
             <Button
-              size="xs"
+              size="sm"
               variant="primary"
               disabled={aesBusy || !aesInput || !aesPassphrase}
               icon={<Lock className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -386,7 +390,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               加密 (AES-256-GCM)
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant="secondary"
               disabled={aesBusy || !aesInput || !aesPassphrase}
               icon={<Unlock className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -394,18 +398,6 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             >
               解密
             </Button>
-            {aesOutput && (
-              <Button
-                size="xs"
-                variant="plain"
-                onClick={() => {
-                  setAesInput(aesOutput)
-                  setAesOutput('')
-                }}
-              >
-                结果填回左侧
-              </Button>
-            )}
           </div>
           <SplitPane
             storageKey="mv:split:aes"
@@ -478,29 +470,33 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             }
           }}
         >
-          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2.5">
-            <div className="w-64">
+          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2">
+            <div className="w-full max-w-[260px]">
               <TextField
+                controlSize="sm"
                 value={hmacSecret}
                 onChange={(e) => setHmacSecret(e.target.value)}
                 placeholder="可选：输入 HMAC-SHA256 Secret"
               />
             </div>
-            <label className="inline-flex">
-              <input
-                type="file"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]
-                  e.target.value = ''
-                  if (f) void handleHashFile(f)
-                }}
-              />
-              <span className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-separator bg-elevated hover:bg-hover text-caption text-primary cursor-pointer">
-                <FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />
-                选择或拖入文件计算校验和
-              </span>
-            </label>
+            <input
+              ref={hashFileInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void handleHashFile(f)
+              }}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => hashFileInputRef.current?.click()}
+            >
+              选择或拖入文件计算校验和
+            </Button>
           </div>
           <SplitPane
             storageKey="mv:split:hash"
@@ -530,53 +526,56 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               </div>
             }
             second={
-              <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-2.5">
-                {Object.entries(hashResults).map(([algo, hex]) => (
-                  <div
-                    key={algo}
-                    className="rounded-lg border border-separator/70 bg-elevated/60 p-2.5 space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-caption font-semibold text-secondary">{algo}</span>
-                      <Button
-                        size="xs"
-                        variant="plain"
-                        icon={
-                          copiedKey === algo ? (
-                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                          ) : (
-                            <Copy className="w-3 h-3" strokeWidth={1.75} />
-                          )
-                        }
-                        onClick={() => void copyQuick(hex, algo, `已复制 ${algo}`)}
-                      >
-                        复制
-                      </Button>
-                    </div>
-                    <code className="block font-mono text-caption text-primary break-all select-all">{hex}</code>
-                  </div>
-                ))}
-                {fileHashInfo && (
-                  <div className="rounded-lg border border-accent/40 bg-accent-soft/40 p-3 space-y-2">
-                    <div className="text-caption font-semibold text-accent">
-                      文件校验：{fileHashInfo.name}
-                    </div>
-                    <div className="space-y-1.5 text-caption font-mono break-all">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate">SHA-256: {fileHashInfo.sha256}</span>
-                        <Button size="xs" variant="plain" onClick={() => void copyQuick(fileHashInfo.sha256, 'file-sha256', '已复制文件 SHA-256')}>
-                          {copiedKey === 'file-sha256' ? '已复制' : '复制'}
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window">
+                <PaneHeader title="哈希摘要" badge={`${Object.keys(hashResults).length} 种算法`} />
+                <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-2.5">
+                  {Object.entries(hashResults).map(([algo, hex]) => (
+                    <div
+                      key={algo}
+                      className="rounded-lg border border-separator/70 bg-elevated/60 p-2.5 space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-caption font-semibold text-secondary">{algo}</span>
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          icon={
+                            copiedKey === algo ? (
+                              <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                            ) : (
+                              <Copy className="w-3 h-3" strokeWidth={1.75} />
+                            )
+                          }
+                          onClick={() => void copyQuick(hex, algo, `已复制 ${algo}`)}
+                        >
+                          复制
                         </Button>
                       </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate">MD5: {fileHashInfo.md5}</span>
-                        <Button size="xs" variant="plain" onClick={() => void copyQuick(fileHashInfo.md5, 'file-md5', '已复制文件 MD5')}>
-                          {copiedKey === 'file-md5' ? '已复制' : '复制'}
-                        </Button>
+                      <code className="block font-mono text-caption text-primary break-all select-all">{hex}</code>
+                    </div>
+                  ))}
+                  {fileHashInfo && (
+                    <div className="rounded-lg border border-accent/40 bg-accent-soft/40 p-3 space-y-2">
+                      <div className="text-caption font-semibold text-accent">
+                        文件校验：{fileHashInfo.name}
+                      </div>
+                      <div className="space-y-1.5 text-caption font-mono break-all">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 truncate">SHA-256: {fileHashInfo.sha256}</span>
+                          <Button size="xs" variant="plain" onClick={() => void copyQuick(fileHashInfo.sha256, 'file-sha256', '已复制文件 SHA-256')}>
+                            {copiedKey === 'file-sha256' ? '已复制' : '复制'}
+                          </Button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="min-w-0 truncate">MD5: {fileHashInfo.md5}</span>
+                          <Button size="xs" variant="plain" onClick={() => void copyQuick(fileHashInfo.md5, 'file-md5', '已复制文件 MD5')}>
+                            {copiedKey === 'file-md5' ? '已复制' : '复制'}
+                          </Button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             }
           />
@@ -585,8 +584,9 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
 
       {tab === 'ids' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-3">
+          <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2">
             <SegmentedControl<'uuid' | 'nanoid' | 'ulid'>
+              size="sm"
               value={idKind}
               onChange={(k) => {
                 setIdKind(k)
@@ -599,6 +599,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               ]}
             />
             <SegmentedControl<string>
+              size="sm"
               value={String(idCount)}
               onChange={(v) => {
                 const n = Number(v)
@@ -612,7 +613,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               ]}
             />
             <Button
-              size="xs"
+              size="sm"
               variant="primary"
               className="ml-auto"
               icon={<Fingerprint className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -621,13 +622,13 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
               批量生成
             </Button>
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 grid grid-cols-1 md:grid-cols-2 gap-2 content-start">
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 grid mv-sheet-grid-2 gap-2 content-start">
             {ids.map((id, idx) => (
               <div
                 key={`${idx}-${id}`}
                 data-composite-row
                 onClick={() => void copyQuick(id, `id-${idx}`, '已复制 ID')}
-                className="flex items-center justify-between gap-2 rounded-lg border border-separator/70 bg-elevated/60 hover:border-accent/60 hover:bg-hover/60 px-3 py-2 cursor-pointer transition-colors"
+                className="flex items-center justify-between gap-2 rounded-lg border border-separator/70 bg-elevated/60 hover:border-accent/60 hover:bg-subtle-hover/60 px-3 py-2 cursor-pointer transition-colors"
               >
                 <code className="font-mono text-footnote text-primary truncate select-all">{id}</code>
                 {copiedKey === `id-${idx}` ? (

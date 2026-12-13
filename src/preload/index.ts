@@ -41,6 +41,10 @@ import type {
   LocalBackupInfo,
   MemoryPolicy,
   MemoryReleaseMode,
+  MemoryReleaseObservationRecord,
+  MemoryTrimAckPayload,
+  MemoryTrimMeta,
+  PostTrimDbLatencySample,
   Note,
   NoteLockStatus,
   NoteQueryFilter,
@@ -88,6 +92,14 @@ import type {
 export const api = {
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
+  ocrSessionCachePut: (key: string, dataUrl: string): Promise<{ ok: boolean; bytes: number }> =>
+    ipcRenderer.invoke('workbench:ocr-cache-put', key, dataUrl),
+  ocrSessionCacheGet: (key: string): Promise<string | null> =>
+    ipcRenderer.invoke('workbench:ocr-cache-get', key),
+  ocrSessionCacheVerify: (key: string): Promise<boolean> =>
+    ipcRenderer.invoke('workbench:ocr-cache-verify', key),
+  ocrSessionCacheDelete: (keys: string[]): Promise<void> =>
+    ipcRenderer.invoke('workbench:ocr-cache-delete', keys),
   searchWorkbenchPaths: (query: string, directory: string | null, forceRefresh?: boolean): Promise<PathSearchResult> =>
     ipcRenderer.invoke('workbench:folder-search', query, directory, forceRefresh),
   chooseFolderSearchDirectory: (): Promise<string | null> => ipcRenderer.invoke('workbench:folder-search-choose-directory'),
@@ -147,9 +159,16 @@ export const api = {
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
   getMemoryPolicy: (): Promise<MemoryPolicy> => ipcRenderer.invoke('app:get-memory-policy'),
   getMemoryWorkingSetBytes: (): Promise<number> => ipcRenderer.invoke('app:get-memory-working-set'),
+  getMemoryObservations: (): Promise<{
+    releases: MemoryReleaseObservationRecord[]
+    postTrimDbLatencies: PostTrimDbLatencySample[]
+  }> => ipcRenderer.invoke('app:get-memory-observations'),
   clearMemoryCaches: (): Promise<void> => ipcRenderer.invoke('app:clear-memory-caches'),
   setMemoryPolicy: (policy: MemoryPolicy): Promise<MemoryPolicy> =>
     ipcRenderer.invoke('app:set-memory-policy', policy),
+  notifyMemoryTrimCapable: (): void => ipcRenderer.send('app:memory-trim-ready'),
+  ackMemoryTrim: (payload: MemoryTrimAckPayload): void =>
+    ipcRenderer.send('app:memory-trim-ack', payload),
   clearRendererBlinkCache: (): boolean => {
     try {
       webFrame.clearCache()
@@ -858,8 +877,14 @@ export const api = {
     ipcRenderer.on('screenshot:edit-in-workbench', handler)
     return () => ipcRenderer.removeListener('screenshot:edit-in-workbench', handler)
   },
-  onMemoryTrim: (callback: (mode: MemoryReleaseMode) => void): (() => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, mode: MemoryReleaseMode) => callback(mode)
+  onMemoryTrim: (
+    callback: (mode: MemoryReleaseMode, meta?: MemoryTrimMeta) => void
+  ): (() => void) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      mode: MemoryReleaseMode,
+      meta?: MemoryTrimMeta
+    ) => callback(mode, meta)
     ipcRenderer.on('app:memory-trim', handler)
     return () => ipcRenderer.removeListener('app:memory-trim', handler)
   },

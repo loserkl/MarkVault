@@ -34,6 +34,7 @@ import {
   formatWorkbenchError,
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   useInitialToolText,
@@ -278,8 +279,9 @@ export default function QrTool(tool: WorkbenchToolProps) {
 
   const generateLeftPane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-      <div className="shrink-0 px-3 py-2 border-b border-separator/70 bg-list/40 flex items-center justify-between gap-2">
+      <div className="shrink-0 px-3 py-2 border-b border-separator/70 bg-list/40 flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl<BuilderKind>
+          size="sm"
           value={builder}
           onChange={setBuilder}
           options={[
@@ -289,7 +291,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
             { value: 'contact', label: '邮件/电话' }
           ]}
         />
-        <span className="text-caption text-tertiary tabular-nums">{payloadBytes} / 2953 B</span>
+        <span className="shrink-0 whitespace-nowrap text-caption text-tertiary tabular-nums">{payloadBytes} / 2953 B</span>
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-4">
@@ -313,7 +315,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
               <span>扫码直连 Wi-Fi 配置</span>
             </div>
             <TextField label="Wi-Fi 名称 (SSID)" value={wifiSsid} onChange={(e) => setWifiSsid(e.target.value)} placeholder="Office-5G" />
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2.5">
               <TextField label="密码" value={wifiPass} onChange={(e) => setWifiPass(e.target.value)} placeholder="输入 Wi-Fi 密码" />
               <Select label="加密方式" value={wifiEnc} onChange={(e) => setWifiEnc(e.target.value as 'WPA' | 'WEP' | 'nopass')}>
                 <option value="WPA">WPA / WPA2</option>
@@ -334,7 +336,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
               <UserSquare2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
               <span>电子名片 (vCard 3.0)</span>
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2.5">
               <TextField label="姓名" value={vcardName} onChange={(e) => setVcardName(e.target.value)} placeholder="张明" />
               <TextField label="公司 / 团队" value={vcardOrg} onChange={(e) => setVcardOrg(e.target.value)} placeholder="MarkVault Studio" />
               <TextField label="手机号" value={vcardPhone} onChange={(e) => setVcardPhone(e.target.value)} placeholder="+86 138-0000-0000" />
@@ -345,12 +347,13 @@ export default function QrTool(tool: WorkbenchToolProps) {
 
         {builder === 'contact' && (
           <div className="rounded-xl border border-separator bg-list/30 p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-caption font-semibold text-primary inline-flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                 <span>快速联系码</span>
               </span>
               <SegmentedControl<'mailto' | 'tel'>
+                size="sm"
                 value={contactKind}
                 onChange={setContactKind}
                 options={[
@@ -405,14 +408,15 @@ export default function QrTool(tool: WorkbenchToolProps) {
             ))}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            <Select label="导出尺寸" value={String(size)} onChange={(e) => setSize(Number(e.target.value))}>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2.5">
+            <Select controlSize="sm" label="导出尺寸" value={String(size)} onChange={(e) => setSize(Number(e.target.value))}>
               <option value="256">256 × 256</option>
               <option value="512">512 × 512</option>
               <option value="1024">1024 × 1024</option>
               <option value="2048">2048 × 2048</option>
             </Select>
             <Select
+              controlSize="sm"
               label="纠错级别"
               value={logoDataUrl || monogram.trim() ? 'H' : level}
               disabled={Boolean(logoDataUrl || monogram.trim())}
@@ -424,19 +428,22 @@ export default function QrTool(tool: WorkbenchToolProps) {
               <option value="H">H (30% 最高)</option>
             </Select>
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-caption text-secondary">
+              <div className="flex items-center justify-between text-footnote font-medium text-secondary">
                 <span>静区留白</span>
-                <span className="font-mono tabular-nums">{margin}</span>
+                <span className="font-mono text-caption tabular-nums">{margin}</span>
               </div>
-              <Slider min={0} max={8} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} aria-label="二维码静区边距" />
+              <div className="h-7 flex items-center">
+                <Slider min={0} max={8} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} aria-label="二维码静区边距" className="w-full" />
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-2.5">
             <div className="space-y-1">
-              <label className="text-caption text-secondary block">中心徽章文字（最多 3 字）</label>
+              <label className="text-footnote font-medium text-secondary block">中心徽章文字（最多 3 字）</label>
               <div className="flex items-center gap-1.5">
                 <TextField
+                  controlSize="sm"
                   value={monogram}
                   maxLength={3}
                   onChange={(e) => {
@@ -462,6 +469,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
               </div>
             </div>
             <TextField
+              controlSize="sm"
               label="底部说明文字（可选）"
               value={caption}
               maxLength={40}
@@ -480,17 +488,21 @@ export default function QrTool(tool: WorkbenchToolProps) {
         title="实时预览"
         badge={<span className="text-caption text-tertiary font-normal tabular-nums">{size} px · {logoDataUrl || monogram.trim() ? 'H 级纠错' : `${level} 级纠错`}</span>}
       />
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-6 bg-subtle/40 gap-4">
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll flex flex-col items-center justify-center p-5 bg-subtle/40 gap-4">
         {preview ? (
           <>
-            <div className="p-4 rounded-xl bg-window border border-separator shadow-elevated">
+            <div
+              className={`p-3.5 rounded-xl border border-separator shadow-card max-w-full ${
+                transparentBg ? 'mv-thumb-checker' : 'bg-window'
+              }`}
+            >
               <img
                 src={preview}
                 alt="生成的二维码"
-                className="w-64 h-64 sm:w-72 sm:h-72 object-contain rounded-md block"
+                className="w-full max-w-[260px] aspect-square object-contain rounded-md block"
               />
             </div>
-            <p className="text-caption text-tertiary max-w-xs truncate font-mono" title={compiledPayload}>
+            <p className="w-full max-w-xs text-center text-caption text-tertiary truncate font-mono" title={compiledPayload}>
               {compiledPayload}
             </p>
           </>
@@ -569,7 +581,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
             type="button"
             data-composite-row
             onClick={() => decodeFileRef.current?.click()}
-            className="w-full h-full min-h-[220px] rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/60 flex flex-col items-center justify-center gap-2 text-secondary"
+            className="w-full h-full min-h-[220px] px-4 text-center rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/60 flex flex-col items-center justify-center gap-2 text-secondary"
           >
             <QrCode className="w-8 h-8 text-accent/70" strokeWidth={1.75} />
             <span className="text-footnote font-medium text-primary">直接 ⌘V 粘贴、拖入或选择含二维码的图片</span>
@@ -602,10 +614,10 @@ export default function QrTool(tool: WorkbenchToolProps) {
       />
 
       {decodedAction && (
-        <div className="shrink-0 p-3 border-b border-separator/70 bg-accent-soft/40 flex items-center justify-between gap-2.5 text-caption">
+        <div className="shrink-0 p-3 border-b border-separator/70 bg-accent-soft/40 flex flex-wrap items-center justify-between gap-2.5 text-caption">
           {decodedAction.kind === 'url' && (
             <>
-              <span className="truncate font-mono text-primary">检测到链接：{decodedAction.url}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-primary">检测到链接：{decodedAction.url}</span>
               <Button
                 size="xs"
                 variant="primary"
@@ -618,8 +630,8 @@ export default function QrTool(tool: WorkbenchToolProps) {
           )}
           {decodedAction.kind === 'wifi' && (
             <>
-              <div className="min-w-0 space-y-0.5">
-                <div className="font-semibold text-primary">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-semibold text-primary truncate">
                   Wi-Fi：{decodedAction.ssid} ({decodedAction.security})
                 </div>
                 {decodedAction.password && (
@@ -677,6 +689,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
       onPrimary={mode === 'generate' ? copyQrPng : pasteToDecode}
       headerActions={
         <SegmentedControl<'generate' | 'decode'>
+          size="sm"
           value={mode}
           onChange={(next) => {
             setError('')
@@ -689,13 +702,11 @@ export default function QrTool(tool: WorkbenchToolProps) {
         />
       }
       statusBar={
-        <>
-          <span>
-            {mode === 'generate'
-              ? '输入即实时生成 · 嵌入 Logo/文字时自动切换 H 级高纠错'
-              : '支持 ⌘V 直接粘贴截图识别 · 自动高亮定位框'}
-          </span>
-        </>
+        <span className="truncate">
+          {mode === 'generate'
+            ? '输入即实时生成 · 嵌入 Logo/文字时自动切换 H 级高纠错'
+            : '支持 ⌘V 直接粘贴截图识别 · 自动高亮定位框'}
+        </span>
       }
       actions={
         mode === 'generate' ? (
@@ -769,11 +780,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
           }
         }}
       />
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       {mode === 'generate' ? (
         <SplitPane storageKey="mv:split:qr:gen" defaultRatio={52} first={generateLeftPane} second={generateRightPane} />
       ) : (

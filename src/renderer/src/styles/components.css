@@ -88,9 +88,59 @@
 }
 
 .mv-dialog-heading { container: dialog-heading / inline-size; }
-@container dialog-heading (max-width: 680px) {
+.mv-sheet-body { container: sheet-body / inline-size; }
+
+.mv-plugin-switcher .mv-plugin-switcher-collapsed { display: none; }
+
+@container dialog-heading (max-width: 880px) {
+  .mv-plugin-switcher[data-compact='true'] .mv-plugin-switcher-label { display: none; }
+  .mv-plugin-switcher[data-compact='true'] .mv-plugin-switcher-pill { padding-inline: 6px; }
+}
+
+@container dialog-heading (max-width: 740px) {
   .mv-plugin-switcher .mv-plugin-switcher-label { display: none; }
-  .mv-plugin-switcher button { padding-inline: 7px; }
+  .mv-plugin-switcher .mv-plugin-switcher-pill { padding-inline: 6px; }
+}
+
+@container dialog-heading (max-width: 660px) {
+  .mv-plugin-switcher[data-compact='true'] .mv-plugin-switcher-pill { display: none; }
+  .mv-plugin-switcher[data-compact='true'] .mv-plugin-switcher-collapsed { display: inline-flex; }
+}
+
+@container dialog-heading (max-width: 520px) {
+  .mv-plugin-switcher .mv-plugin-switcher-pill { display: none; }
+  .mv-plugin-switcher .mv-plugin-switcher-collapsed { display: inline-flex; }
+}
+
+@container dialog-heading (max-width: 580px) {
+  .mv-dialog-heading .mv-header-extra-label { display: none; }
+}
+
+@container dialog-heading (max-width: 380px) {
+  .mv-dialog-heading .mv-plugin-switcher { display: none; }
+}
+
+/* Container-responsive grids inside resizable modals (replaces viewport sm:/md:/lg: traps) */
+.mv-sheet-grid-2,
+.mv-sheet-grid-3,
+.mv-sheet-grid-4,
+.mv-sheet-grid-5 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container sheet-body (min-width: 560px) {
+  .mv-sheet-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mv-sheet-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mv-sheet-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mv-sheet-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container sheet-body (min-width: 780px) {
+  .mv-sheet-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mv-sheet-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .mv-sheet-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container sheet-body (min-width: 960px) {
+  .mv-sheet-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 
 .mv-ambient-hero {

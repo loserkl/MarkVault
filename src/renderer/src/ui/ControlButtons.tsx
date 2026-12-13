@@ -8,13 +8,14 @@ import { Tooltip } from './Tooltip'
 export function CloseButton({
   label = '关闭',
   shortcut = 'Esc',
+  size = 'sm',
   ...props
-}: Omit<IconButtonProps, 'label' | 'children' | 'size' | 'danger' | 'shortcut'> & {
+}: Omit<IconButtonProps, 'label' | 'children' | 'danger' | 'shortcut'> & {
   label?: string
   shortcut?: string | false
 }) {
   return (
-    <IconButton label={label} shortcut={shortcut === false ? undefined : shortcut} size="sm" {...props}>
+    <IconButton label={label} shortcut={shortcut === false ? undefined : shortcut} size={size} {...props}>
       <Icon as={X} />
     </IconButton>
   )
@@ -63,7 +64,7 @@ export function FilterChip({
       type="button"
       aria-pressed={active}
       {...props}
-      className={`mv-button h-7 px-3 rounded-lg inline-flex shrink-0 items-center justify-center gap-1 text-caption font-medium ${
+      className={`mv-button h-7 px-3 rounded-lg inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap text-caption font-medium ${
         active
           ? 'bg-ink text-on-ink shadow-xs'
           : 'bg-subtle/75 text-secondary hover:bg-subtle-hover hover:text-primary'

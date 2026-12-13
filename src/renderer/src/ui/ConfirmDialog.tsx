@@ -74,15 +74,15 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
             </>
           }
         >
-          <div className="p-5 flex items-start gap-3">
+          <div className="p-5 flex items-start gap-3 overflow-y-auto mv-thin-scroll">
             {options.destructive && (
               <div className="w-8 h-8 rounded-lg bg-danger-soft text-danger flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-4 h-4" strokeWidth={1.75} />
               </div>
             )}
             <div className="space-y-1 min-w-0">
-              <div id={titleId} className="text-headline text-primary">{options.title}</div>
-              <p id={messageId} className="text-body text-secondary leading-relaxed whitespace-pre-line">
+              <div id={titleId} className="text-headline text-primary break-words">{options.title}</div>
+              <p id={messageId} className="text-body text-secondary leading-relaxed whitespace-pre-line break-words">
                 {options.message}
               </p>
             </div>

@@ -50,6 +50,7 @@ import {
   formatWorkbenchError,
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -295,14 +296,14 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
     mode === 'batch' ? (
       <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         <div className="shrink-0 px-3 py-2 border-b border-separator/70 bg-list/30 space-y-2">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2">
             <div className="space-y-0.5">
               <label className="text-caption text-tertiary block">表名</label>
-              <TextField value={table} onChange={(e) => setTable(e.target.value)} placeholder="orders" />
+              <TextField controlSize="sm" value={table} onChange={(e) => setTable(e.target.value)} placeholder="orders" />
             </div>
             <div className="space-y-0.5">
               <label className="text-caption text-tertiary block">语句类型</label>
-              <Select value={operation} onChange={(e) => setOperation(e.target.value as SqlOperation)}>
+              <Select controlSize="sm" value={operation} onChange={(e) => setOperation(e.target.value as SqlOperation)}>
                 <option value="insert">INSERT</option>
                 <option value="upsert">UPSERT (冲突更新)</option>
                 <option value="update">UPDATE</option>
@@ -315,6 +316,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
               <label className="text-caption text-tertiary block">主键字段</label>
               {parsedBatchColumns.length > 0 ? (
                 <Select
+                  controlSize="sm"
                   disabled={operation === 'insert'}
                   value={parsedBatchColumns.includes(keyCol) ? keyCol : parsedBatchColumns[0]}
                   onChange={(e) => setKeyCol(e.target.value)}
@@ -327,6 +329,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
                 </Select>
               ) : (
                 <TextField
+                  controlSize="sm"
                   disabled={operation === 'insert'}
                   value={keyCol}
                   onChange={(e) => setKeyCol(e.target.value)}
@@ -337,6 +340,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
             <div className="space-y-0.5">
               <label className="text-caption text-tertiary block">每条行数</label>
               <Select
+                controlSize="sm"
                 disabled={operation !== 'insert' && operation !== 'select_in'}
                 value={String(batchSize)}
                 onChange={(e) => setBatchSize(Number(e.target.value))}
@@ -395,6 +399,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
           actions={
             <div className="flex items-center gap-1.5">
               <Select
+                controlSize="sm"
                 ariaLabel="数据格式"
                 value={batchFormat}
                 onChange={(e) => setBatchFormat(e.target.value as DataFormat)}
@@ -454,11 +459,12 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
               title="参数配置"
               actions={
                 <SegmentedControl<'form' | 'mybatis' | 'json'>
+                  size="sm"
                   value={paramInputMode}
                   onChange={setParamInputMode}
                   options={[
                     { value: 'form', label: '智能表单' },
-                    { value: 'mybatis', label: 'MyBatis 日志' },
+                    { value: 'mybatis', label: 'MyBatis' },
                     { value: 'json', label: 'JSON' }
                   ]}
                 />
@@ -475,12 +481,12 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
                     const key = p.kind === 'positional' ? `pos_${p.index}` : p.name
                     const cur = paramValues[key] ?? { value: '', type: 'auto' as ParamType }
                     return (
-                      <div key={key} className="flex items-center gap-2">
-                        <span className="w-28 shrink-0 font-mono text-caption text-accent truncate" title={p.token}>
+                      <div key={key} className="flex flex-wrap items-center gap-2">
+                        <span className="w-24 sm:w-28 shrink-0 font-mono text-caption text-accent truncate" title={p.token}>
                           {p.kind === 'positional' ? `#${p.index + 1} (?)` : p.token}
                         </span>
-                        <input
-                          type="text"
+                        <TextField
+                          controlSize="sm"
                           value={cur.value}
                           disabled={cur.type === 'null'}
                           onChange={(e) =>
@@ -490,10 +496,11 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
                             }))
                           }
                           placeholder={cur.type === 'null' ? 'NULL' : '输入参数值…'}
-                          className="flex-1 min-w-0 h-7 px-2 rounded-md border border-separator bg-window text-footnote font-mono text-primary focus:outline-none focus:border-accent disabled:opacity-50"
+                          className="flex-1 min-w-[120px] font-mono"
                         />
                         <div className="w-24 shrink-0">
                           <Select
+                            controlSize="sm"
                             ariaLabel="参数类型"
                             value={cur.type}
                             onChange={(e) =>
@@ -600,6 +607,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
               </IconButton>
             )}
             <SegmentedControl<'highlight' | 'edit'>
+              size="sm"
               value={outputView}
               onChange={setOutputView}
               options={[
@@ -645,6 +653,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap">
             <SegmentedControl<SqlMode>
+              size="sm"
               value={mode}
               onChange={(next) => {
                 setMode(next)
@@ -657,7 +666,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
               ]}
             />
             <div className="w-36">
-              <Select ariaLabel="SQL 方言" value={dialect} onChange={(e) => setDialect(e.target.value as SqlDialect)}>
+              <Select controlSize="sm" ariaLabel="SQL 方言" value={dialect} onChange={(e) => setDialect(e.target.value as SqlDialect)}>
                 <option value="mysql">MySQL</option>
                 <option value="standard">PostgreSQL / SQLite</option>
                 <option value="sqlserver">SQL Server</option>
@@ -783,11 +792,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
           if (f) void handleImportFile(f)
         }}
       />
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       <div
         className="flex-1 min-h-0 flex overflow-hidden"
         onDragOver={(e) => e.preventDefault()}

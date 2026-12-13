@@ -154,14 +154,14 @@
 
 .mv-rail-badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 16px;
-  height: 16px;
+  top: -1px;
+  right: -1px;
+  min-width: 15px;
+  height: 15px;
   padding: 0 3px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 15px;
   border-radius: var(--mv-radius-sm);
   background: var(--mv-fill-accent);
   color: var(--mv-text-on-accent);
@@ -333,7 +333,7 @@
   width: 100%;
   height: 32px;
   padding-left: 30px;
-  padding-inline-end: 50px;
+  padding-inline-end: 58px;
   font-size: 13px;
   background: transparent;
   color: var(--mv-text-primary);
@@ -354,7 +354,7 @@
 }
 
 .mv-sidebar-search:has(.mv-list-search-actions > button + button) .mv-list-search-input {
-  padding-inline-end: 74px;
+  padding-inline-end: 82px;
 }
 
 .mv-note-list-shell .mv-list-global-search {
@@ -374,11 +374,17 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
+  min-height: 30px;
+  padding-block: 2px;
   margin: 0 10px 6px;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
   white-space: nowrap;
+}
+
+.mv-list-filters::-webkit-scrollbar {
+  display: none;
 }
 
 .mv-note-group-heading {
@@ -702,7 +708,7 @@
   }
 }
 
-@container editor (max-width: 560px) {
+@container editor (max-width: 430px) {
   .mv-workspace[data-focus='true'] .mv-toolbar-actions {
     min-width: 0;
     flex-shrink: 1;
@@ -730,10 +736,6 @@
     padding-inline-start: 0;
   }
 
-  .mv-workspace:not([data-focus='true']) .mv-editor-primary-actions .mv-editor-action-label {
-    display: inline;
-  }
-
   .mv-toolbar-actions,
   .mv-editor-inspection-actions,
   .mv-editor-primary-actions {
@@ -759,9 +761,16 @@
 .mv-tabs {
   position: relative;
   z-index: var(--mv-z-sticky);
+  container: tabs / inline-size;
   height: var(--mv-tab-height);
   background: var(--mv-bg-chrome);
   border-bottom: 1px solid var(--mv-separator);
+}
+
+@container tabs (max-width: 640px) {
+  .mv-tabs .mv-sync-label {
+    display: none;
+  }
 }
 
 .mv-tabs.mv-tabs-mac-collapsed {
@@ -1428,9 +1437,10 @@ textarea.mv-document-title {
     .mv-v3-inspector, .mv-v3-inspector .mv-satin-drawer-inner { max-width: calc(100cqw - 480px); }
   }
   @container editor (max-width: 739px) {
-    .mv-v3-inspector { position: absolute; inset: 0 0 0 auto; z-index: var(--mv-z-panel); }
+    .mv-v3-inspector { position: absolute; inset: 0 0 0 auto; z-index: var(--mv-z-panel); max-width: calc(100% - 24px); }
     .mv-v3-inspector[aria-hidden="false"] { box-shadow: var(--mv-shadow-popover); }
     .mv-v3-inspector-resizer { display: none; }
+    .mv-v3-inspector .mv-satin-drawer-inner { max-width: calc(100cqw - 24px); }
   }
 }
 

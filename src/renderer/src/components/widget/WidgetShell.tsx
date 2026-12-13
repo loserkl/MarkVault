@@ -131,7 +131,13 @@ export function WidgetShell() {
     try {
       if (draft?.item) await window.api.updateReminder(draft.item.id, payload, vaultPath ?? undefined)
       else {
-        await window.api.createReminder(payload, vaultPath ?? undefined)
+        await window.api.createReminder(
+          {
+            ...payload,
+            noteId: payload.noteId ?? draft?.noteId ?? null
+          },
+          vaultPath ?? undefined
+        )
         if (draft?.fromQuick) {
           setQuickDraft(emptyQuickReminder)
           pendingQuickFocus.current = true
@@ -227,6 +233,7 @@ export function WidgetShell() {
     (count, item) => count + Number(!item.isDone && item.remindAt !== null && item.remindAt <= now), 0
   ), [reminders, now])
   const date = new Date(now).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
+  const vaultName = vaultPath ? vaultPath.split(/[\\/]/).filter(Boolean).pop() : null
   const tabs: Array<{ value: WidgetTab; label: string; icon: typeof ListTodo }> = [
     { value: 'tasks', label: '待办', icon: ListTodo },
     { value: 'memo', label: '闪念', icon: NotebookPen },
@@ -245,7 +252,10 @@ export function WidgetShell() {
           <header className="titlebar-drag h-[46px] shrink-0 flex items-center gap-2 px-3 border-b border-separator bg-chrome">
             <div className="min-w-0 flex-1">
               <h1 className="text-body font-semibold truncate">桌面小工具</h1>
-              <p className="text-caption text-tertiary truncate">{date}</p>
+              <p className="text-caption text-tertiary truncate">
+                {date}
+                {vaultName ? ` · 同步主库「${vaultName}」` : ''}
+              </p>
             </div>
             <div className="titlebar-no-drag flex items-center gap-0.5 shrink-0">
               <PageGuide guide={draft ? WIDGET_GUIDES.reminderEditor : settingsOpen ? WIDGET_GUIDES.settings : WIDGET_GUIDES[tab]}
@@ -322,13 +332,13 @@ export function WidgetShell() {
                         chooseTab(tabs[next].value)
                         event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
                       }}
-                      className="mv-widget-tab mv-keyboard-focus flex min-w-0 h-7 items-center justify-center gap-1.5 rounded-md text-footnote font-medium"
+                      className="mv-widget-tab mv-keyboard-focus flex min-w-0 h-7 px-1.5 items-center justify-center gap-1 rounded-md text-footnote font-medium"
                     >
-                      <Icon as={item.icon} size="sm" />
+                      <Icon as={item.icon} size="sm" className="shrink-0" />
                       <span className="truncate tabular-nums">
                         {item.value === 'focus' ? <FocusTabLabel focus={focus} paused={controller.paused} state={state} /> : item.label}
                       </span>
-                      {item.value === 'tasks' && due > 0 && <span className="text-caption text-danger tabular-nums font-semibold">{due}</span>}
+                      {item.value === 'tasks' && due > 0 && <span className="shrink-0 text-caption text-danger tabular-nums font-semibold">{due}</span>}
                     </button>
                   ))}
                 </div>

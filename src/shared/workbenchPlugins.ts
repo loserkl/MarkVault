@@ -10,7 +10,7 @@ export const EVERYDAY_PLUGINS = [
   { id: 'builtin.image-stitch', name: '截图拼接', shortName: '截图拼接', description: '多张截图一键拼长图或横向并排', icon: 'camera', category: 'format' },
   { id: 'builtin.rich-paste', name: '富文本转 MD', shortName: '富文本转MD', description: '粘贴网页或 Word 清洗为 Markdown', icon: 'file-text', category: 'text' },
   { id: 'builtin.text-redact', name: '文本脱敏', shortName: '文本脱敏', description: '一键遮盖手机、邮箱、证件与密钥', icon: 'wand', category: 'text' },
-  { id: 'builtin.scratch-note', name: '随手记', shortName: '随手记', description: '多标签临时便签，自动保存可发笔记', icon: 'file-text', category: 'text' },
+  { id: 'builtin.scratch-note', name: '随手记', shortName: '随手记', description: '多标签便签，直接存至主笔记库同步', icon: 'file-text', category: 'text' },
   { id: 'builtin.text-count', name: '字数统计', shortName: '字数统计', description: '统计汉字、词数、字节与高频词', icon: 'hash', category: 'text' },
   { id: 'builtin.list-reconcile', name: '清单核对', shortName: '清单核对', description: '双清单找缺项、交集与重复项', icon: 'table', category: 'data' },
   { id: 'builtin.amount-tax', name: '金额与税率', shortName: '金额税率', description: '含税金额、未税金额与人民币大写', icon: 'database', category: 'data' },

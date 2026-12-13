@@ -32,6 +32,7 @@ interface OutlinePanelProps {
   headings: TocHeading[]
   activeHeadingIndex?: number
   canMoveSections?: boolean
+  embedded?: boolean
   onJumpHeading: (heading: TocHeading, index: number) => void
   onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
 }
@@ -66,6 +67,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     headings,
     activeHeadingIndex = -1,
     canMoveSections = false,
+    embedded = false,
     onJumpHeading,
     onMoveSection
   }) => {
@@ -176,62 +178,70 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     const readingMinutes = calculateReadingMinutes(wordCount)
 
     return (
-      <aside className="mv-outline-panel w-full h-full flex flex-col border-l border-separator bg-window select-none overflow-hidden">
+      <aside className={`mv-outline-panel w-full h-full flex flex-col bg-window select-none overflow-hidden ${embedded ? '' : 'border-l border-separator'}`}>
         {/* Minimal Borderless Outline Header */}
         <div className="shrink-0">
-          <div className="mv-outline-header flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-body font-semibold text-primary truncate">
-                大纲
-              </span>
-              {headings.length > 0 && (
-                <span className="px-1.5 py-[1px] rounded-full bg-subtle text-caption font-mono tabular-nums text-tertiary shrink-0">
-                  {activeHeadingIndex >= 0
-                    ? `${activeHeadingIndex + 1}/${headings.length}`
-                    : headings.length}
-                </span>
-              )}
-            </div>
+          {(!embedded || headings.length > 0) && (
+            <div className="mv-outline-header flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {!embedded ? (
+                  <span className="text-body font-semibold text-primary truncate">
+                    大纲
+                  </span>
+                ) : (
+                  <span className="text-caption font-medium text-tertiary truncate">
+                    章节目录
+                  </span>
+                )}
+                {headings.length > 0 && (
+                  <span className="px-1.5 py-[1px] rounded-full bg-subtle text-caption font-mono tabular-nums text-tertiary shrink-0">
+                    {activeHeadingIndex >= 0
+                      ? `${activeHeadingIndex + 1}/${headings.length}`
+                      : headings.length}
+                  </span>
+                )}
+              </div>
 
-            <div className="flex items-center gap-0.5 shrink-0">
-              {headings.length >= 5 && (
-                <IconButton
-                  size="xs"
-                  type="button"
-                  active={manualSearchOpen || isFiltering}
-                  onClick={() => {
-                    setManualSearchOpen((v) => {
-                      const next = !v
-                      if (next) {
-                        requestAnimationFrame(() => searchInputRef.current?.focus())
-                      } else {
-                        setFilterQuery('')
-                      }
-                      return next
-                    })
-                  }}
-                  label="筛选大纲标题"
-                >
-                  <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-              )}
+              <div className="flex items-center gap-0.5 shrink-0">
+                {headings.length >= 5 && (
+                  <IconButton
+                    size="xs"
+                    type="button"
+                    active={manualSearchOpen || isFiltering}
+                    onClick={() => {
+                      setManualSearchOpen((v) => {
+                        const next = !v
+                        if (next) {
+                          requestAnimationFrame(() => searchInputRef.current?.focus())
+                        } else {
+                          setFilterQuery('')
+                        }
+                        return next
+                      })
+                    }}
+                    label="筛选大纲标题"
+                  >
+                    <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                )}
 
-              {hasFoldable && (
-                <IconButton
-                  size="xs"
-                  type="button"
-                  onClick={handleToggleFoldAll}
-                  label={allFolded ? '展开全部大纲' : '折叠全部大纲'}
-                >
-                  {allFolded ? (
-                    <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  )}
-                </IconButton>
-              )}
+                {hasFoldable && (
+                  <IconButton
+                    size="xs"
+                    type="button"
+                    onClick={handleToggleFoldAll}
+                    label={allFolded ? '展开全部大纲' : '折叠全部大纲'}
+                  >
+                    {allFolded ? (
+                      <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* On-Demand Compact Filter Capsule */}
           {showSearchBar && (
@@ -389,26 +399,29 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     </button>
 
                     {sectionActionsEnabled && (
-                      <IconButton
-                        size="xs"
-                        type="button"
-                        label={`「${node.displayText}」章节操作`}
-                        active={actionMenu?.index === node.index}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          const anchorEl = e.currentTarget
-                          setActionMenu((prev) =>
-                            prev?.index === node.index ? null : { index: node.index, anchorEl }
-                          )
-                        }}
-                        className={`shrink-0 transition-opacity ${
+                      <div
+                        className={`absolute right-1 top-1/2 -translate-y-1/2 rounded-md bg-window/95 border border-separator/70 shadow-xs transition-opacity ${
                           actionMenu?.index === node.index
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
+                            ? 'opacity-100 pointer-events-auto'
+                            : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
                         }`}
                       >
-                        <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </IconButton>
+                        <IconButton
+                          size="xs"
+                          type="button"
+                          label={`「${node.displayText}」章节操作`}
+                          active={actionMenu?.index === node.index}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const anchorEl = e.currentTarget
+                            setActionMenu((prev) =>
+                              prev?.index === node.index ? null : { index: node.index, anchorEl }
+                            )
+                          }}
+                        >
+                          <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </IconButton>
+                      </div>
                     )}
                   </div>
                 )

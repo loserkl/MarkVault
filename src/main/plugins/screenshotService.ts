@@ -23,6 +23,7 @@ import type {
   CaptureDetectedWindow,
   CaptureOverlaySession,
   MemoryPolicy,
+  MemoryReleaseMode,
   PinnedScreenshotDetail,
   PinnedScreenshotSummary,
   ScreenshotCaptureResult,
@@ -535,6 +536,7 @@ export class ScreenshotService {
   private keepCaptureWarm = false
   private maxHistoryItems = MAX_HISTORY_ITEMS
   private maxHistoryTotalBytes = MAX_HISTORY_TOTAL_BYTES
+  private hotCacheSoftKeep = 2
   private destroyed = false
   private captureEscRegistered = false
   private capturing = false
@@ -726,19 +728,57 @@ export class ScreenshotService {
     return path.join(this.historyBlobDir, `${historyId}.png`)
   }
 
+  private verifyHistoryBlobReadableSync(
+    filePath: string,
+    expectedBytes?: number
+  ): { ok: boolean; byteLength: number } {
+    let fd: number | null = null
+    try {
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile() || stat.size <= 0) {
+        return { ok: false, byteLength: 0 }
+      }
+      if (typeof expectedBytes === 'number' && expectedBytes > 0 && stat.size !== expectedBytes) {
+        return { ok: false, byteLength: 0 }
+      }
+      fd = fs.openSync(filePath, 'r')
+      const probe = Buffer.allocUnsafe(Math.min(16, stat.size))
+      const bytesRead = fs.readSync(fd, probe, 0, probe.length, 0)
+      if (bytesRead <= 0) {
+        return { ok: false, byteLength: 0 }
+      }
+      return { ok: true, byteLength: stat.size }
+    } catch {
+      return { ok: false, byteLength: 0 }
+    } finally {
+      if (fd !== null) {
+        try {
+          fs.closeSync(fd)
+        } catch {
+          // ignore close error
+        }
+      }
+    }
+  }
+
   private writeHistoryBlobSync(historyId: string, buf: Buffer): boolean {
     const filePath = this.resolveHistoryBlobPath(historyId)
     if (!filePath || buf.length === 0) {
       return false
     }
+    const tmpPath = `${filePath}.${process.pid}.${++this.seq}.tmp`
     try {
       fs.mkdirSync(this.historyBlobDir, { recursive: true })
-      const tmpPath = `${filePath}.${process.pid}.tmp`
       fs.writeFileSync(tmpPath, buf)
       fs.renameSync(tmpPath, filePath)
-      this.historyBlobFiles.set(historyId, { filePath, byteLength: buf.length })
+      const verified = this.verifyHistoryBlobReadableSync(filePath, buf.length)
+      if (!verified.ok) {
+        return false
+      }
+      this.historyBlobFiles.set(historyId, { filePath, byteLength: verified.byteLength })
       return true
     } catch {
+      this.cleanupTempFile(tmpPath)
       return false
     }
   }
@@ -875,13 +915,25 @@ export class ScreenshotService {
     return this.history.length !== prevLen
   }
 
-  /** Dynamically adjust screenshot history memory budget when user changes MemoryPolicy. */
-  setHistoryBudget(maxItems: number, maxTotalBytes: number): void {
-    this.maxHistoryItems = Math.max(1, Math.min(16, Math.round(maxItems)))
+  /**
+   * Configure bounded session history retention capacity (enforced when adding new captures).
+   * Never immediately truncates existing visible history.
+   */
+  setHistoryCapacity(maxItems: number, maxTotalBytes: number): void {
+    this.maxHistoryItems = Math.max(1, Math.min(32, Math.round(maxItems)))
     this.maxHistoryTotalBytes = Math.max(2 * 1024 * 1024, Math.round(maxTotalBytes))
-    if (this.enforceHistoryBudget()) {
-      this.broadcastState()
-    }
+  }
+
+  /**
+   * Adjust hot-cache budget when switching MemoryPolicy (eco / balanced / performance).
+   * Never shortens screenshot history or removes session files.
+   */
+  setHotCacheBudget(softKeepItems: number): void {
+    this.hotCacheSoftKeep = Math.max(0, Math.min(16, Math.round(softKeepItems)))
+  }
+
+  getHotCacheBudget(): number {
+    return this.hotCacheSoftKeep
   }
 
   isWarmCaptureAlive(): boolean {
@@ -920,15 +972,29 @@ export class ScreenshotService {
     return this.getState()
   }
 
+  deleteHistoryItem(id: string): ScreenshotState {
+    const idx = this.history.findIndex((item) => item.id === id)
+    if (idx < 0) return this.getState()
+    this.history.splice(idx, 1)
+    this.pruneHistoryBlobFiles()
+    this.broadcastState()
+    return this.getState()
+  }
+
   getMemoryStats(): {
     historyCount: number
     historyBytes: number
+    historyDiskBytes: number
     pinBytes: number
     activePinCount: number
   } {
     let historyBytes = 0
     for (const item of this.history) {
       historyBytes += item.dataUrl.length + (item.thumbnailDataUrl?.length ?? 0)
+    }
+    let historyDiskBytes = 0
+    for (const meta of this.historyBlobFiles.values()) {
+      historyDiskBytes += meta.byteLength
     }
     let pinBytes = 0
     for (const entry of this.pins.values()) {
@@ -939,28 +1005,68 @@ export class ScreenshotService {
     return {
       historyCount: this.history.length,
       historyBytes,
+      historyDiskBytes,
       pinBytes,
       activePinCount: this.getPinCount()
     }
   }
 
-  /** Trim cached screenshot history buffers under memory release without closing active user pins. */
-  trimHistoryForMemoryPressure(maxItems = 0): number {
-    const keep = Math.max(0, maxItems)
-    if (this.history.length <= keep) {
-      return 0
-    }
-    let freedBytes = 0
-    for (let i = keep; i < this.history.length; i++) {
+  /**
+   * Reclaim reloadable in-memory inline screenshot data under memory pressure without deleting ANY
+   * session history items, capture-frame://history/ references, disk blobs, thumbnails, or active pins.
+   * Only offloads inline data:image/ entries after confirming disk write + rename + readability.
+   * Returns approximate in-process bytes evicted (distinct from on-disk blob bytes).
+   */
+  trimHistoryForMemoryPressure(_mode: MemoryReleaseMode = 'gentle'): number {
+    let evictedBytes = 0
+    let mutated = false
+    for (let i = 0; i < this.history.length; i++) {
       const item = this.history[i]
-      freedBytes +=
-        (this.historyBlobFiles.get(item.id)?.byteLength ?? item.dataUrl.length) +
-        (item.thumbnailDataUrl?.length ?? 0)
+      if (!item.dataUrl.startsWith('data:image/')) {
+        continue
+      }
+      const raw = this.resolveImageBuffer(item.dataUrl)
+      if (!raw || raw.length === 0) {
+        continue
+      }
+      let thumb = item.thumbnailDataUrl
+      if (!thumb) {
+        try {
+          const img = nativeImage.createFromBuffer(raw)
+          if (!img.isEmpty()) {
+            thumb = makeThumbnailDataUrl(img)
+          }
+        } catch {
+          // keep inline if thumbnail cannot be generated
+        }
+      }
+      if (!thumb) {
+        continue
+      }
+      if (!this.writeHistoryBlobSync(item.id, raw)) {
+        // Sole available inline copy: preserve it when disk write fails
+        continue
+      }
+      if (!this.getHistoryImageResource(item.id)) {
+        continue
+      }
+      const refUrl = `${HISTORY_PROTOCOL_PREFIX}${encodeURIComponent(item.id)}`
+      const prevBytes = item.dataUrl.length + (item.thumbnailDataUrl?.length ?? 0)
+      const nextBytes = refUrl.length + thumb.length
+      if (nextBytes < prevBytes) {
+        evictedBytes += prevBytes - nextBytes
+      }
+      this.history[i] = {
+        ...item,
+        dataUrl: refUrl,
+        thumbnailDataUrl: thumb
+      }
+      mutated = true
     }
-    this.history.length = keep
-    this.pruneHistoryBlobFiles()
-    this.broadcastState()
-    return freedBytes
+    if (mutated) {
+      this.broadcastState()
+    }
+    return evictedBytes
   }
 
   /** Lightweight single-pin metadata push (omits multi-MB dataUrl; avoids tray & mainWindow broadcast churn on wheel/resize) */
@@ -2392,7 +2498,10 @@ export class ScreenshotService {
     dataUrl: string,
     requestId?: string
   ): Promise<{ ok: boolean; status?: string; relPath?: string; error?: string }> {
-    const buf = dataUrlToBuffer(dataUrl)
+    const buf = this.resolveImageBuffer(dataUrl)
+    if (!buf || buf.length === 0) {
+      return { ok: false, error: '截图数据已失效或不可读' }
+    }
     const fileName = `screenshot-${Date.now()}.png`
     if (this.deps.insertAttachmentPngToMain) {
       return this.deps.insertAttachmentPngToMain(buf, fileName, requestId)
@@ -2409,7 +2518,8 @@ export class ScreenshotService {
   async insertPinToActiveNote(id: string): Promise<boolean> {
     const entry = this.pins.get(id)
     if (!entry) return false
-    const buf = dataUrlToBuffer(entry.dataUrl)
+    const buf = this.resolveImageBuffer(entry.dataUrl)
+    if (!buf || buf.length === 0) return false
     const fileName = `screenshot-${Date.now()}.png`
     if (this.deps.insertAttachmentPngToMain) {
       const res = await this.deps.insertAttachmentPngToMain(buf, fileName)

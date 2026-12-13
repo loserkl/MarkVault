@@ -717,8 +717,8 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
         const nextPending: PendingTextInput = {
           imgX: pt.x,
           imgY: pt.y,
-          pctX: Math.max(4, Math.min(82, ((e.clientX - rect.left) / rect.width) * 100)),
-          pctY: Math.max(4, Math.min(88, ((e.clientY - rect.top) / rect.height) * 100)),
+          pctX: Math.max(2, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100)),
+          pctY: Math.max(2, Math.min(94, ((e.clientY - rect.top) / rect.height) * 100)),
           value: ''
         }
         pendingTextRef.current = nextPending
@@ -974,7 +974,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   return (
                     <IconButton
                       key={item.id}
-                      size="sm"
+                      size="xs"
                       active={isActive}
                       label={`${item.label} (${item.shortcut})`}
                       onClick={() => setTool(item.id)}
@@ -1060,25 +1060,31 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
             {/* Canvas Stage */}
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-subtle/30 p-4">
-              <div className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-separator-strong bg-window shadow-card">
-                <canvas
-                  ref={canvasRef}
-                  onPointerDown={handleCanvasPointerDown}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={handleCanvasPointerUp}
-                  onPointerCancel={handleCanvasPointerUp}
-                  className={`block max-h-full max-w-full touch-none object-contain ${
-                    tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
-                  }`}
-                />
-                <canvas
-                  ref={draftCanvasRef}
-                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-                />
+              <div className="relative inline-flex max-h-full max-w-full items-center justify-center rounded-lg border border-separator-strong bg-window shadow-card">
+                <div className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-[inherit]">
+                  <canvas
+                    ref={canvasRef}
+                    onPointerDown={handleCanvasPointerDown}
+                    onPointerMove={handleCanvasPointerMove}
+                    onPointerUp={handleCanvasPointerUp}
+                    onPointerCancel={handleCanvasPointerUp}
+                    className={`block max-h-full max-w-full touch-none object-contain ${
+                      tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
+                    }`}
+                  />
+                  <canvas
+                    ref={draftCanvasRef}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                  />
+                </div>
 
                 {pendingText && (
                   <div
-                    style={{ left: `${pendingText.pctX}%`, top: `${pendingText.pctY}%` }}
+                    style={{
+                      left: `${pendingText.pctX}%`,
+                      top: `${pendingText.pctY}%`,
+                      transform: `translate(${pendingText.pctX > 55 ? '-100%' : '0'}, ${pendingText.pctY > 75 ? '-100%' : '0'})`
+                    }}
                     className="absolute z-popover flex items-center gap-1 rounded-md border border-accent bg-elevated p-1 shadow-popover"
                   >
                     <input
@@ -1270,7 +1276,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                       />
                       <Button
                         variant={recordingShortcut ? 'primary' : 'secondary'}
-                        size="xs"
+                        size="sm"
                         onClick={() => setRecordingShortcut((current) => !current)}
                       >
                         {recordingShortcut ? '请按键…' : '录制'}
@@ -1293,7 +1299,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between border-t border-separator pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-2">
                     <span className="text-caption text-tertiary">
                       点「录制」后按组合键，Esc 取消
                     </span>
@@ -1362,9 +1368,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   暂无贴图，截图后按 T 即可置顶显示
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="mv-sheet-grid-2 gap-2">
                   {pins.map((pin) => (
-                    <div key={pin.id} className="mv-card flex items-center gap-2.5 p-2">
+                    <div key={pin.id} className="mv-card flex items-center gap-2.5 p-2 min-w-0">
                       <button
                         type="button"
                         data-composite-row="true"
@@ -1379,32 +1385,32 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                         />
                       </button>
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-1 text-caption font-medium text-primary">
-                          <span className="tabular-nums">{Math.round(pin.zoom * 100)}%</span>
-                          <span className="text-tertiary">·</span>
-                          <span className="tabular-nums text-secondary">
+                        <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-caption font-medium text-primary">
+                          <span className="shrink-0 whitespace-nowrap tabular-nums">{Math.round(pin.zoom * 100)}%</span>
+                          <span className="shrink-0 text-tertiary">·</span>
+                          <span className="shrink-0 whitespace-nowrap tabular-nums text-secondary">
                             透明度 {Math.round(pin.opacity * 100)}%
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           {pin.collapsed && (
-                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-caption text-secondary">
+                            <span className="shrink-0 whitespace-nowrap rounded-sm bg-subtle px-1 py-0.5 text-caption text-secondary">
                               已折叠
                             </span>
                           )}
                           {pin.clickThrough && (
-                            <span className="rounded-sm bg-warning/15 px-1 py-0.5 text-caption text-warning">
+                            <span className="shrink-0 whitespace-nowrap rounded-sm bg-warning/15 px-1 py-0.5 text-caption text-warning">
                               鼠标穿透
                             </span>
                           )}
                           {!pin.visible && (
-                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-caption text-tertiary">
+                            <span className="shrink-0 whitespace-nowrap rounded-sm bg-subtle px-1 py-0.5 text-caption text-tertiary">
                               已隐藏
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-0.5">
+                      <div className="flex shrink-0 items-center gap-0.5">
                         <IconButton
                           size="xs"
                           label="二次标注编辑"
@@ -1470,9 +1476,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   暂无记录，可拖入或 {MOD_LABEL}V 粘贴图片
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <div className="mv-sheet-grid-3 gap-2.5">
                   {history.map((item) => (
-                    <div key={item.id} className="mv-card overflow-hidden p-1.5">
+                    <div key={item.id} className="mv-card overflow-hidden p-1.5 min-w-0">
                       <button
                         type="button"
                         data-composite-row="true"
@@ -1494,11 +1500,11 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                           className="h-full w-full object-cover"
                         />
                       </button>
-                      <div className="mt-1.5 flex items-center justify-between">
-                        <span className="text-caption tabular-nums text-tertiary">
+                      <div className="mt-1.5 flex items-center justify-between gap-1 min-w-0">
+                        <span className="min-w-0 truncate text-caption tabular-nums text-tertiary">
                           {item.width}×{item.height}
                         </span>
-                        <div className="flex items-center gap-0.5">
+                        <div className="flex shrink-0 items-center gap-0.5">
                           <IconButton
                             size="xs"
                             label="复制到剪贴板"

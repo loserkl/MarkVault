@@ -134,8 +134,9 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
         }
         requestAnimationFrame(() => searchInputRef.current?.focus())
       }}
-      headerActions={
+      toolbar={
         <SegmentedControl<NetTab>
+          size="sm"
           value={tab}
           onChange={setTab}
           options={[
@@ -147,11 +148,11 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       }
       statusBar={
         tab === 'url' ? (
-          <span>生效参数 {parts.params.filter((p) => p.enabled && p.key.trim()).length} 个</span>
+          <span className="truncate">生效参数 {parts.params.filter((p) => p.enabled && p.key.trim()).length} 个</span>
         ) : tab === 'cidr' ? (
-          <span>{cidrRes ? `${cidrRes.cidr} · 可用主机 ${cidrRes.usableHosts.toLocaleString()} 台` : '请输入有效 IPv4/CIDR'}</span>
+          <span className="truncate">{cidrRes ? `${cidrRes.cidr} · 可用主机 ${cidrRes.usableHosts.toLocaleString()} 台` : '请输入有效 IPv4/CIDR'}</span>
         ) : (
-          <span>内置 {HTTP_STATUS_CATALOG.length} 个状态码 · {COMMON_DEV_PORTS.length} 个常用端口</span>
+          <span className="truncate">内置 {HTTP_STATUS_CATALOG.length} 个状态码 · {COMMON_DEV_PORTS.length} 个常用端口</span>
         )
       }
       actions={
@@ -160,7 +161,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
             <Button size="sm" variant="secondary" onClick={() => void copyQuick(paramsJson, 'json')}>
               复制参数 JSON
             </Button>
-            <TextResultActions text={rebuiltUrl} title="构建后的 URL" tool={tool} language="text" copyLabel="复制 URL" />
+            <TextResultActions compact text={rebuiltUrl} title="构建后的 URL" tool={tool} language="text" copyLabel="复制 URL" />
           </>
         ) : undefined
       }
@@ -168,9 +169,9 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       {tab === 'url' && (
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，编辑参数实时重组）</span>
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，编辑参数实时重组）</span>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <Button size="xs" variant="plain" onClick={() => handleRawUrlChange(SAMPLE_URL)}>
                   示例
                 </Button>
@@ -191,12 +192,10 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
               value={rawUrl}
               onChange={(e) => handleRawUrlChange(e.target.value)}
               placeholder="粘贴任意带参 URL（含 http:// 或 https://）…"
-              className={`font-mono ${urlError ? 'border-danger focus:ring-danger/30' : ''}`}
+              error={urlError ? '未识别为完整 URL，请包含协议（如 https://）' : undefined}
+              className="font-mono"
             />
-            {urlError && (
-              <p className="text-caption text-danger">未识别为完整 URL，请包含协议（如 https://）</p>
-            )}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+            <div className="grid mv-sheet-grid-4 gap-2">
               <TextField
                 value={parts.protocol}
                 onChange={(e) => updateParts((c) => ({ ...c, protocol: e.target.value }))}
@@ -225,11 +224,12 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
           </div>
 
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-footnote font-semibold text-primary">Query 参数明细表（已自动 URL 解码）</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-footnote font-semibold text-primary">Query 参数明细表（已自动 URL 解码）</span>
               <Button
                 size="xs"
                 variant="secondary"
+                className="shrink-0"
                 icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() =>
                   updateParts((c) => ({
@@ -263,7 +263,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                       }))
                     }
                     placeholder="Key"
-                    className="w-48 font-mono"
+                    className="w-36 sm:w-44 shrink-0 font-mono"
                   />
                   <TextField
                     value={p.value}
@@ -274,7 +274,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                       }))
                     }
                     placeholder="Value"
-                    className="flex-1 font-mono"
+                    className="flex-1 min-w-0 font-mono"
                   />
                   <IconButton
                     size="xs"
@@ -299,8 +299,9 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-4 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="w-64">
+              <div className="w-full max-w-[260px]">
                 <TextField
+                  controlSize="sm"
                   value={cidrInput}
                   onChange={(e) => setCidrInput(e.target.value)}
                   placeholder="例如 192.168.10.25/24"
@@ -308,14 +309,14 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                 />
               </div>
               {['192.168.1.0/24', '10.0.0.1/16', '172.16.0.1/20', '10.10.1.5/28'].map((sample) => (
-                <Button key={sample} size="xs" variant="plain" onClick={() => setCidrInput(sample)}>
+                <Button key={sample} size="sm" variant="plain" onClick={() => setCidrInput(sample)}>
                   {sample}
                 </Button>
               ))}
             </div>
 
             {cidrRes ? (
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+              <div className="grid mv-sheet-grid-3 gap-2.5 pt-1">
                 {(
                   [
                     ['标准网段 CIDR', cidrRes.cidr],
@@ -357,15 +358,16 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       {tab === 'http' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="shrink-0 p-3 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2">
-            <div className="flex-1 min-w-[220px]">
+            <div className="flex-1 min-w-[200px]">
               <SearchField
                 ref={searchInputRef}
+                controlSize="sm"
                 value={lookupQuery}
                 onValueChange={setLookupQuery}
                 placeholder="检索状态码或端口，如 502、429、CORS、3306、Redis、Nacos…"
               />
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {(
                 [
                   ['all', '全部'],
@@ -381,7 +383,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
               ))}
             </div>
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 grid mv-sheet-grid-2 gap-4">
             <div className="space-y-2">
               <div className="text-caption font-semibold text-secondary flex items-center gap-1.5">
                 <Globe2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
@@ -392,27 +394,34 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                   key={s.code}
                   data-composite-row
                   onClick={() => void copyQuick(`${s.code} ${s.name}`, `http-${s.code}`)}
-                  className="rounded-lg border border-separator/60 bg-elevated/60 hover:border-accent/50 px-3 py-2 flex items-start gap-3 cursor-pointer transition-colors"
+                  className="rounded-lg border border-separator/60 bg-elevated/60 hover:border-accent/50 px-3 py-2 flex items-start justify-between gap-3 cursor-pointer transition-colors"
                 >
-                  <span
-                    className={`shrink-0 font-mono text-footnote font-bold px-2 py-0.5 rounded-md ${
-                      s.code < 300
-                        ? 'bg-success-soft text-success'
-                        : s.code < 400
-                          ? 'bg-accent-soft text-accent'
-                          : s.code < 500
-                            ? 'bg-warning-soft text-warning'
-                            : 'bg-danger-soft text-danger'
-                    }`}
-                  >
-                    {s.code}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-footnote font-medium text-primary">
-                      {s.zh} <span className="font-mono text-caption text-tertiary">{s.name}</span>
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <span
+                      className={`shrink-0 font-mono text-footnote font-bold px-2 py-0.5 rounded-md ${
+                        s.code < 300
+                          ? 'bg-success-soft text-success'
+                          : s.code < 400
+                            ? 'bg-accent-soft text-accent'
+                            : s.code < 500
+                              ? 'bg-warning-soft text-warning'
+                              : 'bg-danger-soft text-danger'
+                      }`}
+                    >
+                      {s.code}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-footnote font-medium text-primary">
+                        {s.zh} <span className="font-mono text-caption text-tertiary">{s.name}</span>
+                      </div>
+                      <div className="text-caption text-secondary">{s.tip}</div>
                     </div>
-                    <div className="text-caption text-secondary">{s.tip}</div>
                   </div>
+                  {copiedKey === `http-${s.code}` ? (
+                    <Check className="w-3.5 h-3.5 text-success shrink-0 mt-0.5" strokeWidth={2} />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-tertiary shrink-0 mt-0.5" strokeWidth={1.75} />
+                  )}
                 </div>
               ))}
             </div>

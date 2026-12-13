@@ -26,6 +26,7 @@ interface DropdownSelectProps {
   align?: 'left' | 'right'
   menuWidthClass?: string
   leadingIcon?: React.ReactNode
+  title?: string
   className?: string
   ariaLabel?: string
 }
@@ -39,17 +40,17 @@ const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
 const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', { closed: string; open: string }> = {
   field: {
     closed:
-      'w-full bg-window text-primary border border-separator-strong hover:border-accent/50 shadow-card justify-between',
-    open: 'w-full bg-window text-primary border border-accent ring-2 ring-accent/20 shadow-card justify-between'
+      'bg-window text-primary border border-separator-strong hover:border-accent/50 shadow-card justify-between',
+    open: 'bg-window text-primary border border-accent ring-2 ring-accent/20 shadow-card justify-between'
   },
   pill: {
     closed:
-      'bg-subtle hover:bg-subtle-hover text-primary border border-separator hover:border-separator-strong',
-    open: 'bg-subtle text-primary border border-accent/60 ring-2 ring-accent/20'
+      'shrink-0 bg-subtle hover:bg-subtle-hover text-primary border border-separator hover:border-separator-strong',
+    open: 'shrink-0 bg-subtle text-primary border border-accent/60 ring-2 ring-accent/20'
   },
   ghost: {
-    closed: 'bg-transparent hover:bg-subtle text-secondary hover:text-primary',
-    open: 'bg-subtle text-primary'
+    closed: 'shrink-0 bg-transparent hover:bg-subtle text-secondary hover:text-primary',
+    open: 'shrink-0 bg-subtle text-primary'
   }
 }
 
@@ -66,6 +67,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
   align = 'left',
   menuWidthClass = 'w-52',
   leadingIcon,
+  title,
   className = '',
   ariaLabel
 }) => {
@@ -110,12 +112,16 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
     setOpen(false)
   }
 
+  const hasExplicitWidth = /(?:^|\s)(?:!?w-\S+|flex-1|flex-auto)(?=\s|$)/.test(className)
+  const fieldWidthClass = variant === 'field' && !hasExplicitWidth ? 'w-full min-w-0' : 'min-w-0'
+
   return (
     <>
       <button
         ref={btnRef}
         type="button"
         disabled={disabled}
+        title={title}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -128,7 +134,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           if (!open) setQuery('')
           setOpen(!open)
         }}
-        className={`mv-keyboard-focus inline-flex items-center font-medium transition-[color,background-color,border-color,box-shadow] disabled:opacity-40 disabled:pointer-events-none select-none ${
+        className={`mv-keyboard-focus inline-flex items-center whitespace-nowrap font-medium transition-[color,background-color,border-color,box-shadow] disabled:opacity-40 disabled:pointer-events-none select-none ${fieldWidthClass} ${
           SIZE_CLASSES[size]
         } ${open ? VARIANT_CLASSES[variant].open : VARIANT_CLASSES[variant].closed} ${className}`}
       >
@@ -188,7 +194,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           </div>
         )}
 
-        <div ref={listRef} className="max-h-60 overflow-y-auto space-y-0.5">
+        <div ref={listRef} className="max-h-60 overflow-y-auto mv-thin-scroll space-y-0.5">
           {filtered.length === 0 ? (
             <div className="px-2.5 py-3 text-center text-caption text-tertiary">无匹配项</div>
           ) : (

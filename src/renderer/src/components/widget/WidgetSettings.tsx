@@ -64,10 +64,10 @@ export function WidgetSettings({
         <span className="w-12 shrink-0" aria-hidden="true" />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
-        <Card className="mv-widget-capture p-3 space-y-3" title="提醒与通知">
+        <Card className="mv-widget-capture space-y-3" title="提醒与通知">
           {notificationRows.map((row) => (
             <div key={row.key} className="flex items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="text-body font-medium">{row.label}</div>
                 <div className="text-caption text-tertiary">{row.description}</div>
               </div>
@@ -106,7 +106,7 @@ export function WidgetSettings({
             </Button>
           </div>
         </Card>
-        <Card title="窗口与快捷键" className="mv-widget-capture p-3 space-y-3">
+        <Card title="窗口与快捷键" className="mv-widget-capture space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-body shrink-0">默认打开页签</span>
             <DropdownSelect
@@ -124,7 +124,7 @@ export function WidgetSettings({
             />
           </div>
           <div className="flex items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-body">失焦自动隐藏</p>
               <p className="text-caption text-tertiary">从托盘打开且窗口未固定时生效</p>
             </div>
@@ -146,10 +146,13 @@ export function WidgetSettings({
               <Button
                 variant={recording ? 'primary' : 'secondary'}
                 size="sm"
+                className="max-w-full"
                 icon={<Icon as={Keyboard} size="sm" />}
                 onClick={() => setRecording((v) => !v)}
               >
-                {recording ? '请按下组合键（Esc 取消）' : `点击录制（${formatShortcut(shortcut, IS_MAC)}）`}
+                <span className="truncate">
+                  {recording ? '请按下组合键（Esc 取消）' : `点击录制（${formatShortcut(shortcut, IS_MAC)}）`}
+                </span>
               </Button>
               <Button variant="secondary" size="sm" onClick={() => void updateWidget({ shortcut })}>
                 应用
@@ -176,9 +179,9 @@ export function WidgetSettings({
             </Button>
           </div>
         </Card>
-        <Card title="快捷键" className="mv-widget-capture p-3 space-y-2 text-footnote text-secondary">
+        <Card title="快捷键" className="mv-widget-capture space-y-2 text-footnote text-secondary">
           {SHORTCUTS.filter((item) => item.group === '小工具').map(({id, label, keys}) => (
-            <div key={id} className="flex items-center justify-between gap-1"><span>{label}</span><Kbd keys={keys} /></div>
+            <div key={id} className="flex items-center justify-between gap-2 min-w-0"><span className="truncate">{label}</span><Kbd keys={keys} /></div>
           ))}
         </Card>
       </div>

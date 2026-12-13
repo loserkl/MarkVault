@@ -66,7 +66,7 @@ export function ShortcutList({
           应用内快捷键
         </h3>
       </div>
-      <div className={searchable ? 'space-y-4' : 'grid gap-4 sm:grid-cols-3'}>
+      <div className={searchable ? 'space-y-4' : 'grid gap-4 mv-sheet-grid-3'}>
         {SHORTCUT_GROUPS.map((group) => {
           const items = entries.filter((item) => item.group === group)
           if (!items.length) return null

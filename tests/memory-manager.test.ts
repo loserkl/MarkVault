@@ -94,11 +94,11 @@ describe('MemoryManager & Active Memory Reclamation', () => {
       rendererKb -= 40_000
       return true
     })
-    const trimScreenshotHistory = vi.fn((maxItems: number) => {
-      const freed = maxItems === 0 ? historyBytes : 0
-      if (maxItems === 0) {
+    const trimScreenshotHistory = vi.fn((mode: 'gentle' | 'deep') => {
+      // Evicts reloadable in-memory image buffers only; never truncates screenshot history count
+      const freed = mode === 'deep' ? historyBytes : 0
+      if (mode === 'deep') {
         historyBytes = 0
-        historyCount = 0
       }
       return freed
     })
@@ -133,11 +133,11 @@ describe('MemoryManager & Active Memory Reclamation', () => {
       osPressure: 'normal'
     })
     expect(notifyRendererTrim).toHaveBeenCalledWith('deep')
-    expect(trimScreenshotHistory).toHaveBeenCalledWith(0)
+    expect(trimScreenshotHistory).toHaveBeenCalledWith('deep')
     expect(clearSessionCaches).toHaveBeenCalledWith(true)
     expect(res.freedBytes).toBe(120_000 * 1024)
     expect(res.afterBytes).toBeLessThan(res.beforeBytes)
-    expect(res.stats.screenshotHistoryCount).toBe(0)
+    expect(res.stats.screenshotHistoryCount).toBe(4) // history items preserved across memory release
     expect(res.stats.activePinCount).toBe(1) // never closes active pins
     expect(res.actions.length).toBeGreaterThanOrEqual(4)
     expect(res.stats.history.length).toBeGreaterThanOrEqual(2)
@@ -152,6 +152,7 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     const onAutoTrimmed = vi.fn()
 
     const manager = new MemoryManager({
+      confirmResampleDelayMs: 20,
       getAppMetrics: () => [{ type: 'Tab', workingSetSizeKb: workingKb }],
       getProcessMemoryUsage: () => process.memoryUsage(),
       getWindowCount: () => 1,
@@ -167,13 +168,13 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     // Below threshold -> no-op
     expect(await manager.checkPressureAndTrim('pressure')).toBeNull()
 
-    // Above high threshold -> trims screenshot history to 2 & runs gentle session cache purge
+    // Above high threshold -> triggers gentle cache eviction without truncating history
     workingKb = Math.round((MEMORY_HIGH_BYTES + 20 * 1024 * 1024) / 1024)
     const trimmed = await manager.checkPressureAndTrim('pressure')
     expect(trimmed).not.toBeNull()
     expect(trimmed?.mode).toBe('gentle')
     expect(clearSessionCaches).toHaveBeenCalledWith(false)
-    expect(trimScreenshotHistory).toHaveBeenCalledWith(2)
+    expect(trimScreenshotHistory).toHaveBeenCalledWith('gentle')
     expect(onAutoTrimmed).toHaveBeenCalledTimes(1)
     expect(manager.getStats().autoTrimCount).toBe(1)
 
@@ -305,7 +306,7 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(trimClipboardHistory).not.toHaveBeenCalled()
     const clipRes = await clipManager.release('deep', 'manual', 'screenshots')
     expect(trimClipboardHistory).toHaveBeenCalledWith('deep')
-    expect(clipRes.actions).toContain('释放剪贴板历史未固定大图缓存')
+    expect(clipRes.actions).toContain('驱逐剪贴板历史可重载图像缓存')
     expect(MEMORY_POLICY_PROFILES.eco.clipboardMaxItems).toBeLessThan(
       MEMORY_POLICY_PROFILES.balanced.clipboardMaxItems
     )
@@ -320,7 +321,7 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(rSqlite.target).toBe('sqlite')
     expect(rShots.target).toBe('screenshots')
     expect(reclaimDatabaseMemory).toHaveBeenCalledTimes(1)
-    expect(trimScreenshotHistory).toHaveBeenCalledWith(0)
+    expect(trimScreenshotHistory).toHaveBeenCalledWith('deep')
   })
 
   it('preserves backslash/percent-encoded asset refs, matches ordered tasks, and returns rich FTS snippets', () => {

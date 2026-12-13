@@ -39,6 +39,11 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
     : danger
     ? 'text-secondary hover:bg-danger-soft hover:text-danger'
     : 'text-secondary hover:bg-subtle hover:text-primary'
+  const hasW = /(?:^|\s)!?w-\S+/.test(className)
+  const hasH = /(?:^|\s)!?h-\S+/.test(className)
+  let resolvedSize = sizes[size]
+  if (hasW) resolvedSize = resolvedSize.replace(/\bw-\S+\s*/g, '')
+  if (hasH) resolvedSize = resolvedSize.replace(/\bh-\S+\s*/g, '')
   const button = (
     <button
       ref={ref}
@@ -48,7 +53,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
       data-active={active || undefined}
       aria-pressed={active ?? rest['aria-pressed']}
       data-size={size}
-      className={`mv-icon-button inline-flex items-center justify-center rounded-lg shrink-0 select-none ${sizes[size]} ${stateClass} ${className}`}
+      className={`mv-icon-button inline-flex items-center justify-center rounded-lg shrink-0 select-none ${resolvedSize.trim()} ${stateClass} ${className}`}
       {...rest}
     >
       {children}

@@ -345,7 +345,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     onClick={() => patchOptions({ preset: p.id })}
                     className={`h-7 px-2.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] ${
                       active
-                        ? 'bg-ink text-on-ink shadow-card'
+                        ? 'bg-ink hover:bg-ink-hover text-on-ink hover:text-on-ink shadow-card'
                         : 'bg-window/80 dark:bg-elevated/70 border border-separator/70 text-secondary hover:text-primary hover:border-separator-strong'
                     }`}
                   >
@@ -401,8 +401,8 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           </div>
 
           {/* Compact Tier 2: High-frequency inline controls + Advanced Options Popover */}
-          <div className="flex items-center gap-3 flex-wrap text-caption text-secondary">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary">
+          <div className="flex items-center gap-2.5 flex-wrap text-caption text-secondary">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary">
               <Checkbox
                 checked={options.dedupe}
                 onChange={(e) => patchOptions({ dedupe: e.target.checked })}
@@ -410,7 +410,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               <span>去重</span>
             </label>
 
-            <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary">
               <Checkbox
                 checked={options.skipHeaderRow}
                 onChange={(e) => patchOptions({ skipHeaderRow: e.target.checked })}
@@ -418,10 +418,11 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               <span>跳过表头</span>
             </label>
 
-            <label className="inline-flex items-center gap-1.5">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5">
               <span className="text-tertiary">分批:</span>
               <Select
                 controlSize="sm"
+                className="w-[104px]"
                 value={options.chunkSize}
                 onChange={(e) => patchOptions({ chunkSize: Number(e.target.value) })}
               >
@@ -433,21 +434,21 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
             </label>
 
             {needsColumnName && (
-              <label className="inline-flex items-center gap-1.5">
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5">
                 <span className="text-tertiary">字段名:</span>
                 <input
                   type="text"
                   value={options.columnName}
                   onChange={(e) => patchOptions({ columnName: e.target.value })}
                   placeholder="bill_no"
-                  className="w-28 h-6 px-2 rounded-md bg-window dark:bg-elevated border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+                  className="w-28 h-7 px-2 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
                 />
               </label>
             )}
 
             <label
               title={`粘贴 Excel 列后自动将生成的 SQL 结果写入剪贴板，直接 ${formatShortcut('Mod+V')} 到数据库工具`}
-              className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary"
             >
               <Checkbox
                 checked={autoCopyOnPaste}
@@ -460,9 +461,9 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
 
             <Button
               ref={advancedBtnRef}
-              size="xs"
+              size="sm"
               variant={advancedOpen ? 'primary' : 'secondary'}
-              icon={<SlidersHorizontal className="w-3 h-3" strokeWidth={1.75} />}
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => setAdvancedOpen((v) => !v)}
               className="ml-auto"
             >
@@ -581,12 +582,13 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           defaultRatio={44}
           first={
             <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-              <div className="mv-plugin-pane-header h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-semibold text-secondary">Excel / 原始数据列</span>
+              <div className="mv-plugin-pane-header h-9 shrink-0 px-3 flex items-center justify-between gap-2 overflow-hidden text-caption">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="font-semibold text-secondary truncate">Excel / 原始数据列</span>
                   {result.detectedColumns > 1 && (
                     <Select
                       controlSize="sm"
+                      className="w-[100px] shrink-0"
                       value={effectiveColumnIndex}
                       onChange={(e) => patchOptions({ columnIndex: Number(e.target.value) })}
                       title="检测到从 Excel 复制了多列，选择要提取哪一列"
@@ -713,14 +715,14 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
               />
 
-              <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">
-                <span>
+              <div className="mv-plugin-statusbar h-8 shrink-0 px-3 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums overflow-hidden">
+                <span className="min-w-0 truncate">
                   有效 {result.items.length.toLocaleString()} 条
                   {result.removedDuplicates > 0
                     ? `（原 ${result.rawCount.toLocaleString()} 条，已去重 ${result.removedDuplicates} 条）`
                     : ''}
                 </span>
-                {result.detectedColumns > 1 && <span>检测到 {result.detectedColumns} 列 TSV</span>}
+                {result.detectedColumns > 1 && <span className="shrink-0 whitespace-nowrap">检测到 {result.detectedColumns} 列 TSV</span>}
               </div>
             </div>
           }
@@ -789,6 +791,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                   readOnly
                   value={result.output}
                   spellCheck={false}
+                  onFocus={(e) => e.currentTarget.select()}
                   className={`flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
                     wrapOutput ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
                   }`}
@@ -815,9 +818,9 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 </div>
               )}
 
-              <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">
-                <span>{result.output.length.toLocaleString()} 字符</span>
-                <span>点击右侧结果区自动全选</span>
+              <div className="mv-plugin-statusbar h-8 shrink-0 px-3 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums overflow-hidden">
+                <span className="shrink-0 whitespace-nowrap">{result.output.length.toLocaleString()} 字符</span>
+                <span className="min-w-0 truncate">点击右侧结果区自动全选</span>
               </div>
             </div>
           }

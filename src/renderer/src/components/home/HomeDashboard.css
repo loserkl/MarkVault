@@ -188,7 +188,6 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
   min-height: 40px;
   padding: 6px 8px;
   margin-inline: -8px;
@@ -253,6 +252,10 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--mv-text-tertiary);
+}
+
+.mv-home-row-time.text-danger {
+  color: var(--mv-fill-danger);
 }
 
 .mv-home-inline-empty {
@@ -445,12 +448,14 @@
 }
 
 .mv-home-metrics dd {
-  font-size: 18px;
+  font-size: clamp(14px, 1.6vw, 18px);
   line-height: 24px;
   font-weight: 600;
   color: var(--mv-text-primary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mv-home-metrics small {

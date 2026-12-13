@@ -103,9 +103,14 @@ export function WidgetMemos({
         </Card>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-footnote font-semibold text-secondary">今天的闪念</h3>
-          <Button variant="link" onClick={() => void openToday()}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-footnote font-semibold text-secondary truncate">今天的闪念</h3>
+            <p className="text-caption text-tertiary truncate">
+              与主软件共用 · 日常日记 / {summary?.title ?? '今日日记'}
+            </p>
+          </div>
+          <Button variant="link" className="shrink-0" onClick={() => void openToday()}>
             打开日记
           </Button>
         </div>

@@ -1530,7 +1530,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-8 mb-[10px] bg-window">
+          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-8 bg-window">
             <div key={tab} className={`space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
               {tabLoadErrors[tab] && (
                 <div
@@ -2097,8 +2097,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Card 2: Remote Repo */}
                   <SettingsGroup title="远程仓库">
                     <div className="p-4 space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="sm:col-span-2">
+                      <div className="flex flex-wrap gap-3">
+                        <div className="flex-[2_1_240px] min-w-0">
                           <TextField
                             label="仓库地址"
                             value={gitCfg.remoteUrl}
@@ -2107,15 +2107,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             error={isUrlIssue ? '请检查远程仓库地址是否正确' : undefined}
                           />
                         </div>
-                        <TextField
-                          label="分支"
-                          value={gitCfg.branch}
-                          onChange={(e) => setGitCfg({ ...gitCfg, branch: e.target.value })}
-                          placeholder="main"
-                        />
+                        <div className="flex-[1_1_120px] min-w-0">
+                          <TextField
+                            label="分支"
+                            value={gitCfg.branch}
+                            onChange={(e) => setGitCfg({ ...gitCfg, branch: e.target.value })}
+                            placeholder="main"
+                          />
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid mv-sheet-grid-3 gap-3">
                         <Select
                           label="认证方式"
                           value={gitCfg.authType}
@@ -2337,7 +2339,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           {logs.length === 0 ? (
                             <div className="py-4 text-center text-caption text-tertiary">暂无同步记录</div>
                           ) : (
-                            <div className="max-h-48 overflow-y-auto rounded-md border border-separator">
+                            <div className="max-h-48 overflow-auto mv-thin-scroll rounded-md border border-separator">
                               <table className="w-full text-caption border-collapse">
                                 <thead>
                                   <tr className="bg-sidebar text-secondary text-left border-b border-separator">
@@ -2462,7 +2464,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingsGroup>
                   )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid mv-sheet-grid-4 gap-3">
                     <StatTile label="笔记" value={String(stats.noteCount)} />
                     <StatTile
                       label="数据库快照"
@@ -3129,8 +3131,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
 
                     {updateStatus?.phase === 'ready-to-restart' && (
-                      <div className="px-4 py-3 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-footnote text-emerald-700 dark:text-emerald-300">
+                      <div className="px-4 py-3 bg-success-soft flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-footnote text-success">
                           <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                           <span>
                             v{updateStatus.latestVersion} 已校验并安装完成，重启后即可使用新版本。
@@ -3148,7 +3150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
 
                     {updateStatus?.phase === 'available-full' && (
-                      <div className="px-4 py-3.5 bg-amber-500/10 space-y-2.5">
+                      <div className="px-4 py-3.5 bg-warning-soft space-y-2.5">
                         <div className="text-body font-semibold text-primary">
                           发现大版本更新 v{updateStatus.latestVersion}
                         </div>
@@ -3269,7 +3271,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       control={
                         <div className="flex items-center gap-2.5">
                           {networkAudit?.strictOfflineMode && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-success-soft text-success whitespace-nowrap">
                               <WifiOff className="w-3 h-3" strokeWidth={2} />
                               已断网保护
                             </span>
@@ -3332,13 +3334,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
 
                       {!networkAudit || networkAudit.entries.length === 0 ? (
-                        <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-start gap-2.5">
+                        <div className="p-3.5 rounded-lg bg-success-soft border border-success/20 flex items-start gap-2.5">
                           <ShieldCheck
-                            className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                            className="w-4 h-4 text-success shrink-0 mt-0.5"
                             strokeWidth={1.75}
                           />
                           <div className="space-y-1">
-                            <div className="text-footnote font-medium text-emerald-800 dark:text-emerald-200">
+                            <div className="text-footnote font-medium text-success">
                               本次运行至今 0 次外部网络请求
                             </div>
                             <p className="text-caption text-secondary leading-relaxed">
@@ -3373,18 +3375,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     <span className="text-tertiary">{entry.path}</span>
                                   </span>
                                   {entry.outcome === 'blocked-offline' ? (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium shrink-0">
+                                    <span className="px-1.5 py-0.5 rounded-full bg-warning-soft text-warning font-medium shrink-0">
                                       已离线拦截
                                     </span>
                                   ) : entry.outcome === 'error' ? (
                                     <span
-                                      className="px-1.5 py-0.5 rounded-full bg-danger/15 text-danger font-medium shrink-0"
+                                      className="px-1.5 py-0.5 rounded-full bg-danger-soft text-danger font-medium shrink-0"
                                       title={entry.detail}
                                     >
                                       失败
                                     </span>
                                   ) : (
-                                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono shrink-0">
+                                    <span className="px-1.5 py-0.5 rounded-full bg-success-soft text-success font-mono shrink-0">
                                       {entry.statusCode ? `HTTP ${entry.statusCode}` : 'OK'}
                                     </span>
                                   )}

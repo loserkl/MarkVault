@@ -744,7 +744,7 @@ export const StandalonePluginHost: React.FC = () => {
 
     return (
       <div className="fixed inset-0 flex flex-col bg-window">
-        <div className="mv-dialog-heading titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
+        <div className="mv-dialog-heading titlebar-drag h-[42px] shrink-0 px-4 border-b border-separator flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-headline text-primary">
             <Puzzle className="w-4 h-4 text-accent" strokeWidth={1.75} />
             <span>独立插件窗口</span>

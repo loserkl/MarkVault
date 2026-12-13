@@ -109,8 +109,9 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
       toolbar={
         <div className="w-full space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex-1 min-w-60">
+            <div className="flex-1 min-w-[180px]">
               <TextField
+                controlSize="sm"
                 value={pattern}
                 onChange={(e) => setPattern(e.target.value)}
                 placeholder="输入正则表达式（无需首尾 /）"
@@ -124,8 +125,9 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
                 </FilterChip>
               ))}
             </div>
-            <div className="w-48">
+            <div className="w-44">
               <TextField
+                controlSize="sm"
                 value={replaceTpl}
                 onChange={(e) => setReplaceTpl(e.target.value)}
                 placeholder="可选：替换模板（如 $1）"
@@ -133,13 +135,13 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
               />
             </div>
             <Button
-              size="xs"
+              size="sm"
               variant="secondary"
               icon={
                 copiedKey === 'pat' ? (
-                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                  <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
                 ) : (
-                  <Copy className="w-3 h-3" strokeWidth={1.75} />
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
                 )
               }
               onClick={() => void copyText(`/${pattern}/${flags}`, 'pat', `已复制 /${pattern}/${flags}`)}
@@ -147,7 +149,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
               {copiedKey === 'pat' ? '已复制' : '复制正则'}
             </Button>
           </div>
-          <div className="flex items-center gap-1 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap max-h-[68px] overflow-y-auto mv-thin-scroll py-0.5">
             {REGEX_PRESETS.map((p) => (
               <FilterChip
                 key={p.id}
@@ -165,7 +167,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        <span>
+        <span className="truncate">
           {evaluating
             ? '正在后台线程安全匹配…'
             : evalRes.valid
@@ -175,6 +177,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
       }
       actions={
         <TextResultActions
+          compact
           text={replaceTpl ? evalRes.replaced : allMatchesText}
           title={replaceTpl ? '正则替换结果' : '正则命中列表'}
           tool={tool}
@@ -254,16 +257,21 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
                     onClick={() => void copyText(m.value, `match-${idx}`, `已复制第 #${idx + 1} 条命中`)}
                     className="rounded-lg border border-separator/70 bg-elevated/70 hover:border-accent/40 p-2.5 space-y-1 text-caption cursor-pointer transition-colors"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-tertiary">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="shrink-0 whitespace-nowrap font-mono text-tertiary">
                         #{idx + 1} @ {m.index}
                       </span>
-                      <code className="font-mono text-primary font-semibold break-all">{m.value}</code>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <code className="font-mono text-primary font-semibold break-all text-right">{m.value}</code>
+                        {copiedKey === `match-${idx}` && (
+                          <Check className="w-3 h-3 text-success shrink-0" strokeWidth={2} />
+                        )}
+                      </div>
                     </div>
                     {m.groups.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-0.5">
                         {m.groups.map((g, gIdx) => (
-                          <span key={gIdx} className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-secondary">
+                          <span key={gIdx} className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-secondary break-all max-w-full">
                             ${gIdx + 1}: {g || '(空)'}
                           </span>
                         ))}

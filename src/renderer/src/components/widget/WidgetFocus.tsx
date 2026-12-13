@@ -32,7 +32,7 @@ function FocusClock({ focus, paused, visible, sessions }: {
       >
         <div className="flex h-full w-full flex-col items-center justify-center rounded-full bg-window">
           <span className="text-display tabular-nums font-semibold tracking-tight">{formatFocusCountdown(seconds)}</span>
-          <span className="text-footnote text-tertiary mt-1">{status}</span>
+          <span className="max-w-[116px] truncate px-1 text-center text-caption text-tertiary mt-1" title={status}>{status}</span>
         </div>
       </div>
     </div>

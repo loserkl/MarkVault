@@ -17,7 +17,7 @@ import {
   WrapText
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import { Button, IconButton, PluginSheet, SegmentedControl, StandalonePluginContext } from '../ui'
+import { Button, formatShortcut, IconButton, PluginSheet, SegmentedControl, StandalonePluginContext } from '../ui'
 import { executeSandboxedScriptPlugin, executeTransformPlugin } from '../utils/pluginRuntime'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
@@ -314,6 +314,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             onOpenPluginCenter={onOpenPluginCenter}
           />
           <SegmentedControl<'split' | 'first' | 'second'>
+            size="sm"
             value={splitMode}
             onChange={setSplitMode}
             options={[
@@ -350,7 +351,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             {activePlugin.kind === 'script' && (
               <Button
                 variant="secondary"
@@ -431,8 +432,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           mode={splitMode}
           first={
             <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-              <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
-                <span className="font-semibold">输入内容</span>
+              <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                <span className="font-semibold min-w-0 truncate">输入内容</span>
                 <div className="flex items-center gap-1">
                   {displayOutput && (
                     <IconButton
@@ -477,16 +478,17 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           }
           second={
             <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-              <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption text-secondary">
-                <span className="font-semibold shrink-0">
+              <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                <span className="font-semibold min-w-0 truncate">
                   实时输出结果 {running ? '（运行中…）' : ''}
                 </span>
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {!execResult.ok && !renderFullError && (
-                    <span className="text-caption text-warning truncate">保留上次结果…</span>
+                    <span className="text-caption text-warning whitespace-nowrap">保留上次结果…</span>
                   )}
                   {outLang !== 'text' && (
                     <SegmentedControl<'highlight' | 'raw'>
+                      size="sm"
                       value={outputView}
                       onChange={setOutputView}
                       options={[
@@ -536,29 +538,29 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         />
 
         {/* Bottom Status Bar */}
-        <div className="h-8 shrink-0 px-3.5 border-t border-separator/70 bg-window flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums">
-          <div className="flex items-center gap-2 min-w-0 truncate">
-            <span>输入 {input.length.toLocaleString()} 字符 · {input ? input.split('\n').length : 0} 行</span>
+        <div className="h-8 shrink-0 px-3.5 border-t border-separator/70 bg-window flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums overflow-hidden">
+          <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+            <span className="shrink-0 whitespace-nowrap">输入 {input.length.toLocaleString()} 字符 · {input ? input.split('\n').length : 0} 行</span>
             {execResult.ok && (
               <>
-                <span className="opacity-40">·</span>
-                <span>输出 {execResult.output.length.toLocaleString()} 字符</span>
+                <span className="shrink-0 opacity-40">·</span>
+                <span className="shrink-0 whitespace-nowrap">输出 {execResult.output.length.toLocaleString()} 字符</span>
                 {execResult.info && (
                   <>
-                    <span className="opacity-40">·</span>
-                    <span className="truncate">{execResult.info}</span>
+                    <span className="shrink-0 opacity-40">·</span>
+                    <span className="min-w-0 truncate">{execResult.info}</span>
                   </>
                 )}
               </>
             )}
             {elapsedMs !== null && (
               <>
-                <span className="opacity-40">·</span>
-                <span>{elapsedMs} ms</span>
+                <span className="shrink-0 opacity-40">·</span>
+                <span className="shrink-0 whitespace-nowrap">{elapsedMs} ms</span>
               </>
             )}
           </div>
-          <span className="shrink-0">⌘↵ 复制结果</span>
+          <span className="shrink-0 whitespace-nowrap">{formatShortcut('Mod+Enter')} 复制结果</span>
         </div>
       </div>
     </PluginSheet>

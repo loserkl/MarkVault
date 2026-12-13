@@ -25,6 +25,38 @@ import type {
 } from '../../shared/types'
 import type { UpdatePreferences } from '../../shared/updateTypes'
 import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
+import { MEMORY_POLICY_PROFILES } from './memoryManager'
+
+export interface HistoryRetentionConfig {
+  screenshotMaxItems: number
+  screenshotMaxBytes: number
+  clipboardMaxItems: number
+  clipboardMaxTotalChars: number
+}
+
+function defaultHistoryRetentionForPolicy(policy: MemoryPolicy): HistoryRetentionConfig {
+  const profile = MEMORY_POLICY_PROFILES[policy] ?? MEMORY_POLICY_PROFILES.balanced
+  return {
+    screenshotMaxItems: profile.screenshotMaxItems,
+    screenshotMaxBytes: profile.screenshotMaxBytes,
+    clipboardMaxItems: profile.clipboardMaxItems,
+    clipboardMaxTotalChars: profile.clipboardMaxTotalChars
+  }
+}
+
+function normalizeHistoryRetention(
+  raw: Partial<HistoryRetentionConfig> | undefined,
+  fallback: HistoryRetentionConfig
+): HistoryRetentionConfig {
+  const clampInt = (v: unknown, min: number, max: number, fb: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.round(v))) : fb
+  return {
+    screenshotMaxItems: clampInt(raw?.screenshotMaxItems, 1, 32, fallback.screenshotMaxItems),
+    screenshotMaxBytes: clampInt(raw?.screenshotMaxBytes, 2 * 1024 * 1024, 128 * 1024 * 1024, fallback.screenshotMaxBytes),
+    clipboardMaxItems: clampInt(raw?.clipboardMaxItems, 16, 200, fallback.clipboardMaxItems),
+    clipboardMaxTotalChars: clampInt(raw?.clipboardMaxTotalChars, 800_000, 32_000_000, fallback.clipboardMaxTotalChars)
+  }
+}
 
 export interface SecretCryptoAdapter {
   isAvailable(): boolean
@@ -72,6 +104,7 @@ interface PersistedAppConfig {
   }
   notificationPrefs?: NotificationPreferences
   memoryPolicy?: MemoryPolicy
+  historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
   privacyNetwork?: PrivacyNetworkConfig
   aiConfig?: {
@@ -148,15 +181,25 @@ export class ConfigStore {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedAppConfig>
       const normalizedTheme = normalizeThemeMode(parsed.theme)
       const themeMigrated = typeof parsed.theme === 'string' && parsed.theme !== normalizedTheme
+      // Existing installation upgrade: inherit pre-upgrade memoryPolicy's history capacity once
+      // and store it independently so future memoryPolicy switches never shrink history.
+      const legacyPolicy: MemoryPolicy =
+        parsed.memoryPolicy === 'eco' || parsed.memoryPolicy === 'performance'
+          ? parsed.memoryPolicy
+          : 'balanced'
+      const retentionFallback = defaultHistoryRetentionForPolicy(legacyPolicy)
+      const hadSavedRetention = Boolean(parsed.historyRetention && typeof parsed.historyRetention === 'object')
+      const historyRetention = normalizeHistoryRetention(parsed.historyRetention, retentionFallback)
       return {
         config: {
           ...defaults,
           ...parsed,
           theme: normalizedTheme,
+          historyRetention,
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
           vaultGitConfigs: parsed.vaultGitConfigs || {}
         },
-        migrated: themeMigrated
+        migrated: themeMigrated || !hadSavedRetention
       }
     } catch {
       return { config: defaults, migrated: false }
@@ -198,6 +241,19 @@ export class ConfigStore {
     return changed
   }
 
+  public getHistoryRetentionConfig(): HistoryRetentionConfig {
+    const fallback = defaultHistoryRetentionForPolicy('balanced')
+    return normalizeHistoryRetention(this.data.historyRetention, fallback)
+  }
+
+  public setHistoryRetentionConfig(patch: Partial<HistoryRetentionConfig>): HistoryRetentionConfig {
+    const current = this.getHistoryRetentionConfig()
+    const next = normalizeHistoryRetention({ ...current, ...patch }, current)
+    this.data.historyRetention = next
+    this.save()
+    return next
+  }
+
   public getMemoryPolicy(): MemoryPolicy {
     const raw = this.data.memoryPolicy
     if (raw === 'eco' || raw === 'balanced' || raw === 'performance') return raw
@@ -207,6 +263,11 @@ export class ConfigStore {
   public setMemoryPolicy(policy: MemoryPolicy): MemoryPolicy {
     const valid: MemoryPolicy =
       policy === 'eco' || policy === 'performance' ? policy : 'balanced'
+    // Lock in independent history retention before changing policy on fresh installs
+    // so switching memoryPolicy never alters history capacity even across restarts.
+    if (!this.data.historyRetention) {
+      this.data.historyRetention = defaultHistoryRetentionForPolicy(this.getMemoryPolicy())
+    }
     if (this.data.memoryPolicy !== valid) {
       this.data.memoryPolicy = valid
       this.save()

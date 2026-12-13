@@ -24,22 +24,31 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const [composing, setComposing] = useState(false)
   const [choosing, setChoosing] = useState(false)
   const [refreshSeq, setRefreshSeq] = useState(0)
+  const [rehydrateSeq, setRehydrateSeq] = useState(0)
+  const [resultsEvicted, setResultsEvicted] = useState(false)
   const [shortcutOpen, setShortcutOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const resultRef = useRef(result)
   resultRef.current = result
+  const composingRef = useRef(composing)
+  composingRef.current = composing
+  const queryRef = useRef(query)
+  queryRef.current = query
+  const resultsEvictedRef = useRef(resultsEvicted)
+  resultsEvictedRef.current = resultsEvicted
   const listId = useId()
   const items = result?.items ?? []
   const selected = items[activeIndex]
   const actionLabel = selected?.kind === 'file' ? '定位' : '打开'
-  const pending = visible && !composing && Boolean(query.trim()) && result === null && !error
+  const pending = visible && !composing && !resultsEvicted && Boolean(query.trim()) && result === null && !error
   const plugin = tool.plugins.find(({ manifest }) => manifest.id === tool.pluginId)?.manifest
 
   const clearResult = useCallback(() => {
     setResult(null)
     setError('')
     setActiveIndex(0)
+    setResultsEvicted(false)
   }, [])
 
   const resetSearch = useCallback(() => {
@@ -65,14 +74,33 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         }
       },
       trim: (mode) => {
-        if (mode === 'deep' && !document.hasFocus()) resetSearch()
+        // Never wipe user's query or active IME composition; on unfocused deep trim release only re-queryable results
+        if (mode === 'deep' && !document.hasFocus() && !composingRef.current) {
+          if (resultRef.current) {
+            setResult(null)
+            setActiveIndex(0)
+            setResultsEvicted(true)
+          }
+        }
       }
     })
   }, [resetSearch, visible])
 
   useEffect(() => {
+    if (!visible || !resultsEvicted) return
+    const rehydrateOnFocus = () => {
+      if (resultsEvictedRef.current && !composingRef.current && queryRef.current.trim()) {
+        setResultsEvicted(false)
+        setRehydrateSeq((n) => n + 1)
+      }
+    }
+    window.addEventListener('focus', rehydrateOnFocus)
+    return () => window.removeEventListener('focus', rehydrateOnFocus)
+  }, [resultsEvicted, visible])
+
+  useEffect(() => {
     const text = query.trim()
-    if (!visible || composing || !text) return
+    if (!visible || composing || resultsEvicted || !text) return
     let current = true
     let running = false
     const forceRefresh = refreshSeq > 0
@@ -93,7 +121,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       window.clearTimeout(timer)
       if (running) void window.api.cancelWorkbenchJob().catch(() => undefined)
     }
-  }, [composing, directory, query, refreshSeq, visible])
+  }, [composing, directory, query, refreshSeq, rehydrateSeq, resultsEvicted, visible])
 
   const changeQuery = (value: string) => {
     if (value === query) return
@@ -247,10 +275,12 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             )
           })}
         </div>
-        {!items.length && (error || pending || result) && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-footnote text-secondary">
+        {!items.length && (
+          <div
+            className={`${error ? 'select-text' : 'pointer-events-none'} absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-footnote text-secondary`}
+          >
             {error ? (
-              <p role="alert">{error}</p>
+              <p role="alert" className="text-danger max-w-md break-words">{error}</p>
             ) : pending ? (
               <p>正在索引并搜索…</p>
             ) : result ? (
@@ -258,12 +288,14 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 <p>{result.limited ? '当前范围索引未覆盖全部系统目录，可选择目录缩小范围再试' : '没有匹配结果'}</p>
                 {!directory && <p className="text-caption text-tertiary">支持空格分隔多关键词；如需查找系统底层目录，可点击「选择目录」。</p>}
               </>
-            ) : null}
+            ) : (
+              <p className="text-caption text-tertiary">输入文件名或关键词开始快速检索，支持空格分隔多个条件</p>
+            )}
           </div>
         )}
       </div>
 
-      <div className="mv-plugin-statusbar flex min-h-[38px] shrink-0 items-center justify-between gap-2 px-3.5 py-1.5">
+      <div className="mv-plugin-statusbar flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-2 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-caption text-secondary" aria-live="polite">
           {result && <span>{items.length} 项{result.limited ? ' · 部分结果' : ''}</span>}
           {selected && <span>↑ ↓ 选择 · Enter {actionLabel}</span>}

@@ -22,12 +22,14 @@ const EMPTY_PLUGINS: InstalledPluginRecord[] = []
 
 export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.memo(
   ({ plugins = EMPTY_PLUGINS, activeId, compact = false, onSwitchPlugin, onOpenPluginCenter }) => {
-    const [menuOpen, setMenuOpen] = useState(false)
+    const [menuScope, setMenuScope] = useState<'overflow' | 'all' | null>(null)
     const [filterQuery, setFilterQuery] = useState('')
     const moreBtnRef = useRef<HTMLButtonElement | null>(null)
+    const collapsedBtnRef = useRef<HTMLButtonElement | null>(null)
+    const menuOpen = menuScope !== null
 
     useEffect(() => {
-      setMenuOpen(false)
+      setMenuScope(null)
       setFilterQuery('')
     }, [activeId])
 
@@ -54,10 +56,11 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
       return enabledPlugins.filter((p) => !quickIds.has(p.manifest.id))
     }, [enabledPlugins, quickPills])
     const hasOverflow = overflowPlugins.length > 0
-    const filteredOverflow = useMemo(() => {
+    const menuPlugins = menuScope === 'all' ? enabledPlugins : overflowPlugins
+    const filteredMenuPlugins = useMemo(() => {
       const q = filterQuery.trim().toLowerCase()
-      if (!q) return overflowPlugins
-      return overflowPlugins.filter((rec) => {
+      if (!q) return menuPlugins
+      return menuPlugins.filter((rec) => {
         const { name, shortName, description, id } = rec.manifest
         return (
           name.toLowerCase().includes(q) ||
@@ -66,7 +69,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
           id.toLowerCase().includes(q)
         )
       })
-    }, [overflowPlugins, filterQuery])
+    }, [menuPlugins, filterQuery])
     const activeInOverflow = useMemo(
       () => overflowPlugins.some((p) => p.manifest.id === activeId),
       [overflowPlugins, activeId]
@@ -74,8 +77,15 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
 
     if (!onSwitchPlugin && !onOpenPluginCenter) return null
 
+    const menuAnchor = menuScope === 'all' ? collapsedBtnRef.current : moreBtnRef.current
+
     return (
-      <div role="group" aria-label="切换工具" className="mv-plugin-switcher inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg p-0.5 mv-thin-scroll">
+      <div
+        role="group"
+        aria-label="切换工具"
+        data-compact={compact ? 'true' : undefined}
+        className="mv-plugin-switcher inline-flex shrink-0 items-center gap-0.5 rounded-lg p-0.5"
+      >
         {quickPills.map((rec) => {
           const isActive = rec.manifest.id === activeId
           const label = rec.manifest.shortName || rec.manifest.name
@@ -94,7 +104,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 onClick={() => {
                   if (!isActive) onSwitchPlugin?.(rec.manifest.id)
                 }}
-                className={`px-2 text-caption rounded-md ${
+                className={`mv-plugin-switcher-pill px-2 text-caption rounded-md ${
                   isActive
                     ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-primary hover:text-primary shadow-card border border-separator/80 font-semibold'
                     : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
@@ -118,7 +128,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               onClick={() => {
                 if (activeId !== 'plugin-center') onOpenPluginCenter()
               }}
-              className={`px-2 text-caption rounded-md ${
+              className={`mv-plugin-switcher-pill px-2 text-caption rounded-md ${
                 activeId === 'plugin-center'
                   ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
                   : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
@@ -131,93 +141,122 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
         )}
 
         {hasOverflow && (
-          <>
-            <Tooltip label={`切换其余 ${overflowPlugins.length} 个插件`}>
-              <Button
-                variant="plain"
-                size="xs"
-                ref={moreBtnRef}
-                type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-expanded={menuOpen}
-                aria-label="更多插件"
-                className={`px-1.5 gap-0.5 text-caption rounded-md ${
-                  menuOpen || activeInOverflow
-                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
-                    : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
-                }`}
-              >
-                <span className="text-caption tabular-nums opacity-85">+{overflowPlugins.length}</span>
-                <ChevronDown
-                  className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuOpen ? 'rotate-180' : ''}`}
-                  strokeWidth={2}
-                />
-              </Button>
-            </Tooltip>
-
-            <PortalMenu
-              open={menuOpen}
-              anchorEl={moreBtnRef.current}
-              align="right"
-              widthClass="w-64"
-              onClose={() => setMenuOpen(false)}
+          <Tooltip label={`切换其余 ${overflowPlugins.length} 个插件`}>
+            <Button
+              variant="plain"
+              size="xs"
+              ref={moreBtnRef}
+              type="button"
+              onClick={() => setMenuScope((prev) => (prev === 'overflow' ? null : 'overflow'))}
+              aria-expanded={menuScope === 'overflow'}
+              aria-label="更多插件"
+              className={`mv-plugin-switcher-pill px-1.5 gap-0.5 text-caption rounded-md ${
+                menuScope === 'overflow' || activeInOverflow
+                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                  : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
+              }`}
             >
-              {overflowPlugins.length > 6 && (
-                <div className="px-2 pt-1.5 pb-1">
-                  <div className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-subtle border border-separator/80 focus-within:border-accent/60">
-                    <Search className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-                    <input
-                      type="text"
-                      value={filterQuery}
-                      onChange={(e) => setFilterQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && filteredOverflow.length > 0) {
-                          e.preventDefault()
-                          const target = filteredOverflow[0].manifest.id
-                          setMenuOpen(false)
-                          if (target !== activeId) onSwitchPlugin?.(target)
-                        }
-                      }}
-                      placeholder={`搜索 ${overflowPlugins.length} 个插件…`}
-                      className="w-full bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-              <MenuSection title={filterQuery.trim() ? `匹配插件 (${filteredOverflow.length})` : `更多已启用插件 (${overflowPlugins.length})`} />
-              {filteredOverflow.length === 0 ? (
-                <div className="px-3 py-3 text-center text-caption text-tertiary">没有匹配的插件</div>
-              ) : (
-                filteredOverflow.map((rec) => (
-                  <MenuItem
-                    key={rec.manifest.id}
-                    icon={<PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={rec.manifest.id === activeId} />}
-                    label={rec.manifest.name}
-                    shortcut={rec.manifest.shortcut}
-                    checked={rec.manifest.id === activeId}
-                    onSelect={() => {
-                      if (rec.manifest.id !== activeId) onSwitchPlugin?.(rec.manifest.id)
-                    }}
-                  />
-                ))
-              )}
-              {onOpenPluginCenter && (
-                <>
-                  <MenuSeparator />
-                  <MenuItem
-                    icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    label="插件中心（管理与市场）…"
-                    shortcut={shortcut('plugins')}
-                    checked={activeId === 'plugin-center'}
-                    onSelect={() => {
-                      if (activeId !== 'plugin-center') onOpenPluginCenter()
-                    }}
-                  />
-                </>
-              )}
-            </PortalMenu>
-          </>
+              <span className="text-caption tabular-nums opacity-85">+{overflowPlugins.length}</span>
+              <ChevronDown
+                className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuScope === 'overflow' ? 'rotate-180' : ''}`}
+                strokeWidth={2}
+              />
+            </Button>
+          </Tooltip>
         )}
+
+        <Tooltip label="切换插件或打开插件中心">
+          <Button
+            variant="plain"
+            size="xs"
+            ref={collapsedBtnRef}
+            type="button"
+            onClick={() => setMenuScope((prev) => (prev === 'all' ? null : 'all'))}
+            aria-expanded={menuScope === 'all'}
+            aria-label="切换插件"
+            className={`mv-plugin-switcher-collapsed px-1.5 gap-0.5 text-caption rounded-md ${
+              menuScope === 'all'
+                ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
+            }`}
+          >
+            <Puzzle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+            <ChevronDown
+              className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuScope === 'all' ? 'rotate-180' : ''}`}
+              strokeWidth={2}
+            />
+          </Button>
+        </Tooltip>
+
+        <PortalMenu
+          open={menuOpen}
+          anchorEl={menuAnchor}
+          align="right"
+          widthClass="w-64"
+          onClose={() => setMenuScope(null)}
+        >
+          {menuPlugins.length > 6 && (
+            <div className="px-2 pt-1.5 pb-1">
+              <div className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-subtle border border-separator/80 focus-within:border-accent/60">
+                <Search className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
+                <input
+                  type="text"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && filteredMenuPlugins.length > 0) {
+                      e.preventDefault()
+                      const target = filteredMenuPlugins[0].manifest.id
+                      setMenuScope(null)
+                      if (target !== activeId) onSwitchPlugin?.(target)
+                    }
+                  }}
+                  placeholder={`搜索 ${menuPlugins.length} 个插件…`}
+                  className="w-full bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+          <MenuSection
+            title={
+              filterQuery.trim()
+                ? `匹配插件 (${filteredMenuPlugins.length})`
+                : menuScope === 'all'
+                  ? `切换已启用插件 (${menuPlugins.length})`
+                  : `更多已启用插件 (${menuPlugins.length})`
+            }
+          />
+          {filteredMenuPlugins.length === 0 ? (
+            <div className="px-3 py-3 text-center text-caption text-tertiary">没有匹配的插件</div>
+          ) : (
+            filteredMenuPlugins.map((rec) => (
+              <MenuItem
+                key={rec.manifest.id}
+                icon={<PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={rec.manifest.id === activeId} />}
+                label={rec.manifest.name}
+                shortcut={rec.manifest.shortcut}
+                checked={rec.manifest.id === activeId}
+                onSelect={() => {
+                  if (rec.manifest.id !== activeId) onSwitchPlugin?.(rec.manifest.id)
+                }}
+              />
+            ))
+          )}
+          {onOpenPluginCenter && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="插件中心（管理与市场）…"
+                shortcut={shortcut('plugins')}
+                checked={activeId === 'plugin-center'}
+                onSelect={() => {
+                  if (activeId !== 'plugin-center') onOpenPluginCenter()
+                }}
+              />
+            </>
+          )}
+        </PortalMenu>
       </div>
     )
   }

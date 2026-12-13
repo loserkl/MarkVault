@@ -5,10 +5,15 @@ import type {
   AppMemoryStats,
   MemoryPolicy,
   MemoryReleaseMode,
+  MemoryReleaseObservationRecord,
   MemoryReleaseResult,
   MemoryReleaseTarget,
   MemorySubsystemsStats,
-  OsMemoryPressure
+  MemoryTrimMeta,
+  MemoryTrimWindowReceipt,
+  OsMemoryPressure,
+  PostTrimDbLatencySample,
+  WorkingSetObservation
 } from '../../shared/types'
 
 export interface ProcessMetricSample {
@@ -92,18 +97,43 @@ export const MEMORY_POLICY_PROFILES: Record<MemoryPolicy, MemoryPolicyProfile> =
   }
 }
 
+export interface MemoryActivitySnapshot {
+  mainWindowVisible: boolean
+  visibleStandalonePluginCount: number
+  syncInProgress: boolean
+  activeWorkbenchJobCount?: number
+}
+
+export interface MemoryReleaseOptions {
+  hiddenWindowsOnly?: boolean
+}
+
 export interface MemoryManagerDeps {
   initialPolicy?: MemoryPolicy
+  confirmResampleDelayMs?: number
+  backgroundSyncDeferMs?: number
+  postObservation1sMs?: number
+  postObservation5sMs?: number
   getAppMetrics: (includeProcessDetails?: boolean) => ProcessMetricSample[]
   getProcessMemoryUsage: () => NodeJS.MemoryUsage
   getSystemMemory?: () => { totalBytes: number; freeBytes: number }
   getWindowCount: () => number
+  getActivityState?: () => MemoryActivitySnapshot
   getScreenshotMemoryStats: () => {
     historyCount: number
     historyBytes: number
+    historyDiskBytes?: number
     pinBytes?: number
     activePinCount: number
   }
+  getClipboardMemoryStats?: () => {
+    itemCount: number
+    imageCount: number
+    inMemoryBytes: number
+    diskBlobCount: number
+    diskBlobBytes: number
+  }
+  getOcrDiskBytes?: () => number
   getSqliteMemoryStats?: () => {
     dbCount: number
     pageCacheBytes: number
@@ -119,7 +149,8 @@ export interface MemoryManagerDeps {
     alertAlive: boolean
   }
   reclaimDatabaseMemory: (mode?: MemoryReleaseMode) => Promise<number> | number
-  clearSessionCaches: (deep: boolean) => Promise<void>
+  clearSessionCaches: (clearHttpCache: boolean) => Promise<void>
+  clearFolderSearchCache?: () => Promise<number> | number
   destroyIdleAuxWindows: (release: {
     reason: MemoryReleaseResult['reason']
     mode: MemoryReleaseMode
@@ -127,15 +158,27 @@ export interface MemoryManagerDeps {
   }) => boolean
   disposeIdleSyncWorker?: () => Promise<boolean> | boolean
   triggerMainGc?: () => boolean
-  trimScreenshotHistory: (maxItems: number) => number
+  trimScreenshotHistory: (mode: MemoryReleaseMode) => number
   trimClipboardHistory?: (mode: MemoryReleaseMode) => number
   notifyRendererTrim: (mode: MemoryReleaseMode) => void
+  dispatchRendererTrim?: (
+    mode: MemoryReleaseMode,
+    meta: MemoryTrimMeta
+  ) => Promise<MemoryTrimWindowReceipt[] | void> | MemoryTrimWindowReceipt[] | void
   onPolicyChanged?: (policy: MemoryPolicy, profile: MemoryPolicyProfile) => void
   onAutoTrimmed?: (result: MemoryReleaseResult) => void
 }
 
 const MONITOR_INTERVAL_MS = 45_000
+const DEFAULT_CONFIRM_RESAMPLE_DELAY_MS = 3_000
+const DEFAULT_BACKGROUND_SYNC_DEFER_MS = 15_000
+const DEFAULT_POST_OBSERVATION_1S_MS = 1_000
+const DEFAULT_POST_OBSERVATION_5S_MS = 5_000
+const POLICY_RESAMPLE_DELAY_MS = 50
 const MAX_HISTORY_POINTS = 24
+const MAX_RELEASE_OBSERVATIONS = 24
+const WORKING_SET_SHARED_PAGES_NOTE =
+  '各进程工作集求和，共享页可能重复计入；正值表示上升，负值表示下降。'
 const MIN_SAMPLE_GAP_MS = 10_000
 const MIN_ADAPTIVE_THRESHOLD_BYTES = 240 * 1024 * 1024
 
@@ -268,16 +311,33 @@ export class MemoryManager {
   private policy: MemoryPolicy
   private monitorTimer: ReturnType<typeof setInterval> | null = null
   private backgroundTimer: ReturnType<typeof setTimeout> | null = null
+  private policyResampleTimer: ReturnType<typeof setTimeout> | null = null
   private activeRelease: {
     mode: MemoryReleaseMode
     target: MemoryReleaseTarget
+    hiddenWindowsOnly: boolean
     promise: Promise<MemoryReleaseResult>
   } | null = null
+  private pendingConfirm: {
+    timer: ReturnType<typeof setTimeout>
+    promise: Promise<MemoryReleaseResult | null>
+    resolve: (result: MemoryReleaseResult | null) => void
+    reason: 'pressure' | 'resume'
+  } | null = null
+  private pressureEpisodeLevel: 'none' | 'gentle' | 'deep' = 'none'
+  private consecutiveRecoverySamples = 0
   private lastTrimAt: number | null = null
   private lastFreedBytes = 0
   private lastAutoTrimAt = 0
+  private lastGentleAutoTrimAt = 0
+  private lastDeepAutoTrimAt = 0
   private autoTrimCount = 0
+  private releaseSeq = 0
   private readonly history: AppMemorySample[] = []
+  private readonly releaseObservations: MemoryReleaseObservationRecord[] = []
+  private readonly observationTimers = new Set<ReturnType<typeof setTimeout>>()
+  private pendingPostTrimDbSample: PostTrimDbLatencySample | null = null
+  private readonly postTrimDbLatencies: PostTrimDbLatencySample[] = []
 
   constructor(deps: MemoryManagerDeps) {
     this.deps = deps
@@ -292,13 +352,42 @@ export class MemoryManager {
     const valid: MemoryPolicy =
       nextPolicy === 'eco' || nextPolicy === 'performance' ? nextPolicy : 'balanced'
     this.policy = valid
+    this.cancelPendingConfirm()
+    this.pressureEpisodeLevel = 'none'
+    this.consecutiveRecoverySamples = 0
     const profile = this.getPolicyProfile()
     this.deps.onPolicyChanged?.(valid, profile)
     if (this.backgroundTimer) {
       // Re-arm pending background trim with new policy delay
       this.notifyWindowBackgrounded()
     }
+    // Re-sample asynchronously after policy change when monitoring is active
+    if (this.monitorTimer) {
+      this.cancelPolicyResample()
+      this.policyResampleTimer = setTimeout(() => {
+        this.policyResampleTimer = null
+        void this.checkPressureAndTrim('pressure').catch(() => undefined)
+      }, POLICY_RESAMPLE_DELAY_MS)
+    }
     return valid
+  }
+
+  getPressureEpisodeState(): {
+    highestExecutedLevel: 'none' | 'gentle' | 'deep'
+    consecutiveRecoverySamples: number
+    hasPendingConfirm: boolean
+    hasPendingBackgroundTrim: boolean
+    lastGentleAutoTrimAt: number
+    lastDeepAutoTrimAt: number
+  } {
+    return {
+      highestExecutedLevel: this.pressureEpisodeLevel,
+      consecutiveRecoverySamples: this.consecutiveRecoverySamples,
+      hasPendingConfirm: this.pendingConfirm !== null,
+      hasPendingBackgroundTrim: this.backgroundTimer !== null,
+      lastGentleAutoTrimAt: this.lastGentleAutoTrimAt,
+      lastDeepAutoTrimAt: this.lastDeepAutoTrimAt
+    }
   }
 
   private getSystemMemory(): { totalBytes: number; freeBytes: number } {
@@ -314,6 +403,105 @@ export class MemoryManager {
   getOsMemoryPressure(): OsMemoryPressure {
     const { totalBytes, freeBytes } = this.getSystemMemory()
     return detectOsMemoryPressure(totalBytes, freeBytes)
+  }
+
+  recordPostTrimDbLatency(kind: 'save' | 'search', durationMs: number): void {
+    const sample = this.pendingPostTrimDbSample
+    if (!sample || !Number.isFinite(durationMs) || durationMs < 0) return
+    const rounded = Math.round(durationMs * 100) / 100
+    if (kind === 'save' && sample.nextSaveMs === null) {
+      sample.nextSaveMs = rounded
+    } else if (kind === 'search' && sample.nextSearchMs === null) {
+      sample.nextSearchMs = rounded
+    }
+    if (sample.nextSaveMs !== null && sample.nextSearchMs !== null) {
+      this.pendingPostTrimDbSample = null
+    }
+  }
+
+  getPostTrimDbLatencies(): PostTrimDbLatencySample[] {
+    return this.postTrimDbLatencies.map((s) => ({ ...s }))
+  }
+
+  getReleaseObservations(): MemoryReleaseObservationRecord[] {
+    return this.releaseObservations.map((obs) => ({
+      ...obs,
+      actionsExecuted: obs.actionsExecuted.slice(),
+      cacheEviction: {
+        ...obs.cacheEviction,
+        receipts: obs.cacheEviction.receipts.map((r) => ({ ...r }))
+      },
+      diskBlobs: { ...obs.diskBlobs },
+      workingSet: {
+        note: obs.workingSet.note,
+        before: { ...obs.workingSet.before },
+        after1s: obs.workingSet.after1s ? { ...obs.workingSet.after1s } : null,
+        after5s: obs.workingSet.after5s ? { ...obs.workingSet.after5s } : null
+      }
+    }))
+  }
+
+  private captureWorkingSetObservation(
+    phase: WorkingSetObservation['phase'],
+    baselineTotalBytes?: number
+  ): WorkingSetObservation {
+    const summary = summarizeProcessMetrics(this.deps.getAppMetrics())
+    const mem = this.deps.getProcessMemoryUsage()
+    const totalWorkingSetBytes =
+      summary.totalWorkingSetBytes > 0 ? summary.totalWorkingSetBytes : mem.rss
+    const mainBytes = summary.mainBytes > 0 ? summary.mainBytes : mem.rss
+    return {
+      phase,
+      at: Date.now(),
+      totalWorkingSetBytes,
+      mainBytes,
+      rendererBytes: summary.rendererBytes,
+      gpuBytes: summary.gpuBytes,
+      windowCount: this.deps.getWindowCount(),
+      deltaTotalBytes:
+        typeof baselineTotalBytes === 'number'
+          ? totalWorkingSetBytes - baselineTotalBytes
+          : 0
+    }
+  }
+
+  private scheduleDelayedWorkingSetObservation(
+    record: MemoryReleaseObservationRecord,
+    slot: 'after1s' | 'after5s',
+    delayMs: number
+  ): void {
+    const phase: WorkingSetObservation['phase'] = slot === 'after1s' ? 'after_1s' : 'after_5s'
+    const timer = setTimeout(() => {
+      this.observationTimers.delete(timer)
+      try {
+        record.workingSet[slot] = this.captureWorkingSetObservation(
+          phase,
+          record.workingSet.before.totalWorkingSetBytes
+        )
+      } catch {
+        // ignore metrics error during shutdown
+      }
+    }, Math.max(0, delayMs))
+    timer.unref?.()
+    this.observationTimers.add(timer)
+  }
+
+  private beginPostTrimDbObservation(
+    mode: MemoryReleaseMode,
+    reason: MemoryReleaseResult['reason']
+  ): void {
+    const sample: PostTrimDbLatencySample = {
+      trimAt: Date.now(),
+      mode,
+      reason,
+      nextSaveMs: null,
+      nextSearchMs: null
+    }
+    this.pendingPostTrimDbSample = sample
+    this.postTrimDbLatencies.push(sample)
+    if (this.postTrimDbLatencies.length > 16) {
+      this.postTrimDbLatencies.splice(0, this.postTrimDbLatencies.length - 16)
+    }
   }
 
   getWorkingSetBytes(): number {
@@ -381,8 +569,12 @@ export class MemoryManager {
       screenshots: {
         historyCount: shot.historyCount,
         historyBytes: shot.historyBytes,
+        historyDiskBytes: shot.historyDiskBytes ?? 0,
         pinBytes: shot.pinBytes ?? 0
-      }
+      },
+      ...(this.deps.getClipboardMemoryStats
+        ? { clipboard: this.deps.getClipboardMemoryStats() }
+        : {})
     }
 
     return {
@@ -420,24 +612,41 @@ export class MemoryManager {
   async release(
     mode: MemoryReleaseMode = 'deep',
     reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep' = 'manual',
-    target: MemoryReleaseTarget = 'all'
+    target: MemoryReleaseTarget = 'all',
+    options?: MemoryReleaseOptions
   ): Promise<MemoryReleaseResult> {
+    const hiddenWindowsOnly = Boolean(options?.hiddenWindowsOnly)
     if (this.activeRelease) {
       const active = this.activeRelease
       const subsumesTarget = active.target === 'all' || active.target === target
       const subsumesMode = active.mode === 'deep' || mode === 'gentle'
-      if (subsumesTarget && subsumesMode) {
+      const subsumesScope = !active.hiddenWindowsOnly || hiddenWindowsOnly
+      if (subsumesTarget && subsumesMode && subsumesScope) {
         return active.promise
       }
       // Serialize incompatible concurrent release requests instead of dropping a deeper or different target
       await active.promise.catch(() => undefined)
-      return this.release(mode, reason, target)
+      return this.release(mode, reason, target, options)
     }
 
     const run = (async (): Promise<MemoryReleaseResult> => {
-      const profile = this.getPolicyProfile()
+      const requestId = `trim-${Date.now().toString(36)}-${++this.releaseSeq}`
+      const startedAt = Date.now()
       const before = this.getStats(true)
+      const beforeWsObs: WorkingSetObservation = {
+        phase: 'before',
+        at: startedAt,
+        totalWorkingSetBytes: before.totalWorkingSetBytes,
+        mainBytes: before.mainRssBytes,
+        rendererBytes: before.rendererBytes,
+        gpuBytes: before.gpuBytes,
+        windowCount: before.windowCount,
+        deltaTotalBytes: 0
+      }
       const actions: string[] = []
+      let receipts: MemoryTrimWindowReceipt[] = []
+      let mainReloadableBytesEvicted = 0
+      let folderSearchScopesEvicted = 0
       const runAll = target === 'all'
       const cleanCaches = runAll || target === 'caches'
 
@@ -446,6 +655,7 @@ export class MemoryManager {
         try {
           const shrunkDbs = await this.deps.reclaimDatabaseMemory(mode)
           if (shrunkDbs > 0) {
+            this.beginPostTrimDbObservation(mode, reason)
             actions.push(mode === 'deep' ? '回收 SQLite 页缓存并截断 WAL' : '回收 SQLite 页缓存')
           }
         } catch {
@@ -471,36 +681,40 @@ export class MemoryManager {
         }
       }
 
-      // 3. Tiered renderer cache reclamation (JS LRU caches + Blink webFrame.clearCache)
+      // 3. Tiered renderer cache reclamation (JS LRU caches; Blink image cache cleared only on deep or hidden windows)
       if (cleanCaches || target === 'renderer') {
         try {
-          this.deps.notifyRendererTrim(mode)
+          if (this.deps.dispatchRendererTrim) {
+            const collected = await this.deps.dispatchRendererTrim(mode, {
+              requestId,
+              reason,
+              hiddenWindowsOnly
+            })
+            if (Array.isArray(collected)) {
+              receipts = collected
+            }
+          } else {
+            this.deps.notifyRendererTrim(mode)
+          }
           actions.push(
-            mode === 'deep'
-              ? '清空渲染器 JS 与 Blink 图像缓存'
-              : '裁剪渲染器冷缓存并清理 Blink 缓存'
+            hiddenWindowsOnly
+              ? '裁剪后台隐藏窗口冷缓存（保护可见插件）'
+              : mode === 'deep'
+                ? '清理渲染器可重建缓存与隐藏窗口图像缓存'
+                : '裁剪渲染器过期与超预算冷缓存'
           )
         } catch {
           // ignore
         }
       }
 
-      // 4. Trim screenshot history & unpinned clipboard image buffers (never closes active pins or pinned clipboard items)
+      // 4. Evict reloadable in-memory image buffers only (NEVER deletes screenshot or clipboard history items or disk blobs)
       if (runAll || target === 'screenshots') {
         try {
-          if (mode === 'deep' || target === 'screenshots') {
-            const freedHist = this.deps.trimScreenshotHistory(0)
-            if (freedHist > 0) {
-              actions.push('清空截图历史图像缓存')
-            }
-          } else if (
-            before.totalWorkingSetBytes >= before.highThresholdBytes ||
-            before.subsystems.screenshots.historyBytes > profile.screenshotMaxBytes / 2
-          ) {
-            const freedHist = this.deps.trimScreenshotHistory(profile.screenshotSoftKeep)
-            if (freedHist > 0) {
-              actions.push(`精简截图历史缓存至最近 ${profile.screenshotSoftKeep} 张`)
-            }
+          const freedHist = this.deps.trimScreenshotHistory(mode)
+          if (freedHist > 0) {
+            mainReloadableBytesEvicted += freedHist
+            actions.push('驱逐截图历史可重载内存缓存')
           }
         } catch {
           // ignore
@@ -508,8 +722,9 @@ export class MemoryManager {
         try {
           const freedClip = this.deps.trimClipboardHistory?.(mode) ?? 0
           if (freedClip > 0) {
+            mainReloadableBytesEvicted += freedClip
             actions.push(
-              mode === 'deep' ? '释放剪贴板历史未固定大图缓存' : '精简剪贴板历史冷图像缓存'
+              mode === 'deep' ? '驱逐剪贴板历史可重载图像缓存' : '精简剪贴板历史冷图像缓存'
             )
           }
         } catch {
@@ -517,18 +732,30 @@ export class MemoryManager {
         }
       }
 
-      // 5. Clear Chromium HTTP / decoded resource caches (preserve V8 code caches)
+      // 5. Reclaim directory search cache separately; leave defaultSession HTTP cache for explicit user cleanup
       if (cleanCaches || target === 'chromium') {
+        const clearHttpCache = mode === 'deep' && reason === 'manual'
         try {
-          await this.deps.clearSessionCaches(mode === 'deep')
-          actions.push('清理 Chromium 网络与资源缓存')
+          if (this.deps.clearFolderSearchCache) {
+            const evictedScopes = await this.deps.clearFolderSearchCache()
+            if (evictedScopes > 0) {
+              folderSearchScopesEvicted = evictedScopes
+              actions.push(`回收目录搜索缓存（${evictedScopes} 项）`)
+            }
+          }
+          if (clearHttpCache || !this.deps.clearFolderSearchCache) {
+            await this.deps.clearSessionCaches(clearHttpCache)
+            if (clearHttpCache) {
+              actions.push('清理 Chromium 默认会话网络缓存')
+            }
+          }
         } catch {
           // ignore
         }
       }
 
-      // 6. Trigger V8 GC in main process when exposed
-      if (runAll || target === 'workers' || target === 'screenshots' || target === 'sqlite') {
+      // 6. Trigger V8 GC in main process ONLY on deep release after countable caches have been reclaimed
+      if (mode === 'deep' && (runAll || target === 'workers' || target === 'screenshots' || target === 'sqlite')) {
         try {
           let ranGc = false
           if (this.deps.triggerMainGc) {
@@ -552,22 +779,84 @@ export class MemoryManager {
       await new Promise((r) => setTimeout(r, runAll && mode === 'deep' ? 160 : 120))
 
       const after = this.getStats(true)
+      const finishedAt = Date.now()
       const freedBytes = Math.max(0, before.totalWorkingSetBytes - after.totalWorkingSetBytes)
-      this.lastTrimAt = Date.now()
+      const workingSetDeltaBytes = after.totalWorkingSetBytes - before.totalWorkingSetBytes
+      this.lastTrimAt = finishedAt
       this.lastFreedBytes = freedBytes
       if (reason !== 'manual') {
         this.lastAutoTrimAt = this.lastTrimAt
         this.autoTrimCount += 1
+        if (reason === 'pressure' || reason === 'resume') {
+          this.consecutiveRecoverySamples = 0
+          if (mode === 'deep') {
+            this.pressureEpisodeLevel = 'deep'
+            this.lastDeepAutoTrimAt = this.lastTrimAt
+          } else {
+            if (this.pressureEpisodeLevel === 'none') {
+              this.pressureEpisodeLevel = 'gentle'
+            }
+            this.lastGentleAutoTrimAt = this.lastTrimAt
+          }
+        }
       }
 
+      const rendererEntriesEvicted = receipts.reduce((sum, r) => sum + r.evictedEntries, 0)
+      const rendererApproxBytesEvicted = receipts.reduce((sum, r) => sum + r.evictedApproxBytes, 0)
+      const observation: MemoryReleaseObservationRecord = {
+        requestId,
+        startedAt,
+        finishedAt,
+        durationMs: Math.max(0, finishedAt - startedAt),
+        mode,
+        target,
+        reason,
+        actionsExecuted: actions.slice(),
+        cacheEviction: {
+          rendererEntriesEvicted,
+          rendererApproxBytesEvicted,
+          mainReloadableBytesEvicted,
+          folderSearchScopesEvicted,
+          receipts
+        },
+        diskBlobs: {
+          screenshotDiskBytes: after.subsystems.screenshots.historyDiskBytes ?? 0,
+          clipboardDiskBytes: after.subsystems.clipboard?.diskBlobBytes ?? 0,
+          ocrDiskBytes: this.deps.getOcrDiskBytes?.() ?? 0
+        },
+        workingSet: {
+          note: WORKING_SET_SHARED_PAGES_NOTE,
+          before: beforeWsObs,
+          after1s: null,
+          after5s: null
+        }
+      }
+      this.releaseObservations.push(observation)
+      if (this.releaseObservations.length > MAX_RELEASE_OBSERVATIONS) {
+        this.releaseObservations.splice(0, this.releaseObservations.length - MAX_RELEASE_OBSERVATIONS)
+      }
+      this.scheduleDelayedWorkingSetObservation(
+        observation,
+        'after1s',
+        this.deps.postObservation1sMs ?? DEFAULT_POST_OBSERVATION_1S_MS
+      )
+      this.scheduleDelayedWorkingSetObservation(
+        observation,
+        'after5s',
+        this.deps.postObservation5sMs ?? DEFAULT_POST_OBSERVATION_5S_MS
+      )
+
       const result: MemoryReleaseResult = {
+        requestId,
         mode,
         target,
         reason,
         beforeBytes: before.totalWorkingSetBytes,
         afterBytes: after.totalWorkingSetBytes,
         freedBytes,
+        workingSetDeltaBytes,
         actions,
+        observation,
         stats: {
           ...after,
           lastTrimAt: this.lastTrimAt,
@@ -582,7 +871,7 @@ export class MemoryManager {
       return result
     })()
 
-    const entry = { mode, target, promise: run }
+    const entry = { mode, target, hiddenWindowsOnly, promise: run }
     this.activeRelease = entry
     try {
       return await run
@@ -593,31 +882,173 @@ export class MemoryManager {
     }
   }
 
+  private cancelPendingConfirm(): void {
+    if (!this.pendingConfirm) return
+    const pending = this.pendingConfirm
+    this.pendingConfirm = null
+    clearTimeout(pending.timer)
+    pending.resolve(null)
+  }
+
+  private cancelPolicyResample(): void {
+    if (this.policyResampleTimer) {
+      clearTimeout(this.policyResampleTimer)
+      this.policyResampleTimer = null
+    }
+  }
+
+  private observeLightPressure(): {
+    effective: ReturnType<typeof computeEffectiveThresholds>
+    totalWorkingSetBytes: number
+    aboveAuto: boolean
+    aboveDeep: boolean
+    isCriticalOs: boolean
+  } {
+    const sys = this.getSystemMemory()
+    const effective = computeEffectiveThresholds(this.policy, sys.totalBytes, sys.freeBytes)
+    const totalWorkingSetBytes = this.getWorkingSetBytes()
+    return {
+      effective,
+      totalWorkingSetBytes,
+      aboveAuto: totalWorkingSetBytes >= effective.autoTrimBytes,
+      aboveDeep: totalWorkingSetBytes >= effective.criticalBytes,
+      isCriticalOs: effective.osPressure === 'critical'
+    }
+  }
+
+  private recordHealthyObservation(isCriticalOs: boolean): void {
+    if (isCriticalOs) {
+      this.consecutiveRecoverySamples = 0
+      return
+    }
+    if (this.pressureEpisodeLevel !== 'none') {
+      this.consecutiveRecoverySamples += 1
+      if (this.consecutiveRecoverySamples >= 2) {
+        this.pressureEpisodeLevel = 'none'
+        this.consecutiveRecoverySamples = 0
+      }
+    }
+  }
+
   /**
    * Automatic adaptive pressure reclamation:
-   * - Runs gentle trim once total working set exceeds adaptive autoTrim threshold
-   * - Escalates to deep trim only when crossing critical runaway threshold
+   * - Observes latest OS pressure & working set BEFORE evaluating cooldowns
+   * - Filters single-shot spikes via a lightweight ~3s resample (OS pressure + working set only)
+   * - Escalates to deep trim on sustained critical threshold crossing or immediate critical OS pressure,
+   *   bypassing ordinary gentle cooldown when escalating
+   * - Coalesces duplicate pressure notifications within the same episode and resets after 2 healthy samples
    */
   async checkPressureAndTrim(
     reason: 'pressure' | 'resume' = 'pressure'
   ): Promise<MemoryReleaseResult | null> {
+    if (reason === 'resume') {
+      this.cancelPendingConfirm()
+      this.pressureEpisodeLevel = 'none'
+      this.consecutiveRecoverySamples = 0
+    }
+
     const profile = this.getPolicyProfile()
     const now = Date.now()
-    if (now - this.lastAutoTrimAt < profile.autoTrimCooldownMs) return null
+    const obs = this.observeLightPressure()
 
-    const sys = this.getSystemMemory()
-    const effective = computeEffectiveThresholds(this.policy, sys.totalBytes, sys.freeBytes)
-    const totalWorkingSetBytes = this.getWorkingSetBytes()
-    if (totalWorkingSetBytes < effective.autoTrimBytes) return null
+    if (!obs.aboveAuto) {
+      this.cancelPendingConfirm()
+      this.recordHealthyObservation(obs.isCriticalOs)
+      return null
+    }
 
-    const escalatedMode: MemoryReleaseMode =
-      totalWorkingSetBytes >= effective.criticalBytes ? 'deep' : 'gentle'
-    return this.release(escalatedMode, reason, 'all')
+    this.consecutiveRecoverySamples = 0
+    const immediateSevere = obs.isCriticalOs && obs.aboveAuto
+
+    // Immediate handling when OS is already under critical memory pressure and app exceeds auto threshold
+    if (immediateSevere) {
+      const canRunDeep =
+        this.pressureEpisodeLevel !== 'deep' ||
+        now - this.lastDeepAutoTrimAt >= profile.autoTrimCooldownMs
+      if (!canRunDeep) {
+        return null
+      }
+      const pending = this.pendingConfirm
+      if (pending) {
+        this.pendingConfirm = null
+        clearTimeout(pending.timer)
+      }
+      const result = await this.release('deep', reason, 'all')
+      pending?.resolve(result)
+      return result
+    }
+
+    // Check whether an action would even be permitted before scheduling the 3s confirm resample
+    const canEscalateToDeep =
+      obs.aboveDeep &&
+      (this.pressureEpisodeLevel !== 'deep' ||
+        now - this.lastDeepAutoTrimAt >= profile.autoTrimCooldownMs)
+    const canRunGentle =
+      !obs.aboveDeep &&
+      now - this.lastAutoTrimAt >= profile.autoTrimCooldownMs
+
+    if (!canEscalateToDeep && !canRunGentle) {
+      return null
+    }
+
+    // Coalesce repeated notifications while a lightweight confirmation resample is already pending
+    if (this.pendingConfirm) {
+      return this.pendingConfirm.promise
+    }
+
+    const delayMs = Math.max(0, this.deps.confirmResampleDelayMs ?? DEFAULT_CONFIRM_RESAMPLE_DELAY_MS)
+    let resolveConfirm!: (result: MemoryReleaseResult | null) => void
+    const promise = new Promise<MemoryReleaseResult | null>((resolve) => {
+      resolveConfirm = resolve
+    })
+
+    const timer = setTimeout(() => {
+      if (this.pendingConfirm?.timer !== timer) return
+      this.pendingConfirm = null
+
+      const currentProfile = this.getPolicyProfile()
+      const resampledAt = Date.now()
+      const resampled = this.observeLightPressure()
+
+      if (!resampled.aboveAuto) {
+        this.recordHealthyObservation(resampled.isCriticalOs)
+        resolveConfirm(null)
+        return
+      }
+
+      this.consecutiveRecoverySamples = 0
+      const targetMode: MemoryReleaseMode =
+        resampled.aboveDeep || resampled.isCriticalOs ? 'deep' : 'gentle'
+
+      if (targetMode === 'deep') {
+        const allowDeep =
+          this.pressureEpisodeLevel !== 'deep' ||
+          resampledAt - this.lastDeepAutoTrimAt >= currentProfile.autoTrimCooldownMs
+        if (!allowDeep) {
+          resolveConfirm(null)
+          return
+        }
+      } else {
+        const allowGentle = resampledAt - this.lastAutoTrimAt >= currentProfile.autoTrimCooldownMs
+        if (!allowGentle) {
+          resolveConfirm(null)
+          return
+        }
+      }
+
+      void this.release(targetMode, reason, 'all')
+        .then(resolveConfirm)
+        .catch(() => resolveConfirm(null))
+    }, delayMs)
+
+    this.pendingConfirm = { timer, promise, resolve: resolveConfirm, reason }
+    return promise
   }
 
   /** Immediate gentle trim on system sleep / screen lock so idle laptops hold minimal RAM. */
   async notifySystemSleep(): Promise<MemoryReleaseResult | null> {
     this.cancelBackgroundTrim()
+    this.cancelPendingConfirm()
     const profile = this.getPolicyProfile()
     const now = Date.now()
     if (now - this.lastAutoTrimAt < Math.min(60_000, profile.autoTrimCooldownMs)) return null
@@ -628,12 +1059,36 @@ export class MemoryManager {
   notifyWindowBackgrounded(): void {
     this.cancelBackgroundTrim()
     const profile = this.getPolicyProfile()
+    this.scheduleBackgroundCheck(profile.backgroundTrimDelayMs)
+  }
+
+  private scheduleBackgroundCheck(delayMs: number): void {
+    this.cancelBackgroundTrim()
     this.backgroundTimer = setTimeout(() => {
       this.backgroundTimer = null
+      const profile = this.getPolicyProfile()
+      const activity = this.deps.getActivityState?.()
+      if (activity?.mainWindowVisible) {
+        // User returned to main window before delay elapsed -> cancel background trim
+        return
+      }
+      if (activity?.syncInProgress) {
+        // Defer background trim while Git/SQLite sync is actively running
+        const deferMs = Math.max(
+          1_000,
+          Math.min(
+            this.deps.backgroundSyncDeferMs ?? DEFAULT_BACKGROUND_SYNC_DEFER_MS,
+            profile.backgroundTrimDelayMs
+          )
+        )
+        this.scheduleBackgroundCheck(deferMs)
+        return
+      }
       const now = Date.now()
       if (now - this.lastAutoTrimAt < profile.autoTrimCooldownMs) return
-      void this.release('gentle', 'idle', 'all').catch(() => undefined)
-    }, profile.backgroundTrimDelayMs)
+      const hiddenWindowsOnly = Boolean(activity && activity.visibleStandalonePluginCount > 0)
+      void this.release('gentle', 'idle', 'all', { hiddenWindowsOnly }).catch(() => undefined)
+    }, delayMs)
   }
 
   cancelBackgroundTrim(): void {
@@ -652,6 +1107,12 @@ export class MemoryManager {
 
   stop(): void {
     this.cancelBackgroundTrim()
+    this.cancelPendingConfirm()
+    this.cancelPolicyResample()
+    for (const timer of this.observationTimers) {
+      clearTimeout(timer)
+    }
+    this.observationTimers.clear()
     if (this.monitorTimer) {
       clearInterval(this.monitorTimer)
       this.monitorTimer = null

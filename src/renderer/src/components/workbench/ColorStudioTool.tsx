@@ -1,7 +1,7 @@
 // 颜色输入先解析成 RGB，再用于格式转换、色阶和对比度计算。
 import { useMemo, useState } from 'react'
 import { ArrowLeftRight, Check, Copy, Palette, Pipette } from 'lucide-react'
-import { Button, TextField } from '../../ui'
+import { Button, Slider, TextField } from '../../ui'
 import {
   CURATED_COLOR_SWATCHES,
   DEFAULT_BG_HEX,
@@ -107,15 +107,16 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
           title="CSS 色阶变量"
           tool={tool}
           language="css"
+          compact
           copyLabel="复制色阶 CSS"
         />
       }
     >
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
         {/* Top Row: Live Picker + Format Conversions */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-5 rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3">
-            <div className="flex items-center gap-3">
+        <div className="mv-sheet-grid-2 gap-4">
+          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3 min-w-0">
+            <div className="flex items-start gap-3">
               <label className="relative h-14 w-14 shrink-0 rounded-xl border border-separator-strong overflow-hidden cursor-pointer shadow-card">
                 <input
                   type="color"
@@ -131,12 +132,10 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                   value={inputText}
                   onChange={(e) => applyHexOrRaw(e.target.value)}
                   placeholder={`输入 ${DEFAULT_COLOR_HEX} / rgb(...) / hsl(...)`}
-                  className={`font-mono ${inputError ? 'border-danger focus:ring-danger/30' : ''}`}
+                  error={inputError ? '未识别色值，支持 #HEX、rgb(...)、hsl(...)' : undefined}
+                  className="font-mono"
                 />
-                {inputError && (
-                  <p className="text-caption text-danger">未识别色值，支持 #HEX、rgb(...)、hsl(...)</p>
-                )}
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     size="xs"
                     variant="secondary"
@@ -174,7 +173,7 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
             </div>
           </div>
 
-          <div className="lg:col-span-7 rounded-xl border border-separator/80 bg-elevated/60 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
+          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start min-w-0">
             {(
               [
                 ['HEX', formats.hex],
@@ -232,12 +231,12 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
         </div>
 
         {/* WCAG Contrast + Gradient Studio */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+        <div className="mv-sheet-grid-2 gap-4">
+          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-footnote font-semibold text-primary">WCAG 无障碍对比度检测</span>
-              <div className="flex items-center gap-1.5">
-                <label className="inline-flex items-center gap-1 text-caption text-secondary">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-secondary">
                   <span>背景</span>
                   <input
                     type="color"
@@ -264,36 +263,36 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
               style={{ backgroundColor: rgbToHexColor(bgRgb), color: formats.hex }}
               className="rounded-lg border border-separator/70 p-3.5 space-y-1"
             >
-              <div className="text-heading font-semibold">Aa 标题大字示例 MarkVault</div>
+              <div className="text-headline font-semibold">Aa 标题大字示例 MarkVault</div>
               <div className="text-footnote">正文可读性预览：清晰、克制、无障碍达标。</div>
             </div>
             <div className="flex items-center gap-2 flex-wrap text-caption">
-              <span className="font-mono font-semibold text-primary">对比度 {contrast} : 1</span>
-              <span className={`px-2 py-0.5 rounded-full ${contrast >= 3 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
+              <span className="font-mono font-semibold text-primary whitespace-nowrap">对比度 {contrast} : 1</span>
+              <span className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full ${contrast >= 3 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
                 AA 大字 {contrast >= 3 ? '通过' : '未达标'}
               </span>
-              <span className={`px-2 py-0.5 rounded-full ${contrast >= 4.5 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
+              <span className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full ${contrast >= 4.5 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
                 AA 正文 {contrast >= 4.5 ? '通过' : '未达标'}
               </span>
-              <span className={`px-2 py-0.5 rounded-full ${contrast >= 7 ? 'bg-success-soft text-success' : 'bg-subtle text-secondary'}`}>
+              <span className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full ${contrast >= 7 ? 'bg-success-soft text-success' : 'bg-subtle text-secondary'}`}>
                 AAA {contrast >= 7 ? '通过' : '未达标'}
               </span>
             </div>
           </div>
 
-          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-footnote font-semibold text-primary">CSS 渐变与和谐配色</span>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
+              <div className="flex items-center gap-2 shrink-0">
+                <Slider
                   min={0}
                   max={360}
                   value={gradAngle}
                   onChange={(e) => setGradAngle(Number(e.target.value))}
-                  className="w-20 accent-accent"
+                  className="w-20"
+                  aria-label="渐变角度"
                 />
-                <span className="font-mono text-caption text-secondary w-9">{gradAngle}°</span>
+                <span className="shrink-0 whitespace-nowrap font-mono text-caption text-secondary w-9 text-right tabular-nums">{gradAngle}°</span>
                 <input
                   type="color"
                   value={gradEndHex}
@@ -308,11 +307,11 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
               title="点击复制 CSS 渐变代码"
               className="h-14 rounded-lg border border-separator/60 cursor-pointer"
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {harmonies.map((h) => (
-                <div key={h.label} className="flex items-center justify-between rounded-lg bg-window/70 border border-separator/50 px-2.5 py-1.5">
-                  <span className="text-caption text-secondary">{h.label}</span>
-                  <div className="flex items-center gap-1">
+                <div key={h.label} className="flex items-center justify-between gap-2 rounded-lg bg-window/70 border border-separator/50 px-2.5 py-1.5 min-w-0">
+                  <span className="shrink-0 whitespace-nowrap text-caption text-secondary">{h.label}</span>
+                  <div className="flex items-center gap-1 shrink-0">
                     {h.colors.map((c, idx) => (
                       <button
                         key={`${h.label}-${idx}`}

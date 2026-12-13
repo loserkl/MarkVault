@@ -153,7 +153,7 @@
 .cm-editor {
   height: 100%;
   font-size: calc(var(--mv-font-size, 15px) * var(--mv-doc-zoom, 1));
-  line-height: 1.8;
+  line-height: var(--mv-doc-line-height, 1.75);
   outline: none !important;
   background: transparent !important;
   color: var(--mv-cm-text);
@@ -161,8 +161,68 @@
 
 .cm-editor .cm-scroller {
   font-family: var(--mv-font-mono);
-  padding: 24px 24px 140px;
+  padding: 24px 24px 140px 10px;
   overflow: auto;
+}
+
+.cm-editor .cm-gutters {
+  background: transparent;
+  border-right: none;
+  color: var(--mv-text-tertiary);
+}
+
+.cm-editor .cm-foldGutter .cm-gutterElement {
+  padding: 0 4px 0 2px;
+  min-width: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.mv-cm-fold-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 3px;
+  cursor: pointer;
+  color: var(--mv-text-tertiary);
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.mv-cm-fold-open {
+  opacity: 0;
+}
+
+.cm-editor:hover .mv-cm-fold-open,
+.cm-gutterElement:hover .mv-cm-fold-open {
+  opacity: 0.45;
+}
+
+.cm-gutterElement:hover .mv-cm-fold-marker {
+  opacity: 0.95 !important;
+  color: var(--mv-text-primary);
+  background: var(--mv-bg-subtle-hover);
+}
+
+.mv-cm-fold-closed {
+  opacity: 0.9;
+  color: var(--mv-fill-accent);
+}
+
+.cm-editor .cm-foldPlaceholder {
+  background: var(--mv-bg-subtle);
+  border: 1px solid var(--mv-separator);
+  color: var(--mv-text-tertiary);
+  border-radius: 9999px;
+  padding: 0 7px;
+  margin-inline: 6px;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 .editor-font-serif .cm-editor .cm-scroller {
@@ -635,6 +695,7 @@
 }
 
 .mv-json-source-editor .cm-scroller {
+  padding: 0;
   scrollbar-width: thin;
   scrollbar-color: var(--mv-separator-strong) transparent;
 }
@@ -1339,3 +1400,106 @@
 .markdown-preview > p,
 .markdown-preview > .mv-preview-chunk > p { margin-block: 0 var(--mv-doc-para-gap); }
 .mv-rich-prosemirror > p { margin-bottom: var(--mv-doc-para-gap); }
+
+:root[data-first-line-indent="true"] .mv-rich-prosemirror > p:not(.is-editor-empty),
+:root[data-first-line-indent="true"] .markdown-preview > p,
+:root[data-first-line-indent="true"] .markdown-preview > .mv-preview-chunk > p {
+  text-indent: 2em;
+}
+
+/* ==================== Lightweight Heading Section Folding (Zero Extra DOM Nodes) ==================== */
+.mv-rich-prosemirror > :is(h1, h2, h3, h4, h5, h6),
+.markdown-preview > :is(h1, h2, h3, h4, h5, h6),
+.markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6) {
+  position: relative;
+}
+
+.mv-rich-prosemirror > :is(h1, h2, h3, h4, h5, h6)::before,
+.markdown-preview > :is(h1, h2, h3, h4, h5, h6)::before,
+.markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6)::before {
+  content: '';
+  position: absolute;
+  left: -24px;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translateY(-50%) rotate(0deg);
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+  background-color: var(--mv-text-tertiary);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M4.5 6.25 8 9.75l3.5-3.5'/%3E%3C/svg%3E") center / 13px 13px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M4.5 6.25 8 9.75l3.5-3.5'/%3E%3C/svg%3E") center / 13px 13px no-repeat;
+  transition: opacity 120ms ease, transform 140ms var(--mv-ease-out, ease), background-color 120ms ease;
+}
+
+@container editor (max-width: 640px) {
+  .mv-rich-prosemirror > :is(h1, h2, h3, h4, h5, h6)::before,
+  .markdown-preview > :is(h1, h2, h3, h4, h5, h6)::before,
+  .markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6)::before {
+    left: -17px;
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.mv-split-preview .markdown-preview > :is(h1, h2, h3, h4, h5, h6)::before,
+.mv-split-preview .markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6)::before {
+  left: -21px;
+  width: 18px;
+  height: 18px;
+}
+
+.mv-rich-prosemirror > :is(h1, h2, h3, h4, h5, h6):hover::before,
+.markdown-preview > :is(h1, h2, h3, h4, h5, h6):hover::before,
+.markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6):hover::before {
+  opacity: 0.65;
+}
+
+.mv-rich-prosemirror > :is(h1, h2, h3, h4, h5, h6).mv-heading-folded::before,
+.markdown-preview > :is(h1, h2, h3, h4, h5, h6).mv-heading-folded::before,
+.markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6).mv-heading-folded::before {
+  opacity: 0.95;
+  background-color: var(--mv-fill-accent);
+  transform: translateY(-50%) rotate(-90deg);
+}
+
+.mv-heading-folded::after {
+  content: attr(data-mv-fold-pill);
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0;
+  vertical-align: middle;
+  color: var(--mv-text-tertiary);
+  background: var(--mv-bg-subtle);
+  border: 1px solid var(--mv-separator);
+  cursor: pointer;
+  user-select: none;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.mv-heading-folded:hover::after {
+  color: var(--mv-fill-accent);
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 40%, transparent);
+}
+
+.mv-folded-block {
+  display: none !important;
+}
+
+@media print {
+  .mv-folded-block {
+    display: revert !important;
+  }
+  .mv-rich-prosemirror > :is(h1, h2, h3, h4, h5, h6)::before,
+  .markdown-preview > :is(h1, h2, h3, h4, h5, h6)::before,
+  .markdown-preview > .mv-preview-chunk > :is(h1, h2, h3, h4, h5, h6)::before,
+  .mv-heading-folded::after {
+    display: none !important;
+  }
+}

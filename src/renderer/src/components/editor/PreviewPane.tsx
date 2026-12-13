@@ -1,8 +1,9 @@
 import { ViewStateCache } from '../../utils/noteViewState'
-import React, { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { renderMarkdownChunksWithToc, type TocHeading } from '../../utils/markdown'
+import { computeFoldedBlocks, findHeadingSectionEndIndex } from '../../utils/headingFold'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { getCachedMermaidSvg, renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 import { Button, EmptyState } from '../../ui'
@@ -39,6 +40,47 @@ function flashPreviewHeading(el: HTMLElement, onDone: () => void): () => void {
     window.clearTimeout(timer)
     el.classList.remove('mv-heading-flash')
   }
+}
+
+function collectPreviewTopLevelBlocks(article: HTMLElement): HTMLElement[] {
+  const blocks: HTMLElement[] = []
+  for (let i = 0; i < article.children.length; i++) {
+    const child = article.children[i] as HTMLElement
+    if (child.classList.contains('mv-preview-chunk')) {
+      for (let j = 0; j < child.children.length; j++) {
+        blocks.push(child.children[j] as HTMLElement)
+      }
+    } else {
+      blocks.push(child)
+    }
+  }
+  return blocks
+}
+
+function getPreviewHeadingLevel(el: HTMLElement): number | null {
+  if (el.getAttribute('data-toc-heading') === 'true') return null
+  const tag = el.tagName
+  if (tag.length === 2 && tag[0] === 'H') {
+    const n = tag.charCodeAt(1) - 48
+    if (n >= 1 && n <= 6) return n
+  }
+  return null
+}
+
+function isPreviewFoldToggleHit(headingEl: HTMLElement, event: React.MouseEvent): boolean {
+  const rect = headingEl.getBoundingClientRect()
+  if (event.clientX >= rect.left - 44 && event.clientX <= rect.left + 2) {
+    return true
+  }
+  if (headingEl.classList.contains('mv-heading-folded') && headingEl.textContent?.trim()) {
+    const range = document.createRange()
+    range.selectNodeContents(headingEl)
+    const textRect = range.getBoundingClientRect()
+    if (event.clientX >= textRect.right + 2 && event.clientX <= textRect.right + 128) {
+      return true
+    }
+  }
+  return false
 }
 
 const PreviewChunk = memo(({ html }: { html: string }) => (
@@ -118,6 +160,8 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     const scrollSpyLockUntilRef = useRef(0)
     const lastActiveIdxRef = useRef(-1)
     const cancelHeadingFlash = useRef<(() => void) | null>(null)
+    // Pure DOM fold state stored in a ref (zero React re-renders & zero retained DOM nodes across notes)
+    const foldedHeadingIndicesRef = useRef<Set<number>>(new Set())
     useEffect(() => () => {
       cancelHeadingFlash.current?.()
       cancelHeadingFlash.current = null
@@ -151,6 +195,70 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       // Re-run once KaTeX finishes lazy-loading on first math note
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [effectiveMd, katexVersion]
+    )
+
+    // Clear transient heading fold indices whenever the note or rendered HTML structure changes
+    useLayoutEffect(() => {
+      foldedHeadingIndicesRef.current.clear()
+      const article = previewRef.current?.querySelector<HTMLElement>('article.markdown-preview')
+      if (!article) return
+      for (const el of article.querySelectorAll<HTMLElement>('.mv-heading-folded, .mv-folded-block')) {
+        el.classList.remove('mv-heading-folded', 'mv-folded-block')
+        el.removeAttribute('data-mv-fold-pill')
+      }
+    }, [note.id, previewResult.versionKey, previewRef])
+
+    const applyPreviewFolds = useCallback((article: HTMLElement) => {
+      const blocks = collectPreviewTopLevelBlocks(article)
+      const descriptors = blocks.map((el) => ({ level: getPreviewHeadingLevel(el) }))
+      const { hiddenIndices, hiddenCountByHeading } = computeFoldedBlocks(
+        descriptors,
+        foldedHeadingIndicesRef.current
+      )
+      for (let i = 0; i < blocks.length; i++) {
+        const el = blocks[i]
+        const count = hiddenCountByHeading.get(i)
+        if (count !== undefined) {
+          el.classList.add('mv-heading-folded')
+          el.setAttribute('data-mv-fold-pill', `··· ${count} 块`)
+        } else if (el.classList.contains('mv-heading-folded')) {
+          el.classList.remove('mv-heading-folded')
+          el.removeAttribute('data-mv-fold-pill')
+        }
+        el.classList.toggle('mv-folded-block', hiddenIndices.has(i))
+      }
+    }, [])
+
+    const handleContainerClick = useCallback(
+      (e: React.MouseEvent<HTMLDivElement>) => {
+        const target = e.target as HTMLElement | null
+        const headingEl = target?.closest?.('h1, h2, h3, h4, h5, h6') as HTMLElement | null
+        const article = previewRef.current?.querySelector<HTMLElement>('article.markdown-preview')
+        if (
+          headingEl &&
+          article &&
+          (headingEl.parentElement === article || headingEl.parentElement?.parentElement === article) &&
+          getPreviewHeadingLevel(headingEl) !== null &&
+          isPreviewFoldToggleHit(headingEl, e)
+        ) {
+          const blocks = collectPreviewTopLevelBlocks(article)
+          const idx = blocks.indexOf(headingEl)
+          if (idx >= 0) {
+            const descriptors = blocks.map((el) => ({ level: getPreviewHeadingLevel(el) }))
+            const endIdx = findHeadingSectionEndIndex(descriptors, idx)
+            if (endIdx > idx + 1) {
+              e.preventDefault()
+              const folded = foldedHeadingIndicesRef.current
+              if (folded.has(idx)) folded.delete(idx)
+              else folded.add(idx)
+              applyPreviewFolds(article)
+              return
+            }
+          }
+        }
+        onClick(e)
+      },
+      [applyPreviewFolds, onClick, previewRef]
     )
 
     useEffect(() => {
@@ -202,6 +310,23 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           const target = headingEls[index]
           if (!target) {
             return
+          }
+          if (target.classList.contains('mv-folded-block') && foldedHeadingIndicesRef.current.size > 0) {
+            const article = container.querySelector<HTMLElement>('article.markdown-preview')
+            if (article) {
+              const blocks = collectPreviewTopLevelBlocks(article)
+              const targetBlockIdx = blocks.indexOf(target)
+              if (targetBlockIdx >= 0) {
+                const descriptors = blocks.map((el) => ({ level: getPreviewHeadingLevel(el) }))
+                for (const hIdx of Array.from(foldedHeadingIndicesRef.current)) {
+                  const endIdx = findHeadingSectionEndIndex(descriptors, hIdx)
+                  if (targetBlockIdx > hIdx && targetBlockIdx < endIdx) {
+                    foldedHeadingIndicesRef.current.delete(hIdx)
+                  }
+                }
+                applyPreviewFolds(article)
+              }
+            }
           }
           // Lock scroll-spy briefly so smooth scroll frames (and bottom-of-doc clamping) never snap highlight back!
           scrollSpyLockUntilRef.current = performance.now() + 1150
@@ -334,7 +459,12 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         const currentScrollTop = container.scrollTop
         headingOffsets = new Array<number>(headingEls.length)
         for (let i = 0; i < headingEls.length; i++) {
-          headingOffsets[i] = headingEls[i].getBoundingClientRect().top - containerTop + currentScrollTop
+          const el = headingEls[i]
+          headingOffsets[i] = el.classList.contains('mv-folded-block')
+            ? i > 0
+              ? headingOffsets[i - 1]
+              : 0
+            : el.getBoundingClientRect().top - containerTop + currentScrollTop
         }
         maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
       }
@@ -439,7 +569,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     return (
       <div
         ref={previewRef}
-        onClick={onClick}
+        onClick={handleContainerClick}
         className={`mv-preview-scroll relative h-full min-w-0 overflow-y-auto mv-thin-scroll pb-[120px] ${
           isSplit ? 'mv-split-preview flex-1 basis-1/2' : 'flex-1 bg-window'
         }`}

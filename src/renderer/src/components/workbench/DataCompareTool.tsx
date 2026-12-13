@@ -14,6 +14,7 @@ import {
   Button,
   Checkbox,
   FilterChip,
+  IconButton,
   SearchField,
   SegmentedControl,
   Select,
@@ -42,6 +43,7 @@ import {
   PaneHeader,
   PasteClipboardButton,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -293,6 +295,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       onFind={() => searchRef.current?.focus()}
       headerActions={
         <SegmentedControl<'cards' | 'table'>
+          size="sm"
           value={viewMode}
           onChange={setViewMode}
           options={[
@@ -306,47 +309,47 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
               <div className="flex items-center gap-1.5">
-                <span className="text-caption text-secondary">主键</span>
+                <span className="shrink-0 whitespace-nowrap text-caption text-secondary">主键</span>
                 {commonColumns.length > 0 && !useRowIndex ? (
-                  <div className="w-32">
-                    <Select
-                      ariaLabel="主键字段"
-                      value={commonColumns.includes(keyColumn) ? keyColumn : commonColumns[0]}
-                      onChange={(e) => setKeyColumn(e.target.value)}
-                    >
-                      {commonColumns.map((col) => (
-                        <option key={col} value={col}>
-                          {col}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
+                  <Select
+                    controlSize="sm"
+                    className="w-32"
+                    ariaLabel="主键字段"
+                    value={commonColumns.includes(keyColumn) ? keyColumn : commonColumns[0]}
+                    onChange={(e) => setKeyColumn(e.target.value)}
+                  >
+                    {commonColumns.map((col) => (
+                      <option key={col} value={col}>
+                        {col}
+                      </option>
+                    ))}
+                  </Select>
                 ) : (
-                  <div className="w-28">
-                    <TextField
-                      disabled={useRowIndex}
-                      value={keyColumn}
-                      onChange={(e) => setKeyColumn(e.target.value)}
-                      placeholder="id"
-                    />
-                  </div>
+                  <TextField
+                    controlSize="sm"
+                    className="w-28"
+                    disabled={useRowIndex}
+                    value={keyColumn}
+                    onChange={(e) => setKeyColumn(e.target.value)}
+                    placeholder="id"
+                  />
                 )}
               </div>
-              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
                 <Checkbox checked={useRowIndex} onChange={(e) => setUseRowIndex(e.target.checked)} />
                 <span>按行号比对</span>
               </label>
-              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
                 <Checkbox checked={strictTypes} onChange={(e) => setStrictTypes(e.target.checked)} />
                 <span>区分数字与文本</span>
               </label>
-              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
                 <Checkbox checked={trimValues} onChange={(e) => setTrimValues(e.target.checked)} />
                 <span>忽略首尾空白</span>
               </label>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
                 variant="secondary"
@@ -410,18 +413,18 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       }
       actions={
         <>
-          <div className="w-36">
-            <Select
-              ariaLabel="导出报告格式"
-              value={exportFormat}
-              onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
-            >
-              <option value="markdown">Markdown 报告</option>
-              <option value="json">JSON 差异</option>
-              <option value="csv">CSV 明细</option>
-              <option value="sql">SQL 同步脚本</option>
-            </Select>
-          </div>
+          <Select
+            controlSize="sm"
+            className="w-36"
+            ariaLabel="导出报告格式"
+            value={exportFormat}
+            onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
+          >
+            <option value="markdown">Markdown 报告</option>
+            <option value="json">JSON 差异</option>
+            <option value="csv">CSV 明细</option>
+            <option value="sql">SQL 同步脚本</option>
+          </Select>
           <Button
             size="sm"
             variant="secondary"
@@ -468,11 +471,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
         }}
       />
 
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
 
       {/* Collapsible input panes */}
       {inputsOpen && (
@@ -517,7 +516,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   title="原数据（旧）"
                   actions={
                     <div className="flex items-center gap-1">
-                      <Select value={oldFormat} onChange={(e) => setOldFormat(e.target.value as DataFormat)}>
+                      <Select controlSize="sm" className="w-[74px]" value={oldFormat} onChange={(e) => setOldFormat(e.target.value as DataFormat)}>
                         <option value="json">JSON</option>
                         <option value="csv">CSV</option>
                         <option value="tsv">TSV</option>
@@ -526,17 +525,16 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                       <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
                         导入
                       </Button>
-                      <Button
+                      <IconButton
                         size="xs"
-                        variant="plain"
-                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        label="清空原数据"
                         onClick={() => {
                           setOldText('')
                           setRows([])
                         }}
                       >
-                        清空
-                      </Button>
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                     </div>
                   }
                 />
@@ -555,7 +553,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   title="新数据（新）"
                   actions={
                     <div className="flex items-center gap-1">
-                      <Select value={newFormat} onChange={(e) => setNewFormat(e.target.value as DataFormat)}>
+                      <Select controlSize="sm" className="w-[74px]" value={newFormat} onChange={(e) => setNewFormat(e.target.value as DataFormat)}>
                         <option value="json">JSON</option>
                         <option value="csv">CSV</option>
                         <option value="tsv">TSV</option>
@@ -564,17 +562,16 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                       <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => newFileRef.current?.click()}>
                         导入
                       </Button>
-                      <Button
+                      <IconButton
                         size="xs"
-                        variant="plain"
-                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        label="清空新数据"
                         onClick={() => {
                           setNewText('')
                           setRows([])
                         }}
                       >
-                        清空
-                      </Button>
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                     </div>
                   }
                 />
@@ -622,7 +619,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   onClick={() => setFieldFilter((cur) => (cur === field ? '' : field))}
                   className={`px-1.5 py-0.5 rounded-md text-caption font-mono ${
                     fieldFilter === field
-                      ? 'bg-ink text-on-ink'
+                      ? 'bg-ink hover:bg-ink-hover text-on-ink hover:text-on-ink'
                       : 'bg-warning-soft text-warning hover:bg-warning/20'
                   }`}
                 >
@@ -633,14 +630,14 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           )}
         </div>
 
-        <div className="w-52">
-          <SearchField
-            ref={searchRef}
-            value={query}
-            onValueChange={setQuery}
-            placeholder="搜索主键、字段或值…"
-          />
-        </div>
+        <SearchField
+          ref={searchRef}
+          controlSize="sm"
+          className="w-52 max-w-full"
+          value={query}
+          onValueChange={setQuery}
+          placeholder="搜索主键、字段或值…"
+        />
       </div>
 
       {/* Full-height results explorer */}
@@ -656,19 +653,19 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           <table className="w-full border-collapse text-caption font-mono">
             <thead className="sticky top-0 bg-list border-b border-separator z-10">
               <tr>
-                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-16">状态</th>
-                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-32">主键</th>
-                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-36">字段</th>
-                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold">原值</th>
-                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold">新值</th>
+                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-16 whitespace-nowrap">状态</th>
+                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-32 whitespace-nowrap">主键</th>
+                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold w-36 whitespace-nowrap">字段</th>
+                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold whitespace-nowrap">原值</th>
+                <th className="px-2.5 py-1.5 text-left text-secondary font-semibold whitespace-nowrap">新值</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-separator/40">
               {filteredRows.slice(0, 300).flatMap((row) =>
                 row.fields.length === 0
                   ? [
-                      <tr key={row.key} className="hover:bg-hover/30">
-                        <td className="px-2.5 py-1.5 text-tertiary">相同</td>
+                      <tr key={row.key} className="hover:bg-subtle-hover/40">
+                        <td className="px-2.5 py-1.5 text-tertiary whitespace-nowrap">相同</td>
                         <td className="px-2.5 py-1.5 text-primary font-medium">{row.key}</td>
                         <td colSpan={3} className="px-2.5 py-1.5 text-tertiary">
                           所有字段一致
@@ -676,10 +673,10 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                       </tr>
                     ]
                   : row.fields.map((f, i) => (
-                      <tr key={`${row.key}-${f.field}-${i}`} className="hover:bg-hover/30">
-                        <td className="px-2.5 py-1.5">
+                      <tr key={`${row.key}-${f.field}-${i}`} className="hover:bg-subtle-hover/40">
+                        <td className="px-2.5 py-1.5 whitespace-nowrap">
                           <span
-                            className={`px-1.5 py-0.5 rounded-sm text-caption font-medium ${
+                            className={`inline-block whitespace-nowrap px-1.5 py-0.5 rounded-sm text-caption font-medium ${
                               row.kind === 'added'
                                 ? 'bg-success-soft text-success'
                                 : row.kind === 'removed'
@@ -737,7 +734,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   {row.fields.length > 0 && (
                     <div className="divide-y divide-separator/40 text-caption font-mono">
                       {row.fields.map((f) => (
-                        <div key={f.field} className="grid grid-cols-[minmax(100px,180px)_1fr_1fr] gap-2 px-3 py-1.5">
+                        <div key={f.field} className="grid grid-cols-1 sm:grid-cols-[minmax(100px,180px)_1fr_1fr] gap-2 px-3 py-1.5">
                           <span className="text-secondary font-medium truncate" title={f.field}>
                             {f.field}
                           </span>

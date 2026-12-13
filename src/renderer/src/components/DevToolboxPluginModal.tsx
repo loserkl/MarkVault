@@ -589,7 +589,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   }, [open])
 
   const headerExtra = (
-    <div className="flex items-center gap-2 min-w-0">
+    <div className="flex items-center gap-1.5 min-w-0">
       <PluginQuickSwitcher
         plugins={plugins}
         activeId="builtin.dev-toolbox"
@@ -598,6 +598,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         onOpenPluginCenter={onOpenPluginCenter}
       />
       <SegmentedControl<ToolboxTab>
+        size="sm"
         label="开发工具箱功能切换"
         value={tab}
         onChange={setTab}
@@ -636,7 +637,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {tab === 'timestamp' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* Live Current Clock Strip (isolated component so 1 Hz tick never re-renders rest of modal) */}
-            <div className="mv-plugin-toolbar shrink-0 px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="mv-plugin-toolbar shrink-0 px-4 py-2 flex items-center justify-between gap-2.5 flex-wrap">
               <LiveClockStrip
                 active={open && tab === 'timestamp'}
                 copiedId={copiedId}
@@ -669,9 +670,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               defaultRatio={44}
               first={
                 <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                    <span className="font-semibold">批量输入（每行一条）</span>
-                    <div className="flex items-center gap-1">
+                  <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                    <span className="font-semibold min-w-0 truncate">批量输入（每行一条）</span>
+                    <div className="flex items-center gap-1 shrink-0">
                       <Button
                         variant="plain"
                         size="xs"
@@ -711,8 +712,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               }
               second={
                 <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                    <span className="font-semibold">实时转换结果（共 {tsRows.length} 条 · 点击任意项复制）</span>
+                  <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                    <span className="font-semibold min-w-0 truncate">实时转换结果（共 {tsRows.length} 条 · 点击任意项复制）</span>
                   </div>
                   <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2">
                     {tsRows.length === 0 ? (
@@ -739,7 +740,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                                     : row.out
                                   void copyText(cleanVal, '转换值', `ts-row-${idx}`)
                                 }}
-                                className="px-1.5 py-0.5 rounded-md bg-subtle hover:bg-hover text-primary font-mono"
+                                className="px-1.5 py-0.5 rounded-md bg-subtle hover:bg-subtle-hover text-primary font-mono"
                               >
                                 {copiedId === `ts-row-${idx}` ? '✓ 已复制' : row.out}
                               </Button>
@@ -831,8 +832,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               defaultRatio={50}
               first={
                 <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption font-semibold text-secondary">
-                    <span>原始输入（实时自动转换）</span>
+                  <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption font-semibold text-secondary overflow-hidden">
+                    <span className="min-w-0 truncate">原始输入（实时自动转换）</span>
                     {codecInput && (
                       <IconButton
                         size="xs"
@@ -867,8 +868,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               }
               second={
                 <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between gap-2 text-caption text-secondary">
-                    <span className="font-semibold shrink-0">转换输出</span>
+                  <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                    <span className="font-semibold shrink-0 whitespace-nowrap">转换输出</span>
                     {codecError && (
                       <span title={codecError} className="text-danger min-w-0 truncate">
                         {codecError}
@@ -892,9 +893,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 3: Regex Tester & Extractor */}
         {tab === 'regex' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="mv-plugin-toolbar shrink-0 px-5 py-2.5 space-y-2">
-              <div className="flex items-center gap-2">
-                <div className="flex-1 flex items-center h-8 rounded-lg bg-window dark:bg-elevated border border-separator-strong/80 focus-within:border-accent px-2.5 gap-1.5">
+            <div className="mv-plugin-toolbar shrink-0 px-4 py-2 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex-1 min-w-[200px] flex items-center h-8 rounded-lg bg-window dark:bg-elevated border border-separator-strong/80 focus-within:border-accent px-2.5 gap-1.5">
                   <Regex className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                   <span className="font-mono text-tertiary">/</span>
                   <input
@@ -970,8 +971,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     </Button>
                   ))}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <SegmentedControl<'extract' | 'replace'>
+                    size="sm"
                     value={regexMode}
                     onChange={setRegexMode}
                     options={[
@@ -985,7 +987,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                       value={regexReplaceWith}
                       onChange={(e) => setRegexReplaceWith(e.target.value)}
                       placeholder="替换为（支持 $1, $&）…"
-                      className="w-44 h-7 px-2 rounded-md border border-separator bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+                      className="w-44 h-7 px-2 rounded-md border border-separator-strong bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
                     />
                   )}
                 </div>
@@ -997,8 +999,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               defaultRatio={54}
               first={
                 <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                    <span className="font-semibold">待匹配源文本</span>
+                  <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                    <span className="font-semibold min-w-0 truncate">待匹配源文本</span>
                     {regexSample && (
                       <IconButton
                         size="xs"
@@ -1022,8 +1024,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               }
               second={
                 <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                    <span className="font-semibold">
+                  <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-secondary overflow-hidden">
+                    <span className="font-semibold min-w-0 truncate">
                       {regexMode === 'replace'
                         ? `替换结果预览（命中 ${regexResult.totalRaw} 处）`
                         : `批量提取（去重 ${regexResult.matches.length} / 共命中 ${regexResult.totalRaw} 处）`}
@@ -1049,22 +1051,22 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             <div className="mv-plugin-toolbar shrink-0 px-4 py-2 flex items-center justify-between gap-2 flex-wrap text-caption">
               <div className="flex items-center gap-2 flex-wrap">
                 <FileDiff className="w-4 h-4 text-accent" strokeWidth={1.75} />
-                <span className="px-2 py-0.5 rounded-full bg-success-soft text-success font-mono font-medium">
+                <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-success-soft text-success font-mono font-medium">
                   +{diffStats.added} 新增行
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-danger-soft text-danger font-mono font-medium">
+                <span className="shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full bg-danger-soft text-danger font-mono font-medium">
                   -{diffStats.removed} 删除行
                 </span>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer text-secondary ml-1">
+                <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer text-secondary ml-1">
                   <Checkbox checked={diffIgnoreWs} onChange={(e) => setDiffIgnoreWs(e.target.checked)} />
                   <span>忽略空白</span>
                 </label>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   variant="secondary"
-                  size="xs"
-                  icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+                  size="sm"
+                  icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => {
                     setDiffLeft(diffRight)
                     setDiffRight(diffLeft)
@@ -1074,8 +1076,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 </Button>
                 <Button
                   variant="secondary"
-                  size="xs"
-                  icon={diffInputsOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+                  size="sm"
+                  icon={diffInputsOpen ? <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} /> : <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => setDiffInputsOpen((v) => !v)}
                 >
                   {diffInputsOpen ? '折叠输入' : '展开输入'}
@@ -1114,8 +1116,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   defaultRatio={50}
                   first={
                     <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                      <div className="h-7 shrink-0 px-3.5 border-b border-separator/50 flex items-center justify-between text-caption font-semibold text-secondary">
-                        <span>原文本 (Old)</span>
+                      <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption font-semibold text-secondary overflow-hidden">
+                        <span className="min-w-0 truncate">原文本 (Old)</span>
                         {diffLeft && (
                           <IconButton size="xs" label="清空原文本" onClick={() => setDiffLeft('')}>
                             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -1132,8 +1134,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   }
                   second={
                     <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-                      <div className="h-7 shrink-0 px-3.5 border-b border-separator/50 flex items-center justify-between text-caption font-semibold text-secondary">
-                        <span>新文本 (New)</span>
+                      <div className="mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption font-semibold text-secondary overflow-hidden">
+                        <span className="min-w-0 truncate">新文本 (New)</span>
                         {diffRight && (
                           <IconButton size="xs" label="清空新文本" onClick={() => setDiffRight('')}>
                             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />

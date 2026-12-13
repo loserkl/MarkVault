@@ -425,14 +425,15 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
       heightClass="h-[min(660px,84vh)]"
       headerExtra={
         <SegmentedControl<VisualManagementTab>
+          size="sm"
           label="可视化管理模块"
           value={tab}
           onChange={setTab}
           options={[
             { value: 'memory', label: '内存管理' },
-            { value: 'storage', label: '存储与健康' },
-            { value: 'insights', label: '写作与待办' },
-            { value: 'extensions', label: '插件与同步' }
+            { value: 'storage', label: '存储健康' },
+            { value: 'insights', label: '写作待办' },
+            { value: 'extensions', label: '插件同步' }
           ]}
         />
       }
@@ -523,7 +524,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                       />
                     ))}
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                  <div className="grid mv-sheet-grid-5 gap-2">
                     {storageSegments.map((seg) => (
                       <div
                         key={seg.id}
@@ -547,7 +548,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
 
               {/* Health Check Status Lights */}
               {health && (
-                <div className="pt-2 border-t border-separator/60 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="pt-2 border-t border-separator/60 grid mv-sheet-grid-4 gap-2">
                   {[
                     { label: '主库 SQLite', ok: health.workingDbOk, detail: health.workingDbDetail },
                     { label: '同步快照库', ok: health.snapshotDbOk, detail: health.snapshotDbDetail },
@@ -583,7 +584,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
             </div>
 
             {/* Folder & Tag Visual Bar Charts */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid mv-sheet-grid-2 gap-4">
               <div className="mv-card p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-callout font-semibold text-primary">
@@ -685,7 +686,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
         {/* ==================== TAB 3: WRITING INSIGHTS & TASKS ==================== */}
         {tab === 'insights' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="grid mv-sheet-grid-4 gap-2.5">
               <div className="mv-card p-3 space-y-1">
                 <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>累计字数</span>
@@ -754,7 +755,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
               </div>
 
               {weeks.length > 0 ? (
-                <div className="overflow-x-auto mv-thin-scroll pb-1">
+                <div className="overflow-x-auto mv-thin-scroll pt-1 px-1 pb-1.5">
                   <div className="inline-flex gap-1">
                     {weeks.map((col, colIdx) => (
                       <div key={colIdx} className="flex flex-col gap-1">
@@ -796,13 +797,14 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           key={n.id}
                           variant="secondary"
                           size="xs"
+                          className="max-w-full"
                           icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
                           onClick={() => {
                             onOpenNote(n.id)
                             onClose()
                           }}
                         >
-                          {n.title || '无标题'}
+                          <span className="truncate">{n.title || '无标题'}</span>
                         </Button>
                       ))}
                     </div>
@@ -1003,7 +1005,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid mv-sheet-grid-2 gap-2">
                 {plugins.map((rec) => {
                   const busy = pluginBusyId === rec.manifest.id
                   return (
@@ -1128,7 +1130,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                <div className="grid mv-sheet-grid-3 gap-2">
                   {shortcuts.items.map((item) => (
                     <div
                       key={item.id}

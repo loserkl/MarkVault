@@ -130,6 +130,7 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<JsonExtractOutputMode>
+          size="sm"
           label="输出格式"
           value={outputMode}
           onChange={setOutputMode}
@@ -187,18 +188,18 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
             </Button>
           </div>
           {discoveredPaths.length > 0 && (
-            <div className="flex items-center gap-1 flex-wrap">
-              <span className="text-caption text-tertiary shrink-0 mr-1">快捷路径：</span>
+            <div className="flex items-center gap-1 flex-wrap max-h-[68px] overflow-y-auto mv-thin-scroll py-0.5">
+              <span className="text-caption text-tertiary shrink-0 whitespace-nowrap mr-1">快捷路径：</span>
               {discoveredPaths.map((p) => (
-                <FilterChip key={p} active={activePathSet.has(p)} onClick={() => toggleSuggestedPath(p)}>
-                  <span className="font-mono">{p}</span>
+                <FilterChip key={p} active={activePathSet.has(p)} onClick={() => toggleSuggestedPath(p)} className="max-w-full">
+                  <span className="font-mono truncate">{p}</span>
                 </FilterChip>
               ))}
             </div>
           )}
         </div>
       }
-      statusBar={<span>{extracted.ok ? extracted.status : extracted.error}</span>}
+      statusBar={<span className="truncate">{extracted.ok ? extracted.status : extracted.error}</span>}
       actions={
         <TextResultActions
           text={extracted.ok ? extracted.text : ''}
@@ -206,6 +207,7 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
           tool={tool}
           language={outputMode === 'json' ? 'json' : 'text'}
           disabled={!extracted.ok || extracted.empty}
+          compact
           copyLabel={outputMode === 'values' ? '复制值列表' : '复制结果'}
         />
       }

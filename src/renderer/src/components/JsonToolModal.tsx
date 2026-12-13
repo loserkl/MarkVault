@@ -1355,14 +1355,16 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
 
   const headerExtra = (
-    <div className="mv-json-heading-tools flex items-center gap-2 min-w-0">
+    <div className="mv-json-heading-tools flex items-center gap-1.5 min-w-0">
       <PluginQuickSwitcher
         plugins={plugins}
         activeId="builtin.json-workbench"
+        compact
         onSwitchPlugin={onSwitchPlugin}
         onOpenPluginCenter={onOpenPluginCenter}
       />
       <SegmentedControl<WorkbenchLayout>
+        size="sm"
         label="JSON 布局"
         value={layout}
         onChange={setLayout}
@@ -1395,11 +1397,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       ) : (
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Multi-Tab Workbench Strip */}
-        <div className="shrink-0 h-[38px] px-3 border-b border-separator/70 bg-list/70 dark:bg-sidebar/60 flex items-center gap-1.5">
+        <div className="shrink-0 min-h-[38px] px-3 border-b border-separator/70 bg-list/70 dark:bg-sidebar/60 flex items-center gap-1.5">
           <div
             role="tablist"
             aria-label="JSON 页签"
-            className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-1"
+            className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-1.5"
           >
             {tabs.map((tab, idx) => {
               const isActive = tab.id === activeTab.id
@@ -1500,9 +1502,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           </div>
 
           {tabs.length > 1 && (
-            <div className="shrink-0 pl-2 border-l border-separator/60 flex items-center gap-2 text-caption text-tertiary tabular-nums">
+            <div className="shrink-0 pl-2 border-l border-separator/60 flex items-center gap-2 text-caption text-tertiary tabular-nums whitespace-nowrap">
               <span>{tabs.length} 个页签</span>
-              <span className="hidden md:inline opacity-75">{formatShortcut('Mod+T')} 新建 · {formatShortcut('Mod+W')} 关闭</span>
+              <span className="mv-json-tab-shortcuts opacity-75">{formatShortcut('Mod+T')} 新建 · {formatShortcut('Mod+W')} 关闭</span>
             </div>
           )}
         </div>
@@ -1701,31 +1703,31 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
             >
               <div className="min-h-[49px] shrink-0 px-3 py-2 border-b border-separator/60 flex items-center justify-between gap-1.5 flex-wrap text-caption text-tertiary">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-semibold text-secondary">JSON 源码</span>
+                  <span className="font-semibold text-secondary whitespace-nowrap shrink-0">JSON 源码</span>
                   {isParsingLarge ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-subtle text-secondary text-caption font-medium">
+                    <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-[1px] rounded-full bg-subtle text-secondary text-caption font-medium">
                       解析中…
                     </span>
                   ) : isParseCurrent && parsed.ok ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-success-soft text-success text-caption font-medium">
+                    <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-[1px] rounded-full bg-success-soft text-success text-caption font-medium">
                       <span className="w-1.5 h-1.5 rounded-full bg-success" />
                       有效
                     </span>
                   ) : showErrorDiagnostics ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-danger-soft text-danger text-caption font-medium">
+                    <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 px-1.5 py-[1px] rounded-full bg-danger-soft text-danger text-caption font-medium">
                       语法错误
                     </span>
                   ) : null}
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <Button variant="plain" size="sm"
+                  <Button variant="plain" size="xs"
                     type="button"
                     onClick={sourceFindOpen ? closeSourceFind : openSourceFind}
                     title={`在源码中查找 (${formatShortcut('Mod+F')})`}
                     aria-label="在源码中查找"
                     aria-pressed={sourceFindOpen}
-                    className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
+                    className={`px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       sourceFindOpen
                         ? 'bg-accent-soft text-accent font-medium'
                         : 'text-secondary hover:text-primary hover:bg-subtle'
@@ -1734,16 +1736,16 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     <Search className="w-3 h-3" strokeWidth={2} />
                     <span className="mv-json-source-action-label">查找</span>
                   </Button>
-                  <IconButton size="sm" label="定位到节点树" disabled={!parsed.ok || !isParseCurrent}
+                  <IconButton size="xs" label="定位到节点树" disabled={!parsed.ok || !isParseCurrent}
                     onClick={() => locateTreeFromSource()}>
                     <Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
-                  <Button variant="plain" size="sm"
+                  <Button variant="plain" size="xs"
                     type="button"
                     onClick={() => setWrapLines((v) => !v)}
                     title={wrapLines ? '关闭自动换行' : '开启长行自动换行'}
                     aria-label={wrapLines ? '关闭自动换行' : '开启长行自动换行'}
-                    className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
+                    className={`px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       wrapLines
                         ? 'bg-accent-soft text-accent font-medium'
                         : 'text-secondary hover:text-primary hover:bg-subtle'
@@ -1752,7 +1754,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     <WrapText className="w-3 h-3" strokeWidth={2} />
                     <span className="mv-json-source-action-label">换行</span>
                   </Button>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-caption text-secondary hover:text-primary">
+                  <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer text-caption text-secondary hover:text-primary">
                     <Checkbox
 
                       checked={autoFormatOnPaste}
@@ -1921,7 +1923,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                         : '等待修复语法错误…'}
                   </span>
                 )}
-                <span className="mv-json-source-shortcuts shrink-0 opacity-75">{formatShortcut('Mod+F')} 查找 · {formatShortcut('Mod+Shift+F')} 格式化</span>
+                <span className="mv-json-source-shortcuts shrink-0 whitespace-nowrap opacity-75">{formatShortcut('Mod+F')} 查找 · {formatShortcut('Mod+Shift+F')} 格式化</span>
               </div>
             </div>
           )}
@@ -2205,7 +2207,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                 />
                               </IconButton>
                             ) : (
-                              <span className="w-4 h-4 shrink-0 flex items-center justify-center">
+                              <span className="w-6 h-6 shrink-0 flex items-center justify-center">
                                 <span className="w-1 h-1 rounded-full bg-separator-strong/80" />
                               </span>
                             )}
@@ -2227,10 +2229,10 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                             )}
 
                             {/* Value / Inline Editor / Container Badge */}
-                            <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-hidden">
+                            <div className={`flex-1 min-w-0 flex items-center gap-1.5 ${isEditing ? 'flex-wrap' : 'overflow-hidden'}`}>
                               {isEditing ? (
                                 <div
-                                  className="flex-1 min-w-0 flex items-center gap-1"
+                                  className="flex-1 min-w-[140px] flex flex-wrap items-center gap-1"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <input
@@ -2416,8 +2418,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                           {/* Inline Add Child Row */}
                           {isAddingHere && (
                             <div
-                              style={{ paddingLeft: `${indentPx + 22}px` }}
-                              className="pr-2 py-1.5 flex items-center gap-1.5 font-sans bg-accent-soft/50 rounded-md"
+                              style={{ paddingLeft: `${Math.min(indentPx + 22, 120)}px` }}
+                              className="pr-2 py-1.5 flex flex-wrap items-center gap-1.5 font-sans bg-accent-soft/50 rounded-md"
                             >
                               {!addingChild.isArray && (
                                 <input
@@ -2438,7 +2440,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                       setAddingChild(null)
                                     }
                                   }}
-                                  className="w-36 h-6 px-2 rounded-md bg-window border border-separator-strong focus:border-accent text-caption font-mono text-primary focus:outline-none select-text"
+                                  className="w-28 min-w-[96px] h-6 px-2 rounded-md bg-window border border-separator-strong focus:border-accent text-caption font-mono text-primary focus:outline-none select-text"
                                 />
                               )}
                               <input
@@ -2462,7 +2464,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                     setAddingChild(null)
                                   }
                                 }}
-                                className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-separator-strong focus:border-accent text-caption font-mono text-primary focus:outline-none select-text"
+                                className="flex-1 min-w-[110px] h-6 px-2 rounded-md bg-window border border-separator-strong focus:border-accent text-caption font-mono text-primary focus:outline-none select-text"
                               />
                               <Button variant="primary" size="xs"
                                 type="button"
@@ -2497,7 +2499,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
               {/* Selected Node Inspector Bar */}
               {selectedRow && (
-                <div className="mv-plugin-statusbar h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption">
+                <div className="mv-plugin-statusbar h-8 shrink-0 px-3 flex items-center justify-between gap-2 text-caption">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`px-1.5 py-[1px] rounded-sm text-caption font-semibold shrink-0 ${

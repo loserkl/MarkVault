@@ -98,22 +98,11 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
       title="文本脱敏"
       subtitle="自动遮盖手机号、邮箱、证件号、卡号与密钥"
       icon={<ShieldAlert className="w-4 h-4 text-accent" strokeWidth={1.75} />}
-      headerActions={
-        <SegmentedControl<'partial' | 'full'>
-          label="遮盖方式"
-          value={fullMask}
-          onChange={setFullMask}
-          options={[
-            { value: 'partial', label: '保留首尾 (138****5678)' },
-            { value: 'full', label: '标签替换 ([手机号])' }
-          ]}
-        />
-      }
       toolbar={
         <div className="w-full space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              size="xs"
+              size="sm"
               variant="primary"
               icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void handlePaste()}
@@ -131,7 +120,7 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
             ))}
             <div className="flex items-center gap-1 ml-auto">
               <Button
-                size="xs"
+                size="sm"
                 variant="plain"
                 icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => {
@@ -142,7 +131,7 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
                 示例
               </Button>
               <Button
-                size="xs"
+                size="sm"
                 variant="plain"
                 icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => {
@@ -155,24 +144,38 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
               </Button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-caption text-tertiary shrink-0">自定义敏感词：</span>
-            <TextField
-              value={customTerms}
-              onChange={(e) => setCustomTerms(e.target.value)}
-              placeholder="可选：逗号分隔的公司名、人名或项目代号（至少 2 个字符）"
-              className="flex-1 max-w-md"
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SegmentedControl<'partial' | 'full'>
+              size="sm"
+              label="遮盖方式"
+              value={fullMask}
+              onChange={setFullMask}
+              options={[
+                { value: 'partial', label: '保留首尾' },
+                { value: 'full', label: '标签替换' }
+              ]}
             />
+            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+              <span className="text-caption text-tertiary shrink-0 whitespace-nowrap">自定义敏感词：</span>
+              <TextField
+                controlSize="sm"
+                value={customTerms}
+                onChange={(e) => setCustomTerms(e.target.value)}
+                placeholder="可选：逗号分隔的公司名、人名或项目代号（至少 2 字）"
+                className="flex-1 max-w-md"
+              />
+            </div>
           </div>
         </div>
       }
       statusBar={
-        <span>
+        <span className="truncate">
           {result.ok ? `共脱敏 ${result.totalHits} 处 · ${result.status}` : result.error}
         </span>
       }
       actions={
         <TextResultActions
+          compact
           text={result.ok ? result.text : ''}
           title="文本脱敏结果"
           tool={tool}

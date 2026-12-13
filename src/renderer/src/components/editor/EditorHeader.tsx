@@ -1,7 +1,8 @@
 // 工具栏鼠标按下时保留编辑器选区，格式化命令才能作用于原文字。
 import { NoteMenuItems } from '../NoteMenu'
-import { Slider } from '../../ui'
+import { Button, Slider, Switch } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
+import { usePref, type DOC_WIDTHS, type LINE_HEIGHTS, type PARA_SPACINGS } from '../../utils/prefs'
 import React, { useRef, useState } from 'react'
 import {
   PanelLeftOpen,
@@ -43,6 +44,144 @@ import { PluginToolbarMenu } from './PluginToolbarMenu'
 
 export type EditorViewMode = 'edit' | 'split' | 'preview'
 export type EditorFontStyle = 'sans' | 'serif' | 'mono'
+
+type DocWidthOption = (typeof DOC_WIDTHS)[number]
+type LineHeightOption = (typeof LINE_HEIGHTS)[number]
+type ParaSpacingOption = (typeof PARA_SPACINGS)[number]
+
+/**
+ * Mounted lazily only while the `Aa` typography popover is open.
+ * Updating lineHeight / paraSpacing / docWidth / firstLineIndent writes CSS dataset variables
+ * directly on :root without causing the editor document tree to re-render.
+ */
+const TypographyPopoverContent: React.FC<{
+  fontStyle: EditorFontStyle
+  fontSize: number
+  onFontStyleChange: (style: EditorFontStyle) => void
+  onFontSizeChange: (size: number) => void
+}> = React.memo(({ fontStyle, fontSize, onFontStyleChange, onFontSizeChange }) => {
+  const [lineHeight, setLineHeight] = usePref('lineHeight')
+  const [paraSpacing, setParaSpacing] = usePref('paraSpacing')
+  const [docWidth, setDocWidth] = usePref('docWidth')
+  const [firstLineIndent, setFirstLineIndent] = usePref('firstLineIndent')
+
+  const isCustomized =
+    fontStyle !== 'sans' ||
+    fontSize !== 15 ||
+    lineHeight !== '1.75' ||
+    paraSpacing !== 'standard' ||
+    docWidth !== 'standard' ||
+    firstLineIndent
+
+  const handleReset = () => {
+    onFontStyleChange('sans')
+    onFontSizeChange(15)
+    setLineHeight('1.75')
+    setParaSpacing('standard')
+    setDocWidth('standard')
+    setFirstLineIndent(false)
+  }
+
+  return (
+    <div className="px-2.5 py-2 space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-caption font-medium text-secondary">排版样式</span>
+        {isCustomized && (
+          <Button variant="plain" size="xs" onClick={handleReset}>
+            恢复默认
+          </Button>
+        )}
+      </div>
+
+      <SegmentedControl<EditorFontStyle>
+        fullWidth
+        label="正文字体"
+        value={fontStyle}
+        onChange={onFontStyleChange}
+        options={[
+          { value: 'sans', label: '无衬线' },
+          { value: 'serif', label: '衬线体' },
+          { value: 'mono', label: '等宽体' }
+        ]}
+      />
+
+      <div className="flex items-center gap-2">
+        <span className="text-caption text-secondary shrink-0 w-7">字号</span>
+        <Slider
+          aria-label="正文字号"
+          min={13}
+          max={20}
+          value={fontSize}
+          onChange={(e) => onFontSizeChange(Number(e.target.value))}
+          className="flex-1"
+        />
+        <span className="text-caption font-mono text-secondary w-9 text-right tabular-nums">
+          {fontSize}px
+        </span>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="text-caption text-secondary">行距</span>
+          <span className="text-caption font-mono text-tertiary tabular-nums">{lineHeight}</span>
+        </div>
+        <SegmentedControl<LineHeightOption>
+          fullWidth
+          size="sm"
+          label="行距"
+          value={lineHeight}
+          onChange={setLineHeight}
+          options={[
+            { value: '1.45', label: '1.45' },
+            { value: '1.6', label: '1.6' },
+            { value: '1.75', label: '1.75' },
+            { value: '1.9', label: '1.9' },
+            { value: '2.1', label: '2.1' }
+          ]}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <span className="text-caption text-secondary block">段距</span>
+        <SegmentedControl<ParaSpacingOption>
+          fullWidth
+          size="sm"
+          label="段落间距"
+          value={paraSpacing}
+          onChange={setParaSpacing}
+          options={[
+            { value: 'compact', label: '紧凑' },
+            { value: 'standard', label: '标准' },
+            { value: 'loose', label: '宽松' }
+          ]}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <span className="text-caption text-secondary block">版心宽度</span>
+        <SegmentedControl<DocWidthOption>
+          fullWidth
+          size="sm"
+          label="正文宽度"
+          value={docWidth}
+          onChange={setDocWidth}
+          options={[
+            { value: 'narrow', label: '窄' },
+            { value: 'standard', label: '标准' },
+            { value: 'wide', label: '宽' },
+            { value: 'full', label: '全宽' }
+          ]}
+        />
+      </div>
+
+      <div className="flex items-center justify-between pt-1 border-t border-separator">
+        <span className="text-caption text-secondary">中文首行缩进</span>
+        <Switch ariaLabel="中文首行缩进" checked={firstLineIndent} onChange={setFirstLineIndent} />
+      </div>
+    </div>
+  )
+})
+TypographyPopoverContent.displayName = 'TypographyPopoverContent'
 
 interface EditorHeaderProps {
   note: Note
@@ -143,7 +282,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onCopyNoteLink,
   onMoveNotePicker
 }) => {
-  const [openMenu, setOpenMenu] = useState<'share' | 'more' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'typography' | 'share' | 'more' | null>(null)
+  const typographyBtnRef = useRef<HTMLButtonElement | null>(null)
   const shareBtnRef = useRef<HTMLButtonElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
 
@@ -194,6 +334,15 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           </IconButton>
         )}
         <IconButton
+          ref={typographyBtnRef}
+          label="排版与行距"
+          active={openMenu === 'typography'}
+          aria-expanded={openMenu === 'typography'}
+          onClick={() => setOpenMenu((m) => (m === 'typography' ? null : 'typography'))}
+        >
+          <span className="text-footnote font-semibold tracking-tight leading-none">Aa</span>
+        </IconButton>
+        <IconButton
           ref={shareBtnRef}
           label="导出与分享"
           active={openMenu === 'share'}
@@ -204,7 +353,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         </IconButton>
         <IconButton
           ref={moreBtnRef}
-          label="排版与更多操作"
+          label="更多操作"
           active={openMenu === 'more'}
           aria-expanded={openMenu === 'more'}
           onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
@@ -220,6 +369,24 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           )}
         </div>
       </div>
+
+      {/* Portal: Instant Typography Panel */}
+      <PortalMenu
+        open={openMenu === 'typography'}
+        anchorEl={typographyBtnRef.current}
+        align="right"
+        widthClass="w-72"
+        onClose={() => setOpenMenu(null)}
+      >
+        {openMenu === 'typography' && (
+          <TypographyPopoverContent
+            fontStyle={fontStyle}
+            fontSize={fontSize}
+            onFontStyleChange={onFontStyleChange}
+            onFontSizeChange={onFontSizeChange}
+          />
+        )}
+      </PortalMenu>
 
       {/* Portal: Share & Export Menu */}
       <PortalMenu
@@ -301,12 +468,12 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         />
       </PortalMenu>
 
-      {/* Portal: More Actions & Typography Menu */}
+      {/* Portal: More Actions Menu */}
       <PortalMenu
         open={openMenu === 'more'}
         anchorEl={moreBtnRef.current}
         align="right"
-        widthClass="w-64"
+        widthClass="w-60"
         onClose={() => setOpenMenu(null)}
       >
         {canEdit && (
@@ -320,33 +487,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <MenuSeparator />
           </>
         )}
-        <div className="px-2 py-2 space-y-2">
-          <div className="text-caption font-medium text-secondary">排版样式</div>
-          <SegmentedControl<EditorFontStyle>
-            fullWidth
-            value={fontStyle}
-            onChange={onFontStyleChange}
-            options={[
-              { value: 'sans', label: '无衬线' },
-              { value: 'serif', label: '衬线体' },
-              { value: 'mono', label: '等宽体' }
-            ]}
-          />
-          <div className="flex items-center gap-2 pt-1">
-            <span className="text-caption text-secondary shrink-0">字号</span>
-            <Slider
-              min={13}
-              max={19}
-              value={fontSize}
-              onChange={(e) => onFontSizeChange(Number(e.target.value))}
-              className="flex-1"
-            />
-            <span className="text-caption font-mono text-secondary w-8 text-right tabular-nums">
-              {fontSize}px
-            </span>
-          </div>
-        </div>
-        <MenuSeparator />
         {canEdit && (
           <>
             <MenuSection title="写作辅助" />

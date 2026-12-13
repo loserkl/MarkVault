@@ -78,14 +78,16 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
         <>
           <div className="w-44">
             <DropdownSelect
+              size="sm"
               value={kind}
               onChange={(v) => setKind(v as MockKind)}
               options={KIND_OPTIONS}
             />
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-caption text-secondary">条数</span>
+            <span className="text-caption text-secondary shrink-0 whitespace-nowrap">条数</span>
             <TextField
+              controlSize="sm"
               type="number"
               min={1}
               max={200}
@@ -96,8 +98,9 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
           </div>
           {(kind === 'bill-no' || kind === 'order-records') && (
             <div className="flex items-center gap-1.5">
-              <span className="text-caption text-secondary">单号前缀</span>
+              <span className="text-caption text-secondary shrink-0 whitespace-nowrap">单号前缀</span>
               <TextField
+                controlSize="sm"
                 value={prefix}
                 onChange={(e) => setPrefix(e.target.value)}
                 placeholder="SO2026"
@@ -107,8 +110,9 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
           )}
           {format === 'sql' && (
             <div className="flex items-center gap-1.5">
-              <span className="text-caption text-secondary">表名</span>
+              <span className="text-caption text-secondary shrink-0 whitespace-nowrap">表名</span>
               <TextField
+                controlSize="sm"
                 value={tableName}
                 onChange={(e) => setTableName(e.target.value)}
                 placeholder="biz_orders"
@@ -130,7 +134,7 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
           />
           <div className="ml-auto">
             <Button
-              size="xs"
+              size="sm"
               variant="primary"
               icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={regenerate}
@@ -141,7 +145,7 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
         </>
       }
       statusBar={
-        <span>
+        <span className="truncate">
           已生成 {generated.rows.length} 条记录 · Cmd/Ctrl+Enter 刷新生成 · Cmd/Ctrl+Shift+C 一键复制
         </span>
       }

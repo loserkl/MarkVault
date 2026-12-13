@@ -334,7 +334,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
                 variant="plain"
                 size="xs"
                 onClick={() => setSource((prev) => `${prev.trimEnd()}${s.code}`)}
-                className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-hover hover:text-primary"
+                className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-subtle-hover hover:text-primary"
               >
                 {s.label}
               </Button>
@@ -349,7 +349,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         <div
           ref={gutterRef}
           aria-hidden="true"
-          className="w-9 shrink-0 py-3 pr-2 text-right font-mono text-footnote leading-[22px] text-tertiary border-r border-separator/50 select-none overflow-hidden tabular-nums"
+          className="mv-code-gutter w-9 shrink-0 py-2.5 pr-2 text-right font-mono text-footnote leading-[21px] select-none overflow-hidden tabular-nums"
         >
           {Array.from({ length: Math.min(lineCount, 400) }, (_, i) => (
             <div key={i}>{i + 1}</div>
@@ -359,7 +359,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           ref={editorRef}
           aria-label="Mermaid 源码"
           maxLength={40_000}
-          className={workbenchFlushEditorClass}
+          className={`${workbenchFlushEditorClass} leading-[21px] whitespace-pre overflow-x-auto`}
           value={source}
           onChange={(e) => setSource(e.target.value)}
           onScroll={(e) => {
@@ -451,7 +451,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         {/* Floating Zoom/Pan HUD */}
         {previewUrl && (
           <div
-            className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-separator bg-elevated/95 backdrop-blur-md shadow-elevated"
+            className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-separator bg-elevated/95 backdrop-blur-md shadow-popover"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <IconButton size="xs" label="缩小" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.15) * 100) / 100))}>
@@ -475,7 +475,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         {error && (
           <div
             role="alert"
-            className="absolute bottom-3 left-3 right-36 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated/95 backdrop-blur-md shadow-elevated text-caption text-danger max-h-24 overflow-y-auto mv-thin-scroll mv-pop-in"
+            className="absolute bottom-14 left-3 right-3 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated/95 backdrop-blur-md shadow-popover text-caption text-danger max-h-24 overflow-y-auto mv-thin-scroll mv-pop-in"
             onPointerDown={(e) => e.stopPropagation()}
           >
             {error}
@@ -495,6 +495,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       onPrimary={() => setManualTick((n) => n + 1)}
       headerActions={
         <SegmentedControl<'split' | 'first' | 'second'>
+          size="sm"
           value={splitMode}
           onChange={setSplitMode}
           options={[
@@ -537,31 +538,31 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
               ))}
             </PortalMenu>
 
-            <div className="w-32">
-              <Select
-                ariaLabel="图表主题"
-                value={themeChoice}
-                onChange={(e) => setThemeChoice(e.target.value as NonNullable<MermaidRenderOptions['theme']>)}
-              >
-                <option value="auto">主题：跟随系统</option>
-                <option value="default">Default</option>
-                <option value="neutral">Neutral</option>
-                <option value="forest">Forest</option>
-                <option value="dark">Dark</option>
-              </Select>
-            </div>
+            <Select
+              controlSize="sm"
+              className="w-[144px]"
+              ariaLabel="图表主题"
+              value={themeChoice}
+              onChange={(e) => setThemeChoice(e.target.value as NonNullable<MermaidRenderOptions['theme']>)}
+            >
+              <option value="auto">主题：跟随系统</option>
+              <option value="default">Default</option>
+              <option value="neutral">Neutral</option>
+              <option value="forest">Forest</option>
+              <option value="dark">Dark</option>
+            </Select>
 
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Switch checked={handDrawn} onChange={setHandDrawn} ariaLabel="手绘风" />
               <span>手绘风</span>
             </label>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Switch checked={auto} onChange={setAuto} ariaLabel="实时预览" />
               <span>实时预览</span>
             </label>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {!auto && (
               <Button
                 size="sm"
@@ -572,14 +573,12 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
                 刷新渲染
               </Button>
             )}
-            <div className="w-20">
-              <Select ariaLabel="导出倍率" value={String(pngScale)} onChange={(e) => setPngScale(Number(e.target.value) as 1 | 2 | 3)}>
-                <option value="1">1x PNG</option>
-                <option value="2">2x PNG</option>
-                <option value="3">3x PNG</option>
-              </Select>
-            </div>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <Select controlSize="sm" className="w-[96px]" ariaLabel="导出倍率" value={String(pngScale)} onChange={(e) => setPngScale(Number(e.target.value) as 1 | 2 | 3)}>
+              <option value="1">1x PNG</option>
+              <option value="2">2x PNG</option>
+              <option value="3">3x PNG</option>
+            </Select>
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Switch checked={transparentPng} onChange={setTransparentPng} ariaLabel="透明背景" />
               <span>透明背景</span>
             </label>

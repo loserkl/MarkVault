@@ -140,8 +140,12 @@
       html[data-theme='monochrome'] .mv-boot-bar {
         background: #ffffff;
       }
-      html[data-plugin='true'] :is(.mv-boot-halo, .mv-boot-badge) {
+      html[data-plugin='true'] :is(.mv-boot-halo, .mv-boot-badge, .mv-boot-bar) {
         animation: none;
+      }
+      html[data-plugin='true'] .mv-boot-bar {
+        width: 60%;
+        left: 20%;
       }
       @keyframes mv-boot-pop {
         from { opacity: 0; transform: scale(0.92) translateY(4px); }

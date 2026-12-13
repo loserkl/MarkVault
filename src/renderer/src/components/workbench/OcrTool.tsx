@@ -23,6 +23,7 @@ import {
   formatWorkbenchError,
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -30,11 +31,17 @@ import {
 
 const MAX_OCR_HISTORY_ITEMS = 4
 const MAX_OCR_HISTORY_TOTAL_CHARS = 12_000_000
+const OCR_THUMB_MAX_EDGE = 180
 
 interface OcrHistoryItem {
   id: string
-  image: string
-  originalImage: string
+  thumbnail: string
+  image: string | null
+  originalImage: string | null
+  imageCacheKey?: string
+  originalImageCacheKey?: string
+  sameAsOriginal: boolean
+  retentionChars: number
   text: string
   table: string
   regions: OcrRegion[]
@@ -42,26 +49,76 @@ interface OcrHistoryItem {
   createdAt: number
 }
 
-function estimateOcrHistoryItemChars(item: OcrHistoryItem): number {
-  const origExtra = item.originalImage && item.originalImage !== item.image ? item.originalImage.length : 0
-  return item.image.length + origExtra + item.text.length + item.table.length
+function estimateOcrHistoryInMemoryChars(item: OcrHistoryItem): number {
+  const imgLen = item.image ? item.image.length : 0
+  const origExtra =
+    item.originalImage && item.originalImage !== item.image ? item.originalImage.length : 0
+  const thumbExtra = item.thumbnail && item.thumbnail !== item.image ? item.thumbnail.length : 0
+  return imgLen + origExtra + thumbExtra + item.text.length + item.table.length
 }
 
-function trimOcrHistory(items: readonly OcrHistoryItem[]): OcrHistoryItem[] {
+function estimateOcrHistoryRetentionChars(item: OcrHistoryItem): number {
+  return Math.max(item.retentionChars, estimateOcrHistoryInMemoryChars(item))
+}
+
+function trimOcrHistory(items: readonly OcrHistoryItem[]): {
+  kept: OcrHistoryItem[]
+  dropped: OcrHistoryItem[]
+} {
   const kept: OcrHistoryItem[] = []
+  const dropped: OcrHistoryItem[] = []
   let totalChars = 0
   for (const item of items) {
     if (kept.length >= MAX_OCR_HISTORY_ITEMS) {
-      break
+      dropped.push(item)
+      continue
     }
-    const itemChars = estimateOcrHistoryItemChars(item)
+    const itemChars = estimateOcrHistoryRetentionChars(item)
     if (kept.length > 0 && totalChars + itemChars > MAX_OCR_HISTORY_TOTAL_CHARS) {
+      dropped.push(item)
       continue
     }
     totalChars += itemChars
     kept.push(item)
   }
-  return kept
+  return { kept, dropped }
+}
+
+async function buildOcrThumbnailDataUrl(dataUrl: string): Promise<string> {
+  if (!dataUrl || typeof Image === 'undefined' || typeof document === 'undefined') {
+    return dataUrl
+  }
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width
+        const h = img.naturalHeight || img.height
+        if (w <= 0 || h <= 0) {
+          resolve(dataUrl)
+          return
+        }
+        const scale = Math.min(1, OCR_THUMB_MAX_EDGE / Math.max(w, h))
+        const tw = Math.max(1, Math.round(w * scale))
+        const th = Math.max(1, Math.round(h * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = tw
+        canvas.height = th
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(dataUrl)
+          return
+        }
+        ctx.drawImage(img, 0, 0, tw, th)
+        const jpg = canvas.toDataURL('image/jpeg', 0.8)
+        resolve(jpg && jpg.length < dataUrl.length ? jpg : dataUrl)
+      } catch {
+        resolve(dataUrl)
+      }
+    }
+    img.onerror = () => resolve(dataUrl)
+    img.src = dataUrl
+  })
 }
 
 function tsvToMatrix(tsv: string): string[][] {
@@ -123,6 +180,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   const [elapsedMs, setElapsedMs] = useState(0)
   const [error, setError] = useState('')
   const [history, setHistory] = useState<OcrHistoryItem[]>([])
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null)
 
   // Interactive crop state (normalized 0..1)
   const [cropMode, setCropMode] = useState(false)
@@ -133,6 +191,9 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const sequence = useRef(0)
   const running = useRef(false)
+  const mountedRef = useRef(true)
+  const sessionKeysRef = useRef<Set<string>>(new Set())
+  const cacheKeySeqRef = useRef(0)
   const autoRecognizeRef = useRef(autoRecognize)
   autoRecognizeRef.current = autoRecognize
   const languageRef = useRef(language)
@@ -141,38 +202,142 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   historyRef.current = history
   const activeImageRef = useRef(image)
   activeImageRef.current = image
+  const activeHistoryIdRef = useRef(activeHistoryId)
+  activeHistoryIdRef.current = activeHistoryId
+
+  const ensureReadableBacking = useCallback(
+    async (existingKey: string | undefined, dataUrl: string | null): Promise<string | null> => {
+      if (existingKey && window.api.ocrSessionCacheVerify) {
+        try {
+          if (await window.api.ocrSessionCacheVerify(existingKey)) {
+            return existingKey
+          }
+        } catch {
+          // fall through to re-store
+        }
+      }
+      if (!dataUrl || !window.api.ocrSessionCachePut) {
+        return null
+      }
+      const key = existingKey || `ocr-${Date.now().toString(36)}-${++cacheKeySeqRef.current}`
+      try {
+        const res = await window.api.ocrSessionCachePut(key, dataUrl)
+        if (res?.ok) {
+          sessionKeysRef.current.add(key)
+          return key
+        }
+      } catch {
+        // keep inline dataUrl on backing failure
+      }
+      return null
+    },
+    []
+  )
+
+  const evictColdHistoryImages = useCallback(
+    async (trimMode: 'gentle' | 'deep') => {
+      const snapshot = historyRef.current
+      if (snapshot.length === 0) return
+      const activeId = activeHistoryIdRef.current
+      const activeImg = activeImageRef.current
+      const updates = new Map<
+        string,
+        {
+          evictImage: boolean
+          imageCacheKey?: string
+          evictOriginal: boolean
+          originalImageCacheKey?: string
+        }
+      >()
+
+      for (let i = 0; i < snapshot.length; i++) {
+        const item = snapshot[i]
+        const isActive =
+          (activeId !== null && item.id === activeId) ||
+          (activeImg !== '' && item.image === activeImg)
+        if (isActive) continue
+        // On gentle trim keep the immediately previous item warm in memory if small count;
+        // on deep trim offload all inactive items that have a confirmed readable backing file.
+        if (trimMode === 'gentle' && i === 0) continue
+        if (!item.image && !item.originalImage) continue
+
+        const verifiedImgKey = item.image
+          ? await ensureReadableBacking(item.imageCacheKey, item.image)
+          : item.imageCacheKey ?? null
+        let verifiedOrigKey: string | null = null
+        if (item.sameAsOriginal) {
+          verifiedOrigKey = verifiedImgKey
+        } else if (item.originalImage) {
+          verifiedOrigKey = await ensureReadableBacking(
+            item.originalImageCacheKey,
+            item.originalImage
+          )
+        } else {
+          verifiedOrigKey = item.originalImageCacheKey ?? null
+        }
+
+        const canEvictImage = Boolean(item.image && verifiedImgKey)
+        const canEvictOrig = Boolean(
+          item.originalImage && (item.sameAsOriginal ? verifiedImgKey : verifiedOrigKey)
+        )
+        if (canEvictImage || canEvictOrig) {
+          updates.set(item.id, {
+            evictImage: canEvictImage,
+            imageCacheKey: verifiedImgKey ?? item.imageCacheKey,
+            evictOriginal: canEvictOrig,
+            originalImageCacheKey: verifiedOrigKey ?? item.originalImageCacheKey
+          })
+        }
+      }
+
+      if (!mountedRef.current || updates.size === 0) return
+      setHistory((prev) =>
+        prev.map((item) => {
+          const patch = updates.get(item.id)
+          if (!patch) return item
+          return {
+            ...item,
+            image: patch.evictImage ? null : item.image,
+            imageCacheKey: patch.imageCacheKey,
+            originalImage: patch.evictOriginal ? null : item.originalImage,
+            originalImageCacheKey: patch.originalImageCacheKey
+          }
+        })
+      )
+    },
+    [ensureReadableBacking]
+  )
 
   useEffect(() => {
+    mountedRef.current = true
     const unregister = registerMemoryCache({
       id: 'workbench-ocr-history',
       label: 'OCR 识别历史图片',
       getStats: () => {
         const items = historyRef.current
-        const approxBytes = items.reduce((sum, item) => sum + estimateOcrHistoryItemChars(item), 0)
+        const approxBytes = items.reduce((sum, item) => sum + estimateOcrHistoryInMemoryChars(item), 0)
         return { entries: items.length, approxBytes }
       },
       trim: (trimMode) => {
-        if (trimMode === 'deep') {
-          setHistory([])
-          return
-        }
-        setHistory((prev) => {
-          if (prev.length <= 1) {
-            return prev
-          }
-          const active = prev.find((h) => h.image === activeImageRef.current)
-          return active ? [active] : prev.slice(0, 1)
-        })
+        // Never drop history entries or text/table/regions; only evict reloadable full images
+        // after confirming an independent readable backing source exists.
+        void evictColdHistoryImages(trimMode)
       }
     })
     return () => {
+      mountedRef.current = false
       unregister()
       sequence.current++
       if (running.current) {
         void window.api.cancelWorkbenchJob().catch(() => undefined)
       }
+      if (sessionKeysRef.current.size > 0) {
+        const keys = Array.from(sessionKeysRef.current)
+        sessionKeysRef.current.clear()
+        void window.api.ocrSessionCacheDelete?.(keys).catch(() => undefined)
+      }
     }
-  }, [])
+  }, [evictColdHistoryImages])
 
   const runRecognize = useCallback(
     async (targetImg: string, targetOrigImg: string, lang: 'auto' | 'zh' | 'en') => {
@@ -205,17 +370,61 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         if (!res.text) {
           setError('未检测到文字，可尝试旋转或框选裁剪目标区域后重试')
         } else {
+          const itemId = `ocr-${Date.now()}-${++cacheKeySeqRef.current}`
+          const sameAsOriginal = !targetOrigImg || targetOrigImg === targetImg
+          const [thumbnail, imgKey, origKey] = await Promise.all([
+            buildOcrThumbnailDataUrl(targetImg),
+            ensureReadableBacking(undefined, targetImg),
+            sameAsOriginal ? Promise.resolve<string | null>(null) : ensureReadableBacking(undefined, targetOrigImg)
+          ])
+          if (sequence.current !== request) {
+            const orphanKeys = [imgKey, origKey].filter((k): k is string => Boolean(k))
+            if (orphanKeys.length > 0) {
+              void window.api.ocrSessionCacheDelete?.(orphanKeys).catch(() => undefined)
+            }
+            return
+          }
+          const origExtra = sameAsOriginal ? 0 : targetOrigImg.length
           const item: OcrHistoryItem = {
-            id: `ocr-${Date.now()}`,
+            id: itemId,
+            thumbnail,
             image: targetImg,
-            originalImage: targetOrigImg,
+            originalImage: targetOrigImg || targetImg,
+            imageCacheKey: imgKey ?? undefined,
+            originalImageCacheKey: sameAsOriginal ? (imgKey ?? undefined) : (origKey ?? undefined),
+            sameAsOriginal,
+            retentionChars: targetImg.length + origExtra + res.text.length + res.table.length,
             text: res.text,
             table: res.table,
             regions: res.regions ?? [],
             elapsedMs: ms,
             createdAt: Date.now()
           }
-          setHistory((prev) => trimOcrHistory([item, ...prev.filter((h) => h.image !== targetImg)]))
+          setActiveHistoryId(itemId)
+          setHistory((prev) => {
+            const deduped = prev.filter((h) => h.image !== targetImg)
+            const { kept, dropped } = trimOcrHistory([item, ...deduped])
+            const stillReferenced = new Set<string>()
+            for (const k of kept) {
+              if (k.imageCacheKey) stillReferenced.add(k.imageCacheKey)
+              if (k.originalImageCacheKey) stillReferenced.add(k.originalImageCacheKey)
+            }
+            const toDelete: string[] = []
+            for (const d of dropped) {
+              if (d.imageCacheKey && !stillReferenced.has(d.imageCacheKey)) {
+                toDelete.push(d.imageCacheKey)
+                sessionKeysRef.current.delete(d.imageCacheKey)
+              }
+              if (d.originalImageCacheKey && !stillReferenced.has(d.originalImageCacheKey)) {
+                toDelete.push(d.originalImageCacheKey)
+                sessionKeysRef.current.delete(d.originalImageCacheKey)
+              }
+            }
+            if (toDelete.length > 0) {
+              void window.api.ocrSessionCacheDelete?.(toDelete).catch(() => undefined)
+            }
+            return kept
+          })
         }
       } catch (err) {
         if (sequence.current === request) {
@@ -228,8 +437,47 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         }
       }
     },
-    []
+    [ensureReadableBacking]
   )
+
+  const restoreHistoryItem = useCallback(async (item: OcrHistoryItem) => {
+    const request = ++sequence.current
+    setActiveHistoryId(item.id)
+    setRawText(item.text)
+    setText(item.text)
+    setTable(item.table)
+    setRegions(item.regions)
+    setElapsedMs(item.elapsedMs)
+    setCropMode(false)
+    setCropRect(null)
+    setError('')
+
+    let resolvedImage = item.image
+    if (!resolvedImage && item.imageCacheKey && window.api.ocrSessionCacheGet) {
+      resolvedImage = await window.api.ocrSessionCacheGet(item.imageCacheKey).catch(() => null)
+    }
+    if (sequence.current !== request || !mountedRef.current) return
+
+    let resolvedOriginal = item.sameAsOriginal ? resolvedImage : item.originalImage
+    if (!item.sameAsOriginal && !resolvedOriginal && item.originalImageCacheKey && window.api.ocrSessionCacheGet) {
+      resolvedOriginal = await window.api.ocrSessionCacheGet(item.originalImageCacheKey).catch(() => null)
+    }
+    if (sequence.current !== request || !mountedRef.current) return
+
+    const finalImage = resolvedImage || item.thumbnail
+    const finalOriginal = resolvedOriginal || finalImage
+    setImage(finalImage)
+    setOriginalImage(finalOriginal)
+    if (resolvedImage && (!item.image || (!item.sameAsOriginal && !item.originalImage && resolvedOriginal))) {
+      setHistory((prev) =>
+        prev.map((h) =>
+          h.id === item.id
+            ? { ...h, image: resolvedImage, originalImage: resolvedOriginal ?? resolvedImage }
+            : h
+        )
+      )
+    }
+  }, [])
 
   const replaceImage = useCallback(
     async (read: () => Promise<string>, isTransform = false) => {
@@ -378,9 +626,9 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       />
 
       {cropMode && image && (
-        <div className="shrink-0 px-3 py-1.5 bg-accent-soft/60 border-b border-accent/20 flex items-center justify-between gap-2 text-caption">
+        <div className="shrink-0 px-3 py-1.5 bg-accent-soft/60 border-b border-accent/20 flex flex-wrap items-center justify-between gap-2 text-caption">
           <span className="text-primary">在图片上拖拽框选需要识别的局部区域</span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <Button size="xs" variant="plain" onClick={() => { setCropMode(false); setCropRect(null) }}>
               取消
             </Button>
@@ -501,7 +749,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             type="button"
             data-composite-row
             onClick={() => fileInputRef.current?.click()}
-            className="w-full h-full min-h-[220px] rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/60 hover:bg-accent-soft/20 flex flex-col items-center justify-center gap-2.5 text-secondary transition-colors duration-[var(--mv-dur-fast)]"
+            className="w-full h-full min-h-[220px] px-4 text-center rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/60 hover:bg-accent-soft/20 flex flex-col items-center justify-center gap-2.5 text-secondary transition-colors duration-[var(--mv-dur-fast)]"
           >
             <Camera className="w-8 h-8 text-accent/70" strokeWidth={1.75} />
             <div className="text-footnote font-medium text-primary">直接 ⌘V 粘贴截图、拖入图片或点击选择</div>
@@ -514,28 +762,22 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       {history.length > 1 && (
         <div className="shrink-0 px-3 py-1.5 border-t border-separator/70 bg-list/40 flex items-center gap-1.5 overflow-x-auto mv-thin-scroll">
           <span className="text-caption text-tertiary shrink-0">近期:</span>
-          {history.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-composite-row
-              onClick={() => {
-                setImage(item.image)
-                setOriginalImage(item.originalImage)
-                setRawText(item.text)
-                setText(item.text)
-                setTable(item.table)
-                setRegions(item.regions)
-                setElapsedMs(item.elapsedMs)
-                setCropMode(false)
-              }}
-              className={`h-9 w-12 shrink-0 rounded-md overflow-hidden border transition-colors duration-[var(--mv-dur-fast)] ${
-                image === item.image ? 'border-accent ring-1 ring-accent' : 'border-separator opacity-75 hover:opacity-100'
-              }`}
-            >
-              <img src={item.image} alt="历史截图" className="w-full h-full object-cover" />
-            </button>
-          ))}
+          {history.map((item) => {
+            const isSelected = activeHistoryId === item.id || (item.image !== null && image === item.image)
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-composite-row
+                onClick={() => void restoreHistoryItem(item)}
+                className={`h-9 w-12 shrink-0 rounded-md overflow-hidden border transition-colors duration-[var(--mv-dur-fast)] ${
+                  isSelected ? 'border-accent ring-1 ring-accent' : 'border-separator opacity-75 hover:opacity-100'
+                }`}
+              >
+                <img src={item.thumbnail || item.image || ''} alt="历史截图" className="w-full h-full object-cover" />
+              </button>
+            )
+          })}
         </div>
       )}
     </div>
@@ -552,56 +794,57 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             </span>
           ) : null
         }
-        actions={
-          <SegmentedControl<'text' | 'markdown' | 'table'>
-            value={mode}
-            onChange={setMode}
-            options={[
-              { value: 'text', label: '纯文本' },
-              { value: 'markdown', label: 'MD 表格' },
-              { value: 'table', label: '表格视图' }
-            ]}
-          />
-        }
       />
 
-      {mode === 'text' && (
-        <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap">
-          <Sparkles className="w-3.5 h-3.5 text-accent mr-0.5 shrink-0" strokeWidth={1.75} />
-          <Button
-            size="xs"
-            variant="plain"
-            disabled={!text}
-            onClick={() => {
-              setText(smartJoinLines(text))
-              tool.onToast('已智能合并断行', 'info')
-            }}
-          >
-            智能合并换行
-          </Button>
-          <Button
-            size="xs"
-            variant="plain"
-            disabled={!text}
-            onClick={() => setText((t) => t.replace(/\n{3,}/g, '\n\n').trim())}
-          >
-            去多余空行
-          </Button>
-          <Button
-            size="xs"
-            variant="plain"
-            disabled={!text}
-            onClick={() => setText((t) => t.replace(/([\u3400-\u9fff])\s+([\u3400-\u9fff])/g, '$1$2'))}
-          >
-            去中文多余空格
-          </Button>
-          {rawText && text !== rawText && (
-            <Button size="xs" variant="plain" onClick={() => setText(rawText)}>
-              还原原文
+      <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1.5 flex-wrap">
+        <SegmentedControl<'text' | 'markdown' | 'table'>
+          size="sm"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'text', label: '纯文本' },
+            { value: 'markdown', label: 'MD 表格' },
+            { value: 'table', label: '表格视图' }
+          ]}
+        />
+        {mode === 'text' && (
+          <div className="flex items-center gap-1 flex-wrap ml-auto">
+            <Sparkles className="w-3.5 h-3.5 text-accent mr-0.5 shrink-0" strokeWidth={1.75} />
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!text}
+              onClick={() => {
+                setText(smartJoinLines(text))
+                tool.onToast('已智能合并断行', 'info')
+              }}
+            >
+              智能合并换行
             </Button>
-          )}
-        </div>
-      )}
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!text}
+              onClick={() => setText((t) => t.replace(/\n{3,}/g, '\n\n').trim())}
+            >
+              去多余空行
+            </Button>
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!text}
+              onClick={() => setText((t) => t.replace(/([\u3400-\u9fff])\s+([\u3400-\u9fff])/g, '$1$2'))}
+            >
+              去中文多余空格
+            </Button>
+            {rawText && text !== rawText && (
+              <Button size="xs" variant="plain" onClick={() => setText(rawText)}>
+                还原原文
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
 
       {mode === 'table' ? (
         tableMatrix.length > 0 ? (
@@ -609,14 +852,14 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             <table className="w-full border-collapse text-caption">
               <tbody>
                 {tableMatrix.map((row, ri) => (
-                  <tr key={ri} className={ri === 0 ? 'bg-list/60 font-semibold' : 'hover:bg-hover/30'}>
+                  <tr key={ri} className={ri === 0 ? 'bg-list/60 font-semibold' : 'hover:bg-subtle-hover/40'}>
                     {row.map((cell, ci) => (
                       <td key={ci} className="border border-separator/70 p-0">
                         <input
                           type="text"
                           value={cell}
                           onChange={(e) => updateTableCell(ri, ci, e.target.value)}
-                          className="w-full px-2 py-1.5 bg-transparent text-primary focus:outline-none focus:bg-accent-soft/40"
+                          className="w-full min-w-[88px] px-2 py-1.5 bg-transparent text-primary focus:outline-none focus:bg-accent-soft/40"
                         />
                       </td>
                     ))}
@@ -676,6 +919,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             </Button>
             <div className="w-32">
               <Select
+                controlSize="sm"
                 ariaLabel="识别语言"
                 value={language}
                 onChange={(e) => {
@@ -689,7 +933,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
                 <option value="en">英文 (English)</option>
               </Select>
             </div>
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none whitespace-nowrap">
               <Switch checked={autoRecognize} onChange={setAutoRecognize} ariaLabel="导入自动识别" />
               <span>导入自动识别</span>
             </label>
@@ -741,9 +985,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        <>
-          <span>{busy ? '正在识别文字…' : reading ? '正在读取图片…' : '全本地离线识别 · 点击左侧识别框可单独复制该行'}</span>
-        </>
+        <span className="truncate">{busy ? '正在识别文字…' : reading ? '正在读取图片…' : '全本地离线识别 · 点击左侧识别框可单独复制该行'}</span>
       }
       actions={
         <>
@@ -786,11 +1028,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
           if (f) void replaceImage(() => imageFileToPng(f))
         }}
       />
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       <SplitPane storageKey="mv:split:ocr" defaultRatio={48} first={leftImagePane} second={rightOutputPane} />
     </WorkbenchLayout>
   )

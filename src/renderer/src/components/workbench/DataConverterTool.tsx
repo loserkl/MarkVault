@@ -43,6 +43,7 @@ import {
   PaneHeader,
   PasteClipboardButton,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   useInitialToolText,
@@ -273,19 +274,19 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
         actions={
           <div className="flex items-center gap-1">
             {excelSheets.length > 1 && excelFile && (
-              <div className="w-28">
-                <Select
-                  ariaLabel="选择工作表"
-                  value={String(excelSheetIdx)}
-                  onChange={(e) => void handleFile(excelFile, Number(e.target.value))}
-                >
-                  {excelSheets.map((name, idx) => (
-                    <option key={name} value={String(idx)}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+              <Select
+                controlSize="sm"
+                className="w-28"
+                ariaLabel="选择工作表"
+                value={String(excelSheetIdx)}
+                onChange={(e) => void handleFile(excelFile, Number(e.target.value))}
+              >
+                {excelSheets.map((name, idx) => (
+                  <option key={name} value={String(idx)}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
             )}
             <Button
               size="xs"
@@ -343,11 +344,12 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
         actions={
           <div className="flex items-center gap-1">
             <SegmentedControl<'code' | 'table' | 'edit'>
+              size="sm"
               value={outputView}
               onChange={setOutputView}
               options={[
                 { value: 'code', label: '高亮' },
-                { value: 'table', label: '表格预览' },
+                { value: 'table', label: '表格' },
                 { value: 'edit', label: '编辑' }
               ]}
             />
@@ -376,7 +378,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
               </thead>
               <tbody className="divide-y divide-separator/40">
                 {previewTable.rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-hover/40">
+                  <tr key={idx} className="hover:bg-subtle-hover/50">
                     <td className="px-2.5 py-1 text-right text-tertiary border-r border-separator/40 tabular-nums">
                       {idx + 1}
                     </td>
@@ -431,34 +433,30 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Unified A ⇄ B pipeline */}
             <div className="flex items-center gap-1.5 flex-wrap">
-              <div className="w-36">
-                <Select ariaLabel="源格式" value={sourceFormat} onChange={(e) => setSourceFormat(e.target.value as DataFormat)}>
-                  {SOURCE_FORMATS.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </Select>
-              </div>
+              <Select controlSize="sm" className="w-36" ariaLabel="源格式" value={sourceFormat} onChange={(e) => setSourceFormat(e.target.value as DataFormat)}>
+                {SOURCE_FORMATS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </Select>
               <IconButton size="sm" label="互换源格式与目标格式（结果回填）" onClick={swapDirection}>
                 <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
-              <div className="w-40">
-                <Select ariaLabel="目标格式" value={targetFormat} onChange={(e) => setTargetFormat(e.target.value as DataFormat)}>
-                  {TARGET_FORMATS.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Select controlSize="sm" className="w-40" ariaLabel="目标格式" value={targetFormat} onChange={(e) => setTargetFormat(e.target.value as DataFormat)}>
+                {TARGET_FORMATS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </Select>
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
                 <Switch checked={autoConvert} onChange={setAutoConvert} ariaLabel="实时转换" />
                 <span>实时转换</span>
               </label>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 ref={sampleBtnRef}
                 size="sm"
@@ -534,8 +532,9 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
             {targetFormat === 'json' && (
               <>
                 <div className="flex items-center gap-1.5">
-                  <span>缩进</span>
+                  <span className="shrink-0 whitespace-nowrap">缩进</span>
                   <SegmentedControl<string>
+                    size="sm"
                     value={String(jsonIndent)}
                     onChange={(v) => setJsonIndent(Number(v))}
                     options={[
@@ -566,8 +565,9 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
                 {targetFormat === 'csv' && (
                   <>
                     <div className="flex items-center gap-1.5">
-                      <span>分隔符</span>
+                      <span className="shrink-0 whitespace-nowrap">分隔符</span>
                       <SegmentedControl<string>
+                        size="sm"
                         value={csvDelimiter}
                         onChange={setCsvDelimiter}
                         options={[
@@ -665,11 +665,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           if (f) void handleFile(f, 0)
         }}
       />
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       <SplitPane storageKey="mv:split:converter" defaultRatio={48} first={leftPane} second={rightPane} />
     </WorkbenchLayout>
   )

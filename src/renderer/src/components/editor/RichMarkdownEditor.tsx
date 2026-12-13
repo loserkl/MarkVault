@@ -63,6 +63,12 @@ import {
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { TablePasteBanner } from './TablePasteBanner'
 import { convertTabularPasteToMarkdown, detectTabularPaste } from '../../utils/smartTablePaste'
+import {
+  parseSinglePasteUrl,
+  RICH_AUTO_PAIRS,
+  RICH_CLOSING_PAIR_CHARS,
+  RICH_SELECTION_WRAP_PAIRS
+} from '../../utils/editorSmartInput'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import type { Note, NoteHeadingsResponse, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
@@ -81,7 +87,8 @@ import {
   EditorEditableContext,
   EditorNoteIdContext,
   EditorThemeContext,
-  findHighlightPluginKey
+  findHighlightPluginKey,
+  unfoldHeadingEnclosingPos
 } from './richExtensions'
 import {
   applyScopedBlockFormat,
@@ -265,9 +272,6 @@ interface RichMarkdownEditorProps {
   onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
-
-const AUTO_PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '（': '）', '【': '】' }
-const CLOSING_PAIR_CHARS = new Set(Object.values(AUTO_PAIRS))
 
 /** Compact dual-32-bit FNV-1a fingerprint so recentEmittedMdRef stores ~20 bytes instead of 8 full document copies. */
 function fingerprintMarkdown(md: string): string {
@@ -811,19 +815,33 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         scrollMargin: { top: 72, bottom: 84, left: 0, right: 0 },
         handleTextInput: (view: import('@tiptap/pm/view').EditorView, from: number, to: number, text: string) => {
           if (!getPref('autoPair') || view.composing || view.state.selection.$from.parent.type.spec.code) return false
+          if (from !== to) {
+            if (text.length !== 1 || view.state.selection.$from.parent !== view.state.selection.$to.parent) {
+              return false
+            }
+            if (text === '`') {
+              editorRef.current?.commands.toggleCode()
+              return true
+            }
+            const wrapClose = RICH_SELECTION_WRAP_PAIRS[text]
+            if (!wrapClose) return false
+            const tr = view.state.tr.insertText(wrapClose, to, to).insertText(text, from, from)
+            tr.setSelection(TextSelection.create(tr.doc, from + text.length, to + text.length))
+            view.dispatch(tr)
+            return true
+          }
           const next = view.state.doc.textBetween(to, to + 1 > view.state.doc.content.size ? to : to + 1)
           const prev = from > 0 ? view.state.doc.textBetween(from - 1, from) : ''
-          const pair = AUTO_PAIRS[text]
-          if (from === to && text === '[' && prev === '[' && next === ']') {
+          const pair = RICH_AUTO_PAIRS[text]
+          if (text === '[' && prev === '[' && next === ']') {
             view.dispatch(view.state.tr.insertText('[', from, to + 1))
             return true
           }
-          if (from === to && next === text && CLOSING_PAIR_CHARS.has(text)) {
+          if (next === text && RICH_CLOSING_PAIR_CHARS.has(text)) {
             view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to + 1)))
             return true
           }
           if (!pair) return false
-          if (from !== to) return false
           const transaction = view.state.tr.insertText(text + pair, from, to)
           view.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, from + text.length)))
           return true
@@ -853,6 +871,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const html = dt.getData('text/html')
           const text = dt.getData('text/plain')
           const inCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock'
+          const { from: selFrom, to: selTo, empty: selEmpty } = view.state.selection
+          const pasteUrl = !selEmpty && !inCodeBlock && text ? parseSinglePasteUrl(text) : null
+          if (pasteUrl && view.state.selection.$from.parent === view.state.selection.$to.parent) {
+            const selectedPlain = view.state.doc.textBetween(selFrom, selTo, '\n', '').trim()
+            if (selectedPlain && !parseSinglePasteUrl(selectedPlain)) {
+              event.preventDefault()
+              editorRef.current?.chain().focus().setLink({ href: pasteUrl }).run()
+              return true
+            }
+          }
           const hasHtmlTable = Boolean(html && /<table[\s>]/i.test(html))
           const inTableCell = Boolean(editorRef.current?.isActive('table'))
           if (!hasHtmlTable && !inCodeBlock && !inTableCell && text) {
@@ -1542,7 +1570,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       const scrollTop = wrapEl.scrollTop
       const offsets: number[] = new Array(allHeadings.length)
       for (let i = 0; i < allHeadings.length; i++) {
-        offsets[i] = allHeadings[i].getBoundingClientRect().top - wrapRectTop + scrollTop
+        const el = allHeadings[i]
+        offsets[i] = el.classList.contains('mv-folded-block')
+          ? i > 0
+            ? offsets[i - 1]
+            : 0
+          : el.getBoundingClientRect().top - wrapRectTop + scrollTop
       }
       cachedHeadingOffsetsRef.current = offsets
     }, [resolveHeadingDomElements])
@@ -1834,6 +1867,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const active = state.matches[state.activeIndex]
           if (active) {
             try {
+              unfoldHeadingEnclosingPos(view, active.from)
               const coords = view.coordsAtPos(active.from)
               const wrap = editorWrapRef.current
               if (wrap) {
@@ -2641,6 +2675,17 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const allHeadings = resolveHeadingDomElements()
         const target = allHeadings[index]
         if (!target) return
+        if (target.classList.contains('mv-folded-block')) {
+          const view = getMountedEditorView(editor)
+          if (view) {
+            try {
+              const pos = view.posAtDOM(target, 0)
+              unfoldHeadingEnclosingPos(view, pos)
+            } catch {
+              // ignore unmounted pos lookup
+            }
+          }
+        }
         scrollSpyLockUntilRef.current = performance.now() + 1150
         lastActiveHeadingIdxRef.current = index
         onActiveHeadingChangeRef.current?.(index)

@@ -5,6 +5,7 @@ import { usePresence } from '../hooks/usePresence'
 import { formatShortcut } from './Kbd'
 
 let openPortalMenuCount = 0
+const openPortalMenus: HTMLDivElement[] = []
 
 export function hasOpenPortalMenu(): boolean {
   return openPortalMenuCount > 0
@@ -55,10 +56,13 @@ function computeMenuCoords(
     left = point.x
     top = point.y
     const flipUp = top + mh > window.innerHeight - margin && point.y - mh > margin
-    const flipLeft = left + mw > window.innerWidth - margin
+    const flipLeft = left + mw > window.innerWidth - margin && point.x - mw > margin
     if (flipUp) {
       top = point.y - mh
       side = 'top'
+    }
+    if (flipLeft) {
+      left = point.x - mw
     }
     origin = `${flipUp ? 'bottom' : 'top'} ${flipLeft ? 'right' : 'left'}`
   } else if (anchorEl) {
@@ -68,6 +72,10 @@ function computeMenuCoords(
       top = rect.top
       side = 'right'
       origin = 'left top'
+      if (left + mw > window.innerWidth - margin && rect.left - mw - 8 >= margin) {
+        left = rect.left - mw - 8
+        origin = 'right top'
+      }
     } else {
       left = align === 'right' ? rect.right - mw : rect.left
       top = rect.bottom + 6
@@ -133,6 +141,10 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   useLayoutEffect(() => {
     if (!open) return
     openPortalMenuCount++
+    const currentMenuEl = menuRef.current
+    if (currentMenuEl) {
+      openPortalMenus.push(currentMenuEl)
+    }
     let closedByKeyboard = false
     const previousFocus = document.activeElement as HTMLElement | null
     const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
@@ -150,12 +162,20 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
       }
     }
     const onPointerDown = (e: MouseEvent) => {
-      if (menuRef.current?.contains(e.target as Node)) return
-      if (anchorEl?.contains(e.target as Node)) return
+      const target = e.target as Node
+      if (menuRef.current?.contains(target)) return
+      if (anchorEl?.contains(target)) return
+      const myIndex = menuRef.current ? openPortalMenus.indexOf(menuRef.current) : -1
+      if (myIndex !== -1 && openPortalMenus.slice(myIndex + 1).some((el) => el.contains(target))) {
+        return
+      }
       onCloseRef.current()
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
+      if (menuRef.current && openPortalMenus.length > 0 && openPortalMenus[openPortalMenus.length - 1] !== menuRef.current) {
+        return
+      }
       if (e.key === 'Escape') {
         const activeEl = document.activeElement as HTMLElement | null
         // Let inline rename inputs / non-empty popover search fields consume Escape locally first
@@ -219,6 +239,10 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }
       }
       openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
+      if (currentMenuEl) {
+        const idx = openPortalMenus.lastIndexOf(currentMenuEl)
+        if (idx !== -1) openPortalMenus.splice(idx, 1)
+      }
       window.removeEventListener('mousedown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', onAncestorScroll, true)
@@ -252,7 +276,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`mv-portal-menu fixed z-popover ${widthClass} rounded-lg text-footnote text-primary outline-none ${
+        className={`mv-portal-menu fixed z-popover ${widthClass} max-w-[calc(100vw-16px)] rounded-lg text-footnote text-primary outline-none ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >

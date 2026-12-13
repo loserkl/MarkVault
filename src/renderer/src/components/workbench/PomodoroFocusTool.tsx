@@ -7,6 +7,7 @@ import {
   type FocusSessionRecord
 } from '@shared/newPlugins'
 import { Button, IconButton, SegmentedControl, TextField } from '../../ui'
+import { SplitPane } from './SplitPane'
 import { PaneHeader, TextResultActions, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
 type TimerMode = 'pomodoro' | 'countdown' | 'stopwatch'
@@ -307,6 +308,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
 
   return (
     <WorkbenchLayout
+      flush
       pluginId={props.pluginId}
       title="番茄专注与计时"
       subtitle="番茄钟、倒计时与秒表，支持生成专注复盘"
@@ -342,7 +344,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
           )}
           <div className="ml-auto flex items-center gap-1.5">
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={
                 soundEnabled ? (
@@ -359,7 +361,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
         </>
       }
       statusBar={
-        <span>
+        <span className="truncate">
           今日完成 {sessions.length} 次专注 · 累计 {totalFocusMinutes} 分钟 · 空格或 Cmd/Ctrl+Enter 开始/暂停
         </span>
       }
@@ -375,197 +377,205 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
         />
       }
     >
-      <div className="grid grid-cols-1 md:grid-cols-5 gap-4 flex-1 min-h-0">
-        <div className="md:col-span-3 mv-surface-card rounded-xl p-5 flex flex-col items-center justify-between gap-4">
-          <div className="w-full flex items-center gap-2">
-            <TextField
-              value={currentTask}
-              onChange={(e) => setCurrentTask(e.target.value)}
-              placeholder="写下此刻要专注的一件事（例如：完成接口联调与文档整理）"
-              className="flex-1"
-            />
-          </div>
+      <SplitPane
+        storageKey="mv:split:pomodoro-focus"
+        defaultRatio={58}
+        minFirstPx={260}
+        minSecondPx={220}
+        stackBelowPx={600}
+        first={
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 flex flex-col items-center justify-between gap-4 bg-window">
+            <div className="w-full max-w-md flex items-center gap-2">
+              <TextField
+                value={currentTask}
+                onChange={(e) => setCurrentTask(e.target.value)}
+                placeholder="写下此刻要专注的一件事（例如：完成接口联调与文档整理）"
+                className="flex-1"
+              />
+            </div>
 
-          <div className="flex flex-col items-center justify-center py-4 gap-3 w-full">
-            <div className="inline-flex items-center gap-2 text-caption font-medium text-secondary">
-              {running && <span className="mv-pulse-dot inline-block w-2 h-2 rounded-full bg-accent" aria-hidden="true" />}
-              <span>
-                {mode === 'pomodoro'
-                  ? `${PHASE_PRESETS[phase].label}阶段 · 进度 ${progressPct}%`
-                  : mode === 'countdown'
-                    ? `倒计时 · 进度 ${progressPct}%`
-                    : '正向秒表计时'}
-              </span>
+            <div className="flex flex-col items-center justify-center py-4 gap-3 w-full">
+              <div className="inline-flex items-center gap-2 text-caption font-medium text-secondary">
+                {running && <span className="mv-pulse-dot inline-block w-2 h-2 rounded-full bg-accent" aria-hidden="true" />}
+                <span>
+                  {mode === 'pomodoro'
+                    ? `${PHASE_PRESETS[phase].label}阶段 · 进度 ${progressPct}%`
+                    : mode === 'countdown'
+                      ? `倒计时 · 进度 ${progressPct}%`
+                      : '正向秒表计时'}
+                </span>
+              </div>
+              <div className="text-5xl font-mono font-semibold tracking-tight text-primary tabular-nums select-none">
+                {mode === 'stopwatch'
+                  ? formatPomodoroClock(elapsedSec)
+                  : formatPomodoroClock(remainingSec)}
+              </div>
+              {mode !== 'stopwatch' && (
+                <div className="w-full max-w-xs h-1.5 rounded-full bg-subtle overflow-hidden">
+                  <div
+                    className="h-full bg-accent transition-[width] duration-700 ease-out"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              )}
             </div>
-            <div className="text-5xl font-mono font-semibold tracking-tight text-primary tabular-nums select-none">
-              {mode === 'stopwatch'
-                ? formatPomodoroClock(elapsedSec)
-                : formatPomodoroClock(remainingSec)}
-            </div>
-            {mode !== 'stopwatch' && (
-              <div className="w-full max-w-xs h-1.5 rounded-full bg-surface overflow-hidden">
-                <div
-                  className="h-full bg-accent transition-[width] duration-700 ease-out"
-                  style={{ width: `${progressPct}%` }}
-                />
+
+            {mode === 'countdown' && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {COUNTDOWN_PRESETS.map((mins) => (
+                  <Button
+                    key={mins}
+                    size="xs"
+                    variant={customMinutes === mins ? 'primary' : 'secondary'}
+                    onClick={() => applyCountdownMinutes(mins)}
+                  >
+                    {mins} 分钟
+                  </Button>
+                ))}
               </div>
             )}
-          </div>
 
-          {mode === 'countdown' && (
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {COUNTDOWN_PRESETS.map((mins) => (
-                <Button
-                  key={mins}
-                  size="xs"
-                  variant={customMinutes === mins ? 'primary' : 'secondary'}
-                  onClick={() => applyCountdownMinutes(mins)}
-                >
-                  {mins} 分钟
-                </Button>
-              ))}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <Button
-              size="md"
-              variant="primary"
-              icon={
-                running ? (
-                  <Pause className="w-4 h-4" strokeWidth={1.75} />
-                ) : (
-                  <Play className="w-4 h-4" strokeWidth={1.75} />
-                )
-              }
-              onClick={toggleRunning}
-            >
-              {running ? '暂停' : '开始专注'}
-            </Button>
-            <Button
-              size="md"
-              variant="secondary"
-              icon={<RotateCcw className="w-4 h-4" strokeWidth={1.75} />}
-              onClick={resetTimer}
-            >
-              重置
-            </Button>
-            {mode === 'stopwatch' ? (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Button
+                size="md"
+                variant="primary"
+                icon={
+                  running ? (
+                    <Pause className="w-4 h-4" strokeWidth={1.75} />
+                  ) : (
+                    <Play className="w-4 h-4" strokeWidth={1.75} />
+                  )
+                }
+                onClick={toggleRunning}
+              >
+                {running ? '暂停' : '开始专注'}
+              </Button>
               <Button
                 size="md"
                 variant="secondary"
-                icon={<Clock className="w-4 h-4" strokeWidth={1.75} />}
-                onClick={() =>
-                  setLaps((prev) =>
-                    [`#${prev.length + 1}  ${formatPomodoroClock(elapsedSec)}`, ...prev].slice(0, MAX_STOPWATCH_LAPS)
-                  )
-                }
+                icon={<RotateCcw className="w-4 h-4" strokeWidth={1.75} />}
+                onClick={resetTimer}
               >
-                计次
+                重置
               </Button>
-            ) : (
-              <Button
-                size="md"
-                variant="plain"
-                icon={<Plus className="w-4 h-4" strokeWidth={1.75} />}
-                onClick={addManualSession}
-              >
-                手动记 1 次
-              </Button>
-            )}
+              {mode === 'stopwatch' ? (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  icon={<Clock className="w-4 h-4" strokeWidth={1.75} />}
+                  onClick={() =>
+                    setLaps((prev) =>
+                      [`#${prev.length + 1}  ${formatPomodoroClock(elapsedSec)}`, ...prev].slice(0, MAX_STOPWATCH_LAPS)
+                    )
+                  }
+                >
+                  计次
+                </Button>
+              ) : (
+                <Button
+                  size="md"
+                  variant="plain"
+                  icon={<Plus className="w-4 h-4" strokeWidth={1.75} />}
+                  onClick={addManualSession}
+                >
+                  手动记 1 次
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
-
-        <div className="md:col-span-2 mv-surface-card rounded-xl overflow-hidden flex flex-col min-h-64">
-          <PaneHeader
-            title={mode === 'stopwatch' && laps.length > 0 ? `计次记录 (${laps.length})` : `今日专注记录 (${sessions.length})`}
-            actions={
-              <>
-                {clearedBackup && clearedBackup.length > 0 && (
-                  <Button
-                    size="xs"
-                    variant="plain"
-                    icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => {
-                      setSessions(clearedBackup)
-                      setClearedBackup(null)
-                      if (backupTimerRef.current !== null) {
-                        window.clearTimeout(backupTimerRef.current)
-                        backupTimerRef.current = null
-                      }
-                      props.onToast('已恢复今日专注记录', 'success')
-                    }}
-                  >
-                    撤销清空
-                  </Button>
-                )}
-                {sessions.length > 0 && (
-                  <Button
-                    size="xs"
-                    variant="plain"
-                    icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => {
-                      setClearedBackup(sessions)
-                      setSessions([])
-                      if (backupTimerRef.current !== null) {
-                        window.clearTimeout(backupTimerRef.current)
-                      }
-                      backupTimerRef.current = window.setTimeout(() => {
+        }
+        second={
+          <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+            <PaneHeader
+              title={mode === 'stopwatch' && laps.length > 0 ? `计次记录 (${laps.length})` : `今日专注记录 (${sessions.length})`}
+              actions={
+                <>
+                  {clearedBackup && clearedBackup.length > 0 && (
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => {
+                        setSessions(clearedBackup)
                         setClearedBackup(null)
-                        backupTimerRef.current = null
-                      }, 15_000)
-                      props.onToast('已清空今日专注记录（15 秒内可撤销恢复）', 'info')
-                    }}
+                        if (backupTimerRef.current !== null) {
+                          window.clearTimeout(backupTimerRef.current)
+                          backupTimerRef.current = null
+                        }
+                        props.onToast('已恢复今日专注记录', 'success')
+                      }}
+                    >
+                      撤销清空
+                    </Button>
+                  )}
+                  {sessions.length > 0 && (
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => {
+                        setClearedBackup(sessions)
+                        setSessions([])
+                        if (backupTimerRef.current !== null) {
+                          window.clearTimeout(backupTimerRef.current)
+                        }
+                        backupTimerRef.current = window.setTimeout(() => {
+                          setClearedBackup(null)
+                          backupTimerRef.current = null
+                        }, 15_000)
+                        props.onToast('已清空今日专注记录（15 秒内可撤销恢复）', 'info')
+                      }}
+                    >
+                      清空
+                    </Button>
+                  )}
+                </>
+              }
+            />
+            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 flex flex-col gap-2">
+              {mode === 'stopwatch' && laps.length > 0 ? (
+                laps.map((lap, idx) => (
+                  <div
+                    key={`${lap}-${idx}`}
+                    className="px-3 py-2 rounded-lg bg-subtle/70 border border-separator/60 text-footnote font-mono text-primary flex items-center justify-between"
                   >
-                    清空
-                  </Button>
-                )}
-              </>
-            }
-          />
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 flex flex-col gap-2">
-            {mode === 'stopwatch' && laps.length > 0 ? (
-              laps.map((lap, idx) => (
-                <div
-                  key={`${lap}-${idx}`}
-                  className="px-3 py-2 rounded-lg bg-surface text-footnote font-mono text-primary flex items-center justify-between"
-                >
-                  <span>{lap}</span>
+                    <span>{lap}</span>
+                  </div>
+                ))
+              ) : sessions.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 gap-2 text-tertiary">
+                  <Sparkles className="w-5 h-5 opacity-60" strokeWidth={1.75} />
+                  <div className="text-footnote text-secondary">今日暂无专注记录</div>
                 </div>
-              ))
-            ) : sessions.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 gap-2 text-tertiary">
-                <Sparkles className="w-5 h-5 opacity-60" strokeWidth={1.75} />
-                <div className="text-footnote text-secondary">今日暂无专注记录</div>
-              </div>
-            ) : (
-              sessions.map((item) => (
-                <div
-                  key={item.id}
-                  className="px-3 py-2 rounded-lg bg-surface border border-subtle flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0 flex items-center gap-2">
-                    <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
-                    <div className="min-w-0">
-                      <div className="text-footnote text-primary truncate">{item.task}</div>
-                      <div className="text-caption text-tertiary tabular-nums">
-                        {item.finishedAt} · {item.minutes} 分钟
+              ) : (
+                sessions.map((item) => (
+                  <div
+                    key={item.id}
+                    className="px-3 py-2 rounded-lg bg-subtle/70 border border-separator flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
+                      <div className="min-w-0">
+                        <div className="text-footnote text-primary truncate">{item.task}</div>
+                        <div className="text-caption text-tertiary tabular-nums">
+                          {item.finishedAt} · {item.minutes} 分钟
+                        </div>
                       </div>
                     </div>
+                    <IconButton
+                      size="xs"
+                      label="删除此条记录"
+                      onClick={() => setSessions((list) => list.filter((x) => x.id !== item.id))}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
                   </div>
-                  <IconButton
-                    size="xs"
-                    label="删除此条记录"
-                    onClick={() => setSessions((list) => list.filter((x) => x.id !== item.id))}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </IconButton>
-                </div>
-              ))
-            )}
+                ))
+              )}
+            </div>
           </div>
-        </div>
-      </div>
+        }
+      />
     </WorkbenchLayout>
   )
 }

@@ -40,6 +40,7 @@ import {
   formatWorkbenchError,
   PasteClipboardButton,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   useInitialToolText,
   type WorkbenchToolProps
@@ -339,6 +340,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
       onFind={() => searchInputRef.current?.focus()}
       headerActions={
         <SegmentedControl<'stream' | 'clusters'>
+          size="sm"
           value={viewTab}
           onChange={setViewTab}
           options={[
@@ -354,6 +356,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
             <div className="flex-1 min-w-[200px] flex items-center gap-1.5">
               <SearchField
                 ref={searchInputRef}
+                controlSize="sm"
                 value={query}
                 onValueChange={(val) => {
                   setQuery(val)
@@ -373,10 +376,11 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                     <Regex className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
                   <Button
-                    size="xs"
+                    size="sm"
                     variant={caseSensitive ? 'primary' : 'secondary'}
                     onClick={() => setCaseSensitive((v) => !v)}
                     title="区分大小写"
+                    className="px-2"
                   >
                     Aa
                   </Button>
@@ -393,25 +397,25 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                   setPage(0)
                 }}
                 placeholder="排除关键词…"
-                className="w-32 h-8 px-2.5 rounded-md border border-separator bg-window text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent"
+                className="w-32 h-7 px-2.5 rounded-md border border-separator-strong bg-window text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent"
               />
             )}
 
             {!streamFile && (
-              <div className="w-24">
-                <Select
-                  ariaLabel="上下文行数"
-                  value={String(contextLines)}
-                  onChange={(e) => setContextLines(Number(e.target.value))}
-                >
-                  <option value="0">上下文 ±0</option>
-                  <option value="2">上下文 ±2</option>
-                  <option value="5">上下文 ±5</option>
-                </Select>
-              </div>
+              <Select
+                controlSize="sm"
+                className="w-[116px]"
+                ariaLabel="上下文行数"
+                value={String(contextLines)}
+                onChange={(e) => setContextLines(Number(e.target.value))}
+              >
+                <option value="0">上下文 ±0</option>
+                <option value="2">上下文 ±2</option>
+                <option value="5">上下文 ±5</option>
+              </Select>
             )}
 
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
               <Checkbox
                 checked={exceptionsOnly}
                 onChange={(e) => {
@@ -586,11 +590,10 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
         }}
       />
 
-      {(error || filtered.regexError) && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-1.5 text-caption border-b border-danger/20">
-          {error || `正则语法错误：${filtered.regexError}`}
-        </div>
-      )}
+      <WorkbenchErrorBanner
+        error={error || (filtered.regexError ? `正则语法错误：${filtered.regexError}` : '')}
+        onDismiss={() => setError('')}
+      />
 
       {/* Collapsible paste input panel */}
       {sourceOpen && (
@@ -610,9 +613,9 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
             placeholder="粘贴日志文本（支持纯文本 / Java 堆栈 / JSONL），或直接拖入最大 200 MiB 的 .log 文件…"
             spellCheck={false}
           />
-          <div className="px-3 py-1.5 border-t border-separator/60 bg-list/40 flex items-center justify-between gap-2">
-            <span className="text-caption text-tertiary">支持 Ctrl/⌘+Enter 一键解析并全屏展示日志流</span>
-            <div className="flex items-center gap-1.5">
+          <div className="px-3 py-1.5 border-t border-separator/60 bg-list/40 flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-caption text-tertiary">支持 Ctrl/⌘+Enter 一键解析并全屏展示日志流</span>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <PasteClipboardButton
                 label="粘贴并解析"
                 title="从剪贴板粘贴日志文本并立即解析"
@@ -645,7 +648,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
 
       {/* Main full-height viewer */}
         <div
-          className="flex-1 min-h-0 flex overflow-hidden"
+          className="relative flex-1 min-h-0 flex overflow-hidden"
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) e.preventDefault()
           }}
@@ -711,7 +714,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                 <AlertTriangle className="w-6 h-6 opacity-40" strokeWidth={1.75} />
                 <p>{totalCount === 0 ? '请粘贴日志、载入示例或直接拖入 .log 文件（最高 200 MiB）' : '当前筛选条件没有匹配的日志行'}</p>
                 {totalCount === 0 && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2">
                     <Button
                       size="xs"
                       variant="primary"
@@ -747,13 +750,15 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                       data-log-line={row.number}
                       onClick={() => setSelectedRow(active ? null : row)}
                       className={`flex items-start gap-2 px-3 py-0.5 cursor-pointer border-l-2 transition-colors duration-[var(--mv-dur-fast)] ${
+                        wrap ? '' : 'min-w-max'
+                      } ${
                         active
                           ? 'border-accent bg-accent-soft/50'
                           : row.level === 'ERROR'
                             ? `border-danger/60 ${tint} hover:bg-danger-soft/60`
                             : row.level === 'WARN'
                               ? `border-warning/60 ${tint} hover:bg-warning-soft/50`
-                              : 'border-transparent hover:bg-hover/40'
+                              : 'border-transparent hover:bg-subtle-hover/50'
                       } ${row.isContext ? 'opacity-60' : ''}`}
                     >
                       <span className="w-11 shrink-0 text-right text-caption text-tertiary select-none tabular-nums">
@@ -781,15 +786,15 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
 
         {/* Click-to-inspect Row Detail Side Panel (pretty-prints JSONL or full line) */}
         {selectedRow && viewTab === 'stream' && (
-          <aside className="w-80 shrink-0 border-l border-separator bg-window flex flex-col overflow-hidden">
-            <div className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/40 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-caption font-semibold text-secondary">
-                <span>第 {selectedRow.number} 行详情</span>
-                <span className={`px-1.5 py-0.5 rounded-sm text-caption ${levelChipClass(selectedRow.level)}`}>
+          <aside className="mv-log-detail-aside w-80 shrink-0 border-l border-separator bg-window flex flex-col overflow-hidden">
+            <div className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/40 flex items-center justify-between gap-2 overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0 text-caption font-semibold text-secondary">
+                <span className="truncate">第 {selectedRow.number} 行详情</span>
+                <span className={`shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded-sm text-caption ${levelChipClass(selectedRow.level)}`}>
                   {selectedRow.level}
                 </span>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <IconButton
                   size="xs"
                   label="复制该行"

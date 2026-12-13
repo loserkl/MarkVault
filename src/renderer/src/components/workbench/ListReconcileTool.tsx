@@ -95,11 +95,11 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
           >
             左右互换
           </Button>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer">
             <Switch checked={ignoreCase} onChange={setIgnoreCase} ariaLabel="忽略大小写" />
             <span>忽略大小写</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer">
             <Switch checked={stripQuotes} onChange={setStripQuotes} ariaLabel="去除首尾引号与逗号" />
             <span>清理引号/逗号</span>
           </label>
@@ -132,7 +132,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
           </div>
         </div>
       }
-      statusBar={<span>{result.ok ? result.status : result.error}</span>}
+      statusBar={<span className="truncate">{result.ok ? result.status : result.error}</span>}
       actions={
         <TextResultActions
           text={result.ok ? result.text : ''}
@@ -140,6 +140,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
           tool={tool}
           language="text"
           disabled={!result.ok || result.empty}
+          compact
           copyLabel="复制当前分组"
         />
       }
@@ -223,19 +224,15 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window">
             <PaneHeader
               title="核对结果"
-              actions={
-                <div className="flex items-center gap-1 flex-wrap">
-                  {tabs.map((tab) => (
-                    <FilterChip key={tab.id} active={view === tab.id} onClick={() => setView(tab.id)}>
-                      {tab.label}
-                      {tab.count !== undefined && (
-                        <span className="ml-1 opacity-80 tabular-nums">({tab.count})</span>
-                      )}
-                    </FilterChip>
-                  ))}
-                </div>
-              }
+              badge={tabs.find((t) => t.id === view)?.label}
             />
+            <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap">
+              {tabs.map((tab) => (
+                <FilterChip key={tab.id} active={view === tab.id} count={tab.count} onClick={() => setView(tab.id)}>
+                  {tab.label}
+                </FilterChip>
+              ))}
+            </div>
             <CodeBlockViewer
               code={result.ok ? result.text : ''}
               language="plaintext"

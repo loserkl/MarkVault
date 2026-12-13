@@ -81,23 +81,22 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
       title="表格快贴"
       subtitle="粘贴表格单元格，转为 Markdown、HTML 或 CSV"
       icon={<Table2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
-      headerActions={
-        <SegmentedControl<TablePasteFormat>
-          label="输出格式"
-          value={format}
-          onChange={setFormat}
-          options={[
-            { value: 'markdown', label: 'Markdown' },
-            { value: 'html', label: 'HTML' },
-            { value: 'csv', label: 'CSV' },
-            { value: 'tsv', label: 'TSV' }
-          ]}
-        />
-      }
       toolbar={
-        <div className="w-full flex flex-wrap items-center gap-2.5">
+        <div className="w-full flex flex-wrap items-center gap-2">
+          <SegmentedControl<TablePasteFormat>
+            size="sm"
+            label="输出格式"
+            value={format}
+            onChange={setFormat}
+            options={[
+              { value: 'markdown', label: 'Markdown' },
+              { value: 'html', label: 'HTML' },
+              { value: 'csv', label: 'CSV' },
+              { value: 'tsv', label: 'TSV' }
+            ]}
+          />
           <Button
-            size="xs"
+            size="sm"
             variant="primary"
             icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => void handlePasteClipboard()}
@@ -105,6 +104,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
             粘贴表格
           </Button>
           <SegmentedControl<'auto' | 'tsv' | 'csv'>
+            size="sm"
             label="分隔符"
             value={delimiterMode}
             onChange={setDelimiterMode}
@@ -116,6 +116,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
           />
           {(format === 'markdown' || format === 'html') && (
             <SegmentedControl<TablePasteAlign>
+              size="sm"
               label="对齐方式"
               value={align}
               onChange={setAlign}
@@ -126,13 +127,13 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
               ]}
             />
           )}
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
             <Switch checked={hasHeader} onChange={setHasHeader} ariaLabel="首行作为表头" />
             <span>首行作表头</span>
           </label>
           <div className="flex items-center gap-1 ml-auto">
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
@@ -143,7 +144,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
               示例
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
@@ -157,9 +158,10 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
           </div>
         </div>
       }
-      statusBar={<span>{result.ok ? result.status : result.error}</span>}
+      statusBar={<span className="truncate">{result.ok ? result.status : result.error}</span>}
       actions={
         <TextResultActions
+          compact
           text={result.ok ? result.text : ''}
           title="表格转换结果"
           tool={tool}
@@ -198,6 +200,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
               badge={result.ok && result.headers.length > 0 ? `${result.rows.length} × ${result.headers.length}` : undefined}
               actions={
                 <SegmentedControl<'code' | 'preview'>
+                  size="sm"
                   label="视图模式"
                   value={viewMode}
                   onChange={setViewMode}
@@ -237,7 +240,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
                   </thead>
                   <tbody>
                     {previewRows.map((row, rIdx) => (
-                      <tr key={rIdx} className="hover:bg-hover/40">
+                      <tr key={rIdx} className="hover:bg-subtle-hover/50">
                         {row.map((cell, cIdx) => (
                           <td
                             key={cIdx}

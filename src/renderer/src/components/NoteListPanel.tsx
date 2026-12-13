@@ -699,19 +699,20 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               strokeWidth={1.75}
             />
           )}
-          <IconButton
-            size="xs"
-            type="button"
-            label={`更多操作 ${note.title || '无标题笔记'}`}
-            className="opacity-0 group-hover:opacity-100 focus:opacity-100 shrink-0 transition-opacity duration-[var(--mv-dur-fast)]"
-            onClick={(e) => {
-              e.stopPropagation()
-              const rect = e.currentTarget.getBoundingClientRect()
-              setCtxMenu({ note, x: rect.right, y: rect.bottom + 4 })
-            }}
-          >
-            <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
+          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center rounded-md bg-elevated/95 border border-separator/80 shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]">
+            <IconButton
+              size="xs"
+              type="button"
+              label={`更多操作 ${note.title || '无标题笔记'}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                setCtxMenu({ note, x: rect.right, y: rect.bottom + 4 })
+              }}
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
 
         </div>
       )
@@ -789,7 +790,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group grid min-h-[var(--mv-row-h)] grid-cols-[minmax(0,1fr)_auto_auto] rounded-md text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
+                    className={`group relative grid min-h-[var(--mv-row-h)] grid-cols-[minmax(0,1fr)_auto] rounded-md text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : 'text-primary/90 hover:bg-subtle'
@@ -824,12 +825,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         )}
                         <span className="truncate font-medium">{folder.name}</span>
                       </span>
-                      <span className="col-start-3 px-2 text-caption tabular-nums text-tertiary">
+                      <span className="col-start-2 px-2 text-caption tabular-nums text-tertiary transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
                         {totalCount}
                       </span>
                     </button>
 
-                    <div className="relative col-start-2 row-start-1 self-center flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto rounded-md bg-elevated border border-separator shadow-xs p-0.5">
+                    <div className="absolute right-1 top-1/2 -translate-y-1/2 z-10 flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto rounded-md bg-elevated border border-separator shadow-xs p-0.5 transition-opacity duration-[var(--mv-dur-fast)]">
                       <IconButton
                         size="xs"
                         type="button"
@@ -1030,10 +1031,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </div>
             </div>
             {showQuickFilters && (
-              <div className="mv-list-filters mv-thin-scroll" role="group" aria-label="快速筛选">
+              <div className="mv-list-filters" role="group" aria-label="快速筛选">
                 {[{ id: 'all', label: '全部' }, { id: 'pinned', label: '已固定' }, ...quickTags.map(tag => ({ id: `tag:${tag.id}`, label: tag.name }))].map(filter => (
-                  <FilterChip key={filter.id} active={effectiveQuickFilter === filter.id} onClick={() => setQuickFilter(filter.id)}>
-                    {filter.label}
+                  <FilterChip key={filter.id} active={effectiveQuickFilter === filter.id} className="max-w-[140px]" title={filter.label} onClick={() => setQuickFilter(filter.id)}>
+                    <span className="truncate">{filter.label}</span>
                   </FilterChip>
                 ))}
               </div>

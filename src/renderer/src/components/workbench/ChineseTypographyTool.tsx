@@ -72,31 +72,28 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
       toolbar={
         <>
           <Button
-            size="xs"
+            size="sm"
             variant="secondary"
-            aria-pressed={panguSpacing}
-            icon={panguSpacing ? <Check className="w-3 h-3 text-accent" strokeWidth={2} /> : undefined}
-            className={panguSpacing ? 'border-accent/50 bg-accent-soft/60 text-primary' : 'text-secondary'}
+            pressed={panguSpacing}
+            icon={panguSpacing ? <Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} /> : undefined}
             onClick={() => setPanguSpacing((v) => !v)}
           >
             中英空格
           </Button>
           <Button
-            size="xs"
+            size="sm"
             variant="secondary"
-            aria-pressed={normalizePunctuation}
-            icon={normalizePunctuation ? <Check className="w-3 h-3 text-accent" strokeWidth={2} /> : undefined}
-            className={normalizePunctuation ? 'border-accent/50 bg-accent-soft/60 text-primary' : 'text-secondary'}
+            pressed={normalizePunctuation}
+            icon={normalizePunctuation ? <Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} /> : undefined}
             onClick={() => setNormalizePunctuation((v) => !v)}
           >
             标点规范
           </Button>
           <Button
-            size="xs"
+            size="sm"
             variant="secondary"
-            aria-pressed={trimWhitespace}
-            icon={trimWhitespace ? <Check className="w-3 h-3 text-accent" strokeWidth={2} /> : undefined}
-            className={trimWhitespace ? 'border-accent/50 bg-accent-soft/60 text-primary' : 'text-secondary'}
+            pressed={trimWhitespace}
+            icon={trimWhitespace ? <Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} /> : undefined}
             onClick={() => setTrimWhitespace((v) => !v)}
           >
             清理空行
@@ -113,7 +110,7 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
           />
           <div className="ml-auto flex items-center gap-1.5">
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => setInput(SAMPLE_TEXT)}

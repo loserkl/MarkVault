@@ -943,9 +943,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 </div>
               ) : (
                 <div key={msg.id} className="space-y-2 mv-note-enter">
-                  <div className="flex items-center gap-1.5 text-caption text-tertiary">
-                    <Sparkles className="w-3 h-3" strokeWidth={1.75} />
-                    <span>{aiConfig?.model || 'AI 助手'}</span>
+                  <div className="flex items-center gap-1.5 min-w-0 text-caption text-tertiary">
+                    <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                    <span className="min-w-0 truncate">{aiConfig?.model || 'AI 助手'}</span>
                   </div>
 
                   {msg.error ? (
@@ -1052,7 +1052,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       {/* Satin Floating Input Dock */}
       <div className="p-3 border-t border-separator/80 bg-sidebar/90 shrink-0 space-y-2">
         {messages.length > 0 && !streamingReqId && (
-          <div className="flex items-center gap-1 overflow-x-auto mv-thin-scroll pb-0.5">
+          <div className="flex items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {QUICK_RECIPES.map((recipe) => {
               const Icon = recipe.icon
               return (
@@ -1098,8 +1098,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text"
           />
 
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-caption text-tertiary">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="min-w-0 truncate text-caption text-tertiary">
               {streamingReqId ? '流式生成中… (Esc 停止)' : `↵ 发送 · ${formatShortcut('Shift+↵')} 换行`}
             </span>
 

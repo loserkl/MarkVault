@@ -125,30 +125,31 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
       icon={<Calculator className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<CalcTab>
+          size="sm"
           value={tab}
           onChange={setTab}
           options={[
             { value: 'scratchpad', label: '草稿计算' },
-            { value: 'bases', label: '进制 & 存储' },
-            { value: 'datetime', label: '日期 & 时区' }
+            { value: 'bases', label: '进制存储' },
+            { value: 'datetime', label: '日期时区' }
           ]}
         />
       }
       statusBar={
         tab === 'scratchpad' ? (
-          <span>
+          <span className="truncate">
             有效行 {evalResult.count} · 累计汇总{' '}
             <strong className="font-mono text-primary">{formatCalcNumber(evalResult.total)}</strong>
           </span>
         ) : tab === 'bases' ? (
-          <span>支持任意精度 BigInt 进制互转与带宽传输耗时估算</span>
+          <span className="truncate">支持任意精度 BigInt 进制互转与带宽传输耗时估算</span>
         ) : (
-          <span>本地离线实时计算日期工作日与全球主要城市时区</span>
+          <span className="truncate">本地离线实时计算日期工作日与全球主要城市时区</span>
         )
       }
       actions={
         tab === 'scratchpad' ? (
-          <TextResultActions text={scratchpadMarkdown} title="草稿计算记录" tool={tool} language="text" copyLabel="复制算式" />
+          <TextResultActions text={scratchpadMarkdown} title="草稿计算记录" tool={tool} language="text" compact copyLabel="复制算式" />
         ) : undefined
       }
     >
@@ -247,7 +248,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
               placeholder="输入整数（支持 0x / 0b 前缀与下划线分隔）"
               className="font-mono"
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="mv-sheet-grid-2 gap-2">
               {(
                 [
                   ['十进制 DEC', bases?.dec ?? '无效输入'],
@@ -287,35 +288,39 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                   className="font-mono"
                 />
               </div>
-              <SegmentedControl<StorageUnit>
-                value={storageUnit}
-                onChange={setStorageUnit}
-                options={[
-                  { value: 'B', label: 'B' },
-                  { value: 'KB', label: 'KB' },
-                  { value: 'MB', label: 'MB' },
-                  { value: 'GB', label: 'GB' },
-                  { value: 'TB', label: 'TB' },
-                  { value: 'KiB', label: 'KiB' },
-                  { value: 'MiB', label: 'MiB' },
-                  { value: 'GiB', label: 'GiB' }
-                ]}
-              />
-              <div className="ml-auto flex items-center gap-1.5 text-caption text-secondary">
-                <span>带宽</span>
+              <div className="max-w-full overflow-x-auto mv-thin-scroll">
+                <SegmentedControl<StorageUnit>
+                  size="sm"
+                  value={storageUnit}
+                  onChange={setStorageUnit}
+                  options={[
+                    { value: 'B', label: 'B' },
+                    { value: 'KB', label: 'KB' },
+                    { value: 'MB', label: 'MB' },
+                    { value: 'GB', label: 'GB' },
+                    { value: 'TB', label: 'TB' },
+                    { value: 'KiB', label: 'KiB' },
+                    { value: 'MiB', label: 'MiB' },
+                    { value: 'GiB', label: 'GiB' }
+                  ]}
+                />
+              </div>
+              <div className="ml-auto flex flex-wrap items-center gap-1.5 text-caption text-secondary">
+                <span className="shrink-0 whitespace-nowrap">带宽</span>
                 <TextField
+                  controlSize="sm"
                   type="number"
                   value={bandwidthMbps}
                   onChange={(e) => setBandwidthMbps(e.target.value)}
                   className="w-20 font-mono"
                 />
-                <span>Mbps ≈</span>
-                <span className="font-mono font-semibold text-accent">
+                <span className="shrink-0 whitespace-nowrap">Mbps ≈</span>
+                <span className="shrink-0 whitespace-nowrap font-mono font-semibold text-accent">
                   {formatTransferTime(storageRes.transferSeconds)}
                 </span>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="mv-sheet-grid-4 gap-2">
               {storageRes.rows.map((r) => (
                 <div
                   key={r.unit}
@@ -334,51 +339,53 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
 
       {tab === 'datetime' && (
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-separator/80 bg-elevated/60 p-4 space-y-3">
+          <div className="mv-sheet-grid-2 gap-4">
+            <div className="rounded-xl border border-separator/80 bg-elevated/60 p-4 space-y-3 min-w-0">
               <div className="text-footnote font-semibold text-primary">日期间隔与工作日计算</div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="space-y-1 text-caption text-secondary">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="space-y-1 text-caption text-secondary min-w-0">
                   <span>开始日期</span>
                   <TextField type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="font-mono" />
                 </label>
-                <label className="space-y-1 text-caption text-secondary">
+                <label className="space-y-1 text-caption text-secondary min-w-0">
                   <span>结束日期</span>
                   <TextField type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="font-mono" />
                 </label>
               </div>
               {dateDiff && (
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  <div className="rounded-lg bg-window/70 border border-separator/60 p-2.5">
-                    <div className="text-caption text-tertiary">相差天数</div>
-                    <div className="font-mono text-heading font-semibold text-accent">{dateDiff.totalDays} 天</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                  <div className="rounded-lg bg-window/70 border border-separator/60 p-2.5 min-w-0">
+                    <div className="text-caption text-tertiary truncate">相差天数</div>
+                    <div className="font-mono text-headline font-semibold text-accent tabular-nums">{dateDiff.totalDays} 天</div>
                   </div>
-                  <div className="rounded-lg bg-window/70 border border-separator/60 p-2.5">
-                    <div className="text-caption text-tertiary">周数</div>
-                    <div className="font-mono text-body font-semibold text-primary">
+                  <div className="rounded-lg bg-window/70 border border-separator/60 p-2.5 min-w-0">
+                    <div className="text-caption text-tertiary truncate">周数</div>
+                    <div className="font-mono text-body font-semibold text-primary tabular-nums">
                       {dateDiff.weeks} 周 {dateDiff.remDays} 天
                     </div>
                   </div>
-                  <div className="rounded-lg bg-window/70 border border-separator/60 p-2.5">
-                    <div className="text-caption text-tertiary">工作日 (周一至五)</div>
-                    <div className="font-mono text-body font-semibold text-primary">{dateDiff.workdays} 天</div>
+                  <div className="rounded-lg bg-window/70 border border-separator/60 p-2.5 min-w-0">
+                    <div className="text-caption text-tertiary truncate">工作日 (周一至五)</div>
+                    <div className="font-mono text-body font-semibold text-primary tabular-nums">{dateDiff.workdays} 天</div>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="rounded-xl border border-separator/80 bg-elevated/60 p-4 space-y-3">
+            <div className="rounded-xl border border-separator/80 bg-elevated/60 p-4 space-y-3 min-w-0">
               <div className="text-footnote font-semibold text-primary">日期推算（基准日 ± 天数）</div>
-              <div className="flex items-center gap-2">
-                <TextField type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="font-mono" />
-                <span className="text-caption text-secondary shrink-0">加减</span>
-                <TextField
-                  type="number"
-                  value={deltaDays}
-                  onChange={(e) => setDeltaDays(e.target.value)}
-                  className="w-24 font-mono"
-                />
-                <span className="text-caption text-secondary shrink-0">天</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <TextField type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="flex-1 min-w-[140px] font-mono" />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-caption text-secondary whitespace-nowrap">加减</span>
+                  <TextField
+                    type="number"
+                    value={deltaDays}
+                    onChange={(e) => setDeltaDays(e.target.value)}
+                    className="w-24 font-mono"
+                  />
+                  <span className="text-caption text-secondary whitespace-nowrap">天</span>
+                </div>
               </div>
               <div className="flex items-center justify-between rounded-lg bg-window/70 border border-separator/60 px-3 py-2.5">
                 <span className="text-caption text-secondary">推算结果</span>
@@ -398,7 +405,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
               <Globe2 className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span>全球主要时区实时对照</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <div className="mv-sheet-grid-4 gap-2">
               {WORLD_TIMEZONES.map((tz) => {
                 const formatted = TZ_FORMATTERS.get(tz.id)?.format(nowMs) ?? ''
                 return (
@@ -406,11 +413,11 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                     key={tz.id}
                     data-composite-row
                     onClick={() => void copyQuick(`${tz.label} ${formatted}`, `tz-${tz.id}`)}
-                    className="rounded-lg border border-separator/60 bg-window/70 hover:border-accent/60 p-2.5 cursor-pointer"
+                    className="rounded-lg border border-separator/60 bg-window/70 hover:border-accent/60 p-2.5 cursor-pointer min-w-0"
                   >
-                    <div className="flex items-center justify-between text-caption">
-                      <span className="font-medium text-primary">{tz.label}</span>
-                      <span className="text-tertiary">
+                    <div className="flex items-center justify-between gap-1.5 text-caption">
+                      <span className="font-medium text-primary truncate">{tz.label}</span>
+                      <span className="shrink-0 whitespace-nowrap text-tertiary">
                         {copiedKey === `tz-${tz.id}` ? '✓ 已复制' : tz.region}
                       </span>
                     </div>

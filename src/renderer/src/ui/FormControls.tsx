@@ -32,6 +32,9 @@ export const TextArea = React.forwardRef<
   )
 })
 
+const SEARCH_WRAPPER_TOKEN_RE =
+  /^(?:!?w-|min-w-|max-w-|flex$|flex-|grow|shrink|self-|m[trblxy]?-)/
+
 export const SearchField = React.forwardRef<
   HTMLInputElement,
   Omit<React.ComponentProps<typeof TextField>, 'value' | 'onChange'> & {
@@ -39,13 +42,24 @@ export const SearchField = React.forwardRef<
     onValueChange: (value: string) => void
     shortcut?: string
   }
->(function SearchField({ value, onValueChange, shortcut, ...props }, forwardedRef) {
+>(function SearchField({ value, onValueChange, shortcut, label, hint, error, className = '', ...props }, forwardedRef) {
   const inputRef = useRef<HTMLInputElement>(null)
-  return (
-    <div className="relative flex items-center min-w-0">
+  const wrapperTokens: string[] = []
+  const inputTokens: string[] = []
+  for (const token of className.split(/\s+/).filter(Boolean)) {
+    if (SEARCH_WRAPPER_TOKEN_RE.test(token)) wrapperTokens.push(token)
+    else inputTokens.push(token)
+  }
+  const hasExplicitWidth = wrapperTokens.some((t) => /^(?:!?w-|flex-1|flex-auto)/.test(t))
+  const rightPadClass = value ? 'pr-8' : shortcut ? 'pr-14' : 'pr-2.5'
+  const fieldControl = (
+    <div
+      className={`relative flex items-center min-w-0 ${hasExplicitWidth ? '' : 'w-full'} ${wrapperTokens.join(' ')}`}
+    >
       <Icon as={Search} size="sm" className="absolute left-2.5 text-tertiary pointer-events-none" />
       <TextField
         {...props}
+        aria-invalid={error ? true : props['aria-invalid']}
         ref={(node) => {
           inputRef.current = node
           if (typeof forwardedRef === 'function') forwardedRef(node)
@@ -53,7 +67,9 @@ export const SearchField = React.forwardRef<
         }}
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
-        className={`pl-8 pr-8 ${props.className ?? ''}`}
+        className={`w-full pl-8 ${rightPadClass} ${
+          error ? 'border-danger focus:border-danger focus:ring-danger/20' : ''
+        } ${inputTokens.join(' ')}`}
         onKeyDown={(event) => {
           props.onKeyDown?.(event)
           if (!event.defaultPrevented && event.key === 'Escape' && value && !event.nativeEvent.isComposing) {
@@ -63,22 +79,34 @@ export const SearchField = React.forwardRef<
           }
         }}
       />
-      <div className="absolute right-1 flex items-center">
-        {value ? (
-          <IconButton
-            size="xs"
-            label="清空搜索"
-            onClick={() => {
-              onValueChange('')
-              inputRef.current?.focus()
-            }}
-          >
-            <Icon as={X} size="sm" />
-          </IconButton>
-        ) : (
-          shortcut && <Kbd keys={shortcut} />
-        )}
-      </div>
+      {(value || shortcut) && (
+        <div className="absolute right-1.5 flex items-center">
+          {value ? (
+            <IconButton
+              size="xs"
+              label="清空搜索"
+              onClick={() => {
+                onValueChange('')
+                inputRef.current?.focus()
+              }}
+            >
+              <Icon as={X} size="sm" />
+            </IconButton>
+          ) : (
+            shortcut && <Kbd keys={shortcut} />
+          )}
+        </div>
+      )}
+    </div>
+  )
+  if (!label && !hint && !error) return fieldControl
+  return (
+    <div className="space-y-1 min-w-0">
+      {label && <label className="block text-footnote font-medium text-secondary">{label}</label>}
+      {fieldControl}
+      {(error || hint) && (
+        <p className={`text-caption ${error ? 'text-danger' : 'text-tertiary'}`}>{error || hint}</p>
+      )}
     </div>
   )
 })

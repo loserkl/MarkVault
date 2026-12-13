@@ -148,7 +148,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
         ? 'bg-danger-soft text-danger'
         : decoded.status === 'expiring-soon' || decoded.status === 'not-yet-valid'
           ? 'bg-warning-soft text-warning'
-          : 'bg-surface text-secondary'
+          : 'bg-subtle text-secondary'
 
   return (
     <WorkbenchLayout
@@ -174,16 +174,17 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
       toolbar={
         <>
           <TextField
+            controlSize="sm"
             value={secret}
             onChange={(e) => {
               setSecret(e.target.value)
               setVerifyState('idle')
             }}
             placeholder="输入 HS256 密钥（本地离线验签，不会上传网络）"
-            className="w-72"
+            className="w-72 max-w-full"
           />
           <Button
-            size="xs"
+            size="sm"
             variant="secondary"
             disabled={!decoded.ok || decoded.alg.toUpperCase() !== 'HS256'}
             icon={<ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -193,7 +194,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
           </Button>
           {verifyState !== 'idle' && (
             <span
-              className={`px-2 py-0.5 rounded-full text-caption font-medium ${
+              className={`shrink-0 whitespace-nowrap px-2 py-0.5 rounded-full text-caption font-medium ${
                 verifyState === 'valid' ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'
               }`}
             >
@@ -202,7 +203,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
           )}
           <div className="ml-auto flex items-center gap-1.5">
             <Button
-              size="xs"
+              size="sm"
               variant="plain"
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void handleResignDemo()}
@@ -331,7 +332,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
                     {decoded.claims.map((claim) => (
                       <div
                         key={claim.key}
-                        className="px-3 py-2 rounded-lg bg-surface border border-subtle hover:border-separator-strong transition-colors duration-[var(--mv-dur-fast)] flex items-center justify-between gap-2"
+                        className="px-3 py-2 rounded-lg bg-subtle/60 border border-separator hover:border-separator-strong transition-colors duration-[var(--mv-dur-fast)] flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">{claim.label}</div>
@@ -358,7 +359,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
 
                 <div className="flex flex-col gap-1.5 min-h-[120px]">
                   <div className="text-caption font-semibold text-secondary">Header & Payload JSON</div>
-                  <div className="rounded-lg border border-subtle overflow-hidden">
+                  <div className="rounded-lg border border-separator overflow-hidden">
                     <CodeBlockViewer
                       code={JSON.stringify({ header: decoded.header, payload: decoded.payload }, null, 2)}
                       language="json"

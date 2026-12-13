@@ -11,7 +11,7 @@ import {
   FileUp,
   Trash2
 } from 'lucide-react'
-import { Button, IconButton, SegmentedControl, Switch } from '../../ui'
+import { Button, IconButton, SegmentedControl, Slider, Switch } from '../../ui'
 import { imageUrlToBlob } from './imageUtils'
 import { SplitPane } from './SplitPane'
 import {
@@ -355,6 +355,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       icon={<Camera className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<StitchLayout>
+          size="sm"
           label="拼接方向"
           value={layout}
           onChange={setLayout}
@@ -366,7 +367,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
         />
       }
       toolbar={
-        <div className="w-full flex flex-wrap items-center gap-3">
+        <div className="w-full flex flex-wrap items-center gap-2.5">
           <input
             ref={inputRef}
             type="file"
@@ -379,7 +380,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
             }}
           />
           <Button
-            size="xs"
+            size="sm"
             variant="primary"
             icon={<FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => inputRef.current?.click()}
@@ -387,7 +388,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
             添加图片
           </Button>
           <Button
-            size="xs"
+            size="sm"
             variant="secondary"
             icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => void pasteFromSystemClipboard()}
@@ -395,6 +396,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
             粘贴剪贴板
           </Button>
           <SegmentedControl<BgStyle>
+            size="sm"
             label="背景"
             value={bgStyle}
             onChange={setBgStyle}
@@ -404,50 +406,47 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
               { value: 'transparent', label: '透明' }
             ]}
           />
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary">
+          <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary">
             <span>间距</span>
-            <input
-              type="range"
+            <Slider
               min={0}
               max={48}
               value={gap}
               onChange={(e) => setGap(Number(e.target.value))}
-              className="w-20 accent-accent"
+              className="w-20"
             />
-            <span className="font-mono text-primary w-7">{gap}</span>
+            <span className="font-mono text-primary w-6 text-right tabular-nums">{gap}</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary">
+          <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary">
             <span>留白</span>
-            <input
-              type="range"
+            <Slider
               min={0}
               max={48}
               value={padding}
               onChange={(e) => setPadding(Number(e.target.value))}
-              className="w-20 accent-accent"
+              className="w-20"
             />
-            <span className="font-mono text-primary w-7">{padding}</span>
+            <span className="font-mono text-primary w-6 text-right tabular-nums">{padding}</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 text-caption text-secondary">
+          <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary">
             <span>圆角</span>
-            <input
-              type="range"
+            <Slider
               min={0}
               max={24}
               value={radius}
               onChange={(e) => setRadius(Number(e.target.value))}
-              className="w-16 accent-accent"
+              className="w-16"
             />
-            <span className="font-mono text-primary w-6">{radius}</span>
+            <span className="font-mono text-primary w-5 text-right tabular-nums">{radius}</span>
           </label>
           {layout !== 'grid2' && (
-            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 text-caption text-secondary cursor-pointer">
               <Switch checked={uniformScale} onChange={setUniformScale} ariaLabel="统一对齐尺寸" />
               <span>统一尺寸</span>
             </label>
           )}
           <Button
-            size="xs"
+            size="sm"
             variant="plain"
             className="ml-auto"
             icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -496,7 +495,9 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       <SplitPane
         storageKey="mv:split:image-stitch"
-        defaultRatio={34}
+        defaultRatio={36}
+        minFirstPx={230}
+        minSecondPx={240}
         first={
           <div
             className="flex-1 min-h-0 flex flex-col overflow-hidden bg-sidebar/30"
@@ -522,19 +523,19 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
                 frames.map((frame, idx) => (
                   <div
                     key={frame.id}
-                    className="flex items-center gap-2.5 p-2 rounded-lg border border-separator/80 bg-window shadow-xs"
+                    className="group relative flex items-center gap-2 p-2 rounded-lg border border-separator/80 bg-window shadow-xs overflow-hidden"
                   >
-                    <span className="text-caption font-mono text-tertiary w-5 text-center shrink-0">
+                    <span className="text-caption font-mono text-tertiary w-5 text-center shrink-0 tabular-nums">
                       #{idx + 1}
                     </span>
                     <img
                       src={frame.thumbUrl}
                       alt={frame.name}
-                      className="w-12 h-12 rounded-md object-cover border border-separator/60 bg-subtle shrink-0"
+                      className="w-11 h-11 rounded-md object-cover border border-separator/60 bg-subtle shrink-0"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="text-caption font-medium text-primary truncate">{frame.name}</div>
-                      <div className="text-caption text-tertiary font-mono">
+                      <div className="text-caption text-tertiary font-mono truncate tabular-nums">
                         {frame.width}×{frame.height} · {formatByteCount(frame.bytes)}
                       </div>
                     </div>
@@ -587,7 +588,9 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
                 <img
                   src={output.url}
                   alt="拼接结果预览"
-                  className="max-w-full rounded-xl border border-separator-strong shadow-card"
+                  className={`max-w-full rounded-xl border border-separator-strong shadow-card ${
+                    bgStyle === 'transparent' ? 'mv-thumb-checker' : ''
+                  }`}
                 />
               ) : (
                 <div className="my-auto text-center space-y-1.5 text-tertiary">

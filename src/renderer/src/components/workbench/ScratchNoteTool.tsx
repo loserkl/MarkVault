@@ -1,6 +1,6 @@
-// 便签草稿保存在本机，转成笔记时才写入仓库。
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckSquare, Clock, Eraser, Plus, StickyNote, Trash2 } from 'lucide-react'
+// 随手记直接读写当前笔记仓库的「随手记」目录，与主软件和 Git 同步完全一致；未打开仓库时降级到本机草稿。
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CheckSquare, Clock, Eraser, ExternalLink, Plus, StickyNote, Trash2 } from 'lucide-react'
 import { Button, IconButton } from '../../ui'
 import { SplitPane } from './SplitPane'
 import {
@@ -10,37 +10,70 @@ import {
   useCopyFeedback,
   useUndoableClear,
   WorkbenchLayout,
-  workbenchFlushEditorClass,
+  workbenchFlushProseEditorClass,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
 interface ScratchPadItem {
   id: string
+  noteId: string | null
   title: string
   content: string
+  wordCount?: number
   updatedAt: number
+  loaded: boolean
 }
 
-const STORAGE_KEY = 'mv:everyday:scratch-notes:v1'
+const SCRATCH_FOLDER_NAME = '随手记'
+const LEGACY_STORAGE_KEY = 'mv:everyday:scratch-notes:v1'
+const MIGRATED_PREFIX = 'mv:everyday:scratch-notes:migrated:'
 
-function loadPads(): ScratchPadItem[] {
+function deriveScratchTitle(content: string, fallback = '未命名便签'): string {
+  return (
+    content
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^#+\s*/, '').trim())
+      .find(Boolean)
+      ?.slice(0, 24) || fallback
+  )
+}
+
+function loadLegacyLocalPads(): ScratchPadItem[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as ScratchPadItem[]
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      const parsed = JSON.parse(raw) as Array<{
+        id?: string
+        title?: string
+        content?: string
+        updatedAt?: number
+      }>
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.map((item, idx) => ({
+          id: item.id || `pad-local-${idx}`,
+          noteId: null,
+          title: item.title || '未命名便签',
+          content: item.content ?? '',
+          updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : Date.now(),
+          loaded: true
+        }))
+      }
     }
   } catch {
     // ignore storage errors
   }
-  return [
-    {
-      id: 'pad-default',
-      title: '今日便签',
-      content: '',
-      updatedAt: Date.now()
-    }
-  ]
+  return [createEmptyDraftPad()]
+}
+
+function createEmptyDraftPad(title = '今日便签'): ScratchPadItem {
+  return {
+    id: `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    noteId: null,
+    title,
+    content: '',
+    updatedAt: Date.now(),
+    loaded: true
+  }
 }
 
 function formatStamp(ts: number): string {
@@ -53,71 +86,381 @@ function formatStamp(ts: number): string {
 }
 
 export default function ScratchNoteTool(tool: WorkbenchToolProps) {
-  const [pads, setPads] = useState<ScratchPadItem[]>(() => loadPads())
-  const [activeId, setActiveId] = useState<string>(() => loadPads()[0]?.id ?? 'pad-default')
+  const [vaultPath, setVaultPath] = useState<string | null>(null)
+  const [pads, setPads] = useState<ScratchPadItem[]>(() => [createEmptyDraftPad()])
+  const [activeId, setActiveId] = useState<string>(() => pads[0]?.id ?? '')
   const [savedAt, setSavedAt] = useState<number>(Date.now())
+  const [syncing, setSyncing] = useState<boolean>(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const folderIdRef = useRef<string | null>(null)
+  const vaultPathRef = useRef<string | null>(null)
+  const padsRef = useRef<ScratchPadItem[]>(pads)
+  padsRef.current = pads
+  const activeIdRef = useRef<string>(activeId)
+  activeIdRef.current = activeId
+  const dirtyPadIdsRef = useRef<Set<string>>(new Set())
+  const saveTimerRef = useRef<number | null>(null)
+  const persistInFlightRef = useRef<Promise<void> | null>(null)
+  const mountedRef = useRef(true)
 
   const activePad = useMemo(
     () => pads.find((p) => p.id === activeId) ?? pads[0],
     [pads, activeId]
   )
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(pads.slice(0, 30)))
-        setSavedAt(Date.now())
-      } catch {
-        // ignore quota errors
+  const ensureScratchFolderId = useCallback(async (): Promise<string | null> => {
+    if (!vaultPathRef.current) return null
+    if (folderIdRef.current) return folderIdRef.current
+    const folders = await window.api.listFolders()
+    const existing = folders.find(
+      (f) => !f.isDeleted && f.parentId === null && f.name === SCRATCH_FOLDER_NAME
+    )
+    if (existing) {
+      folderIdRef.current = existing.id
+      return existing.id
+    }
+    const created = await window.api.createFolder(SCRATCH_FOLDER_NAME, null)
+    folderIdRef.current = created.id
+    return created.id
+  }, [])
+
+  const loadNoteContentIntoPad = useCallback(async (noteId: string) => {
+    try {
+      const full = await window.api.getNote(noteId)
+      if (!mountedRef.current || !full) return
+      setPads((prev) =>
+        prev.map((p) => {
+          if (p.noteId !== noteId) return p
+          // Never overwrite unsaved local typing
+          if (dirtyPadIdsRef.current.has(p.id)) return { ...p, loaded: true }
+          return {
+            ...p,
+            title: full.title || '未命名便签',
+            content: full.contentMd,
+            updatedAt: full.updatedAt,
+            loaded: true
+          }
+        })
+      )
+    } catch {
+      // ignore read failure
+    }
+  }, [])
+
+  const persistPadNow = useCallback(
+    async (padId: string): Promise<string | null> => {
+      const target = padsRef.current.find((p) => p.id === padId)
+      if (!target) return null
+      dirtyPadIdsRef.current.delete(padId)
+
+      if (!vaultPathRef.current) {
+        try {
+          const snapshot = padsRef.current.slice(0, 30).map((p) => ({
+            id: p.id,
+            title: p.title,
+            content: p.content,
+            updatedAt: p.updatedAt
+          }))
+          localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
+          if (mountedRef.current) setSavedAt(Date.now())
+        } catch {
+          // ignore quota error
+        }
+        return null
       }
-    }, 250)
-    return () => window.clearTimeout(timer)
-  }, [pads])
+
+      if (target.noteId) {
+        const updated = await window.api.updateNote(target.noteId, {
+          title: target.title || '未命名便签',
+          contentMd: target.content
+        })
+        if (mountedRef.current) {
+          setSavedAt(updated.updatedAt || Date.now())
+        }
+        return updated.id
+      }
+
+      if (!target.content.trim()) return null
+
+      const folderId = await ensureScratchFolderId()
+      if (!folderId) return null
+      const created = await window.api.createNote({
+        folderId,
+        title: target.title || deriveScratchTitle(target.content),
+        contentMd: target.content
+      })
+      if (mountedRef.current) {
+        const typedDuringCreate = dirtyPadIdsRef.current.has(padId)
+        if (typedDuringCreate) {
+          dirtyPadIdsRef.current.delete(padId)
+          dirtyPadIdsRef.current.add(created.id)
+        }
+        setPads((prev) =>
+          prev.map((p) =>
+            p.id === padId
+              ? {
+                  ...p,
+                  id: created.id,
+                  noteId: created.id,
+                  title: typedDuringCreate ? p.title : created.title,
+                  updatedAt: typedDuringCreate ? p.updatedAt : created.updatedAt,
+                  loaded: true
+                }
+              : p
+          )
+        )
+        if (activeIdRef.current === padId) {
+          setActiveId(created.id)
+        }
+        setSavedAt(created.updatedAt || Date.now())
+      }
+      return created.id
+    },
+    [ensureScratchFolderId]
+  )
+
+  const flushPendingSaves = useCallback(async (): Promise<void> => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    const ids = Array.from(dirtyPadIdsRef.current)
+    if (ids.length === 0) return
+    const run = async () => {
+      if (mountedRef.current) setSyncing(true)
+      try {
+        let passes = 0
+        while (dirtyPadIdsRef.current.size > 0 && passes < 4) {
+          passes++
+          const batch = Array.from(dirtyPadIdsRef.current)
+          for (const id of batch) {
+            await persistPadNow(id)
+          }
+        }
+      } catch (err) {
+        tool.onToast?.(`保存随手记失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      } finally {
+        if (mountedRef.current) setSyncing(false)
+      }
+    }
+    const promise = (persistInFlightRef.current ?? Promise.resolve()).then(run)
+    persistInFlightRef.current = promise
+    await promise
+  }, [persistPadNow, tool])
+
+  const scheduleSave = useCallback(
+    (padId: string) => {
+      dirtyPadIdsRef.current.add(padId)
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current)
+      }
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null
+        void flushPendingSaves()
+      }, 300)
+    },
+    [flushPendingSaves]
+  )
+
+  const syncFromVault = useCallback(async () => {
+    try {
+      const stats = await window.api.getVaultStats()
+      if (!mountedRef.current) return
+      const nextVault = stats?.vaultPath ?? null
+      if (nextVault !== vaultPathRef.current) {
+        folderIdRef.current = null
+      }
+      vaultPathRef.current = nextVault
+      setVaultPath(nextVault)
+
+      if (!nextVault) {
+        const localPads = loadLegacyLocalPads()
+        setPads(localPads)
+        setActiveId((cur) => (localPads.some((p) => p.id === cur) ? cur : localPads[0].id))
+        return
+      }
+
+      const folders = await window.api.listFolders()
+      if (!mountedRef.current) return
+      let folder = folders.find(
+        (f) => !f.isDeleted && f.parentId === null && f.name === SCRATCH_FOLDER_NAME
+      )
+      folderIdRef.current = folder?.id ?? null
+
+      // Lossless one-time migration of legacy localStorage scratch pads into the main vault
+      const migratedKey = `${MIGRATED_PREFIX}${nextVault}`
+      if (localStorage.getItem(migratedKey) !== '1') {
+        const legacyNonEmpty = loadLegacyLocalPads().filter((p) => p.content.trim().length > 0)
+        if (legacyNonEmpty.length > 0) {
+          if (!folder) {
+            folder = await window.api.createFolder(SCRATCH_FOLDER_NAME, null)
+            folderIdRef.current = folder.id
+          }
+          for (const legacy of [...legacyNonEmpty].reverse()) {
+            await window.api.createNote({
+              folderId: folder.id,
+              title: legacy.title || deriveScratchTitle(legacy.content),
+              contentMd: legacy.content
+            })
+          }
+          try {
+            localStorage.removeItem(LEGACY_STORAGE_KEY)
+          } catch {
+            // ignore
+          }
+          tool.onToast?.(`已将 ${legacyNonEmpty.length} 条旧便签迁移至主笔记库「随手记」`, 'success')
+        }
+        try {
+          localStorage.setItem(migratedKey, '1')
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!folder) {
+        const existingDrafts = padsRef.current.filter((p) => p.noteId === null)
+        const nextPads = existingDrafts.length > 0 ? existingDrafts : [createEmptyDraftPad()]
+        setPads(nextPads)
+        setActiveId((cur) => (nextPads.some((p) => p.id === cur) ? cur : nextPads[0].id))
+        return
+      }
+
+      const summaries = await window.api.listNotes({
+        folderId: folder.id,
+        sortBy: 'updated_at',
+        sortDir: 'desc',
+        limit: 60
+      })
+      if (!mountedRef.current) return
+
+      const prevById = new Map(padsRef.current.map((p) => [p.id, p]))
+      const unsavedDrafts = padsRef.current.filter(
+        (p) => p.noteId === null && (p.content.trim().length > 0 || dirtyPadIdsRef.current.has(p.id))
+      )
+      const mapped: ScratchPadItem[] = summaries
+        .filter((s) => !s.isLocked)
+        .map((s) => {
+          const prev = prevById.get(s.id)
+          const isDirty = prev ? dirtyPadIdsRef.current.has(prev.id) : false
+          return {
+            id: s.id,
+            noteId: s.id,
+            title: isDirty && prev ? prev.title : s.title || '未命名便签',
+            content: prev && (isDirty || prev.updatedAt === s.updatedAt) ? prev.content : s.summary || '',
+            wordCount: isDirty && prev ? undefined : s.wordCount,
+            updatedAt: isDirty && prev ? prev.updatedAt : s.updatedAt,
+            loaded: Boolean(prev && prev.loaded && (isDirty || prev.updatedAt === s.updatedAt))
+          }
+        })
+
+      const merged =
+        unsavedDrafts.length > 0 || mapped.length > 0
+          ? [...unsavedDrafts, ...mapped]
+          : [createEmptyDraftPad()]
+      setPads(merged)
+      const nextActive = merged.some((p) => p.id === activeIdRef.current)
+        ? activeIdRef.current
+        : merged[0].id
+      setActiveId(nextActive)
+
+      const activeItem = merged.find((p) => p.id === nextActive)
+      if (activeItem?.noteId && !activeItem.loaded) {
+        void loadNoteContentIntoPad(activeItem.noteId)
+      }
+    } catch {
+      // Fallback gracefully if vault stats IPC isn't ready
+    }
+  }, [loadNoteContentIntoPad, tool])
+
+  useEffect(() => {
+    mountedRef.current = true
+    void syncFromVault()
+    const stopVault = window.api.onVaultReloaded?.(() => {
+      void syncFromVault()
+    })
+    return () => {
+      mountedRef.current = false
+      stopVault?.()
+      void flushPendingSaves()
+    }
+  }, [flushPendingSaves, syncFromVault])
+
+  // Lazy-load full content when switching to a vault pad whose content hasn't been fetched yet
+  useEffect(() => {
+    if (activePad?.noteId && !activePad.loaded) {
+      void loadNoteContentIntoPad(activePad.noteId)
+    }
+  }, [activePad?.id, activePad?.noteId, activePad?.loaded, loadNoteContentIntoPad])
+
+  const selectPad = async (nextId: string) => {
+    if (nextId === activeId) return
+    await flushPendingSaves()
+    setActiveId(nextId)
+  }
 
   const updateActiveContent = (nextContent: string) => {
-    const firstLine =
-      nextContent
-        .split(/\r?\n/)
-        .map((l) => l.replace(/^#+\s*/, '').trim())
-        .find(Boolean)
-        ?.slice(0, 18) || '未命名便签'
+    if (!activePad) return
+    const nextTitle = deriveScratchTitle(nextContent, '未命名便签')
+    const now = Date.now()
     setPads((prev) =>
       prev.map((p) =>
         p.id === activePad.id
-          ? { ...p, content: nextContent, title: firstLine, updatedAt: Date.now() }
+          ? { ...p, content: nextContent, title: nextTitle, updatedAt: now, loaded: true }
           : p
       )
     )
+    scheduleSave(activePad.id)
   }
 
-  const addPad = () => {
-    const next: ScratchPadItem = {
-      id: `pad-${Date.now().toString(36)}`,
-      title: `便签 ${pads.length + 1}`,
-      content: '',
-      updatedAt: Date.now()
-    }
-    setPads((prev) => [next, ...prev].slice(0, 30))
+  const addPad = async () => {
+    await flushPendingSaves()
+    const next = createEmptyDraftPad(`便签 ${padsRef.current.length + 1}`)
+    setPads((prev) => [next, ...prev].slice(0, 60))
     setActiveId(next.id)
     requestAnimationFrame(() => textareaRef.current?.focus())
   }
 
-  const deletePad = (id: string) => {
-    if (pads.length <= 1) {
-      updateActiveContent('')
+  const deletePad = async (pad: ScratchPadItem) => {
+    if (saveTimerRef.current !== null && dirtyPadIdsRef.current.has(pad.id)) {
+      dirtyPadIdsRef.current.delete(pad.id)
+    }
+    if (pad.noteId) {
+      try {
+        await window.api.deleteNote(pad.noteId)
+        tool.onToast?.('已移至废纸篓', 'info')
+      } catch (err) {
+        tool.onToast?.(`删除便签失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+        return
+      }
+    }
+    const nextList = padsRef.current.filter((p) => p.id !== pad.id)
+    if (nextList.length === 0) {
+      const empty = createEmptyDraftPad()
+      setPads([empty])
+      setActiveId(empty.id)
       return
     }
-    const nextList = pads.filter((p) => p.id !== id)
     setPads(nextList)
-    if (activePad.id === id) {
+    if (activeIdRef.current === pad.id) {
       setActiveId(nextList[0].id)
+    }
+  }
+
+  const openActiveInMain = async () => {
+    if (!activePad) return
+    await flushPendingSaves()
+    const latest = padsRef.current.find((p) => p.id === activeIdRef.current) ?? activePad
+    const noteId = latest.noteId ?? (latest.content.trim() ? await persistPadNow(latest.id) : null)
+    if (noteId) {
+      await window.api.showMainWindow(noteId)
+    } else {
+      await window.api.showMainWindow()
     }
   }
 
   const insertSnippet = (snippet: string) => {
     const el = textareaRef.current
-    const cur = activePad.content
+    const cur = activePad?.content ?? ''
     if (!el) {
       updateActiveContent(cur ? `${cur}\n${snippet}` : snippet)
       return
@@ -151,7 +494,11 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="随手记"
-      subtitle="多页临时便签，本地自动保存，可转正式笔记"
+      subtitle={
+        vaultPath
+          ? `与主软件共用笔记库（目录：${SCRATCH_FOLDER_NAME}），实时保存并支持 Git 同步`
+          : '未打开笔记仓库，当前暂存本机草稿'
+      }
       icon={<StickyNote className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onCopyResult={() => {
         if (activePad?.content) void copyText(activePad.content, 'pad', '已复制当前便签')
@@ -162,7 +509,7 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
             size="xs"
             variant="primary"
             icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={addPad}
+            onClick={() => void addPad()}
           >
             新建便签
           </Button>
@@ -182,7 +529,18 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
           >
             插入待办
           </Button>
-          <div className="ml-auto flex items-center gap-1">
+          {vaultPath && (
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              disabled={!activePad?.noteId && !activePad?.content.trim()}
+              onClick={() => void openActiveInMain()}
+            >
+              在主软件打开
+            </Button>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             <PasteClipboardButton
               label="粘贴追加"
               title="将剪贴板内容粘贴到当前光标位置"
@@ -203,12 +561,18 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        <span>
-          {stats.chars} 字 · {stats.lines} 行 · 本机已自动保存 ({formatStamp(savedAt)})
+        <span className="truncate">
+          {stats.chars} 字 · {stats.lines} 行 ·{' '}
+          {vaultPath
+            ? syncing
+              ? '正在同步至主笔记库…'
+              : `已存至主库「${SCRATCH_FOLDER_NAME}」(${formatStamp(savedAt)})`
+            : `本机已自动保存 (${formatStamp(savedAt)})`}
         </span>
       }
       actions={
         <TextResultActions
+          compact
           text={activePad?.content ?? ''}
           title={activePad?.title || '随手记'}
           tool={tool}
@@ -223,48 +587,55 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
         defaultRatio={28}
         minRatio={20}
         maxRatio={45}
+        minFirstPx={200}
+        minSecondPx={240}
         first={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-sidebar/30">
             <PaneHeader title="便签列表" badge={`${pads.length} 页`} />
             <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1">
               {pads.map((pad) => {
-                const isActive = pad.id === activePad.id
+                const isActive = pad.id === activePad?.id
                 return (
                   <div
                     key={pad.id}
-                    onClick={() => setActiveId(pad.id)}
+                    onClick={() => void selectPad(pad.id)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        setActiveId(pad.id)
+                        void selectPad(pad.id)
                       }
                     }}
-                    className={`group flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg cursor-pointer border transition-colors ${
+                    className={`group relative flex items-start px-2.5 py-2 rounded-lg cursor-pointer border transition-colors ${
                       isActive
                         ? 'bg-window border-accent/40 shadow-xs text-primary'
-                        : 'border-transparent hover:bg-hover/60 text-secondary'
+                        : 'border-transparent hover:bg-subtle-hover/60 text-secondary'
                     }`}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-footnote font-medium truncate">{pad.title}</div>
                       <div className="text-caption text-tertiary truncate mt-0.5">
-                        {formatStamp(pad.updatedAt)} · {pad.content.replace(/\s/g, '').length} 字
+                        {formatStamp(pad.updatedAt)} ·{' '}
+                        {pad.loaded
+                          ? pad.content.replace(/\s/g, '').length
+                          : (pad.wordCount ?? pad.content.replace(/\s/g, '').length)}{' '}
+                        字
                       </div>
                     </div>
-                    <IconButton
-                      size="xs"
-                      label={pads.length > 1 ? '删除便签' : '清空内容'}
-                      danger
-                      className="opacity-0 group-hover:opacity-100 focus:opacity-100"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        deletePad(pad.id)
-                      }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </IconButton>
+                    <div className="absolute right-1.5 top-1.5 flex items-center rounded-md bg-window/95 border border-separator/80 shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                      <IconButton
+                        size="xs"
+                        label={pad.noteId ? '移至废纸篓' : pads.length > 1 ? '删除便签' : '清空内容'}
+                        danger
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          void deletePad(pad)
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    </div>
                   </div>
                 )
               })}
@@ -276,10 +647,13 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
             <PaneHeader title={activePad?.title || '便签'} badge={`${stats.chars} 字`} />
             <textarea
               ref={textareaRef}
+              readOnly={!activePad?.loaded}
               value={activePad?.content ?? ''}
-              onChange={(e) => updateActiveContent(e.target.value)}
-              placeholder="想到什么记什么，支持 Markdown 待办、临时单号、电话号码或会议片段，关闭窗口不会丢失…"
-              className={`${workbenchFlushEditorClass} font-sans text-body leading-relaxed`}
+              onChange={(e) => {
+                if (activePad?.loaded) updateActiveContent(e.target.value)
+              }}
+              placeholder="想到什么记什么，直接保存在主笔记库「随手记」目录，支持 Markdown 待办，无需再手动抄写到主软件…"
+              className={workbenchFlushProseEditorClass}
             />
           </div>
         }

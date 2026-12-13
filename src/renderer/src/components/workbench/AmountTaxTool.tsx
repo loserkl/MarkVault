@@ -88,6 +88,7 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
       }}
       headerActions={
         <SegmentedControl<'single' | 'batch'>
+          size="sm"
           label="计算模式"
           value={mode}
           onChange={(v) => {
@@ -101,8 +102,9 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
         />
       }
       toolbar={
-        <div className="w-full flex flex-wrap items-center gap-2.5">
+        <div className="w-full flex flex-wrap items-center gap-2">
           <SegmentedControl<'gross' | 'net'>
+            size="sm"
             label="输入口径"
             value={direction}
             onChange={setDirection}
@@ -111,8 +113,8 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
               { value: 'net', label: '已知未税 → 算含税' }
             ]}
           />
-          <div className="flex items-center gap-1.5">
-            <span className="text-caption text-tertiary">税率：</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-caption text-tertiary">税率：</span>
             {QUICK_RATES.map((r) => (
               <FilterChip
                 key={r}
@@ -125,18 +127,17 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
                 {r}%
               </FilterChip>
             ))}
-            <div className="w-20">
-              <TextField
-                value={rate}
-                onChange={(e) => {
-                  setRate(e.target.value)
-                  setDismissedError('')
-                }}
-                placeholder="自定义"
-                className="font-mono text-right"
-              />
-            </div>
-            <span className="text-caption text-tertiary">%</span>
+            <TextField
+              controlSize="sm"
+              value={rate}
+              onChange={(e) => {
+                setRate(e.target.value)
+                setDismissedError('')
+              }}
+              placeholder="自定义"
+              className="w-20 font-mono text-right"
+            />
+            <span className="shrink-0 text-caption text-tertiary">%</span>
           </div>
           <div className="flex items-center gap-1 ml-auto">
             <PasteClipboardButton
@@ -175,7 +176,7 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
           </div>
         </div>
       }
-      statusBar={<span>{statusText}</span>}
+      statusBar={<span className="truncate">{statusText}</span>}
       actions={
         <TextResultActions
           text={outputText}
@@ -183,7 +184,8 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
           tool={tool}
           language={mode === 'batch' ? '' : 'text'}
           disabled={!outputText}
-          copyLabel={mode === 'batch' ? '复制 Markdown 汇总表' : '复制全部结果'}
+          compact
+          copyLabel={mode === 'batch' ? '复制汇总表' : '复制全部结果'}
         />
       }
     >
@@ -208,7 +210,7 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
 
             {singleResult?.ok && (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="mv-sheet-grid-3 gap-3">
                   {[
                     { key: 'net', label: '未税金额', value: `¥${singleResult.data.net}`, raw: singleResult.data.net },
                     { key: 'tax', label: `税额 (${rate.trim()}%)`, value: `¥${singleResult.data.tax}`, raw: singleResult.data.tax },
@@ -219,14 +221,14 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
                       type="button"
                       data-composite-row="true"
                       onClick={() => void copyText(item.raw, item.key, `已复制${item.label}`)}
-                      className="group text-left rounded-xl border border-separator/80 bg-window hover:border-accent/40 p-3.5 transition-colors shadow-xs"
+                      className="group text-left rounded-xl border border-separator/80 bg-window hover:border-accent/40 p-3.5 transition-colors shadow-xs min-w-0"
                     >
-                      <div className="flex items-center justify-between text-caption text-tertiary">
-                        <span>{item.label}</span>
+                      <div className="flex items-center justify-between gap-1.5 text-caption text-tertiary">
+                        <span className="truncate">{item.label}</span>
                         {copiedKey === item.key ? (
-                          <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+                          <Check className="w-3.5 h-3.5 shrink-0 text-success" strokeWidth={2} />
                         ) : (
-                          <Copy className="w-3.5 h-3.5 opacity-0 group-hover:opacity-75" strokeWidth={1.75} />
+                          <Copy className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover:opacity-75" strokeWidth={1.75} />
                         )}
                       </div>
                       <div
@@ -306,39 +308,39 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
                   <table className="w-full border-collapse text-footnote">
                     <thead>
                       <tr className="bg-subtle/70">
-                        <th className="border border-separator px-2.5 py-1.5 text-left font-semibold text-primary">项目</th>
-                        <th className="border border-separator px-2.5 py-1.5 text-right font-semibold text-primary">未税金额</th>
-                        <th className="border border-separator px-2.5 py-1.5 text-right font-semibold text-primary">税额</th>
-                        <th className="border border-separator px-2.5 py-1.5 text-right font-semibold text-primary">含税金额</th>
+                        <th className="border border-separator px-2.5 py-1.5 text-left font-semibold text-primary whitespace-nowrap">项目</th>
+                        <th className="border border-separator px-2.5 py-1.5 text-right font-semibold text-primary whitespace-nowrap">未税金额</th>
+                        <th className="border border-separator px-2.5 py-1.5 text-right font-semibold text-primary whitespace-nowrap">税额</th>
+                        <th className="border border-separator px-2.5 py-1.5 text-right font-semibold text-primary whitespace-nowrap">含税金额</th>
                       </tr>
                     </thead>
                     <tbody>
                       {batchResult.data.rows.map((r, i) => (
-                        <tr key={i} className="hover:bg-hover/40">
-                          <td className="border border-separator px-2.5 py-1.5 text-secondary">{r.label}</td>
-                          <td className="border border-separator px-2.5 py-1.5 text-right font-mono tabular-nums">¥{r.net}</td>
-                          <td className="border border-separator px-2.5 py-1.5 text-right font-mono tabular-nums">¥{r.tax}</td>
-                          <td className="border border-separator px-2.5 py-1.5 text-right font-mono tabular-nums text-primary font-medium">¥{r.gross}</td>
+                        <tr key={i} className="hover:bg-subtle-hover/50">
+                          <td className="border border-separator px-2.5 py-1.5 text-secondary min-w-[96px]">{r.label}</td>
+                          <td className="border border-separator px-2.5 py-1.5 text-right font-mono tabular-nums whitespace-nowrap">¥{r.net}</td>
+                          <td className="border border-separator px-2.5 py-1.5 text-right font-mono tabular-nums whitespace-nowrap">¥{r.tax}</td>
+                          <td className="border border-separator px-2.5 py-1.5 text-right font-mono tabular-nums whitespace-nowrap text-primary font-medium">¥{r.gross}</td>
                         </tr>
                       ))}
                       <tr className="bg-accent-soft/30 font-semibold">
-                        <td className="border border-separator px-2.5 py-2 text-primary">
+                        <td className="border border-separator px-2.5 py-2 text-primary whitespace-nowrap">
                           合计（{batchResult.data.summary.count} 笔）
                         </td>
-                        <td className="border border-separator px-2.5 py-2 text-right font-mono tabular-nums">
+                        <td className="border border-separator px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                           ¥{batchResult.data.summary.net}
                         </td>
-                        <td className="border border-separator px-2.5 py-2 text-right font-mono tabular-nums">
+                        <td className="border border-separator px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap">
                           ¥{batchResult.data.summary.tax}
                         </td>
-                        <td className="border border-separator px-2.5 py-2 text-right font-mono tabular-nums text-accent">
+                        <td className="border border-separator px-2.5 py-2 text-right font-mono tabular-nums whitespace-nowrap text-accent">
                           ¥{batchResult.data.summary.gross}
                         </td>
                       </tr>
                     </tbody>
                   </table>
-                  <div className="rounded-lg border border-separator/80 bg-subtle/40 px-3 py-2 flex items-center justify-between gap-3">
-                    <span className="text-footnote text-primary font-medium">
+                  <div className="rounded-lg border border-separator/80 bg-subtle/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 break-all text-footnote text-primary font-medium">
                       大写人民币：{batchResult.data.summary.uppercaseGross}
                     </span>
                     <Button

@@ -152,7 +152,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
             }}
           />
           <Button
-            size="xs"
+            size="sm"
             variant="primary"
             disabled={computing}
             icon={<FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -160,15 +160,16 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
           >
             {computing ? '计算中…' : '选择文件'}
           </Button>
-          <div className="flex-1 min-w-[240px] flex items-center gap-1.5">
+          <div className="flex-1 min-w-[220px] flex items-center gap-1.5">
             <TextField
+              controlSize="sm"
               value={expectedHash}
               onChange={(e) => setExpectedHash(e.target.value)}
               placeholder="输入预期校验值"
               className="font-mono flex-1"
             />
             <Button
-              size="xs"
+              size="sm"
               variant="secondary"
               icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void pasteExpected()}
@@ -177,7 +178,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
             </Button>
           </div>
           <Button
-            size="xs"
+            size="sm"
             variant="plain"
             icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
             disabled={entries.length === 0 && !expectedHash}
@@ -207,6 +208,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
           tool={tool}
           language="text"
           disabled={!reportText}
+          compact
           copyLabel="复制校验报告"
         />
       }
@@ -270,7 +272,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
                   </div>
                   {normalizedExpected && (
                     <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-caption font-semibold ${
+                      className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 px-2.5 py-1 rounded-full text-caption font-semibold ${
                         matchedAlgo
                           ? 'bg-success-soft text-success'
                           : 'bg-danger-soft text-danger'
@@ -298,14 +300,14 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
                     return (
                       <div
                         key={row.algo}
-                        className={`flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 border text-caption ${
+                        className={`flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 border text-caption ${
                           isMatched
                             ? 'border-success/50 bg-success-soft/40'
                             : 'border-separator/60 bg-subtle/40'
                         }`}
                       >
-                        <span className="w-16 shrink-0 font-semibold text-secondary">{row.algo}</span>
-                        <code className="flex-1 min-w-0 font-mono text-primary break-all select-text">
+                        <span className="w-16 shrink-0 pt-0.5 font-semibold text-secondary">{row.algo}</span>
+                        <code className="flex-1 min-w-0 pt-0.5 font-mono text-primary break-all select-text">
                           {row.value}
                         </code>
                         <Button

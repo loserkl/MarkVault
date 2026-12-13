@@ -383,7 +383,7 @@ export const Sheet: React.FC<SheetProps> = ({
             }}
             className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'} shrink-0 px-4 flex items-center justify-between gap-3`}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex min-w-[56px] flex-1 items-center gap-2.5">
               {icon && (
                 <span
                   data-plugin-category={iconCategory}
@@ -401,9 +401,9 @@ export const Sheet: React.FC<SheetProps> = ({
                 )}
               </div>
             </div>
-            <div className="titlebar-no-drag flex min-w-0 items-center gap-2">
+            <div className="titlebar-no-drag flex min-w-0 shrink-0 items-center gap-1.5">
               {headerExtra}
-              {pageGuide && <PageGuide guide={pageGuide} active={open && standaloneCtx.visible} scope={null} />}
+              {pageGuide && <PageGuide size="xs" guide={pageGuide} active={open && standaloneCtx.visible} scope={null} />}
               <div className="mv-window-controls">
                 <IconButton
                   size="xs"
@@ -437,16 +437,16 @@ export const Sheet: React.FC<SheetProps> = ({
                     <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
                 </IconButton>
-                <CloseButton onClick={onClose} />
+                <CloseButton size="xs" onClick={onClose} />
               </div>
             </div>
           </div>
         )}
 
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
+        <div className="mv-sheet-body flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
 
         {footer && (
-          <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex items-center justify-end gap-2">
+          <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex flex-wrap items-center justify-end gap-2">
             {footer}
           </div>
         )}
@@ -535,7 +535,7 @@ export const Sheet: React.FC<SheetProps> = ({
                 : `${subtitle ? 'h-[50px]' : 'h-[44px]'} border-b border-separator`
             } shrink-0 px-4 flex items-center justify-between gap-3`}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex min-w-[56px] flex-1 items-center gap-2.5">
               {icon && (
                 <span
                   data-plugin-category={iconCategory}
@@ -553,9 +553,16 @@ export const Sheet: React.FC<SheetProps> = ({
                 )}
               </div>
             </div>
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5">
               {headerExtra}
-              {pageGuide && <PageGuide guide={pageGuide} active={open} scope={sheetId} />}
+              {pageGuide && (
+                <PageGuide
+                  size={size === 'workbench' ? 'xs' : 'sm'}
+                  guide={pageGuide}
+                  active={open}
+                  scope={sheetId}
+                />
+              )}
               <div className={size === 'workbench' ? 'mv-window-controls' : 'flex items-center gap-1'}>
                 {!standaloneCtx?.standalone && popoutPluginId && (
                   <IconButton
@@ -583,18 +590,18 @@ export const Sheet: React.FC<SheetProps> = ({
                     )}
                   </IconButton>
                 )}
-                <CloseButton onClick={onClose} />
+                <CloseButton size={size === 'workbench' ? 'xs' : 'sm'} onClick={onClose} />
               </div>
             </div>
           </div>
         )}
 
-        <div className={`flex-1 min-h-0 flex flex-col ${clipSurface ? 'overflow-hidden' : 'overflow-visible'}`}>
+        <div className={`mv-sheet-body flex-1 min-h-0 flex flex-col ${clipSurface ? 'overflow-hidden' : 'overflow-visible'}`}>
           <PageGuideScopeContext.Provider value={sheetId}>{children}</PageGuideScopeContext.Provider>
         </div>
 
         {footer && (
-          <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex items-center justify-end gap-2">
+          <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex flex-wrap items-center justify-end gap-2">
             {footer}
           </div>
         )}

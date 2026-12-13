@@ -6,8 +6,9 @@ import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCac
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
-import { Plugin, PluginKey, Selection } from '@tiptap/pm/state'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet, type EditorView as PmEditorView } from '@tiptap/pm/view'
+import { computeFoldedBlocks, findHeadingSectionEndIndex } from '../../utils/headingFold'
 import StarterKit from '@tiptap/starter-kit'
 import Blockquote from '@tiptap/extension-blockquote'
 import CodeBlock from '@tiptap/extension-code-block'
@@ -262,6 +263,390 @@ export const FindHighlightExtension = Extension.create({
         props: {
           decorations(state) {
             return findHighlightPluginKey.getState(state)?.decorations ?? DecorationSet.empty
+          }
+        }
+      })
+    ]
+  }
+})
+
+// ==================== 0b. Zero-Overhead Heading Section Folding ====================
+
+interface HeadingFoldState {
+  collapsedLevels: ReadonlyMap<number, number>
+  decorations: DecorationSet
+  childCount: number
+}
+
+type HeadingFoldMeta =
+  | { type: 'toggle'; pos: number }
+  | { type: 'fold'; pos: number }
+  | { type: 'unfold'; pos: number }
+  | { type: 'unfoldEnclosing'; pos: number }
+  | { type: 'unfoldAll' }
+  | { type: 'clear' }
+
+const EMPTY_FOLD_LEVELS: ReadonlyMap<number, number> = new Map()
+const EMPTY_HEADING_FOLD_STATE: HeadingFoldState = {
+  collapsedLevels: EMPTY_FOLD_LEVELS,
+  decorations: DecorationSet.empty,
+  childCount: 0
+}
+
+export const headingFoldPluginKey = new PluginKey<HeadingFoldState>('mv-heading-fold')
+
+function getHeadingLevelAtNode(node: { type: { name: string }; attrs?: Record<string, unknown> }): number | null {
+  if (node.type.name !== 'heading') return null
+  return Math.max(1, Math.min(6, Number(node.attrs?.level) || 1))
+}
+
+function buildHeadingFoldState(
+  doc: import('@tiptap/pm/model').Node,
+  collapsedPositions: ReadonlySet<number>,
+  selection: { from: number; to: number } | null,
+  skipAutoUnfoldPos: number | null = null
+): HeadingFoldState {
+  if (collapsedPositions.size === 0) return EMPTY_HEADING_FOLD_STATE
+
+  const blocks: Array<{ pos: number; size: number; level: number | null }> = []
+  const posToIndex = new Map<number, number>()
+  doc.forEach((child, offset, index) => {
+    const level = getHeadingLevelAtNode(child)
+    blocks.push({ pos: offset, size: child.nodeSize, level })
+    if (level !== null) posToIndex.set(offset, index)
+  })
+
+  const foldedIndices = new Set<number>()
+  for (const pos of collapsedPositions) {
+    const idx = posToIndex.get(pos)
+    if (idx !== undefined) foldedIndices.add(idx)
+  }
+  if (foldedIndices.size === 0) return EMPTY_HEADING_FOLD_STATE
+
+  let computed = computeFoldedBlocks(blocks, foldedIndices)
+
+  // Auto-unfold any collapsed heading whose hidden body now contains the active selection
+  // (e.g. keyboard navigation, outline jump, or Cmd+F), unless that heading was just folded manually.
+  if (selection && computed.hiddenIndices.size > 0) {
+    let removedAny = false
+    for (const hIdx of Array.from(foldedIndices)) {
+      if (skipAutoUnfoldPos !== null && blocks[hIdx].pos === skipAutoUnfoldPos) continue
+      const endIdx = findHeadingSectionEndIndex(blocks, hIdx)
+      if (endIdx <= hIdx + 1) continue
+      const hiddenStart = blocks[hIdx + 1].pos
+      const lastHidden = blocks[endIdx - 1]
+      const hiddenEnd = lastHidden.pos + lastHidden.size
+      if (
+        (selection.from >= hiddenStart && selection.from < hiddenEnd) ||
+        (selection.to > hiddenStart && selection.to <= hiddenEnd)
+      ) {
+        foldedIndices.delete(hIdx)
+        removedAny = true
+      }
+    }
+    if (removedAny) {
+      if (foldedIndices.size === 0) return EMPTY_HEADING_FOLD_STATE
+      computed = computeFoldedBlocks(blocks, foldedIndices)
+    }
+  }
+
+  if (computed.hiddenCountByHeading.size === 0) return EMPTY_HEADING_FOLD_STATE
+
+  const nextLevels = new Map<number, number>()
+  const decos: Decoration[] = []
+
+  for (const [hIdx, hiddenCount] of computed.hiddenCountByHeading) {
+    const blk = blocks[hIdx]
+    nextLevels.set(blk.pos, blk.level!)
+    decos.push(
+      Decoration.node(
+        blk.pos,
+        blk.pos + blk.size,
+        {
+          class: 'mv-heading-folded',
+          'data-mv-fold-pill': `··· ${hiddenCount} 块`
+        },
+        { foldedHeading: true }
+      )
+    )
+  }
+
+  for (const idx of computed.hiddenIndices) {
+    const blk = blocks[idx]
+    decos.push(
+      Decoration.node(blk.pos, blk.pos + blk.size, { class: 'mv-folded-block' }, { foldedBlock: true })
+    )
+  }
+
+  return {
+    collapsedLevels: nextLevels,
+    decorations: DecorationSet.create(doc, decos),
+    childCount: doc.childCount
+  }
+}
+
+function getHeadingSectionByteRange(
+  doc: import('@tiptap/pm/model').Node,
+  headingPos: number
+): { bodyStart: number; bodyEnd: number; headingEnd: number } | null {
+  const blocks: Array<{ pos: number; size: number; level: number | null }> = []
+  let targetIdx = -1
+  doc.forEach((child, offset, index) => {
+    const level = getHeadingLevelAtNode(child)
+    blocks.push({ pos: offset, size: child.nodeSize, level })
+    if (offset === headingPos && level !== null) targetIdx = index
+  })
+  if (targetIdx < 0) return null
+  const endIdx = findHeadingSectionEndIndex(blocks, targetIdx)
+  if (endIdx <= targetIdx + 1) return null
+  const headingBlk = blocks[targetIdx]
+  const lastBlk = blocks[endIdx - 1]
+  return {
+    headingEnd: headingBlk.pos + headingBlk.size,
+    bodyStart: blocks[targetIdx + 1].pos,
+    bodyEnd: lastBlk.pos + lastBlk.size
+  }
+}
+
+export function toggleHeadingFoldAtPos(view: PmEditorView, headingPos: number): boolean {
+  const { state } = view
+  const foldState = headingFoldPluginKey.getState(state)
+  const isCurrentlyFolded = Boolean(foldState?.collapsedLevels.has(headingPos))
+  const tr = state.tr.setMeta('addToHistory', false)
+
+  if (isCurrentlyFolded) {
+    tr.setMeta(headingFoldPluginKey, { type: 'unfold', pos: headingPos } satisfies HeadingFoldMeta)
+    view.dispatch(tr)
+    return true
+  }
+
+  const range = getHeadingSectionByteRange(state.doc, headingPos)
+  if (!range) return false
+
+  // If the cursor is inside the section being folded, move it cleanly to the end of the heading
+  // so it never stays hidden inside collapsed content.
+  if (state.selection.from >= range.bodyStart && state.selection.from < range.bodyEnd) {
+    const safePos = Math.max(headingPos + 1, range.headingEnd - 1)
+    tr.setSelection(TextSelection.near(state.doc.resolve(safePos), -1))
+  }
+  tr.setMeta(headingFoldPluginKey, { type: 'fold', pos: headingPos } satisfies HeadingFoldMeta)
+  view.dispatch(tr)
+  return true
+}
+
+export function unfoldHeadingEnclosingPos(view: PmEditorView, targetPos: number): boolean {
+  const foldState = headingFoldPluginKey.getState(view.state)
+  if (!foldState || foldState.collapsedLevels.size === 0) return false
+  const clamped = Math.max(0, Math.min(targetPos, view.state.doc.content.size))
+  if (
+    foldState.decorations.find(clamped, clamped, (spec) => spec?.foldedBlock === true).length === 0
+  ) {
+    return false
+  }
+  view.dispatch(
+    view.state.tr
+      .setMeta(headingFoldPluginKey, { type: 'unfoldEnclosing', pos: clamped } satisfies HeadingFoldMeta)
+      .setMeta('addToHistory', false)
+  )
+  return true
+}
+
+export function clearAllHeadingFolds(view: PmEditorView): void {
+  const foldState = headingFoldPluginKey.getState(view.state)
+  if (!foldState || foldState.collapsedLevels.size === 0) return
+  view.dispatch(
+    view.state.tr
+      .setMeta(headingFoldPluginKey, { type: 'clear' } satisfies HeadingFoldMeta)
+      .setMeta('addToHistory', false)
+  )
+}
+
+function isHeadingFoldToggleHit(headingEl: HTMLElement, event: MouseEvent): boolean {
+  const rect = headingEl.getBoundingClientRect()
+  if (event.clientX >= rect.left - 44 && event.clientX <= rect.left + 2) {
+    return true
+  }
+  if (headingEl.classList.contains('mv-heading-folded') && headingEl.textContent?.trim()) {
+    const range = document.createRange()
+    range.selectNodeContents(headingEl)
+    const textRect = range.getBoundingClientRect()
+    if (event.clientX >= textRect.right + 2 && event.clientX <= textRect.right + 128) {
+      return true
+    }
+  }
+  return false
+}
+
+const HeadingFoldExtension = Extension.create({
+  name: 'headingFold',
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Alt-[': () => {
+        const view = this.editor.view
+        const { state } = view
+        const $from = state.selection.$from
+        const targetBlockPos = $from.depth >= 1 ? $from.before(1) : 0
+        let nearestHeadingPos = -1
+        state.doc.forEach((child, offset) => {
+          if (offset <= targetBlockPos && child.type.name === 'heading') {
+            nearestHeadingPos = offset
+          }
+        })
+        if (nearestHeadingPos < 0) return false
+        return toggleHeadingFoldAtPos(view, nearestHeadingPos)
+      },
+      'Mod-Alt-]': () => {
+        const view = this.editor.view
+        const { state } = view
+        const foldState = headingFoldPluginKey.getState(state)
+        if (!foldState || foldState.collapsedLevels.size === 0) return false
+        const $from = state.selection.$from
+        if ($from.depth >= 1) {
+          const blockPos = $from.before(1)
+          if (foldState.collapsedLevels.has(blockPos)) {
+            return toggleHeadingFoldAtPos(view, blockPos)
+          }
+        }
+        return unfoldHeadingEnclosingPos(view, state.selection.from)
+      }
+    }
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<HeadingFoldState>({
+        key: headingFoldPluginKey,
+        state: {
+          init: () => EMPTY_HEADING_FOLD_STATE,
+          apply(tr, prev, oldState, newState) {
+            const meta = tr.getMeta(headingFoldPluginKey) as HeadingFoldMeta | undefined
+            // Zero-overhead fast path when nothing is folded (99.9% of typing)
+            if (!meta && prev.collapsedLevels.size === 0) return prev
+            if (meta?.type === 'clear' || meta?.type === 'unfoldAll') {
+              return prev.collapsedLevels.size === 0 ? prev : EMPTY_HEADING_FOLD_STATE
+            }
+
+            const mappedLevels = new Map<number, number>()
+            let levelsStable = true
+            for (const [oldPos, oldLevel] of prev.collapsedLevels) {
+              const res = tr.mapping.mapResult(oldPos, 1)
+              if (res.deleted) {
+                levelsStable = false
+                continue
+              }
+              const node = newState.doc.nodeAt(res.pos)
+              const nextLevel = node ? getHeadingLevelAtNode(node) : null
+              if (nextLevel === null || newState.doc.resolve(res.pos).depth !== 0) {
+                levelsStable = false
+                continue
+              }
+              if (nextLevel !== oldLevel) levelsStable = false
+              mappedLevels.set(res.pos, nextLevel)
+            }
+
+            // Second fast path: typing inside an unfolded paragraph while other headings stay folded.
+            // Maps existing DecorationSet in O(k) without walking the document.
+            if (!meta && levelsStable && newState.doc.childCount === prev.childCount) {
+              const oldTop = oldState.selection.$from.depth >= 1 ? oldState.selection.$from.node(1) : null
+              const newTop = newState.selection.$from.depth >= 1 ? newState.selection.$from.node(1) : null
+              const editingHeading =
+                tr.docChanged && (oldTop?.type.name === 'heading' || newTop?.type.name === 'heading')
+              if (!editingHeading) {
+                const mappedDecos = tr.docChanged
+                  ? prev.decorations.map(tr.mapping, newState.doc)
+                  : prev.decorations
+                const selHitsFolded =
+                  mappedDecos.find(
+                    newState.selection.from,
+                    newState.selection.to,
+                    (spec) => spec?.foldedBlock === true
+                  ).length > 0
+                if (!selHitsFolded) {
+                  if (!tr.docChanged) return prev
+                  return {
+                    collapsedLevels: mappedLevels,
+                    decorations: mappedDecos,
+                    childCount: newState.doc.childCount
+                  }
+                }
+              }
+            }
+
+            const nextSet = new Set<number>(mappedLevels.keys())
+            let skipAutoUnfoldPos: number | null = null
+
+            if (meta?.type === 'toggle') {
+              if (nextSet.has(meta.pos)) {
+                nextSet.delete(meta.pos)
+              } else {
+                nextSet.add(meta.pos)
+                skipAutoUnfoldPos = meta.pos
+              }
+            } else if (meta?.type === 'fold') {
+              nextSet.add(meta.pos)
+              skipAutoUnfoldPos = meta.pos
+            } else if (meta?.type === 'unfold') {
+              nextSet.delete(meta.pos)
+            } else if (meta?.type === 'unfoldEnclosing') {
+              const blocks: Array<{ pos: number; size: number; level: number | null }> = []
+              const posToIdx = new Map<number, number>()
+              newState.doc.forEach((child, offset, index) => {
+                const level = getHeadingLevelAtNode(child)
+                blocks.push({ pos: offset, size: child.nodeSize, level })
+                if (level !== null) posToIdx.set(offset, index)
+              })
+              for (const hPos of Array.from(nextSet)) {
+                const hIdx = posToIdx.get(hPos)
+                if (hIdx === undefined) continue
+                const endIdx = findHeadingSectionEndIndex(blocks, hIdx)
+                if (endIdx <= hIdx + 1) continue
+                const hiddenStart = blocks[hIdx + 1].pos
+                const lastHidden = blocks[endIdx - 1]
+                const hiddenEnd = lastHidden.pos + lastHidden.size
+                if (meta.pos >= hiddenStart && meta.pos < hiddenEnd) {
+                  nextSet.delete(hPos)
+                }
+              }
+            }
+
+            return buildHeadingFoldState(
+              newState.doc,
+              nextSet,
+              meta?.type === 'unfoldEnclosing' ? null : newState.selection,
+              skipAutoUnfoldPos
+            )
+          }
+        },
+        props: {
+          decorations(state) {
+            return headingFoldPluginKey.getState(state)?.decorations ?? DecorationSet.empty
+          },
+          handleDOMEvents: {
+            mousedown(view, event) {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                return false
+              }
+              const target = event.target as HTMLElement | null
+              const headingEl = target?.closest?.('h1, h2, h3, h4, h5, h6') as HTMLElement | null
+              if (!headingEl || headingEl.parentElement !== view.dom) return false
+              if (!isHeadingFoldToggleHit(headingEl, event)) return false
+
+              let rawPos: number
+              try {
+                rawPos = view.posAtDOM(headingEl, 0)
+              } catch {
+                return false
+              }
+              const clamped = Math.max(0, Math.min(rawPos, view.state.doc.content.size))
+              const $pos = view.state.doc.resolve(clamped)
+              const hPos = $pos.depth >= 1 ? $pos.before(1) : clamped
+              if (view.state.doc.nodeAt(hPos)?.type.name !== 'heading') return false
+
+              if (toggleHeadingFoldAtPos(view, hPos)) {
+                event.preventDefault()
+                return true
+              }
+              return false
+            }
           }
         }
       })
@@ -2183,6 +2568,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     ShiftOnlyHardBreakExtension,
     UnifiedBlockKeymapExtension,
     ActiveBlockFocusExtension,
+    HeadingFoldExtension,
     Highlight.configure({ multicolor: false }),
     FindHighlightExtension,
     createCodeBlockCardExtension(callbacks.onToast),

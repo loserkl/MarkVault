@@ -59,7 +59,20 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const hasJustify = /\bjustify-/.test(className)
   const hasPx = /\bpx-/.test(className)
   const hasH = /\bh-/.test(className)
+  const hasWhitespace = /(?:^|\s)whitespace-\S+/.test(className)
+  const hasShrinkOrFlex = /(?:^|\s)(?:shrink(?:-\S+)?|flex-1|flex-auto)(?=\s|$)/.test(className)
   const hasTextSize = /\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b/.test(className)
+  const hasBg = /(?:^|\s)bg-\S+/.test(className)
+  const hasHoverBg = /(?:^|\s)hover:bg-\S+/.test(className)
+  const hasTextColor =
+    /(?:^|\s)text-(?!(?:micro|caption|footnote|body|callout|headline|title|display|doc-title|left|right|center|justify|start|end|wrap|nowrap|ellipsis|clip)(?:\s|$))\S+/.test(
+      className
+    )
+  const hasHoverTextColor = /(?:^|\s)hover:text-\S+/.test(className)
+  const hasBorderColor =
+    /(?:^|\s)border-(?:transparent|current|separator|separator-strong|accent|danger|warning|success|important|ink|window|subtle|elevated|popover|hairline|\[)\S*/.test(
+      className
+    )
   let resolvedSize = sizes[size]
   if (hasPx) {
     resolvedSize = resolvedSize.replace(/\bpx-\S+\s*/g, '')
@@ -71,11 +84,27 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     resolvedSize = resolvedSize.replace(/\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b\s*/g, '')
   }
   const sizeClass = variant === 'link' ? (hasTextSize ? '' : 'text-footnote') : resolvedSize.trim()
-  const appearanceClass = pressed
+  let appearanceClass = pressed
     ? variant === 'secondary'
       ? 'bg-accent-soft hover:bg-accent/15 text-accent border border-accent/35'
       : 'bg-accent-soft hover:bg-accent/15 text-accent'
     : variants[variant]
+  if (hasBg) {
+    appearanceClass = appearanceClass.replace(/(?:^|\s)bg-\S+/g, '')
+  }
+  if (hasHoverBg) {
+    appearanceClass = appearanceClass.replace(/(?:^|\s)hover:bg-\S+/g, '')
+  }
+  if (hasTextColor) {
+    appearanceClass = appearanceClass.replace(/(?:^|\s)text-\S+/g, '')
+  }
+  if (hasHoverTextColor) {
+    appearanceClass = appearanceClass.replace(/(?:^|\s)hover:text-\S+/g, '')
+  }
+  if (hasBorderColor) {
+    appearanceClass = appearanceClass.replace(/(?:^|\s)border-(?:separator-strong|separator|accent\S*)/g, '')
+  }
+  appearanceClass = appearanceClass.trim()
   const button = (
     <button
       {...buttonRest}
@@ -107,7 +136,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       style={{ ...style, ...(loading && initialWidth.current ? { minWidth: initialWidth.current } : {}) }}
       className={`mv-button ${hasPos ? '' : 'relative'} inline-flex items-center ${
         hasJustify ? '' : 'justify-center'
-      } font-medium rounded-lg select-none shrink-0 ${sizeClass} ${appearanceClass} ${className}`}
+      } ${!hasWhitespace && variant !== 'link' ? 'whitespace-nowrap' : ''} font-medium rounded-lg select-none ${
+        hasShrinkOrFlex ? '' : 'shrink-0'
+      } ${sizeClass} ${appearanceClass} ${className}`}
     >
       {icon && <span className="mv-button-icon inline-flex shrink-0">{loading ? spinner : icon}</span>}
       {loading && !icon ? (

@@ -32,6 +32,7 @@ export function SegmentedControl<T extends string>({
   const prevActiveIdxRef = useRef<number>(-1)
 
   const activeIdx = options.findIndex((o) => o.value === value)
+  const labelsKey = options.map((o) => `${o.value}:${o.label}`).join('\u0000')
 
   useLayoutEffect(() => {
     const el = activeIdx >= 0 ? itemRefs.current[activeIdx] : null
@@ -77,7 +78,7 @@ export function SegmentedControl<T extends string>({
       }
       observer.disconnect()
     }
-  }, [activeIdx, options.length, fullWidth])
+  }, [activeIdx, labelsKey, fullWidth])
 
   return (
     <div
@@ -85,17 +86,19 @@ export function SegmentedControl<T extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={(event) => {
+        if (options.length === 0) return
         const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
         if (!step) {
           return
         }
         event.preventDefault()
-        const index = (activeIdx + step + options.length) % options.length
+        const baseIdx = activeIdx < 0 ? 0 : activeIdx
+        const index = (baseIdx + step + options.length) % options.length
         onChange(options[index].value)
         itemRefs.current[index]?.focus()
       }}
       className={`mv-control-track isolate relative inline-flex items-center p-0.5 rounded-lg ${
-        fullWidth ? 'w-full' : ''
+        fullWidth ? 'w-full min-w-0' : 'shrink-0'
       } ${className}`}
     >
       {thumb && (
@@ -125,15 +128,15 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            className={`mv-keyboard-focus relative z-[1] inline-flex items-center justify-center whitespace-nowrap px-2.5 ${size === 'sm' ? 'h-6' : 'h-7'} rounded-md text-footnote font-medium transition-colors duration-[var(--mv-dur-fast)] select-none ${
-              fullWidth ? 'flex-1' : ''
+            className={`mv-keyboard-focus relative z-[1] focus-visible:z-[2] inline-flex items-center justify-center whitespace-nowrap px-2.5 ${size === 'sm' ? 'h-6' : 'h-7'} rounded-md text-footnote font-medium transition-colors duration-[var(--mv-dur-fast)] select-none ${
+              fullWidth ? 'flex-1 min-w-0' : 'shrink-0'
             } ${
               active
                 ? 'text-primary'
                 : 'text-secondary hover:text-primary'
             }`}
           >
-            {opt.label}
+            <span className={fullWidth ? 'truncate' : undefined}>{opt.label}</span>
           </button>
         )
       })}

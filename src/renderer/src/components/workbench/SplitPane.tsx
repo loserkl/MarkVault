@@ -7,6 +7,11 @@ export interface SplitPaneProps {
   defaultRatio?: number
   minRatio?: number
   maxRatio?: number
+  /** Minimum pixel size enforced for first/second pane on resize (without overwriting saved wide ratio) */
+  minFirstPx?: number
+  minSecondPx?: number
+  /** Auto-stack horizontal split into vertical when container width drops below this threshold (0 disables) */
+  stackBelowPx?: number
   /** 'split' shows both panes with draggable handle; 'first' or 'second' focuses one pane */
   mode?: 'split' | 'first' | 'second'
   first: ReactNode
@@ -33,6 +38,9 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   defaultRatio = 50,
   minRatio = 22,
   maxRatio = 78,
+  minFirstPx = 180,
+  minSecondPx = 180,
+  stackBelowPx = 480,
   mode = 'split',
   first,
   second,
@@ -44,9 +52,56 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   const [ratio, setRatio] = useState<number>(() =>
     readStoredRatio(storageKey, defaultRatio, minRatio, maxRatio)
   )
+  const [containerSpan, setContainerSpan] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [dragging, setDragging] = useState(false)
   const ratioRef = useRef(ratio)
   ratioRef.current = ratio
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const update = () => {
+      const rect = el.getBoundingClientRect()
+      setContainerSpan((prev) =>
+        Math.abs(prev.w - rect.width) < 1 && Math.abs(prev.h - rect.height) < 1
+          ? prev
+          : { w: rect.width, h: rect.height }
+      )
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const isStacked =
+    direction === 'horizontal' &&
+    mode === 'split' &&
+    stackBelowPx > 0 &&
+    containerSpan.w > 0 &&
+    containerSpan.w < stackBelowPx
+  const effectiveDirection: 'horizontal' | 'vertical' = isStacked ? 'vertical' : direction
+  const isHorizontal = effectiveDirection === 'horizontal'
+
+  // Dynamically clamp rendered ratio to honour minFirstPx/minSecondPx at narrow widths without mutating saved wide ratio
+  const activeSpan = isHorizontal ? containerSpan.w : containerSpan.h
+  const effectiveMinPx = isHorizontal ? minFirstPx : Math.min(minFirstPx, 120)
+  const effectiveMaxSecondPx = isHorizontal ? minSecondPx : Math.min(minSecondPx, 120)
+  let effectiveMinRatio = minRatio
+  let effectiveMaxRatio = maxRatio
+  if (activeSpan > 0 && activeSpan > effectiveMinPx + effectiveMaxSecondPx) {
+    effectiveMinRatio = Math.max(minRatio, (effectiveMinPx / activeSpan) * 100)
+    effectiveMaxRatio = Math.min(maxRatio, 100 - (effectiveMaxSecondPx / activeSpan) * 100)
+  } else if (activeSpan > 0 && effectiveMinPx + effectiveMaxSecondPx > 0) {
+    const balanced = (effectiveMinPx / (effectiveMinPx + effectiveMaxSecondPx)) * 100
+    effectiveMinRatio = Math.min(minRatio, balanced)
+    effectiveMaxRatio = Math.max(maxRatio, balanced)
+  }
+  const renderedRatio = isStacked
+    ? Math.max(32, Math.min(62, ratio))
+    : effectiveMinRatio <= effectiveMaxRatio
+      ? Math.max(effectiveMinRatio, Math.min(effectiveMaxRatio, ratio))
+      : 50
 
   // Reload ratio cleanly whenever storageKey / layout direction switches (e.g., ApiClient H⇄V or SQL modes)
   useEffect(() => {
@@ -70,16 +125,18 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
     let rafId = 0
     const prevCursor = document.body.style.cursor
     const prevUserSelect = document.body.style.userSelect
-    document.body.style.cursor = direction === 'horizontal' ? 'col-resize' : 'row-resize'
+    document.body.style.cursor = isHorizontal ? 'col-resize' : 'row-resize'
     document.body.style.userSelect = 'none'
 
     const onMove = (e: MouseEvent) => {
       const box = containerRef.current?.getBoundingClientRect()
       if (!box) return
-      const span = direction === 'horizontal' ? box.width : box.height
+      const span = isHorizontal ? box.width : box.height
       if (span <= 0) return
-      const pos = direction === 'horizontal' ? e.clientX - box.left : e.clientY - box.top
-      const next = Math.max(minRatio, Math.min(maxRatio, (pos / span) * 100))
+      const pos = isHorizontal ? e.clientX - box.left : e.clientY - box.top
+      const lo = isStacked ? 32 : Math.min(effectiveMinRatio, effectiveMaxRatio)
+      const hi = isStacked ? 62 : Math.max(effectiveMinRatio, effectiveMaxRatio)
+      const next = Math.max(lo, Math.min(hi, (pos / span) * 100))
       if (rafId) cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(() => {
         rafId = 0
@@ -93,7 +150,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         rafId = 0
       }
       setDragging(false)
-      persistRatio(ratioRef.current)
+      if (!isStacked) persistRatio(ratioRef.current)
     }
 
     window.addEventListener('mousemove', onMove)
@@ -107,18 +164,17 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('blur', onUp)
     }
-  }, [dragging, direction, minRatio, maxRatio, persistRatio])
+  }, [dragging, isHorizontal, isStacked, effectiveMinRatio, effectiveMaxRatio, persistRatio])
 
   const resetRatio = useCallback(() => {
     setRatio(defaultRatio)
     persistRatio(defaultRatio)
   }, [defaultRatio, persistRatio])
 
-  const isHorizontal = direction === 'horizontal'
-
   return (
     <div
       ref={containerRef}
+      data-stacked={isStacked ? 'true' : undefined}
       className={`flex-1 min-h-0 min-w-0 flex overflow-hidden ${isHorizontal ? 'flex-row' : 'flex-col'} ${
         dragging ? 'select-none' : ''
       } ${className}`}
@@ -128,8 +184,8 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           style={
             mode === 'split'
               ? isHorizontal
-                ? { width: `${ratio}%` }
-                : { height: `${ratio}%` }
+                ? { width: `${renderedRatio}%` }
+                : { height: `${renderedRatio}%` }
               : undefined
           }
           className={`min-w-0 min-h-0 flex flex-col overflow-hidden ${
@@ -151,9 +207,9 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           role="separator"
           tabIndex={0}
           aria-orientation={isHorizontal ? 'vertical' : 'horizontal'}
-          aria-valuenow={Math.round(ratio)}
-          aria-valuemin={minRatio}
-          aria-valuemax={maxRatio}
+          aria-valuenow={Math.round(renderedRatio)}
+          aria-valuemin={Math.round(effectiveMinRatio)}
+          aria-valuemax={Math.round(effectiveMaxRatio)}
           aria-label="拖拽或用方向键调整面板比例（双击重置）"
           title="拖拽调整比例，双击重置"
           onMouseDown={(e) => {
@@ -167,13 +223,13 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             e.preventDefault()
             const next = Math.max(minRatio, Math.min(maxRatio, ratioRef.current + (inc ? 3 : -3)))
             setRatio(next)
-            persistRatio(next)
+            if (!isStacked) persistRatio(next)
           }}
           onDoubleClick={resetRatio}
           className={`mv-keyboard-focus group shrink-0 relative z-10 flex items-center justify-center transition-colors duration-[var(--mv-dur-fast)] ${
             isHorizontal
-              ? 'w-[11px] -mx-[5px] cursor-col-resize'
-              : 'h-[11px] -my-[5px] cursor-row-resize'
+              ? 'w-[7px] -ml-[2px] -mr-[4px] cursor-col-resize'
+              : 'h-[9px] -my-[4px] cursor-row-resize'
           }`}
         >
           <span

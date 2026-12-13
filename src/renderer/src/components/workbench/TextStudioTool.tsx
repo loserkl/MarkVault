@@ -106,22 +106,43 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
       title="文本批处理"
       subtitle="多行去重、排序、命名转换、提取与批量替换"
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
-      headerActions={
-        <SegmentedControl<OpGroup>
-          value={group}
-          onChange={setGroup}
-          options={[
-            { value: 'clean', label: '清洗排序' },
-            { value: 'case', label: '命名转换' },
-            { value: 'extract', label: '正则提取' },
-            { value: 'replace', label: '包裹/替换' }
-          ]}
-        />
-      }
       toolbar={
-        <div className="w-full flex flex-wrap items-center gap-1.5">
+        <div className="w-full space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl<OpGroup>
+              size="sm"
+              value={group}
+              onChange={setGroup}
+              options={[
+                { value: 'clean', label: '清洗排序' },
+                { value: 'case', label: '命名转换' },
+                { value: 'extract', label: '正则提取' },
+                { value: 'replace', label: '包裹/替换' }
+              ]}
+            />
+            <div className="ml-auto flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="plain"
+                disabled={history.length === 0}
+                icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={runUndo}
+              >
+                撤销 ({history.length})
+              </Button>
+              <Button
+                size="sm"
+                variant="plain"
+                icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => commit(SAMPLE_TEXT, '载入示例')}
+              >
+                示例
+              </Button>
+            </div>
+          </div>
+
           {group === 'clean' && (
-            <>
+            <div className="flex flex-wrap items-center gap-1.5 max-h-[68px] overflow-y-auto mv-thin-scroll py-0.5">
               <Button size="xs" variant="secondary" onClick={() => runOp('trim-lines', '首尾去空格')}>去首尾空格</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('remove-empty', '去除空行')}>去空行</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('collapse-blank', '合并连续空行')}>合空行</Button>
@@ -141,10 +162,10 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
               <Button size="xs" variant="secondary" onClick={() => runOp('lines-to-comma', '换行合逗号')}>换行→逗号</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('cjk-spacing', '中英加空格')}>中英空格</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('full-to-half', '全角转半角')}>全角→半角</Button>
-            </>
+            </div>
           )}
           {group === 'case' && (
-            <>
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button size="xs" variant="secondary" onClick={() => runOp('case-camel', 'camelCase')}>camelCase</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('case-pascal', 'PascalCase')}>PascalCase</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('case-snake', 'snake_case')}>snake_case</Button>
@@ -152,32 +173,31 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
               <Button size="xs" variant="secondary" onClick={() => runOp('case-kebab', 'kebab-case')}>kebab-case</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('case-upper', '全大写')}>UPPER</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('case-lower', '全小写')}>lower</Button>
-            </>
+            </div>
           )}
           {group === 'extract' && (
-            <>
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button size="xs" variant="secondary" onClick={() => runOp('extract-emails', '提取邮箱')}>提取邮箱</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('extract-urls', '提取链接')}>提取 URL</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('extract-ips', '提取 IPv4')}>提取 IPv4</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('extract-phones', '提取手机号')}>提取手机号</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('extract-numbers', '提取数字')}>提取数字</Button>
-            </>
+            </div>
           )}
           {group === 'replace' && (
-            <div className="flex flex-wrap items-center gap-2 w-full">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
-                <TextField value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="前缀" className="w-20 font-mono" />
-                <TextField value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder="后缀" className="w-20 font-mono" />
-                <Button size="xs" variant="secondary" onClick={() => commit(wrapEachTextLine(text, prefix, suffix), '每行包裹前后缀')}>
+                <TextField controlSize="sm" value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="前缀" className="w-20 font-mono" />
+                <TextField controlSize="sm" value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder="后缀" className="w-20 font-mono" />
+                <Button size="sm" variant="secondary" onClick={() => commit(wrapEachTextLine(text, prefix, suffix), '每行包裹前后缀')}>
                   每行包裹
                 </Button>
               </div>
-              <div className="h-4 w-px bg-separator" />
-              <div className="flex items-center gap-1.5 flex-1 min-w-60">
-                <TextField value={findStr} onChange={(e) => setFindStr(e.target.value)} placeholder="查找文本或正则" className="font-mono" />
-                <TextField value={replaceStr} onChange={(e) => setReplaceStr(e.target.value)} placeholder="替换为" className="font-mono" />
+              <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
+                <TextField controlSize="sm" value={findStr} onChange={(e) => setFindStr(e.target.value)} placeholder="查找文本或正则" className="flex-1 min-w-[100px] font-mono" />
+                <TextField controlSize="sm" value={replaceStr} onChange={(e) => setReplaceStr(e.target.value)} placeholder="替换为" className="flex-1 min-w-[90px] font-mono" />
                 <Button
-                  size="xs"
+                  size="sm"
                   variant={useRegex ? 'secondary' : 'plain'}
                   aria-label="启用正则表达式"
                   aria-pressed={useRegex}
@@ -186,49 +206,31 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
                 >
                   .*
                 </Button>
-                <Button size="xs" variant="primary" disabled={!findStr} onClick={runReplace}>
+                <Button size="sm" variant="primary" disabled={!findStr} onClick={runReplace}>
                   全部替换
                 </Button>
               </div>
             </div>
           )}
-
-          <div className="ml-auto flex items-center gap-1">
-            <Button
-              size="xs"
-              variant="plain"
-              disabled={history.length === 0}
-              icon={<RotateCcw className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={runUndo}
-            >
-              撤销 ({history.length})
-            </Button>
-            <Button
-              size="xs"
-              variant="plain"
-              icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={() => commit(SAMPLE_TEXT, '载入示例')}
-            >
-              示例
-            </Button>
-          </div>
         </div>
       }
       statusBar={
-        <span>
+        <span className="truncate">
           {stats.lines} 行（非空 {stats.nonEmptyLines}）· {stats.chars} 字符 · {stats.words} 词 · {stats.bytes} B
         </span>
       }
-      actions={<TextResultActions text={text} title="文本批处理结果" tool={tool} language="text" disabled={!text} />}
+      actions={<TextResultActions compact text={text} title="文本批处理结果" tool={tool} language="text" disabled={!text} />}
     >
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       <SplitPane
         storageKey="mv:split:text-studio"
         defaultRatio={72}
+        minFirstPx={240}
+        minSecondPx={210}
         first={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <PaneHeader
-              title="工作区文本（支持连续叠加多步清洗）"
+              title="工作区文本"
               badge={`${stats.lines} 行`}
               actions={
                 <>
@@ -262,37 +264,39 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
           </div>
         }
         second={
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-3 bg-sidebar/40">
-            <div className="text-caption font-semibold text-secondary">实时统计</div>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                ['总行数', stats.lines],
-                ['非空行', stats.nonEmptyLines],
-                ['字符数', stats.chars],
-                ['中文字符', stats.cjkChars],
-                ['词/字数', stats.words],
-                ['UTF-8 字节', stats.bytes]
-              ].map(([k, v]) => (
-                <div key={String(k)} className="rounded-lg border border-separator/70 bg-elevated/60 px-2.5 py-2">
-                  <div className="text-caption text-tertiary">{k}</div>
-                  <div className="font-mono text-body font-semibold text-primary tabular-nums">{v}</div>
-                </div>
-              ))}
-            </div>
-            {stats.topLines.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <div className="text-caption font-semibold text-secondary">高频行 Top {stats.topLines.length}</div>
-                {stats.topLines.map((row, idx) => (
-                  <div
-                    key={`${idx}-${row.line}`}
-                    className="flex items-center justify-between gap-2 rounded-md border border-separator/60 bg-elevated/50 px-2.5 py-1.5 text-caption"
-                  >
-                    <span className="truncate font-mono text-primary">{row.line}</span>
-                    <span className="shrink-0 font-mono text-accent font-semibold tabular-nums">×{row.count}</span>
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-sidebar/40">
+            <PaneHeader title="实时统计" />
+            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-3">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(92px,1fr))] gap-2">
+                {[
+                  ['总行数', stats.lines],
+                  ['非空行', stats.nonEmptyLines],
+                  ['字符数', stats.chars],
+                  ['中文字符', stats.cjkChars],
+                  ['词/字数', stats.words],
+                  ['UTF-8 字节', stats.bytes]
+                ].map(([k, v]) => (
+                  <div key={String(k)} className="rounded-lg border border-separator/70 bg-elevated/60 px-2.5 py-2">
+                    <div className="text-caption text-tertiary truncate">{k}</div>
+                    <div className="font-mono text-body font-semibold text-primary tabular-nums truncate">{v}</div>
                   </div>
                 ))}
               </div>
-            )}
+              {stats.topLines.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-caption font-semibold text-secondary">高频行 Top {stats.topLines.length}</div>
+                  {stats.topLines.map((row, idx) => (
+                    <div
+                      key={`${idx}-${row.line}`}
+                      className="flex items-center justify-between gap-2 rounded-md border border-separator/60 bg-elevated/50 px-2.5 py-1.5 text-caption"
+                    >
+                      <span className="truncate font-mono text-primary">{row.line}</span>
+                      <span className="shrink-0 font-mono text-accent font-semibold tabular-nums">×{row.count}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         }
       />

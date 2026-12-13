@@ -73,12 +73,23 @@ export const Tooltip: React.FC<TooltipProps> = ({
       return
     }
     const width = el.offsetWidth
+    const height = el.offsetHeight
     const pad = 8
     const left =
       coords.actualSide === 'right'
         ? Math.max(pad, Math.min(window.innerWidth - width - pad, coords.x))
         : Math.max(pad, Math.min(window.innerWidth - width - pad, Math.round(coords.triggerCenterX - width / 2)))
-    el.style.left = `${left}px`
+    let top = coords.y
+    if (coords.actualSide === 'right') {
+      const half = height / 2
+      top = Math.max(pad + half, Math.min(window.innerHeight - pad - half, coords.y))
+    } else if (coords.actualSide === 'bottom') {
+      top = Math.max(pad, Math.min(window.innerHeight - height - pad, coords.y))
+    } else {
+      top = Math.max(height + pad, Math.min(window.innerHeight - pad, coords.y))
+    }
+    el.style.left = `${Math.round(left)}px`
+    el.style.top = `${Math.round(top)}px`
     el.style.visibility = 'visible'
   }, [coords])
 

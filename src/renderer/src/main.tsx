@@ -4,7 +4,7 @@ import './index.css'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ConfirmProvider } from './ui/ConfirmDialog'
 import { ToastProvider } from './ui/Toast'
-import { runMemoryTrimHandlers } from './utils/cacheRegistry'
+import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { bindAppearancePreferences } from './utils/prefs'
 import { normalizeThemeMode, usesDarkPalette } from '@shared/theme'
 
@@ -37,10 +37,45 @@ const unsubscribeTheme = window.api.onThemeChanged((next) => {
 const isAuxiliaryRenderer = isWidgetMode || isAlertMode || isPinMode || isCaptureMode || isPluginMode
 const unsubscribeAuxMemoryTrim =
   isAuxiliaryRenderer && window.api.onMemoryTrim
-    ? window.api.onMemoryTrim((mode) => {
-        runMemoryTrimHandlers(mode)
-        window.api.clearRendererBlinkCache?.()
-      })
+    ? (() => {
+        const unsub = window.api.onMemoryTrim((mode, meta) => {
+          const t0 = performance.now()
+          const beforeBreakdown = getRendererCacheBreakdown()
+          const beforeEntries = beforeBreakdown.reduce((sum, item) => sum + item.entries, 0)
+          const beforeApproxBytes = beforeBreakdown.reduce((sum, item) => sum + item.approxBytes, 0)
+          let blinkCacheCleared = false
+          let errorMsg: string | undefined
+          try {
+            runMemoryTrimHandlers(mode)
+            const shouldClearBlink =
+              meta?.clearBlinkCache ??
+              (mode === 'deep' || document.visibilityState === 'hidden')
+            if (shouldClearBlink) {
+              blinkCacheCleared = Boolean(window.api.clearRendererBlinkCache?.())
+            }
+          } catch (err) {
+            errorMsg = err instanceof Error ? err.message : String(err)
+          }
+          if (meta?.requestId) {
+            const afterBreakdown = getRendererCacheBreakdown()
+            const afterEntries = afterBreakdown.reduce((sum, item) => sum + item.entries, 0)
+            const afterApproxBytes = afterBreakdown.reduce((sum, item) => sum + item.approxBytes, 0)
+            window.api.ackMemoryTrim?.({
+              requestId: meta.requestId,
+              status: errorMsg ? 'error' : 'ok',
+              durationMs: Math.round((performance.now() - t0) * 100) / 100,
+              beforeEntries,
+              afterEntries,
+              beforeApproxBytes,
+              afterApproxBytes,
+              blinkCacheCleared,
+              error: errorMsg
+            })
+          }
+        })
+        window.api.notifyMemoryTrimCapable?.()
+        return unsub
+      })()
     : null
 void window.api.getAppConfig().then((config) => {
   if (!configIsCurrent || config.theme === theme) return

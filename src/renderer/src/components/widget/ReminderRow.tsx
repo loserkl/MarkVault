@@ -42,7 +42,7 @@ export const ReminderRow = React.memo(function ReminderRow({
 
   return (
     <div
-      className={`group mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 ${
+      className={`group relative mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 ${
         overdue
           ? 'border-danger/25 bg-elevated'
           : item.isPaused
@@ -133,7 +133,7 @@ export const ReminderRow = React.memo(function ReminderRow({
           )}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
+      <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-window/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]">
         {isInterval && !item.isDone && onTogglePause && (
           <IconButton
             size="xs"

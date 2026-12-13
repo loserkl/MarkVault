@@ -82,7 +82,7 @@ import type { NoteTemplate } from './data/templates'
 import { useVault, type NavSelection } from './hooks/useVault'
 import { useNoteAutosave } from './hooks/useNoteAutosave'
 import { useSyncStatus } from './hooks/useSyncStatus'
-import { runMemoryTrimHandlers } from './utils/cacheRegistry'
+import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
 import { buildFolderHierarchy } from './utils/folders'
 import { formatShortcut, LaunchLoadingOverlay, LazyPresence, MenuItem, Popover, SearchField, useConfirm, useToast } from './ui'
@@ -2489,12 +2489,44 @@ export default function App() {
       setImportProgress(progress)
     })
 
-    const unsubMemoryTrim = window.api.onMemoryTrim((mode) => {
-      runMemoryTrimHandlers(mode)
-      clearWikiPreviewCache()
-      undoStack.current.pruneExpired()
-      window.api.clearRendererBlinkCache?.()
+    const unsubMemoryTrim = window.api.onMemoryTrim((mode, meta) => {
+      const t0 = performance.now()
+      const beforeBreakdown = getRendererCacheBreakdown()
+      const beforeEntries = beforeBreakdown.reduce((sum, item) => sum + item.entries, 0)
+      const beforeApproxBytes = beforeBreakdown.reduce((sum, item) => sum + item.approxBytes, 0)
+      let blinkCacheCleared = false
+      let errorMsg: string | undefined
+      try {
+        runMemoryTrimHandlers(mode)
+        undoStack.current.pruneExpired()
+        // Preserve Blink decoded image cache on foreground visible windows during gentle trim
+        const shouldClearBlink =
+          meta?.clearBlinkCache ??
+          (mode === 'deep' || document.visibilityState === 'hidden')
+        if (shouldClearBlink) {
+          blinkCacheCleared = Boolean(window.api.clearRendererBlinkCache?.())
+        }
+      } catch (err) {
+        errorMsg = err instanceof Error ? err.message : String(err)
+      }
+      if (meta?.requestId) {
+        const afterBreakdown = getRendererCacheBreakdown()
+        const afterEntries = afterBreakdown.reduce((sum, item) => sum + item.entries, 0)
+        const afterApproxBytes = afterBreakdown.reduce((sum, item) => sum + item.approxBytes, 0)
+        window.api.ackMemoryTrim?.({
+          requestId: meta.requestId,
+          status: errorMsg ? 'error' : 'ok',
+          durationMs: Math.round((performance.now() - t0) * 100) / 100,
+          beforeEntries,
+          afterEntries,
+          beforeApproxBytes,
+          afterApproxBytes,
+          blinkCacheCleared,
+          error: errorMsg
+        })
+      }
     })
+    window.api.notifyMemoryTrimCapable?.()
 
     return () => {
       unsubReload()
@@ -2877,13 +2909,12 @@ export default function App() {
   const statusControls = useMemo(
     () => (
       <div className="inline-flex min-w-0 items-center gap-1">
-        <SyncStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
+        <SyncStatusPill tooltipSide="bottom" status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
           onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={handleOpenSyncSettingsCb}
           onOpenConflicts={handleOpenConflictsCb} />
       </div>
     ),
     [
-      homeActive,
       syncStatus,
       handleSyncNowCb,
       handleResumeSync,

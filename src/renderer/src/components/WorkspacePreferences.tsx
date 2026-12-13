@@ -103,6 +103,7 @@ export function EditorPreferences() {
   const [width, setWidth] = usePref('docWidth')
   const [height, setHeight] = usePref('lineHeight')
   const [spacing, setSpacing] = usePref('paraSpacing')
+  const [firstLineIndent, setFirstLineIndent] = usePref('firstLineIndent')
   const [defaultView, setDefaultView] = usePref('defaultView')
   const [formatBar, setFormatBar] = usePref('formatBar')
   const [spellcheck, setSpellcheck] = usePref('spellcheck')
@@ -112,6 +113,7 @@ export function EditorPreferences() {
   const [typewriter, setTypewriter] = usePref('typewriterMode')
   const [paragraph, setParagraph] = usePref('paragraphFocus')
   const toggles = [
+    ['中文首行缩进', firstLineIndent, setFirstLineIndent],
     ['显示格式工具栏', formatBar, setFormatBar],
     ['拼写检查', spellcheck, setSpellcheck],
     ['自动配对括号', autoPair, setAutoPair],
@@ -123,7 +125,7 @@ export function EditorPreferences() {
     <>
       <PreferenceRow label="正文字体"><SegmentedControl label="正文字体" value={fontStyle} onChange={setFontStyle} options={[{ value: 'sans', label: '系统' }, { value: 'serif', label: '衬线' }, { value: 'mono', label: '等宽' }]} /></PreferenceRow>
       <PreferenceRow label="正文字号"><label className="flex items-center gap-3 text-caption"><Slider aria-label="正文字号" min={13} max={20} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} />{fontSize}px</label></PreferenceRow>
-      <PreferenceRow label="行高"><SegmentedControl label="行高" value={height} onChange={setHeight} options={[{ value: '1.6', label: '1.6' }, { value: '1.75', label: '1.75' }, { value: '1.9', label: '1.9' }]} /></PreferenceRow>
+      <PreferenceRow label="行高"><SegmentedControl label="行高" value={height} onChange={setHeight} options={[{ value: '1.45', label: '1.45' }, { value: '1.6', label: '1.6' }, { value: '1.75', label: '1.75' }, { value: '1.9', label: '1.9' }, { value: '2.1', label: '2.1' }]} /></PreferenceRow>
       <PreferenceRow label="段落间距"><SegmentedControl label="段落间距" value={spacing} onChange={setSpacing} options={[{ value: 'compact', label: '紧凑' }, { value: 'standard', label: '标准' }, { value: 'loose', label: '宽松' }]} /></PreferenceRow>
       <PreferenceRow label="正文宽度"><SegmentedControl label="正文宽度" value={width} onChange={setWidth} options={[{ value: 'narrow', label: '窄' }, { value: 'standard', label: '标准' }, { value: 'wide', label: '宽' }, { value: 'full', label: '全宽' }]} /></PreferenceRow>
       <PreferenceRow label="默认视图"><SegmentedControl label="默认视图" value={defaultView} onChange={setDefaultView} options={[{ value: 'edit', label: '写作' }, { value: 'split', label: '源码' }, { value: 'preview', label: '阅读' }]} /></PreferenceRow>

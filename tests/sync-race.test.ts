@@ -199,4 +199,98 @@ describe('P0 Sync Race Protection (S1: WriteGate + 2nd-Stage Merge)', () => {
     dbA.close()
     dbB.close()
   })
+
+  it('keeps both full bodies, original note ID, and a single stable conflict copy across resync and reopen on both vaults', async () => {
+    const remoteBareDir = makeTempDir('mv-conflict-stable-remote-')
+    execFileSync('git', ['init', '--bare', '-b', 'main', remoteBareDir])
+
+    const devADir = makeTempDir('mv-conflict-stable-a-')
+    const devBDir = path.join(makeTempDir('mv-conflict-stable-b-parent-'), 'vault-b')
+    const cfgA = { ...defaultGitConfig(), remoteUrl: remoteBareDir, branch: 'main', authType: 'none' as const }
+    const cfgB = { ...defaultGitConfig(), remoteUrl: remoteBareDir, branch: 'main', authType: 'none' as const }
+
+    // 1. Both vaults share an original note via local bare Git repo
+    let dbA = new VaultDatabase(devADir, 'Device-A', { deferStartupBackup: true })
+    const sharedNote = dbA.createNote({ title: '同步冲突验证笔记', contentMd: '初始原文' })
+
+    let injectA = false
+    let syncA = new GitSyncService({
+      db: dbA,
+      getConfig: () => cfgA,
+      getToken: () => '',
+      useWorker: false,
+      hooks: {
+        beforeIntegrate: () => {
+          if (!injectA) return
+          injectA = false
+          dbA.updateNote(sharedNote.id, { contentMd: 'A 版结论' })
+        }
+      }
+    })
+    expect((await syncA.syncNow('manual')).ok).toBe(true)
+
+    await cloneVaultFromGit({
+      remoteUrl: remoteBareDir,
+      branch: 'main',
+      authType: 'none',
+      targetDir: devBDir
+    })
+    let dbB = new VaultDatabase(devBDir, 'Device-B', { deferStartupBackup: true })
+    let syncB = new GitSyncService({ db: dbB, getConfig: () => cfgB, getToken: () => '', useWorker: false })
+
+    // 2. B edits to "B 版结论" and syncs; A writes "A 版结论" right before integrating remote
+    dbB.updateNote(sharedNote.id, { contentMd: 'B 版结论' })
+    expect((await syncB.syncNow('manual')).ok).toBe(true)
+
+    injectA = true
+    const firstConflictSync = await syncA.syncNow('manual')
+    expect(firstConflictSync.ok).toBe(true)
+    expect(firstConflictSync.status).toBe('conflict_copies')
+
+    const origOnA = dbA.getNote(sharedNote.id)!
+    const conflictsOnA = dbA.listNotes({ conflictsOnly: true })
+    expect(conflictsOnA).toHaveLength(1)
+    const conflictCopyId = conflictsOnA[0].id
+    const copyOnA = dbA.getNote(conflictCopyId)!
+    expect(copyOnA.conflictSourceId).toBe(sharedNote.id)
+    expect([origOnA.contentMd, copyOnA.contentMd].sort()).toEqual(['A 版结论', 'B 版结论'].sort())
+
+    // 3. Both sides sync again -> convergence without duplicating conflict copies
+    expect((await syncA.syncNow('manual')).ok).toBe(true)
+    expect((await syncB.syncNow('manual')).ok).toBe(true)
+    expect((await syncA.syncNow('manual')).ok).toBe(true)
+
+    // 4. Close and reopen BOTH vaults from disk and verify bodies + original ID + single conflict copy ID remain stable
+    syncA.stopScheduler()
+    syncB.stopScheduler()
+    dbA.close()
+    dbB.close()
+
+    dbA = new VaultDatabase(devADir, 'Device-A', { deferStartupBackup: true })
+    dbB = new VaultDatabase(devBDir, 'Device-B', { deferStartupBackup: true })
+    syncA = new GitSyncService({ db: dbA, getConfig: () => cfgA, getToken: () => '', useWorker: false })
+    syncB = new GitSyncService({ db: dbB, getConfig: () => cfgB, getToken: () => '', useWorker: false })
+
+    try {
+      // One more round-trip sync after reopen must also create zero extra conflict copies
+      expect((await syncA.syncNow('manual')).ok).toBe(true)
+      expect((await syncB.syncNow('manual')).ok).toBe(true)
+
+      for (const [label, db] of [['A', dbA], ['B', dbB]] as const) {
+        const primary = db.getNote(sharedNote.id)
+        expect(primary, `Vault ${label} missing original note ID`).not.toBeNull()
+        const conflicts = db.listNotes({ conflictsOnly: true })
+        expect(conflicts, `Vault ${label} conflict copy count`).toHaveLength(1)
+        expect(conflicts[0].id, `Vault ${label} conflict copy ID changed`).toBe(conflictCopyId)
+        const conflictCopy = db.getNote(conflictCopyId)!
+        expect(conflictCopy.conflictSourceId).toBe(sharedNote.id)
+        expect([primary!.contentMd, conflictCopy.contentMd].sort()).toEqual(['A 版结论', 'B 版结论'].sort())
+      }
+    } finally {
+      syncA.stopScheduler()
+      syncB.stopScheduler()
+      dbA.close()
+      dbB.close()
+    }
+  })
 })

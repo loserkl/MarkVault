@@ -104,6 +104,19 @@ describe('first-frame startup splash', () => {
     expect(splash.classList.add).not.toHaveBeenCalled()
   })
 
+  it.each([
+    '#plugin?id=builtin.json-workbench&prewarm=1',
+    '#plugin?id=__warm-standby__'
+  ])('never arms slow-load retry UI or infinite bar animation in hidden prewarm/standby shell %s', (hash) => {
+    const { status, retry, window } = boot(hash)
+    expect(window.setTimeout).not.toHaveBeenCalled()
+    expect(retry.hidden).toBe(true)
+    expect(status.textContent).toBe('正在加载插件…')
+
+    const indexHtml = readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8')
+    expect(indexHtml).toMatch(/html\[data-plugin='true'\]\s*:is\([^)]*\.mv-boot-bar[^)]*\)\s*\{\s*animation:\s*none;/)
+  })
+
   it('removes the splash immediately when reduced motion is enabled', () => {
     const { splash, window } = boot('#workspace', true)
     window.__mvDismissBootSplash!()

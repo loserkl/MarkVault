@@ -140,10 +140,14 @@ export function WorkbenchLayout({
       )}
       {(actions || statusBar) && (
         <div className="mv-plugin-statusbar shrink-0 min-h-[38px] px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div className={`${actions ? '' : 'flex-1 '}flex items-center gap-2.5 min-w-0 text-caption text-tertiary tabular-nums`}>
+          <div className="flex-1 min-w-[120px] flex items-center gap-2.5 text-caption text-tertiary tabular-nums overflow-hidden">
             {statusBar}
           </div>
-          {actions && <div data-guide-target="workbench-actions" className="flex flex-wrap items-center gap-1.5 justify-end">{actions}</div>}
+          {actions && (
+            <div data-guide-target="workbench-actions" className="ml-auto flex flex-wrap items-center gap-1.5 justify-end">
+              {actions}
+            </div>
+          )}
         </div>
       )}
     </PluginSheet>
@@ -158,11 +162,15 @@ export const PaneHeader: React.FC<{
 }> = ({ title, badge, actions, className = '' }) => (
   <div
     data-guide-pane={typeof title === 'string' ? title : undefined}
-    className={`mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 ${className}`}
+    className={`mv-plugin-pane-header h-[36px] shrink-0 px-3 flex items-center justify-between gap-2 overflow-hidden ${className}`}
   >
-    <div className="flex items-center gap-2 min-w-0 text-caption font-semibold tracking-[-0.01em] text-secondary">
-      <span className="truncate">{title}</span>
-      {badge}
+    <div className="flex items-center gap-1.5 min-w-0 flex-1 text-caption font-semibold tracking-[-0.01em] text-secondary">
+      <span className="min-w-0 truncate">{title}</span>
+      {badge !== undefined && badge !== null && badge !== false && (
+        <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap font-normal text-tertiary">
+          {badge}
+        </span>
+      )}
     </div>
     {actions && <div className="flex items-center gap-1 shrink-0">{actions}</div>}
   </div>
@@ -170,6 +178,9 @@ export const PaneHeader: React.FC<{
 
 export const workbenchFlushEditorClass =
   'min-h-0 min-w-0 w-full flex-1 resize-none bg-[var(--mv-code-card-bg)] px-3.5 py-2.5 text-footnote font-mono leading-relaxed text-primary focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed read-only:text-secondary select-text mv-thin-scroll'
+
+export const workbenchFlushProseEditorClass =
+  'min-h-0 min-w-0 w-full flex-1 resize-none bg-[var(--mv-code-card-bg)] px-3.5 py-2.5 text-body font-sans leading-relaxed text-primary focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed read-only:text-secondary select-text mv-thin-scroll'
 
 export function formatWorkbenchError(error: unknown, fallback = '操作失败'): string {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
@@ -245,7 +256,7 @@ export const CodeBlockViewer: React.FC<{
           }`}
         >
           {highlightedLines.map((line, idx) => (
-            <div key={idx} className={wrap ? 'flex hover:bg-hover/40' : 'flex min-w-max hover:bg-hover/40'}>
+            <div key={idx} className={wrap ? 'flex hover:bg-subtle-hover/50' : 'flex min-w-max hover:bg-subtle-hover/50'}>
               {showLineNumbers && (
                 <span className="mv-code-gutter shrink-0 w-11 pr-2.5 mr-3 text-right text-caption select-none tabular-nums">
                   {idx + 1}
@@ -253,11 +264,11 @@ export const CodeBlockViewer: React.FC<{
               )}
               {line.html !== null ? (
                 <span
-                  className={`flex-1 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}
+                  className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}
                   dangerouslySetInnerHTML={{ __html: line.html || ' ' }}
                 />
               ) : (
-                <span className={`flex-1 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}>
+                <span className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}>
                   {line.raw || ' '}
                 </span>
               )}
@@ -516,7 +527,7 @@ export function WorkbenchErrorBanner({
   onDismiss
 }: {
   error: string
-  onDismiss: () => void
+  onDismiss?: () => void
 }) {
   if (!error) return null
   return (
@@ -525,9 +536,11 @@ export function WorkbenchErrorBanner({
       className="mv-slide-down shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20 flex items-center justify-between gap-2"
     >
       <span className="min-w-0 break-words">{error}</span>
-      <IconButton size="xs" label="关闭错误提示" onClick={onDismiss}>
-        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-      </IconButton>
+      {onDismiss && (
+        <IconButton size="xs" label="关闭错误提示" onClick={onDismiss}>
+          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+        </IconButton>
+      )}
     </div>
   )
 }

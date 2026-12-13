@@ -248,10 +248,10 @@ export default function CronTool(tool: WorkbenchToolProps) {
 
   const leftBuilder = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-      <PaneHeader title="可视化构建器" badge={<span className="text-caption text-tertiary font-normal">点击字段与数值格子自动拼装</span>} />
+      <PaneHeader title="可视化构建器" badge="点击格子自动拼装" />
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-3.5">
         {/* Field tabs */}
-        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${fields.length}, minmax(0, 1fr))` }}>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(68px,1fr))] gap-1.5">
           {fields.map((f, idx) => {
             const active = idx === safeFieldIdx
             return (
@@ -261,13 +261,13 @@ export default function CronTool(tool: WorkbenchToolProps) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveFieldIdx(idx)}
-                className={`rounded-lg border px-2 py-2 text-center transition-colors duration-[var(--mv-dur-fast)] ${
+                className={`rounded-lg border px-2 py-2 text-center transition-colors duration-[var(--mv-dur-fast)] min-w-0 ${
                   active
                     ? 'border-accent bg-accent-soft/70 text-accent shadow-card'
                     : 'border-separator bg-elevated/40 text-secondary hover:border-separator-strong hover:text-primary'
                 }`}
               >
-                <div className="text-caption opacity-80">{f.label}</div>
+                <div className="text-caption opacity-80 whitespace-nowrap">{f.label}</div>
                 <div className="font-mono text-footnote font-semibold truncate mt-0.5">{parts[idx]}</div>
               </button>
             )
@@ -280,23 +280,26 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <span className="text-caption font-semibold text-primary">
               当前编辑：{currentFieldMeta.label}（范围 {currentFieldMeta.min}–{currentFieldMeta.max}）
             </span>
-            <SegmentedControl<FieldBuilderMode>
-              value={currentMode}
-              onChange={(m) => {
-                if (m === 'every') updateFieldValue(safeFieldIdx, '*')
-                else if (m === 'none') updateFieldValue(safeFieldIdx, '?')
-                else if (m === 'step') updateFieldValue(safeFieldIdx, '*/5')
-                else if (m === 'range') updateFieldValue(safeFieldIdx, `${currentFieldMeta.min}-${Math.min(currentFieldMeta.max, currentFieldMeta.min + 4)}`)
-                else updateFieldValue(safeFieldIdx, String(currentFieldMeta.min))
-              }}
-              options={[
-                { value: 'every', label: '每单位' },
-                { value: 'step', label: '步长' },
-                { value: 'range', label: '区间' },
-                { value: 'specific', label: '指定多选' },
-                ...(currentFieldMeta.allowQuestion ? [{ value: 'none' as const, label: '不指定 ?' }] : [])
-              ]}
-            />
+            <div className="max-w-full overflow-x-auto mv-thin-scroll">
+              <SegmentedControl<FieldBuilderMode>
+                size="sm"
+                value={currentMode}
+                onChange={(m) => {
+                  if (m === 'every') updateFieldValue(safeFieldIdx, '*')
+                  else if (m === 'none') updateFieldValue(safeFieldIdx, '?')
+                  else if (m === 'step') updateFieldValue(safeFieldIdx, '*/5')
+                  else if (m === 'range') updateFieldValue(safeFieldIdx, `${currentFieldMeta.min}-${Math.min(currentFieldMeta.max, currentFieldMeta.min + 4)}`)
+                  else updateFieldValue(safeFieldIdx, String(currentFieldMeta.min))
+                }}
+                options={[
+                  { value: 'every', label: '每单位' },
+                  { value: 'step', label: '步长' },
+                  { value: 'range', label: '区间' },
+                  { value: 'specific', label: '指定多选' },
+                  ...(currentFieldMeta.allowQuestion ? [{ value: 'none' as const, label: '不指定 ?' }] : [])
+                ]}
+              />
+            </div>
           </div>
 
           {currentMode === 'every' && (
@@ -362,7 +365,7 @@ export default function CronTool(tool: WorkbenchToolProps) {
           )}
 
           {currentMode === 'specific' && (
-            <div className="grid grid-cols-6 sm:grid-cols-10 gap-1">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(40px,1fr))] gap-1">
               {Array.from(
                 { length: currentFieldMeta.max - currentFieldMeta.min + 1 },
                 (_, i) => currentFieldMeta.min + i
@@ -396,7 +399,7 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
             <span>常用场景模板（点击一键套用）</span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(136px,1fr))] gap-1.5">
             {CRON_PRESETS.map((preset) => {
               const expr = dialect === 'unix' ? preset.unix : preset.quartz
               const active = expression.trim() === expr
@@ -406,10 +409,10 @@ export default function CronTool(tool: WorkbenchToolProps) {
                   type="button"
                   data-composite-row
                   onClick={() => setExpression(expr)}
-                  className={`rounded-lg border px-2.5 py-2 text-left transition-colors duration-[var(--mv-dur-fast)] ${
+                  className={`rounded-lg border px-2.5 py-2 text-left transition-colors duration-[var(--mv-dur-fast)] min-w-0 ${
                     active
                       ? 'border-accent bg-accent-soft/60 text-accent'
-                      : 'border-separator bg-elevated/40 hover:border-separator-strong hover:bg-hover/40'
+                      : 'border-separator bg-elevated/40 hover:border-separator-strong hover:bg-subtle-hover/50'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -429,7 +432,7 @@ export default function CronTool(tool: WorkbenchToolProps) {
   const rightTimeline = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
       <PaneHeader
-        title="后续执行时间预览"
+        title="后续执行时间"
         badge={
           computed.runs.length > 0 ? (
             <span className="px-1.5 py-0.5 rounded-full bg-success-soft text-success text-caption font-normal">
@@ -438,35 +441,33 @@ export default function CronTool(tool: WorkbenchToolProps) {
           ) : null
         }
         actions={
-          <div className="flex items-center gap-1.5">
-            <div className="w-28">
-              <Select ariaLabel="时区" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
-                <option value="local">本地时区</option>
-                <option value="UTC">UTC</option>
-                <option value="Asia/Shanghai">上海 (UTC+8)</option>
-                <option value="America/New_York">纽约</option>
-                <option value="Europe/London">伦敦</option>
-              </Select>
-            </div>
-            <div className="w-20">
-              <Select ariaLabel="预览条数" value={String(count)} onChange={(e) => setCount(Number(e.target.value))}>
-                <option value="5">5 次</option>
-                <option value="12">12 次</option>
-                <option value="25">25 次</option>
-              </Select>
-            </div>
+          <div className="flex items-center gap-1">
+            <Select controlSize="sm" className="w-[104px]" ariaLabel="时区" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+              <option value="local">本地时区</option>
+              <option value="UTC">UTC</option>
+              <option value="Asia/Shanghai">上海 (UTC+8)</option>
+              <option value="America/New_York">纽约</option>
+              <option value="Europe/London">伦敦</option>
+            </Select>
+            <Select controlSize="sm" className="w-[74px]" ariaLabel="预览条数" value={String(count)} onChange={(e) => setCount(Number(e.target.value))}>
+              <option value="5">5 次</option>
+              <option value="12">12 次</option>
+              <option value="25">25 次</option>
+            </Select>
           </div>
         }
       />
 
-      <div className="shrink-0 px-3 py-2 border-b border-separator/60 bg-list/30 flex items-center gap-2 text-caption text-secondary">
-        <CalendarClock className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-        <span className="shrink-0">模拟起始时间</span>
+      <div className="shrink-0 px-3 py-2 border-b border-separator/60 bg-list/30 flex flex-wrap items-center gap-2 text-caption text-secondary">
+        <div className="inline-flex items-center gap-1.5 shrink-0">
+          <CalendarClock className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+          <span className="whitespace-nowrap">模拟起始时间</span>
+        </div>
         <input
           type="datetime-local"
           value={baseTimeInput}
           onChange={(e) => setBaseTimeInput(e.target.value)}
-          className="h-7 px-2 rounded-md border border-separator bg-window text-caption font-mono text-primary focus:outline-none focus:border-accent"
+          className="h-7 px-2 rounded-md border border-separator-strong bg-window text-caption font-mono text-primary focus:outline-none focus:border-accent"
         />
         {baseTimeInput && (
           <Button size="xs" variant="plain" onClick={() => setBaseTimeInput('')}>
@@ -495,14 +496,14 @@ export default function CronTool(tool: WorkbenchToolProps) {
                     <span className="w-6 h-5 rounded-md bg-subtle text-tertiary font-mono inline-flex items-center justify-center shrink-0 tabular-nums">
                       {idx + 1}
                     </span>
-                    <span className="font-mono text-footnote text-primary font-medium select-text tabular-nums">
+                    <span className="font-mono text-footnote text-primary font-medium select-text tabular-nums truncate">
                       {formatted.text}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded-md bg-accent-soft/70 text-accent shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-md bg-accent-soft/70 text-accent shrink-0 whitespace-nowrap">
                       {formatted.weekday}
                     </span>
                   </div>
-                  <span className="text-tertiary shrink-0 tabular-nums">
+                  <span className="text-tertiary shrink-0 whitespace-nowrap tabular-nums">
                     {formatRelativeDelta(run, baseDate)}
                   </span>
                 </li>

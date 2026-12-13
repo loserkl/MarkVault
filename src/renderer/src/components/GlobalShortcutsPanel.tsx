@@ -291,9 +291,9 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
             </Button>
           )}
         </div>
-        <dl className="mv-card grid gap-x-4 divide-y divide-separator px-3 sm:grid-cols-2">
+        <dl className="mv-card grid gap-x-4 px-3 mv-sheet-grid-2">
           {filteredItems.map((item) => (
-            <div key={item.id} className="flex min-h-8 items-center justify-between gap-2 py-1 text-footnote">
+            <div key={item.id} className="flex min-h-8 items-center justify-between gap-2 border-b border-separator/75 py-1 text-footnote last:border-b-0 sm:[&:nth-last-child(2):nth-child(odd)]:border-b-0">
               <dt className="flex min-w-0 items-center gap-1.5 truncate">
                 <span className="truncate text-primary">{item.label}</span>
                 {!item.enabled && <span className="shrink-0 text-caption text-tertiary">已关</span>}

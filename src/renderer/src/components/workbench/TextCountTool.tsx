@@ -10,7 +10,7 @@ import {
   TextResultActions,
   useCopyFeedback,
   WorkbenchLayout,
-  workbenchFlushEditorClass,
+  workbenchFlushProseEditorClass,
   useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
@@ -77,7 +77,7 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-2">
           <Button
-            size="xs"
+            size="sm"
             variant="primary"
             icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => void handlePaste()}
@@ -85,7 +85,7 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
             粘贴文本
           </Button>
           <Button
-            size="xs"
+            size="sm"
             variant="plain"
             icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => setSource(SAMPLE_TEXT)}
@@ -93,7 +93,7 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
             示例
           </Button>
           <Button
-            size="xs"
+            size="sm"
             variant="plain"
             icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => setSource('')}
@@ -103,9 +103,10 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
           </Button>
         </div>
       }
-      statusBar={<span>{stats ? stats.status : '粘贴或输入任意文本即刻统计'}</span>}
+      statusBar={<span className="truncate">{stats ? stats.status : '粘贴或输入任意文本即刻统计'}</span>}
       actions={
         <TextResultActions
+          compact
           text={stats?.text ?? ''}
           title="字数统计报告"
           tool={tool}
@@ -128,33 +129,33 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
               value={source}
               onChange={(e) => setSource(e.target.value)}
               placeholder="输入或粘贴文本"
-              className={`${workbenchFlushEditorClass} font-sans text-body leading-relaxed`}
+              className={workbenchFlushProseEditorClass}
             />
           </div>
         }
         second={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-sidebar/30">
-            <PaneHeader title="统计仪表盘（点击任意指标可复制）" />
+            <PaneHeader title="统计仪表盘" badge="点击指标复制" />
             <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-4">
               {!m ? (
                 <div className="py-16 text-center text-caption text-tertiary">在左侧输入或粘贴文本即可查看统计结果</div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2.5">
                     {kpiCards.map((card) => (
                       <button
                         key={card.key}
                         type="button"
                         data-composite-row="true"
                         onClick={() => void copyText(`${card.label}: ${card.value}`, card.key, `已复制「${card.label}」`)}
-                        className="group text-left rounded-xl border border-separator/80 bg-window hover:border-accent/40 p-3 transition-colors shadow-xs"
+                        className="group text-left rounded-xl border border-separator/80 bg-window hover:border-accent/40 p-3 transition-colors shadow-xs min-w-0"
                       >
                         <div className="flex items-center justify-between gap-2 text-caption text-tertiary">
-                          <span>{card.label}</span>
+                          <span className="truncate">{card.label}</span>
                           {copiedKey === card.key ? (
-                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                            <Check className="w-3 h-3 text-success shrink-0" strokeWidth={2} />
                           ) : (
-                            <Copy className="w-3 h-3 opacity-0 group-hover:opacity-70 transition-opacity" strokeWidth={1.75} />
+                            <Copy className="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-70 transition-opacity" strokeWidth={1.75} />
                           )}
                         </div>
                         <div
@@ -174,16 +175,16 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
                       <div className="space-y-1.5">
                         {m.topTerms.map((item) => (
                           <div key={item.term} className="flex items-center gap-2.5 text-caption">
-                            <span className="w-28 truncate font-mono text-primary" title={item.term}>
+                            <span className="w-24 shrink-0 truncate font-mono text-primary" title={item.term}>
                               {item.term}
                             </span>
-                            <div className="flex-1 h-2 rounded-full bg-subtle overflow-hidden">
+                            <div className="flex-1 min-w-[36px] h-2 rounded-full bg-subtle overflow-hidden">
                               <div
                                 className="h-full rounded-full bg-accent/75"
                                 style={{ width: `${Math.max(8, Math.round((item.count / maxTermCount) * 100))}%` }}
                               />
                             </div>
-                            <span className="w-10 text-right font-mono text-tertiary tabular-nums">
+                            <span className="min-w-[48px] shrink-0 whitespace-nowrap text-right font-mono text-tertiary tabular-nums">
                               {item.count} 次
                             </span>
                           </div>

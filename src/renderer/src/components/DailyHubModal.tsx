@@ -209,39 +209,42 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
         size="lg"
         heightClass="h-[min(660px,84vh)]"
         headerExtra={
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
+              title="发送测试提醒通知"
               icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 void window.api.testNotification()
                 onToast('已发送测试请求', 'info')
               }}
             >
-              测试提醒
+              <span className="mv-header-extra-label">测试提醒</span>
             </Button>
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
+              title="打开今日日记"
               icon={<CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 onClose()
                 onOpenDailyNote()
               }}
             >
-              今日日记
+              <span className="mv-header-extra-label">今日日记</span>
             </Button>
             <Button
               variant="primary"
-              size="sm"
+              size="xs"
+              title="打开桌面小工具"
               icon={<PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 void window.api.openWidget()
                 onClose()
               }}
             >
-              桌面小工具
+              <span className="mv-header-extra-label">桌面小工具</span>
             </Button>
           </div>
         }
@@ -272,8 +275,8 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
             />
 
             {naturalParsed && (naturalParsed.remindAt || naturalParsed.mode === 'interval') && (
-              <div className="px-2.5 py-1 rounded-xl bg-accent-soft text-accent text-caption font-medium inline-flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
+              <div className="px-2.5 py-1 rounded-xl bg-accent-soft text-accent text-caption font-medium inline-flex flex-wrap max-w-full items-center gap-x-1.5 gap-y-0.5">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                 {naturalParsed.mode === 'interval' && naturalParsed.intervalMinutes ? (
                   <span>
                     自动识别：每隔 {naturalParsed.intervalMinutes} 分钟
@@ -294,7 +297,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                     )}
                   </>
                 )}
-                <span className="text-secondary font-normal">（{naturalParsed.cleanTitle}）</span>
+                <span className="text-secondary font-normal break-words">（{naturalParsed.cleanTitle}）</span>
                 <IconButton size="xs"
                   type="button"
                   label="忽略自动识别的时间"
@@ -380,13 +383,13 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`group px-3.5 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start gap-2.5 ${
+                    className={`group relative px-3.5 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start gap-2.5 ${
                       overdue
                         ? 'bg-elevated border border-danger/30 border-l-[3px] border-l-danger shadow-card'
                         : 'bg-elevated border border-separator hover:border-accent/40 shadow-card'
                     }`}
                   >
-                    <Checkbox aria-label={item.isDone ? '标为未完成' : '标为已完成'} checked={item.isDone} onChange={() => void window.api.toggleReminderDone(item.id)} className="mt-0.5" />
+                    <Checkbox aria-label={item.isDone ? '标为未完成' : '标为已完成'} checked={item.isDone} onChange={() => void window.api.toggleReminderDone(item.id)} className="mt-0.5 shrink-0" />
 
                     <div
                       onClick={() => {
@@ -405,7 +408,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                           />
                         )}
                         <span
-                          className={`text-body leading-snug ${
+                          className={`text-body leading-snug break-words ${
                             item.isDone ? 'line-through text-tertiary' : 'text-primary font-medium'
                           }`}
                         >
@@ -413,7 +416,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         </span>
                       </div>
                       {item.detail && (
-                        <div className="text-caption text-secondary leading-snug">
+                        <div className="text-caption text-secondary leading-snug break-words">
                           {item.detail}
                         </div>
                       )}
@@ -461,32 +464,32 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             打开关联笔记 →
                           </Button>
                         )}
+                        {overdue && (
+                          <div className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                            <Button variant="secondary" size="xs"
+                              type="button"
+                              onClick={() => {
+                                void window.api.snoozeReminder(item.id, 5)
+                                onToast('已延后 5 分钟再提醒', 'info')
+                              }}
+                            >
+                              +5分
+                            </Button>
+                            <Button variant="secondary" size="xs"
+                              type="button"
+                              onClick={() => {
+                                void window.api.snoozeReminder(item.id, 15)
+                                onToast('已延后 15 分钟再提醒', 'info')
+                              }}
+                            >
+                              +15分
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {overdue && (
-                        <>
-                          <Button variant="secondary" size="xs"
-                            type="button"
-                            onClick={() => {
-                              void window.api.snoozeReminder(item.id, 5)
-                              onToast('已延后 5 分钟再提醒', 'info')
-                            }}
-                          >
-                            +5分
-                          </Button>
-                          <Button variant="secondary" size="xs"
-                            type="button"
-                            onClick={() => {
-                              void window.api.snoozeReminder(item.id, 15)
-                              onToast('已延后 15 分钟再提醒', 'info')
-                            }}
-                          >
-                            +15分
-                          </Button>
-                        </>
-                      )}
+                    <div className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md bg-elevated/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
                       {!item.isDone && (
                         <IconButton size="xs"
                           type="button"
@@ -495,7 +498,6 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             setEditingItem(item)
                             setEditorOpen(true)
                           }}
-                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                         >
                           <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
                         </IconButton>
@@ -504,7 +506,6 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         type="button"
                         label="删除提醒"
                         onClick={() => void window.api.deleteReminder(item.id)}
-                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </IconButton>

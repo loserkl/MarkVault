@@ -34,13 +34,18 @@
   }
   const retry = document.getElementById('mv-boot-retry')
   retry.addEventListener('click', () => window.location.reload())
-  const slowLoadTimer = window.setTimeout(() => {
-    status.textContent = '加载时间比平时更长'
-    retry.hidden = false
-  }, 12_000)
+  const isHiddenPluginPrewarm =
+    route === '#plugin' &&
+    (params.get('id') === '__warm-standby__' || params.get('prewarm') === '1')
+  const slowLoadTimer = isHiddenPluginPrewarm
+    ? 0
+    : window.setTimeout(() => {
+        status.textContent = '加载时间比平时更长'
+        retry.hidden = false
+      }, 12_000)
   window.__mvSplashShownAt = performance.now()
   window.__mvDismissBootSplash = () => {
-    window.clearTimeout(slowLoadTimer)
+    if (slowLoadTimer) window.clearTimeout(slowLoadTimer)
     if (route === '#plugin' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       splash.remove()
       return

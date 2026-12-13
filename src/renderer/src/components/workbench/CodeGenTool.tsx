@@ -103,69 +103,73 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
       title="JSON 转代码"
       subtitle="由 JSON 生成 Java、TS、Go、DDL 与字段表"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={1.75} />}
-      headerActions={
-        <SegmentedControl<CodeGenTarget>
-          value={target}
-          onChange={setTarget}
-          options={[
-            { value: 'java', label: 'Java DTO' },
-            { value: 'ts', label: 'TypeScript' },
-            { value: 'go', label: 'Go Struct' },
-            { value: 'mysql', label: 'MySQL DDL' },
-            { value: 'python', label: 'Python' },
-            { value: 'markdown', label: '接口文档表' }
-          ]}
-        />
-      }
       toolbar={
-        <div className="w-full flex flex-wrap items-center gap-2.5">
+        <div className="w-full flex flex-wrap items-center gap-2">
+          <div className="max-w-full overflow-x-auto mv-thin-scroll">
+            <SegmentedControl<CodeGenTarget>
+              size="sm"
+              value={target}
+              onChange={setTarget}
+              options={[
+                { value: 'java', label: 'Java DTO' },
+                { value: 'ts', label: 'TypeScript' },
+                { value: 'go', label: 'Go Struct' },
+                { value: 'mysql', label: 'MySQL DDL' },
+                { value: 'python', label: 'Python' },
+                { value: 'markdown', label: '接口文档表' }
+              ]}
+            />
+          </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-caption text-secondary">类名 / 表名</span>
+            <span className="shrink-0 whitespace-nowrap text-caption text-secondary">类名 / 表名</span>
             <TextField
+              controlSize="sm"
               value={rootName}
               onChange={(e) => setRootName(e.target.value)}
               placeholder="OrderSyncReq"
-              className="w-44 font-mono"
+              className="w-40 font-mono"
             />
           </div>
-          <Button
-            size="xs"
-            variant="primary"
-            icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => void pasteJson()}
-          >
-            粘贴 JSON
-          </Button>
-          <Button size="xs" variant="secondary" onClick={formatInputJson} disabled={!rawJson.trim()}>
-            美化输入
-          </Button>
-          <Button
-            size="xs"
-            variant="plain"
-            icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
-            onClick={() => {
-              setRawJson(SAMPLE_JSON)
-              setDismissedError('')
-            }}
-          >
-            示例
-          </Button>
-          <Button
-            size="xs"
-            variant="plain"
-            icon={<Eraser className="w-3 h-3" strokeWidth={1.75} />}
-            disabled={!rawJson}
-            onClick={() => {
-              setRawJson('')
-              setDismissedError('')
-            }}
-          >
-            清空
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void pasteJson()}
+            >
+              粘贴 JSON
+            </Button>
+            <Button size="sm" variant="secondary" onClick={formatInputJson} disabled={!rawJson.trim()}>
+              美化输入
+            </Button>
+            <Button
+              size="sm"
+              variant="plain"
+              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => {
+                setRawJson(SAMPLE_JSON)
+                setDismissedError('')
+              }}
+            >
+              示例
+            </Button>
+            <Button
+              size="sm"
+              variant="plain"
+              icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              disabled={!rawJson}
+              onClick={() => {
+                setRawJson('')
+                setDismissedError('')
+              }}
+            >
+              清空
+            </Button>
+          </div>
         </div>
       }
       statusBar={
-        <span>
+        <span className="truncate">
           {generated.error
             ? `解析失败：${generated.error}`
             : lineCount > 0
@@ -195,6 +199,7 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
             tool={tool}
             language={target === 'markdown' ? '' : TARGET_LANG_MAP[target]}
             disabled={!generated.code}
+            compact
             copyLabel="复制代码"
           />
         </>
@@ -224,7 +229,8 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window">
             <PaneHeader title={`生成结果 (${target.toUpperCase()})`} />
             <CodeBlockViewer
-              code={generated.code || '// 左侧粘贴合法 JSON 后实时生成代码模型'}
+              code={generated.code}
+              emptyText="// 左侧粘贴合法 JSON 后实时生成代码模型"
               language={TARGET_LANG_MAP[target]}
               className="flex-1 min-h-0"
             />

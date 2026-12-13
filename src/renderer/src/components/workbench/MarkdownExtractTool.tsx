@@ -18,6 +18,7 @@ import {
   TextResultActions,
   useCopyFeedback,
   useUndoableClear,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   useInitialToolText,
@@ -116,7 +117,7 @@ function ExtractionWorkbench<Item, Mode extends string>({
       onCopyResult={copyResult}
       toolbar={
         <>
-          <PasteClipboardButton onPaste={setSource} onToast={tool.onToast} variant="secondary" />
+          <PasteClipboardButton size="sm" onPaste={setSource} onToast={tool.onToast} variant="secondary" />
           <SegmentedControl
             size="sm"
             label={config.optionLabel}
@@ -126,12 +127,12 @@ function ExtractionWorkbench<Item, Mode extends string>({
           />
           <div className="ml-auto flex items-center gap-1.5">
             {undoButton}
-            <Button size="xs" variant="plain" onClick={() => setSource(config.example)}>示例</Button>
-            <Button size="xs" variant="plain" disabled={!source} onClick={clearWithUndo}>清空</Button>
+            <Button size="sm" variant="plain" onClick={() => setSource(config.example)}>示例</Button>
+            <Button size="sm" variant="plain" disabled={!source} onClick={clearWithUndo}>清空</Button>
           </div>
         </>
       }
-      statusBar={<span role="status">{status}</span>}
+      statusBar={<span role="status" className={`truncate ${oversized ? 'text-danger' : ''}`}>{status}</span>}
       actions={
         <TextResultActions
           text={output}
@@ -143,6 +144,7 @@ function ExtractionWorkbench<Item, Mode extends string>({
         />
       }
     >
+      <WorkbenchErrorBanner error={oversized ? '输入超过 12 万字符，请缩短后再提取' : ''} />
       <SplitPane
         storageKey={'mv:split:' + tool.pluginId}
         first={

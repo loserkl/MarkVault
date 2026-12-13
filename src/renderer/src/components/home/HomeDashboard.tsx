@@ -338,10 +338,10 @@ export const HomeDashboard = memo(function HomeDashboard({
           window.api.listNotes({ pinnedOnly: true, limit: 4 }),
           window.api.listReminders({
             includeDone: false,
-            scheduledOnly: true,
             dueBefore: tomorrowMidnight,
+            includeUnscheduled: true,
             excludePaused: true,
-            limit: 3
+            limit: 5
           })
         ])
         if (request !== sequence.current) return
@@ -576,14 +576,15 @@ export const HomeDashboard = memo(function HomeDashboard({
   const todayReminders = useMemo(() => {
     const nowMs = now.getTime()
     return [...(data?.todayReminders ?? [])]
-      .filter((item) => !item.isDone && item.remindAt !== null)
+      .filter((item) => !item.isDone)
       .sort((a, b) => {
-        const aOver = (a.remindAt ?? Infinity) <= nowMs ? 0 : 1
-        const bOver = (b.remindAt ?? Infinity) <= nowMs ? 0 : 1
+        const aOver = a.remindAt !== null && a.remindAt <= nowMs ? 0 : a.remindAt !== null ? 1 : 2
+        const bOver = b.remindAt !== null && b.remindAt <= nowMs ? 0 : b.remindAt !== null ? 1 : 2
         if (aOver !== bOver) return aOver - bOver
-        return (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity)
+        if (a.remindAt !== null && b.remindAt !== null) return a.remindAt - b.remindAt
+        return b.createdAt - a.createdAt
       })
-      .slice(0, 3)
+      .slice(0, 5)
   }, [data?.todayReminders, now])
 
   const reminders = useMemo(
@@ -824,9 +825,9 @@ export const HomeDashboard = memo(function HomeDashboard({
               )}
             </section>
 
-            <section className="mv-home-column" aria-label="今日提醒">
+            <section className="mv-home-column" aria-label="今日待办与提醒">
               <div className="mv-home-section-head">
-                <h2 className="mv-home-section-title">今日提醒</h2>
+                <h2 className="mv-home-section-title">待办与提醒</h2>
                 <Button
                   variant="link"
                   size="sm"
@@ -869,7 +870,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 </div>
               ) : (
                 <div className="mv-home-inline-empty">
-                  <span className="text-footnote text-tertiary">今天暂无待提醒事项</span>
+                  <span className="text-footnote text-tertiary">暂无待办或提醒</span>
                   <Button variant="link" size="sm" onClick={() => setEditing('create')}>
                     新建提醒
                   </Button>

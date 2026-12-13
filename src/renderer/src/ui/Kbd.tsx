@@ -18,7 +18,7 @@ export const Kbd: React.FC<KbdProps> = ({ keys, isMac, inverted = false, classNa
   return (
     <kbd
       data-inverted={inverted ? 'true' : undefined}
-      className={`mv-kbd inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-micro leading-none select-none ${
+      className={`mv-kbd inline-flex shrink-0 items-center whitespace-nowrap px-1.5 py-0.5 rounded-sm font-mono text-micro leading-none select-none ${
         inverted
           ? 'bg-hud-text/15 border border-hud-text/20 text-hud-text'
           : 'bg-elevated/95 border border-separator-strong/80 text-secondary'

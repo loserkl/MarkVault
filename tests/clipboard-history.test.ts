@@ -209,7 +209,7 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     svc.stop()
   })
 
-  it('dynamically enforces setMemoryBudget and trims cold unpinned images under gentle/deep pressure while preserving pinned items and text', async () => {
+  it('separates hot-cache budget from history capacity and preserves all image entries across gentle/deep trims', async () => {
     const dir = makeTempDir()
     const svc = new ClipboardHistoryService(dir, () => {})
 
@@ -229,24 +229,34 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     expect(imgs.every(Boolean)).toBe(true)
     svc.togglePin(imgs[0]!.id)
 
-    // Configure eco-like budget keeping 1 unpinned image on gentle trim
-    svc.setMemoryBudget(40, 2_200_000, 1)
+    const idsBefore = svc.getState().items.map((i) => i.id)
 
+    // Policy hot-cache budget change never shortens visible history
+    svc.setHotCacheBudget(1)
+    expect(svc.getState().items.map((i) => i.id)).toEqual(idsBefore)
+
+    // Gentle trim keeps all pinned & unpinned image items intact
     const freedGentle = svc.trimForMemoryPressure('gentle')
-    expect(freedGentle).toBeGreaterThan(0)
+    expect(freedGentle).toBe(0)
     const afterGentle = svc.getState().items
-    // Pinned img-a + 1 newest unpinned img-d + text entry = 3 items
+    expect(afterGentle.map((i) => i.id)).toEqual(idsBefore)
     expect(afterGentle.filter((i) => i.kind === 'image' && i.pinned)).toHaveLength(1)
-    expect(afterGentle.filter((i) => i.kind === 'image' && !i.pinned)).toHaveLength(1)
+    expect(afterGentle.filter((i) => i.kind === 'image' && !i.pinned)).toHaveLength(3)
     expect(afterGentle.filter((i) => i.kind === 'text')).toHaveLength(1)
 
-    // Deep trim drops remaining unpinned images while keeping pinned images and text intact
+    // Deep trim also preserves all unpinned images (disk-backed full images remain reloadable & copyable)
     const freedDeep = svc.trimForMemoryPressure('deep')
-    expect(freedDeep).toBeGreaterThan(0)
+    expect(freedDeep).toBe(0)
     const afterDeep = svc.getState().items
+    expect(afterDeep.map((i) => i.id)).toEqual(idsBefore)
     expect(afterDeep.filter((i) => i.kind === 'image' && i.pinned)).toHaveLength(1)
-    expect(afterDeep.filter((i) => i.kind === 'image' && !i.pinned)).toHaveLength(0)
+    expect(afterDeep.filter((i) => i.kind === 'image' && !i.pinned)).toHaveLength(3)
     expect(afterDeep.filter((i) => i.kind === 'text')).toHaveLength(1)
+
+    // Explicit clearUnpinned still removes unpinned entries while preserving pinned items
+    svc.clearUnpinned()
+    expect(svc.getState().items.filter((i) => i.kind === 'image' && i.pinned)).toHaveLength(1)
+    expect(svc.getState().items.filter((i) => !i.pinned)).toHaveLength(0)
     svc.stop()
   })
 

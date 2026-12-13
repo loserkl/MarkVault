@@ -30,6 +30,7 @@ import {
   downloadLocalFile,
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
@@ -561,28 +562,28 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 data-composite-row
                 onClick={() => void selectCommand(item)}
                 onDoubleClick={() => void copyCommand(item)}
-                className={`group rounded-lg p-2 border cursor-pointer transition-colors duration-[var(--mv-dur-fast)] flex items-start gap-2 ${
+                className={`group relative rounded-lg p-2 border cursor-pointer transition-colors duration-[var(--mv-dur-fast)] ${
                   active
                     ? 'border-accent bg-accent-soft/70'
-                    : 'border-transparent hover:border-separator hover:bg-hover/60'
+                    : 'border-transparent hover:border-separator hover:bg-subtle-hover/60'
                 }`}
               >
-                <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-1.5">
                     {item.favorite && <Star className="w-3 h-3 text-warning fill-current shrink-0" strokeWidth={1.75} />}
                     <span className="text-footnote font-medium text-primary truncate">{item.title}</span>
                   </div>
                   <div className="text-caption font-mono text-secondary truncate">{item.content}</div>
-                  <div className="flex items-center gap-1.5 text-caption text-tertiary">
-                    <span className="px-1 py-[1px] rounded-sm bg-subtle text-secondary">{item.category || '常用'}</span>
-                    {paramsCount > 0 && <span className="text-accent">{paramsCount} 个参数</span>}
-                    {(item.usageCount ?? 0) > 0 && <span className="ml-auto tabular-nums">已用 {item.usageCount} 次</span>}
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-tertiary">
+                    <span className="shrink-0 whitespace-nowrap px-1 py-[1px] rounded-sm bg-subtle text-secondary">{item.category || '常用'}</span>
+                    {paramsCount > 0 && <span className="shrink-0 whitespace-nowrap text-accent">{paramsCount} 个参数</span>}
+                    {(item.usageCount ?? 0) > 0 && <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">已用 {item.usageCount} 次</span>}
                   </div>
                 </div>
                 <IconButton
                   size="xs"
                   label="快速复制"
-                  className="opacity-0 group-hover:opacity-100"
+                  className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 bg-elevated/95 border border-separator/70 shadow-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                   onClick={(e) => {
                     e.stopPropagation()
                     void copyCommand(item)
@@ -660,7 +661,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
             placeholder="补充命令用途或注意事项…"
           />
           <div className="flex-1 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-caption font-medium text-secondary">
                 命令内容（支持参数模板 <code>{'{{参数名:默认值}}'}</code>）
               </label>
@@ -752,9 +753,9 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
           )}
 
           {/* Rendered Command Card */}
-          <div className="rounded-xl border border-separator overflow-hidden shadow-card">
-            <div className="px-3 py-1.5 bg-list/60 border-b border-separator/70 flex items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-secondary">最终执行命令（实时替换参数）</span>
+          <div className="rounded-xl border border-separator overflow-hidden shadow-card flex flex-col">
+            <div className="px-3 py-1.5 bg-list/60 border-b border-separator/70 flex items-center justify-between gap-2 min-w-0">
+              <span className="min-w-0 truncate text-caption font-semibold text-secondary">最终执行命令（实时替换参数）</span>
               <Button
                 size="xs"
                 variant="primary"
@@ -764,9 +765,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 复制命令
               </Button>
             </div>
-            <div className="max-h-56 overflow-auto mv-thin-scroll">
-              <CodeBlockViewer code={resolvedCommand} language="bash" wrap showLineNumbers={false} />
-            </div>
+            <CodeBlockViewer code={resolvedCommand} language="bash" wrap showLineNumbers={false} className="max-h-56" />
           </div>
 
           {/* Warp-style Live Parameter Inputs */}
@@ -921,12 +920,8 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
           if (f) void importJsonFile(f)
         }}
       />
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
-      <SplitPane storageKey="mv:split:commands" defaultRatio={40} first={leftList} second={rightDetail} />
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+      <SplitPane storageKey="mv:split:commands" defaultRatio={40} minFirstPx={220} minSecondPx={260} first={leftList} second={rightDetail} />
     </WorkbenchLayout>
   )
 }

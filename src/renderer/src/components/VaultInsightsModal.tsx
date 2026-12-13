@@ -14,7 +14,7 @@ import {
   TrendingUp
 } from 'lucide-react'
 import type { HeatmapDay, NoteTaskItem, VaultInsights } from '@shared/types'
-import { Button, EmptyState, SegmentedControl, Sheet } from '../ui'
+import { Button, EmptyState, SearchField, SegmentedControl, Sheet } from '../ui'
 
 export type InsightsTab = 'heatmap' | 'tasks'
 
@@ -157,6 +157,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       heightClass="h-[min(660px,84vh)]"
       headerExtra={
         <SegmentedControl<InsightsTab>
+          size="sm"
           value={tab}
           onChange={setTab}
           options={[
@@ -176,7 +177,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
           ) : (
             <>
               {/* 4 Metric Stat Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mv-stagger">
+              <div className="grid mv-sheet-grid-4 gap-3 mv-stagger">
                 <StatCard
                   icon={<Flame className="w-4 h-4 text-accent" strokeWidth={1.75} />}
                   iconBg="bg-accent-soft"
@@ -229,7 +230,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="overflow-x-auto pb-1">
+                <div className="overflow-x-auto mv-thin-scroll pt-1 px-1 pb-1.5">
                   <div className="inline-flex gap-1.5">
                     {weeks.map((week, wIdx) => (
                       <div key={wIdx} className="flex flex-col gap-1.5">
@@ -302,13 +303,14 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                       <Button variant="secondary" size="xs"
                         key={t.id}
                         type="button"
+                        className="max-w-full"
                         onClick={() => {
                           onSelectTag?.(t.id)
                           onClose()
                         }}
                       >
-                        <span>#{t.name}</span>
-                        <span className="text-tertiary tabular-nums">{t.count}</span>
+                        <span className="truncate">#{t.name}</span>
+                        <span className="text-tertiary tabular-nums shrink-0">{t.count}</span>
                       </Button>
                     ))}
                   </div>
@@ -320,18 +322,13 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
           /* Cross-Note Markdown Task Aggregator */
           <div className="space-y-3.5">
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search
-                  className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  strokeWidth={1.75}
-                />
-                <input
-                  value={taskFilter}
-                  onChange={(e) => setTaskFilter(e.target.value)}
-                  placeholder="筛选笔记待办…"
-                  className="w-full h-7 pl-8 pr-3 rounded-md bg-window border border-separator-strong text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent select-text"
-                />
-              </div>
+              <SearchField
+                controlSize="sm"
+                value={taskFilter}
+                onValueChange={setTaskFilter}
+                placeholder="筛选笔记待办…"
+                className="flex-1 min-w-[200px]"
+              />
               <Button
                 variant={includeDoneTasks ? 'primary' : 'secondary'}
                 size="sm"

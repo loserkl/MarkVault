@@ -49,6 +49,8 @@ import type {
   ImportProgress,
   ImportResult,
   MemoryPolicy,
+  MemoryTrimAckPayload,
+  MemoryTrimWindowReceipt,
   Note,
   NoteLockStatus,
   NoteQueryFilter,
@@ -98,6 +100,7 @@ import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
+import { OcrSessionStore } from './plugins/ocrSessionStore'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
 import { PluginWritebackCoordinator } from './core/pluginWriteback'
@@ -332,6 +335,11 @@ function requireUpdateService(): HotUpdateService {
   return updateService
 }
 let clipboardHistoryService: ClipboardHistoryService | null = null
+let ocrSessionStore: OcrSessionStore | null = null
+const memoryTrimCapableWebContents = new Set<number>()
+const memoryTrimWatchedWebContents = new WeakSet<Electron.WebContents>()
+const pendingMemoryTrimReceipts = new Map<string, (ack: MemoryTrimAckPayload) => void>()
+const activeTrimReceiptAborts = new Set<() => void>()
 const clipboardSubscriberCounts = new Map<number, number>()
 let standbyReplenishTimer: ReturnType<typeof setTimeout> | null = null
 let clipboardPasteInFlight = false
@@ -585,6 +593,37 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
   for (const entry of standalonePluginWindows.values()) {
     if (!entry.win.isDestroyed()) {
       entry.win.webContents.send(channel, payload)
+    }
+  }
+}
+
+/**
+ * Broadcasts local vault mutations ONLY to other live windows (never echoing back to the
+ * originating window, and never waking hidden widget/prewarmed plugin windows).
+ */
+function notifyPeerWindowsOnLocalVaultWrite(
+  sender: Electron.WebContents | null | undefined,
+  payload: { changedNoteIds: string[]; foldersChanged?: boolean }
+): void {
+  const fullPayload = { ...payload, localSource: true }
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents !== sender) {
+    mainWindow.webContents.send('vault:reloaded', fullPayload)
+  }
+  if (
+    widgetWindow &&
+    !widgetWindow.isDestroyed() &&
+    widgetRequestedVisible &&
+    widgetWindow.webContents !== sender
+  ) {
+    widgetWindow.webContents.send('reminders:changed')
+  }
+  for (const entry of standalonePluginWindows.values()) {
+    if (
+      !entry.win.isDestroyed() &&
+      entry.win.isVisible() &&
+      entry.win.webContents !== sender
+    ) {
+      entry.win.webContents.send('vault:reloaded', fullPayload)
     }
   }
 }
@@ -4332,6 +4371,39 @@ function registerIpcHandlers(): void {
     return memoryManager.getWorkingSetBytes()
   })
 
+  handle('app:get-memory-observations', () => ({
+    releases: memoryManager?.getReleaseObservations() ?? [],
+    postTrimDbLatencies: memoryManager?.getPostTrimDbLatencies() ?? []
+  }))
+
+  ipcMain.on('app:memory-trim-ready', (e) => {
+    if (!isAppRenderer(e)) return
+    const wc = e.sender
+    const wcId = wc.id
+    memoryTrimCapableWebContents.add(wcId)
+    if (!memoryTrimWatchedWebContents.has(wc)) {
+      memoryTrimWatchedWebContents.add(wc)
+      wc.once('destroyed', () => {
+        memoryTrimCapableWebContents.delete(wcId)
+      })
+      wc.on('did-start-navigation', (_ev, _url, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace) {
+          memoryTrimCapableWebContents.delete(wcId)
+        }
+      })
+    }
+  })
+
+  ipcMain.on('app:memory-trim-ack', (e, payload: MemoryTrimAckPayload) => {
+    if (!isAppRenderer(e) || !payload || typeof payload.requestId !== 'string') return
+    const key = `${payload.requestId}:${e.sender.id}`
+    const settle = pendingMemoryTrimReceipts.get(key)
+    if (settle) {
+      pendingMemoryTrimReceipts.delete(key)
+      settle(payload)
+    }
+  })
+
   handle('app:clear-memory-caches', clearMemoryCaches)
 
   handle('app:set-memory-policy', (_e, policy: MemoryPolicy) => {
@@ -4429,10 +4501,11 @@ function registerIpcHandlers(): void {
   // ==================== Folders ====================
   handle('folders:list', () => requireDb().listFolders())
 
-  handle('folders:create', (_e, name: string, parentId: string | null) =>
+  handle('folders:create', (e, name: string, parentId: string | null) =>
     runDbWrite(() => {
       const folder = requireDb().createFolder(name, parentId)
       activeSync?.notifyLocalChange()
+      notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [], foldersChanged: true })
       return folder
     })
   )
@@ -4479,43 +4552,50 @@ function registerIpcHandlers(): void {
 
   handle(
     'notes:create',
-    (_e, input: { folderId?: string | null; title?: string; contentMd?: string }) =>
+    (e, input: { folderId?: string | null; title?: string; contentMd?: string }) =>
       runDbWrite(() => {
         const note = requireDb().createNote(input)
         activeSync?.notifyLocalChange()
+        notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
         return note
       })
   )
 
-  handle('notes:update', (_e, id: string, patch: NoteUpdatePatch) =>
+  handle('notes:update', (e, id: string, patch: NoteUpdatePatch) =>
     runDbWrite(() => {
+      const t0 = performance.now()
       const db = requireDb()
       if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined) {
         assertNoteUnlocked(db, id)
       }
       const note = db.updateNote(id, patch)
+      memoryManager?.recordPostTrimDbLatency('save', performance.now() - t0)
       activeSync?.notifyLocalChange()
+      notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
       return redactNoteIfLocked(note)!
     })
   )
 
   handle(
     'notes:update-checked',
-    (_e, id: string, patch: NoteUpdatePatch, baseRevision?: number) =>
+    (e, id: string, patch: NoteUpdatePatch, baseRevision?: number) =>
       runDbWrite(() => {
+        const t0 = performance.now()
         const db = requireDb()
         if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined) {
           assertNoteUnlocked(db, id)
         }
         const res = db.updateNoteChecked(id, patch, baseRevision)
+        memoryManager?.recordPostTrimDbLatency('save', performance.now() - t0)
         activeSync?.notifyLocalChange()
-        if (res.status === 'ok' && res.updatedWikiLinkNoteIds && res.updatedWikiLinkNoteIds.length > 0) {
-          sendToAllWindows('vault:reloaded', {
-            changedNoteIds: res.updatedWikiLinkNoteIds,
-            localSource: true
-          })
-        }
         if (res.status === 'ok') {
+          if (res.updatedWikiLinkNoteIds && res.updatedWikiLinkNoteIds.length > 0) {
+            sendToAllWindows('vault:reloaded', {
+              changedNoteIds: res.updatedWikiLinkNoteIds,
+              localSource: true
+            })
+          }
+          notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [res.note.id] })
           return { ...res, note: redactNoteIfLocked(res.note)! }
         }
         return {
@@ -4526,20 +4606,22 @@ function registerIpcHandlers(): void {
       })
   )
 
-  handle('notes:delete', (_e, id: string) =>
+  handle('notes:delete', (e, id: string) =>
     runDbWrite(() => {
       const db = requireDb()
       assertNoteUnlocked(db, id)
       db.softDeleteNote(id)
       activeSync?.notifyLocalChange()
+      notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [id] })
       return true
     })
   )
 
-  handle('notes:restore', (_e, id: string) =>
+  handle('notes:restore', (e, id: string) =>
     runDbWrite(() => {
       const note = requireDb().restoreNote(id)
       activeSync?.notifyLocalChange()
+      if (note) notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
       return redactNoteIfLocked(note)
     })
   )
@@ -4601,9 +4683,12 @@ function registerIpcHandlers(): void {
     return true
   })
 
-  handle('notes:search', (_e, query: string, filter?: NoteQueryFilter) =>
-    requireDb().searchNotes(query, filter)
-  )
+  handle('notes:search', (_e, query: string, filter?: NoteQueryFilter) => {
+    const t0 = performance.now()
+    const results = requireDb().searchNotes(query, filter)
+    memoryManager?.recordPostTrimDbLatency('search', performance.now() - t0)
+    return results
+  })
 
   handle('notes:duplicate', (_e, id: string) =>
     runDbWrite(() => {
@@ -5381,7 +5466,10 @@ function registerIpcHandlers(): void {
     return { ...res, note: redactNoteIfLocked(res.note)! }
   })
 
-  handle('daily:append-memo', async (_e, text: string, dateKey?: string, vaultPath?: string) => {
+  handle('daily:append-memo', async (e, text: string, dateKey?: string, vaultPath?: string) => {
+    if (mainWindow && !mainWindow.isDestroyed() && e.sender !== mainWindow.webContents) {
+      await requestRendererFlush(600).catch(() => undefined)
+    }
     const res = await writeReminderOrDaily(vaultPath, (db) => {
       const existingId = db.findDailyNoteId(dateKey)
       if (existingId) {
@@ -5390,7 +5478,11 @@ function registerIpcHandlers(): void {
       return db.appendDailyMemo(text, dateKey)
     })
     activeSync?.notifyLocalChange()
-    sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
+    sendToAllWindows('vault:reloaded', {
+      changedNoteIds: [res.note.id],
+      foldersChanged: res.createdNote,
+      localSource: true
+    })
     sendToAllWindows('reminders:changed')
     return { ...res, note: redactNoteIfLocked(res.note)! }
   })
@@ -5400,6 +5492,7 @@ function registerIpcHandlers(): void {
     return {
       vaultPath: db?.paths.root ?? null,
       reminders: db?.listReminders({ includeDone: true }) ?? [],
+      noteTasks: db?.listNoteTasks({ includeDone: false, limit: 30 }) ?? [],
       summary: db?.getDailySummary(undefined, lockSessionUnlocked) ?? null
     }
   })
@@ -5507,7 +5600,10 @@ function registerIpcHandlers(): void {
     return activeDb.listNoteIdsWithUnfinishedTasks()
   })
 
-  handle('tasks:toggle', async (_e, noteId: string, lineIndex: number) => {
+  handle('tasks:toggle', async (e, noteId: string, lineIndex: number) => {
+    if (mainWindow && !mainWindow.isDestroyed() && e.sender !== mainWindow.webContents) {
+      await requestRendererFlush(600).catch(() => undefined)
+    }
     const updated = await runDbWrite(() => {
       const db = requireDb()
       assertNoteUnlocked(db, noteId)
@@ -5881,6 +5977,23 @@ function registerIpcHandlers(): void {
       return recognizeWorkbenchImage(dataUrl, language, app.getAppPath(), app.isPackaged ? process.resourcesPath : null, signal)
     })
   )
+  handle('workbench:ocr-cache-put', (e, key: string, dataUrl: string) => {
+    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    return ocrSessionStore?.putImageDataUrl(key, dataUrl) ?? { ok: false, bytes: 0 }
+  })
+  handle('workbench:ocr-cache-get', async (e, key: string) => {
+    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    return (await ocrSessionStore?.getImageDataUrl(key)) ?? null
+  })
+  handle('workbench:ocr-cache-verify', (e, key: string) => {
+    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    return ocrSessionStore?.verifyReadable(key) ?? false
+  })
+  handle('workbench:ocr-cache-delete', (_e, keys: string[]) => {
+    if (Array.isArray(keys)) {
+      ocrSessionStore?.deleteKeys(keys)
+    }
+  })
   handle('workbench:folder-search', (e, query: string, directory: string | null, forceRefresh?: boolean) =>
     runWorkbenchJob(e.sender, [FOLDER_SEARCH_PLUGIN_ID], async (signal) => {
       const { searchPaths } = await import('./plugins/folderSearchService')
@@ -6768,17 +6881,20 @@ app.whenReady().then(async () => {
     highPriorityTap: macEventTap
   })
 
+  const initialHistoryRetention = configStore.getHistoryRetentionConfig()
+  screenshotService?.setHistoryCapacity(
+    initialHistoryRetention.screenshotMaxItems,
+    initialHistoryRetention.screenshotMaxBytes
+  )
+
   const applyMemoryPolicyProfile = (profile: MemoryPolicyProfile): void => {
     activeSync?.setWorkerIdleTerminateMs(profile.workerIdleTerminateMs)
     pluginScriptRunner.setIdleTerminateMs(
       Math.max(10_000, Math.round(profile.workerIdleTerminateMs * 0.67))
     )
-    screenshotService?.setHistoryBudget(profile.screenshotMaxItems, profile.screenshotMaxBytes)
-    clipboardHistoryService?.setMemoryBudget(
-      profile.clipboardMaxItems,
-      profile.clipboardMaxTotalChars,
-      profile.clipboardSoftKeepImages
-    )
+    // Memory policy switches adjust hot-cache budgets only; history retention capacity stays independent.
+    screenshotService?.setHotCacheBudget(profile.screenshotSoftKeep)
+    clipboardHistoryService?.setHotCacheBudget(profile.clipboardSoftKeepImages)
   }
 
   const resolveProcessRoles = (): Map<number, string> => {
@@ -6860,12 +6976,48 @@ app.whenReady().then(async () => {
       }
     },
     getWindowCount: () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length,
+    getActivityState: () => {
+      const mainWindowVisible = Boolean(
+        mainWindow &&
+          !mainWindow.isDestroyed() &&
+          mainWindow.isVisible() &&
+          !mainWindow.isMinimized()
+      )
+      let visibleStandalonePluginCount = 0
+      for (const entry of standalonePluginWindows.values()) {
+        if (
+          entry.pluginId !== STANDBY_PLUGIN_ID &&
+          !entry.hidden &&
+          !entry.win.isDestroyed() &&
+          entry.win.isVisible() &&
+          !entry.win.isMinimized()
+        ) {
+          visibleStandalonePluginCount += 1
+        }
+      }
+      const syncInProgress = activeSync?.getStatus().state === 'syncing'
+      return {
+        mainWindowVisible,
+        visibleStandalonePluginCount,
+        syncInProgress
+      }
+    },
+    getOcrDiskBytes: () => ocrSessionStore?.getDiskBytes() ?? 0,
     getScreenshotMemoryStats: () =>
       screenshotService?.getMemoryStats() ?? {
         historyCount: 0,
         historyBytes: 0,
+        historyDiskBytes: 0,
         pinBytes: 0,
         activePinCount: 0
+      },
+    getClipboardMemoryStats: () =>
+      clipboardHistoryService?.getMemoryStats() ?? {
+        itemCount: 0,
+        imageCount: 0,
+        inMemoryBytes: 0,
+        diskBlobCount: 0,
+        diskBlobBytes: 0
       },
     getSqliteMemoryStats: () =>
       activeDb?.getMemoryStats() ?? {
@@ -6883,10 +7035,26 @@ app.whenReady().then(async () => {
       alertAlive: Boolean(alertWindow && !alertWindow.isDestroyed())
     }),
     reclaimDatabaseMemory: (mode) => (activeDb ? activeDb.reclaimMemory(mode) : 0),
-    clearSessionCaches: async () => {
-      await session.defaultSession.clearCache()
+    clearSessionCaches: async (clearHttpCache) => {
+      if (clearHttpCache) {
+        await session.defaultSession.clearCache()
+      }
+    },
+    clearFolderSearchCache: async () => {
+      for (const entry of standalonePluginWindows.values()) {
+        if (
+          entry.pluginId === FOLDER_SEARCH_PLUGIN_ID &&
+          !entry.hidden &&
+          !entry.win.isDestroyed() &&
+          entry.win.isVisible() &&
+          !entry.win.isMinimized()
+        ) {
+          // Folder search plugin is currently visible; leave its active index intact
+          return 0
+        }
+      }
       const { clearFolderSearchCache } = await import('./plugins/folderSearchService')
-      clearFolderSearchCache()
+      return clearFolderSearchCache()
     },
     disposeIdleSyncWorker: async () => {
       const [syncFreed, scriptFreed] = await Promise.all([
@@ -6948,8 +7116,8 @@ app.whenReady().then(async () => {
       }
       return destroyed
     },
-    trimScreenshotHistory: (maxItems) =>
-      screenshotService?.trimHistoryForMemoryPressure(maxItems) ?? 0,
+    trimScreenshotHistory: (mode) =>
+      screenshotService?.trimHistoryForMemoryPressure(mode) ?? 0,
     trimClipboardHistory: (mode) =>
       clipboardHistoryService?.trimForMemoryPressure(mode) ?? 0,
     notifyRendererTrim: (mode) => {
@@ -6958,6 +7126,162 @@ app.whenReady().then(async () => {
           win.webContents.send('app:memory-trim', mode)
         }
       }
+    },
+    dispatchRendererTrim: async (mode, meta) => {
+      const isWindowVisiblyActive = (win: BrowserWindow): boolean => {
+        if (win.isDestroyed()) return false
+        for (const entry of standalonePluginWindows.values()) {
+          if (entry.win === win) {
+            // Open standalone plugin windows (even when temporarily unfocused) count as visible
+            return !entry.hidden && win.isVisible() && !win.isMinimized()
+          }
+        }
+        if (win === widgetWindow) {
+          return widgetRequestedVisible && win.isVisible() && !win.isMinimized()
+        }
+        return win.isVisible() && !win.isMinimized()
+      }
+
+      const resolveWindowRoleLabel = (win: BrowserWindow): string => {
+        if (win === mainWindow) return '主窗口'
+        if (win === widgetWindow) return '桌面小工具'
+        if (win === alertWindow) return '提醒浮窗'
+        for (const entry of standalonePluginWindows.values()) {
+          if (entry.win === win) {
+            return entry.pluginId === STANDBY_PLUGIN_ID
+              ? '插件待命窗口'
+              : `独立插件：${entry.label}`
+          }
+        }
+        return win.getTitle() || '辅助窗口'
+      }
+
+      const targets = BrowserWindow.getAllWindows()
+        .filter((win) => !win.isDestroyed())
+        .map((win) => ({
+          win,
+          visible: isWindowVisiblyActive(win),
+          role: resolveWindowRoleLabel(win)
+        }))
+        // Prioritize hidden windows first so background/cold renderers release before visible ones
+        .sort((a, b) => Number(a.visible) - Number(b.visible))
+
+      const requestId = meta.requestId
+      const receiptTimeoutMs = 450
+      const receiptPromises: Array<Promise<MemoryTrimWindowReceipt>> = []
+
+      for (const { win, visible, role } of targets) {
+        if (win.isDestroyed() || isQuitting) continue
+        if (meta.hiddenWindowsOnly && visible) {
+          // User is actively using a visible standalone plugin while main window is hidden:
+          // reclaim hidden windows only and leave visible plugin input, preview, and tasks untouched.
+          continue
+        }
+        const wc = win.webContents
+        if (wc.isDestroyed()) continue
+        const clearBlinkCache = mode === 'deep' || !visible
+        const wcId = wc.id
+        const canCollectReceipt =
+          Boolean(requestId) &&
+          !wc.isLoading() &&
+          memoryTrimCapableWebContents.has(wcId)
+
+        if (!canCollectReceipt) {
+          wc.send('app:memory-trim', mode, {
+            ...meta,
+            windowVisible: visible,
+            clearBlinkCache
+          })
+          continue
+        }
+
+        const key = `${requestId}:${wcId}`
+        const dispatchedAt = performance.now()
+        const receiptPromise = new Promise<MemoryTrimWindowReceipt>((resolve) => {
+          let settled = false
+          const cleanup = () => {
+            pendingMemoryTrimReceipts.delete(key)
+            activeTrimReceiptAborts.delete(abortForQuit)
+            clearTimeout(timer)
+            if (!wc.isDestroyed()) {
+              wc.removeListener('destroyed', onClosed)
+            }
+            if (!win.isDestroyed()) {
+              win.removeListener('closed', onClosed)
+            }
+          }
+          const finish = (receipt: MemoryTrimWindowReceipt) => {
+            if (settled) return
+            settled = true
+            cleanup()
+            resolve(receipt)
+          }
+          const makeStatusReceipt = (status: 'closed' | 'timeout'): MemoryTrimWindowReceipt => ({
+            webContentsId: wcId,
+            windowRole: role,
+            windowVisible: visible,
+            status,
+            durationMs: Math.round((performance.now() - dispatchedAt) * 100) / 100,
+            beforeEntries: 0,
+            afterEntries: 0,
+            evictedEntries: 0,
+            beforeApproxBytes: 0,
+            afterApproxBytes: 0,
+            evictedApproxBytes: 0,
+            blinkCacheCleared: false
+          })
+          const onClosed = () => finish(makeStatusReceipt('closed'))
+          const abortForQuit = () => finish(makeStatusReceipt('closed'))
+          const timer = setTimeout(() => finish(makeStatusReceipt('timeout')), receiptTimeoutMs)
+          timer.unref?.()
+
+          activeTrimReceiptAborts.add(abortForQuit)
+          wc.once('destroyed', onClosed)
+          win.once('closed', onClosed)
+          pendingMemoryTrimReceipts.set(key, (ack) => {
+            const beforeEntries = Math.max(0, Number(ack.beforeEntries) || 0)
+            const afterEntries = Math.max(0, Number(ack.afterEntries) || 0)
+            const beforeApproxBytes = Math.max(0, Number(ack.beforeApproxBytes) || 0)
+            const afterApproxBytes = Math.max(0, Number(ack.afterApproxBytes) || 0)
+            finish({
+              webContentsId: wcId,
+              windowRole: role,
+              windowVisible: visible,
+              status: ack.status === 'error' ? 'error' : 'ok',
+              durationMs:
+                typeof ack.durationMs === 'number' && Number.isFinite(ack.durationMs)
+                  ? Math.round(ack.durationMs * 100) / 100
+                  : Math.round((performance.now() - dispatchedAt) * 100) / 100,
+              beforeEntries,
+              afterEntries,
+              evictedEntries: Math.max(0, beforeEntries - afterEntries),
+              beforeApproxBytes,
+              afterApproxBytes,
+              evictedApproxBytes: Math.max(0, beforeApproxBytes - afterApproxBytes),
+              blinkCacheCleared: Boolean(ack.blinkCacheCleared),
+              ...(ack.error ? { error: String(ack.error) } : {})
+            })
+          })
+
+          try {
+            wc.send('app:memory-trim', mode, {
+              ...meta,
+              windowVisible: visible,
+              clearBlinkCache
+            })
+          } catch (err) {
+            finish({
+              ...makeStatusReceipt('closed'),
+              status: 'error',
+              error: err instanceof Error ? err.message : String(err)
+            })
+          }
+        })
+        receiptPromises.push(receiptPromise)
+      }
+
+      if (receiptPromises.length === 0) return []
+      return Promise.all(receiptPromises)
     },
     onPolicyChanged: (_policy, profile) => {
       applyMemoryPolicyProfile(profile)
@@ -7057,17 +7381,18 @@ app.whenReady().then(async () => {
     }
   })
 
-  clipboardHistoryService = new ClipboardHistoryService(app.getPath('userData'), (state) => {
-    broadcastClipboardHistoryState(state)
-  })
-  if (memoryManager) {
-    const profile = memoryManager.getPolicyProfile()
-    clipboardHistoryService.setMemoryBudget(
-      profile.clipboardMaxItems,
-      profile.clipboardMaxTotalChars,
-      profile.clipboardSoftKeepImages
-    )
-  }
+  ocrSessionStore = new OcrSessionStore(app.getPath('userData'))
+  clipboardHistoryService = new ClipboardHistoryService(
+    app.getPath('userData'),
+    (state) => {
+      broadcastClipboardHistoryState(state)
+    },
+    {
+      maxItems: initialHistoryRetention.clipboardMaxItems,
+      maxTotalChars: initialHistoryRetention.clipboardMaxTotalChars,
+      softKeepImages: memoryManager?.getPolicyProfile().clipboardSoftKeepImages
+    }
+  )
   clipboardHistoryService.start()
 
   registerIpcHandlers()
@@ -7124,7 +7449,11 @@ app.whenReady().then(async () => {
     clampWindowToDisplay(mainWindow, { width: 960, height: 620 }, 16)
     for (const entry of standalonePluginWindows.values()) {
       if (!entry.hidden) {
-        clampWindowToDisplay(entry.win, STANDALONE_PLUGIN_MIN_SIZE, 48)
+        const minSize =
+          entry.pluginId === 'builtin.clipboard-history'
+            ? { width: 340, height: 380 }
+            : STANDALONE_PLUGIN_MIN_SIZE
+        clampWindowToDisplay(entry.win, minSize, 48)
       }
     }
     if (!widgetWindow || widgetWindow.isDestroyed()) return
@@ -7201,6 +7530,14 @@ app.on('before-quit', (event) => {
   if (isQuitting) return
   event.preventDefault()
   isQuitting = true
+  // Abort any in-flight memory trim receipt waits immediately so app exit is never delayed
+  for (const abort of Array.from(activeTrimReceiptAborts)) {
+    try {
+      abort()
+    } catch {
+      // ignore
+    }
+  }
 
   const finishQuit = async () => {
     // 1. Flush any debounced renderer editor edits BEFORE tearing down services or closing vault
@@ -7287,6 +7624,7 @@ app.on('before-quit', (event) => {
       memoryManager?.stop()
       globalShortcutManager?.destroy()
       screenshotService?.destroy()
+      ocrSessionStore?.clearAllSync()
       void pluginScriptRunner.dispose()
       if (onlineWatcherTimer) {
         clearInterval(onlineWatcherTimer)
@@ -7329,6 +7667,7 @@ app.on('will-quit', () => {
   memoryManager?.stop()
   globalShortcutManager?.destroy()
   screenshotService?.destroy()
+  ocrSessionStore?.clearAllSync()
   void pluginScriptRunner.dispose()
   globalShortcut.unregisterAll()
   if (appTray && !appTray.isDestroyed()) {

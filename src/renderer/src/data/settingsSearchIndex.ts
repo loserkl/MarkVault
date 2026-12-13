@@ -159,8 +159,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'editor',
     tabLabel: '编辑器',
     sectionTitle: '编辑器偏好',
-    label: '行高、段落间距与正文宽度',
-    aliases: ['行高', '段距', '段落间距', '宽度', '正文宽度', '排版'],
+    label: '行高、段落间距、正文宽度与首行缩进',
+    aliases: ['行高', '行距', '行间距', '段距', '段落间距', '宽度', '正文宽度', '版心', '首行缩进', '排版'],
     controlSelector: '[aria-label="行高"] button[aria-pressed="true"], [aria-label="行高"] button'
   },
   {

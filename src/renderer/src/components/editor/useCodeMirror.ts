@@ -1,19 +1,34 @@
 import { ViewStateCache } from '../../utils/noteViewState'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Compartment, EditorState, Prec } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { search, searchKeymap } from '@codemirror/search'
-import { markdownLanguage, markdownKeymap, pasteURLAsLink } from '@codemirror/lang-markdown'
-import { LanguageSupport, syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language'
+import { markdownLanguage, markdownKeymap } from '@codemirror/lang-markdown'
+import {
+  LanguageSupport,
+  syntaxHighlighting,
+  HighlightStyle,
+  indentUnit,
+  foldService,
+  foldGutter,
+  foldKeymap
+} from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
 import { registerEditorContentFlusher } from './nodeViewDraft'
-import { detectTabularPaste, isInsideMarkdownCodeFence } from '../../utils/smartTablePaste'
+import { detectTabularPaste } from '../../utils/smartTablePaste'
+import {
+  CODE_SELECTION_WRAP_PAIRS,
+  formatMarkdownLink,
+  isDocPosInsideCodeFence,
+  parseSinglePasteUrl
+} from '../../utils/editorSmartInput'
+import { findMarkdownHeadingFoldRange } from '../../utils/headingFold'
 
 export interface CodeTablePasteState {
   from: number
@@ -59,6 +74,47 @@ const tokenEditorTheme = EditorView.theme({
   '.cm-cursor': { borderLeftColor: 'var(--mv-fill-accent)', borderLeftWidth: '2px' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
     backgroundColor: 'var(--mv-cm-selection)'
+  }
+})
+
+/**
+ * Wraps non-empty selection(s) when typing Markdown markers (`*`, `~`, `_`, `=`, `` ` ``)
+ * or brackets/quotes. Keeps inner text selected so pressing `*` twice yields `**text**`.
+ * Fast-exits in O(1) on collapsed-cursor typing (zero allocation).
+ */
+const selectionWrapInputHandler = Prec.high(
+  EditorView.inputHandler.of((view, from, to, text) => {
+    if (from === to || view.composing || text.length !== 1) return false
+    const close = CODE_SELECTION_WRAP_PAIRS[text]
+    if (!close) return false
+    if (view.state.selection.ranges.every((r) => r.empty)) return false
+    const changes = view.state.changeByRange((range) => {
+      if (range.empty) return { range }
+      return {
+        changes: [
+          { from: range.from, insert: text },
+          { from: range.to, insert: close }
+        ],
+        range: EditorSelection.range(range.from + text.length, range.to + text.length)
+      }
+    })
+    view.dispatch(changes, { userEvent: 'input.type' })
+    return true
+  })
+)
+
+const markdownHeadingFoldService = foldService.of((state, lineStart) => {
+  const line = state.doc.lineAt(lineStart)
+  return findMarkdownHeadingFoldRange(state.doc, line.number)
+})
+
+const markdownFoldGutter = foldGutter({
+  markerDOM(open) {
+    const span = document.createElement('span')
+    span.className = open ? 'mv-cm-fold-marker mv-cm-fold-open' : 'mv-cm-fold-marker mv-cm-fold-closed'
+    span.setAttribute('aria-label', open ? '折叠章节' : '展开章节')
+    span.textContent = open ? '▾' : '▸'
+    return span
   }
 })
 
@@ -227,6 +283,7 @@ export function useCodeMirror(params: {
       const items: Array<{ line: number; top: number }> = []
       for (let i = 0; i < els.length; i++) {
         const el = els[i]
+        if (el.classList.contains('mv-folded-block')) continue
         items.push({
           line: parseInt(el.getAttribute('data-source-line') || '0', 10),
           top: el.getBoundingClientRect().top - previewRectTop + baseScrollTop
@@ -398,12 +455,13 @@ export function useCodeMirror(params: {
         search({ top: true }),
         EditorView.lineWrapping,
         markdownShortcuts,
-        keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        markdownHeadingFoldService,
+        markdownFoldGutter,
+        keymap.of([...foldKeymap, ...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         // Use markdownLanguage (which already includes GFM) directly without html() nested parser
         // to avoid pulling ~120 KB of unused HTML/CSS/JS Lezer grammars into vendor-codemirror.
         new LanguageSupport(markdownLanguage, [
-          Prec.high(keymap.of(markdownKeymap)),
-          pasteURLAsLink
+          Prec.high(keymap.of(markdownKeymap))
         ]),
         cmPlaceholder('开始书写，输入 / 插入内容，或点击顶部代码块直接编写代码'),
         tokenEditorTheme,
@@ -537,13 +595,34 @@ export function useCodeMirror(params: {
             }
             const text = event.clipboardData?.getData('text/plain')
             const view = viewRef.current
-            if (text && view && !isInsideMarkdownCodeFence(view.state.doc.toString(), view.state.selection.main.from)) {
-              const tabular = detectTabularPaste(text)
-              if (tabular?.oversized) {
-                onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
-                return false
+            if (text && view) {
+              const pasteUrl = parseSinglePasteUrl(text)
+              if (pasteUrl) {
+                const { from, to } = view.state.selection.main
+                if (from !== to) {
+                  const selected = view.state.sliceDoc(from, to)
+                  if (
+                    !selected.includes('\n') &&
+                    selected.trim().length > 0 &&
+                    !parseSinglePasteUrl(selected) &&
+                    !isDocPosInsideCodeFence(view.state.doc, from)
+                  ) {
+                    event.preventDefault()
+                    const mdLink = formatMarkdownLink(selected, pasteUrl)
+                    view.dispatch({
+                      changes: { from, to, insert: mdLink },
+                      selection: { anchor: from + mdLink.length }
+                    })
+                    return true
+                  }
+                }
               }
-              if (tabular) {
+              const tabular = detectTabularPaste(text)
+              if (tabular && !isDocPosInsideCodeFence(view.state.doc, view.state.selection.main.from)) {
+                if (tabular.oversized) {
+                  onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
+                  return false
+                }
                 event.preventDefault()
                 const { from, to } = view.state.selection.main
                 view.dispatch({
@@ -670,7 +749,7 @@ export function useCodeMirror(params: {
       effects: inputOptions.reconfigure([
         EditorView.contentAttributes.of({ spellcheck: String(spellcheck) }),
         indentUnit.of(' '.repeat(Number(tabIndent))),
-        ...(autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : [])
+        ...(autoPair ? [selectionWrapInputHandler, closeBrackets(), keymap.of(closeBracketsKeymap)] : [])
       ])
     })
   }, [enabled, note?.id, note?.isDeleted, inputOptions, spellcheck, tabIndent, autoPair])
