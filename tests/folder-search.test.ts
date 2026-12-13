@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildWindowsPathQuery, getSearchPathKind, searchPaths } from '../src/main/plugins/folderSearchService'
+import { buildWindowsPathQuery, clearFolderSearchCache, getSearchPathKind, searchPaths } from '../src/main/plugins/folderSearchService'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -14,6 +14,7 @@ describe('本地文件与文件夹搜索', () => {
 
   beforeEach(async () => {
     vi.mocked(spawn).mockClear()
+    clearFolderSearchCache()
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'markvault-folder-search-'))
   })
 
@@ -119,6 +120,7 @@ describe('本地文件与文件夹搜索', () => {
         return true
       })
     })
+    child.stdout.once('end', () => child.emit('close', 0))
     vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>)
     const signal = new AbortController().signal
     const request = searchPaths('报告', null, signal)
@@ -134,5 +136,53 @@ describe('本地文件与文件夹搜索', () => {
     if (process.platform === 'darwin') {
       expect(vi.mocked(spawn).mock.calls[0]?.[1]).toContain('kMDItemFSName == "*报告*"c')
     }
+  })
+
+  it('支持极深嵌套目录与空格多关键词搜索，不会被同级重型目录（node_modules）阻塞', async () => {
+    const deepDir = path.join(root, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l')
+    const deepFile = path.join(deepDir, 'very-deep-target.ts')
+    const heavyDir = path.join(root, 'node_modules', 'giant-pkg', 'dist')
+    await Promise.all([
+      fs.mkdir(deepDir, { recursive: true }),
+      fs.mkdir(heavyDir, { recursive: true })
+    ])
+    await Promise.all([
+      fs.writeFile(deepFile, ''),
+      ...Array.from({ length: 120 }, (_, i) => fs.writeFile(path.join(heavyDir, `chunk-${i}.js`), ''))
+    ])
+
+    const signal = new AbortController().signal
+    const byName = await searchPaths('very-deep-target', root, signal)
+    expect(byName.items.map((item) => item.path)).toEqual([deepFile])
+    expect(byName.limited).toBe(false)
+
+    // Multi-keyword space-separated path search
+    const multiToken = await searchPaths('a f deep-target', root, signal)
+    expect(multiToken.items.map((item) => item.path)).toEqual([deepFile])
+  })
+
+  it('系统索引返回过多非目标前缀路径时，不会在路径过滤前提前截断命中项', async () => {
+    const deepMatch = path.join(root, 'alpha', 'beta', 'config.json')
+    await fs.mkdir(path.dirname(deepMatch), { recursive: true })
+    await fs.writeFile(deepMatch, '{}')
+
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stdin: new PassThrough(),
+      kill: vi.fn(() => {
+        child.emit('close', null)
+        return true
+      })
+    })
+    child.stdout.once('end', () => child.emit('close', 0))
+    vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>)
+    const signal = new AbortController().signal
+    const request = searchPaths('alpha/beta/config.json', null, signal)
+    const noise = Array.from({ length: 300 }, (_, i) => path.join(root, `other-${i}`, 'config.json'))
+    child.stdout.end([...noise, deepMatch].join('\0') + '\0')
+
+    const res = await request
+    expect(res.items).toEqual([{ name: 'config.json', path: deepMatch, kind: 'file' }])
+    expect(child.kill).not.toHaveBeenCalled()
   })
 })

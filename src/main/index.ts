@@ -5834,11 +5834,11 @@ function registerIpcHandlers(): void {
       return recognizeWorkbenchImage(dataUrl, language, app.getAppPath(), app.isPackaged ? process.resourcesPath : null, signal)
     })
   )
-  handle('workbench:folder-search', (e, query: string, directory: string | null) =>
+  handle('workbench:folder-search', (e, query: string, directory: string | null, forceRefresh?: boolean) =>
     runWorkbenchJob(e.sender, [FOLDER_SEARCH_PLUGIN_ID], async (signal) => {
       const { searchPaths } = await import('./plugins/folderSearchService')
-      return searchPaths(query, directory, signal)
-    }, 6_000)
+      return searchPaths(query, directory, signal, { forceRefresh: Boolean(forceRefresh) })
+    }, 15_000)
   )
   handle('workbench:folder-search-choose-directory', async (e) => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
@@ -6819,6 +6819,8 @@ app.whenReady().then(async () => {
     reclaimDatabaseMemory: (mode) => (activeDb ? activeDb.reclaimMemory(mode) : 0),
     clearSessionCaches: async () => {
       await session.defaultSession.clearCache()
+      const { clearFolderSearchCache } = await import('./plugins/folderSearchService')
+      clearFolderSearchCache()
     },
     disposeIdleSyncWorker: async () => {
       const [syncFreed, scriptFreed] = await Promise.all([

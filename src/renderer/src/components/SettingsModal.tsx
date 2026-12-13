@@ -1926,13 +1926,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                         {/* Collapsible extra light themes */}
                         <div data-theme-group="light">
-                          <Button
+                          <button
                             type="button"
-                            variant="plain"
-                            size="sm"
+                            data-composite-row
                             aria-expanded={moreLightOpen}
                             onClick={() => setMoreLightOpen((v) => !v)}
-                            className="w-full h-10 px-4 flex items-center !justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60"
+                            className="mv-keyboard-focus w-full h-10 px-4 flex items-center justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                           >
                             <span className="flex items-center gap-2">
                               <span>更多浅色主题</span>
@@ -1945,7 +1944,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               data-open={moreLightOpen}
                               strokeWidth={1.75}
                             />
-                          </Button>
+                          </button>
                           {!moreLightOpen && activeExtraLight && (
                             <div className={`grid ${themeGridCols} gap-2.5 px-4 pb-3.5`}>
                               {renderThemeCard(activeExtraLight)}
@@ -1962,13 +1961,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                         {/* Collapsible extra dark themes */}
                         <div data-theme-group="dark">
-                          <Button
+                          <button
                             type="button"
-                            variant="plain"
-                            size="sm"
+                            data-composite-row
                             aria-expanded={moreDarkOpen}
                             onClick={() => setMoreDarkOpen((v) => !v)}
-                            className="w-full h-10 px-4 flex items-center !justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60"
+                            className="mv-keyboard-focus w-full h-10 px-4 flex items-center justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                           >
                             <span className="flex items-center gap-2">
                               <span>更多深色主题</span>
@@ -1981,7 +1979,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               data-open={moreDarkOpen}
                               strokeWidth={1.75}
                             />
-                          </Button>
+                          </button>
                           {!moreDarkOpen && activeExtraDark && (
                             <div className={`grid ${themeGridCols} gap-2.5 px-4 pb-3.5`}>
                               {renderThemeCard(activeExtraDark)}
@@ -2258,13 +2256,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {/* Card 4: Collapsible Advanced + Sync Logs */}
                   <div className="rounded-xl mv-surface-card overflow-hidden">
-                    <Button
-                      variant="plain"
-                      size="sm"
+                    <button
                       type="button"
+                      data-composite-row
+                      aria-expanded={advancedOpen}
                       data-guide-section="高级与同步日志"
                       onClick={() => setAdvancedOpen((v) => !v)}
-                      className="w-full h-11 px-4 flex items-center !justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
+                      className="mv-keyboard-focus w-full h-11 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                     >
                       <span>高级与同步日志</span>
                       <ChevronRight
@@ -2272,7 +2270,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         data-open={advancedOpen}
                         strokeWidth={1.75}
                       />
-                    </Button>
+                    </button>
 
                     <SatinCollapse open={advancedOpen}>
                       <div className="border-t border-separator divide-y divide-separator">
@@ -2594,10 +2592,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {tab === 'tools' && toolGroups.map(({ title, actions }) => (
                 <SettingsGroup key={title} title={title}>
                   {actions.map(({ label, run }) => (
-                    <Button
+                    <button
                       key={label}
-                      variant="plain"
-                      className="h-auto min-h-[42px] w-full justify-between gap-3 px-4 py-2 text-left text-body focus-visible:-outline-offset-2"
+                      type="button"
+                      data-composite-row
+                      className="mv-keyboard-focus flex min-h-[42px] w-full items-center justify-between gap-3 px-4 py-2 text-left text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                       onClick={() => {
                         onClose()
                         run()
@@ -2605,7 +2604,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <span className="text-primary">{label}</span>
                       <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-tertiary" strokeWidth={1.75} />
-                    </Button>
+                    </button>
                   ))}
                 </SettingsGroup>
               ))}
@@ -3403,13 +3402,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </SettingsGroup>
 
                 <div className="rounded-xl mv-surface-card overflow-hidden">
-                  <Button
-                    variant="plain"
-                    size="sm"
+                  <button
                     type="button"
+                    data-composite-row
+                    aria-expanded={techDetailsOpen}
                     data-guide-section="核心技术"
                     onClick={() => setTechDetailsOpen((v) => !v)}
-                    className="w-full h-11 px-4 flex items-center !justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
+                    className="mv-keyboard-focus w-full h-11 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                   >
                     <span>技术架构与完整功能说明</span>
                     <ChevronRight
@@ -3417,7 +3416,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       data-open={techDetailsOpen}
                       strokeWidth={1.75}
                     />
-                  </Button>
+                  </button>
 
                   <SatinCollapse open={techDetailsOpen}>
                     <div className="border-t border-separator divide-y divide-separator">

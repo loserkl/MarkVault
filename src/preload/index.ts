@@ -86,8 +86,8 @@ import type {
 export const api = {
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
-  searchWorkbenchPaths: (query: string, directory: string | null): Promise<PathSearchResult> =>
-    ipcRenderer.invoke('workbench:folder-search', query, directory),
+  searchWorkbenchPaths: (query: string, directory: string | null, forceRefresh?: boolean): Promise<PathSearchResult> =>
+    ipcRenderer.invoke('workbench:folder-search', query, directory, forceRefresh),
   chooseFolderSearchDirectory: (): Promise<string | null> => ipcRenderer.invoke('workbench:folder-search-choose-directory'),
   openWorkbenchSearchResult: (entryPath: string): Promise<void> => ipcRenderer.invoke('workbench:folder-search-open', entryPath),
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),

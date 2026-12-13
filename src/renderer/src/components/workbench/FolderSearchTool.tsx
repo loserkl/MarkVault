@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { Copy, File, Folder, FolderOpen, FolderSearch, Keyboard, X } from 'lucide-react'
+import { Copy, File, Folder, FolderOpen, FolderSearch, Keyboard, RefreshCw, X } from 'lucide-react'
 import { PATH_SEARCH_QUERY_LIMIT, type PathSearchResult } from '@shared/workbenchTypes'
 import { Button, IconButton, PluginSheet, SearchField, StandalonePluginContext } from '../../ui'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
@@ -23,6 +23,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const [activeIndex, setActiveIndex] = useState(0)
   const [composing, setComposing] = useState(false)
   const [choosing, setChoosing] = useState(false)
+  const [refreshSeq, setRefreshSeq] = useState(0)
   const [shortcutOpen, setShortcutOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -74,22 +75,25 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (!visible || composing || !text) return
     let current = true
     let running = false
+    const forceRefresh = refreshSeq > 0
+    const delayMs = forceRefresh ? 0 : 80
     const timer = window.setTimeout(() => {
       running = true
-      void window.api.searchWorkbenchPaths(text, directory).then((next) => {
+      void window.api.searchWorkbenchPaths(text, directory, forceRefresh).then((next) => {
         if (current) setResult(next)
       }).catch((failure) => {
         if (current) setError(messageFor(failure, '搜索失败'))
       }).finally(() => {
         running = false
+        if (current && forceRefresh) setRefreshSeq(0)
       })
-    }, 200)
+    }, delayMs)
     return () => {
       current = false
       window.clearTimeout(timer)
       if (running) void window.api.cancelWorkbenchJob().catch(() => undefined)
     }
-  }, [composing, directory, query, visible])
+  }, [composing, directory, query, refreshSeq, visible])
 
   const changeQuery = (value: string) => {
     if (value === query) return
@@ -175,7 +179,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           autoComplete="off"
           spellCheck={false}
           maxLength={PATH_SEARCH_QUERY_LIMIT}
-          placeholder="文件名、文件夹名或路径"
+          placeholder="文件名、路径或空格分隔关键词（如 src settings）"
           value={query}
           onValueChange={changeQuery}
           onCompositionStart={() => { clearResult(); setComposing(true) }}
@@ -184,14 +188,25 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         />
         <div className="flex items-center gap-2">
           <FolderOpen size={15} strokeWidth={1.75} className="shrink-0 text-tertiary" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-footnote text-secondary" title={directory ?? undefined}>
-            {directory ?? '系统索引'}
+          <span className="min-w-0 flex-1 truncate text-footnote text-secondary" title={directory ?? '全系统（系统索引 + 全盘并行深度扫描）'}>
+            {directory ?? '全系统'}
           </span>
           {directory && (
-            <IconButton size="xs" label="恢复系统索引" onClick={() => { clearResult(); setDirectory(null) }}>
+            <IconButton size="xs" label="恢复全系统搜索" onClick={() => { clearResult(); setDirectory(null) }}>
               <X size={14} strokeWidth={1.75} />
             </IconButton>
           )}
+          <IconButton
+            size="xs"
+            label="刷新目录索引"
+            disabled={pending || !query.trim()}
+            onClick={() => {
+              clearResult()
+              setRefreshSeq((n) => n + 1)
+            }}
+          >
+            <RefreshCw size={14} strokeWidth={1.75} className={pending && refreshSeq > 0 ? 'animate-spin' : ''} />
+          </IconButton>
           <Button data-guide-target="folder-search-scope" variant="secondary" size="xs" disabled={choosing} onClick={() => void chooseDirectory()}>
             选择目录
           </Button>
@@ -237,11 +252,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             {error ? (
               <p role="alert">{error}</p>
             ) : pending ? (
-              <p>搜索中…</p>
+              <p>正在索引并搜索…</p>
             ) : result ? (
               <>
-                <p>{result.limited ? '缩小范围再试' : '没有匹配结果'}</p>
-                {!directory && <p className="text-caption text-tertiary">选择目录可搜索未收录的位置。</p>}
+                <p>{result.limited ? '结果较多，可输入更多关键词或缩小目录' : '没有匹配结果'}</p>
+                {!directory && <p className="text-caption text-tertiary">支持空格分隔多关键词；如需查找系统底层目录，可点击「选择目录」。</p>}
               </>
             ) : null}
           </div>
