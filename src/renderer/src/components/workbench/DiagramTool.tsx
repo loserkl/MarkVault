@@ -22,6 +22,7 @@ import {
   Select,
   Switch
 } from '../../ui'
+import { resolveDiagramPreviewState } from '@shared/waveEBuiltinHelpers'
 import { renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
 import { SplitPane } from './SplitPane'
 import {
@@ -128,6 +129,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [pendingStaleExport, setPendingStaleExport] = useState<'copy-png' | 'download-png' | 'download-svg' | null>(null)
   const [auto, setAuto] = useState(true)
   const [themeChoice, setThemeChoice] = useState<NonNullable<MermaidRenderOptions['theme']>>('auto')
   const [handDrawn, setHandDrawn] = useState(false)
@@ -240,12 +242,12 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     })
   }
 
-  const renderPngBlob = async (): Promise<{ blob: Blob; dataUrl: string }> => {
-    const exportResult = await renderMermaidSvg(renderedSource || source, dark, undefined, {
+  const renderPngBlob = async (targetSourceForExport?: string, fallbackSvg?: string): Promise<{ blob: Blob; dataUrl: string }> => {
+    const exportResult = await renderMermaidSvg(targetSourceForExport ?? (renderedSource || source), dark, undefined, {
       ...renderOptions,
       htmlLabels: false
     })
-    const rawSvg = exportResult.svg ?? svg
+    const rawSvg = exportResult.svg ?? fallbackSvg ?? svg
     const normalized = normalizeSvgForRaster(rawSvg)
     const url = URL.createObjectURL(new Blob([normalized.svg], { type: 'image/svg+xml;charset=utf-8' }))
     const canvas = document.createElement('canvas')
@@ -279,25 +281,86 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     }
   }
 
-  const handleExportPng = async (toClipboard: boolean) => {
-    if (!svg || exporting) return
+  const previewState = useMemo(
+    () =>
+      resolveDiagramPreviewState({
+        source,
+        renderedSource,
+        hasSvg: Boolean(svg),
+        busy,
+        error
+      }),
+    [source, renderedSource, svg, busy, error]
+  )
+
+  const performExportAction = async (
+    action: 'copy-png' | 'download-png' | 'download-svg',
+    mode: 'refresh-then-export' | 'last-rendered'
+  ) => {
+    setPendingStaleExport(null)
+    if (exporting) return
+    if (mode === 'refresh-then-export') {
+      setExporting(true)
+      setError('')
+      try {
+        const refreshed = await renderMermaidSvg(source, dark, undefined, renderOptions)
+        if (!refreshed.svg) {
+          setError(refreshed.error ?? '当前源码存在语法错误，无法刷新导出')
+          return
+        }
+        setSvg(refreshed.svg)
+        setRenderedSource(source)
+        if (action === 'download-svg') {
+          downloadLocalFile(new Blob([refreshed.svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')
+          tool.onToast('已刷新并导出最新 SVG', 'success')
+          return
+        }
+        const { blob, dataUrl } = await renderPngBlob(source, refreshed.svg)
+        if (action === 'copy-png') {
+          const ok = await window.api.writeWorkbenchImage(dataUrl)
+          tool.onToast(ok ? '已刷新并复制最新 PNG 到剪贴板' : '写入剪贴板失败，请改用下载 PNG', ok ? 'success' : 'error')
+        } else {
+          downloadLocalFile(blob, `MarkVault-Diagram-${pngScale}x.png`)
+          tool.onToast(`已刷新并导出最新 ${pngScale}x PNG`, 'success')
+        }
+      } catch {
+        setError('刷新导出失败，请检查源码语法或改用「导出 SVG」')
+      } finally {
+        setExporting(false)
+      }
+      return
+    }
+
+    if (!svg) return
+    if (action === 'download-svg') {
+      downloadLocalFile(new Blob([svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')
+      tool.onToast('已导出上次成功预览的 SVG', 'success')
+      return
+    }
     setExporting(true)
-    setError('')
     try {
-      const { blob, dataUrl } = await renderPngBlob()
-      if (toClipboard) {
+      const { blob, dataUrl } = await renderPngBlob(renderedSource, svg)
+      if (action === 'copy-png') {
         const ok = await window.api.writeWorkbenchImage(dataUrl)
-        if (ok) tool.onToast('已复制高清 PNG 到剪贴板', 'success')
-        else tool.onToast('写入剪贴板失败，请改用下载 PNG', 'error')
+        tool.onToast(ok ? '已复制上次成功预览的 PNG 到剪贴板' : '写入剪贴板失败', ok ? 'success' : 'error')
       } else {
         downloadLocalFile(blob, `MarkVault-Diagram-${pngScale}x.png`)
-        tool.onToast(`已导出 ${pngScale}x PNG`, 'success')
+        tool.onToast(`已导出上次成功预览的 ${pngScale}x PNG`, 'success')
       }
     } catch {
       setError('PNG 导出受样式限制，建议改用「导出 SVG」获取无损矢量图')
     } finally {
       setExporting(false)
     }
+  }
+
+  const requestExport = (action: 'copy-png' | 'download-png' | 'download-svg') => {
+    if (!svg || exporting) return
+    if (!previewState.canExportCurrent) {
+      setPendingStaleExport(action)
+      return
+    }
+    void performExportAction(action, 'last-rendered')
   }
 
   const lineCount = useMemo(() => source.split('\n').length, [source])
@@ -389,7 +452,21 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden relative">
       <PaneHeader
         title="交互画布预览"
-        badge={busy ? <span className="text-caption text-accent font-normal">渲染中…</span> : null}
+        badge={
+          <span
+            className={`px-2 py-0.5 rounded-full text-caption font-medium ${
+              previewState.status === 'fresh'
+                ? 'bg-success-soft text-success'
+                : previewState.status === 'stale'
+                  ? 'bg-warning-soft text-warning'
+                  : previewState.status === 'error'
+                    ? 'bg-danger-soft text-danger'
+                    : 'bg-accent-soft text-accent'
+            }`}
+          >
+            {previewState.label}
+          </span>
+        }
         actions={
           <div className="flex items-center gap-1">
             <IconButton
@@ -600,7 +677,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
             variant="secondary"
             disabled={!svg || exporting}
             icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => void handleExportPng(true)}
+            onClick={() => requestExport('copy-png')}
           >
             复制 PNG
           </Button>
@@ -610,18 +687,15 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
             disabled={!svg || exporting}
             loading={exporting}
             icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => void handleExportPng(false)}
+            onClick={() => requestExport('download-png')}
           >
             导出 PNG
           </Button>
           <Button
             size="sm"
             variant="secondary"
-            disabled={!svg}
-            onClick={() => {
-              downloadLocalFile(new Blob([svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')
-              tool.onToast('SVG 已导出', 'success')
-            }}
+            disabled={!svg || exporting}
+            onClick={() => requestExport('download-svg')}
           >
             导出 SVG
           </Button>
@@ -629,6 +703,36 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         </>
       }
     >
+      {pendingStaleExport && (
+        <div className="shrink-0 px-3.5 py-2 border-b border-warning/30 bg-warning-soft/50 flex flex-wrap items-center justify-between gap-2 text-caption text-primary">
+          <span>
+            {previewState.status === 'error'
+              ? '当前源码存在语法错误，画布展示的是上次成功预览。是否仍导出上次成功预览？'
+              : '源码已改动，当前预览尚未刷新。请选择先刷新再导出，或显式导出上次成功预览：'}
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {previewState.status !== 'error' && (
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => void performExportAction(pendingStaleExport, 'refresh-then-export')}
+              >
+                刷新后导出
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => void performExportAction(pendingStaleExport, 'last-rendered')}
+            >
+              导出上次成功预览
+            </Button>
+            <Button size="xs" variant="plain" onClick={() => setPendingStaleExport(null)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
       <SplitPane
         storageKey="mv:split:diagram"
         defaultRatio={46}

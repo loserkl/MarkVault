@@ -1,6 +1,7 @@
 // 格式化、参数替换和批量生成共用 SQL 方言设置。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowLeftRight,
   ChevronDown,
   Database,
@@ -12,6 +13,7 @@ import {
   Trash2,
   WrapText
 } from 'lucide-react'
+import { validateSqlBatchRecords } from '@shared/waveEBuiltinHelpers'
 import {
   Button,
   Checkbox,
@@ -161,6 +163,16 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   const [batchSize, setBatchSize] = useState(1)
   const [wrapTx, setWrapTx] = useState(false)
   const [excludedCols, setExcludedCols] = useState<Set<string>>(() => new Set())
+  const [batchSummary, setBatchSummary] = useState<{
+    inputRows: number
+    statementCount: number
+    dialect: SqlDialect
+    table: string
+    operation: SqlOperation
+    activeColumns: string[]
+    excludedColumns: string[]
+  } | null>(null)
+  const [showBatchMapping, setShowBatchMapping] = useState(false)
 
   const [sampleOpen, setSampleOpen] = useState(false)
   const sampleBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -242,26 +254,56 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
       } else {
         const records = asDataRows(unwrapTabularRecords(await parseData(batchText, batchFormat)))
         if (seq !== runSeqRef.current) return
-        const activeCols = parsedBatchColumns.length
-          ? parsedBatchColumns.filter((c) => !excludedCols.has(c))
-          : undefined
-        const candidateCols = activeCols && activeCols.length > 0 ? activeCols : parsedBatchColumns
+        const allCols = [...new Set(records.flatMap((r) => Object.keys(r)))]
+        const activeCols = allCols.filter((c) => !excludedCols.has(c))
+        const candidateCols = activeCols.length > 0 ? activeCols : allCols
         const effectiveKey =
           candidateCols.length > 0
             ? candidateCols.includes(keyCol)
               ? keyCol
               : candidateCols[0]
             : keyCol || 'id'
-        setOutput(
-          generateSql(records, table, effectiveKey, operation, dialect, {
-            columns: activeCols,
-            batchSize,
-            wrapTransaction: wrapTx
-          })
-        )
+        const check = validateSqlBatchRecords({
+          records: records as Array<Record<string, unknown>>,
+          operation,
+          keyCol: effectiveKey,
+          allColumns: allCols,
+          excludedCols
+        })
+        if (check.blockingError) {
+          setOutput('')
+          setBatchSummary(null)
+          setError(check.blockingError)
+          return
+        }
+        const generatedSql = generateSql(records, table, effectiveKey, operation, dialect, {
+          columns: activeCols,
+          batchSize,
+          wrapTransaction: wrapTx
+        })
+        const stmts = generatedSql
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean).length
+        setOutput(generatedSql)
+        setBatchSummary({
+          inputRows: check.inputRows,
+          statementCount: stmts,
+          dialect,
+          table: table.trim() || 'orders',
+          operation,
+          activeColumns: check.activeColumns,
+          excludedColumns: check.excludedColumns
+        })
       }
     } catch (err) {
-      if (seq === runSeqRef.current) setError(formatWorkbenchError(err, 'SQL 处理失败'))
+      if (seq === runSeqRef.current) {
+        if (mode === 'batch') {
+          setOutput('')
+          setBatchSummary(null)
+        }
+        setError(formatWorkbenchError(err, 'SQL 处理失败'))
+      }
     }
   }
 
@@ -303,7 +345,16 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
             </div>
             <div className="space-y-0.5">
               <label className="text-caption text-tertiary block">语句类型</label>
-              <Select controlSize="sm" value={operation} onChange={(e) => setOperation(e.target.value as SqlOperation)}>
+              <Select
+                controlSize="sm"
+                value={operation}
+                onChange={(e) => {
+                  setOperation(e.target.value as SqlOperation)
+                  setOutput('')
+                  setBatchSummary(null)
+                  setError('')
+                }}
+              >
                 <option value="insert">INSERT</option>
                 <option value="upsert">UPSERT (冲突更新)</option>
                 <option value="update">UPDATE</option>
@@ -793,6 +844,34 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
         }}
       />
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+      {mode === 'batch' && batchSummary && output && (
+        <div className="shrink-0 px-3.5 py-2 border-b border-separator/70 bg-list/40 space-y-1.5 text-caption">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-primary">
+              输入 {batchSummary.inputRows} 行 · 输出 {batchSummary.statementCount} 条 {batchSummary.operation.toUpperCase()} 语句 ·{' '}
+              {batchSummary.dialect === 'mysql' ? 'MySQL' : batchSummary.dialect === 'sqlserver' ? 'SQL Server' : 'Standard SQL'} · 目标表{' '}
+              <code className="font-mono">{batchSummary.table}</code>
+            </span>
+            <Button size="xs" variant="plain" onClick={() => setShowBatchMapping((v) => !v)}>
+              {showBatchMapping ? '收起列映射' : '展开列映射'}
+            </Button>
+          </div>
+          {showBatchMapping && (
+            <div className="text-secondary flex flex-wrap gap-x-4 gap-y-1">
+              <span>输出列（{batchSummary.activeColumns.length}）：{batchSummary.activeColumns.join(', ')}</span>
+              {batchSummary.excludedColumns.length > 0 && (
+                <span className="text-tertiary">已排除列（{batchSummary.excludedColumns.length}）：{batchSummary.excludedColumns.join(', ')}</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {mode === 'batch' && !output && error && (
+        <div className="shrink-0 px-3.5 py-1.5 border-b border-danger/30 bg-danger-soft/40 text-caption text-danger flex items-center gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+          <span>当前存在阻断错误，已清空旧输出以防误复制先前的 SQL 语句。</span>
+        </div>
+      )}
       <div
         className="flex-1 min-h-0 flex overflow-hidden"
         onDragOver={(e) => e.preventDefault()}

@@ -1,6 +1,10 @@
 // 用清理后的值比对两侧清单，分别展示缺项和重复值。
-import { useMemo, useState } from 'react'
-import { ArrowLeftRight, ClipboardPaste, Eraser, GitCompare, Sparkles } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ArrowLeftRight, ClipboardPaste, Eraser, GitCompare, ListTree, Sparkles } from 'lucide-react'
+import {
+  analyzeListReconcileProvenance,
+  buildReconcileProvenanceReport
+} from '@shared/waveEBuiltinHelpers'
 import { Button, FilterChip, Switch } from '../../ui'
 import { reconcilePastedLists } from '../../utils/everydayTools'
 import { SplitPane } from './SplitPane'
@@ -24,10 +28,49 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
   const [left, setLeft] = useState(SAMPLE_LEFT)
   useInitialToolText(tool.initialText, setLeft)
   const [right, setRight] = useState(SAMPLE_RIGHT)
+  const [leftLabel, setLeftLabel] = useState('清单 A')
+  const [rightLabel, setRightLabel] = useState('清单 B')
   const [ignoreCase, setIgnoreCase] = useState(false)
   const [stripQuotes, setStripQuotes] = useState(false)
   const [view, setView] = useState<ReconcileView>('left')
+  const [showProvenance, setShowProvenance] = useState(false)
+  const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [dismissedError, setDismissedError] = useState('')
+  const leftTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const rightTextareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const provenanceMap = useMemo(
+    () => analyzeListReconcileProvenance(left, right, { ignoreCase, stripQuotes }),
+    [left, right, ignoreCase, stripQuotes]
+  )
+
+  const provenanceReport = useMemo(
+    () =>
+      buildReconcileProvenanceReport({
+        leftRaw: left,
+        rightRaw: right,
+        ignoreCase,
+        stripQuotes,
+        leftLabel,
+        rightLabel
+      }),
+    [left, right, ignoreCase, stripQuotes, leftLabel, rightLabel]
+  )
+
+  const jumpToSideLine = (side: 'left' | 'right', lineNo: number) => {
+    const ta = side === 'left' ? leftTextareaRef.current : rightTextareaRef.current
+    const src = side === 'left' ? left : right
+    if (!ta) return
+    const lines = src.split(/\r?\n/)
+    let start = 0
+    for (let i = 0; i < Math.min(lineNo - 1, lines.length); i++) {
+      start += lines[i].length + 1
+    }
+    const len = lines[lineNo - 1]?.length ?? 0
+    ta.focus()
+    ta.setSelectionRange(start, start + len)
+    ta.scrollTop = Math.max(0, (lineNo - 1) * 20 - ta.clientHeight / 3)
+  }
 
   const result = useMemo(() => {
     if (!left.trim() && !right.trim()) {
@@ -66,9 +109,25 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
     }
   }
 
+  const activeOutputText = useMemo(() => {
+    if (!result.ok) return ''
+    if (view === 'report') return provenanceReport
+    return result.text
+  }, [result.ok, result.text, view, provenanceReport])
+
+  const provenanceRows = useMemo(() => {
+    const all = Array.from(provenanceMap.values())
+    if (view === 'left') return all.filter((i) => i.leftHits.length > 0 && i.rightHits.length === 0)
+    if (view === 'right') return all.filter((i) => i.rightHits.length > 0 && i.leftHits.length === 0)
+    if (view === 'shared') return all.filter((i) => i.leftHits.length > 0 && i.rightHits.length > 0)
+    if (view === 'duplicates') return all.filter((i) => i.leftHits.length > 1 || i.rightHits.length > 1)
+    if (view === 'countDifference') return all.filter((i) => i.leftHits.length > 0 && i.rightHits.length > 0 && i.leftHits.length !== i.rightHits.length)
+    return all
+  }, [provenanceMap, view])
+
   const tabs: Array<{ id: ReconcileView; label: string; count?: number }> = [
-    { id: 'left', label: '仅左侧 A', count: result.data?.onlyA.length },
-    { id: 'right', label: '仅右侧 B', count: result.data?.onlyB.length },
+    { id: 'left', label: `仅左侧 (${leftLabel})`, count: result.data?.onlyA.length },
+    { id: 'right', label: `仅右侧 (${rightLabel})`, count: result.data?.onlyB.length },
     { id: 'shared', label: '两侧共有', count: result.data?.shared.length },
     { id: 'duplicates', label: '重复项', count: result.data?.duplicates.length },
     { id: 'countDifference', label: '次数差异', count: result.data?.differentCounts.length },
@@ -91,6 +150,8 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
             onClick={() => {
               setLeft(right)
               setRight(left)
+              setLeftLabel(rightLabel)
+              setRightLabel(leftLabel)
             }}
           >
             左右互换
@@ -135,13 +196,13 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
       statusBar={<span className="truncate">{result.ok ? result.status : result.error}</span>}
       actions={
         <TextResultActions
-          text={result.ok ? result.text : ''}
+          text={activeOutputText}
           title="清单核对结果"
           tool={tool}
-          language="text"
+          language={view === 'report' ? '' : 'text'}
           disabled={!result.ok || result.empty}
           compact
-          copyLabel="复制当前分组"
+          copyLabel={view === 'report' ? '复制完整报告' : '复制当前分组'}
         />
       }
     >
@@ -157,7 +218,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
             first={
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <PaneHeader
-                  title="清单 A（基准/左侧）"
+                  title={`${leftLabel}（基准/左侧）`}
                   badge={result.data ? `${result.data.leftCount} 项去重` : undefined}
                   actions={
                     <>
@@ -178,6 +239,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
                   }
                 />
                 <textarea
+                  ref={leftTextareaRef}
                   value={left}
                   onChange={(e) => setLeft(e.target.value)}
                   spellCheck={false}
@@ -189,7 +251,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
             second={
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <PaneHeader
-                  title="清单 B（对比/右侧）"
+                  title={`${rightLabel}（对比/右侧）`}
                   badge={result.data ? `${result.data.rightCount} 项去重` : undefined}
                   actions={
                     <>
@@ -210,6 +272,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
                   }
                 />
                 <textarea
+                  ref={rightTextareaRef}
                   value={right}
                   onChange={(e) => setRight(e.target.value)}
                   spellCheck={false}
@@ -225,6 +288,16 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
             <PaneHeader
               title="核对结果"
               badge={tabs.find((t) => t.id === view)?.label}
+              actions={
+                <Button
+                  size="xs"
+                  variant={showProvenance ? 'primary' : 'secondary'}
+                  icon={<ListTree className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => setShowProvenance((v) => !v)}
+                >
+                  查看出处
+                </Button>
+              }
             />
             <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap">
               {tabs.map((tab) => (
@@ -233,11 +306,82 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
                 </FilterChip>
               ))}
             </div>
-            <CodeBlockViewer
-              code={result.ok ? result.text : ''}
-              language="plaintext"
-              emptyText="当前分组暂无差异项"
-            />
+            {showProvenance ? (
+              <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-1.5">
+                {provenanceRows.length === 0 ? (
+                  <div className="py-10 text-center text-caption text-tertiary">当前分组暂无记录</div>
+                ) : (
+                  provenanceRows.map((item) => {
+                    const expanded = expandedKey === item.key
+                    return (
+                      <div key={item.key} className="rounded-lg border border-separator/70 bg-elevated/60 p-2.5 space-y-1.5 text-caption">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <code className="font-mono font-semibold text-primary break-all">{item.display}</code>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-secondary">
+                              {leftLabel} ×{item.leftHits.length} · {rightLabel} ×{item.rightHits.length}
+                            </span>
+                            <Button
+                              size="xs"
+                              variant="plain"
+                              onClick={() => setExpandedKey(expanded ? null : item.key)}
+                            >
+                              {expanded ? '收起行号' : '展开行号'}
+                            </Button>
+                          </div>
+                        </div>
+                        {expanded && (
+                          <div className="pt-1 border-t border-separator/50 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-tertiary shrink-0">{leftLabel}：</span>
+                              {item.leftHits.length === 0 ? (
+                                <span className="text-tertiary">未出现</span>
+                              ) : (
+                                item.leftHits.map((h) => (
+                                  <Button
+                                    key={`L-${h.lineNo}`}
+                                    size="xs"
+                                    variant="secondary"
+                                    title={`原始行：${h.raw}`}
+                                    onClick={() => jumpToSideLine('left', h.lineNo)}
+                                  >
+                                    L{h.lineNo}: {h.raw.trim()}
+                                  </Button>
+                                ))
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-tertiary shrink-0">{rightLabel}：</span>
+                              {item.rightHits.length === 0 ? (
+                                <span className="text-tertiary">未出现</span>
+                              ) : (
+                                item.rightHits.map((h) => (
+                                  <Button
+                                    key={`R-${h.lineNo}`}
+                                    size="xs"
+                                    variant="secondary"
+                                    title={`原始行：${h.raw}`}
+                                    onClick={() => jumpToSideLine('right', h.lineNo)}
+                                  >
+                                    L{h.lineNo}: {h.raw.trim()}
+                                  </Button>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            ) : (
+              <CodeBlockViewer
+                code={activeOutputText}
+                language={view === 'report' ? 'markdown' : 'plaintext'}
+                emptyText="当前分组暂无差异项"
+              />
+            )}
           </div>
         }
       />

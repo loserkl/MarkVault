@@ -8,6 +8,7 @@ import {
   Database,
   FilePlus2,
   FileText,
+  ListChecks,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -15,6 +16,7 @@ import {
   WrapText
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
+import { buildSqlEscapeAuditRows } from '@shared/waveEBuiltinHelpers'
 import { Button, Checkbox, formatShortcut, IconButton, PluginSheet, Popover, Select, StandalonePluginContext } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
@@ -111,6 +113,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [copiedBatches, setCopiedBatches] = useState<Set<number>>(() => new Set())
   const [wrapOutput, setWrapOutput] = useState(true)
+  const [showAudit, setShowAudit] = useState(false)
   const [prevInputUndo, setPrevInputUndo] = useState<string | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const advancedBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -178,9 +181,27 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     [deferredRawInput, options]
   )
 
+  const auditRows = useMemo(
+    () =>
+      showAudit
+        ? buildSqlEscapeAuditRows(deferredRawInput, {
+            columnIndex: options.columnIndex >= result.detectedColumns ? 0 : options.columnIndex,
+            trim: options.trim,
+            stripOuterQuotes: options.stripOuterQuotes,
+            ignoreEmpty: options.ignoreEmpty,
+            dedupe: options.dedupe,
+            skipFirstLineHeader: options.skipHeaderRow,
+            quoteChar: options.preset === 'custom' ? options.customQuote : "'",
+            quoteEscape: options.quoteEscapeStyle === 'backslash' ? 'backslash' : 'double',
+            numericMode: options.preset === 'sql-in-num' || options.preset === 'where-in-num'
+          })
+        : [],
+    [showAudit, deferredRawInput, options, result.detectedColumns]
+  )
+
   useEffect(() => {
     setCopiedBatches(new Set())
-  }, [deferredRawInput, options])
+  }, [rawInput, options])
 
   const copyNextBatch = async () => {
     if (result.batches.length <= 1) return
@@ -641,6 +662,17 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     </>
                   )}
                   <Button
+                    variant={showAudit ? 'primary' : 'plain'}
+                    size="xs"
+                    type="button"
+                    disabled={!rawInput.trim()}
+                    onClick={() => setShowAudit((v) => !v)}
+                    title="逐行核对提取列、去重与跳过原因"
+                  >
+                    <ListChecks className="w-3 h-3" strokeWidth={1.75} />
+                    <span>输入核对</span>
+                  </Button>
+                  <Button
                     variant="plain"
                     size="xs"
                     type="button"
@@ -714,6 +746,36 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 placeholder="粘贴数据列（每行一条）…"
                 className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
               />
+
+              {showAudit && auditRows.length > 0 && (
+                <div className="shrink-0 max-h-48 overflow-y-auto mv-thin-scroll border-t border-separator/70 bg-list/40 px-3 py-2 space-y-1 text-caption">
+                  <div className="flex items-center justify-between text-secondary font-semibold pb-1">
+                    <span>输入核对明细（共 {auditRows.length} 行，前 200 行）</span>
+                    <span className="text-tertiary font-normal">保留前导零与引号转义</span>
+                  </div>
+                  {auditRows.slice(0, 200).map((row) => (
+                    <div
+                      key={row.lineNo}
+                      className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-window/80 border border-separator/50 font-mono"
+                    >
+                      <span className="text-tertiary shrink-0 w-10">L{row.lineNo}</span>
+                      <span className="text-tertiary shrink-0">{row.pickedColumn}</span>
+                      <span className="truncate flex-1 text-primary" title={row.formattedPreview || row.rawLine}>
+                        {row.status === 'included' ? row.formattedPreview : row.rawLine || '(空行)'}
+                      </span>
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded-sm ${
+                          row.status === 'included'
+                            ? 'bg-success-soft text-success'
+                            : 'bg-warning-soft text-warning'
+                        }`}
+                      >
+                        {row.status === 'included' ? '纳入' : `跳过·${row.skipReason}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="mv-plugin-statusbar h-8 shrink-0 px-3 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums overflow-hidden">
                 <span className="min-w-0 truncate">

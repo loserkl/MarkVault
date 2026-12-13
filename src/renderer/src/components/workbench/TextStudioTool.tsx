@@ -1,6 +1,7 @@
 // 批量编辑前保存文字快照，撤销时还原整次操作。
 import { useDeferredValue, useMemo, useState } from 'react'
-import { ClipboardPaste, Eraser, RotateCcw, Sparkles, Wand2 } from 'lucide-react'
+import { ClipboardPaste, Eraser, GitCompare, RotateCcw, Sparkles, Wand2 } from 'lucide-react'
+import { buildTextSessionChangeSummary } from '@shared/waveEBuiltinHelpers'
 import { Button, SegmentedControl, TextField } from '../../ui'
 import {
   analyzeTextStats,
@@ -34,7 +35,15 @@ SKU-1003
 
 export default function TextStudioTool(tool: WorkbenchToolProps) {
   const [text, setText] = useState(SAMPLE_TEXT)
-  useInitialToolText(tool.initialText, setText)
+  const [baselineText, setBaselineText] = useState(SAMPLE_TEXT)
+  const [appliedOps, setAppliedOps] = useState<string[]>([])
+  const [showChanges, setShowChanges] = useState(false)
+  useInitialToolText(tool.initialText, (incoming) => {
+    setText(incoming)
+    setBaselineText(incoming)
+    setAppliedOps([])
+    setHistory([])
+  })
   const [history, setHistory] = useState<string[]>([])
   const [group, setGroup] = useState<OpGroup>('clean')
   const [prefix, setPrefix] = useState("'")
@@ -46,14 +55,25 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
 
   const deferredText = useDeferredValue(text)
   const stats = useMemo(() => analyzeTextStats(deferredText), [deferredText])
+  const sessionChanges = useMemo(
+    () => (showChanges ? buildTextSessionChangeSummary(baselineText, deferredText, appliedOps) : null),
+    [showChanges, baselineText, deferredText, appliedOps]
+  )
 
-  const commit = (next: string, label: string) => {
+  const commit = (next: string, label: string, resetBaseline = false) => {
     setError('')
-    if (next === text) {
+    if (next === text && !resetBaseline) {
       tool.onToast(`${label}：内容无变化`, 'info')
       return
     }
-    setHistory((h) => [...h.slice(-24), text])
+    if (resetBaseline) {
+      setBaselineText(next)
+      setAppliedOps([])
+      setHistory([])
+    } else {
+      setHistory((h) => [...h.slice(-24), text])
+      setAppliedOps((ops) => [...ops.slice(-24), label])
+    }
     setText(next)
     tool.onToast(`已执行：${label}`, 'info')
   }
@@ -66,6 +86,7 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
     if (history.length === 0) return
     const last = history[history.length - 1]
     setHistory((prev) => prev.slice(0, -1))
+    setAppliedOps((prev) => prev.slice(0, -1))
     setText(last)
   }
 
@@ -93,7 +114,7 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
         tool.onToast('剪贴板为空', 'info')
         return
       }
-      commit(clip, '粘贴剪贴板')
+      commit(clip, '粘贴剪贴板', true)
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }
@@ -123,6 +144,14 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
             <div className="ml-auto flex items-center gap-1">
               <Button
                 size="sm"
+                variant={showChanges ? 'primary' : 'secondary'}
+                icon={<GitCompare className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => setShowChanges((v) => !v)}
+              >
+                查看本轮变化{appliedOps.length > 0 ? ` (${appliedOps.length})` : ''}
+              </Button>
+              <Button
+                size="sm"
                 variant="plain"
                 disabled={history.length === 0}
                 icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -134,7 +163,7 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
                 size="sm"
                 variant="plain"
                 icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() => commit(SAMPLE_TEXT, '载入示例')}
+                onClick={() => commit(SAMPLE_TEXT, '载入示例', true)}
               >
                 示例
               </Button>
@@ -222,6 +251,56 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
       actions={<TextResultActions compact text={text} title="文本批处理结果" tool={tool} language="text" disabled={!text} />}
     >
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+      {showChanges && sessionChanges && (
+        <div className="shrink-0 max-h-48 overflow-y-auto mv-thin-scroll border-b border-separator/70 bg-list/40 px-3.5 py-2.5 space-y-2 text-caption">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-primary">
+              本轮变化：{sessionChanges.beforeLines} 行 → {sessionChanges.afterLines} 行
+              （修改 {sessionChanges.modifiedCount} · 移除 {sessionChanges.removedCount} · 新增 {sessionChanges.addedCount}）
+            </span>
+            {appliedOps.length > 0 && (
+              <span className="text-tertiary truncate">
+                已执行：{appliedOps.join(' → ')}
+              </span>
+            )}
+          </div>
+          {sessionChanges.rows.length === 0 ? (
+            <div className="text-tertiary">与本轮初始输入一致，尚未产生差异。</div>
+          ) : (
+            <div className="space-y-1 font-mono">
+              {sessionChanges.rows.slice(0, 120).map((row, idx) => (
+                <div
+                  key={`${idx}-${row.kind}-${row.origLineNo ?? row.newLineNo}`}
+                  className="flex items-center gap-2 rounded-md bg-window/80 border border-separator/50 px-2 py-1"
+                >
+                  <span
+                    className={`shrink-0 px-1.5 py-0.5 rounded-sm ${
+                      row.kind === 'removed'
+                        ? 'bg-danger-soft text-danger'
+                        : row.kind === 'added'
+                          ? 'bg-success-soft text-success'
+                          : 'bg-warning-soft text-warning'
+                    }`}
+                  >
+                    {row.kind === 'removed'
+                      ? `删 L${row.origLineNo}`
+                      : row.kind === 'added'
+                        ? `增 L${row.newLineNo}`
+                        : `改 L${row.origLineNo}`}
+                  </span>
+                  <span className="truncate text-secondary">
+                    {row.kind === 'removed'
+                      ? row.before || '(空行)'
+                      : row.kind === 'added'
+                        ? row.after || '(空行)'
+                        : `「${row.before}」 → 「${row.after}」`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <SplitPane
         storageKey="mv:split:text-studio"
         defaultRatio={72}

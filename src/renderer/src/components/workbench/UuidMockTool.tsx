@@ -6,6 +6,7 @@ import {
   type MockKind,
   type MockOutputFormat
 } from '@shared/newPlugins'
+import { formatMockRowsBatch, type MockRowLike } from '@shared/waveEBuiltinHelpers'
 import { Button, DropdownSelect, SegmentedControl, TextField } from '../../ui'
 import {
   CodeBlockViewer,
@@ -39,24 +40,41 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
   const [format, setFormat] = useState<MockOutputFormat>('lines')
   const [prefix, setPrefix] = useState('SO2026')
   const [tableName, setTableName] = useState('biz_orders')
-  const [seedTick, setSeedTick] = useState(0)
+  const [batch, setBatch] = useState<{
+    kind: MockKind
+    count: number
+    prefix: string
+    rows: MockRowLike[]
+  }>(() => ({
+    kind: 'uuid',
+    count: 10,
+    prefix: 'SO2026',
+    rows: generateMockDataset({ kind: 'uuid', count: 10, format: 'lines', prefix: 'SO2026', tableName: 'biz_orders' }).rows
+  }))
 
   const { copiedKey, copyText } = useCopyFeedback(props.onToast)
 
-  const generated = useMemo(() => {
-    void seedTick
-    return generateMockDataset({
+  // Format & SQL tableName ONLY reformat the current batch without regenerating IDs!
+  const formattedOutput = useMemo(
+    () => formatMockRowsBatch(batch.rows, format, tableName),
+    [batch.rows, format, tableName]
+  )
+
+  const rulesPendingRegen =
+    kind !== batch.kind ||
+    count !== batch.count ||
+    ((kind === 'bill-no' || kind === 'order-records') && prefix !== batch.prefix)
+
+  const regenerate = () => {
+    const next = generateMockDataset({
       kind,
       count,
       format,
       prefix,
       tableName
     })
-  }, [kind, count, format, prefix, tableName, seedTick])
-
-  const regenerate = () => {
-    setSeedTick((n) => n + 1)
-    props.onToast('已重新生成一批新数据', 'success')
+    setBatch({ kind, count, prefix, rows: next.rows })
+    props.onToast('已按当前设置生成新一批数据', 'success')
   }
 
   return (
@@ -71,7 +89,7 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
       onOpenPluginCenter={props.onOpenPluginCenter}
       onPrimary={regenerate}
       onCopyResult={() => {
-        if (generated.output) void copyText(generated.output, 'mock', '已复制生成结果')
+        if (formattedOutput) void copyText(formattedOutput, 'mock', '已复制生成结果')
       }}
       flush
       toolbar={
@@ -139,20 +157,20 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
               icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={regenerate}
             >
-              重新生成
+              {rulesPendingRegen ? '按新设置生成' : '重新生成'}
             </Button>
           </div>
         </>
       }
       statusBar={
         <span className="truncate">
-          已生成 {generated.rows.length} 条记录 · Cmd/Ctrl+Enter 刷新生成 · Cmd/Ctrl+Shift+C 一键复制
+          当前批次共 {batch.rows.length} 条记录（切换导出格式或表名不改变数据内容）· Cmd/Ctrl+Enter 重新生成
         </span>
       }
       actions={
         <TextResultActions
-          text={generated.output}
-          title={`测试数据-${KIND_OPTIONS.find((x) => x.value === kind)?.label ?? kind}`}
+          text={formattedOutput}
+          title={`测试数据-${KIND_OPTIONS.find((x) => x.value === batch.kind)?.label ?? batch.kind}`}
           tool={props}
           language={format === 'markdown' ? '' : FORMAT_LANG[format]}
           compact
@@ -160,15 +178,23 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
       }
     >
       <div className="flex flex-col flex-1 min-h-0">
+        {rulesPendingRegen && (
+          <div className="shrink-0 px-3.5 py-2 border-b border-accent/30 bg-accent-soft/30 flex flex-wrap items-center justify-between gap-2 text-caption text-primary">
+            <span>数据类型/条数/前缀已调整；当前仍保留上一批记录以便切换多格式导出。</span>
+            <Button size="xs" variant="primary" onClick={regenerate}>
+              按新设置生成
+            </Button>
+          </div>
+        )}
         <PaneHeader
-          title={KIND_OPTIONS.find((x) => x.value === kind)?.label ?? '生成结果'}
+          title={KIND_OPTIONS.find((x) => x.value === batch.kind)?.label ?? '生成结果'}
           badge={
             <span className="text-caption text-tertiary tabular-nums">
-              {generated.rows.length} 条 · {format.toUpperCase()}
+              {batch.rows.length} 条 · {format.toUpperCase()}（同批数据）
             </span>
           }
           actions={
-            generated.rows.length > 0 ? (
+            batch.rows.length > 0 ? (
               <Button
                 size="xs"
                 variant="plain"
@@ -180,8 +206,8 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
                   )
                 }
                 onClick={() => {
-                  const firstLine = generated.output.split('\n')[0] ?? ''
-                  const firstRow = generated.rows[0]
+                  const firstLine = formattedOutput.split('\n')[0] ?? ''
+                  const firstRow = batch.rows[0]
                   const firstVal =
                     Object.keys(firstRow).length === 1
                       ? String(Object.values(firstRow)[0])
@@ -195,7 +221,7 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
           }
         />
         <CodeBlockViewer
-          code={generated.output}
+          code={formattedOutput}
           language={FORMAT_LANG[format]}
           emptyText="点击上方重新生成即可获取测试数据"
         />

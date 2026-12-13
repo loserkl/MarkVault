@@ -1,6 +1,7 @@
 // 把勾选规则和自定义词一起用于脱敏，结果可单独复制。
-import { useMemo, useState } from 'react'
-import { ClipboardPaste, Eraser, ShieldAlert, Sparkles } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { Check, ClipboardPaste, Copy, Eraser, ShieldAlert, Sparkles } from 'lucide-react'
+import { buildRedactionAuditSummary, locateRedactionMatches } from '@shared/waveEBuiltinHelpers'
 import { Button, FilterChip, SegmentedControl, TextField } from '../../ui'
 import { redactPastedText, type RedactOptions } from '../../utils/everydayTools'
 import { SplitPane } from './SplitPane'
@@ -8,6 +9,7 @@ import {
   CodeBlockViewer,
   PaneHeader,
   TextResultActions,
+  useCopyFeedback,
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
@@ -35,6 +37,10 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
   const [customTerms, setCustomTerms] = useState('')
   const [fullMask, setFullMask] = useState<'partial' | 'full'>('partial')
   const [dismissedError, setDismissedError] = useState('')
+  const [activeHitInfo, setActiveHitInfo] = useState<string>('')
+  const categoryCursorRef = useRef<Record<string, number>>({})
+  const sourceTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
 
   const result = useMemo(() => {
     if (!source) {
@@ -90,6 +96,42 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
     { key: 'ip', label: 'IP 地址' },
     { key: 'secret', label: 'Token / 密钥' }
   ]
+
+  const locatedHits = useMemo(
+    () => (source ? locateRedactionMatches(source, { ...rules, customTerms }) : []),
+    [source, rules, customTerms]
+  )
+
+  const enabledRuleLabels = useMemo(() => {
+    const list = RULE_ITEMS.filter((r) => Boolean(rules[r.key])).map((r) => r.label)
+    if (customTerms.trim()) list.push('自定义敏感词')
+    return list
+  }, [rules, customTerms])
+
+  const auditSummary = useMemo(
+    () =>
+      buildRedactionAuditSummary({
+        totalHits: result.ok ? result.totalHits : 0,
+        breakdown: result.ok ? result.breakdown : [],
+        enabledRuleLabels
+      }),
+    [result.ok, result.totalHits, result.breakdown, enabledRuleLabels]
+  )
+
+  const cycleCategoryHit = (ruleLabel: string) => {
+    const matches = locatedHits.filter((h) => h.ruleLabel === ruleLabel)
+    if (matches.length === 0) return
+    const nextIdx = ((categoryCursorRef.current[ruleLabel] ?? -1) + 1) % matches.length
+    categoryCursorRef.current[ruleLabel] = nextIdx
+    const hit = matches[nextIdx]
+    const ta = sourceTextareaRef.current
+    if (ta) {
+      ta.focus()
+      ta.setSelectionRange(hit.start, hit.end)
+      ta.scrollTop = Math.max(0, (hit.lineNo - 1) * 20 - ta.clientHeight / 3)
+    }
+    setActiveHitInfo(`已定位「${ruleLabel}」第 ${nextIdx + 1}/${matches.length} 处 · L${hit.lineNo}:C${hit.col}`)
+  }
 
   return (
     <WorkbenchLayout
@@ -196,10 +238,12 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
               badge={source ? `${source.length.toLocaleString()} 字符` : undefined}
             />
             <textarea
+              ref={sourceTextareaRef}
               value={source}
               onChange={(e) => {
                 setSource(e.target.value)
                 setDismissedError('')
+                setActiveHitInfo('')
               }}
               spellCheck={false}
               placeholder="粘贴包含手机号、邮箱、证件号或日志密钥的文本…"
@@ -212,7 +256,46 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
             <PaneHeader
               title="脱敏结果（可安全分享）"
               badge={result.ok ? `已遮盖 ${result.totalHits} 处` : undefined}
+              actions={
+                source ? (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    icon={
+                      copiedKey === 'audit' ? (
+                        <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                      ) : (
+                        <Copy className="w-3 h-3" strokeWidth={1.75} />
+                      )
+                    }
+                    onClick={() => void copyText(auditSummary, 'audit', '已复制脱敏核对摘要（不含敏感原文）')}
+                  >
+                    {copiedKey === 'audit' ? '已复制摘要' : '复制核对摘要'}
+                  </Button>
+                ) : undefined
+              }
             />
+            {source && result.ok && (
+              <div className="shrink-0 px-3 py-2 border-b border-separator/60 bg-list/30 space-y-1.5 text-caption">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {result.totalHits > 0 ? (
+                    <>
+                      <span className="text-tertiary">点击分类跳转定位：</span>
+                      {result.breakdown
+                        .filter((b) => b.count > 0)
+                        .map((b) => (
+                          <FilterChip key={b.label} active={false} count={b.count} onClick={() => cycleCategoryHit(b.label)}>
+                            {b.label}
+                          </FilterChip>
+                        ))}
+                    </>
+                  ) : (
+                    <span className="text-secondary">{auditSummary}</span>
+                  )}
+                </div>
+                {activeHitInfo && <div className="text-accent font-mono">{activeHitInfo}</div>}
+              </div>
+            )}
             <CodeBlockViewer
               code={result.ok ? result.text : ''}
               language="plaintext"

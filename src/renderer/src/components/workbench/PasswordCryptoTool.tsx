@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Check,
   Copy,
+  Eye,
+  EyeOff,
   FileUp,
   Fingerprint,
   KeyRound,
@@ -11,6 +13,11 @@ import {
   ShieldCheck,
   Unlock
 } from 'lucide-react'
+import {
+  buildAesInputFingerprint,
+  isAesEnvelopeFresh,
+  type AesResultEnvelope
+} from '@shared/waveEBuiltinHelpers'
 import { Button, IconButton, SegmentedControl, Slider, Switch, TextField } from '../../ui'
 import {
   computeHashHex,
@@ -68,8 +75,22 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   // AES-256-GCM state
   const [aesInput, setAesInput] = useState('')
   const [aesPassphrase, setAesPassphrase] = useState('')
-  const [aesOutput, setAesOutput] = useState('')
+  const [aesResult, setAesResult] = useState<AesResultEnvelope | null>(null)
+  const [showPlaintext, setShowPlaintext] = useState(true)
   const [aesBusy, setAesBusy] = useState(false)
+
+  const aesFresh = isAesEnvelopeFresh(aesResult, aesInput, aesPassphrase)
+  const validAesOutput = aesFresh && aesResult ? aesResult.value : ''
+  const aesOutputTitle = !aesFresh || !aesResult
+    ? '输出结果'
+    : aesResult.mode === 'encrypt'
+      ? '本次密文'
+      : '本次解密明文'
+  const aesCopyLabel = !aesFresh || !aesResult
+    ? '复制结果'
+    : aesResult.mode === 'encrypt'
+      ? '复制本次密文'
+      : '复制本次明文'
 
   // Hash & HMAC state
   const [hashInput, setHashInput] = useState('MarkVault 离线安全校验')
@@ -141,11 +162,13 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   const handleAesEncrypt = async () => {
     setError('')
     setAesBusy(true)
+    const fp = buildAesInputFingerprint(aesInput, aesPassphrase)
     try {
       const out = await encryptAesGcm(aesInput, aesPassphrase)
-      setAesOutput(out)
+      setAesResult({ mode: 'encrypt', value: out, fingerprint: fp })
       tool.onToast('已完成 AES-256-GCM 离线加密', 'success')
     } catch (err) {
+      setAesResult(null)
       setError(formatWorkbenchError(err, '加密失败'))
     } finally {
       setAesBusy(false)
@@ -155,12 +178,15 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   const handleAesDecrypt = async () => {
     setError('')
     setAesBusy(true)
+    const fp = buildAesInputFingerprint(aesInput, aesPassphrase)
     try {
       const out = await decryptAesGcm(aesInput, aesPassphrase)
-      setAesOutput(out)
+      setAesResult({ mode: 'decrypt', value: out, fingerprint: fp })
+      setShowPlaintext(true)
       tool.onToast('已完成 AES-256-GCM 解密', 'success')
     } catch (err) {
-      setError(formatWorkbenchError(err, '解密失败'))
+      setAesResult(null)
+      setError(formatWorkbenchError(err, '解密失败（口令错误或密文损坏，已清空旧结果）'))
     } finally {
       setAesBusy(false)
     }
@@ -222,11 +248,28 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 : `已生成 ${ids.length} 条 ${idKind.toUpperCase()}`}
         </span>
       }
+      onCopyResult={() => {
+        if (tab === 'aes') {
+          if (validAesOutput) {
+            void copyQuick(validAesOutput, 'aes-shortcut', `已${aesCopyLabel}`)
+          } else {
+            tool.onToast('当前无有效的新加解密结果可复制', 'info')
+          }
+        }
+      }}
       actions={
         tab === 'password' ? (
           <TextResultActions compact text={allPasswordsText} title="随机密码列表" tool={tool} language="text" copyLabel="复制全部" />
         ) : tab === 'aes' ? (
-          <TextResultActions compact text={aesOutput} title="AES 加解密结果" tool={tool} language="text" disabled={!aesOutput} />
+          <TextResultActions
+            compact
+            text={validAesOutput}
+            title={aesOutputTitle}
+            tool={tool}
+            language="text"
+            copyLabel={aesCopyLabel}
+            disabled={!aesFresh}
+          />
         ) : tab === 'ids' ? (
           <TextResultActions compact text={allIdsText} title={`${idKind.toUpperCase()} 列表`} tool={tool} language="text" copyLabel="复制全部" />
         ) : undefined
@@ -376,7 +419,10 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 controlSize="sm"
                 type="password"
                 value={aesPassphrase}
-                onChange={(e) => setAesPassphrase(e.target.value)}
+                onChange={(e) => {
+                  setAesPassphrase(e.target.value)
+                  setAesResult(null)
+                }}
                 placeholder="输入加解密口令（本地 PBKDF2 派生）"
               />
             </div>
@@ -408,9 +454,22 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                   title="原文 / MV1 密文"
                   actions={
                     <div className="flex items-center gap-1">
-                      <PasteClipboardButton onPaste={setAesInput} onToast={tool.onToast} />
+                      <PasteClipboardButton
+                        onPaste={(next) => {
+                          setAesInput(next)
+                          setAesResult(null)
+                        }}
+                        onToast={tool.onToast}
+                      />
                       {aesInput && (
-                        <Button size="xs" variant="plain" onClick={() => setAesInput('')}>
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          onClick={() => {
+                            setAesInput('')
+                            setAesResult(null)
+                          }}
+                        >
                           清空
                         </Button>
                       )}
@@ -419,7 +478,10 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 />
                 <textarea
                   value={aesInput}
-                  onChange={(e) => setAesInput(e.target.value)}
+                  onChange={(e) => {
+                    setAesInput(e.target.value)
+                    setAesResult(null)
+                  }}
                   placeholder="粘贴需要加密的配置/密钥原文，或粘贴 MV1:... 密文用于解密"
                   className={workbenchFlushEditorClass}
                 />
@@ -428,26 +490,51 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             second={
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <PaneHeader
-                  title="输出结果"
+                  title={aesOutputTitle}
                   actions={
-                    aesOutput ? (
-                      <Button
-                        size="xs"
-                        variant="plain"
-                        onClick={() => {
-                          setAesInput(aesOutput)
-                          tool.onToast('已将结果回填至左侧输入区', 'info')
-                        }}
-                      >
-                        回填左侧
-                      </Button>
+                    aesFresh && aesResult ? (
+                      <div className="flex items-center gap-1">
+                        {aesResult.mode === 'decrypt' && (
+                          <Button
+                            size="xs"
+                            variant="plain"
+                            icon={
+                              showPlaintext ? (
+                                <EyeOff className="w-3 h-3" strokeWidth={1.75} />
+                              ) : (
+                                <Eye className="w-3 h-3" strokeWidth={1.75} />
+                              )
+                            }
+                            onClick={() => setShowPlaintext((v) => !v)}
+                          >
+                            {showPlaintext ? '隐藏明文' : '显示明文'}
+                          </Button>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          onClick={() => {
+                            setAesInput(aesResult.value)
+                            setAesResult(null)
+                            tool.onToast('已将结果回填至左侧输入区', 'info')
+                          }}
+                        >
+                          回填左侧
+                        </Button>
+                      </div>
                     ) : undefined
                   }
                 />
                 <textarea
                   readOnly
-                  value={aesOutput}
-                  placeholder="点击上方加密或解密后显示结果"
+                  value={
+                    !aesFresh || !aesResult
+                      ? ''
+                      : aesResult.mode === 'decrypt' && !showPlaintext
+                        ? '••••••••••••••••（明文已收起，点击上方「显示明文」查看）'
+                        : aesResult.value
+                  }
+                  placeholder="点击上方加密或解密后显示本次结果（修改输入或口令会自动失效旧结果）"
                   className={workbenchFlushEditorClass}
                 />
               </div>

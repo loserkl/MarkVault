@@ -7,11 +7,14 @@ import {
   FileUp,
   Image as ImageIcon,
   Mail,
+  NotebookPen,
   QrCode,
+  ShieldAlert,
   Trash2,
   UserSquare2,
   Wifi
 } from 'lucide-react'
+import { buildQrInsertDefaults, isQrRenderFresh } from '@shared/waveEBuiltinHelpers'
 import {
   Button,
   IconButton,
@@ -109,6 +112,10 @@ export default function QrTool(tool: WorkbenchToolProps) {
 
   const [preview, setPreview] = useState('')
   const [svgMarkup, setSvgMarkup] = useState('')
+  const [generatedKey, setGeneratedKey] = useState('')
+  const [showInsertConfirm, setShowInsertConfirm] = useState(false)
+  const [insertCaption, setInsertCaption] = useState('')
+  const [insertingNote, setInsertingNote] = useState(false)
 
   // Decode mode
   const [sourceImage, setSourceImage] = useState('')
@@ -169,17 +176,41 @@ export default function QrTool(tool: WorkbenchToolProps) {
   ])
 
   const payloadBytes = useMemo(() => new TextEncoder().encode(compiledPayload).length, [compiledPayload])
+  const currentRenderKey = useMemo(
+    () =>
+      `${compiledPayload}|${size}|${margin}|${level}|${presetId}|${transparentBg ? 1 : 0}|${logoDataUrl.length}|${monogram}|${caption}`,
+    [compiledPayload, size, margin, level, presetId, transparentBg, logoDataUrl, monogram, caption]
+  )
+  const qrFresh = useMemo(
+    () => isQrRenderFresh(generatedKey, currentRenderKey, Boolean(preview), error),
+    [generatedKey, currentRenderKey, preview, error]
+  )
+  const insertDefaults = useMemo(
+    () =>
+      buildQrInsertDefaults({
+        builder,
+        rawText,
+        wifiSsid,
+        vcardName,
+        contactTarget,
+        customCaption: caption
+      }),
+    [builder, rawText, wifiSsid, vcardName, contactTarget, caption]
+  )
 
-  // Real-time debounced QR generation (120ms, never clears preview while editing!)
+  // Real-time debounced QR generation (120ms, clears freshness on failure so stale QR can never be inserted!)
   useEffect(() => {
     if (mode !== 'generate') return
     if (!compiledPayload.trim()) {
       setPreview('')
       setSvgMarkup('')
+      setGeneratedKey('')
       setError('')
+      setShowInsertConfirm(false)
       return
     }
     const request = ++genSeq.current
+    const targetKey = currentRenderKey
     const timer = window.setTimeout(async () => {
       try {
         const { png, svg } = await renderStyledQrAssets({
@@ -197,16 +228,68 @@ export default function QrTool(tool: WorkbenchToolProps) {
         if (genSeq.current !== request) return
         setPreview(png)
         setSvgMarkup(svg)
+        setGeneratedKey(targetKey)
         setError('')
       } catch (err) {
         if (genSeq.current === request) {
+          setGeneratedKey('')
+          setShowInsertConfirm(false)
           const msg = formatWorkbenchError(err, '生成二维码失败')
           setError(/too big|too long|cannot contain/i.test(msg) ? '内容超过二维码容量上限，请精简文本或降低纠错级别' : msg)
         }
       }
     }, 120)
     return () => window.clearTimeout(timer)
-  }, [mode, compiledPayload, size, margin, level, activePreset, transparentBg, logoDataUrl, monogram, caption])
+  }, [mode, compiledPayload, currentRenderKey, size, margin, level, activePreset, transparentBg, logoDataUrl, monogram, caption])
+
+  const openInsertPreview = () => {
+    if (!qrFresh) {
+      tool.onToast('当前二维码尚未生成完成或存在错误，请先修正内容后再插入', 'info')
+      return
+    }
+    setInsertCaption(insertDefaults.defaultCaption)
+    setShowInsertConfirm(true)
+  }
+
+  const confirmInsertQrToNote = async () => {
+    if (!qrFresh || !preview || insertingNote) return
+    if (!tool.hasActiveNote) {
+      tool.onToast('请先在主窗口打开一篇可编辑的笔记', 'info')
+      return
+    }
+    setInsertingNote(true)
+    try {
+      const base64 = preview.includes(',') ? preview.slice(preview.indexOf(',') + 1) : preview
+      const safeCaption = insertCaption.trim() || insertDefaults.defaultCaption
+      const res = await window.api.insertPluginWithAttachments({
+        requestId: `qr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        markdownTemplate: `![${safeCaption}]({{QR_0}})\n\n*${safeCaption}*\n`,
+        attachments: [
+          {
+            placeholder: '{{QR_0}}',
+            dataBase64: base64,
+            fileName: `qr-${Date.now()}.png`,
+            mimeType: 'image/png'
+          }
+        ]
+      })
+      if (res.ok) {
+        setShowInsertConfirm(false)
+        tool.onToast(
+          tool.activeNoteTitle
+            ? `已将二维码插入《${tool.activeNoteTitle}》`
+            : '已将二维码插入当前笔记',
+          'success'
+        )
+      } else {
+        tool.onToast(res.error || '插入失败，请重试', 'info')
+      }
+    } catch (err) {
+      tool.onToast(formatWorkbenchError(err, '插入二维码失败'), 'error')
+    } finally {
+      setInsertingNote(false)
+    }
+  }
 
   const decodeImage = useCallback(async (read: () => Promise<string>) => {
     const request = ++decodeSeq.current
@@ -489,6 +572,40 @@ export default function QrTool(tool: WorkbenchToolProps) {
         badge={<span className="text-caption text-tertiary font-normal tabular-nums">{size} px · {logoDataUrl || monogram.trim() ? 'H 级纠错' : `${level} 级纠错`}</span>}
       />
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll flex flex-col items-center justify-center p-5 bg-subtle/40 gap-4">
+        {showInsertConfirm && qrFresh && preview && (
+          <div className="w-full max-w-sm rounded-xl border border-accent/40 bg-elevated p-3 space-y-2.5 text-caption">
+            <div className="font-semibold text-primary">
+              确认插入{tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}
+            </div>
+            <TextField
+              controlSize="sm"
+              label="图片说明（可编辑）"
+              value={insertCaption}
+              onChange={(e) => setInsertCaption(e.target.value)}
+              placeholder="输入说明文字…"
+            />
+            {insertDefaults.securityNotice && (
+              <div className="flex items-start gap-1.5 rounded-lg bg-warning-soft/50 border border-warning/30 p-2 text-warning">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.75} />
+                <span>{insertDefaults.securityNotice}</span>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-1.5">
+              <Button size="xs" variant="plain" onClick={() => setShowInsertConfirm(false)}>
+                取消
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                loading={insertingNote}
+                disabled={!tool.hasActiveNote}
+                onClick={() => void confirmInsertQrToNote()}
+              >
+                确认插入
+              </Button>
+            </div>
+          </div>
+        )}
         {preview ? (
           <>
             <div
@@ -714,7 +831,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
             <Button
               size="sm"
               variant="secondary"
-              disabled={!svgMarkup}
+              disabled={!qrFresh || !svgMarkup}
               onClick={() => {
                 downloadLocalFile(new Blob([svgMarkup], { type: 'image/svg+xml' }), 'MarkVault-QR.svg')
                 tool.onToast('SVG 矢量二维码已保存', 'success')
@@ -725,7 +842,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
             <Button
               size="sm"
               variant="secondary"
-              disabled={!preview}
+              disabled={!qrFresh}
               icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 downloadLocalFile(imageUrlToBlob(preview), 'MarkVault-QR.png')
@@ -736,8 +853,17 @@ export default function QrTool(tool: WorkbenchToolProps) {
             </Button>
             <Button
               size="sm"
+              variant="secondary"
+              disabled={!qrFresh || !tool.hasActiveNote}
+              icon={<NotebookPen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={openInsertPreview}
+            >
+              {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入二维码到笔记'}
+            </Button>
+            <Button
+              size="sm"
               variant="primary"
-              disabled={!preview}
+              disabled={!qrFresh}
               icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={copyQrPng}
             >

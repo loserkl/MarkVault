@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowLeftRight,
   ChevronDown,
   Download,
@@ -10,6 +11,7 @@ import {
   Trash2,
   WrapText
 } from 'lucide-react'
+import { inspectDataConversionDiff } from '@shared/waveEBuiltinHelpers'
 import {
   Button,
   Checkbox,
@@ -127,6 +129,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
   const [outputText, setOutputText] = useState('')
   const [parsedPreview, setParsedPreview] = useState<DataValue | null>(null)
   const [outputView, setOutputView] = useState<'code' | 'table' | 'edit'>('code')
+  const [showDiffCheck, setShowDiffCheck] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [error, setError] = useState('')
 
@@ -208,8 +211,24 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
     }
   }, [parsedPreview, flatten])
 
+  const conversionDiff = useMemo(() => {
+    if (parsedPreview === null) return { issues: [], summary: '请先执行转换后核对差异' }
+    try {
+      const raw = asDataRows(unwrapTabularRecords(parsedPreview))
+      const rows = flatten ? flattenDataRows(raw) : raw
+      return inspectDataConversionDiff({
+        sourceRows: rows as Array<Record<string, unknown>>,
+        targetFormat
+      })
+    } catch {
+      return { issues: [], summary: '当前数据结构非表格行数组，无需行列差异核对' }
+    }
+  }, [parsedPreview, flatten, targetFormat])
+
   const handleFile = async (file: File, sheetIdx = 0) => {
     setError('')
+    setParsedPreview(null)
+    setOutputText('')
     try {
       const loaded = await readLocalDataFile(file, sheetIdx)
       setSourceFormat(loaded.format)
@@ -343,6 +362,15 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
         }
         actions={
           <div className="flex items-center gap-1">
+            <Button
+              size="xs"
+              variant={showDiffCheck ? 'primary' : 'secondary'}
+              disabled={!parsedPreview}
+              icon={<AlertTriangle className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => setShowDiffCheck((v) => !v)}
+            >
+              检查转换差异{conversionDiff.issues.length > 0 ? ` (${conversionDiff.issues.length})` : ''}
+            </Button>
             <SegmentedControl<'code' | 'table' | 'edit'>
               size="sm"
               value={outputView}
@@ -361,6 +389,19 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           </div>
         }
       />
+
+      {showDiffCheck && parsedPreview && (
+        <div className="shrink-0 max-h-40 overflow-y-auto mv-thin-scroll border-b border-separator/70 bg-warning-soft/30 px-3.5 py-2.5 space-y-1.5 text-caption">
+          <div className="font-semibold text-primary">{conversionDiff.summary}</div>
+          {conversionDiff.issues.length > 0 && (
+            <ul className="space-y-1 text-secondary">
+              {conversionDiff.issues.map((issue, idx) => (
+                <li key={`${issue.field}-${issue.kind}-${idx}`}>• {issue.detail}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {outputView === 'table' ? (
         previewTable ? (

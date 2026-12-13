@@ -1,7 +1,12 @@
 // 颜色输入先解析成 RGB，再用于格式转换、色阶和对比度计算。
 import { useMemo, useState } from 'react'
-import { ArrowLeftRight, Check, Copy, Palette, Pipette } from 'lucide-react'
-import { Button, Slider, TextField } from '../../ui'
+import { ArrowLeftRight, BookmarkPlus, Check, Copy, Palette, Pipette, Trash2 } from 'lucide-react'
+import {
+  createSavedContrastGroup,
+  formatContrastGroupsMarkdown,
+  type SavedContrastGroup
+} from '@shared/waveEBuiltinHelpers'
+import { Button, IconButton, Slider, TextField } from '../../ui'
 import {
   CURATED_COLOR_SWATCHES,
   DEFAULT_BG_HEX,
@@ -24,17 +29,41 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
   const [inputText, setInputText] = useState(DEFAULT_COLOR_HEX)
   const [rgb, setRgb] = useState(() => parseColorInput(DEFAULT_COLOR_HEX)!)
   const [bgHex, setBgHex] = useState(DEFAULT_BG_HEX)
+  const [bgError, setBgError] = useState(false)
+  const [pairName, setPairName] = useState('正文默认')
+  const [savedGroups, setSavedGroups] = useState<SavedContrastGroup[]>([])
   const [gradEndHex, setGradEndHex] = useState(DEFAULT_GRADIENT_END_HEX)
   const [gradAngle, setGradAngle] = useState(135)
   const [inputError, setInputError] = useState(false)
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
 
   const formats = useMemo(() => formatColorAll(rgb), [rgb])
-  const bgRgb = useMemo(() => parseColorInput(bgHex) ?? { r: 255, g: 255, b: 255 }, [bgHex])
+  const parsedBgRgb = useMemo(() => parseColorInput(bgHex), [bgHex])
+  const bgRgb = parsedBgRgb ?? { r: 255, g: 255, b: 255 }
   const contrast = useMemo(() => wcagContrastRatio(rgb, bgRgb), [bgRgb, rgb])
   const shades = useMemo(() => generateShadeScale(rgb), [rgb])
   const harmonies = useMemo(() => generateColorHarmonies(rgb), [rgb])
   const gradientCss = `background: linear-gradient(${gradAngle}deg, ${formats.hex} 0%, ${gradEndHex} 100%);`
+  const canSavePair = !inputError && !bgError && Boolean(inputText.trim()) && Boolean(parsedBgRgb)
+  const savedGroupsMarkdown = useMemo(() => formatContrastGroupsMarkdown(savedGroups), [savedGroups])
+
+  const applyBgRaw = (raw: string) => {
+    setBgHex(raw)
+    setBgError(Boolean(raw.trim()) && !parseColorInput(raw))
+  }
+
+  const handleSaveContrastPair = () => {
+    if (!canSavePair) return
+    const next = createSavedContrastGroup({
+      id: `pair-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: pairName,
+      fgHex: formats.hex,
+      bgHex: rgbToHexColor(bgRgb),
+      ratio: contrast
+    })
+    setSavedGroups((prev) => [next, ...prev])
+    tool.onToast(`已保存对比度配色组「${next.name}」`, 'success')
+  }
 
   const applyHexOrRaw = (raw: string) => {
     setInputText(raw)
@@ -241,10 +270,20 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                   <input
                     type="color"
                     value={rgbToHexColor(bgRgb)}
-                    onChange={(e) => setBgHex(e.target.value.toUpperCase())}
+                    onChange={(e) => applyBgRaw(e.target.value.toUpperCase())}
                     className="h-6 w-6 rounded-sm border border-separator cursor-pointer"
                   />
                 </label>
+                <div className="w-24">
+                  <TextField
+                    controlSize="sm"
+                    value={bgHex}
+                    onChange={(e) => applyBgRaw(e.target.value)}
+                    placeholder={DEFAULT_BG_HEX}
+                    error={bgError ? '背景色无效' : undefined}
+                    className="font-mono"
+                  />
+                </div>
                 <Button
                   size="xs"
                   variant="plain"
@@ -252,7 +291,7 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                   onClick={() => {
                     const prevFg = formats.hex
                     applyHexOrRaw(rgbToHexColor(bgRgb))
-                    setBgHex(prevFg)
+                    applyBgRaw(prevFg)
                   }}
                 >
                   互换
@@ -278,6 +317,77 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                 AAA {contrast >= 7 ? '通过' : '未达标'}
               </span>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-separator/60">
+              <div className="flex-1 min-w-[120px]">
+                <TextField
+                  controlSize="sm"
+                  value={pairName}
+                  onChange={(e) => setPairName(e.target.value)}
+                  placeholder="用途名称（如 正文默认）"
+                />
+              </div>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!canSavePair}
+                icon={<BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={handleSaveContrastPair}
+              >
+                保存这一组
+              </Button>
+            </div>
+            {!canSavePair && (
+              <div className="text-caption text-danger">
+                {inputError && bgError
+                  ? '前景色与背景色均无效，请修正后再保存'
+                  : inputError
+                    ? '前景色输入无效，请修正后再保存'
+                    : '背景色输入无效，请修正后再保存'}
+              </div>
+            )}
+            {savedGroups.length > 0 && (
+              <div className="space-y-1.5 pt-1 border-t border-separator/60">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-caption font-semibold text-secondary">已保存对比度配色组 ({savedGroups.length})</span>
+                  <TextResultActions
+                    compact
+                    text={savedGroupsMarkdown}
+                    title="配色对比度规范表"
+                    tool={tool}
+                    language=""
+                    copyLabel="复制规范表"
+                  />
+                </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto mv-thin-scroll">
+                  {savedGroups.map((g) => (
+                    <div
+                      key={g.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-window/80 border border-separator/60 px-2.5 py-1.5 text-caption"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="px-1.5 py-0.5 rounded-sm font-mono font-semibold border border-separator/60 shrink-0"
+                          style={{ backgroundColor: g.bgHex, color: g.fgHex }}
+                        >
+                          Aa
+                        </span>
+                        <span className="font-medium text-primary truncate">{g.name}</span>
+                        <span className="font-mono text-tertiary shrink-0">
+                          {g.fgHex} / {g.bgHex} · {g.ratio}:1
+                        </span>
+                      </div>
+                      <IconButton
+                        size="xs"
+                        label="删除配色组"
+                        onClick={() => setSavedGroups((prev) => prev.filter((item) => item.id !== g.id))}
+                      >
+                        <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                      </IconButton>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3 min-w-0">

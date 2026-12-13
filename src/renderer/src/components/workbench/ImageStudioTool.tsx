@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, Copy, Download, FileUp, Image as ImageIcon } from 'lucide-react'
+import { ClipboardPaste, Copy, Download, FileUp, Image as ImageIcon, NotebookPen } from 'lucide-react'
+import { isImageRenderFresh } from '@shared/waveEBuiltinHelpers'
 import { Button, SegmentedControl, Slider, Switch, TextField } from '../../ui'
 import { imageUrlToBlob } from './imageUtils'
 import {
@@ -24,7 +25,9 @@ const MAX_IMAGE_PIXELS = 16 * 1024 * 1024
 const MAX_IMAGE_SIDE = 8192
 
 interface ImageSource {
+  token: number
   bitmap: ImageBitmap
+  originalUrl: string
   name: string
   bytes: number
 }
@@ -39,8 +42,15 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
   const [watermarkTiled, setWatermarkTiled] = useState(true)
   const settings = useMemo(() => ({ format, quality, scalePct, watermarkText, watermarkTiled }),
     [format, quality, scalePct, watermarkText, watermarkTiled])
-  const [output, setOutput] = useState<{ blob: Blob; width: number; height: number; source: ImageSource; settings: typeof settings } | null>(null)
+  const settingsKey = useMemo(
+    () => `${format}|${quality}|${scalePct}|${watermarkText}|${watermarkTiled ? 1 : 0}`,
+    [format, quality, scalePct, watermarkText, watermarkTiled]
+  )
+  const [output, setOutput] = useState<{ blob: Blob; width: number; height: number; sourceToken: number; settingsKey: string; source: ImageSource; settings: typeof settings } | null>(null)
   const [previewUrl, setPreviewUrl] = useState('')
+  const [previewSide, setPreviewSide] = useState<'processed' | 'original'>('processed')
+  const [zoom100, setZoom100] = useState(false)
+  const [insertingNote, setInsertingNote] = useState(false)
   const [error, setError] = useState('')
   const [renderError, setRenderError] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -49,7 +59,10 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
 
   useEffect(() => () => {
     generation.current++
-    sourceRef.current?.bitmap.close()
+    if (sourceRef.current) {
+      sourceRef.current.bitmap.close()
+      URL.revokeObjectURL(sourceRef.current.originalUrl)
+    }
   }, [])
 
   const loadFile = useCallback(async (file: File) => {
@@ -67,9 +80,21 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
         bitmap.close()
         throw new Error('图片过大，请先缩小至 1600 万像素以内，且边长不超过 8192 像素')
       }
-      const next = { bitmap, name: file.name.replace(/\.[^.]+$/, '') || 'image', bytes: file.size }
-      sourceRef.current?.bitmap.close()
+      const originalUrl = URL.createObjectURL(file)
+      const next: ImageSource = {
+        token: request,
+        bitmap,
+        originalUrl,
+        name: file.name.replace(/\.[^.]+$/, '') || 'image',
+        bytes: file.size
+      }
+      if (sourceRef.current) {
+        sourceRef.current.bitmap.close()
+        URL.revokeObjectURL(sourceRef.current.originalUrl)
+      }
       sourceRef.current = next
+      setPreviewSide('processed')
+      setZoom100(false)
       setSource(next)
     } catch (err) {
       if (generation.current === request) setError(formatWorkbenchError(err, '读取图片失败'))
@@ -165,7 +190,15 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
             setRenderError('无法导出所选格式，请尝试其他格式或减小尺寸')
             return
           }
-          setOutput({ blob, width: targetW, height: targetH, source, settings })
+          setOutput({
+            blob,
+            width: targetW,
+            height: targetH,
+            sourceToken: source.token,
+            settingsKey,
+            source,
+            settings
+          })
         }, format, format === 'image/png' ? undefined : quality / 100)
       } catch (err) {
         setRenderError(formatWorkbenchError(err, '处理图片失败'))
@@ -177,10 +210,10 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
       active = false
       window.clearTimeout(timer)
     }
-  }, [source, settings, format, quality, scalePct, watermarkText, watermarkTiled])
+  }, [source, settings, settingsKey, format, quality, scalePct, watermarkText, watermarkTiled])
 
-  const preview = output?.source === source ? output : null
-  const result = !reading && preview?.settings === settings ? preview : null
+  const preview = output?.sourceToken === source?.token ? output : null
+  const result = !reading && source && isImageRenderFresh(preview, source.token, settingsKey) ? preview : null
   useEffect(() => {
     if (!preview) { setPreviewUrl(''); return }
     const url = URL.createObjectURL(preview.blob)
@@ -190,11 +223,60 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
 
   const reset = () => {
     generation.current++
-    sourceRef.current?.bitmap.close()
+    if (sourceRef.current) {
+      sourceRef.current.bitmap.close()
+      URL.revokeObjectURL(sourceRef.current.originalUrl)
+    }
     sourceRef.current = null
     setSource(null)
     setReading(false)
     setError('')
+  }
+
+  const insertAsAttachment = async () => {
+    if (!result || insertingNote) return
+    if (!tool.hasActiveNote) {
+      tool.onToast('请先在主窗口打开一篇可编辑的笔记', 'info')
+      return
+    }
+    setInsertingNote(true)
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('读取处理后图片失败'))
+        reader.readAsDataURL(result.blob)
+      })
+      const base64 = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl
+      const ext = EXT_BY_MIME[result.settings.format]
+      const fileName = `${result.source.name}-${result.width}x${result.height}.${ext}`
+      const res = await window.api.insertPluginWithAttachments({
+        requestId: `img-studio-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        markdownTemplate: `![${result.source.name} (${result.width}×${result.height})]({{IMG_0}})\n`,
+        attachments: [
+          {
+            placeholder: '{{IMG_0}}',
+            dataBase64: base64,
+            fileName,
+            mimeType: result.settings.format
+          }
+        ]
+      })
+      if (res.ok) {
+        tool.onToast(
+          tool.activeNoteTitle
+            ? `已作为附件插入《${tool.activeNoteTitle}》（原图未改动）`
+            : '已作为附件插入当前笔记（原图未改动）',
+          'success'
+        )
+      } else {
+        tool.onToast(res.error || '插入附件失败，结果已保留', 'info')
+      }
+    } catch (err) {
+      tool.onToast(formatWorkbenchError(err, '插入附件失败'), 'error')
+    } finally {
+      setInsertingNote(false)
+    }
   }
 
   const copyImage = async () => {
@@ -330,6 +412,17 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
         <Button size="sm" variant="plain" disabled={!result} icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void copyBase64()}>
           复制 Base64
         </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!result || !tool.hasActiveNote || insertingNote}
+          loading={insertingNote}
+          icon={<NotebookPen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+          onClick={() => void insertAsAttachment()}
+          title={tool.hasActiveNote ? '将当前已编码的新图作为笔记附件插入（不覆盖原文件）' : '请先在主窗口打开一篇可编辑笔记'}
+        >
+          {tool.activeNoteTitle ? `作为附件插入《${tool.activeNoteTitle}》` : '作为附件插入笔记'}
+        </Button>
         <Button size="sm" variant="primary" disabled={!result}
           icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
           onClick={() => result && downloadLocalFile(result.blob, `${result.source.name}.${EXT_BY_MIME[result.settings.format]}`)}>
@@ -357,12 +450,30 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
           }
         }}
       >
-        {preview && previewUrl ? (
+        {source && preview && previewUrl ? (
           <div className="flex flex-col items-center gap-3 max-w-full">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <SegmentedControl<'processed' | 'original'>
+                size="sm"
+                value={previewSide}
+                onChange={setPreviewSide}
+                options={[
+                  { value: 'processed', label: result ? `处理后 (${result.width}×${result.height})` : '重新编码中…' },
+                  { value: 'original', label: `原图 (${source.bitmap.width}×${source.bitmap.height})` }
+                ]}
+              />
+              <Button
+                size="xs"
+                variant={zoom100 ? 'primary' : 'secondary'}
+                onClick={() => setZoom100((v) => !v)}
+              >
+                {zoom100 ? '100% 原像素' : '适应窗口'}
+              </Button>
+            </div>
             <img
-              src={previewUrl}
-              alt="处理预览"
-              className={`max-h-[60vh] max-w-full object-contain rounded-xl border border-separator-strong shadow-card ${
+              src={previewSide === 'original' ? source.originalUrl : previewUrl}
+              alt={previewSide === 'original' ? '原图预览' : '处理后预览'}
+              className={`${zoom100 ? 'max-w-none' : 'max-h-[56vh] max-w-full object-contain'} rounded-xl border border-separator-strong shadow-card ${
                 format === 'image/png' ? 'mv-thumb-checker' : 'bg-window'
               }`}
             />

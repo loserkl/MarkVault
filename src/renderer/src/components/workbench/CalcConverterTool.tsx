@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Calculator, Check, Copy, Globe2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { BookMarked, Calculator, Check, Copy, Globe2, X } from 'lucide-react'
+import { extractScratchpadDependencyTrace } from '@shared/waveEBuiltinHelpers'
 import { Button, SegmentedControl, TextField } from '../../ui'
 import {
   addDaysToIsoDate,
@@ -63,7 +64,33 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
 
   // Scratchpad
   const [sheet, setSheet] = useState(SAMPLE_SCRATCHPAD)
+  const [tracePreview, setTracePreview] = useState<{ lineNo: number; markdown: string } | null>(null)
+  const sheetTextareaRef = useRef<HTMLTextAreaElement>(null)
   const evalResult = useMemo(() => evaluateScratchpad(sheet), [sheet])
+
+  const jumpToSheetLine = (lineNumber: number) => {
+    const ta = sheetTextareaRef.current
+    if (!ta) return
+    const lines = sheet.split('\n')
+    let start = 0
+    for (let i = 0; i < Math.min(lineNumber - 1, lines.length); i++) {
+      start += lines[i].length + 1
+    }
+    const len = lines[lineNumber - 1]?.length ?? 0
+    ta.focus()
+    ta.setSelectionRange(start, start + len)
+    ta.scrollTop = Math.max(0, (lineNumber - 1) * 20 - ta.clientHeight / 3)
+  }
+
+  const handleExtractLineTrace = (lineNumber: number) => {
+    const res = extractScratchpadDependencyTrace(evalResult.lines, lineNumber)
+    if (!res.ok) {
+      jumpToSheetLine(res.errorLineNumber)
+      tool.onToast(res.error, 'error')
+      return
+    }
+    setTracePreview({ lineNo: lineNumber, markdown: res.markdown })
+  }
 
   // Bases & Storage
   const [baseInput, setBaseInput] = useState('255')
@@ -176,6 +203,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                 }
               />
               <textarea
+                ref={sheetTextareaRef}
                 value={sheet}
                 onChange={(e) => setSheet(e.target.value)}
                 placeholder="例如：price = 199↵price * 3 - 10%"
@@ -185,16 +213,22 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
           }
           second={
             <div className="flex-1 min-h-0 flex flex-col bg-sidebar/40 overflow-hidden">
-              <PaneHeader title="实时结果（点击单行即复制）" badge={`汇总 ${formatCalcNumber(evalResult.total)}`} />
+              <PaneHeader title="实时结果（点击单行复制，可摘录依赖过程）" badge={`汇总 ${formatCalcNumber(evalResult.total)}`} />
               <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-1.5">
                 {evalResult.lines.map((line) => (
                   <div
                     key={line.lineNumber}
                     data-composite-row
-                    onClick={() => line.value !== null && void copyQuick(String(line.value), `calc-${line.lineNumber}`)}
+                    onClick={() => {
+                      if (line.error) {
+                        jumpToSheetLine(line.lineNumber)
+                      } else if (line.value !== null) {
+                        void copyQuick(String(line.value), `calc-${line.lineNumber}`)
+                      }
+                    }}
                     className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-footnote ${
                       line.error
-                        ? 'bg-danger-soft/70 text-danger'
+                        ? 'bg-danger-soft/70 text-danger cursor-pointer'
                         : line.formatted
                           ? 'bg-elevated/70 border border-separator/60 hover:border-accent/60 cursor-pointer'
                           : 'text-tertiary'
@@ -202,13 +236,25 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                   >
                     <span className="font-mono text-caption text-tertiary shrink-0 w-6">#{line.lineNumber}</span>
                     {line.error ? (
-                      <span className="text-caption truncate">{line.error}</span>
+                      <span className="text-caption truncate flex-1">{line.error}（点击定位）</span>
                     ) : line.formatted ? (
                       <>
                         <span className="text-caption text-secondary truncate flex-1">
                           {line.variable ? `${line.variable} =` : ''}
                         </span>
                         <span className="font-mono font-semibold text-accent tabular-nums">{line.formatted}</span>
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          title="仅摘录本行及所需前置变量定义"
+                          icon={<BookMarked className="w-3 h-3" strokeWidth={1.75} />}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleExtractLineTrace(line.lineNumber)
+                          }}
+                        >
+                          摘录过程
+                        </Button>
                         {copiedKey === `calc-${line.lineNumber}` ? (
                           <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
                         ) : (
@@ -221,6 +267,36 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                   </div>
                 ))}
               </div>
+              {tracePreview && (
+                <div className="shrink-0 border-t border-separator bg-elevated/90 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-caption font-semibold text-primary">
+                      第 #{tracePreview.lineNo} 行计算过程（仅含依赖变量）
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <TextResultActions
+                        compact
+                        text={tracePreview.markdown}
+                        title="计算过程摘录"
+                        tool={tool}
+                        language=""
+                        copyLabel="复制过程"
+                      />
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        icon={<X className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => setTracePreview(null)}
+                      >
+                        收起
+                      </Button>
+                    </div>
+                  </div>
+                  <pre className="max-h-32 overflow-y-auto mv-thin-scroll rounded-lg bg-window border border-separator/70 p-2 text-caption font-mono text-primary whitespace-pre-wrap select-text">
+                    {tracePreview.markdown}
+                  </pre>
+                </div>
+              )}
             </div>
           }
         />
