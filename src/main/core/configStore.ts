@@ -1,7 +1,9 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import crypto from 'crypto'
 import { normalizeThemeMode } from '../../shared/theme'
+import { getAiProviderPreset } from '../../shared/aiPresets'
 import {
   clampIntervalMinutes,
   DEFAULT_INTERVAL_DAYS,
@@ -14,6 +16,8 @@ import {
 import type {
   AiConfig,
   AiConfigUpdate,
+  AiProfile,
+  AiProfileInput,
   AiProviderPreset,
   AppConfig,
   GitConfig,
@@ -115,11 +119,47 @@ interface PersistedAppConfig {
     provider: AiProviderPreset
     baseUrl: string
     model: string
+    savedModels?: string[]
     encryptedApiKey?: string
     keyEncryptedWithOs?: boolean
     temperature: number
     systemPrompt: string
   }
+  activeAiProfileId?: string
+  aiProfiles?: PersistedAiProfile[]
+}
+
+interface PersistedAiProfile {
+  id: string
+  name: string
+  provider: AiProviderPreset
+  baseUrl: string
+  model: string
+  savedModels?: string[]
+  encryptedApiKey?: string
+  keyEncryptedWithOs?: boolean
+  temperature: number
+  systemPrompt: string
+}
+
+const DEFAULT_AI_SYSTEM_PROMPT =
+  '你是 MarkVault 的写作与知识助理。请用凝练、富有文采与逻辑美感的中文回应，默认使用优雅的 Markdown 排版。'
+
+function sanitizeSavedModels(models: unknown, currentModel?: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (val: unknown) => {
+    if (typeof val !== 'string') return
+    const clean = val.trim()
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    out.push(clean)
+  }
+  if (Array.isArray(models)) {
+    for (const item of models) push(item)
+  }
+  if (currentModel) push(currentModel)
+  return out.slice(0, 64)
 }
 
 export function defaultGitConfig(): GitConfig {
@@ -454,39 +494,136 @@ export class ConfigStore {
     return this.getPrivacyNetworkConfig()
   }
 
-  public getAiConfig(): AiConfig {
+  private resolvePersistedAiProfiles(): { profiles: PersistedAiProfile[]; activeId: string } {
+    if (Array.isArray(this.data.aiProfiles) && this.data.aiProfiles.length > 0) {
+      const profiles = this.data.aiProfiles.map((p) => ({
+        id: p.id || 'default',
+        name: p.name?.trim() || getAiProviderPreset(p.provider || 'deepseek').label,
+        provider: p.provider || 'deepseek',
+        baseUrl: p.baseUrl ?? '',
+        model: p.model ?? '',
+        savedModels: sanitizeSavedModels(p.savedModels, p.model),
+        encryptedApiKey: p.encryptedApiKey,
+        keyEncryptedWithOs: p.keyEncryptedWithOs,
+        temperature: typeof p.temperature === 'number' ? p.temperature : 0.7,
+        systemPrompt: p.systemPrompt ?? DEFAULT_AI_SYSTEM_PROMPT
+      }))
+      const activeId =
+        this.data.activeAiProfileId && profiles.some((p) => p.id === this.data.activeAiProfileId)
+          ? this.data.activeAiProfileId
+          : profiles[0].id
+      return { profiles, activeId }
+    }
+
     const raw = this.data.aiConfig
-    return {
-      provider: raw?.provider ?? 'deepseek',
-      baseUrl: raw?.baseUrl ?? 'https://api.deepseek.com/v1',
-      model: raw?.model ?? 'deepseek-chat',
-      hasApiKey: Boolean(raw?.encryptedApiKey && raw.keyEncryptedWithOs),
+    const provider: AiProviderPreset = raw?.provider ?? 'deepseek'
+    const baseUrl = raw?.baseUrl ?? 'https://api.deepseek.com/v1'
+    const model = raw?.model ?? 'deepseek-chat'
+    const initial: PersistedAiProfile = {
+      id: 'default',
+      name: getAiProviderPreset(provider).label,
+      provider,
+      baseUrl,
+      model,
+      savedModels: sanitizeSavedModels(raw?.savedModels, model),
+      encryptedApiKey: raw?.encryptedApiKey,
+      keyEncryptedWithOs: raw?.keyEncryptedWithOs,
       temperature: raw?.temperature ?? 0.7,
-      systemPrompt:
-        raw?.systemPrompt ??
-        '你是 MarkVault 的写作与知识助理。请用凝练、富有文采与逻辑美感的中文回应，默认使用优雅的 Markdown 排版。'
+      systemPrompt: raw?.systemPrompt ?? DEFAULT_AI_SYSTEM_PROMPT
+    }
+    return { profiles: [initial], activeId: initial.id }
+  }
+
+  private toPublicAiProfile(raw: PersistedAiProfile): AiProfile {
+    return {
+      id: raw.id,
+      name: raw.name,
+      provider: raw.provider,
+      baseUrl: raw.baseUrl,
+      model: raw.model,
+      savedModels: sanitizeSavedModels(raw.savedModels, raw.model),
+      hasApiKey: Boolean(raw.encryptedApiKey && raw.keyEncryptedWithOs),
+      temperature: raw.temperature,
+      systemPrompt: raw.systemPrompt
     }
   }
 
-  public getDecryptedAiApiKey(): string {
-    const raw = this.data.aiConfig
-    if (!raw?.encryptedApiKey || !raw.keyEncryptedWithOs) return ''
+  private commitAiProfiles(profiles: PersistedAiProfile[], activeId: string): AiConfig {
+    const active = profiles.find((p) => p.id === activeId) ?? profiles[0]
+    this.data.aiProfiles = profiles
+    this.data.activeAiProfileId = active.id
+    this.data.aiConfig = {
+      provider: active.provider,
+      baseUrl: active.baseUrl,
+      model: active.model,
+      savedModels: active.savedModels,
+      encryptedApiKey: active.encryptedApiKey,
+      keyEncryptedWithOs: active.keyEncryptedWithOs,
+      temperature: active.temperature,
+      systemPrompt: active.systemPrompt
+    }
+    this.save()
+    return this.getAiConfig()
+  }
+
+  public getAiConfig(): AiConfig {
+    const { profiles, activeId } = this.resolvePersistedAiProfiles()
+    const active = profiles.find((p) => p.id === activeId) ?? profiles[0]
+    return {
+      provider: active.provider,
+      baseUrl: active.baseUrl,
+      model: active.model,
+      hasApiKey: Boolean(active.encryptedApiKey && active.keyEncryptedWithOs),
+      temperature: active.temperature,
+      systemPrompt: active.systemPrompt,
+      activeProfileId: active.id,
+      profiles: profiles.map((p) => this.toPublicAiProfile(p))
+    }
+  }
+
+  public listAiProfiles(): AiProfile[] {
+    const { profiles } = this.resolvePersistedAiProfiles()
+    return profiles.map((p) => this.toPublicAiProfile(p))
+  }
+
+  public getDecryptedAiApiKey(profileId?: string): string {
+    const { profiles, activeId } = this.resolvePersistedAiProfiles()
+    const target =
+      (profileId ? profiles.find((p) => p.id === profileId) : undefined) ??
+      profiles.find((p) => p.id === activeId) ??
+      profiles[0]
+    if (!target?.encryptedApiKey || !target.keyEncryptedWithOs) return ''
     try {
-      return this.crypto.isAvailable() ? this.crypto.decrypt(raw.encryptedApiKey) : ''
+      return this.crypto.isAvailable() ? this.crypto.decrypt(target.encryptedApiKey) : ''
     } catch {
       return ''
     }
   }
 
   public updateAiConfig(patch: AiConfigUpdate): AiConfig {
-    const prev = this.getAiConfig()
-    const rawPrev = this.data.aiConfig
-    const next = {
-      provider: patch.provider ?? prev.provider,
-      baseUrl: patch.baseUrl !== undefined ? patch.baseUrl.trim() : prev.baseUrl,
-      model: patch.model !== undefined ? patch.model.trim() : prev.model,
-      encryptedApiKey: rawPrev?.encryptedApiKey,
-      keyEncryptedWithOs: rawPrev?.keyEncryptedWithOs,
+    const { profiles, activeId } = this.resolvePersistedAiProfiles()
+    const targetId =
+      patch.profileId && profiles.some((p) => p.id === patch.profileId) ? patch.profileId : activeId
+    const idx = profiles.findIndex((p) => p.id === targetId)
+    const prev = profiles[idx >= 0 ? idx : 0]
+
+    const nextProvider = patch.provider ?? prev.provider
+    const nextModel = patch.model !== undefined ? patch.model.trim() : prev.model
+    const nextBaseUrl = patch.baseUrl !== undefined ? patch.baseUrl.trim() : prev.baseUrl
+    const next: PersistedAiProfile = {
+      id: prev.id,
+      name:
+        patch.name !== undefined && patch.name.trim()
+          ? patch.name.trim()
+          : patch.provider && patch.provider !== prev.provider && prev.name === getAiProviderPreset(prev.provider).label
+            ? getAiProviderPreset(patch.provider).label
+            : prev.name,
+      provider: nextProvider,
+      baseUrl: nextBaseUrl,
+      model: nextModel,
+      savedModels: sanitizeSavedModels(patch.savedModels ?? prev.savedModels, nextModel),
+      encryptedApiKey: prev.encryptedApiKey,
+      keyEncryptedWithOs: prev.keyEncryptedWithOs,
       temperature:
         patch.temperature !== undefined
           ? Math.max(0, Math.min(2, patch.temperature))
@@ -511,9 +648,119 @@ export class ConfigStore {
       next.keyEncryptedWithOs = false
     }
 
-    this.data.aiConfig = next
-    this.save()
-    return this.getAiConfig()
+    const updatedProfiles = profiles.map((p, i) => (i === (idx >= 0 ? idx : 0) ? next : p))
+    return this.commitAiProfiles(updatedProfiles, activeId)
+  }
+
+  public upsertAiProfile(input: AiProfileInput): AiConfig {
+    const { profiles, activeId } = this.resolvePersistedAiProfiles()
+    const existingIdx = input.id ? profiles.findIndex((p) => p.id === input.id) : -1
+
+    if (existingIdx >= 0) {
+      const prev = profiles[existingIdx]
+      const nextProvider = input.provider ?? prev.provider
+      const nextModel = input.model !== undefined ? input.model.trim() : prev.model
+      const nextBaseUrl = input.baseUrl !== undefined ? input.baseUrl.trim() : prev.baseUrl
+      const next: PersistedAiProfile = {
+        id: prev.id,
+        name: input.name !== undefined && input.name.trim() ? input.name.trim() : prev.name,
+        provider: nextProvider,
+        baseUrl: nextBaseUrl,
+        model: nextModel,
+        savedModels: sanitizeSavedModels(input.savedModels ?? prev.savedModels, nextModel),
+        encryptedApiKey: prev.encryptedApiKey,
+        keyEncryptedWithOs: prev.keyEncryptedWithOs,
+        temperature:
+          input.temperature !== undefined
+            ? Math.max(0, Math.min(2, input.temperature))
+            : prev.temperature,
+        systemPrompt:
+          input.systemPrompt !== undefined ? input.systemPrompt.trim() : prev.systemPrompt
+      }
+
+      const prevOrigin = URL.parse(prev.baseUrl)?.origin
+      const nextOrigin = URL.parse(next.baseUrl)?.origin
+      const originChanged = Boolean(prevOrigin && nextOrigin && prevOrigin !== nextOrigin)
+
+      if (input.clearApiKey) {
+        next.encryptedApiKey = undefined
+        next.keyEncryptedWithOs = false
+      } else if (input.apiKey !== undefined && input.apiKey.trim().length > 0) {
+        if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
+        next.encryptedApiKey = this.crypto.encrypt(input.apiKey.trim())
+        next.keyEncryptedWithOs = true
+      } else if (originChanged) {
+        next.encryptedApiKey = undefined
+        next.keyEncryptedWithOs = false
+      }
+
+      const nextProfiles = profiles.map((p, i) => (i === existingIdx ? next : p))
+      return this.commitAiProfiles(nextProfiles, input.activate ? next.id : activeId)
+    }
+
+    const provider: AiProviderPreset = input.provider ?? 'deepseek'
+    const preset = getAiProviderPreset(provider)
+    const model = (input.model ?? preset.defaultModel).trim()
+    const baseUrl = (input.baseUrl ?? preset.baseUrl).trim()
+    const id = input.id?.trim() || `prof-${crypto.randomUUID().slice(0, 10)}`
+
+    let encryptedApiKey: string | undefined
+    let keyEncryptedWithOs = false
+    if (input.apiKey && input.apiKey.trim().length > 0) {
+      if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
+      encryptedApiKey = this.crypto.encrypt(input.apiKey.trim())
+      keyEncryptedWithOs = true
+    }
+
+    const created: PersistedAiProfile = {
+      id,
+      name: input.name?.trim() || preset.label,
+      provider,
+      baseUrl,
+      model,
+      savedModels: sanitizeSavedModels(input.savedModels, model),
+      encryptedApiKey,
+      keyEncryptedWithOs,
+      temperature:
+        input.temperature !== undefined ? Math.max(0, Math.min(2, input.temperature)) : 0.7,
+      systemPrompt:
+        input.systemPrompt !== undefined && input.systemPrompt.trim()
+          ? input.systemPrompt.trim()
+          : DEFAULT_AI_SYSTEM_PROMPT
+    }
+
+    const nextProfiles = [...profiles, created].slice(0, 24)
+    return this.commitAiProfiles(nextProfiles, input.activate !== false ? created.id : activeId)
+  }
+
+  public setActiveAiProfile(profileId: string, modelOverride?: string): AiConfig {
+    const { profiles, activeId } = this.resolvePersistedAiProfiles()
+    const idx = profiles.findIndex((p) => p.id === profileId)
+    if (idx < 0) return this.getAiConfig()
+    const cleanModel = modelOverride?.trim()
+    const nextProfiles = cleanModel
+      ? profiles.map((p, i) =>
+          i === idx
+            ? {
+                ...p,
+                model: cleanModel,
+                savedModels: sanitizeSavedModels(p.savedModels, cleanModel)
+              }
+            : p
+        )
+      : profiles
+    return this.commitAiProfiles(nextProfiles, profileId || activeId)
+  }
+
+  public deleteAiProfile(profileId: string): AiConfig {
+    const { profiles, activeId } = this.resolvePersistedAiProfiles()
+    if (profiles.length <= 1) {
+      return this.getAiConfig()
+    }
+    const remaining = profiles.filter((p) => p.id !== profileId)
+    if (remaining.length === profiles.length) return this.getAiConfig()
+    const nextActive = remaining.some((p) => p.id === activeId) ? activeId : remaining[0].id
+    return this.commitAiProfiles(remaining, nextActive)
   }
 
   public getGitConfig(vaultPath: string): GitConfig {

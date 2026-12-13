@@ -35,7 +35,11 @@ import { pathToFileURL } from 'url'
 import type {
   AiChatMessage,
   AiConfigUpdate,
+  AiConversationRecord,
+  AiProfileInput,
+  AiProviderPreset,
   AiStreamEvent,
+  AiTokenUsage,
   AutoLaunchSettings,
   AutoLaunchUpdatePatch,
   CloneVaultParams,
@@ -142,6 +146,14 @@ import {
   streamAiChatCompletion,
   testAiConnection
 } from './core/aiService'
+import {
+  clearAiConversations,
+  deleteAiConversation,
+  getAiConversation,
+  listAiConversations,
+  saveAiConversation,
+  updateAiConversationMeta
+} from './core/aiHistoryStore'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import {
   decideIndependentWindowCloseAction,
@@ -5909,61 +5921,133 @@ function registerIpcHandlers(): void {
   const aiNetFetch = (input: string, init?: RequestInit): Promise<Response> =>
     guardedAiFetch(input, init)
 
+  const getAiHistoryDir = (): string =>
+    activeDb && !activeDb.isClosed() ? activeDb.paths.localDir : app.getPath('userData')
+
+  const containsLockedNoteRef = (conv: AiConversationRecord): boolean => {
+    if (!activeDb || activeDb.isClosed()) return false
+    const candidateIds = new Set<string>()
+    if (conv.noteId) candidateIds.add(conv.noteId)
+    for (const m of conv.messages) {
+      if (m.sourceNoteId) candidateIds.add(m.sourceNoteId)
+    }
+    for (const noteId of candidateIds) {
+      if (activeDb.getNote(noteId)?.isLocked) return true
+    }
+    return false
+  }
+
   handle('ai:get-config', () => configStore.getAiConfig())
   handle('ai:update-config', (_e, patch: AiConfigUpdate) => {
     const updated = configStore.updateAiConfig(patch)
     sendToAllWindows('ai:config-changed', updated)
     return updated
   })
+  handle('ai:upsert-profile', (_e, input: AiProfileInput) => {
+    const updated = configStore.upsertAiProfile(input)
+    sendToAllWindows('ai:config-changed', updated)
+    return updated
+  })
+  handle('ai:delete-profile', (_e, profileId: string) => {
+    const updated = configStore.deleteAiProfile(profileId)
+    sendToAllWindows('ai:config-changed', updated)
+    return updated
+  })
+  handle('ai:set-active-profile', (_e, params: { profileId: string; model?: string }) => {
+    const updated = configStore.setActiveAiProfile(params.profileId, params.model)
+    sendToAllWindows('ai:config-changed', updated)
+    return updated
+  })
   handle(
     'ai:fetch-models',
-    async (_e, params?: { baseUrl?: string; apiKey?: string; clearApiKey?: boolean }) => {
+    async (
+      _e,
+      params?: {
+        baseUrl?: string
+        apiKey?: string
+        clearApiKey?: boolean
+        profileId?: string
+        provider?: AiProviderPreset
+      }
+    ) => {
       const cfg = configStore.getAiConfig()
-      const baseUrl = params?.baseUrl?.trim() || cfg.baseUrl
+      const targetProfile =
+        (params?.profileId ? cfg.profiles?.find((p) => p.id === params.profileId) : undefined) ??
+        cfg.profiles?.find((p) => p.id === cfg.activeProfileId)
+      const baseUrl = params?.baseUrl?.trim() || targetProfile?.baseUrl || cfg.baseUrl
+      const provider = params?.provider ?? targetProfile?.provider ?? cfg.provider
       let apiKey = ''
       if (params?.apiKey !== undefined) {
         apiKey = params.apiKey.trim()
       } else if (!params?.clearApiKey) {
         const targetOrigin = URL.parse(baseUrl)?.origin
-        const savedOrigin = URL.parse(cfg.baseUrl)?.origin
+        const savedOrigin = URL.parse(targetProfile?.baseUrl || cfg.baseUrl)?.origin
         if (targetOrigin && savedOrigin && targetOrigin === savedOrigin) {
-          apiKey = configStore.getDecryptedAiApiKey()
+          apiKey = configStore.getDecryptedAiApiKey(targetProfile?.id)
         }
       }
-      return fetchAiModels({ baseUrl, apiKey, fetchFn: aiNetFetch })
+      return fetchAiModels({ baseUrl, apiKey, provider, fetchFn: aiNetFetch })
     }
   )
   handle(
     'ai:test-connection',
     async (
       _e,
-      params?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean }
+      params?: {
+        baseUrl?: string
+        apiKey?: string
+        model?: string
+        clearApiKey?: boolean
+        profileId?: string
+        provider?: AiProviderPreset
+      }
     ) => {
       const cfg = configStore.getAiConfig()
-      const baseUrl = params?.baseUrl?.trim() || cfg.baseUrl
-      const model = params?.model?.trim() || cfg.model
+      const targetProfile =
+        (params?.profileId ? cfg.profiles?.find((p) => p.id === params.profileId) : undefined) ??
+        cfg.profiles?.find((p) => p.id === cfg.activeProfileId)
+      const baseUrl = params?.baseUrl?.trim() || targetProfile?.baseUrl || cfg.baseUrl
+      const model = params?.model?.trim() || targetProfile?.model || cfg.model
+      const provider = params?.provider ?? targetProfile?.provider ?? cfg.provider
       let apiKey = ''
       if (params?.apiKey !== undefined) {
         apiKey = params.apiKey.trim()
       } else if (!params?.clearApiKey) {
         const targetOrigin = URL.parse(baseUrl)?.origin
-        const savedOrigin = URL.parse(cfg.baseUrl)?.origin
+        const savedOrigin = URL.parse(targetProfile?.baseUrl || cfg.baseUrl)?.origin
         if (targetOrigin && savedOrigin && targetOrigin === savedOrigin) {
-          apiKey = configStore.getDecryptedAiApiKey()
+          apiKey = configStore.getDecryptedAiApiKey(targetProfile?.id)
         }
       }
-      return testAiConnection({ baseUrl, apiKey, model, fetchFn: aiNetFetch })
+      return testAiConnection({ baseUrl, apiKey, model, provider, fetchFn: aiNetFetch })
     }
   )
   handle(
     'ai:stream-chat',
-    (event, params: { requestId: string; messages: AiChatMessage[]; temperature?: number }) => {
+    (
+      event,
+      params: {
+        requestId: string
+        messages: AiChatMessage[]
+        temperature?: number
+        profileId?: string
+        model?: string
+      }
+    ) => {
       const cfg = configStore.getAiConfig()
-      const apiKey = configStore.getDecryptedAiApiKey()
-      const parsedHost = URL.parse(cfg.baseUrl)?.hostname ?? ''
+      const targetProfile =
+        (params.profileId ? cfg.profiles?.find((p) => p.id === params.profileId) : undefined) ??
+        cfg.profiles?.find((p) => p.id === cfg.activeProfileId)
+      const effectiveProvider = targetProfile?.provider ?? cfg.provider
+      const effectiveBaseUrl = targetProfile?.baseUrl ?? cfg.baseUrl
+      const effectiveModel = params.model?.trim() || targetProfile?.model || cfg.model
+      const effectiveTemp = params.temperature ?? targetProfile?.temperature ?? cfg.temperature
+      const effectiveSystemPrompt = targetProfile?.systemPrompt ?? cfg.systemPrompt
+      const apiKey = configStore.getDecryptedAiApiKey(targetProfile?.id)
+      const parsedHost = URL.parse(effectiveBaseUrl)?.hostname ?? ''
       const allowKeyless =
-        cfg.provider === 'custom' ||
-        cfg.provider === 'ollama' ||
+        effectiveProvider === 'custom' ||
+        effectiveProvider === 'ollama' ||
         isLocalOrLanHostname(parsedHost)
       if (!allowKeyless && !apiKey) {
         const errEvt: AiStreamEvent = {
@@ -5992,44 +6076,83 @@ function registerIpcHandlers(): void {
       sender.once('destroyed', abortOnSenderGone)
       sender.once('did-start-navigation', abortOnSenderGone)
 
-      const messages: AiChatMessage[] = mergeConfiguredSystemPrompt(params.messages, cfg.systemPrompt)
+      const messages: AiChatMessage[] = mergeConfiguredSystemPrompt(
+        params.messages,
+        effectiveSystemPrompt
+      )
+
+      const startedAt = Date.now()
+      let fullReasoning = ''
+      let latestUsage: AiTokenUsage | undefined
 
       // Coalesce rapid SSE token deltas (~32ms) to reduce IPC messages & renderer re-renders by ~5-10x
       let pendingDelta = ''
+      let pendingReasoning = ''
       let deltaFlushTimer: ReturnType<typeof setTimeout> | null = null
       const flushPendingDelta = () => {
         if (deltaFlushTimer) {
           clearTimeout(deltaFlushTimer)
           deltaFlushTimer = null
         }
-        if (!pendingDelta) return
-        const chunk = pendingDelta
-        pendingDelta = ''
-        if (!event.sender.isDestroyed()) {
-          const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta: chunk }
-          event.sender.send('ai:stream-event', evt)
+        if (pendingReasoning) {
+          const rChunk = pendingReasoning
+          pendingReasoning = ''
+          if (!event.sender.isDestroyed()) {
+            const evt: AiStreamEvent = {
+              requestId: params.requestId,
+              type: 'reasoning',
+              reasoningDelta: rChunk
+            }
+            event.sender.send('ai:stream-event', evt)
+          }
+        }
+        if (pendingDelta) {
+          const chunk = pendingDelta
+          pendingDelta = ''
+          if (!event.sender.isDestroyed()) {
+            const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta: chunk }
+            event.sender.send('ai:stream-event', evt)
+          }
         }
       }
 
       void streamAiChatCompletion({
-        baseUrl: cfg.baseUrl,
+        provider: effectiveProvider,
+        baseUrl: effectiveBaseUrl,
         apiKey,
-        model: cfg.model,
-        temperature: params.temperature ?? cfg.temperature,
+        model: effectiveModel,
+        temperature: effectiveTemp,
         messages,
         signal: controller.signal,
         fetchFn: aiNetFetch,
+        onReasoningDelta: (rDelta) => {
+          fullReasoning += rDelta
+          pendingReasoning += rDelta
+          if (!deltaFlushTimer) {
+            deltaFlushTimer = setTimeout(flushPendingDelta, 32)
+          }
+        },
         onDelta: (delta) => {
           pendingDelta += delta
           if (!deltaFlushTimer) {
             deltaFlushTimer = setTimeout(flushPendingDelta, 32)
           }
+        },
+        onUsage: (usage) => {
+          latestUsage = usage
         }
       })
         .then((fullText) => {
           flushPendingDelta()
           if (!event.sender.isDestroyed()) {
-            const evt: AiStreamEvent = { requestId: params.requestId, type: 'done', fullText }
+            const evt: AiStreamEvent = {
+              requestId: params.requestId,
+              type: 'done',
+              fullText,
+              fullReasoning: fullReasoning || undefined,
+              usage: latestUsage,
+              elapsedMs: Date.now() - startedAt
+            }
             event.sender.send('ai:stream-event', evt)
           }
         })
@@ -6039,7 +6162,8 @@ function registerIpcHandlers(): void {
             const evt: AiStreamEvent = {
               requestId: params.requestId,
               type: 'error',
-              error: err instanceof Error ? err.message : String(err)
+              error: err instanceof Error ? err.message : String(err),
+              elapsedMs: Date.now() - startedAt
             }
             event.sender.send('ai:stream-event', evt)
           }
@@ -6054,6 +6178,7 @@ function registerIpcHandlers(): void {
             deltaFlushTimer = null
           }
           pendingDelta = ''
+          pendingReasoning = ''
           if (activeAiStreams.get(params.requestId) === controller) {
             activeAiStreams.delete(params.requestId)
           }
@@ -6070,6 +6195,28 @@ function registerIpcHandlers(): void {
     }
     return true
   })
+
+  // Local-only AI conversation history (stored under vault .local/, never synced to Git, never stores locked notes)
+  handle('ai:list-conversations', (_e, options?: { noteId?: string | null; query?: string }) =>
+    listAiConversations(getAiHistoryDir(), options)
+  )
+  handle('ai:get-conversation', (_e, id: string) => getAiConversation(getAiHistoryDir(), id))
+  handle('ai:save-conversation', (_e, conv: AiConversationRecord) => {
+    if (!conv || containsLockedNoteRef(conv)) return null
+    return saveAiConversation(getAiHistoryDir(), conv)
+  })
+  handle(
+    'ai:update-conversation-meta',
+    (_e, params: { id: string; title?: string; pinned?: boolean }) =>
+      updateAiConversationMeta(getAiHistoryDir(), params.id, {
+        title: params.title,
+        pinned: params.pinned
+      })
+  )
+  handle('ai:delete-conversation', (_e, id: string) => deleteAiConversation(getAiHistoryDir(), id))
+  handle('ai:clear-conversations', (_e, noteId?: string | null) =>
+    clearAiConversations(getAiHistoryDir(), noteId)
+  )
 
   // Local & Online Plugin System (Built-in, .mvplugin.json, Boop .js scripts, Online Web Tools & Registries)
   handle('plugins:list', () => pluginStore.listPlugins())

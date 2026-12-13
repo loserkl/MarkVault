@@ -36,11 +36,17 @@ import {
   Keyboard,
   Wrench,
   ExternalLink,
-  WifiOff
+  WifiOff,
+  Plus,
+  Check,
+  X,
+  Cpu,
+  Globe
 } from 'lucide-react'
 import type {
   AiConfig,
   AiModelOption,
+  AiProfile,
   AiProviderPreset,
   AppConfig,
   AutoLaunchSettings,
@@ -84,6 +90,7 @@ const ShortcutList = lazy(() =>
 import {
   Button,
   DropdownSelect,
+  IconButton,
   SatinCollapse,
   SearchField,
   SegmentedControl,
@@ -253,9 +260,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [maintaining, setMaintaining] = useState(false)
   const [deviceName, setDeviceName] = useState(appConfig.deviceName)
 
-  // AI Assistant Configuration State
+  // AI Assistant Configuration State (Multi-Profile)
   const [aiCfg, setAiCfg] = useState<AiConfig | null>(null)
   const [savedAiCfg, setSavedAiCfg] = useState<AiConfig | null>(null)
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null)
+  const [aiProfileName, setAiProfileName] = useState('')
+  const [aiSavedModels, setAiSavedModels] = useState<string[]>([])
   const [aiKeyInput, setAiKeyInput] = useState('')
   const [clearAiKey, setClearAiKey] = useState(false)
   const [testingAi, setTestingAi] = useState(false)
@@ -285,16 +295,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         tokenInput.length > 0 ||
         clearToken)
   )
+  const savedEditingProfile: AiProfile | null =
+    editingProfileId && editingProfileId !== '__new__'
+      ? savedAiCfg?.profiles?.find((p) => p.id === editingProfileId) ?? null
+      : null
   const isAiDirty = Boolean(
     aiCfg &&
       savedAiCfg &&
-      (aiCfg.provider !== savedAiCfg.provider ||
-        aiCfg.baseUrl !== savedAiCfg.baseUrl ||
-        aiCfg.model !== savedAiCfg.model ||
-        aiCfg.temperature !== savedAiCfg.temperature ||
-        aiCfg.systemPrompt !== savedAiCfg.systemPrompt ||
-        aiKeyInput.length > 0 ||
-        clearAiKey)
+      (editingProfileId === '__new__'
+        ? true
+        : (() => {
+            const baseline = savedEditingProfile ?? savedAiCfg
+            const baseName = savedEditingProfile?.name ?? getAiProviderPreset(savedAiCfg.provider).label
+            const baseSavedModels = savedEditingProfile?.savedModels ?? (savedAiCfg.model ? [savedAiCfg.model] : [])
+            return (
+              aiProfileName.trim() !== baseName.trim() ||
+              aiCfg.provider !== baseline.provider ||
+              aiCfg.baseUrl !== baseline.baseUrl ||
+              aiCfg.model !== baseline.model ||
+              aiCfg.temperature !== baseline.temperature ||
+              aiCfg.systemPrompt !== baseline.systemPrompt ||
+              aiSavedModels.join('\0') !== baseSavedModels.join('\0') ||
+              aiKeyInput.length > 0 ||
+              clearAiKey
+            )
+          })())
   )
   const isGitDirtyRef = useRef(isGitDirty)
   isGitDirtyRef.current = isGitDirty
@@ -474,6 +499,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (!isCurrent()) return
         setSavedAiCfg(ai)
         if (forceResetDraft || !isAiDirtyRef.current) {
+          const activeProf =
+            ai.profiles?.find((p) => p.id === ai.activeProfileId) ?? ai.profiles?.[0]
+          setEditingProfileId(activeProf?.id ?? 'default')
+          setAiProfileName(activeProf?.name ?? getAiProviderPreset(ai.provider).label)
+          setAiSavedModels(activeProf?.savedModels ?? (ai.model ? [ai.model] : []))
           setAiCfg(ai)
           setAiKeyInput('')
           setClearAiKey(false)
@@ -732,8 +762,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToast('已放弃未保存的同步修改', 'info')
   }
 
+  const loadProfileIntoDraft = (cfg: AiConfig, profile: AiProfile) => {
+    setEditingProfileId(profile.id)
+    setAiProfileName(profile.name)
+    setAiSavedModels(profile.savedModels ?? (profile.model ? [profile.model] : []))
+    setAiCfg({
+      ...cfg,
+      provider: profile.provider,
+      baseUrl: profile.baseUrl,
+      model: profile.model,
+      hasApiKey: profile.hasApiKey,
+      temperature: profile.temperature,
+      systemPrompt: profile.systemPrompt
+    })
+    setAiKeyInput('')
+    setClearAiKey(false)
+    setAiModels([])
+    setAiModelsNote(null)
+    setAiTestResult(null)
+  }
+
   const handleDiscardAiDraft = () => {
-    if (savedAiCfg) setAiCfg(savedAiCfg)
+    if (savedAiCfg) {
+      const target =
+        (editingProfileId && editingProfileId !== '__new__'
+          ? savedAiCfg.profiles?.find((p) => p.id === editingProfileId)
+          : undefined) ??
+        savedAiCfg.profiles?.find((p) => p.id === savedAiCfg.activeProfileId) ??
+        savedAiCfg.profiles?.[0]
+      if (target) {
+        loadProfileIntoDraft(savedAiCfg, target)
+      } else {
+        setAiCfg(savedAiCfg)
+      }
+    }
     setAiKeyInput('')
     setClearAiKey(false)
     setAiTestResult(null)
@@ -1161,17 +1223,83 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }
 
+  const handleStartNewAiProfile = () => {
+    if (!savedAiCfg) return
+    const usedProviders = new Set((savedAiCfg.profiles ?? []).map((p) => p.provider))
+    const suggestedPreset =
+      AI_PROVIDER_PRESETS.find((p) => p.id !== 'custom' && !usedProviders.has(p.id)) ??
+      getAiProviderPreset('ollama')
+    setEditingProfileId('__new__')
+    setAiProfileName(suggestedPreset.label)
+    setAiSavedModels(suggestedPreset.defaultModel ? [suggestedPreset.defaultModel] : [])
+    setAiCfg({
+      ...savedAiCfg,
+      provider: suggestedPreset.id,
+      baseUrl: suggestedPreset.baseUrl,
+      model: suggestedPreset.defaultModel,
+      hasApiKey: false,
+      temperature: 0.7,
+      systemPrompt: savedAiCfg.systemPrompt
+    })
+    setAiKeyInput('')
+    setClearAiKey(false)
+    setAiModels([])
+    setAiModelsNote(null)
+    setAiTestResult(null)
+  }
+
+  const handleActivateAiProfile = async (profileId: string) => {
+    try {
+      const updated = await window.api.setActiveAiProfile({ profileId })
+      setSavedAiCfg(updated)
+      const prof = updated.profiles?.find((p) => p.id === profileId)
+      if (prof) loadProfileIntoDraft(updated, prof)
+      onToast(`已将「${prof?.name || updated.model}」设为当前默认模型`, 'success')
+    } catch (err) {
+      onToast(`切换默认档案失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleDeleteAiProfile = async (profile: AiProfile) => {
+    const ok = await confirm({
+      title: `删除模型档案「${profile.name}」`,
+      message: '将移除该档案及其加密保存的 API Key，不影响其他模型档案。',
+      confirmText: '删除档案',
+      cancelText: '取消',
+      destructive: true
+    })
+    if (!ok) return
+    try {
+      const updated = await window.api.deleteAiProfile(profile.id)
+      setSavedAiCfg(updated)
+      const nextProf =
+        updated.profiles?.find((p) => p.id === updated.activeProfileId) ?? updated.profiles?.[0]
+      if (nextProf) loadProfileIntoDraft(updated, nextProf)
+      onToast(`已删除模型档案「${profile.name}」`, 'info')
+    } catch (err) {
+      onToast(`删除档案失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
   const handleSelectAiProvider = (provider: AiProviderPreset) => {
     if (!aiCfg) return
     const meta = getAiProviderPreset(provider)
+    const prevPresetLabel = getAiProviderPreset(aiCfg.provider).label
     setAiTestResult(null)
     setAiModels([])
     setAiModelsNote(null)
+    if (!aiProfileName.trim() || aiProfileName.trim() === prevPresetLabel) {
+      setAiProfileName(meta.label)
+    }
+    const nextModel = provider === 'custom' ? aiCfg.model : meta.defaultModel
+    if (nextModel && !aiSavedModels.includes(nextModel)) {
+      setAiSavedModels((prev) => [nextModel, ...prev].slice(0, 24))
+    }
     setAiCfg({
       ...aiCfg,
       provider,
       baseUrl: provider === 'custom' ? aiCfg.baseUrl : meta.baseUrl,
-      model: provider === 'custom' ? aiCfg.model : meta.defaultModel
+      model: nextModel
     })
   }
 
@@ -1198,7 +1326,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const res = await window.api.fetchAiModels({
         baseUrl: targetUrl,
         apiKey: effectiveKey,
-        clearApiKey: effectiveClearKey
+        clearApiKey: effectiveClearKey,
+        profileId: editingProfileId && editingProfileId !== '__new__' ? editingProfileId : undefined,
+        provider: aiCfg?.provider
       })
       if (res.ok && res.models.length > 0) {
         setAiModels(res.models)
@@ -1208,6 +1338,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           const nextBaseUrl = res.resolvedBaseUrl || prev.baseUrl
           const hasCurrentModel = res.models.some((m) => m.id === prev.model.trim())
           const nextModel = !prev.model.trim() || !hasCurrentModel ? res.models[0].id : prev.model
+          if (nextModel) {
+            setAiSavedModels((cur) =>
+              cur.includes(nextModel) ? cur : [nextModel, ...cur].slice(0, 24)
+            )
+          }
           return {
             ...prev,
             baseUrl: nextBaseUrl,
@@ -1255,7 +1390,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         baseUrl: aiCfg.baseUrl,
         apiKey: clearAiKey ? '' : aiKeyInput.trim() || undefined,
         clearApiKey: clearAiKey,
-        model: aiCfg.model
+        model: aiCfg.model,
+        profileId: editingProfileId && editingProfileId !== '__new__' ? editingProfileId : undefined,
+        provider: aiCfg.provider
       })
       setAiTestResult({
         ok: res.ok,
@@ -1273,20 +1410,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!aiCfg) return
     setSavingAi(true)
     try {
-      const updated = await window.api.updateAiConfig({
+      const cleanModel = aiCfg.model.trim()
+      const mergedSavedModels = Array.from(
+        new Set([cleanModel, ...aiSavedModels].filter((m) => Boolean(m?.trim())))
+      )
+      const isNew = editingProfileId === '__new__'
+      const updated = await window.api.upsertAiProfile({
+        id: isNew ? undefined : editingProfileId || undefined,
+        name: aiProfileName.trim() || getAiProviderPreset(aiCfg.provider).label,
         provider: aiCfg.provider,
         baseUrl: aiCfg.baseUrl.trim(),
-        model: aiCfg.model.trim(),
+        model: cleanModel,
+        savedModels: mergedSavedModels,
         apiKey: aiKeyInput.trim() || undefined,
         clearApiKey: clearAiKey && !aiKeyInput.trim(),
         temperature: aiCfg.temperature,
-        systemPrompt: aiCfg.systemPrompt.trim()
+        systemPrompt: aiCfg.systemPrompt.trim(),
+        activate: true
       })
       setSavedAiCfg(updated)
-      setAiCfg(updated)
-      setAiKeyInput('')
-      setClearAiKey(false)
-      onToast('已保存模型设置', 'success')
+      const savedTarget =
+        updated.profiles?.find((p) => p.id === updated.activeProfileId) ?? updated.profiles?.[0]
+      if (savedTarget) {
+        loadProfileIntoDraft(updated, savedTarget)
+      } else {
+        setAiCfg(updated)
+      }
+      onToast(isNew ? '已新增并启用 AI 模型档案' : '已保存模型档案设置', 'success')
     } catch (err) {
       onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
@@ -2699,8 +2849,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 2.5 AI Assistant */}
               {tab === 'ai' && aiCfg && (
                 <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
+                  <SettingsGroup title="已保存的模型档案">
+                    <div className="p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-caption text-secondary">
+                          可同时保存多组服务商与密钥，在 AI 助手顶部一键切换，互不覆盖。
+                        </p>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={handleStartNewAiProfile}
+                        >
+                          新增档案
+                        </Button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {(savedAiCfg?.profiles ?? []).map((prof) => {
+                          const isSelected = editingProfileId === prof.id
+                          const isDefault = savedAiCfg?.activeProfileId === prof.id
+                          const isLocal =
+                            prof.provider === 'ollama' ||
+                            /^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(prof.baseUrl)
+                          return (
+                            <div
+                              key={prof.id}
+                              className={`rounded-xl border p-2.5 flex items-start justify-between gap-2 transition-[color,background-color,border-color] ${
+                                isSelected
+                                  ? 'bg-accent-soft/60 border-accent/60'
+                                  : 'bg-window hover:bg-subtle border-separator'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                data-composite-row
+                                onClick={() => savedAiCfg && loadProfileIntoDraft(savedAiCfg, prof)}
+                                className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {isLocal ? (
+                                    <Cpu className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
+                                  ) : (
+                                    <Globe className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                                  )}
+                                  <span className="text-footnote font-semibold text-primary truncate">
+                                    {prof.name}
+                                  </span>
+                                  {isDefault && (
+                                    <span className="px-1.5 py-0.5 rounded-sm bg-ink text-on-ink text-caption leading-none shrink-0">
+                                      当前
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-caption text-secondary truncate">
+                                  {prof.model || '未填模型名'}
+                                  {prof.savedModels && prof.savedModels.length > 1
+                                    ? ` · ${prof.savedModels.length} 个快切模型`
+                                    : ''}
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {!isDefault && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="plain"
+                                    onClick={() => void handleActivateAiProfile(prof.id)}
+                                  >
+                                    启用
+                                  </Button>
+                                )}
+                                {(savedAiCfg?.profiles?.length ?? 0) > 1 && (
+                                  <IconButton
+                                    size="xs"
+                                    label={`删除档案「${prof.name}」`}
+                                    onClick={() => void handleDeleteAiProfile(prof)}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5 text-danger" strokeWidth={1.75} />
+                                  </IconButton>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                        {editingProfileId === '__new__' && (
+                          <div className="rounded-xl border border-accent bg-accent-soft/60 p-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-footnote font-semibold text-primary truncate">
+                                {aiProfileName.trim() || '新建模型档案'}
+                              </div>
+                              <div className="text-caption text-accent">正在新建 · 保存后生效</div>
+                            </div>
+                            <Button type="button" size="xs" variant="plain" onClick={handleDiscardAiDraft}>
+                              取消
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </SettingsGroup>
+
                   <SettingsGroup title="AI 服务商">
-                    <div className="p-3.5 space-y-2.5">
+                    <div className="p-3.5 space-y-3">
+                      <TextField
+                        label="档案名称"
+                        value={aiProfileName}
+                        onChange={(e) => setAiProfileName(e.target.value)}
+                        placeholder="例如：DeepSeek 写作 / 本地 Ollama / Claude 深度分析"
+                      />
                       <div data-guide-target="ai-provider-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {AI_PROVIDER_PRESETS.map((preset) => {
                           const selected = aiCfg.provider === preset.id
@@ -2812,19 +3069,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }))}
                             placeholder="点击从自动获取的列表中选择模型…"
                             menuWidthClass="w-80"
-                            onChange={(val) => setAiCfg({ ...aiCfg, model: val })}
+                            onChange={(val) => {
+                              setAiCfg({ ...aiCfg, model: val })
+                              if (val && !aiSavedModels.includes(val)) {
+                                setAiSavedModels((prev) => [...prev, val].slice(0, 24))
+                              }
+                            }}
                           />
                         )}
 
-                        <TextField
-                          value={aiCfg.model}
-                          onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                          placeholder={
-                            aiModels.length > 0
-                              ? '或手动输入模型 ID'
-                              : '输入模型名，或点「获取模型」'
-                          }
-                        />
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 min-w-0">
+                            <TextField
+                              value={aiCfg.model}
+                              onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                              placeholder={
+                                aiModels.length > 0
+                                  ? '或手动输入模型 ID'
+                                  : '输入模型名，或点「获取模型」'
+                              }
+                            />
+                          </div>
+                          {aiCfg.model.trim() && !aiSavedModels.includes(aiCfg.model.trim()) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                const m = aiCfg.model.trim()
+                                if (m && !aiSavedModels.includes(m)) {
+                                  setAiSavedModels((prev) => [...prev, m].slice(0, 24))
+                                }
+                              }}
+                              icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            >
+                              加入快切
+                            </Button>
+                          )}
+                        </div>
+
+                        {aiSavedModels.length > 0 && (
+                          <div className="space-y-1 pt-0.5">
+                            <div className="text-caption text-tertiary">
+                              快捷切换模型（将显示在 AI 面板顶栏下拉中）：
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {aiSavedModels.map((m) => {
+                                const isCur = aiCfg.model.trim() === m
+                                return (
+                                  <span
+                                    key={m}
+                                    className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md border text-caption ${
+                                      isCur
+                                        ? 'bg-accent-soft border-accent/50 text-primary font-medium'
+                                        : 'bg-subtle border-separator text-secondary'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => setAiCfg({ ...aiCfg, model: m })}
+                                      className="inline-flex items-center gap-1 hover:text-primary"
+                                    >
+                                      {isCur && <Check className="w-3 h-3 text-accent" strokeWidth={2} />}
+                                      <span>{m}</span>
+                                    </button>
+                                    {aiSavedModels.length > 1 && (
+                                      <IconButton
+                                        size="xs"
+                                        label={`移出快切模型 ${m}`}
+                                        onClick={() =>
+                                          setAiSavedModels((prev) => prev.filter((item) => item !== m))
+                                        }
+                                      >
+                                        <X className="w-3 h-3" strokeWidth={1.75} />
+                                      </IconButton>
+                                    )}
+                                  </span>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                         {aiModelsNote && (
                           <div

@@ -2,7 +2,13 @@
  * AI 对话、流式补全与模型列表拉取核心服务。
  * 作者：Xuesong Tang
  */
-import type { AiChatMessage, AiFetchModelsResult, AiModelOption } from '../../shared/types'
+import type {
+  AiChatMessage,
+  AiFetchModelsResult,
+  AiModelOption,
+  AiProviderPreset,
+  AiTokenUsage
+} from '../../shared/types'
 export { parseAiPasteInput } from '../../shared/aiPresets'
 
 export type AiFetchFn = (input: string, init?: RequestInit) => Promise<Response>
@@ -81,6 +87,7 @@ export function normalizeAiBaseUrl(rawUrl: string): string {
     .replace(/\/chat\/completions$/i, '')
     .replace(/\/completions$/i, '')
     .replace(/\/responses$/i, '')
+    .replace(/\/messages$/i, '')
     .replace(/\/models$/i, '')
     .replace(/\/api\/tags$/i, '')
   parsed.pathname = cleanPath || '/'
@@ -118,6 +125,68 @@ export function buildResponsesUrl(baseUrl: string): string {
   }
   const normalizedBase = normalizeAiBaseUrl(clean)
   return appendPathPreservingQuery(normalizedBase, '/responses')
+}
+
+export function isAnthropicEndpoint(baseUrl: string, provider?: AiProviderPreset): boolean {
+  if (provider === 'anthropic') return true
+  const parsed = URL.parse(baseUrl.trim())
+  if (!parsed) return false
+  const host = parsed.hostname.toLowerCase()
+  const trimmedPath = parsed.pathname.replace(/\/+$/, '')
+  return host === 'api.anthropic.com' || /\/messages$/i.test(trimmedPath)
+}
+
+export function buildAnthropicMessagesUrl(baseUrl: string): string {
+  const clean = validateAiBaseUrl(baseUrl)
+  const parsed = new URL(clean)
+  const trimmedPath = parsed.pathname.replace(/\/+$/, '')
+  if (/\/messages$/i.test(trimmedPath)) {
+    parsed.pathname = trimmedPath
+    return parsed.toString()
+  }
+  const normalizedBase = normalizeAiBaseUrl(clean)
+  const normParsed = new URL(normalizedBase)
+  const hasVersion = /\/v\d+(?:alpha|beta)?(?:\/|$)/i.test(normParsed.pathname.replace(/\/+$/, ''))
+  return appendPathPreservingQuery(normalizedBase, hasVersion ? '/messages' : '/v1/messages')
+}
+
+function buildAnthropicBody(params: {
+  model: string
+  messages: AiChatMessage[]
+  temperature?: number
+  maxTokens: number
+  stream: boolean
+}): Record<string, unknown> {
+  const systemParts: string[] = []
+  const chatItems: Array<{ role: 'user' | 'assistant'; content: string }> = []
+  for (const m of params.messages) {
+    if (m.role === 'system') {
+      if (m.content.trim()) systemParts.push(m.content)
+      continue
+    }
+    const prev = chatItems[chatItems.length - 1]
+    if (prev && prev.role === m.role) {
+      prev.content = `${prev.content}\n\n${m.content}`
+    } else {
+      chatItems.push({ role: m.role, content: m.content })
+    }
+  }
+  if (chatItems.length === 0 || chatItems[0].role !== 'user') {
+    chatItems.unshift({ role: 'user', content: '请继续。' })
+  }
+  const body: Record<string, unknown> = {
+    model: params.model,
+    max_tokens: params.maxTokens,
+    messages: chatItems,
+    stream: params.stream
+  }
+  if (typeof params.temperature === 'number') {
+    body.temperature = Math.max(0, Math.min(1, params.temperature))
+  }
+  if (systemParts.length > 0) {
+    body.system = systemParts.join('\n\n')
+  }
+  return body
 }
 
 function shouldPreferResponsesApi(baseUrl: string): boolean {
@@ -170,6 +239,15 @@ function extractJsonResponseText(payload: unknown): string {
     if (typeof first?.message?.content === 'string') return first.message.content
   }
   if (typeof data.output_text === 'string') return data.output_text
+  if (Array.isArray(data.content)) {
+    const parts: string[] = []
+    for (const block of data.content) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { type?: unknown; text?: unknown }
+      if (b.type === 'text' && typeof b.text === 'string' && b.text) parts.push(b.text)
+    }
+    if (parts.length > 0) return parts.join('')
+  }
   if (Array.isArray(data.output)) {
     const parts: string[] = []
     for (const item of data.output) {
@@ -185,6 +263,54 @@ function extractJsonResponseText(payload: unknown): string {
     return parts.join('')
   }
   return ''
+}
+
+function extractJsonReasoningText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return ''
+  const data = payload as Record<string, unknown>
+  const choices = data.choices
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as { message?: { reasoning_content?: unknown; reasoning?: unknown } }
+    if (typeof first?.message?.reasoning_content === 'string') return first.message.reasoning_content
+    if (typeof first?.message?.reasoning === 'string') return first.message.reasoning
+  }
+  if (Array.isArray(data.content)) {
+    const parts: string[] = []
+    for (const block of data.content) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { type?: unknown; thinking?: unknown }
+      if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking) parts.push(b.thinking)
+    }
+    return parts.join('\n')
+  }
+  return ''
+}
+
+function extractUsageObject(raw: unknown): AiTokenUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const u = raw as Record<string, unknown>
+  const promptTokens =
+    typeof u.prompt_tokens === 'number'
+      ? u.prompt_tokens
+      : typeof u.input_tokens === 'number'
+        ? u.input_tokens
+        : undefined
+  const completionTokens =
+    typeof u.completion_tokens === 'number'
+      ? u.completion_tokens
+      : typeof u.output_tokens === 'number'
+        ? u.output_tokens
+        : undefined
+  const totalTokens =
+    typeof u.total_tokens === 'number'
+      ? u.total_tokens
+      : promptTokens !== undefined && completionTokens !== undefined
+        ? promptTokens + completionTokens
+        : undefined
+  if (promptTokens === undefined && completionTokens === undefined && totalTokens === undefined) {
+    return undefined
+  }
+  return { promptTokens, completionTokens, totalTokens }
 }
 
 export interface ModelDiscoveryCandidate {
@@ -307,6 +433,7 @@ export function parseModelsResponse(payload: unknown): AiModelOption[] {
 export async function fetchAiModels(params: {
   baseUrl: string
   apiKey?: string
+  provider?: AiProviderPreset
   fetchFn?: AiFetchFn
 }): Promise<AiFetchModelsResult> {
   const started = Date.now()
@@ -325,7 +452,11 @@ export async function fetchAiModels(params: {
 
   const headers: Record<string, string> = { Accept: 'application/json' }
   const cleanKey = (params.apiKey || '').trim()
-  if (cleanKey) {
+  const isAnthropic = isAnthropicEndpoint(params.baseUrl, params.provider)
+  if (isAnthropic) {
+    headers['anthropic-version'] = '2023-06-01'
+    if (cleanKey) headers['x-api-key'] = cleanKey
+  } else if (cleanKey) {
     headers.Authorization = `Bearer ${cleanKey}`
   }
 
@@ -398,18 +529,40 @@ export async function fetchAiModels(params: {
 }
 
 /**
- * Parses an incremental chunk of OpenAI-compatible SSE lines (`data: {...}\n\n`),
- * supporting both Chat Completions and OpenAI Responses API events.
- * Returns extracted text deltas, updated leftover buffer, and whether completion arrived.
+ * Parses an incremental chunk of SSE lines (`data: {...}\n\n`), supporting:
+ * - OpenAI-compatible Chat Completions (including `reasoning_content` / `reasoning`)
+ * - OpenAI Responses API (`response.output_text.delta`, `response.reasoning_summary_text.delta`)
+ * - Anthropic Messages API (`content_block_delta` text_delta & thinking_delta, `message_stop`)
  */
-export function parseSseBuffer(
-  buffer: string
-): { deltas: string[]; rest: string; done: boolean } {
+export function parseSseBuffer(buffer: string): {
+  deltas: string[]
+  reasoningDeltas: string[]
+  rest: string
+  done: boolean
+  usage?: AiTokenUsage
+} {
   const normalized = buffer.replace(/\r\n/g, '\n')
   const parts = normalized.split('\n')
   const rest = parts.pop() ?? ''
   const deltas: string[] = []
+  const reasoningDeltas: string[] = []
   let done = false
+  let usage: AiTokenUsage | undefined
+
+  const mergeUsage = (next?: AiTokenUsage) => {
+    if (!next) return
+    usage = {
+      promptTokens: next.promptTokens ?? usage?.promptTokens,
+      completionTokens: next.completionTokens ?? usage?.completionTokens,
+      totalTokens:
+        next.totalTokens ??
+        ((next.promptTokens ?? usage?.promptTokens) !== undefined &&
+        (next.completionTokens ?? usage?.completionTokens) !== undefined
+          ? (next.promptTokens ?? usage?.promptTokens ?? 0) +
+            (next.completionTokens ?? usage?.completionTokens ?? 0)
+          : usage?.totalTokens)
+    }
+  }
 
   for (const rawLine of parts) {
     const line = rawLine.trim()
@@ -424,15 +577,41 @@ export function parseSseBuffer(
     try {
       const json = JSON.parse(payload) as {
         type?: string
-        delta?: string
+        delta?: string | { type?: string; text?: string; thinking?: string }
+        usage?: unknown
+        message?: { usage?: unknown }
+        response?: { usage?: unknown }
         choices?: Array<{
-          delta?: { content?: string | null; reasoning_content?: string | null }
-          message?: { content?: string | null }
+          delta?: {
+            content?: string | null
+            reasoning_content?: string | null
+            reasoning?: string | null
+          }
+          message?: {
+            content?: string | null
+            reasoning_content?: string | null
+            reasoning?: string | null
+          }
         }>
       }
+
+      mergeUsage(extractUsageObject(json.usage))
+      mergeUsage(extractUsageObject(json.message?.usage))
+      mergeUsage(extractUsageObject(json.response?.usage))
+
+      // OpenAI Responses API events
       if (json.type === 'response.output_text.delta') {
         if (typeof json.delta === 'string' && json.delta.length > 0) {
           deltas.push(json.delta)
+        }
+        continue
+      }
+      if (
+        json.type === 'response.reasoning_summary_text.delta' ||
+        json.type === 'response.reasoning.delta'
+      ) {
+        if (typeof json.delta === 'string' && json.delta.length > 0) {
+          reasoningDeltas.push(json.delta)
         }
         continue
       }
@@ -440,7 +619,35 @@ export function parseSseBuffer(
         done = true
         continue
       }
+
+      // Anthropic Messages SSE events
+      if (json.type === 'content_block_delta' && json.delta && typeof json.delta === 'object') {
+        if (json.delta.type === 'text_delta' && typeof json.delta.text === 'string' && json.delta.text) {
+          deltas.push(json.delta.text)
+        } else if (
+          json.delta.type === 'thinking_delta' &&
+          typeof json.delta.thinking === 'string' &&
+          json.delta.thinking
+        ) {
+          reasoningDeltas.push(json.delta.thinking)
+        }
+        continue
+      }
+      if (json.type === 'message_stop') {
+        done = true
+        continue
+      }
+
+      // OpenAI-compatible Chat Completions
       const choice = json.choices?.[0]
+      const reasoning =
+        choice?.delta?.reasoning_content ??
+        choice?.delta?.reasoning ??
+        choice?.message?.reasoning_content ??
+        choice?.message?.reasoning
+      if (typeof reasoning === 'string' && reasoning.length > 0) {
+        reasoningDeltas.push(reasoning)
+      }
       const content = choice?.delta?.content ?? choice?.message?.content
       if (typeof content === 'string' && content.length > 0) {
         deltas.push(content)
@@ -450,7 +657,7 @@ export function parseSseBuffer(
     }
   }
 
-  return { deltas, rest, done }
+  return { deltas, reasoningDeltas, rest, done, usage }
 }
 
 function humanizeAiHttpError(status: number, bodyText: string, baseUrl: string): string {
@@ -474,6 +681,7 @@ function humanizeAiHttpError(status: number, bodyText: string, baseUrl: string):
 }
 
 export interface StreamAiParams {
+  provider?: AiProviderPreset
   baseUrl: string
   apiKey: string
   model: string
@@ -481,18 +689,24 @@ export interface StreamAiParams {
   messages: AiChatMessage[]
   signal?: AbortSignal
   onDelta: (delta: string) => void
+  onReasoningDelta?: (delta: string) => void
+  onUsage?: (usage: AiTokenUsage) => void
   fetchFn?: AiFetchFn
 }
 
 /**
- * Zero-dependency OpenAI-compatible SSE streaming client (Chat Completions + Responses API fallback).
+ * Zero-dependency SSE streaming client supporting OpenAI Chat Completions,
+ * OpenAI Responses API fallback, Ollama, and Anthropic Messages API.
  */
 export async function streamAiChatCompletion(params: StreamAiParams): Promise<string> {
   const doFetch = resolveFetch(params.fetchFn)
-  const preferResponses = shouldPreferResponsesApi(params.baseUrl)
-  let endpoint = preferResponses
-    ? buildResponsesUrl(params.baseUrl)
-    : buildChatCompletionsUrl(params.baseUrl)
+  const useAnthropic = isAnthropicEndpoint(params.baseUrl, params.provider)
+  const preferResponses = !useAnthropic && shouldPreferResponsesApi(params.baseUrl)
+  let endpoint = useAnthropic
+    ? buildAnthropicMessagesUrl(params.baseUrl)
+    : preferResponses
+      ? buildResponsesUrl(params.baseUrl)
+      : buildChatCompletionsUrl(params.baseUrl)
   const model = params.model.trim()
   if (!model) throw new Error('请先在设置中填写 AI 模型名称')
 
@@ -500,7 +714,10 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
     'Content-Type': 'application/json',
     Accept: 'text/event-stream'
   }
-  if (params.apiKey.trim()) {
+  if (useAnthropic) {
+    headers['anthropic-version'] = '2023-06-01'
+    if (params.apiKey.trim()) headers['x-api-key'] = params.apiKey.trim()
+  } else if (params.apiKey.trim()) {
     headers.Authorization = `Bearer ${params.apiKey.trim()}`
   }
 
@@ -525,7 +742,18 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
   }
 
   let res: Response
-  if (preferResponses) {
+  if (useAnthropic) {
+    res = await sendPost(
+      endpoint,
+      buildAnthropicBody({
+        model,
+        messages: params.messages,
+        temperature: params.temperature,
+        maxTokens: 4096,
+        stream: true
+      })
+    )
+  } else if (preferResponses) {
     res = await sendPost(endpoint, buildResponsesBody({ model, messages: params.messages, stream: true }))
   } else {
     const chatBody: Record<string, unknown> = {
@@ -571,8 +799,14 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
   const contentType = res.headers.get('content-type') || ''
   if (contentType.includes('application/json')) {
     const data = (await res.json()) as unknown
+    const reasoning = extractJsonReasoningText(data)
+    if (reasoning) params.onReasoningDelta?.(reasoning)
     const text = extractJsonResponseText(data)
     if (text) params.onDelta(text)
+    if (data && typeof data === 'object') {
+      const u = extractUsageObject((data as Record<string, unknown>).usage)
+      if (u) params.onUsage?.(u)
+    }
     return text
   }
 
@@ -584,6 +818,23 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
   let fullText = ''
+  let latestUsage: AiTokenUsage | undefined
+
+  const mergeUsage = (u?: AiTokenUsage) => {
+    if (!u) return
+    latestUsage = {
+      promptTokens: u.promptTokens ?? latestUsage?.promptTokens,
+      completionTokens: u.completionTokens ?? latestUsage?.completionTokens,
+      totalTokens:
+        u.totalTokens ??
+        ((u.promptTokens ?? latestUsage?.promptTokens) !== undefined &&
+        (u.completionTokens ?? latestUsage?.completionTokens) !== undefined
+          ? (u.promptTokens ?? latestUsage?.promptTokens ?? 0) +
+            (u.completionTokens ?? latestUsage?.completionTokens ?? 0)
+          : latestUsage?.totalTokens)
+    }
+    params.onUsage?.(latestUsage)
+  }
 
   try {
     while (true) {
@@ -592,18 +843,26 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
       buffer += decoder.decode(value, { stream: true })
       const parsed = parseSseBuffer(buffer)
       buffer = parsed.rest
+      for (const rDelta of parsed.reasoningDeltas) {
+        params.onReasoningDelta?.(rDelta)
+      }
       for (const delta of parsed.deltas) {
         fullText += delta
         params.onDelta(delta)
       }
+      mergeUsage(parsed.usage)
       if (parsed.done) break
     }
     if (buffer.trim()) {
       const tail = parseSseBuffer(`${buffer}\n`)
+      for (const rDelta of tail.reasoningDeltas) {
+        params.onReasoningDelta?.(rDelta)
+      }
       for (const delta of tail.deltas) {
         fullText += delta
         params.onDelta(delta)
       }
+      mergeUsage(tail.usage)
     }
   } finally {
     reader.releaseLock()
@@ -613,6 +872,7 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
 }
 
 export async function testAiConnection(params: {
+  provider?: AiProviderPreset
   baseUrl: string
   apiKey: string
   model: string
@@ -623,14 +883,43 @@ export async function testAiConnection(params: {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 14_000)
   try {
-    const preferResponses = shouldPreferResponsesApi(params.baseUrl)
+    const useAnthropic = isAnthropicEndpoint(params.baseUrl, params.provider)
+    const preferResponses = !useAnthropic && shouldPreferResponsesApi(params.baseUrl)
     const model = params.model.trim()
     if (!model) return { ok: false, message: '请填写模型名称', latencyMs: 0 }
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (params.apiKey.trim()) headers.Authorization = `Bearer ${params.apiKey.trim()}`
+    if (useAnthropic) {
+      headers['anthropic-version'] = '2023-06-01'
+      if (params.apiKey.trim()) headers['x-api-key'] = params.apiKey.trim()
+    } else if (params.apiKey.trim()) {
+      headers.Authorization = `Bearer ${params.apiKey.trim()}`
+    }
 
     const probeMessages: AiChatMessage[] = [{ role: 'user', content: '回复OK' }]
+
+    if (useAnthropic) {
+      const anthropicEndpoint = buildAnthropicMessagesUrl(params.baseUrl)
+      const res = await doFetch(anthropicEndpoint, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify(
+          buildAnthropicBody({
+            model,
+            messages: probeMessages,
+            maxTokens: 16,
+            stream: false
+          })
+        )
+      })
+      const latencyMs = Date.now() - started
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '')
+        return { ok: false, message: humanizeAiHttpError(res.status, txt, anthropicEndpoint), latencyMs }
+      }
+      return { ok: true, message: `连接成功 (Claude) · ${model} (${latencyMs}ms)`, latencyMs }
+    }
 
     if (preferResponses) {
       const responsesEndpoint = buildResponsesUrl(params.baseUrl)

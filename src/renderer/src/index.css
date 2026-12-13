@@ -1521,3 +1521,88 @@
     display: none !important;
   }
 }
+
+/* ==================== AI Assistant Rich Markdown Presentation ==================== */
+.mv-ai-markdown.markdown-preview {
+  font-size: 13.5px;
+  line-height: 1.7;
+  padding: 0;
+  max-width: none;
+}
+
+.mv-ai-markdown.markdown-preview > :first-child {
+  margin-top: 0;
+}
+
+.mv-ai-markdown.markdown-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.mv-ai-markdown.markdown-preview > :is(h1, h2, h3, h4, h5, h6)::before {
+  display: none !important;
+}
+
+.mv-ai-markdown.markdown-preview h1 {
+  font-size: 1.25em;
+  margin: 0.9em 0 0.45em;
+  padding-bottom: 0.25em;
+}
+
+.mv-ai-markdown.markdown-preview h2 {
+  font-size: 1.12em;
+  margin: 0.85em 0 0.4em;
+  padding-bottom: 0.2em;
+}
+
+.mv-ai-markdown.markdown-preview h3,
+.mv-ai-markdown.markdown-preview h4 {
+  font-size: 1.02em;
+  margin: 0.7em 0 0.35em;
+}
+
+.mv-ai-markdown.markdown-preview p,
+.mv-ai-markdown.markdown-preview ul,
+.mv-ai-markdown.markdown-preview ol {
+  margin: 0.5em 0;
+}
+
+.mv-ai-markdown.markdown-preview .code-card {
+  margin: 0.75em 0;
+}
+
+.mv-ai-markdown.markdown-preview .code-card-header {
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
+.mv-ai-markdown.markdown-preview .code-card pre.hljs {
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mv-ai-markdown.markdown-preview table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 0.75em 0;
+  font-size: 12.5px;
+}
+
+.mv-ai-markdown.markdown-preview blockquote,
+.mv-ai-markdown.markdown-preview .md-callout {
+  margin: 0.7em 0;
+  padding: 0.55em 0.9em;
+}
+
+.mv-ai-markdown.markdown-preview .mermaid-block {
+  margin: 0.75em 0;
+  padding: 10px;
+  overflow-x: auto;
+}

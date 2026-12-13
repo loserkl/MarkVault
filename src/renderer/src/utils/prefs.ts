@@ -39,7 +39,7 @@ const readers = {
   mainView: choices(['editor', 'home'] as const, 'home'),
   startupView: choices(['editor', 'home'] as const, 'home'),
   welcomeGuideSeen: enabled,
-  inspectorWidth: number(220, 420, 260),
+  inspectorWidth: number(220, 600, 260),
   inspectorTab: choices(INSPECTOR_TABS, 'outline'),
   showInspector: enabled,
   recentNotes: strings,

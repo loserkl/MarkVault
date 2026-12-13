@@ -8,6 +8,8 @@ export type AiTaskKind =
   | 'continue'
   | 'translate'
   | 'tasks'
+  | 'proofread'
+  | 'structure'
   | 'selection'
 
 export type AiScopeChoice = 'auto' | 'full' | 'section' | 'cursor-before' | 'segment'
@@ -223,7 +225,9 @@ export function resolveAiMaterial(params: {
     params.taskKind === 'tasks' ||
     params.taskKind === 'outline' ||
     params.taskKind === 'continue' ||
-    params.taskKind === 'polish'
+    params.taskKind === 'polish' ||
+    params.taskKind === 'proofread' ||
+    params.taskKind === 'structure'
 
   const rawBody = (params.noteContentMd ?? '').replace(/\r\n?/g, '\n')
   const trimmedBody = rawBody.trim()
@@ -351,7 +355,9 @@ export function resolveAiMaterial(params: {
     (params.taskKind === 'summary' ||
       params.taskKind === 'tasks' ||
       params.taskKind === 'outline' ||
-      params.taskKind === 'polish')
+      params.taskKind === 'polish' ||
+      params.taskKind === 'proofread' ||
+      params.taskKind === 'structure')
   ) {
     const cursorOffset = params.cursorContext?.offset ?? rawBody.length
     const currentSection = findSectionAtOffset(rawBody, cursorOffset)

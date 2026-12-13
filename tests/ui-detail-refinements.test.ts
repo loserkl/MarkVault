@@ -91,7 +91,8 @@ describe('UI detail refinements (6 priority controls)', () => {
     expect(app).toContain('onResizeStep={handleSidebarResizeStep}')
 
     expect(editor).toContain('aria-valuemin={220}')
-    expect(editor).toContain('aria-valuemax={420}')
+    expect(editor).toContain("const inspectorMaxWidth = inspectorTab === 'ai' ? 600 : 420")
+    expect(editor).toContain('aria-valuemax={inspectorMaxWidth}')
     expect(editor).toContain('data-boundary-hit=')
   })
 

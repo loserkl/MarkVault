@@ -16,7 +16,31 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-chat',
     requiresKey: true,
-    hint: '中文文采与推理极佳，性价比高'
+    hint: '中文文采与推理极佳，支持 deepseek-chat / deepseek-reasoner 思考过程展示'
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    requiresKey: true,
+    hint: '兼容 Chat Completions 与 Responses API'
+  },
+  {
+    id: 'anthropic',
+    label: 'Claude',
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514',
+    requiresKey: true,
+    hint: 'Anthropic 原生接口，长文理解、编程与细腻写作表现优秀'
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    requiresKey: true,
+    hint: 'Google Gemini OpenAI 兼容接口，长上下文与推理速度快'
   },
   {
     id: 'qwen',
@@ -25,14 +49,6 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     defaultModel: 'qwen-plus',
     requiresKey: true,
     hint: '阿里云百炼 OpenAI 兼容接口'
-  },
-  {
-    id: 'openai',
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    requiresKey: true,
-    hint: 'GPT-4o / GPT-4o-mini'
   },
   {
     id: 'zhipu',
@@ -56,7 +72,7 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     baseUrl: 'http://127.0.0.1:11434/v1',
     defaultModel: 'qwen2.5:7b',
     requiresKey: false,
-    hint: '完全本地离线运行，无需 API Key'
+    hint: '完全本地离线运行，无需 API Key，保护隐私'
   },
   {
     id: 'custom',
@@ -64,7 +80,7 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     baseUrl: '',
     defaultModel: '',
     requiresKey: false,
-    hint: '任意 OpenAI 兼容中转或自建地址，粘贴地址可自动获取模型（Key 按需选填）'
+    hint: '任意 OpenAI / Claude 兼容中转或自建地址，粘贴地址可自动获取模型'
   }
 ]
 

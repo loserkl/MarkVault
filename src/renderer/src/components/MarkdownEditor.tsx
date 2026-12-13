@@ -376,7 +376,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const [hasCustomWidth, setHasCustomWidth] = useState(
     () => localStorage.getItem('mv:inspectorWidth') !== null
   )
-  const outlineWidth = inspectorTab === 'ai' && !hasCustomWidth ? 360 : storedWidth
+  const inspectorMaxWidth = inspectorTab === 'ai' ? 600 : 420
+  const outlineWidth =
+    inspectorTab === 'ai' && !hasCustomWidth ? 380 : Math.min(inspectorMaxWidth, storedWidth)
   const [draggingOutline, setDraggingOutline] = useState(false)
   const [inspectorBoundaryHit, setInspectorBoundaryHit] = useState<'min' | 'max' | null>(null)
   const inspectorBoundaryTimerRef = useRef<number | null>(null)
@@ -911,7 +913,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     const drawerInnerEl = drawerEl?.querySelector<HTMLElement>('.mv-satin-drawer-inner') ?? null
     const onMove = (e: MouseEvent) => {
       const delta = outlineDragRef.current.startX - e.clientX
-      pendingWidth = Math.max(220, Math.min(420, Math.round(outlineDragRef.current.startWidth + delta)))
+      pendingWidth = Math.max(
+        220,
+        Math.min(inspectorMaxWidth, Math.round(outlineDragRef.current.startWidth + delta))
+      )
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
@@ -941,7 +946,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
-  }, [draggingOutline, setOutlineWidth])
+  }, [draggingOutline, inspectorMaxWidth, setOutlineWidth])
 
   const handleJumpHeading = useCallback(
     (h: TocHeading, idxOverride?: number) => {
@@ -1203,6 +1208,25 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onChangeContent(`${note.contentMd.trimEnd()}${block}`)
       }
       onToast('已插入到当前笔记', 'success')
+    },
+    [isRichMode, note, onChangeContent, onToast]
+  )
+
+  const handleAppendMarkdownFromAi = useCallback(
+    (markdown: string) => {
+      if (!note || note.isDeleted) return
+      const trimmed = markdown.trim()
+      if (!trimmed) return
+      const base = (
+        isRichMode && richRef.current ? richRef.current.getMarkdown() : note.contentMd
+      ).trimEnd()
+      const nextMd = base ? `${base}\n\n${trimmed}\n` : `${trimmed}\n`
+      if (isRichMode && richRef.current) {
+        richRef.current.replaceFullMarkdown(nextMd)
+      } else {
+        onChangeContent(nextMd, note.id)
+      }
+      onToast(`已追加到当前笔记末尾（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
     },
     [isRichMode, note, onChangeContent, onToast]
   )
@@ -1508,7 +1532,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           aria-label="调整检查器宽度"
           aria-orientation="vertical"
           aria-valuemin={220}
-          aria-valuemax={420}
+          aria-valuemax={inspectorMaxWidth}
           aria-valuenow={outlineWidth}
           aria-valuetext={
             inspectorBoundaryHit === 'min'
@@ -1527,15 +1551,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                 event.key === 'Home'
                   ? 220
                   : event.key === 'End'
-                    ? 420
+                    ? inspectorMaxWidth
                     : outlineWidth + (event.key === 'ArrowLeft' ? 10 : -10)
-              const next = Math.max(220, Math.min(420, raw))
+              const next = Math.max(220, Math.min(inspectorMaxWidth, raw))
               setOutlineWidth(next)
               if (inspectorBoundaryTimerRef.current !== null) {
                 window.clearTimeout(inspectorBoundaryTimerRef.current)
                 inspectorBoundaryTimerRef.current = null
               }
-              const boundary: 'min' | 'max' | null = raw <= 220 ? 'min' : raw >= 420 ? 'max' : null
+              const boundary: 'min' | 'max' | null =
+                raw <= 220 ? 'min' : raw >= inspectorMaxWidth ? 'max' : null
               if (boundary) {
                 setInspectorBoundaryHit(boundary)
                 inspectorBoundaryTimerRef.current = window.setTimeout(() => {
@@ -1577,7 +1602,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   getCursorContext={handleGetEditorCursorContext}
                   onFocusEditor={handleFocusEditorForSelection}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}
-                  onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
+                  onOpenSettings={() => onOpenAiSettings?.()}
+                  onInsertToNote={handleInsertMarkdownFromAi}
+                  onAppendToNote={handleAppendMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {
                     await onCreateNoteFromAi?.(title, md)
                   }} onToast={onToast} />

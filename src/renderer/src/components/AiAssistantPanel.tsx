@@ -1,33 +1,59 @@
-import { FilterChip, Button, Checkbox, SegmentedControl, formatShortcut, IconButton } from '../ui'
+import {
+  Button,
+  Checkbox,
+  FilterChip,
+  formatShortcut,
+  IconButton,
+  SegmentedControl,
+  Sheet
+} from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowDownToLine,
   ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   CornerDownLeft,
+  Feather,
   FilePlus2,
   FileText,
-  Feather,
+  History,
   Languages,
   ListChecks,
   ListTree,
   Lock,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  Pencil,
+  Plus,
   Quote,
   RefreshCw,
   Replace,
-  RotateCcw,
-  Settings2,
+  ShieldAlert,
   Sparkles,
+  SpellCheck2,
   Square,
+  Table2,
+  Trash2,
   Wand2,
   X
 } from 'lucide-react'
-import type { AiConfig, AiStreamEvent, Note } from '@shared/types'
+import type {
+  AiConfig,
+  AiConversationRecord,
+  AiConversationSummary,
+  AiStoredMessage,
+  AiStreamEvent,
+  AiTokenUsage,
+  Note
+} from '@shared/types'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 import { assembleAiRequestMessages, buildPluginHandoffAiMaterial } from '@shared/aiPromptAssembly'
+import { deriveConversationTitle } from '@shared/aiTextDiff'
 import {
   formatAiEndpointBadge,
   formatPreSendDisclosure,
@@ -42,6 +68,10 @@ import {
   type OverLimitAiMaterial
 } from '../utils/aiContext'
 import type { SelectionAiAction } from './editor/SelectionBubble'
+import { AiMarkdownRenderer } from './ai/AiMarkdownRenderer'
+import { AiDiffViewer } from './ai/AiDiffViewer'
+import { AiModelSwitcher } from './ai/AiModelSwitcher'
+import { AiHistoryList } from './ai/AiHistoryList'
 
 export interface AiSelectionContext {
   id: number
@@ -69,6 +99,7 @@ export interface AiAssistantPanelProps {
   onClearSelectionRequest?: () => void
   onOpenSettings: () => void
   onInsertToNote: (markdown: string) => void
+  onAppendToNote?: (markdown: string) => void
   onReplaceSelection?: (
     messageId: string,
     markdown: string,
@@ -92,17 +123,22 @@ interface UiMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  reasoning?: string
   streaming?: boolean
   error?: boolean
   promptLabel?: string
   rawPrompt?: string
   taskKind?: AiTaskKind
+  model?: string
+  elapsedMs?: number
+  usage?: AiTokenUsage
   selectionTarget?: AiSelectionTarget
   selectionText?: string
   usedMaterial?: UsedMaterialRecord
   applied?: boolean
   replaceConflict?: string | null
   sourceNoteId?: string | null
+  createdAt: number
 }
 
 /**
@@ -134,6 +170,33 @@ const SELECTION_ACTION_PROMPTS: Record<
       '请用清晰易懂的中文解释下方引用材料的核心含义、背景或关键概念，并给出简明要点。'
   }
 }
+
+const SELECTION_REFINEMENTS: Array<{ id: string; label: string; instruction: string }> = [
+  {
+    id: 'shorter',
+    label: '再精简',
+    instruction:
+      '请把下方引用材料改写得更精炼，压缩约 30% 字数同时保留全部核心信息，仅直接输出改写后的 Markdown 正文。'
+  },
+  {
+    id: 'formal',
+    label: '更正式',
+    instruction:
+      '请把下方引用材料改写为专业、克制、正式的书面表达，保持原意不变，仅直接输出改写后的 Markdown 正文。'
+  },
+  {
+    id: 'casual',
+    label: '更自然口语',
+    instruction:
+      '请把下方引用材料改写得更亲切自然、通俗易读，消除生硬腔调，仅直接输出改写后的 Markdown 正文。'
+  },
+  {
+    id: 'expand',
+    label: '补充细节',
+    instruction:
+      '请在保留原意和语气的基础上，为下方引用材料适度补充论据或细节，使表达更丰满有说服力，仅直接输出改写后的 Markdown 正文。'
+  }
+]
 
 interface QuickPromptRecipe {
   id: Exclude<AiTaskKind, 'chat' | 'selection'>
@@ -200,223 +263,77 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     requiresNote: true,
     buildPrompt: (title) =>
       `请从《${title}》的引用内容中提取所有具体可落地的行动项，以标准 Markdown 任务清单（- [ ] 事项）格式输出，按优先级排序。`
+  },
+  {
+    id: 'proofread',
+    label: '纠错校对',
+    subtitle: '排查错别字、病句与标点',
+    icon: SpellCheck2,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请仔细校对《${title}》的引用内容：先用简明表格列出发现的错别字、语病、标点或事实瑕疵（原文 → 建议 → 原因），最后给出修订后的完整正文；若无明显问题请如实说明。`
+  },
+  {
+    id: 'structure',
+    label: '结构整理',
+    subtitle: '化散为整，转成表格或卡片',
+    icon: Table2,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请将《${title}》中零散的信息整理为结构清晰的 Markdown 文档：提炼主题小节，并将适合对比或归类的信息整理为 Markdown 表格与要点清单。`
   }
 ]
 
-const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
-  ({ lang, content }) => {
-    const [copied, setCopied] = useState(false)
-    const handleCopyCode = async () => {
-      try {
-        await navigator.clipboard.writeText(content)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1400)
-      } catch {
-        // ignore clipboard error
-      }
-    }
-    return (
-      <div className="rounded-xl bg-window border border-separator overflow-hidden my-1.5">
-        <div className="px-3 py-1 border-b border-separator/70 flex items-center justify-between gap-2">
-          <span className="text-caption font-mono text-tertiary uppercase tracking-wider truncate">
-            {lang || 'code'}
-          </span>
-          <Button
-            variant="plain"
-            size="xs"
-            type="button"
-            onClick={() => void handleCopyCode()}
-            className="shrink-0"
-          >
-            {copied ? (
-              <>
-                <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                <span className="text-success">已复制</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3 h-3" strokeWidth={1.75} />
-                <span>复制</span>
-              </>
-            )}
-          </Button>
-        </div>
-        <pre className="p-3 overflow-x-auto mv-thin-scroll font-mono text-caption text-primary leading-relaxed">
-          <code>{content}</code>
-        </pre>
-      </div>
-    )
-  }
-)
-AiCodeBlock.displayName = 'AiCodeBlock'
+function formatDurationSeconds(ms?: number): string {
+  if (!ms || ms <= 0) return ''
+  if (ms < 1000) return `${ms}ms`
+  return `${(ms / 1000).toFixed(1)}s`
+}
 
-const AiMarkdownBody: React.FC<{ text: string; streaming?: boolean }> = React.memo(
-  ({ text, streaming }) => {
-    const blocks = useMemo(() => {
-      const result: Array<
-        | { kind: 'code'; lang: string; content: string }
-        | { kind: 'text'; lines: string[] }
-      > = []
-      const lines = text.replace(/\r\n/g, '\n').split('\n')
-      let inCode = false
-      let codeLang = ''
-      let codeBuf: string[] = []
-      let textBuf: string[] = []
+function toStoredMessages(list: UiMessage[]): AiStoredMessage[] {
+  return list
+    .filter((m) => !m.streaming && (m.content.trim().length > 0 || (m.reasoning?.trim().length ?? 0) > 0))
+    .map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      reasoning: m.reasoning || undefined,
+      error: m.error || undefined,
+      promptLabel: m.promptLabel,
+      rawPrompt: m.rawPrompt,
+      taskKind: m.taskKind,
+      model: m.model,
+      elapsedMs: m.elapsedMs,
+      usage: m.usage,
+      selectionText: m.selectionText,
+      usedMaterial: m.usedMaterial,
+      applied: m.applied,
+      sourceNoteId: m.sourceNoteId ?? null,
+      createdAt: m.createdAt
+    }))
+}
 
-      const flushText = () => {
-        if (textBuf.length > 0) {
-          result.push({ kind: 'text', lines: textBuf })
-          textBuf = []
-        }
-      }
-
-      for (const line of lines) {
-        const fence = line.match(/^```([\w-]*)\s*$/)
-        if (fence) {
-          if (!inCode) {
-            flushText()
-            inCode = true
-            codeLang = fence[1] || ''
-            codeBuf = []
-          } else {
-            result.push({ kind: 'code', lang: codeLang, content: codeBuf.join('\n') })
-            inCode = false
-            codeLang = ''
-            codeBuf = []
-          }
-          continue
-        }
-        if (inCode) codeBuf.push(line)
-        else textBuf.push(line)
-      }
-      if (inCode) {
-        result.push({ kind: 'code', lang: codeLang, content: codeBuf.join('\n') })
-      } else {
-        flushText()
-      }
-      return result
-    }, [text])
-
-    const renderInline = (line: string): React.ReactNode => {
-      const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
-      return tokens.map((tok, i) => {
-        if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
-          return (
-            <strong key={i} className="font-semibold text-primary">
-              {tok.slice(2, -2)}
-            </strong>
-          )
-        }
-        if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
-          return (
-            <code
-              key={i}
-              className="px-1 py-0.5 rounded-sm bg-subtle border border-separator/80 font-mono text-caption text-primary"
-            >
-              {tok.slice(1, -1)}
-            </code>
-          )
-        }
-        return <React.Fragment key={i}>{tok}</React.Fragment>
-      })
-    }
-
-    return (
-      <div className="space-y-2 text-body text-primary/95 leading-[1.72] break-words select-text">
-        {blocks.map((block, bIdx) => {
-          if (block.kind === 'code') {
-            return <AiCodeBlock key={bIdx} lang={block.lang} content={block.content} />
-          }
-
-          return (
-            <div key={bIdx} className="space-y-1.5">
-              {block.lines.map((line, lIdx) => {
-                const trimmed = line.trim()
-                if (!trimmed) return <div key={lIdx} className="h-1" />
-                const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/)
-                if (hMatch) {
-                  return (
-                    <div
-                      key={lIdx}
-                      className={`font-semibold text-primary tracking-tight pt-1 ${
-                        hMatch[1].length === 1
-                          ? 'text-callout'
-                          : hMatch[1].length <= 3
-                            ? 'text-body'
-                            : 'text-footnote'
-                      }`}
-                    >
-                      {renderInline(hMatch[2])}
-                    </div>
-                  )
-                }
-                const taskMatch = trimmed.match(/^[-*]\s+\[([ xX])\]\s+(.+)$/)
-                if (taskMatch) {
-                  const checked = taskMatch[1].toLowerCase() === 'x'
-                  return (
-                    <div key={lIdx} className="flex items-start gap-2 pl-0.5">
-                      <span
-                        className={`mt-1 w-3.5 h-3.5 rounded-sm border shrink-0 flex items-center justify-center ${
-                          checked
-                            ? 'bg-ink border-ink text-on-ink'
-                            : 'border-separator-strong bg-window'
-                        }`}
-                      >
-                        {checked && <Check className="w-2.5 h-2.5" strokeWidth={2} />}
-                      </span>
-                      <span className={checked ? 'line-through text-tertiary' : ''}>
-                        {renderInline(taskMatch[2])}
-                      </span>
-                    </div>
-                  )
-                }
-                const orderedMatch = trimmed.match(/^(\d+)\.\s+(.+)$/)
-                if (orderedMatch) {
-                  return (
-                    <div key={lIdx} className="flex items-start gap-2 pl-0.5">
-                      <span className="font-mono text-caption text-tertiary tabular-nums shrink-0 mt-[2px]">
-                        {orderedMatch[1]}.
-                      </span>
-                      <span className="flex-1 min-w-0">{renderInline(orderedMatch[2])}</span>
-                    </div>
-                  )
-                }
-                const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/)
-                if (bulletMatch) {
-                  return (
-                    <div key={lIdx} className="flex items-start gap-2 pl-1">
-                      <span className="mt-[8px] w-1 h-1 rounded-full bg-tertiary shrink-0" />
-                      <span className="flex-1 min-w-0">{renderInline(bulletMatch[1])}</span>
-                    </div>
-                  )
-                }
-                const quoteMatch = trimmed.match(/^>\s*(.+)$/)
-                if (quoteMatch) {
-                  return (
-                    <div
-                      key={lIdx}
-                      className="pl-2.5 border-l-2 border-separator-strong text-secondary italic"
-                    >
-                      {renderInline(quoteMatch[1])}
-                    </div>
-                  )
-                }
-                return <p key={lIdx}>{renderInline(line)}</p>
-              })}
-            </div>
-          )
-        })}
-        {streaming && (
-          <span
-            aria-hidden="true"
-            className="inline-block w-1.5 h-3.5 align-middle ml-1 rounded-xs bg-ink mv-pulse-dot"
-          />
-        )}
-      </div>
-    )
-  }
-)
-AiMarkdownBody.displayName = 'AiMarkdownBody'
+function fromStoredMessages(list: AiStoredMessage[]): UiMessage[] {
+  return list.map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    reasoning: m.reasoning,
+    streaming: false,
+    error: m.error,
+    promptLabel: m.promptLabel,
+    rawPrompt: m.rawPrompt,
+    taskKind: m.taskKind as AiTaskKind | undefined,
+    model: m.model,
+    elapsedMs: m.elapsedMs,
+    usage: m.usage,
+    selectionText: m.selectionText,
+    usedMaterial: m.usedMaterial,
+    applied: m.applied,
+    sourceNoteId: m.sourceNoteId ?? null,
+    createdAt: m.createdAt
+  }))
+}
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
@@ -430,6 +347,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onClearSelectionRequest,
   onOpenSettings,
   onInsertToNote,
+  onAppendToNote,
   onReplaceSelection,
   onCreateNoteFromAi,
   onToast
@@ -454,6 +372,48 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [attachHistoryForPlugin, setAttachHistoryForPlugin] = useState(false)
   const lastHandledPluginHandoffIdRef = useRef<string | null>(null)
 
+  // Multi-session local history & Wide Studio Modal state
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
+  const [conversationTitle, setConversationTitle] = useState<string>('')
+  const [conversationCreatedAt, setConversationCreatedAt] = useState<number>(() => Date.now())
+  const [conversationPinned, setConversationPinned] = useState(false)
+  const [conversations, setConversations] = useState<AiConversationSummary[]>([])
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyScope, setHistoryScope] = useState<'note' | 'all'>(() => (note?.id ? 'note' : 'all'))
+  const [historySearch, setHistorySearch] = useState('')
+  const [wideModalOpen, setWideModalOpen] = useState(false)
+  const [wideSidebarOpen, setWideSidebarOpen] = useState(true)
+  const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null)
+  const [editingUserDraft, setEditingUserDraft] = useState('')
+
+  const isIncognitoNote = Boolean(isNoteLocked || note?.isLocked)
+
+  useEffect(() => {
+    if (!note?.id && historyScope === 'note') {
+      setHistoryScope('all')
+    }
+  }, [note?.id, historyScope])
+
+  const refreshConversations = useCallback(async () => {
+    if (!window.api?.listAiConversations) return
+    try {
+      const list = await window.api.listAiConversations({
+        noteId: historyScope === 'note' && note?.id ? note.id : null,
+        query: historySearch.trim() || undefined
+      })
+      setConversations(list)
+    } catch {
+      // ignore history read errors cleanly
+    }
+  }, [historyScope, historySearch, note?.id])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshConversations()
+    }, historySearch ? 120 : 0)
+    return () => window.clearTimeout(timer)
+  }, [refreshConversations, historySearch])
+
   useEffect(() => {
     if (!pluginHandoff || pluginHandoff.id === lastHandledPluginHandoffIdRef.current) return
     lastHandledPluginHandoffIdRef.current = pluginHandoff.id
@@ -471,14 +431,76 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [pluginHandoff])
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const wideScrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const wideInputRef = useRef<HTMLTextAreaElement | null>(null)
   const activeReqIdRef = useRef<string | null>(null)
   const activeAssistantIdRef = useRef<string | null>(null)
   const clearBufferedDeltaRef = useRef<() => void>(() => undefined)
   const isNearBottomRef = useRef(true)
   const lastHandledSelectionIdRef = useRef(0)
+  const messagesRef = useRef<UiMessage[]>(messages)
+  messagesRef.current = messages
 
-  // Load AI config & subscribe to updates + stream chunks
+  const persistCurrentConversation = useCallback(
+    async (
+      nextMessages: UiMessage[],
+      convMeta?: {
+        id: string
+        title: string
+        createdAt: number
+        pinned: boolean
+        noteId: string | null
+        noteTitle: string | null
+      }
+    ) => {
+      if (isIncognitoNote || !window.api?.saveAiConversation) return
+      const stored = toStoredMessages(nextMessages)
+      if (stored.length === 0) return
+      const firstUser = stored.find((m) => m.role === 'user')
+      const id = convMeta?.id ?? activeConversationId ?? `conv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const title =
+        (convMeta?.title ?? conversationTitle).trim() ||
+        deriveConversationTitle(firstUser?.content ?? '', '新对话')
+      const record: AiConversationRecord = {
+        id,
+        title,
+        noteId: convMeta ? convMeta.noteId : note?.id ?? null,
+        noteTitle: convMeta ? convMeta.noteTitle : note?.title?.trim() || null,
+        pinned: convMeta ? convMeta.pinned : conversationPinned,
+        model: aiConfig?.model || undefined,
+        profileId: aiConfig?.activeProfileId || undefined,
+        createdAt: convMeta ? convMeta.createdAt : conversationCreatedAt,
+        updatedAt: Date.now(),
+        messages: stored
+      }
+      setActiveConversationId(id)
+      setConversationTitle(title)
+      try {
+        await window.api.saveAiConversation(record)
+        await refreshConversations()
+      } catch {
+        // ignore local history save error cleanly
+      }
+    },
+    [
+      activeConversationId,
+      aiConfig?.activeProfileId,
+      aiConfig?.model,
+      conversationCreatedAt,
+      conversationPinned,
+      conversationTitle,
+      isIncognitoNote,
+      note?.id,
+      note?.title,
+      refreshConversations
+    ]
+  )
+
+  const persistRef = useRef(persistCurrentConversation)
+  persistRef.current = persistCurrentConversation
+
+  // Load AI config & subscribe to updates + stream chunks (including reasoning deltas & usage)
   useEffect(() => {
     void window.api
       .getAiConfig()
@@ -490,6 +512,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     })
 
     let bufferedDelta = ''
+    let bufferedReasoning = ''
     let bufferedTargetId: string | null = null
     let deltaRafId: number | null = null
 
@@ -499,6 +522,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         deltaRafId = null
       }
       bufferedDelta = ''
+      bufferedReasoning = ''
       bufferedTargetId = null
     }
     clearBufferedDeltaRef.current = resetBufferedDelta
@@ -508,12 +532,22 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         cancelAnimationFrame(deltaRafId)
         deltaRafId = null
       }
-      if (!bufferedDelta || !bufferedTargetId) return
+      if ((!bufferedDelta && !bufferedReasoning) || !bufferedTargetId) return
       const chunk = bufferedDelta
+      const rChunk = bufferedReasoning
       const targetId = bufferedTargetId
       bufferedDelta = ''
+      bufferedReasoning = ''
       setMessages((prev) =>
-        prev.map((m) => (m.id === targetId ? { ...m, content: m.content + chunk } : m))
+        prev.map((m) =>
+          m.id === targetId
+            ? {
+                ...m,
+                content: chunk ? m.content + chunk : m.content,
+                reasoning: rChunk ? (m.reasoning || '') + rChunk : m.reasoning
+              }
+            : m
+        )
       )
     }
 
@@ -522,7 +556,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const targetMsgId = activeAssistantIdRef.current
       if (!targetMsgId) return
 
-      if (ev.type === 'delta' && ev.delta) {
+      if (ev.type === 'reasoning' && ev.reasoningDelta) {
+        if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
+          resetBufferedDelta()
+        }
+        bufferedTargetId = targetMsgId
+        bufferedReasoning += ev.reasoningDelta
+        if (deltaRafId === null) {
+          deltaRafId = requestAnimationFrame(flushDelta)
+        }
+      } else if (ev.type === 'delta' && ev.delta) {
         if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
           resetBufferedDelta()
         }
@@ -533,21 +576,29 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }
       } else if (ev.type === 'done') {
         flushDelta()
+        let snapshot: UiMessage[] = []
         setMessages((prev) => {
           const next = prev.map((m) =>
             m.id === targetMsgId
               ? {
                   ...m,
                   content: ev.fullText && !m.content ? ev.fullText : m.content,
+                  reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
+                  elapsedMs: ev.elapsedMs ?? m.elapsedMs,
+                  usage: ev.usage ?? m.usage,
                   streaming: false
                 }
               : m
           )
-          return next.length > 60 ? next.slice(-60) : next
+          snapshot = next.length > 60 ? next.slice(-60) : next
+          return snapshot
         })
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
+        window.setTimeout(() => {
+          if (snapshot.length > 0) void persistRef.current(snapshot)
+        }, 0)
       } else if (ev.type === 'error') {
         flushDelta()
         setMessages((prev) =>
@@ -558,6 +609,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   content: m.content
                     ? `${m.content}\n\n> ${ev.error || '生成已中断'}`
                     : ev.error || '调用 AI 失败，请检查模型配置',
+                  elapsedMs: ev.elapsedMs ?? m.elapsedMs,
                   streaming: false,
                   error: !m.content
                 }
@@ -573,6 +625,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return () => {
       if (deltaRafId !== null) cancelAnimationFrame(deltaRafId)
       bufferedDelta = ''
+      bufferedReasoning = ''
       unsubCfg()
       unsubStream()
       if (activeReqIdRef.current) {
@@ -603,17 +656,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [isNoteLocked, note?.id, onClearSelectionRequest])
 
   useEffect(() => {
-    const el = scrollRef.current
-    if (!el || !isNearBottomRef.current) return
-    el.scrollTop = el.scrollHeight
-  }, [messages])
+    if (!isNearBottomRef.current) return
+    const target = wideModalOpen ? wideScrollRef.current : scrollRef.current
+    if (target) target.scrollTop = target.scrollHeight
+  }, [messages, wideModalOpen])
 
   useEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.max(44, Math.min(el.scrollHeight, 120))}px`
-  }, [input])
+    for (const el of [inputRef.current, wideInputRef.current]) {
+      if (!el) continue
+      el.style.height = 'auto'
+      el.style.height = `${Math.max(44, Math.min(el.scrollHeight, 132))}px`
+    }
+  }, [input, wideModalOpen])
 
   const activeSelection = useMemo(
     () =>
@@ -636,7 +690,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       aiConfig.model.trim() &&
       (aiConfig.hasApiKey || allowKeylessEndpoint)
   )
-  const modelName = isConfigured ? aiConfig?.model.trim() : undefined
   const endpointBadge = useMemo(() => formatAiEndpointBadge(aiConfig?.baseUrl), [aiConfig?.baseUrl])
 
   const handleStop = useCallback(() => {
@@ -644,6 +697,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     if (!reqId) return
     void window.api.abortAiChat(reqId)
   }, [])
+
+  const handleSwitchProfileModel = useCallback(
+    async (profileId: string, model?: string) => {
+      if (!window.api?.setActiveAiProfile) return
+      try {
+        const updated = await window.api.setActiveAiProfile({ profileId, model })
+        setAiConfig(updated)
+        onToast(`已切换模型：${updated.model || updated.provider}`, 'success')
+      } catch (err) {
+        onToast(`切换模型失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      }
+    },
+    [onToast]
+  )
 
   // Live pre-send disclosure preview (Source · Scope · Actual chars · Local/Remote model)
   const preSendPreview = useMemo(() => {
@@ -704,12 +771,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
 
       if (!isConfigured) {
-        onToast('请先配置 AI 接口与密钥（支持 DeepSeek、通义千问、OpenAI 或本地 Ollama）', 'info')
+        onToast('请先配置 AI 接口与密钥（支持 DeepSeek、Claude、Gemini、OpenAI 或本地 Ollama）', 'info')
         onOpenSettings()
         return
       }
 
-      const taskKind: AiTaskKind = options?.taskKind ?? (options?.selectionOverride || activeSelection ? 'selection' : 'chat')
+      const taskKind: AiTaskKind =
+        options?.taskKind ?? (options?.selectionOverride || activeSelection ? 'selection' : 'chat')
       const effectiveSelection =
         options?.selectionOverride !== undefined
           ? options.selectionOverride
@@ -768,12 +836,19 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
       setMaterialNotice(null)
       setPendingOverLimit(null)
+      setEditingUserMsgId(null)
 
-      const reqId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const now = Date.now()
+      const reqId = `ai-${now}-${Math.random().toString(36).slice(2, 7)}`
       const userMsgId = `${reqId}-u`
       const assistantMsgId = `${reqId}-a`
 
       const baseMessages = options?.historySlice ?? messages
+      if (baseMessages.length === 0 && !activeConversationId) {
+        setConversationCreatedAt(now)
+        setConversationTitle(deriveConversationTitle(options?.promptLabel || trimmed, '新对话'))
+      }
+
       const historyForModel = options?.isolateHistory
         ? []
         : baseMessages
@@ -811,20 +886,25 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           id: userMsgId,
           role: 'user',
           content: options?.promptLabel ? options.promptLabel : trimmed,
-          sourceNoteId: note?.id ?? null
+          rawPrompt: trimmed,
+          sourceNoteId: note?.id ?? null,
+          createdAt: now
         },
         {
           id: assistantMsgId,
           role: 'assistant',
           content: '',
+          reasoning: '',
           streaming: true,
           promptLabel: options?.promptLabel,
           rawPrompt: trimmed,
           taskKind,
+          model: aiConfig?.model?.trim() || undefined,
           selectionTarget: effectiveSelection?.target,
           selectionText: effectiveSelection?.text,
           usedMaterial,
-          sourceNoteId: note?.id ?? null
+          sourceNoteId: note?.id ?? null,
+          createdAt: now
         }
       ])
       setInput('')
@@ -853,7 +933,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
     },
     [
+      activeConversationId,
       activeSelection,
+      aiConfig?.model,
       endpointBadge.label,
       getCursorContext,
       includeNoteContext,
@@ -874,7 +956,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     lastHandledSelectionIdRef.current = activeSelection.id
 
     if (activeSelection.action === 'ask') {
-      requestAnimationFrame(() => inputRef.current?.focus())
+      requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
       return
     }
 
@@ -904,7 +986,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         text: activeSelection.text
       }
     })
-  }, [activeSelection, aiConfig, isNoteLocked, sendPrompt])
+  }, [activeSelection, aiConfig, isNoteLocked, sendPrompt, wideModalOpen])
 
   const handleRegenerate = useCallback(
     (assistantMsgId: string) => {
@@ -919,6 +1001,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       void sendPrompt(rawPrompt, {
         promptLabel: targetMsg.promptLabel,
         taskKind: targetMsg.taskKind,
+        isolateHistory: Boolean(targetMsg.selectionTarget),
         selectionOverride:
           targetMsg.selectionTarget && targetMsg.selectionText
             ? { target: targetMsg.selectionTarget, text: targetMsg.selectionText }
@@ -927,6 +1010,56 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       })
     },
     [messages, sendPrompt]
+  )
+
+  const handleRefineSelection = useCallback(
+    (msg: UiMessage, refinement: { label: string; instruction: string }) => {
+      if (activeReqIdRef.current || !msg.selectionTarget || !msg.selectionText) return
+      void sendPrompt(refinement.instruction, {
+        promptLabel: `微调选中内容 · ${refinement.label}（${msg.selectionText.length} 字）`,
+        taskKind: 'selection',
+        isolateHistory: true,
+        selectionOverride: {
+          target: msg.selectionTarget,
+          text: msg.selectionText
+        }
+      })
+    },
+    [sendPrompt]
+  )
+
+  const handleCommitUserEdit = useCallback(
+    (userMsgId: string) => {
+      if (activeReqIdRef.current) return
+      const nextText = editingUserDraft.trim()
+      if (!nextText) return
+      const idx = messages.findIndex((m) => m.id === userMsgId)
+      if (idx < 0) return
+      const historySlice = messages.slice(0, idx)
+      setEditingUserMsgId(null)
+      setEditingUserDraft('')
+      void sendPrompt(nextText, { historySlice })
+    },
+    [editingUserDraft, messages, sendPrompt]
+  )
+
+  const handleDeleteMessage = useCallback(
+    (msgId: string) => {
+      if (activeReqIdRef.current) return
+      const next = messages.filter((m) => m.id !== msgId)
+      setMessages(next)
+      if (activeConversationId) {
+        if (next.length === 0) {
+          void window.api.deleteAiConversation(activeConversationId).then(() => {
+            setActiveConversationId(null)
+            void refreshConversations()
+          })
+        } else {
+          void persistCurrentConversation(next)
+        }
+      }
+    },
+    [activeConversationId, messages, persistCurrentConversation, refreshConversations]
   )
 
   const handleRecipeClick = useCallback(
@@ -959,7 +1092,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const prompt = recipe.buildPrompt(note?.title || '')
       if (!recipe.requiresNote && (!includeNoteContext || !note?.contentMd.trim())) {
         setInput(prompt)
-        inputRef.current?.focus()
+        ;(wideModalOpen ? wideInputRef.current : inputRef.current)?.focus()
         return
       }
       void sendPrompt(prompt, {
@@ -967,7 +1100,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         taskKind: recipe.id
       })
     },
-    [activeSelection, includeNoteContext, isNoteLocked, note, onToast, sendPrompt]
+    [activeSelection, includeNoteContext, isNoteLocked, note, onToast, sendPrompt, wideModalOpen]
   )
 
   const handledRecipe = useRef(0)
@@ -979,13 +1112,88 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     if (recipe) handleRecipeClick(recipe)
   }, [recipeRequest, note?.id, aiConfig, handleRecipeClick])
 
-  const handleClearChat = () => {
+  const handleNewChat = useCallback(() => {
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) handleStop()
     setMessages([])
+    setActiveConversationId(null)
+    setConversationTitle('')
+    setConversationPinned(false)
+    setConversationCreatedAt(Date.now())
     setPendingOverLimit(null)
     setMaterialNotice(null)
-  }
+    setEditingUserMsgId(null)
+    setHistoryOpen(false)
+    requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
+  }, [handleStop, wideModalOpen])
+
+  const handleSelectConversation = useCallback(
+    async (id: string) => {
+      if (activeReqIdRef.current) handleStop()
+      try {
+        const record = await window.api.getAiConversation(id)
+        if (!record) return
+        setActiveConversationId(record.id)
+        setConversationTitle(record.title)
+        setConversationCreatedAt(record.createdAt)
+        setConversationPinned(record.pinned)
+        setMessages(fromStoredMessages(record.messages))
+        setPendingOverLimit(null)
+        setMaterialNotice(null)
+        setEditingUserMsgId(null)
+        setHistoryOpen(false)
+        isNearBottomRef.current = true
+      } catch {
+        onToast('加载历史对话失败', 'error')
+      }
+    },
+    [handleStop, onToast]
+  )
+
+  const handleTogglePinConversation = useCallback(
+    async (id: string, pinned: boolean) => {
+      try {
+        await window.api.updateAiConversationMeta({ id, pinned })
+        if (id === activeConversationId) setConversationPinned(pinned)
+        await refreshConversations()
+      } catch {
+        onToast('更新置顶状态失败', 'error')
+      }
+    },
+    [activeConversationId, onToast, refreshConversations]
+  )
+
+  const handleRenameConversation = useCallback(
+    async (id: string, title: string) => {
+      try {
+        await window.api.updateAiConversationMeta({ id, title })
+        if (id === activeConversationId) setConversationTitle(title)
+        await refreshConversations()
+      } catch {
+        onToast('重命名失败', 'error')
+      }
+    },
+    [activeConversationId, onToast, refreshConversations]
+  )
+
+  const handleDeleteConversation = useCallback(
+    async (id: string) => {
+      try {
+        await window.api.deleteAiConversation(id)
+        if (id === activeConversationId) {
+          setMessages([])
+          setActiveConversationId(null)
+          setConversationTitle('')
+          setConversationPinned(false)
+        }
+        await refreshConversations()
+        onToast('已删除对话', 'info')
+      } catch {
+        onToast('删除失败', 'error')
+      }
+    },
+    [activeConversationId, onToast, refreshConversations]
+  )
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -1009,9 +1217,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     if (!onReplaceSelection || !msg.selectionTarget || msg.applied) return
     const outcome = onReplaceSelection(msg.id, msg.content, msg.selectionTarget)
     if (outcome.status === 'replaced' || outcome.status === 'already-applied') {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msg.id ? { ...m, applied: true, replaceConflict: null } : m))
+      const next = messages.map((m) =>
+        m.id === msg.id ? { ...m, applied: true, replaceConflict: null } : m
       )
+      setMessages(next)
+      if (activeConversationId) void persistCurrentConversation(next)
       return
     }
     setMessages((prev) =>
@@ -1021,7 +1231,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const canInsert = Boolean(note && !note.isDeleted && !isNoteLocked)
   const noteBodyLength = note?.contentMd.length || 0
-  const isContextTruncated = !activeSelection && includeNoteContext && noteScope === 'full' && noteBodyLength > MAX_NOTE_CONTEXT_CHARS
+  const isContextTruncated =
+    !activeSelection && includeNoteContext && noteScope === 'full' && noteBodyLength > MAX_NOTE_CONTEXT_CHARS
   const lastAssistantId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return messages[i].id
@@ -1029,31 +1240,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return null
   }, [messages])
 
-  return (
-    <aside className="h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/50 px-3">
-        <div className="min-w-0 flex-1">
-          <Button
-            variant={isConfigured ? 'plain' : 'primary'}
-            size="sm"
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="AI 模型设置"
-            title={modelName || '配置 AI 模型'}
-            icon={<Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />}
-            className="max-w-full justify-start"
-          >
-            <span className="truncate">{modelName || '配置模型'}</span>
-          </Button>
-        </div>
-        {messages.length > 0 && (
-          <IconButton size="xs" label="清空当前对话" onClick={handleClearChat}>
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-        )}
-      </div>
-
-      {/* Active Lock / Selection / Note Context Strip */}
+  const renderContextAndAlerts = () => (
+    <>
+      {/* Context Capsule Bar */}
       {isNoteLocked ? (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-warning-soft/50 flex items-center gap-2 text-caption text-warning shrink-0">
           <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
@@ -1067,7 +1256,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               已选中 {activeSelection.text.length} 字
             </span>
             <span className="text-secondary truncate">
-              · {activeSelection.text.replace(/\s+/g, ' ').slice(0, 28)}
+              · {activeSelection.text.replace(/\s+/g, ' ').slice(0, 32)}
             </span>
           </div>
           {onClearSelectionRequest && (
@@ -1084,167 +1273,179 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         </div>
       ) : (
         note && (
-          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/50 space-y-1.5 shrink-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2 text-caption">
-                <span
-                  aria-hidden="true"
-                  className={`w-2 h-2 rounded-full shrink-0 transition-colors ${
-                    includeNoteContext ? 'bg-success' : 'bg-tertiary/50'
-                  }`}
-                />
-                <span className="truncate text-secondary" title={includeNoteContext ? note.title : undefined}>
-                  {includeNoteContext
-                    ? `已关联《${note.title || '无标题笔记'}》`
-                    : '自由对话（未读取当前笔记）'}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {includeNoteContext && (
-                  <SegmentedControl<'section' | 'full'>
-                    size="sm"
-                    value={noteScope}
-                    onChange={(v) => {
-                      setNoteScope(v)
-                      setPendingOverLimit(null)
-                    }}
-                    options={[
-                      { value: 'section', label: '当前节' },
-                      { value: 'full', label: '全文' }
-                    ]}
-                  />
-                )}
-                <Button
-                  variant={materialNotice && !includeNoteContext ? 'primary' : 'plain'}
-                  size="xs"
+          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/60 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex min-w-0 items-center gap-1.5 flex-wrap">
+                <FilterChip
+                  type="button"
+                  active={includeNoteContext}
                   onClick={() => {
                     setIncludeNoteContext((v) => !v)
                     setMaterialNotice(null)
                     setPendingOverLimit(null)
                   }}
-                  className="px-1.5"
+                  title={includeNoteContext ? '点击取消关联当前笔记' : '点击关联当前笔记正文'}
                 >
-                  {includeNoteContext ? '取消关联' : '关联笔记'}
-                </Button>
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      includeNoteContext ? 'bg-success' : 'bg-tertiary/60'
+                    }`}
+                  />
+                  <span className="max-w-[168px] truncate">
+                    {includeNoteContext
+                      ? `《${note.title || '无标题笔记'}》`
+                      : '自由对话'}
+                  </span>
+                </FilterChip>
+
+                {note.isLocked && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption"
+                    title="受保护笔记的 AI 对话仅在本次内存保留，不会写入本地历史"
+                  >
+                    <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                    <span>无痕</span>
+                  </span>
+                )}
               </div>
+
+              {includeNoteContext && (
+                <SegmentedControl<'section' | 'full'>
+                  size="sm"
+                  value={noteScope}
+                  onChange={(v) => {
+                    setNoteScope(v)
+                    setPendingOverLimit(null)
+                  }}
+                  options={[
+                    { value: 'section', label: '当前节' },
+                    { value: 'full', label: '全文' }
+                  ]}
+                />
+              )}
             </div>
             {isContextTruncated && (
               <div className="text-caption text-warning flex items-center justify-between gap-2">
-                <span>全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），总结/提炼时可按节或分段处理</span>
+                <span>
+                  全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），总结/提炼时可按节或分段处理
+                </span>
               </div>
             )}
           </div>
         )
       )}
 
-      {/* Staged External Plugin Material Card (OCR paragraphs / Diff hunks — review & remove before sending) */}
+      {/* Staged External Plugin Material Card */}
       {stagedPluginHandoff && (() => {
         const stagedMaterial = buildPluginHandoffAiMaterial(stagedPluginHandoff)
         return (
-        <div className="px-3.5 py-2.5 border-b border-accent/30 bg-accent-soft/40 text-caption space-y-2 shrink-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="font-semibold text-primary truncate" title={stagedMaterial.localDisplaySourceLabel}>
-                待发送插件材料 · {stagedMaterial.localDisplaySourceLabel}
-              </div>
-              <div className="text-tertiary tabular-nums">
-                共 {stagedPluginHandoff.items.length} 段 ·{' '}
-                {stagedPluginHandoff.items.reduce((sum, item) => sum + item.text.length, 0).toLocaleString()} 字 ·{' '}
-                {endpointBadge.label}
-              </div>
-              <div className="text-secondary mt-0.5">{stagedMaterial.preSendDisclosure}</div>
-            </div>
-            <IconButton
-              size="xs"
-              label="取消本次插件发送"
-              onClick={() => {
-                setStagedPluginHandoff(null)
-                onClearPluginHandoff?.()
-              }}
-            >
-              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-          </div>
-          <div className="max-h-36 overflow-y-auto mv-thin-scroll space-y-1">
-            {stagedPluginHandoff.items.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-start justify-between gap-1.5 px-2 py-1.5 rounded-md bg-window border border-separator/70"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-tertiary truncate">{item.label}</div>
-                  <div className="text-primary whitespace-pre-wrap break-words line-clamp-2">{item.text}</div>
+          <div className="px-3.5 py-2.5 border-b border-accent/30 bg-accent-soft/40 text-caption space-y-2 shrink-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-primary truncate" title={stagedMaterial.localDisplaySourceLabel}>
+                  待发送插件材料 · {stagedMaterial.localDisplaySourceLabel}
                 </div>
-                <IconButton
-                  size="xs"
-                  label={`移出材料「${item.label}」`}
-                  onClick={() => {
-                    setStagedPluginHandoff((prev) => {
-                      if (!prev) return null
-                      const nextItems = prev.items.filter((entry) => entry.id !== item.id)
-                      if (nextItems.length === 0) {
-                        onClearPluginHandoff?.()
-                        return null
-                      }
-                      return { ...prev, items: nextItems }
-                    })
-                  }}
-                >
-                  <X className="w-3 h-3" strokeWidth={2} />
-                </IconButton>
+                <div className="text-tertiary tabular-nums">
+                  共 {stagedPluginHandoff.items.length} 段 ·{' '}
+                  {stagedPluginHandoff.items.reduce((sum, item) => sum + item.text.length, 0).toLocaleString()} 字 ·{' '}
+                  {endpointBadge.label}
+                </div>
+                <div className="text-secondary mt-0.5">{stagedMaterial.preSendDisclosure}</div>
               </div>
-            ))}
+              <IconButton
+                size="xs"
+                label="取消本次插件发送"
+                onClick={() => {
+                  setStagedPluginHandoff(null)
+                  onClearPluginHandoff?.()
+                }}
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+            <div className="max-h-36 overflow-y-auto mv-thin-scroll space-y-1">
+              {stagedPluginHandoff.items.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-start justify-between gap-1.5 px-2 py-1.5 rounded-md bg-window border border-separator/70"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-tertiary truncate">{item.label}</div>
+                    <div className="text-primary whitespace-pre-wrap break-words line-clamp-2">{item.text}</div>
+                  </div>
+                  <IconButton
+                    size="xs"
+                    label={`移出材料「${item.label}」`}
+                    onClick={() => {
+                      setStagedPluginHandoff((prev) => {
+                        if (!prev) return null
+                        const nextItems = prev.items.filter((entry) => entry.id !== item.id)
+                        if (nextItems.length === 0) {
+                          onClearPluginHandoff?.()
+                          return null
+                        }
+                        return { ...prev, items: nextItems }
+                      })
+                    }}
+                  >
+                    <X className="w-3 h-3" strokeWidth={2} />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+            {messages.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
+                <Checkbox
+                  checked={attachHistoryForPlugin}
+                  onChange={(e) => setAttachHistoryForPlugin(e.target.checked)}
+                />
+                <span>
+                  附带当前对话历史（最近 {Math.min(10, messages.filter((m) => !m.error && m.content.trim()).length)} 条）；默认独立对话
+                </span>
+              </label>
+            )}
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => {
+                  setStagedPluginHandoff(null)
+                  onClearPluginHandoff?.()
+                }}
+              >
+                取消
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={stagedPluginHandoff.items.length === 0 || Boolean(streamingReqId)}
+                onClick={() => {
+                  const payload = stagedPluginHandoff
+                  const prepared = buildPluginHandoffAiMaterial(payload)
+                  const isolate = !attachHistoryForPlugin
+                  setStagedPluginHandoff(null)
+                  onClearPluginHandoff?.()
+                  void sendPrompt(payload.instruction, {
+                    promptLabel: `${
+                      payload.taskPreset === 'ocr-to-tasks' ? 'OCR 段落整理待办' : '总结选中文档差异'
+                    }（${payload.items.length} 段）`,
+                    taskKind: payload.taskPreset === 'ocr-to-tasks' ? 'tasks' : 'summary',
+                    isolateHistory: isolate,
+                    selectionOverride: null,
+                    materialOverride: {
+                      sourceLabel: prepared.requestSourceLabel,
+                      displaySourceLabel: prepared.localDisplaySourceLabel,
+                      scopeLabel: prepared.requestScopeLabel,
+                      text: prepared.text
+                    }
+                  })
+                }}
+              >
+                确认发送给 AI
+              </Button>
+            </div>
           </div>
-          {messages.length > 0 && (
-            <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
-              <Checkbox
-                checked={attachHistoryForPlugin}
-                onChange={(e) => setAttachHistoryForPlugin(e.target.checked)}
-              />
-              <span>附带当前对话历史（最近 {Math.min(10, messages.filter((m) => !m.error && m.content.trim()).length)} 条）；默认独立对话</span>
-            </label>
-          )}
-          <div className="flex items-center justify-end gap-1.5">
-            <Button
-              size="xs"
-              variant="secondary"
-              onClick={() => {
-                setStagedPluginHandoff(null)
-                onClearPluginHandoff?.()
-              }}
-            >
-              取消
-            </Button>
-            <Button
-              size="xs"
-              variant="primary"
-              disabled={stagedPluginHandoff.items.length === 0 || Boolean(streamingReqId)}
-              onClick={() => {
-                const payload = stagedPluginHandoff
-                const prepared = buildPluginHandoffAiMaterial(payload)
-                const isolate = !attachHistoryForPlugin
-                setStagedPluginHandoff(null)
-                onClearPluginHandoff?.()
-                void sendPrompt(payload.instruction, {
-                  promptLabel: `${
-                    payload.taskPreset === 'ocr-to-tasks' ? 'OCR 段落整理待办' : '总结选中文档差异'
-                  }（${payload.items.length} 段）`,
-                  taskKind: payload.taskPreset === 'ocr-to-tasks' ? 'tasks' : 'summary',
-                  isolateHistory: isolate,
-                  selectionOverride: null,
-                  materialOverride: {
-                    sourceLabel: prepared.requestSourceLabel,
-                    displaySourceLabel: prepared.localDisplaySourceLabel,
-                    scopeLabel: prepared.requestScopeLabel,
-                    text: prepared.text
-                  }
-                })
-              }}
-            >
-              确认发送给 AI
-            </Button>
-          </div>
-        </div>
         )
       })()}
 
@@ -1275,7 +1476,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         </div>
       )}
 
-      {/* Over-limit explicit choice bar for long note summary/tasks */}
+      {/* Over-limit explicit choice bar */}
       {pendingOverLimit && (
         <div className="px-3.5 py-2.5 border-b border-warning/40 bg-warning-soft/50 text-caption space-y-2 shrink-0">
           <div className="font-medium text-primary">
@@ -1324,23 +1525,40 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
       )}
+    </>
+  )
 
-      {/* Body: Empty Satin Hero OR Conversation Stream */}
-      <div
-        ref={scrollRef}
-        onScroll={(e) => {
-          const el = e.currentTarget
-          isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-        }}
-        className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-4 space-y-4"
-      >
+  const renderConversationStream = (isWide: boolean) => (
+    <div
+      ref={isWide ? wideScrollRef : scrollRef}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+      }}
+      className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll ${
+        isWide ? 'px-6 py-5' : 'px-4 py-4'
+      }`}
+    >
+      <div className={isWide ? 'max-w-3xl mx-auto space-y-5' : 'space-y-4'}>
         {messages.length === 0 ? (
           isConfigured ? (
-            <div className="space-y-2 mv-view-enter">
-              <div className="px-0.5 text-caption font-medium text-tertiary tracking-wide">
-                常用写作操作
+            <div className="space-y-3 mv-view-enter">
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-caption font-medium text-tertiary tracking-wide">
+                  常用写作与整理操作
+                </span>
+                {conversations.length > 0 && !isWide && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="link"
+                    onClick={() => setHistoryOpen(true)}
+                  >
+                    历史对话 ({conversations.length})
+                  </Button>
+                )}
               </div>
-              <div className="grid grid-cols-2 gap-2 mv-stagger">
+              <div className={`grid gap-2 mv-stagger ${isWide ? 'grid-cols-4' : 'grid-cols-2'}`}>
                 {QUICK_RECIPES.map((recipe) => {
                   const Icon = recipe.icon
                   return (
@@ -1353,12 +1571,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     >
                       <div className="flex items-center gap-1.5 text-primary">
                         <Icon
-                          className="w-3.5 h-3.5 text-secondary group-hover:text-primary transition-colors shrink-0"
+                          className="w-3.5 h-3.5 text-secondary group-hover:text-accent transition-[color] shrink-0"
                           strokeWidth={1.75}
                         />
                         <span className="text-footnote font-semibold truncate">{recipe.label}</span>
                       </div>
-                      <span className="text-footnote text-tertiary leading-snug line-clamp-2">
+                      <span className="text-caption text-tertiary leading-snug line-clamp-2">
                         {recipe.subtitle}
                       </span>
                     </button>
@@ -1367,261 +1585,391 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               </div>
             </div>
           ) : (
-            <p className="text-footnote leading-relaxed text-secondary">
-              配置模型后，可以提问、整理当前笔记或处理选中的文字。
-            </p>
+            <div className="p-4 rounded-xl mv-satin-card space-y-2.5 text-footnote text-secondary">
+              <div className="flex items-center gap-2 text-primary font-semibold">
+                <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
+                <span>配置模型即可开启 AI 写作工作室</span>
+              </div>
+              <p className="text-caption leading-relaxed text-secondary">
+                支持 DeepSeek、OpenAI、Claude、Gemini、通义千问、Kimi 及本地离线 Ollama；支持多模型档案并存与一键切换。
+              </p>
+              <Button type="button" variant="primary" size="sm" onClick={onOpenSettings}>
+                前往配置 AI 模型
+              </Button>
+            </div>
           )
         ) : (
-          <div className="space-y-4">
-            {messages.map((msg) => {
-              if (msg.role === 'user') {
-                return (
-                  <div key={msg.id} className="flex justify-end mv-note-enter">
-                    <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
-                      {msg.content}
-                    </div>
-                  </div>
-                )
-              }
-
-              const matOpen = expandedMaterialIds.has(msg.id)
-              const diffOpen = expandedDiffIds.has(msg.id)
+          messages.map((msg) => {
+            if (msg.role === 'user') {
+              const isEditing = editingUserMsgId === msg.id
               return (
-                <div key={msg.id} className="space-y-2 mv-note-enter">
-                  <div className="flex items-center justify-between gap-2 min-w-0 text-caption text-tertiary">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                      <span className="min-w-0 truncate">{aiConfig?.model || 'AI 助手'}</span>
-                    </div>
-                    {msg.usedMaterial && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedMaterialIds((prev) => {
-                            const next = new Set(prev)
-                            if (next.has(msg.id)) next.delete(msg.id)
-                            else next.add(msg.id)
-                            return next
-                          })
-                        }
-                        className="inline-flex items-center gap-0.5 text-caption text-secondary hover:text-primary shrink-0"
-                      >
-                        <span>所用材料 ({msg.usedMaterial.charCount} 字)</span>
-                        {matOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                      </button>
-                    )}
-                  </div>
-
-                  {msg.usedMaterial && matOpen && (
-                    <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
-                      <div className="text-primary font-medium">
-                        {msg.usedMaterial.sourceLabel} · {msg.usedMaterial.scopeLabel} · {msg.usedMaterial.endpointLabel}
-                      </div>
-                      <div className="text-tertiary">
-                        附带历史消息：{msg.usedMaterial.historyCount} 条
-                        {msg.usedMaterial.truncatedNote ? ` · ${msg.usedMaterial.truncatedNote}` : ''}
-                      </div>
-                      {msg.usedMaterial.excerpt && (
-                        <pre className="max-h-32 overflow-auto mv-thin-scroll p-2 rounded-md bg-subtle/70 font-mono text-caption text-primary whitespace-pre-wrap break-words select-text">
-                          {msg.usedMaterial.excerpt}
-                        </pre>
-                      )}
-                    </div>
-                  )}
-
-                  {msg.error ? (
-                    <div className="p-3 rounded-xl bg-danger-soft/70 border border-danger/25 text-footnote text-danger leading-relaxed space-y-2">
-                      <div>{msg.content}</div>
-                      <div className="flex items-center gap-3">
-                        {msg.rawPrompt && !streamingReqId && (
-                          <Button variant="danger" size="xs" type="button" onClick={() => handleRegenerate(msg.id)}>
-                            <RefreshCw className="w-3 h-3" strokeWidth={2} />
-                            <span>重试</span>
-                          </Button>
-                        )}
-                        <Button variant="link" size="xs" type="button" onClick={onOpenSettings}>
-                          检查 AI 模型配置 →
+                <div key={msg.id} className="group flex flex-col items-end gap-1 mv-note-enter">
+                  {isEditing ? (
+                    <div className="w-full max-w-[92%] rounded-xl bg-window border border-accent p-2.5 space-y-2 shadow-xs">
+                      <textarea
+                        autoFocus
+                        rows={3}
+                        value={editingUserDraft}
+                        onChange={(e) => setEditingUserDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation()
+                            setEditingUserMsgId(null)
+                          } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault()
+                            handleCommitUserEdit(msg.id)
+                          }
+                        }}
+                        className="w-full resize-none bg-transparent text-footnote text-primary focus:outline-none leading-relaxed select-text"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="plain"
+                          onClick={() => setEditingUserMsgId(null)}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="primary"
+                          disabled={!editingUserDraft.trim() || Boolean(streamingReqId)}
+                          onClick={() => handleCommitUserEdit(msg.id)}
+                        >
+                          重新发送
                         </Button>
                       </div>
                     </div>
                   ) : (
-                    <div className="px-0.5">
-                      {msg.content ? (
-                        <AiMarkdownBody text={msg.content} streaming={msg.streaming} />
-                      ) : (
-                        <div className="flex items-center gap-2 text-caption text-tertiary py-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-ink mv-pulse-dot" />
-                          <span>正在思考与构思…</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Original vs Suggestion preview for selection replacements */}
-                  {!msg.streaming && !msg.error && msg.selectionText && msg.content.trim() && diffOpen && (
-                    <div className="rounded-lg border border-separator/80 bg-window p-2.5 space-y-2 text-caption">
-                      <div>
-                        <div className="text-danger font-medium mb-0.5">原文（{msg.selectionText.length} 字）</div>
-                        <div className="p-2 rounded-md bg-danger-soft/40 text-primary whitespace-pre-wrap break-words select-text max-h-28 overflow-auto mv-thin-scroll">
-                          {msg.selectionText}
-                        </div>
+                    <>
+                      <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                        {msg.content}
                       </div>
-                      <div>
-                        <div className="text-success font-medium mb-0.5">建议（{msg.content.trim().length} 字）</div>
-                        <div className="p-2 rounded-md bg-success-soft/40 text-primary whitespace-pre-wrap break-words select-text max-h-28 overflow-auto mv-thin-scroll">
-                          {msg.content.trim()}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Replacement Conflict Recovery Banner (Zero silent fallback insertion!) */}
-                  {msg.replaceConflict && (
-                    <div
-                      role="alert"
-                      className="p-2.5 rounded-xl bg-warning-soft/70 border border-warning/40 text-caption text-primary space-y-2"
-                    >
-                      <div className="flex items-start gap-1.5">
-                        <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" strokeWidth={2} />
-                        <span>{msg.replaceConflict}</span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {onFocusEditor && (
-                          <Button
+                      {!streamingReqId && (
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-[opacity]">
+                          <IconButton
                             size="xs"
-                            variant="primary"
+                            label="编辑并重新发送"
                             onClick={() => {
-                              onFocusEditor()
-                              onToast('请在编辑器中重新选中要替换的原文', 'info')
+                              setEditingUserMsgId(msg.id)
+                              setEditingUserDraft(msg.rawPrompt || msg.content)
                             }}
                           >
-                            重新选择原文
-                          </Button>
-                        )}
-                        <Button size="xs" variant="secondary" onClick={() => void handleCopy(msg.id, msg.content)}>
-                          复制建议
-                        </Button>
-                        {canInsert && (
-                          <Button
+                            <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                          </IconButton>
+                          <IconButton
                             size="xs"
-                            variant="plain"
-                            onClick={() => {
-                              onInsertToNote(msg.content)
-                              setMessages((prev) =>
-                                prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: null } : m))
-                              )
-                            }}
+                            label="复制提问"
+                            onClick={() => void handleCopy(msg.id, msg.content)}
                           >
-                            改为插入当前光标
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {!msg.streaming && !msg.error && msg.content.trim() && (
-                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
-                      {onReplaceSelection && msg.selectionTarget && (
-                        <>
-                          <Button
-                            variant={msg.applied ? 'plain' : 'secondary'}
-                            size="xs"
-                            type="button"
-                            disabled={msg.applied || isNoteLocked}
-                            onClick={() => handleApplyReplace(msg)}
-                          >
-                            {msg.applied ? (
-                              <>
-                                <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                                <span className="text-success">已替换</span>
-                              </>
-                            ) : (
-                              <>
-                                <Replace className="w-3 h-3" strokeWidth={2} />
-                                <span>替换选中</span>
-                              </>
-                            )}
-                          </Button>
-                          {msg.selectionText && (
-                            <Button
-                              variant="plain"
-                              size="xs"
-                              type="button"
-                              onClick={() =>
-                                setExpandedDiffIds((prev) => {
-                                  const next = new Set(prev)
-                                  if (next.has(msg.id)) next.delete(msg.id)
-                                  else next.add(msg.id)
-                                  return next
-                                })
-                              }
-                            >
-                              {diffOpen ? '收起对照' : '对照原文'}
-                            </Button>
-                          )}
-                        </>
-                      )}
-                      {canInsert && (
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          type="button"
-                          onClick={() => onInsertToNote(msg.content)}
-                        >
-                          <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
-                          <span>插入笔记</span>
-                        </Button>
-                      )}
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        type="button"
-                        onClick={() => void handleSaveAsNewNote(msg.content)}
-                      >
-                        <FilePlus2 className="w-3 h-3" strokeWidth={1.75} />
-                        <span>{note?.isLocked ? '存为受保护笔记' : '存为新笔记'}</span>
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        type="button"
-                        onClick={() => void handleCopy(msg.id, msg.content)}
-                      >
-                        {copiedId === msg.id ? (
-                          <>
-                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                            <span className="text-success">已复制</span>
-                          </>
-                        ) : (
-                          <>
                             <Copy className="w-3 h-3" strokeWidth={1.75} />
-                            <span>复制</span>
-                          </>
-                        )}
-                      </Button>
-                      {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          type="button"
-                          onClick={() => handleRegenerate(msg.id)}
-                          title="使用相同提示词重新生成"
-                        >
-                          <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
-                          <span>重写</span>
-                        </Button>
+                          </IconButton>
+                        </div>
                       )}
-                    </div>
+                    </>
                   )}
                 </div>
               )
-            })}
-          </div>
+            }
+
+            const matOpen = expandedMaterialIds.has(msg.id)
+            const diffOpen = expandedDiffIds.has(msg.id)
+            const durationStr = formatDurationSeconds(msg.elapsedMs)
+            const metricLabel = [
+              durationStr,
+              msg.usage?.totalTokens
+                ? `${msg.usage.totalTokens.toLocaleString()} tok`
+                : !msg.streaming && msg.content.trim()
+                  ? `${msg.content.trim().length.toLocaleString()} 字`
+                  : ''
+            ]
+              .filter(Boolean)
+              .join(' · ')
+
+            return (
+              <div key={msg.id} className="space-y-2 mv-note-enter">
+                <div className="flex items-center justify-between gap-2 min-w-0 text-caption text-tertiary">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Sparkles className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+                    <span className="min-w-0 truncate font-medium text-secondary">
+                      {msg.model || aiConfig?.model || 'AI 助手'}
+                    </span>
+                    {metricLabel && (
+                      <span className="text-tertiary tabular-nums shrink-0">· {metricLabel}</span>
+                    )}
+                  </div>
+                  {msg.usedMaterial && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedMaterialIds((prev) => {
+                          const next = new Set(prev)
+                          if (next.has(msg.id)) next.delete(msg.id)
+                          else next.add(msg.id)
+                          return next
+                        })
+                      }
+                      className="inline-flex items-center gap-0.5 text-caption text-secondary hover:text-primary shrink-0"
+                    >
+                      <span>所用材料 ({msg.usedMaterial.charCount} 字)</span>
+                      {matOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+                    </button>
+                  )}
+                </div>
+
+                {msg.usedMaterial && matOpen && (
+                  <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
+                    <div className="text-primary font-medium">
+                      {msg.usedMaterial.sourceLabel} · {msg.usedMaterial.scopeLabel} · {msg.usedMaterial.endpointLabel}
+                    </div>
+                    <div className="text-tertiary">
+                      附带历史消息：{msg.usedMaterial.historyCount} 条
+                      {msg.usedMaterial.truncatedNote ? ` · ${msg.usedMaterial.truncatedNote}` : ''}
+                    </div>
+                    {msg.usedMaterial.excerpt && (
+                      <pre className="max-h-32 overflow-auto mv-thin-scroll p-2 rounded-md bg-subtle/70 font-mono text-caption text-primary whitespace-pre-wrap break-words select-text">
+                        {msg.usedMaterial.excerpt}
+                      </pre>
+                    )}
+                  </div>
+                )}
+
+                {msg.error ? (
+                  <div className="p-3 rounded-xl bg-danger-soft/70 border border-danger/25 text-footnote text-danger leading-relaxed space-y-2">
+                    <div>{msg.content}</div>
+                    <div className="flex items-center gap-3">
+                      {msg.rawPrompt && !streamingReqId && (
+                        <Button variant="danger" size="xs" type="button" onClick={() => handleRegenerate(msg.id)}>
+                          <RefreshCw className="w-3 h-3" strokeWidth={2} />
+                          <span>重试</span>
+                        </Button>
+                      )}
+                      <Button variant="link" size="xs" type="button" onClick={onOpenSettings}>
+                        检查 AI 模型配置 →
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="px-0.5">
+                    <AiMarkdownRenderer
+                      text={msg.content}
+                      reasoning={msg.reasoning}
+                      streaming={msg.streaming}
+                      canInsert={canInsert}
+                      onInsertCode={onInsertToNote}
+                      onCopySuccess={(m) => onToast(m, 'success')}
+                    />
+                  </div>
+                )}
+
+                {/* Word-level / Side-by-side Diff preview for selection replacements */}
+                {!msg.streaming && !msg.error && msg.selectionText && msg.content.trim() && diffOpen && (
+                  <AiDiffViewer
+                    originalText={msg.selectionText}
+                    suggestedText={msg.content.trim()}
+                    allowSideBySide={isWide}
+                  />
+                )}
+
+                {/* Replacement Conflict Recovery Banner (Zero silent fallback insertion!) */}
+                {msg.replaceConflict && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-xl bg-warning-soft/70 border border-warning/40 text-caption text-primary space-y-2"
+                  >
+                    <div className="flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" strokeWidth={2} />
+                      <span>{msg.replaceConflict}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onFocusEditor && (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          onClick={() => {
+                            onFocusEditor()
+                            onToast('请在编辑器中重新选中要替换的原文', 'info')
+                          }}
+                        >
+                          重新选择原文
+                        </Button>
+                      )}
+                      <Button size="xs" variant="secondary" onClick={() => void handleCopy(msg.id, msg.content)}>
+                        复制建议
+                      </Button>
+                      {canInsert && (
+                        <Button
+                          size="xs"
+                          variant="plain"
+                          onClick={() => {
+                            onInsertToNote(msg.content)
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: null } : m))
+                            )
+                          }}
+                        >
+                          改为插入当前光标
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Quick Refinement Chips for latest selection action */}
+                {!msg.streaming &&
+                  !msg.error &&
+                  msg.id === lastAssistantId &&
+                  msg.selectionTarget &&
+                  msg.selectionText &&
+                  !msg.applied &&
+                  !streamingReqId && (
+                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                      <span className="text-caption text-tertiary mr-0.5">快速微调：</span>
+                      {SELECTION_REFINEMENTS.map((ref) => (
+                        <FilterChip
+                          key={ref.id}
+                          type="button"
+                          onClick={() => handleRefineSelection(msg, ref)}
+                        >
+                          {ref.label}
+                        </FilterChip>
+                      ))}
+                    </div>
+                  )}
+
+                {/* Message Action Toolbar */}
+                {!msg.streaming && !msg.error && msg.content.trim() && (
+                  <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                    {onReplaceSelection && msg.selectionTarget && (
+                      <>
+                        <Button
+                          variant={msg.applied ? 'plain' : 'primary'}
+                          size="xs"
+                          type="button"
+                          disabled={msg.applied || isNoteLocked}
+                          onClick={() => handleApplyReplace(msg)}
+                        >
+                          {msg.applied ? (
+                            <>
+                              <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                              <span className="text-success">已替换</span>
+                            </>
+                          ) : (
+                            <>
+                              <Replace className="w-3 h-3" strokeWidth={2} />
+                              <span>替换选中</span>
+                            </>
+                          )}
+                        </Button>
+                        {msg.selectionText && (
+                          <Button
+                            variant={diffOpen ? 'secondary' : 'plain'}
+                            size="xs"
+                            type="button"
+                            onClick={() =>
+                              setExpandedDiffIds((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(msg.id)) next.delete(msg.id)
+                                else next.add(msg.id)
+                                return next
+                              })
+                            }
+                          >
+                            {diffOpen ? '收起差异' : '差异对照'}
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    {canInsert && (
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        type="button"
+                        onClick={() => onInsertToNote(msg.content)}
+                      >
+                        <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
+                        <span>插入笔记</span>
+                      </Button>
+                    )}
+                    {canInsert && onAppendToNote && (
+                      <Button
+                        variant="plain"
+                        size="xs"
+                        type="button"
+                        onClick={() => onAppendToNote(msg.content)}
+                        title="追加到当前笔记末尾"
+                      >
+                        <ArrowDownToLine className="w-3 h-3" strokeWidth={1.75} />
+                        <span>追加文末</span>
+                      </Button>
+                    )}
+                    <Button
+                      variant="plain"
+                      size="xs"
+                      type="button"
+                      onClick={() => void handleSaveAsNewNote(msg.content)}
+                    >
+                      <FilePlus2 className="w-3 h-3" strokeWidth={1.75} />
+                      <span>{note?.isLocked ? '存为受保护笔记' : '存为新笔记'}</span>
+                    </Button>
+                    <Button
+                      variant="plain"
+                      size="xs"
+                      type="button"
+                      onClick={() => void handleCopy(msg.id, msg.content)}
+                    >
+                      {copiedId === msg.id ? (
+                        <>
+                          <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                          <span className="text-success">已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" strokeWidth={1.75} />
+                          <span>复制</span>
+                        </>
+                      )}
+                    </Button>
+                    {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
+                      <Button
+                        variant="plain"
+                        size="xs"
+                        type="button"
+                        onClick={() => handleRegenerate(msg.id)}
+                        title="使用相同提示词重新生成"
+                      >
+                        <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+                        <span>重写</span>
+                      </Button>
+                    )}
+                    {!streamingReqId && (
+                      <IconButton
+                        size="xs"
+                        label="删除此条回复"
+                        onClick={() => handleDeleteMessage(msg.id)}
+                      >
+                        <Trash2 className="w-3 h-3 text-tertiary" strokeWidth={1.75} />
+                      </IconButton>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })
         )}
       </div>
+    </div>
+  )
 
-      {/* Satin Floating Input Dock */}
-      <div className="p-3 border-t border-separator/80 bg-sidebar/90 shrink-0 space-y-2">
+  const renderComposerDock = (isWide: boolean) => (
+    <div
+      className={`${
+        isWide ? 'px-6 py-3.5' : 'p-3'
+      } border-t border-separator/80 bg-sidebar/90 shrink-0 space-y-2`}
+    >
+      <div className={isWide ? 'max-w-3xl mx-auto space-y-2' : 'space-y-2'}>
         {messages.length > 0 && !streamingReqId && !isNoteLocked && (
           <div className="flex items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {QUICK_RECIPES.map((recipe) => {
@@ -1643,7 +1991,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
         {/* Pre-send disclosure strip: Source · Scope · Actual Chars · Local/Remote Model */}
         <div
-          data-testid="ai-presend-disclosure"
+          data-testid={isWide ? undefined : 'ai-presend-disclosure'}
           className="px-1 text-caption text-tertiary truncate tabular-nums"
           title={preSendPreview}
         >
@@ -1652,7 +2000,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
         <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">
           <textarea
-            ref={inputRef}
+            ref={isWide ? wideInputRef : inputRef}
             rows={2}
             value={input}
             disabled={isNoteLocked}
@@ -1678,12 +2026,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     ? '围绕当前笔记提问或输入指令…'
                     : '输入问题或写作需求…'
             }
-            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text disabled:opacity-50"
+            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[132px] mv-thin-scroll select-text disabled:opacity-50"
           />
 
           <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="min-w-0 truncate text-caption text-tertiary">
-              {streamingReqId ? '流式生成中… (Esc 停止)' : `↵ 发送 · ${formatShortcut('Shift+↵')} 换行`}
+              {streamingReqId
+                ? '流式生成中… (Esc 停止)'
+                : `↵ 发送 · ${formatShortcut('Shift+↵')} 换行`}
             </span>
 
             {streamingReqId ? (
@@ -1706,7 +2056,157 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
       </div>
-    </aside>
+    </div>
+  )
+
+  return (
+    <>
+      <aside className="relative h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none">
+        {/* Compact Top Studio Control Bar */}
+        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-separator/60 px-2.5">
+          <div className="min-w-0 flex-1">
+            <AiModelSwitcher
+              aiConfig={aiConfig}
+              isConfigured={isConfigured}
+              disabled={Boolean(streamingReqId)}
+              onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <IconButton
+              size="xs"
+              label="新建对话"
+              onClick={handleNewChat}
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton
+              size="xs"
+              label={historyOpen ? '返回当前对话' : '历史对话'}
+              active={historyOpen}
+              onClick={() => {
+                setHistoryOpen((v) => !v)
+                if (!historyOpen) void refreshConversations()
+              }}
+            >
+              <History className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton
+              size="xs"
+              label="展开宽屏 AI 工作室"
+              onClick={() => {
+                setHistoryOpen(false)
+                setWideModalOpen(true)
+                void refreshConversations()
+              }}
+            >
+              <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        </div>
+
+        {/* History Drawer View OR Live Conversation Workspace */}
+        {historyOpen ? (
+          <div className="flex-1 min-h-0 bg-window">
+            <AiHistoryList
+              compact
+              conversations={conversations}
+              activeConversationId={activeConversationId}
+              currentNoteId={note?.id ?? null}
+              scope={historyScope}
+              search={historySearch}
+              onScopeChange={setHistoryScope}
+              onSearchChange={setHistorySearch}
+              onSelect={(id) => void handleSelectConversation(id)}
+              onNewChat={handleNewChat}
+              onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
+              onRename={(id, title) => void handleRenameConversation(id, title)}
+              onDelete={(id) => void handleDeleteConversation(id)}
+            />
+          </div>
+        ) : (
+          <>
+            {renderContextAndAlerts()}
+            {renderConversationStream(false)}
+            {renderComposerDock(false)}
+          </>
+        )}
+      </aside>
+
+      {/* Wide AI Studio Modal (Resizable, Maximizable, Split History + Wide Stream) */}
+      <Sheet
+        open={wideModalOpen}
+        onClose={() => setWideModalOpen(false)}
+        size="workbench"
+        heightClass="h-[84vh]"
+        title={conversationTitle || 'AI 写作工作室'}
+        subtitle={note ? `关联笔记：《${note.title || '无标题笔记'}》` : '自由对话与写作整理'}
+        icon={<Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+        maximizable
+        resizable
+        preventEscInEditable
+        resizeStorageKey="mv:ai-studio-size"
+        maximizeStorageKey="mv:ai-studio-max"
+        headerExtra={
+          <div className="flex items-center gap-1.5">
+            <IconButton
+              size="sm"
+              label={wideSidebarOpen ? '隐藏历史侧栏' : '显示历史侧栏'}
+              active={wideSidebarOpen}
+              onClick={() => setWideSidebarOpen((v) => !v)}
+            >
+              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+            <AiModelSwitcher
+              aiConfig={aiConfig}
+              isConfigured={isConfigured}
+              disabled={Boolean(streamingReqId)}
+              onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
+              onOpenSettings={() => {
+                setWideModalOpen(false)
+                onOpenSettings()
+              }}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              onClick={() => setWideModalOpen(false)}
+              icon={<Minimize2 className="w-3 h-3" strokeWidth={1.75} />}
+            >
+              收起到侧栏
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex h-full min-h-0 overflow-hidden bg-window">
+          {wideSidebarOpen && (
+            <div className="w-64 shrink-0 border-r border-separator bg-sidebar/60 min-h-0 flex flex-col">
+              <AiHistoryList
+                conversations={conversations}
+                activeConversationId={activeConversationId}
+                currentNoteId={note?.id ?? null}
+                scope={historyScope}
+                search={historySearch}
+                onScopeChange={setHistoryScope}
+                onSearchChange={setHistorySearch}
+                onSelect={(id) => void handleSelectConversation(id)}
+                onNewChat={handleNewChat}
+                onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
+                onRename={(id, title) => void handleRenameConversation(id, title)}
+                onDelete={(id) => void handleDeleteConversation(id)}
+              />
+            </div>
+          )}
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-list/40 dark:bg-sidebar/20">
+            {renderContextAndAlerts()}
+            {renderConversationStream(true)}
+            {renderComposerDock(true)}
+          </div>
+        </div>
+      </Sheet>
+    </>
   )
 }
 

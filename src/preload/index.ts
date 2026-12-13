@@ -10,7 +10,11 @@ import type {
   AiChatMessage,
   AiConfig,
   AiConfigUpdate,
+  AiConversationRecord,
+  AiConversationSummary,
   AiFetchModelsResult,
+  AiProfileInput,
+  AiProviderPreset,
   AiStreamEvent,
   AppConfig,
   Attachment,
@@ -533,28 +537,58 @@ export const api = {
     sourceNoteId?: string
   }): Promise<Note> => ipcRenderer.invoke('templates:save-snippet', payload),
 
-  // Universal OpenAI-Compatible AI Assistant
+  // Universal AI Assistant (Multi-Profile OpenAI / Responses / Claude / Ollama + Local History)
   getAiConfig: (): Promise<AiConfig> => ipcRenderer.invoke('ai:get-config'),
   updateAiConfig: (patch: AiConfigUpdate): Promise<AiConfig> =>
     ipcRenderer.invoke('ai:update-config', patch),
+  upsertAiProfile: (input: AiProfileInput): Promise<AiConfig> =>
+    ipcRenderer.invoke('ai:upsert-profile', input),
+  deleteAiProfile: (profileId: string): Promise<AiConfig> =>
+    ipcRenderer.invoke('ai:delete-profile', profileId),
+  setActiveAiProfile: (params: { profileId: string; model?: string }): Promise<AiConfig> =>
+    ipcRenderer.invoke('ai:set-active-profile', params),
   fetchAiModels: (params?: {
     baseUrl?: string
     apiKey?: string
     clearApiKey?: boolean
+    profileId?: string
+    provider?: AiProviderPreset
   }): Promise<AiFetchModelsResult> => ipcRenderer.invoke('ai:fetch-models', params),
   testAiConnection: (params?: {
     baseUrl?: string
     apiKey?: string
     model?: string
     clearApiKey?: boolean
+    profileId?: string
+    provider?: AiProviderPreset
   }): Promise<{ ok: boolean; message: string; latencyMs: number }> =>
     ipcRenderer.invoke('ai:test-connection', params),
   streamAiChat: (params: {
     requestId: string
     messages: AiChatMessage[]
     temperature?: number
+    profileId?: string
+    model?: string
   }): Promise<{ started: boolean }> => ipcRenderer.invoke('ai:stream-chat', params),
   abortAiChat: (requestId: string): Promise<boolean> => ipcRenderer.invoke('ai:abort', requestId),
+  listAiConversations: (options?: {
+    noteId?: string | null
+    query?: string
+  }): Promise<AiConversationSummary[]> => ipcRenderer.invoke('ai:list-conversations', options),
+  getAiConversation: (id: string): Promise<AiConversationRecord | null> =>
+    ipcRenderer.invoke('ai:get-conversation', id),
+  saveAiConversation: (conv: AiConversationRecord): Promise<AiConversationSummary | null> =>
+    ipcRenderer.invoke('ai:save-conversation', conv),
+  updateAiConversationMeta: (params: {
+    id: string
+    title?: string
+    pinned?: boolean
+  }): Promise<AiConversationSummary | null> =>
+    ipcRenderer.invoke('ai:update-conversation-meta', params),
+  deleteAiConversation: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('ai:delete-conversation', id),
+  clearAiConversations: (noteId?: string | null): Promise<number> =>
+    ipcRenderer.invoke('ai:clear-conversations', noteId),
 
   // File drop helper (Electron 32+ safe webUtils API)
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),

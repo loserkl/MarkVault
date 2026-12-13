@@ -590,11 +590,39 @@ export interface NoteTaskItem {
 export type AiProviderPreset =
   | 'deepseek'
   | 'openai'
+  | 'anthropic'
+  | 'gemini'
   | 'qwen'
   | 'zhipu'
   | 'moonshot'
   | 'ollama'
   | 'custom'
+
+export interface AiProfile {
+  id: string
+  name: string
+  provider: AiProviderPreset
+  baseUrl: string
+  model: string
+  savedModels?: string[]
+  hasApiKey: boolean
+  temperature: number
+  systemPrompt: string
+}
+
+export interface AiProfileInput {
+  id?: string
+  name?: string
+  provider?: AiProviderPreset
+  baseUrl?: string
+  model?: string
+  savedModels?: string[]
+  apiKey?: string
+  clearApiKey?: boolean
+  temperature?: number
+  systemPrompt?: string
+  activate?: boolean
+}
 
 export interface AiConfig {
   provider: AiProviderPreset
@@ -603,16 +631,21 @@ export interface AiConfig {
   hasApiKey: boolean
   temperature: number
   systemPrompt: string
+  activeProfileId?: string
+  profiles?: AiProfile[]
 }
 
 export interface AiConfigUpdate {
   provider?: AiProviderPreset
   baseUrl?: string
   model?: string
+  savedModels?: string[]
   apiKey?: string
   clearApiKey?: boolean
   temperature?: number
   systemPrompt?: string
+  profileId?: string
+  name?: string
 }
 
 export interface AiChatMessage {
@@ -633,12 +666,77 @@ export interface AiFetchModelsResult {
   latencyMs: number
 }
 
+export interface AiTokenUsage {
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+}
+
 export interface AiStreamEvent {
   requestId: string
-  type: 'delta' | 'done' | 'error'
+  type: 'delta' | 'reasoning' | 'done' | 'error'
   delta?: string
+  reasoningDelta?: string
   fullText?: string
+  fullReasoning?: string
+  usage?: AiTokenUsage
+  elapsedMs?: number
   error?: string
+}
+
+export interface AiUsedMaterialSnapshot {
+  sourceLabel: string
+  scopeLabel: string
+  charCount: number
+  endpointLabel: string
+  excerpt: string
+  historyCount: number
+  truncatedNote?: string
+}
+
+export interface AiStoredMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  reasoning?: string
+  error?: boolean
+  promptLabel?: string
+  rawPrompt?: string
+  taskKind?: string
+  model?: string
+  elapsedMs?: number
+  usage?: AiTokenUsage
+  selectionText?: string
+  usedMaterial?: AiUsedMaterialSnapshot
+  applied?: boolean
+  sourceNoteId?: string | null
+  createdAt: number
+}
+
+export interface AiConversationRecord {
+  id: string
+  title: string
+  noteId: string | null
+  noteTitle: string | null
+  pinned: boolean
+  model?: string
+  profileId?: string
+  createdAt: number
+  updatedAt: number
+  messages: AiStoredMessage[]
+}
+
+export interface AiConversationSummary {
+  id: string
+  title: string
+  noteId: string | null
+  noteTitle: string | null
+  pinned: boolean
+  model?: string
+  messageCount: number
+  preview: string
+  createdAt: number
+  updatedAt: number
 }
 
 // ==================== Local Plugin System ====================
