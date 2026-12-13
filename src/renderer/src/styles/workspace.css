@@ -27,18 +27,14 @@
 }
 
 .mv-rail-drag {
-  height: var(--mv-tab-height);
+  height: 12px;
   width: 100%;
   flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-bottom: 1px solid var(--mv-separator);
 }
 
-:root[data-rail-labels="true"] .mv-rail-drag {
-  justify-content: flex-end;
-  padding: 0 12px;
+.mv-rail-drag.is-mac {
+  height: var(--mv-tab-height);
+  border-bottom: 1px solid var(--mv-separator);
 }
 
 .mv-rail-brand,
@@ -193,6 +189,14 @@
 .mv-rail-footer {
   padding: 8px 0 10px;
   border-top: 1px solid var(--mv-separator);
+}
+
+.mv-rail-footer-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
 }
 
 .mv-rail-indicator {
@@ -1269,6 +1273,24 @@ textarea.mv-document-title {
   padding-inline: 9px;
   justify-content: start;
   gap: 8px;
+}
+
+:root[data-rail-labels="true"] .mv-rail-footer-row {
+  flex-direction: row;
+  width: calc(100% - 16px);
+  gap: 4px;
+}
+
+:root[data-rail-labels="true"] .mv-rail-footer-row > .mv-rail-button:first-child {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+:root[data-rail-labels="true"] .mv-nav-rail .mv-rail-collapse-btn {
+  width: var(--mv-rail-item-size);
+  padding-inline: 0;
+  justify-content: center;
 }
 
 :root[data-rail-labels="true"] .mv-rail-button:has(.mv-rail-badge) .mv-rail-label {

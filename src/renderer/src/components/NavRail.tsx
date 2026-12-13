@@ -186,29 +186,10 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     setRenameTagText('')
   }
 
-  const railToggleButton = (
-    <IconButton
-      label={railLabels ? '收起导航栏' : '展开导航栏'}
-      aria-expanded={railLabels}
-      tooltipSide={railLabels ? 'bottom' : 'right'}
-      className="titlebar-no-drag"
-      onClick={() => setRailLabels(!railLabels)}
-    >
-      {railLabels ? (
-        <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
-      ) : (
-        <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
-      )}
-    </IconButton>
-  )
-
   return (
     <nav ref={railRef} className="mv-nav-rail" aria-label="工作台导航">
-      <div className={`mv-rail-drag titlebar-drag ${isMac ? 'is-mac' : ''}`}>
-        {(railLabels || !isMac) && railToggleButton}
-      </div>
+      <div className={`mv-rail-drag titlebar-drag ${isMac ? 'is-mac' : ''}`} />
       <div className="mv-rail-brand">
-        {isMac && !railLabels && railToggleButton}
         <Tooltip label="MarkVault" side="right">
           <span className="mv-rail-brand-mark mv-brand-mark" role="img" aria-label="MarkVault"><NotebookPen aria-hidden="true" /></span>
         </Tooltip>
@@ -263,7 +244,20 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       <div className="mv-rail-group mv-rail-footer">
         {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
         <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
-        <RailButton icon={<Settings />} label="设置" shortcut={shortcut('settings')} onClick={onOpenSettings} />
+        <div className="mv-rail-footer-row">
+          <RailButton icon={<Settings />} label="设置" shortcut={shortcut('settings')} onClick={onOpenSettings} />
+          <IconButton
+            label={railLabels ? '收起导航栏' : '展开导航栏'}
+            aria-expanded={railLabels}
+            tooltipSide="right"
+            className="mv-rail-button mv-rail-collapse-btn"
+            onClick={() => setRailLabels(!railLabels)}
+          >
+            <span className="mv-rail-icon" aria-hidden="true">
+              {railLabels ? <PanelLeftClose /> : <PanelLeftOpen />}
+            </span>
+          </IconButton>
+        </div>
       </div>
       <span ref={indicatorRef} className="mv-rail-indicator" aria-hidden="true" />
 
