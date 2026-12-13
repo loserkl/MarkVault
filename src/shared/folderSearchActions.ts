@@ -68,6 +68,40 @@ export function getParentDirLabel(entryPath: string): string {
   return cleaned.slice(0, sepIdx)
 }
 
+function splitDirSegments(dir: string | null | undefined): string[] {
+  const trimmed = (dir ?? '').trim()
+  if (!trimmed) return []
+  const cleaned = trimmed.replace(/[\\/]+$/, '')
+  if (!cleaned) return ['/']
+  return cleaned.split(/[\\/]+/).filter(Boolean)
+}
+
+/**
+ * Computes the shortest distinguishable trailing directory path for a pair of
+ * compared sources (e.g. `.../Archive-Old` vs `.../Project-New` -> `Archive-Old` / `Project-New`,
+ * or `.../2025/Q1/export` vs `.../2026/Q1/export` -> `2025/Q1/export` / `2026/Q1/export`).
+ */
+export function computeDistinguishingDirLabels(
+  leftDir: string | null | undefined,
+  rightDir: string | null | undefined
+): [string, string] {
+  const leftSegs = splitDirSegments(leftDir)
+  const rightSegs = splitDirSegments(rightDir)
+  if (leftSegs.length === 0 && rightSegs.length === 0) return ['', '']
+  if (leftSegs.length === 0) return ['', rightSegs[rightSegs.length - 1]]
+  if (rightSegs.length === 0) return [leftSegs[leftSegs.length - 1], '']
+
+  const maxDepth = Math.max(leftSegs.length, rightSegs.length)
+  for (let depth = 1; depth <= maxDepth; depth++) {
+    const leftSuffix = leftSegs.slice(-depth).join('/')
+    const rightSuffix = rightSegs.slice(-depth).join('/')
+    if (leftSuffix !== rightSuffix) {
+      return [leftSuffix, rightSuffix]
+    }
+  }
+  return [leftSegs[leftSegs.length - 1], rightSegs[rightSegs.length - 1]]
+}
+
 export function computeRelativeSearchPath(entryPath: string, scopeDir: string | null): string | null {
   if (!scopeDir) return null
   const normScope = scopeDir.replace(/[\\/]+$/, '')

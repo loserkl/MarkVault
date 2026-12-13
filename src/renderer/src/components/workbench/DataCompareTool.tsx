@@ -7,11 +7,13 @@ import {
   ChevronUp,
   Download,
   FileUp,
+  Folder,
   GitCompareArrows,
   Play,
   Sparkles,
   Trash2
 } from 'lucide-react'
+import { computeDistinguishingDirLabels, getParentDirLabel } from '@shared/folderSearchActions'
 import type { DocumentDiffHandoffFile, PluginHandoffPayload } from '@shared/workbenchTypes'
 import {
   Button,
@@ -135,6 +137,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards')
   const [exportFormat, setExportFormat] = useState<ExportFormat>('markdown')
   const [error, setError] = useState('')
+  const [activePathSide, setActivePathSide] = useState<'old' | 'new' | null>(null)
 
   const searchRef = useRef<HTMLInputElement | null>(null)
   const oldFileRef = useRef<HTMLInputElement | null>(null)
@@ -179,8 +182,22 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   })
   const runSeqRef = useRef(0)
 
-  const formatSourceLabel = (src: DataSourceCardState) =>
-    src.sheetName ? `${src.name} [${src.sheetName}]` : src.name
+  const resolveSourceDir = (src: DataSourceCardState): string =>
+    src.parentDir?.trim() || (src.path ? getParentDirLabel(src.path) : '')
+
+  const sameSourceName =
+    Boolean(oldSource.name && newSource.name) &&
+    oldSource.name.trim().toLowerCase() === newSource.name.trim().toLowerCase()
+
+  const [oldShortDir, newShortDir] = useMemo(
+    () => computeDistinguishingDirLabels(resolveSourceDir(oldSource), resolveSourceDir(newSource)),
+    [oldSource, newSource]
+  )
+
+  const formatSourceLabel = (src: DataSourceCardState, shortDir?: string, disambiguate = false) => {
+    const base = disambiguate && shortDir ? `${shortDir}/${src.name}` : src.name
+    return src.sheetName ? `${base} [${src.sheetName}]` : base
+  }
 
   const loadDataFromPath = useCallback(
     async (side: 'old' | 'new', file: DocumentDiffHandoffFile, sheetIndex = 0) => {
@@ -254,7 +271,14 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
         if (errors.length > 0) {
           setError(`${errors.join('；')}（未受影响的一侧已保留）`)
         } else {
-          tool.onToast(`已载入「${files[0].name}」与「${files[1].name}」，请确认工作表和主键后开始比对`, 'success')
+          const sameName = files[0].name.trim().toLowerCase() === files[1].name.trim().toLowerCase()
+          const [leftShort, rightShort] = computeDistinguishingDirLabels(
+            files[0].parentDir || getParentDirLabel(files[0].path),
+            files[1].parentDir || getParentDirLabel(files[1].path)
+          )
+          const leftDisplay = sameName && leftShort ? `${leftShort}/${files[0].name}` : files[0].name
+          const rightDisplay = sameName && rightShort ? `${rightShort}/${files[1].name}` : files[1].name
+          tool.onToast(`已载入「${leftDisplay}」与「${rightDisplay}」，请确认工作表和主键后开始比对`, 'success')
         }
       } finally {
         setLoadingHandoff(false)
@@ -310,12 +334,19 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       setNewRecordsCache(newRecs)
       setOldSource((prev) => ({ ...prev, rowCount: oldRecs.length }))
       setNewSource((prev) => ({ ...prev, rowCount: newRecs.length }))
+      const disambiguate =
+        Boolean(leftSrc.name && rightSrc.name) &&
+        leftSrc.name.trim().toLowerCase() === rightSrc.name.trim().toLowerCase()
+      const [leftShort, rightShort] = computeDistinguishingDirLabels(
+        resolveSourceDir(leftSrc),
+        resolveSourceDir(rightSrc)
+      )
       setCompareMeta({
         key: effectiveKey,
         useRowIndex,
         strictTypes,
-        oldLabel: formatSourceLabel(leftSrc),
-        newLabel: formatSourceLabel(rightSrc),
+        oldLabel: formatSourceLabel(leftSrc, leftShort, disambiguate),
+        newLabel: formatSourceLabel(rightSrc, rightShort, disambiguate),
         ignored: Array.from(ignoredCols)
       })
       setRows(detailed.rows)
@@ -523,6 +554,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
     const nextNewFmt = oldFormat
     const nextOldSrc = newSource
     const nextNewSrc = oldSource
+    setActivePathSide(null)
     setOldText(nextOldText)
     setNewText(nextNewText)
     setOldFormat(nextOldFmt)
@@ -748,12 +780,16 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
             <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
               <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-medium mr-1.5">旧表</span>
               <span className="font-medium text-primary truncate">{pendingFiles[0].name}</span>
-              <div className="truncate text-tertiary mt-0.5">{pendingFiles[0].parentDir}</div>
+              <div className="truncate text-tertiary mt-0.5" title={pendingFiles[0].path || pendingFiles[0].parentDir}>
+                {pendingFiles[0].parentDir}
+              </div>
             </div>
             <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
               <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success font-medium mr-1.5">新表</span>
               <span className="font-medium text-primary truncate">{pendingFiles[1].name}</span>
-              <div className="truncate text-tertiary mt-0.5">{pendingFiles[1].parentDir}</div>
+              <div className="truncate text-tertiary mt-0.5" title={pendingFiles[1].path || pendingFiles[1].parentDir}>
+                {pendingFiles[1].parentDir}
+              </div>
             </div>
           </div>
           <div className="flex items-center justify-end gap-1.5">
@@ -792,61 +828,133 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
             {(
               [
-                { side: 'old' as const, badge: '旧表', badgeCls: 'bg-danger-soft text-danger', src: oldSource },
-                { side: 'new' as const, badge: '新表', badgeCls: 'bg-success-soft text-success', src: newSource }
+                {
+                  side: 'old' as const,
+                  badge: '旧表',
+                  badgeCls: 'bg-danger-soft text-danger',
+                  src: oldSource,
+                  shortDir: oldShortDir,
+                  fullPath: oldSource.path || resolveSourceDir(oldSource)
+                },
+                {
+                  side: 'new' as const,
+                  badge: '新表',
+                  badgeCls: 'bg-success-soft text-success',
+                  src: newSource,
+                  shortDir: newShortDir,
+                  fullPath: newSource.path || resolveSourceDir(newSource)
+                }
               ] as const
-            ).map(({ side, badge, badgeCls, src }) => (
-              <div key={side} className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className={`px-1.5 py-0.5 rounded-sm font-medium shrink-0 ${badgeCls}`}>{badge}</span>
-                    <span className="font-medium text-primary truncate">{src.name}</span>
+            ).map(({ side, badge, badgeCls, src, shortDir, fullPath }) => {
+              const pathTooltipId = `data-compare-source-path-${side}`
+              const pathExpanded = Boolean(fullPath) && activePathSide === side
+              return (
+                <div
+                  key={side}
+                  data-source-side={side}
+                  className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`px-1.5 py-0.5 rounded-sm font-medium shrink-0 ${badgeCls}`}>{badge}</span>
+                      <span className="font-medium text-primary truncate">{src.name}</span>
+                    </div>
+                    <span className="text-tertiary tabular-nums shrink-0">{src.rowCount} 行</span>
                   </div>
-                  <span className="text-tertiary tabular-nums shrink-0">{src.rowCount} 行</span>
+                  {fullPath && shortDir && (
+                    <div className="relative">
+                      <Button
+                        variant="plain"
+                        size="xs"
+                        data-source-path-trigger={side}
+                        data-full-path={fullPath}
+                        aria-label={`${badge}来源目录 ${shortDir}，完整路径 ${fullPath}`}
+                        aria-describedby={pathExpanded ? pathTooltipId : undefined}
+                        icon={<Folder className="w-3 h-3 shrink-0 opacity-75" strokeWidth={1.75} aria-hidden="true" />}
+                        onMouseEnter={() => setActivePathSide(side)}
+                        onMouseLeave={() => setActivePathSide((prev) => (prev === side ? null : prev))}
+                        onFocus={() => setActivePathSide(side)}
+                        onBlur={() => setActivePathSide((prev) => (prev === side ? null : prev))}
+                        onClick={() => setActivePathSide((prev) => (prev === side ? null : side))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape' && activePathSide === side) {
+                            e.stopPropagation()
+                            setActivePathSide(null)
+                          }
+                        }}
+                        className={`h-auto max-w-full justify-start rounded-sm px-1 -mx-1 py-0.5 text-left ${
+                          sameSourceName ? 'text-secondary font-medium' : 'text-tertiary font-normal'
+                        }`}
+                      >
+                        <span className="truncate">{shortDir}</span>
+                      </Button>
+                      {pathExpanded && (
+                        <div
+                          id={pathTooltipId}
+                          role="tooltip"
+                          className={`absolute ${
+                            side === 'new' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
+                          } top-full mt-1 z-20 w-max max-w-[min(32rem,calc(100vw-3rem))] rounded-lg border border-separator-strong bg-elevated/95 backdrop-blur-md px-2.5 py-1.5 text-caption text-primary shadow-popover break-all select-text`}
+                        >
+                          {fullPath}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {src.sheets && src.sheets.length > 1 && src.path && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-tertiary shrink-0">工作表</span>
+                      <Select
+                        controlSize="sm"
+                        ariaLabel={`${badge}工作表`}
+                        className="flex-1 min-w-0"
+                        value={String(src.sheetIndex)}
+                        onChange={(e) => {
+                          const idx = Number(e.target.value) || 0
+                          void loadDataFromPath(
+                            side,
+                            { path: src.path!, name: src.name, parentDir: src.parentDir ?? '' },
+                            idx
+                          ).catch((err) => setError(formatWorkbenchError(err, '切换工作表失败')))
+                        }}
+                      >
+                        {src.sheets.map((sh, idx) => (
+                          <option key={`${sh}-${idx}`} value={String(idx)}>
+                            {sh}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  )}
+                  {src.previewHeader && (
+                    <div className="truncate text-tertiary" title={src.previewHeader}>
+                      首行列：{src.previewHeader}
+                    </div>
+                  )}
                 </div>
-                {src.sheets && src.sheets.length > 1 && src.path && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-tertiary shrink-0">工作表</span>
-                    <Select
-                      controlSize="sm"
-                      ariaLabel={`${badge}工作表`}
-                      className="flex-1 min-w-0"
-                      value={String(src.sheetIndex)}
-                      onChange={(e) => {
-                        const idx = Number(e.target.value) || 0
-                        void loadDataFromPath(
-                          side,
-                          { path: src.path!, name: src.name, parentDir: src.parentDir ?? '' },
-                          idx
-                        ).catch((err) => setError(formatWorkbenchError(err, '切换工作表失败')))
-                      }}
-                    >
-                      {src.sheets.map((sh, idx) => (
-                        <option key={`${sh}-${idx}`} value={String(idx)}>
-                          {sh}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                )}
-                {src.previewHeader && (
-                  <div className="truncate text-tertiary" title={src.previewHeader}>
-                    首行列：{src.previewHeader}
-                  </div>
-                )}
-              </div>
-            ))}
+              )
+            })}
           </div>
-          {handoffSourcePluginId === 'builtin.folder-search' && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <Button
               size="xs"
               variant="secondary"
-              icon={<ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => tool.onSwitchPlugin('builtin.folder-search')}
+              icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={handleSwapSides}
             >
-              返回文件搜索
+              交换左右
             </Button>
-          )}
+            {handoffSourcePluginId === 'builtin.folder-search' && (
+              <Button
+                size="xs"
+                variant="secondary"
+                icon={<ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => tool.onSwitchPlugin('builtin.folder-search')}
+              >
+                返回文件搜索
+              </Button>
+            )}
+          </div>
         </div>
       )}
 

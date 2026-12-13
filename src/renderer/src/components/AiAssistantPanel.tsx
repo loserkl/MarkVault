@@ -26,8 +26,8 @@ import {
   X
 } from 'lucide-react'
 import type { AiConfig, AiStreamEvent, Note } from '@shared/types'
-import type { PluginToAiHandoffPayload, PluginToAiMaterialItem } from '@shared/workbenchTypes'
-import { assembleAiRequestMessages } from '@shared/aiPromptAssembly'
+import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
+import { assembleAiRequestMessages, buildPluginHandoffAiMaterial } from '@shared/aiPromptAssembly'
 import {
   formatAiEndpointBadge,
   formatPreSendDisclosure,
@@ -450,14 +450,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     taskKind: AiTaskKind
     info: OverLimitAiMaterial
   } | null>(null)
-  const [stagedPluginHandoff, setStagedPluginHandoff] = useState<{
-    id: string
-    sourcePluginId: string
-    sourceLabel: string
-    taskPreset: 'ocr-to-tasks' | 'diff-summary'
-    instruction: string
-    items: PluginToAiMaterialItem[]
-  } | null>(null)
+  const [stagedPluginHandoff, setStagedPluginHandoff] = useState<PluginToAiHandoffPayload | null>(null)
   const [attachHistoryForPlugin, setAttachHistoryForPlugin] = useState(false)
   const lastHandledPluginHandoffIdRef = useRef<string | null>(null)
 
@@ -468,9 +461,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       id: pluginHandoff.id,
       sourcePluginId: pluginHandoff.sourcePluginId,
       sourceLabel: pluginHandoff.sourceLabel,
+      localSourceDetail: pluginHandoff.localSourceDetail,
       taskPreset: pluginHandoff.taskPreset,
       instruction: pluginHandoff.instruction,
-      items: pluginHandoff.items
+      items: pluginHandoff.items,
+      createdAt: pluginHandoff.createdAt
     })
     setAttachHistoryForPlugin(false)
   }, [pluginHandoff])
@@ -685,6 +680,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         isolateHistory?: boolean
         materialOverride?: {
           sourceLabel: string
+          displaySourceLabel?: string
           scopeLabel: string
           text: string
         } | null
@@ -799,7 +795,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       })
 
       const usedMaterial: UsedMaterialRecord = {
-        sourceLabel: materialRes.sourceLabel,
+        sourceLabel: options?.materialOverride?.displaySourceLabel ?? materialRes.sourceLabel,
         scopeLabel: materialRes.scopeLabel,
         charCount: materialRes.charCount,
         endpointLabel: endpointBadge.label,
@@ -1142,18 +1138,21 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       )}
 
       {/* Staged External Plugin Material Card (OCR paragraphs / Diff hunks — review & remove before sending) */}
-      {stagedPluginHandoff && (
+      {stagedPluginHandoff && (() => {
+        const stagedMaterial = buildPluginHandoffAiMaterial(stagedPluginHandoff)
+        return (
         <div className="px-3.5 py-2.5 border-b border-accent/30 bg-accent-soft/40 text-caption space-y-2 shrink-0">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="font-semibold text-primary truncate">
-                待发送插件材料 · {stagedPluginHandoff.sourceLabel}
+              <div className="font-semibold text-primary truncate" title={stagedMaterial.localDisplaySourceLabel}>
+                待发送插件材料 · {stagedMaterial.localDisplaySourceLabel}
               </div>
               <div className="text-tertiary tabular-nums">
                 共 {stagedPluginHandoff.items.length} 段 ·{' '}
                 {stagedPluginHandoff.items.reduce((sum, item) => sum + item.text.length, 0).toLocaleString()} 字 ·{' '}
                 {endpointBadge.label}
               </div>
+              <div className="text-secondary mt-0.5">{stagedMaterial.preSendDisclosure}</div>
             </div>
             <IconButton
               size="xs"
@@ -1222,7 +1221,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               disabled={stagedPluginHandoff.items.length === 0 || Boolean(streamingReqId)}
               onClick={() => {
                 const payload = stagedPluginHandoff
-                const joinedText = payload.items.map((it) => it.text).join('\n\n')
+                const prepared = buildPluginHandoffAiMaterial(payload)
                 const isolate = !attachHistoryForPlugin
                 setStagedPluginHandoff(null)
                 onClearPluginHandoff?.()
@@ -1234,9 +1233,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   isolateHistory: isolate,
                   selectionOverride: null,
                   materialOverride: {
-                    sourceLabel: payload.sourceLabel,
-                    scopeLabel: `已勾选 ${payload.items.length} 段（仅发送所选文字）`,
-                    text: joinedText
+                    sourceLabel: prepared.requestSourceLabel,
+                    displaySourceLabel: prepared.localDisplaySourceLabel,
+                    scopeLabel: prepared.requestScopeLabel,
+                    text: prepared.text
                   }
                 })
               }}
@@ -1245,7 +1245,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </Button>
           </div>
         </div>
-      )}
+        )
+      })()}
 
       {/* Missing material inline stop bar */}
       {materialNotice && (

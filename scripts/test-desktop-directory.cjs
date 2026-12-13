@@ -72,7 +72,8 @@ async function testDirectory(BrowserWindow) {
   const loaded = new Promise((resolve) => page.once('did-finish-load', resolve))
   page.reload()
   await loaded
-  await exists('.mv-home-note-card')
+  await exists('[aria-label="文件目录"]')
+  await exists('.mv-home-list-row')
   await evaluate(() => document.querySelector('[aria-label="文件目录"]').click())
 
   const parentRow = `[data-folder-id="${parent}"]`
@@ -96,10 +97,14 @@ async function testDirectory(BrowserWindow) {
   }
 
   await exists(toggle(parentRow, true))
-  await clickAt(parentRow, '113')
+  await waitFor('113 count badge', () => evaluate(
+    (sel) => [...(document.querySelector(sel)?.querySelectorAll('span') ?? [])].some((el) => el.textContent.trim() === '113'),
+    parentRow
+  ))
+  await clickAt(parentRow, '笔记整理')
   await exists(toggle(parentRow, false))
   assert.equal(await evaluate((selector) => Boolean(document.querySelector(selector)), childRow), false)
-  await clickAt(parentRow, '113')
+  await clickAt(parentRow, '笔记整理')
   await exists(toggle(parentRow, true))
 
   await evaluate((selector) => document.querySelector(selector).focus(), toggle(childRow, true))
@@ -109,6 +114,14 @@ async function testDirectory(BrowserWindow) {
   await exists(toggle(childRow, false))
   await exists(toggle(parentRow, true))
 
+  // Hover the parent folder row first so the right-edge quick actions become interactive.
+  const hoverBounds = await waitFor('parent row hover target', () => evaluate((sel) => {
+    const el = document.querySelector(sel)
+    if (!el) return false
+    const rect = el.getBoundingClientRect()
+    return { x: rect.left + Math.min(48, rect.width / 3), y: rect.top + rect.height / 2 }
+  }, parentRow))
+  await dispatch('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverBounds })
   await clickAt(`${parentRow} [aria-label="更多文件夹操作"]`)
   await exists('[role="menuitem"][aria-label="重命名文件夹"]')
   await exists(toggle(parentRow, true))

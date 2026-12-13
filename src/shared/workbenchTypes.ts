@@ -225,6 +225,8 @@ export interface PluginToAiHandoffPayload {
   id: string
   sourcePluginId: string
   sourceLabel: string
+  /** Local-only provenance detail (e.g. OCR image filename) shown in UI, never transmitted to AI. */
+  localSourceDetail?: string
   taskPreset: 'ocr-to-tasks' | 'diff-summary'
   instruction: string
   items: PluginToAiMaterialItem[]

@@ -6,6 +6,7 @@ import { CloseButton } from './ControlButtons'
 import { Button } from './Button'
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error'
+export type ToastPlacement = 'bottom-right' | 'top-center'
 
 export interface ToastAction {
   label: string
@@ -35,7 +36,15 @@ const kinds = {
   error: { Icon: AlertCircle, color: 'text-danger', accentVar: 'var(--mv-fill-danger)' }
 }
 
-function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => void }) {
+function Toast({
+  item,
+  dismiss,
+  placement
+}: {
+  item: ToastItem
+  dismiss: (id: number) => void
+  placement: ToastPlacement
+}) {
   const duration = item.durationMs ?? (item.action ? 6000 : 4000)
   const remaining = useRef(duration)
   const started = useRef(0)
@@ -84,7 +93,9 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
           '--mv-toast-accent': accentVar
         } as React.CSSProperties
       }
-      className={`mv-toast-card relative overflow-hidden pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
+      className={`mv-toast-card titlebar-no-drag relative overflow-hidden pointer-events-auto ${
+        placement === 'top-center' ? 'max-w-[min(28rem,calc(100vw-2rem))]' : 'max-w-lg'
+      } py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
       <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${color}`} />
       <span className="break-words min-w-0" title={item.message}>{item.message}</span>
@@ -102,7 +113,11 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
   )
 }
 
-export const ToastProvider: React.FC<{ children: React.ReactNode; compact?: boolean }> = ({ children, compact = false }) => {
+export const ToastProvider: React.FC<{
+  children: React.ReactNode
+  compact?: boolean
+  placement?: ToastPlacement
+}> = ({ children, compact = false, placement = 'bottom-right' }) => {
   const [items, setItems] = useState<ToastItem[]>([])
   const idRef = useRef(0)
   const removalTimers = useRef(new Map<number, number>())
@@ -137,12 +152,20 @@ export const ToastProvider: React.FC<{ children: React.ReactNode; compact?: bool
     })
   }, [compact])
 
+  const stackPositionClass =
+    placement === 'top-center'
+      ? 'top-[52px] left-1/2 -translate-x-1/2 items-center gap-1.5'
+      : 'bottom-10 right-4 items-end gap-2'
+
   return (
     <ToastContext.Provider value={showToast}>
       {children}
       {!!items.length && createPortal(
-        <div className="mv-toast-stack fixed bottom-10 right-4 z-toast pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
-          {items.map((item) => <Toast key={item.id} item={item} dismiss={dismiss} />)}
+        <div
+          data-placement={placement}
+          className={`mv-toast-stack fixed ${stackPositionClass} z-toast pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col`}
+        >
+          {items.map((item) => <Toast key={item.id} item={item} dismiss={dismiss} placement={placement} />)}
         </div>,
         document.body
       )}

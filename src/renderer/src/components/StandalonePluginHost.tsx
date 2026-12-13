@@ -147,6 +147,7 @@ export const StandalonePluginHost: React.FC = () => {
   const switchSeqRef = useRef(0)
   const initRequest = useRef<ReturnType<typeof window.api.getPluginWindowInitState> | null>(null)
   const receivedVisibility = useRef(false)
+  const receivedNoteAvailability = useRef(false)
   const handleWindowReady = useCallback(() => {
     window.api.notifyPluginWindowReady(activeId, revealRevision)
   }, [activeId, revealRevision])
@@ -178,6 +179,14 @@ export const StandalonePluginHost: React.FC = () => {
     return () => { live = false }
   }, [centerModule, isPluginCenter, pluginMounted])
 
+  // 备用窗口也持续跟踪主窗口当前笔记与可写状态，首次交接打开时立即可用，且避免初始快照覆盖更新后的实时广播。
+  useEffect(() => {
+    return window.api.onPluginNoteAvailability((next) => {
+      receivedNoteAvailability.current = true
+      setNoteAvailability(next)
+    })
+  }, [])
+
   // Single round-trip init hydration (pluginId, plugins, vault status, platform, maximize, pin, editPayload)
   // so Frame 0 already has complete header pills & Plugin Center data with zero post-reveal pop-in.
   useEffect(() => {
@@ -192,7 +201,9 @@ export const StandalonePluginHost: React.FC = () => {
           return
         }
         if (Array.isArray(init.plugins)) setPlugins(init.plugins)
-        setNoteAvailability(init.noteAvailability)
+        if (!receivedNoteAvailability.current) {
+          setNoteAvailability(init.noteAvailability)
+        }
         setIsMac(Boolean(init.isMac))
         setMaximized(Boolean(init.maximized))
         setPinned(Boolean(init.pinned))
@@ -254,11 +265,6 @@ export const StandalonePluginHost: React.FC = () => {
       unsubscribe()
     }
   }, [])
-
-  useEffect(() => {
-    if (!pluginMounted) return
-    return window.api.onPluginNoteAvailability(setNoteAvailability)
-  }, [pluginMounted])
 
   const handleSwitchPlugin = useCallback(
     async (nextId: string) => {

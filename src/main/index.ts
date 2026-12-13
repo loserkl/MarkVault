@@ -679,10 +679,19 @@ function sendConfirmedInsertToMainWindow(request: PluginNoteInsertRequest): bool
   return true
 }
 
+function sendPluginNoteAvailabilityToEntry(
+  entry: StandalonePluginWindowEntry,
+  availability: PluginNoteAvailability = getPluginNoteAvailability()
+): void {
+  if (!entry.win.isDestroyed()) {
+    entry.win.webContents.send('plugin-window:note-availability', availability)
+  }
+}
+
 function broadcastPluginNoteAvailability(): void {
   const availability = getPluginNoteAvailability()
   for (const entry of standalonePluginWindows.values()) {
-    if (!entry.win.isDestroyed()) entry.win.webContents.send('plugin-window:note-availability', availability)
+    sendPluginNoteAvailabilityToEntry(entry, availability)
   }
 }
 
@@ -1153,6 +1162,7 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
     entry.contentPainted = false
     entry.win.webContents.setBackgroundThrottling(false)
     if (entry.standbyMounted) {
+      sendPluginNoteAvailabilityToEntry(entry)
       deliverStandalonePluginEdit(entry)
       deliverStandalonePluginInitialText(entry)
       deliverStandalonePluginHandoff(entry)
@@ -1160,6 +1170,9 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
     }
   }
   if (entry.revealed) {
+    if (entry.standbyMounted) {
+      sendPluginNoteAvailabilityToEntry(entry)
+    }
     deliverStandalonePluginEdit(entry)
     deliverStandalonePluginInitialText(entry)
     deliverStandalonePluginHandoff(entry)
@@ -3662,10 +3675,21 @@ function assertNoteUnlocked(db: VaultDatabase, noteId: string): void {
 function broadcastLockState(): void {
   const currentTarget = pluginWriteback.getActiveTarget()
   if (currentTarget && activeDb && !activeDb.isClosed()) {
-    pluginWriteback.setActiveTarget(
-      { ...currentTarget, sessionUnlocked: lockSessionUnlocked },
-      activeDb.paths.root
-    )
+    const dbNote = activeDb.getNote(currentTarget.noteId)
+    if (dbNote && !dbNote.isDeleted) {
+      pluginWriteback.setActiveTarget(
+        {
+          ...currentTarget,
+          noteTitle: dbNote.title,
+          revision: dbNote.revision,
+          isLocked: dbNote.isLocked,
+          sessionUnlocked: lockSessionUnlocked
+        },
+        activeDb.paths.root
+      )
+    } else {
+      pluginWriteback.setActiveTarget(null, activeDb.paths.root)
+    }
     broadcastPluginNoteAvailability()
   }
   if (!activeDb || activeDb.isClosed()) {
@@ -6565,12 +6589,21 @@ function registerIpcHandlers(): void {
     ) {
       throw new Error('请选择至少一条有效文本内容后再发送给 AI')
     }
-    // Strictly sanitize: only explicit selected text items cross to AI (never images or file paths)
+    // Strictly sanitize: only explicit selected text items cross to AI (never images or file paths).
+    // For OCR handoffs, source filenames stay in localSourceDetail for local UI display only.
+    const taskPreset = payload.taskPreset === 'diff-summary' ? 'diff-summary' : 'ocr-to-tasks'
+    const rawLocalDetail =
+      typeof payload.localSourceDetail === 'string' ? payload.localSourceDetail.trim() : ''
+    const localSourceDetail = rawLocalDetail ? path.basename(rawLocalDetail).slice(0, 160) : undefined
     const sanitized: PluginToAiHandoffPayload = {
       id: String(payload.id || randomUUID()).slice(0, 80),
       sourcePluginId: String(payload.sourcePluginId || '').slice(0, 64),
-      sourceLabel: String(payload.sourceLabel || '插件结果').slice(0, 120),
-      taskPreset: payload.taskPreset === 'diff-summary' ? 'diff-summary' : 'ocr-to-tasks',
+      sourceLabel:
+        taskPreset === 'ocr-to-tasks'
+          ? 'OCR 识别段落'
+          : String(payload.sourceLabel || '插件结果').slice(0, 120),
+      ...(localSourceDetail ? { localSourceDetail } : {}),
+      taskPreset,
       instruction: String(payload.instruction || '').slice(0, 2000),
       items: payload.items
         .map((it, idx) => ({

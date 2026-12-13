@@ -1,10 +1,54 @@
 import type { AiChatMessage } from './types'
+import type { PluginToAiHandoffPayload } from './workbenchTypes'
 
 export interface AiMaterialBlock {
   sourceLabel: string
   scopeLabel: string
   text: string
   truncatedNote?: string
+}
+
+export interface PluginHandoffAiMaterial {
+  /** Privacy-safe source label included in outbound AI request messages. */
+  requestSourceLabel: string
+  /** Scope description included in outbound AI request messages. */
+  requestScopeLabel: string
+  /** Local-only provenance label shown in the confirmation UI and local history drawer. */
+  localDisplaySourceLabel: string
+  /** Explicit pre-send disclosure of what will be transmitted to the model. */
+  preSendDisclosure: string
+  /** Joined selected text items sent to the model. */
+  text: string
+}
+
+/**
+ * Separates local UI provenance (such as OCR source image filenames) from the outbound
+ * material sent to the AI model so OCR handoffs transmit ONLY the checked text paragraphs.
+ */
+export function buildPluginHandoffAiMaterial(payload: PluginToAiHandoffPayload): PluginHandoffAiMaterial {
+  const count = payload.items.length
+  const text = payload.items.map((it) => it.text).join('\n\n')
+  const localDetail = payload.localSourceDetail?.trim() || ''
+
+  if (payload.taskPreset === 'ocr-to-tasks') {
+    const requestSourceLabel = 'OCR 识别段落'
+    return {
+      requestSourceLabel,
+      requestScopeLabel: `已勾选 ${count} 段（仅发送所选文字）`,
+      localDisplaySourceLabel: localDetail ? `${requestSourceLabel}（${localDetail}）` : requestSourceLabel,
+      preSendDisclosure: `仅发送下方已勾选的 ${count} 段文字（不含原图、文件名和路径）`,
+      text
+    }
+  }
+
+  const requestSourceLabel = payload.sourceLabel.trim() || '文档对比差异'
+  return {
+    requestSourceLabel,
+    requestScopeLabel: `已勾选 ${count} 处差异（含来源文档名与所选差异块）`,
+    localDisplaySourceLabel: localDetail ? `${requestSourceLabel}（${localDetail}）` : requestSourceLabel,
+    preSendDisclosure: `将发送来源标题「${requestSourceLabel}」及下方已勾选的 ${count} 处差异块（不含未选段落与本地路径）`,
+    text
+  }
 }
 
 export interface AssembleAiRequestInput {

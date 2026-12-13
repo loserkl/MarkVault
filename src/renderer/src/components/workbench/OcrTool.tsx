@@ -650,7 +650,8 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       await window.api.sendPluginMaterialToAi({
         id: `ocr-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         sourcePluginId: tool.pluginId,
-        sourceLabel: sourceImageName ? `OCR 识别段落（${sourceImageName}）` : 'OCR 识别段落',
+        sourceLabel: 'OCR 识别段落',
+        localSourceDetail: sourceImageName || undefined,
         taskPreset: 'ocr-to-tasks',
         instruction:
           '请将下方勾选并校对过的 OCR 文字整理为清晰、可执行的 Markdown 待办清单（- [ ] 事项），保持原条目顺序，不要编造未出现的信息。',
@@ -661,7 +662,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         })),
         createdAt: Date.now()
       })
-      tool.onToast(`已将所选 ${selectedParagraphs.length} 段文字送至 AI 助手确认（不含原图和文件路径）`, 'success')
+      tool.onToast(`已将所选 ${selectedParagraphs.length} 段文字送至 AI 助手确认（不含原图、文件名和路径）`, 'success')
     } catch (err) {
       tool.onToast(formatWorkbenchError(err, '发送至 AI 助手失败'), 'error')
     }
