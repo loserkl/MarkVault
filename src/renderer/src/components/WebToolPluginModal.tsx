@@ -2,21 +2,25 @@ import { getPluginPageGuide } from '../data/pageGuides'
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowUpRight, BookmarkPlus, Check, Copy, FileInput, FilePlus2, Globe, Loader2, RotateCw, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import type { WebToolPageState } from '@shared/workbenchTypes'
+import type { PluginHandoffPayload, WebToolPageState } from '@shared/workbenchTypes'
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
+import { getWebToolActionMeta } from '@shared/webToolActions'
 import { Button, IconButton, PluginSheet, StandalonePluginContext } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { WebToolActionDrawer } from './WebToolActionDrawer'
 
 interface WebToolPluginModalProps {
   open: boolean
   plugin: PluginManifest | null
   loadPage?: boolean
+  initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   activeNoteTitle?: string | null
   canCreateNote?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
+  onOpenPluginWithHandoff?: (targetId: string, payload: PluginHandoffPayload) => Promise<boolean>
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdown: string) => void | Promise<boolean | void>
   onCreateNoteWithText?: (title: string, contentMd: string) => void | Promise<boolean | void>
@@ -27,12 +31,14 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   open,
   plugin,
   loadPage = true,
+  initialText,
   plugins,
   hasActiveNote = false,
   activeNoteTitle = null,
   canCreateNote = false,
   onClose,
   onSwitchPlugin,
+  onOpenPluginWithHandoff,
   onOpenPluginCenter,
   onInsertToNote,
   onCreateNoteWithText,
@@ -43,6 +49,8 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const [slow, setSlow] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
+  const [actionDrawerOpen, setActionDrawerOpen] = useState(false)
+  const [drawerSnapshot, setDrawerSnapshot] = useState<{ url: string; title: string }>({ url: '', title: '' })
   const [saveTitle, setSaveTitle] = useState('')
   const [saveUrl, setSaveUrl] = useState('')
   const [saveVersion, setSaveVersion] = useState('')
@@ -106,11 +114,28 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   if (!displayPlugin || !displayPlugin.webUrl) return null
   const address = pageState.url ?? displayPlugin.webUrl
   const isDevDocs = displayPlugin.id === 'web.devdocs'
+  const dedicatedAction = getWebToolActionMeta(displayPlugin.id)
   const isHomepage = isSameAsHomepageUrl(saveUrl || address, displayPlugin.webUrl)
   const saveActionLabel = isDevDocs ? '保存本条文档到…' : '保存本页链接到…'
   const targetNoteLabel = activeNoteTitle ? `插入《${activeNoteTitle}》` : '插入笔记'
 
+  const openDedicatedDrawer = async () => {
+    setSaveOpen(false)
+    let liveUrl = address
+    let liveTitle = pageState.title?.trim() || displayPlugin.name
+    try {
+      const info = await window.api.getWebToolPageInfo?.()
+      if (info?.url) liveUrl = info.url
+      if (info?.title?.trim()) liveTitle = info.title.trim()
+    } catch {
+      // fallback
+    }
+    setDrawerSnapshot({ url: liveUrl, title: liveTitle })
+    setActionDrawerOpen(true)
+  }
+
   const openSavePanel = async () => {
+    setActionDrawerOpen(false)
     setSaveError('')
     let liveUrl = address
     let liveTitle = pageState.title?.trim() || displayPlugin.name
@@ -255,6 +280,16 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
             )}
           </IconButton>
+          {dedicatedAction && (
+            <Button
+              size="xs"
+              variant={actionDrawerOpen ? 'primary' : 'secondary'}
+              icon={<BookmarkPlus className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => (actionDrawerOpen ? setActionDrawerOpen(false) : void openDedicatedDrawer())}
+            >
+              {dedicatedAction.actionLabel}
+            </Button>
+          )}
           <Button
             size="xs"
             variant={saveOpen ? 'primary' : 'secondary'}
@@ -272,6 +307,26 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             浏览器打开
           </Button>
         </div>
+
+        {actionDrawerOpen && dedicatedAction && (
+          <WebToolActionDrawer
+            pluginId={displayPlugin.id}
+            pluginName={displayPlugin.name}
+            homepageUrl={displayPlugin.webUrl}
+            currentUrl={drawerSnapshot.url || address}
+            currentTitle={drawerSnapshot.title || pageState.title || displayPlugin.name}
+            initialText={initialText}
+            hasActiveNote={hasActiveNote}
+            activeNoteTitle={activeNoteTitle}
+            canCreateNote={canCreateNote}
+            onClose={() => setActionDrawerOpen(false)}
+            onInsertToNote={onInsertToNote}
+            onCreateNoteWithText={onCreateNoteWithText}
+            onSwitchPlugin={onSwitchPlugin}
+            onOpenPluginWithHandoff={onOpenPluginWithHandoff}
+            onToast={onToast}
+          />
+        )}
 
         {saveOpen && (
           <div className="shrink-0 border-b border-separator bg-list/70 dark:bg-sidebar/60 px-3 py-2.5 space-y-2 text-caption">

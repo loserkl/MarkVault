@@ -771,12 +771,14 @@ export const StandalonePluginHost: React.FC = () => {
             open
             plugin={activeRecord.manifest}
             loadPage={hasOpened}
+            initialText={initialText}
             plugins={plugins}
             hasActiveNote={noteAvailability.canInsert}
             activeNoteTitle={noteAvailability.activeNoteTitle ?? null}
             canCreateNote={noteAvailability.canCreate}
             onClose={handleCloseWindow}
             onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
+            onOpenPluginWithHandoff={handleOpenPluginWithHandoff}
             onOpenPluginCenter={handleOpenPluginCenter}
             onInsertToNote={handleInsertToNote}
             onCreateNoteWithText={handleCreateNoteWithText}

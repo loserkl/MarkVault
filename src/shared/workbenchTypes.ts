@@ -184,6 +184,36 @@ export type PluginHandoffPayload =
       sourcePath?: string
       createdAt: number
     }
+  | {
+      id: string
+      kind: 'regex-lab-transfer'
+      sourcePluginId: string
+      pattern: string
+      flags: string
+      sampleText: string
+      createdAt: number
+    }
+  | {
+      id: string
+      kind: 'text-transfer'
+      sourcePluginId: string
+      text: string
+      label?: string
+      createdAt: number
+    }
+
+export interface PluginAttachmentUploadItem {
+  placeholder: string
+  dataBase64: string
+  fileName: string
+  mimeType?: string
+}
+
+export interface PluginInsertWithAttachmentsPayload {
+  requestId?: string
+  markdownTemplate: string
+  attachments: PluginAttachmentUploadItem[]
+}
 
 export interface PluginToAiMaterialItem {
   id: string

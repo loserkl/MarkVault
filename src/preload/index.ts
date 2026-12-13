@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchPreviewResult, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchPreviewResult, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -114,6 +114,10 @@ export const api = {
     requestId?: string
   ): Promise<{ ok: boolean; status: string; relPath?: string; error?: string }> =>
     ipcRenderer.invoke('workbench:folder-search-insert-attachment', filePath, requestId),
+  insertPluginWithAttachments: (
+    payload: PluginInsertWithAttachmentsPayload
+  ): Promise<{ ok: boolean; status: string; relPaths?: string[]; error?: string }> =>
+    ipcRenderer.invoke('plugin-window:insert-with-attachments', payload),
   readWorkbenchComparableFile: (filePath: string): Promise<{ name: string; content: string }> =>
     ipcRenderer.invoke('workbench:read-comparable-file', filePath),
   readWorkbenchOcrImageFile: (filePath: string): Promise<{ name: string; dataUrl: string }> =>

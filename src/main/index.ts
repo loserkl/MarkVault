@@ -6710,12 +6710,122 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
             sourcePath: typeof rawHandoff.sourcePath === 'string' ? rawHandoff.sourcePath.slice(0, 200) : undefined,
             createdAt: Number(rawHandoff.createdAt) || Date.now()
           }
+        } else if (
+          rawHandoff.kind === 'regex-lab-transfer' &&
+          typeof rawHandoff.pattern === 'string' &&
+          typeof rawHandoff.sampleText === 'string' &&
+          rawHandoff.sampleText.length <= 512 * 1024
+        ) {
+          handoff = {
+            id: String(rawHandoff.id || randomUUID()).slice(0, 80),
+            kind: 'regex-lab-transfer',
+            sourcePluginId: String(rawHandoff.sourcePluginId || '').slice(0, 64),
+            pattern: rawHandoff.pattern.slice(0, 4096),
+            flags: typeof rawHandoff.flags === 'string' ? rawHandoff.flags.replace(/[^gimsuydv]/g, '').slice(0, 10) : 'gm',
+            sampleText: rawHandoff.sampleText,
+            createdAt: Number(rawHandoff.createdAt) || Date.now()
+          }
+        } else if (
+          rawHandoff.kind === 'text-transfer' &&
+          typeof rawHandoff.text === 'string' &&
+          rawHandoff.text.length <= 2 * 1024 * 1024
+        ) {
+          handoff = {
+            id: String(rawHandoff.id || randomUUID()).slice(0, 80),
+            kind: 'text-transfer',
+            sourcePluginId: String(rawHandoff.sourcePluginId || '').slice(0, 64),
+            text: rawHandoff.text,
+            label: typeof rawHandoff.label === 'string' ? rawHandoff.label.slice(0, 120) : undefined,
+            createdAt: Number(rawHandoff.createdAt) || Date.now()
+          }
         }
       }
       if (options?.toggleIfOpen) {
         return toggleStandalonePluginWindow(pluginId, { fromWorkspace, initialText })
       }
       return openStandalonePluginWindow(pluginId, { fromWorkspace, initialText, handoff })
+    }
+  )
+  handle(
+    'plugin-window:insert-with-attachments',
+    async (
+      e,
+      payload: {
+        requestId?: string
+        markdownTemplate: string
+        attachments: Array<{
+          placeholder: string
+          dataBase64: string
+          fileName: string
+          mimeType?: string
+        }>
+      }
+    ) => {
+      const entry = findStandalonePluginEntryBySender(e.sender)
+      if (!entry && e.sender !== mainWindow?.webContents) {
+        return { ok: false, status: 'unavailable', error: '仅允许已授权的插件窗口插入附件' }
+      }
+      if (!payload || typeof payload.markdownTemplate !== 'string' || !Array.isArray(payload.attachments)) {
+        return { ok: false, status: 'unavailable', error: '附件参数无效' }
+      }
+      if (payload.attachments.length > 4) {
+        return { ok: false, status: 'unavailable', error: '单次最多同时附带 4 个文件' }
+      }
+      const parsedAttachments: Array<{
+        placeholder: string
+        buffer: Buffer
+        fileName: string
+        mimeType?: string
+      }> = []
+      for (const att of payload.attachments) {
+        if (
+          !att ||
+          typeof att.placeholder !== 'string' ||
+          typeof att.dataBase64 !== 'string' ||
+          typeof att.fileName !== 'string'
+        ) {
+          return { ok: false, status: 'unavailable', error: '附件格式无效' }
+        }
+        const cleanedB64 = att.dataBase64.replace(/^data:[^;]+;base64,/, '')
+        const buf = Buffer.from(cleanedB64, 'base64')
+        if (buf.length === 0) {
+          return { ok: false, status: 'unavailable', error: `附件「${att.fileName}」为空` }
+        }
+        if (buf.length > 20 * 1024 * 1024) {
+          return { ok: false, status: 'unavailable', error: `附件「${att.fileName}」超过 20 MiB 上限` }
+        }
+        parsedAttachments.push({
+          placeholder: att.placeholder,
+          buffer: buf,
+          fileName: path.basename(att.fileName).slice(0, 180) || 'attachment.bin',
+          mimeType: typeof att.mimeType === 'string' ? att.mimeType.slice(0, 120) : 'application/octet-stream'
+        })
+      }
+      const currentVault = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+      return pluginWriteback.insertMarkdownWithAttachments({
+        requestId: payload.requestId,
+        markdownTemplate: payload.markdownTemplate,
+        attachments: parsedAttachments,
+        currentVaultPath: currentVault,
+        sessionUnlocked: lockSessionUnlocked,
+        verifyNote: verifyActiveDbNoteState,
+        findExistingBySha256: (sha256) =>
+          activeDb && !activeDb.isClosed() ? activeDb.findAttachmentBySha256(sha256) : null,
+        saveAttachment: async (buf, fileName, mimeType) => {
+          if (!activeDb || activeDb.isClosed()) return null
+          const att = await activeDb.saveAttachmentBuffer(buf, fileName, mimeType)
+          return { id: att.id, relPath: att.relPath }
+        },
+        rollbackUnreferencedAttachment: async (attachmentId) => {
+          if (!activeDb || activeDb.isClosed()) return
+          activeDb.deleteAttachmentIfUnreferenced(attachmentId)
+        },
+        sendToRenderer: (request) => {
+          if (!mainWindow || mainWindow.isDestroyed()) return false
+          mainWindow.webContents.send('plugin:insert-text', request)
+          return true
+        }
+      })
     }
   )
   handle('plugin-window:set-pinned', (e, pinned: boolean) => {

@@ -479,4 +479,111 @@ export class PluginWritebackCoordinator {
       error: formatPluginInsertError(res.status)
     }
   }
+
+  /**
+   * Transactional multi-attachment + markdown insertion:
+   * preflights target note before writing any file, deduplicates by requestId,
+   * substitutes each attachment placeholder with its saved relPath, and rolls back
+   * every freshly-created unreferenced attachment if renderer confirmation fails.
+   */
+  public async insertMarkdownWithAttachments(params: {
+    requestId?: string
+    markdownTemplate: string
+    attachments: Array<{
+      placeholder: string
+      buffer: Buffer
+      fileName: string
+      mimeType?: string
+    }>
+    currentVaultPath: string | null
+    sessionUnlocked: boolean
+    verifyNote?: (noteId: string) => VerifiedNoteState | null
+    findExistingBySha256: (sha256: string) => { id: string; relPath: string; isDeleted: boolean } | null
+    saveAttachment: (
+      buf: Buffer,
+      fileName: string,
+      mimeType: string
+    ) => Promise<{ id: string; relPath: string } | null>
+    rollbackUnreferencedAttachment: (attachmentId: string) => Promise<void> | void
+    sendToRenderer: (request: PluginNoteInsertRequest) => boolean
+    timeoutMs?: number
+  }): Promise<{ ok: boolean; status: PluginNoteInsertResult; relPaths?: string[]; error?: string }> {
+    const requestId = params.requestId?.trim() || randomUUID()
+
+    const prior = this.lookupRequestResult(requestId)
+    if (prior && (prior.status === 'inserted' || prior.status === 'duplicate')) {
+      return { ok: true, status: 'duplicate' }
+    }
+
+    const pre = this.preflightInsert({
+      currentVaultPath: params.currentVaultPath,
+      sessionUnlocked: params.sessionUnlocked,
+      verifyNote: params.verifyNote
+    })
+    if (!pre.ok) {
+      return {
+        ok: false,
+        status: pre.response.status,
+        error: formatPluginInsertError(pre.response.status)
+      }
+    }
+
+    const newlyCreatedIds: string[] = []
+    const relPaths: string[] = []
+    let markdown = params.markdownTemplate
+
+    const rollbackAllNew = async () => {
+      for (const attId of newlyCreatedIds) {
+        try {
+          await params.rollbackUnreferencedAttachment(attId)
+        } catch {
+          // best effort rollback
+        }
+      }
+    }
+
+    for (const item of params.attachments) {
+      const sha = sha256Buffer(item.buffer)
+      const existing = params.findExistingBySha256(sha)
+      const existedBefore = Boolean(existing && !existing.isDeleted)
+      const saved = await params.saveAttachment(
+        item.buffer,
+        item.fileName,
+        item.mimeType ?? 'application/octet-stream'
+      )
+      if (!saved) {
+        await rollbackAllNew()
+        return {
+          ok: false,
+          status: 'no-vault',
+          error: formatPluginInsertError('no-vault')
+        }
+      }
+      if (!existedBefore) newlyCreatedIds.push(saved.id)
+      relPaths.push(saved.relPath)
+      markdown = markdown.split(item.placeholder).join(saved.relPath)
+    }
+
+    const res = await this.dispatchInsert({
+      requestId,
+      markdown,
+      mode: 'insert',
+      currentVaultPath: params.currentVaultPath,
+      sessionUnlocked: params.sessionUnlocked,
+      verifyNote: params.verifyNote,
+      sendToRenderer: params.sendToRenderer,
+      timeoutMs: params.timeoutMs
+    })
+
+    if (res.status === 'inserted' || res.status === 'duplicate') {
+      return { ok: true, status: res.status, relPaths }
+    }
+
+    await rollbackAllNew()
+    return {
+      ok: false,
+      status: res.status,
+      error: formatPluginInsertError(res.status)
+    }
+  }
 }
