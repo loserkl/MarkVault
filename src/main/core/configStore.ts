@@ -103,6 +103,10 @@ interface PersistedAppConfig {
     autoHide?: boolean
   }
   notificationPrefs?: NotificationPreferences
+  autoLaunch?: {
+    openAtLogin: boolean
+    openAsHidden: boolean
+  }
   memoryPolicy?: MemoryPolicy
   historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
@@ -540,6 +544,26 @@ export class ConfigStore {
     } catch {
       return ''
     }
+  }
+
+  public getAutoLaunchPrefs(): { openAtLogin: boolean; openAsHidden: boolean } {
+    return {
+      openAtLogin: Boolean(this.data.autoLaunch?.openAtLogin),
+      openAsHidden: Boolean(this.data.autoLaunch?.openAsHidden)
+    }
+  }
+
+  public setAutoLaunchPrefs(patch: {
+    openAtLogin?: boolean
+    openAsHidden?: boolean
+  }): { openAtLogin: boolean; openAsHidden: boolean } {
+    const prev = this.getAutoLaunchPrefs()
+    this.data.autoLaunch = {
+      openAtLogin: patch.openAtLogin !== undefined ? Boolean(patch.openAtLogin) : prev.openAtLogin,
+      openAsHidden: patch.openAsHidden !== undefined ? Boolean(patch.openAsHidden) : prev.openAsHidden
+    }
+    this.save()
+    return this.getAutoLaunchPrefs()
   }
 
   public updateGitConfig(vaultPath: string, patch: GitConfigUpdate): GitConfig {

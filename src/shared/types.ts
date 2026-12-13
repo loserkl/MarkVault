@@ -254,6 +254,19 @@ export interface AppConfig {
   platform: string
 }
 
+export interface AutoLaunchSettings {
+  openAtLogin: boolean
+  openAsHidden: boolean
+  supported: boolean
+  isPortableWindows: boolean
+  executablePath: string
+}
+
+export interface AutoLaunchUpdatePatch {
+  openAtLogin?: boolean
+  openAsHidden?: boolean
+}
+
 export interface NoteQueryFilter {
   pinnedOnly?: boolean
   prioritizePinned?: boolean

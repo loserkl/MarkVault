@@ -54,6 +54,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     controlSelector: 'input[aria-label="称呼"]'
   },
   {
+    id: 'general-autolaunch',
+    tab: 'general',
+    tabLabel: '通用',
+    sectionTitle: '启动与托盘',
+    label: '开机自动启动、静默启动与关闭到托盘',
+    aliases: ['开机', '自启', '开机自启', '开机自启动', '自启动', '登录启动', '托盘', '最小化', '后台', 'autostart'],
+    controlSelector: '[aria-label="开机自动启动"]'
+  },
+  {
     id: 'general-device',
     tab: 'general',
     tabLabel: '通用',

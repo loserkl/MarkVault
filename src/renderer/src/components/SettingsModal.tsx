@@ -43,6 +43,7 @@ import type {
   AiModelOption,
   AiProviderPreset,
   AppConfig,
+  AutoLaunchSettings,
   GitAuthType,
   GitConfig,
   HealthCheckReport,
@@ -216,6 +217,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [gitCfg, setGitCfg] = useState<GitConfig | null>(null)
   const [savedGitCfg, setSavedGitCfg] = useState<GitConfig | null>(null)
+  const [autoLaunch, setAutoLaunch] = useState<AutoLaunchSettings | null>(null)
+  const [autoLaunchSaving, setAutoLaunchSaving] = useState(false)
+  const [keepInTrayOnClose, setKeepInTrayOnClose] = useState<boolean>(true)
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null)
   const [notifSaveError, setNotifSaveError] = useState<string | null>(null)
   const [tokenInput, setTokenInput] = useState('')
@@ -299,6 +303,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const sessionIdRef = useRef(0)
   const domainSeqRef = useRef({
+    general: 0,
     notifications: 0,
     sync: 0,
     syncLogs: 0,
@@ -362,6 +367,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return promise
     },
     [clearTabError, setTabError]
+  )
+
+  const loadGeneralTab = useCallback(
+    (force = false) =>
+      runDomainLoad('general', 'general', force, async (isCurrent) => {
+        const [al, shot] = await Promise.all([
+          window.api.getAutoLaunchSettings().catch(() => null),
+          window.api.getScreenshotState().catch(() => null)
+        ])
+        if (!isCurrent()) return
+        if (al) setAutoLaunch(al)
+        if (shot) setKeepInTrayOnClose(Boolean(shot.config.keepInTrayOnClose))
+      }),
+    [runDomainLoad]
+  )
+
+  const handleUpdateAutoLaunch = useCallback(
+    async (patch: { openAtLogin?: boolean; openAsHidden?: boolean }) => {
+      if (autoLaunchSaving) return
+      setAutoLaunchSaving(true)
+      try {
+        const updated = await window.api.setAutoLaunchSettings(patch)
+        setAutoLaunch(updated)
+        if (patch.openAtLogin !== undefined) {
+          onToast(updated.openAtLogin ? '已开启开机自动启动' : '已关闭开机自动启动', 'success')
+        } else if (patch.openAsHidden !== undefined) {
+          onToast(
+            updated.openAsHidden ? '开机自启时将静默运行到托盘' : '开机自启时将直接显示主窗口',
+            'info'
+          )
+        }
+      } catch (err) {
+        const msg = (err instanceof Error ? err.message : String(err))
+          .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+          .replace(/^Error:\s*/i, '')
+          .trim()
+        onToast(msg || '更新开机自启动失败', 'error')
+      } finally {
+        setAutoLaunchSaving(false)
+      }
+    },
+    [autoLaunchSaving, onToast]
+  )
+
+  const handleToggleKeepInTray = useCallback(
+    async (checked: boolean) => {
+      setKeepInTrayOnClose(checked)
+      try {
+        const next = await window.api.updateScreenshotConfig({ keepInTrayOnClose: checked })
+        setKeepInTrayOnClose(Boolean(next.config.keepInTrayOnClose))
+        onToast(
+          checked ? '关闭主窗口时将保留在系统托盘运行' : '关闭主窗口时将直接退出 MarkVault',
+          'info'
+        )
+      } catch {
+        setKeepInTrayOnClose(!checked)
+        onToast('保存托盘设置失败', 'error')
+      }
+    },
+    [onToast]
   )
 
   const loadNotificationsTab = useCallback(
@@ -454,6 +519,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     (targetTab: SettingsTab, opts?: { force?: boolean; forceResetDraft?: boolean }) => {
       const force = Boolean(opts?.force)
       const forceResetDraft = Boolean(opts?.forceResetDraft)
+      if (targetTab === 'general') return loadGeneralTab(force)
       if (targetTab === 'notifications') return loadNotificationsTab(force)
       if (targetTab === 'sync') return loadSyncTab(force, forceResetDraft)
       if (targetTab === 'ai') return loadAiTab(force, forceResetDraft)
@@ -461,7 +527,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (targetTab === 'about') return loadAboutTab(force)
       return Promise.resolve()
     },
-    [loadNotificationsTab, loadSyncTab, loadAiTab, loadStorageTab, loadAboutTab]
+    [loadGeneralTab, loadNotificationsTab, loadSyncTab, loadAiTab, loadStorageTab, loadAboutTab]
   )
 
   useLayoutEffect(() => {
@@ -1624,6 +1690,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </SettingsGroup>
                   <SettingsGroup title="工作台"><GeneralPreferences /></SettingsGroup>
+                  <SettingsGroup title="启动与托盘">
+                    <SettingsRow
+                      label="开机自动启动"
+                      description={
+                        !autoLaunch
+                          ? '正在读取系统登录项状态…'
+                          : !autoLaunch.supported
+                            ? '仅打包安装的 macOS / Windows 应用支持系统开机自启动'
+                            : autoLaunch.isPortableWindows
+                              ? '登录系统后自动启动 MarkVault（便携版绑定当前 .exe 路径，移动文件位置后需重新开关一次）'
+                              : '登录系统后自动启动 MarkVault，随时使用全局快捷键与桌面小组件'
+                      }
+                      control={
+                        <Switch
+                          ariaLabel="开机自动启动"
+                          checked={Boolean(autoLaunch?.openAtLogin)}
+                          disabled={!autoLaunch || !autoLaunch.supported || autoLaunchSaving}
+                          onChange={(checked) => void handleUpdateAutoLaunch({ openAtLogin: checked })}
+                        />
+                      }
+                    />
+                    {autoLaunch?.openAtLogin && (
+                      <SettingsRow
+                        label="开机自启时静默到托盘"
+                        description={
+                          appConfig.platform === 'darwin'
+                            ? '开机自动启动时不弹出主窗口，常驻顶部菜单栏'
+                            : '开机自动启动时不弹出主窗口，常驻右下角系统托盘'
+                        }
+                        control={
+                          <Switch
+                            ariaLabel="开机自启时静默到托盘"
+                            checked={Boolean(autoLaunch.openAsHidden)}
+                            disabled={!autoLaunch.supported || autoLaunchSaving}
+                            onChange={(checked) => void handleUpdateAutoLaunch({ openAsHidden: checked })}
+                          />
+                        }
+                      />
+                    )}
+                    {appConfig.platform !== 'darwin' && (
+                      <SettingsRow
+                        label="关闭主窗口时最小化到托盘"
+                        description="点击窗口右上角关闭按钮后继续在系统托盘运行，以便响应截图与快捷插件"
+                        control={
+                          <Switch
+                            ariaLabel="关闭主窗口时最小化到托盘"
+                            checked={keepInTrayOnClose}
+                            onChange={(checked) => void handleToggleKeepInTray(checked)}
+                          />
+                        }
+                      />
+                    )}
+                  </SettingsGroup>
                   <SettingsGroup title="本机标识">
                     <SettingsRow
                       label="设备名称"

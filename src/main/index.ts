@@ -36,6 +36,8 @@ import type {
   AiChatMessage,
   AiConfigUpdate,
   AiStreamEvent,
+  AutoLaunchSettings,
+  AutoLaunchUpdatePatch,
   CloneVaultParams,
   ConflictResolution,
   FloatingAlertPayload,
@@ -104,6 +106,13 @@ import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
 import { FOLDER_SEARCH_PLUGIN_ID } from '../shared/workbenchPlugins'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import { buildLoginItemSettingsPayload, shouldStartWindowHidden } from './core/autoLaunch'
+import {
+  assertValidVaultTargetPath,
+  formatVaultAccessError,
+  probeVaultDirectoryWritable,
+  resolveRecommendedDefaultVaultPath
+} from './core/vaultAccess'
 import { markHotBundleHealthy } from './core/hotUpdateState'
 import { networkGuard } from './core/networkGuard'
 import { HotUpdateService } from './core/updateService'
@@ -2642,6 +2651,24 @@ function buildTrayContextMenu(): Menu {
       label: '显示主窗口',
       click: () => ensureMainWindow(true)
     },
+    ...(process.platform === 'darwin' || process.platform === 'win32'
+      ? [
+          {
+            label: '开机自动启动',
+            type: 'checkbox' as const,
+            checked: getAutoLaunchSettings().openAtLogin,
+            enabled: app.isPackaged,
+            click: (menuItem: Electron.MenuItem) => {
+              try {
+                updateAutoLaunchSettings({ openAtLogin: menuItem.checked })
+                refreshTrayMenu()
+              } catch (err) {
+                console.error('[MarkVault AutoLaunch Tray toggle failed]', err)
+              }
+            }
+          }
+        ]
+      : []),
     { type: 'separator' },
     {
       label: '退出 MarkVault',
@@ -3713,14 +3740,123 @@ function runSerializedVaultLifecycle<T>(fn: () => Promise<T>): Promise<T> {
   return next
 }
 
+function getRecommendedDefaultVaultPath(): string {
+  try {
+    return resolveRecommendedDefaultVaultPath(app.getPath('documents'))
+  } catch {
+    return resolveRecommendedDefaultVaultPath(null)
+  }
+}
+
+function getAutoLaunchSettings(): AutoLaunchSettings {
+  const persisted = configStore.getAutoLaunchPrefs()
+  const resolved = buildLoginItemSettingsPayload({
+    platform: process.platform,
+    execPath: process.execPath,
+    portableExecutableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+    openAtLogin: persisted.openAtLogin,
+    openAsHidden: persisted.openAsHidden,
+    isPackaged: app.isPackaged
+  })
+  let liveOpenAtLogin = persisted.openAtLogin
+  if (resolved.supported) {
+    try {
+      const loginInfo =
+        process.platform === 'win32'
+          ? app.getLoginItemSettings({
+              path: resolved.executablePath,
+              args: resolved.payload.args
+            })
+          : app.getLoginItemSettings()
+      liveOpenAtLogin = Boolean(
+        process.platform === 'win32'
+          ? loginInfo.openAtLogin || loginInfo.executableWillLaunchAtLogin
+          : loginInfo.openAtLogin
+      )
+    } catch {
+      liveOpenAtLogin = persisted.openAtLogin
+    }
+  }
+  return {
+    openAtLogin: liveOpenAtLogin,
+    openAsHidden: persisted.openAsHidden,
+    supported: resolved.supported,
+    isPortableWindows: resolved.isPortableWindows,
+    executablePath: resolved.executablePath
+  }
+}
+
+function updateAutoLaunchSettings(patch: AutoLaunchUpdatePatch): AutoLaunchSettings {
+  const current = getAutoLaunchSettings()
+  const nextOpenAtLogin =
+    patch.openAtLogin !== undefined ? Boolean(patch.openAtLogin) : current.openAtLogin
+  const nextOpenAsHidden =
+    patch.openAsHidden !== undefined ? Boolean(patch.openAsHidden) : current.openAsHidden
+  const resolved = buildLoginItemSettingsPayload({
+    platform: process.platform,
+    execPath: process.execPath,
+    portableExecutableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+    openAtLogin: nextOpenAtLogin,
+    openAsHidden: nextOpenAsHidden,
+    isPackaged: app.isPackaged
+  })
+
+  if (!resolved.supported) {
+    throw new Error(
+      app.isPackaged
+        ? '当前操作系统暂不支持内置开机自启动配置'
+        : '开发模式下不支持写入系统开机自启动项，请在打包后的安装包中使用'
+    )
+  }
+
+  try {
+    if (process.platform === 'win32') {
+      // Clear any previous entry registered with opposite args before writing the new setting
+      if (!nextOpenAtLogin) {
+        app.setLoginItemSettings({ openAtLogin: false, path: resolved.executablePath, args: [] })
+      }
+      app.setLoginItemSettings(resolved.payload)
+    } else {
+      app.setLoginItemSettings(resolved.payload)
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(
+      process.platform === 'win32'
+        ? `设置开机自启动失败（可能被系统或安全软件拦截注册表启动项）：${msg}`
+        : `设置开机自启动失败，请检查系统「登录项」权限：${msg}`
+    )
+  }
+
+  configStore.setAutoLaunchPrefs({
+    openAtLogin: nextOpenAtLogin,
+    openAsHidden: nextOpenAsHidden
+  })
+  refreshTrayMenu()
+  return getAutoLaunchSettings()
+}
+
 async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
   return runSerializedVaultLifecycle(async () => {
-    const resolved = path.resolve(vaultPath)
+    // Validate target directory and probe write permission BEFORE closing any currently open vault
+    const resolved = assertValidVaultTargetPath(vaultPath, {
+      platform: process.platform,
+      execPath: process.execPath,
+      portableExecutableDir: process.env.PORTABLE_EXECUTABLE_DIR ?? null,
+      resourcesPath: process.resourcesPath ?? null
+    })
+    probeVaultDirectoryWritable(resolved, process.platform)
+
     await closeActiveVaultAsync()
 
     const appCfg = configStore.getAppConfig()
     const writeGate = new WriteGate()
-    const db = new VaultDatabase(resolved, appCfg.deviceName, { deferStartupBackup: true })
+    let db: VaultDatabase
+    try {
+      db = new VaultDatabase(resolved, appCfg.deviceName, { deferStartupBackup: true })
+    } catch (err) {
+      throw formatVaultAccessError(resolved, err, process.platform)
+    }
     activeWriteGate = writeGate
     activeDb = db
     broadcastPluginNoteAvailability()
@@ -4179,7 +4315,26 @@ function createWindow(): void {
     }
   })
 
+  const startHiddenAtBoot =
+    !isProcessResume &&
+    (() => {
+      try {
+        const loginInfo =
+          process.platform === 'darwin' || process.platform === 'win32'
+            ? app.getLoginItemSettings()
+            : undefined
+        return shouldStartWindowHidden({
+          argv: process.argv,
+          wasOpenedAtLogin: loginInfo?.wasOpenedAtLogin,
+          openAsHiddenPref: configStore.getAutoLaunchPrefs().openAsHidden
+        })
+      } catch {
+        return false
+      }
+    })()
+
   mainWindow.once('ready-to-show', () => {
+    if (startHiddenAtBoot) return
     mainWindow?.show()
     mainWindow?.focus()
   })
@@ -4408,6 +4563,12 @@ function registerIpcHandlers(): void {
     return configStore.getAppConfig()
   })
 
+  handle('app:get-auto-launch', () => getAutoLaunchSettings())
+
+  handle('app:set-auto-launch', (_e, patch: AutoLaunchUpdatePatch) =>
+    updateAutoLaunchSettings(patch ?? {})
+  )
+
   handle('app:get-memory-policy', () => configStore.getMemoryPolicy())
 
   handle('app:get-memory-working-set', () => {
@@ -4459,9 +4620,20 @@ function registerIpcHandlers(): void {
 
   handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
 
+  handle('vault:get-recommended-path', () => getRecommendedDefaultVaultPath())
+
   handle('vault:pick-folder', async (e, title = '选择笔记仓库文件夹') => {
+    let defaultPath: string | undefined
+    if (!activeDb) {
+      try {
+        defaultPath = app.getPath('documents')
+      } catch {
+        defaultPath = undefined
+      }
+    }
     const res = await showOpenDialogSafe(e.sender, {
       title,
+      defaultPath,
       properties: ['openDirectory', 'createDirectory']
     })
     if (res.canceled || res.filePaths.length === 0) return null
@@ -5379,7 +5551,14 @@ function registerIpcHandlers(): void {
   })
 
   handle('git:clone-vault', async (_e, params: CloneVaultParams) => {
-    const { vaultPath } = await cloneVaultFromGit(params)
+    const validatedTarget = assertValidVaultTargetPath(params.targetDir, {
+      platform: process.platform,
+      execPath: process.execPath,
+      portableExecutableDir: process.env.PORTABLE_EXECUTABLE_DIR ?? null,
+      resourcesPath: process.resourcesPath ?? null
+    })
+    probeVaultDirectoryWritable(validatedTarget, process.platform)
+    const { vaultPath } = await cloneVaultFromGit({ ...params, targetDir: validatedTarget })
     // Persist the remote config + token right away so new machine is immediately sync-ready!
     configStore.updateGitConfig(vaultPath, {
       remoteUrl: params.remoteUrl,

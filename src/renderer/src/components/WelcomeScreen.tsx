@@ -30,6 +30,14 @@ interface WelcomeScreenProps {
   onVaultOpened: (vaultPath: string) => void
 }
 
+function cleanIpcErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  return raw
+    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+    .replace(/^Error:\s*/i, '')
+    .trim()
+}
+
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   recentVaults,
   plugins,
@@ -54,24 +62,37 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const handleOpenOrCreateLocal = async () => {
-    const picked = await window.api.pickFolder('选择或新建本地仓库文件夹')
+    const picked = await window.api.pickFolder('选择或新建本地仓库文件夹（建议单独建文件夹，勿选软件安装目录）')
     if (!picked) return
+    setFeedback(null)
     try {
       const res = await window.api.openVault(picked)
       onVaultOpened(res.vaultPath)
     } catch (err) {
-      setFeedback({ ok: false, msg: err instanceof Error ? err.message : String(err) })
+      setFeedback({ ok: false, msg: cleanIpcErrorMessage(err) })
+    }
+  }
+
+  const handleOpenRecommendedDefault = async () => {
+    setFeedback(null)
+    try {
+      const defaultPath = await window.api.getRecommendedVaultPath()
+      const res = await window.api.openVault(defaultPath)
+      onVaultOpened(res.vaultPath)
+    } catch (err) {
+      setFeedback({ ok: false, msg: cleanIpcErrorMessage(err) })
     }
   }
 
   const handleOpenRecent = async (vaultPath: string) => {
+    setFeedback(null)
     try {
       const res = await window.api.openVault(vaultPath)
       onVaultOpened(res.vaultPath)
     } catch (err) {
       setFeedback({
         ok: false,
-        msg: `打开失败：${err instanceof Error ? err.message : String(err)}`
+        msg: `打开失败：${cleanIpcErrorMessage(err)}`
       })
     }
   }
@@ -121,7 +142,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       })
       onVaultOpened(res.vaultPath)
     } catch (err) {
-      setFeedback({ ok: false, msg: err instanceof Error ? err.message : String(err) })
+      setFeedback({ ok: false, msg: cleanIpcErrorMessage(err) })
     } finally {
       setCloning(false)
     }
@@ -166,7 +187,27 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               ) : (
                 <AlertCircle className="w-4 h-4 text-danger mt-0.5 shrink-0" strokeWidth={1.75} />
               )}
-              <span className="break-all select-text">{feedback.msg}</span>
+              <div className="flex-1 min-w-0 space-y-2">
+                <span className="block break-words whitespace-pre-line select-text">{feedback.msg}</span>
+                {!feedback.ok && mode === 'choice' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      onClick={() => void handleOpenRecommendedDefault()}
+                    >
+                      使用推荐默认目录（{isMac ? '文稿/MarkVault' : '文档\\MarkVault'}）
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => void handleOpenOrCreateLocal()}
+                    >
+                      重新选择目录
+                    </Button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -191,7 +232,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     />
                   </div>
                   <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
-                    笔记与附件存放在所选目录
+                    笔记与附件存放在所选目录（建议单独新建文件夹，勿选软件安装目录）
                   </p>
                 </button>
 
@@ -219,6 +260,18 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     下载已有笔记与附件
                   </p>
                 </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-subtle/50 border border-separator/70 text-caption text-secondary">
+                <span>不确定把仓库放哪里？推荐直接使用个人文档目录下的默认位置，避免系统权限拦截。</span>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  className="shrink-0"
+                  onClick={() => void handleOpenRecommendedDefault()}
+                >
+                  一键使用默认目录
+                </Button>
               </div>
 
               {recentVaults.length > 0 && (

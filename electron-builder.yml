@@ -77,6 +77,7 @@ win:
         - arm64
 nsis:
   artifactName: ${productName}-${version}-setup-${arch}.${ext}
+  include: build/installer.nsh
   buildUniversalInstaller: false
   shortcutName: MarkVault
   uninstallDisplayName: MarkVault

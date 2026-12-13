@@ -14,6 +14,8 @@ import type {
   AiStreamEvent,
   AppConfig,
   Attachment,
+  AutoLaunchSettings,
+  AutoLaunchUpdatePatch,
   CaptureCompleteInput,
   CaptureCompleteResult,
   CaptureDetectedWindow,
@@ -216,9 +218,15 @@ export const api = {
   setTheme: (theme: ThemeMode): Promise<AppConfig> => ipcRenderer.invoke('app:set-theme', theme),
   setDeviceName: (name: string): Promise<AppConfig> =>
     ipcRenderer.invoke('app:set-device-name', name),
+  getAutoLaunchSettings: (): Promise<AutoLaunchSettings> =>
+    ipcRenderer.invoke('app:get-auto-launch'),
+  setAutoLaunchSettings: (patch: AutoLaunchUpdatePatch): Promise<AutoLaunchSettings> =>
+    ipcRenderer.invoke('app:set-auto-launch', patch),
 
   openVault: (vaultPath: string): Promise<{ vaultPath: string }> =>
     ipcRenderer.invoke('vault:open', vaultPath),
+  getRecommendedVaultPath: (): Promise<string> =>
+    ipcRenderer.invoke('vault:get-recommended-path'),
   pickFolder: (title?: string): Promise<string | null> =>
     ipcRenderer.invoke('vault:pick-folder', title),
   closeVault: (): Promise<boolean> => ipcRenderer.invoke('vault:close'),
