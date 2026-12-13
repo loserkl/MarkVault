@@ -81,12 +81,13 @@ export default defineConfig({
       }
     },
     resolve: {
-      dedupe: ['katex'],
+      dedupe: ['katex', 'highlight.js'],
       alias: {
         '@renderer': resolve('src/renderer/src'),
         '@shared': resolve('src/shared'),
-        // Deduplicate katex so mermaid's nested copy isn't double-bundled into vendor-katex
-        katex: resolve('node_modules/katex')
+        // Deduplicate katex and highlight.js so nested dependency copies are never double-bundled
+        katex: resolve('node_modules/katex'),
+        'highlight.js': resolve('node_modules/highlight.js')
       }
     },
     plugins: [

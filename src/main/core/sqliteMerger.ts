@@ -7,7 +7,12 @@ import path from 'path'
 import Database from 'better-sqlite3'
 import { ulid } from 'ulid'
 import type { MergeReport } from '../../shared/types'
-import { CURRENT_SCHEMA_VERSION, isPurgedNote, MAIN_DB_SCHEMA_SQL } from './schema'
+import {
+  assertSchemaVersionCompatible,
+  CURRENT_SCHEMA_VERSION,
+  isPurgedNote,
+  MAIN_DB_SCHEMA_SQL
+} from './schema'
 import { sha256String } from './pathUtils'
 import { SyncIntegrityError } from '../sync/errors'
 
@@ -206,12 +211,7 @@ export function mergeSqliteDatabases(params: {
       ? new Database(baseDbPath, { readonly: true })
       : null
 
-  fs.mkdirSync(path.dirname(outputDbPath), { recursive: true })
-  if (fs.existsSync(outputDbPath)) {
-    fs.unlinkSync(outputDbPath)
-  }
-  const outDb = new Database(outputDbPath)
-
+  let outDbToClose: Database.Database | null = null
   const report: MergeReport = {
     insertedNotes: 0,
     updatedNotes: 0,
@@ -223,6 +223,20 @@ export function mergeSqliteDatabases(params: {
   }
 
   try {
+    // Reject higher-version databases BEFORE mutating/merging so newer fields & tables are never silently dropped
+    assertSchemaVersionCompatible(localDb, '本地数据库')
+    assertSchemaVersionCompatible(remoteDb, '远端数据库')
+    if (baseDb) {
+      assertSchemaVersionCompatible(baseDb, '基线数据库')
+    }
+
+    fs.mkdirSync(path.dirname(outputDbPath), { recursive: true })
+    if (fs.existsSync(outputDbPath)) {
+      fs.unlinkSync(outputDbPath)
+    }
+    const outDb = new Database(outputDbPath)
+    outDbToClose = outDb
+
     // Cap SQLite page caches during merge & disable fsync on disposable temp output DB
     localDb.pragma('cache_size = -4000')
     remoteDb.pragma('cache_size = -4000')
@@ -1033,7 +1047,7 @@ export function mergeSqliteDatabases(params: {
       // ignore
     }
     try {
-      outDb.close()
+      outDbToClose?.close()
     } catch {
       // ignore
     }

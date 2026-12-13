@@ -23,8 +23,17 @@ import {
   ListTree,
   RefreshCw,
   BookmarkPlus,
-  Sparkles
+  Sparkles,
+  Scale,
+  BookMarked,
+  ListChecks
 } from 'lucide-react'
+
+export const WRITING_BLOCK_TEMPLATES = {
+  decision: `> [!IMPORTANT] 决策结论\n> 填写明确结论\n\n**依据**：补充背景或权衡理由\n**负责人**：待定 · **复核日期**：待定\n`,
+  excerpt: `> 粘贴或输入摘录原文\n\n**来源**：书名 / 文章名\n**批注**：写下自己的理解与启发\n`,
+  steps: `1. **步骤一**：填写第一步操作说明\n2. **步骤二**：填写第二步操作说明\n3. **步骤三**：验证结果或收尾\n`
+} as const
 
 export type SlashRecipe = 'continue' | 'summary' | 'tasks'
 
@@ -39,7 +48,7 @@ const slashGroups = [
   { title: '基础', ids: ['paragraph', 'h1', 'h2', 'h3', 'quote', 'hr'] },
   { title: '列表', ids: ['ul', 'ol', 'todo'] },
   { title: '媒体', ids: ['image', 'table', 'code'] },
-  { title: '高级', ids: ['snippet', 'callout', 'math', 'mermaid', 'details', 'wikilink', 'date', 'toc', 'toc-update'] },
+  { title: '高级', ids: ['snippet', 'decision', 'excerpt', 'steps', 'callout', 'math', 'mermaid', 'details', 'wikilink', 'date', 'toc', 'toc-update'] },
   { title: 'AI', ids: ['ai-continue', 'ai-summary', 'ai-tasks'] }
 ] as const
 
@@ -51,12 +60,16 @@ const aliases: Record<string, string> = {
   wikilink: 'sl shuanglian', date: 'rq sj rq sj', toc: 'ml mulu',
   'toc-update': 'gxml gengxinmulu sxml refresh toc 更新目录 刷新目录',
   snippet: 'pd pianduan mb moban snippet template 片段 模板',
+  decision: 'jc juece juelun decision adr 决策 结论 评审',
+  excerpt: 'zl zhailu shuzhai quote excerpt 摘录 书摘 出处 批注',
+  steps: 'bz buzhou liucheng shouce steps guide 步骤 流程 操作 手册',
   'ai-continue': 'xx xuxie', 'ai-summary': 'zy zongjie', 'ai-tasks': 'tqdb'
 }
 
 export const slashHints: Record<string, string> = {
   h1: '#', h2: '##', h3: '###', quote: '>', hr: '---', ul: '-', ol: '1.',
-  todo: '- [ ]', code: '```', image: '![]()', wikilink: '[[ ]]', math: '$$', toc: '/目录', 'toc-update': '/更新目录', snippet: '/片段'
+  todo: '- [ ]', code: '```', image: '![]()', wikilink: '[[ ]]', math: '$$', toc: '/目录', 'toc-update': '/更新目录', snippet: '/片段',
+  decision: '/决策', excerpt: '/摘录', steps: '/步骤'
 }
 
 export function matchSlashCommand(query: string, command: SlashMetadata): boolean {
@@ -237,6 +250,54 @@ export function createSlashCommands(callbacks: {
         v.dispatch({
           changes: { from: f, to: t, insert: tpl },
           selection: { anchor: f + 11, head: f + tpl.length }
+        })
+      }
+    },
+    {
+      id: 'decision',
+      label: '决策卡',
+      keywords: 'decision adr jc juece 决策 结论 评审',
+      desc: '记录结论、依据、负责人与复核日期',
+      icon: Scale,
+      action: (v, f, t) => {
+        const tpl = WRITING_BLOCK_TEMPLATES.decision
+        const target = '填写明确结论'
+        const idx = tpl.indexOf(target)
+        v.dispatch({
+          changes: { from: f, to: t, insert: tpl },
+          selection: { anchor: f + idx, head: f + idx + target.length }
+        })
+      }
+    },
+    {
+      id: 'excerpt',
+      label: '摘录卡',
+      keywords: 'excerpt quote zl zhailu 摘录 书摘 批注 出处',
+      desc: '保存原文引用、来源出处与个人批注',
+      icon: BookMarked,
+      action: (v, f, t) => {
+        const tpl = WRITING_BLOCK_TEMPLATES.excerpt
+        const target = '粘贴或输入摘录原文'
+        const idx = tpl.indexOf(target)
+        v.dispatch({
+          changes: { from: f, to: t, insert: tpl },
+          selection: { anchor: f + idx, head: f + idx + target.length }
+        })
+      }
+    },
+    {
+      id: 'steps',
+      label: '操作步骤',
+      keywords: 'steps guide bz buzhou 步骤 流程 操作 手册',
+      desc: '插入带编号的步骤列表，支持图片与代码',
+      icon: ListChecks,
+      action: (v, f, t) => {
+        const tpl = WRITING_BLOCK_TEMPLATES.steps
+        const target = '填写第一步操作说明'
+        const idx = tpl.indexOf(target)
+        v.dispatch({
+          changes: { from: f, to: t, insert: tpl },
+          selection: { anchor: f + idx, head: f + idx + target.length }
         })
       }
     },

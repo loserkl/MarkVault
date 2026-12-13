@@ -30,6 +30,7 @@ import { CONTENT_ZOOM, usePref } from '../utils/prefs'
 import { BootSplashReady } from '../utils/bootSplash'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
+import { findMatchingHeadingIndex } from '@shared/wikiLinks'
 import {
   extractHeadingsFromMarkdown,
   toggleTaskCheckboxInMarkdown
@@ -178,6 +179,8 @@ interface MarkdownEditorProps {
   tabsBar?: React.ReactNode
   focusTrigger?: number
   titleFocusTrigger?: number
+  pendingHeadingJump?: { noteId: string; heading: string; seq: number } | null
+  onConsumeHeadingJump?: () => void
 }
 
 const NoteTitleInput = React.memo(function NoteTitleInput({
@@ -348,7 +351,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   editorHandleRef,
   tabsBar,
   focusTrigger,
-  titleFocusTrigger
+  titleFocusTrigger,
+  pendingHeadingJump,
+  onConsumeHeadingJump
 }) => {
   // Keep the floating formatting controls visible unless explicitly collapsed.
   const [showFormatBar, setShowFormatBar] = usePref('formatBar')
@@ -942,6 +947,43 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     },
     [headings, isRichMode, viewMode]
   )
+
+  // Execute cross-note section WikiLink jump once the target note is loaded and rendered
+  useEffect(() => {
+    if (!pendingHeadingJump || !note || note.id !== pendingHeadingJump.noteId) return
+    if (note.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked)) {
+      onToast(`已打开「${note.title}」，解锁后可定位到章节「${pendingHeadingJump.heading}」`, 'info')
+      onConsumeHeadingJump?.()
+      return
+    }
+    const candidateHeadings =
+      headings.length > 0 ? headings : extractHeadingsFromMarkdown(note.contentMd)
+    const idx = findMatchingHeadingIndex(candidateHeadings, pendingHeadingJump.heading)
+    if (idx < 0) {
+      onToast(`已打开「${note.title}」，但未找到章节「${pendingHeadingJump.heading}」`, 'info')
+      onConsumeHeadingJump?.()
+      return
+    }
+    const targetHeading = candidateHeadings[idx]
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      handleJumpHeading(targetHeading, idx)
+      onConsumeHeadingJump?.()
+    }, 90)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [
+    pendingHeadingJump,
+    note,
+    headings,
+    lockStatus?.sessionUnlocked,
+    handleJumpHeading,
+    onConsumeHeadingJump,
+    onToast
+  ])
 
   const handlePreviewClick = useCallback(
     async (e: React.MouseEvent<HTMLDivElement>) => {

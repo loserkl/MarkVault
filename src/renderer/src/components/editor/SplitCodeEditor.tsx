@@ -18,6 +18,8 @@ import { rememberPrefItem } from '../../utils/prefs'
 import { SlashMenu, filterSlashGroups } from './SlashMenu'
 import { createSlashCommands, type SlashCommandItem, type SlashRecipe } from './slashCommands'
 import { insertCodeBlockAtCursor, useCodeMirror, wrapSelection } from './useCodeMirror'
+import { TablePasteBanner } from './TablePasteBanner'
+import { convertTabularPasteToMarkdown } from '../../utils/smartTablePaste'
 import { moveMarkdownSection, type SectionMoveDirection } from '../../utils/sectionMove'
 import { extractHeadingsFromMarkdown } from '../../utils/markdownLight'
 import {
@@ -160,7 +162,9 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       selectionBubble,
       setSelectionBubble,
       slashMenu,
-      setSlashMenu
+      setSlashMenu,
+      tablePasteBanner,
+      setTablePasteBanner
     } = useCodeMirror({
       note,
       enabled: true,
@@ -487,6 +491,40 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           onHoverIdx={(idx) =>
             setSlashMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))
           }
+        />
+        <TablePasteBanner
+          banner={tablePasteBanner}
+          onToggleHeader={() =>
+            setTablePasteBanner((prev) => (prev ? { ...prev, hasHeader: !prev.hasHeader } : null))
+          }
+          onConvert={() => {
+            const view = viewRef.current
+            const banner = tablePasteBanner
+            setTablePasteBanner(null)
+            if (!view || !banner || view.state.doc !== banner.docRef) return
+            try {
+              const { markdown } = convertTabularPasteToMarkdown(
+                banner.rawText,
+                banner.hasHeader,
+                'tsv'
+              )
+              const beforeChar = banner.from > 0 ? view.state.sliceDoc(banner.from - 1, banner.from) : ''
+              const afterChar =
+                banner.to < view.state.doc.length ? view.state.sliceDoc(banner.to, banner.to + 1) : ''
+              const prefix = banner.from > 0 && beforeChar !== '\n' ? '\n\n' : ''
+              const suffix = banner.to < view.state.doc.length && afterChar !== '\n' ? '\n\n' : ''
+              const insert = `${prefix}${markdown}${suffix}`
+              view.dispatch({
+                changes: { from: banner.from, to: banner.to, insert },
+                selection: { anchor: banner.from + insert.length }
+              })
+              view.focus()
+              flushPendingEmitRef.current()
+            } catch (err) {
+              onToastRef.current(err instanceof Error ? err.message : '转换表格失败', 'error')
+            }
+          }}
+          onDismiss={() => setTablePasteBanner(null)}
         />
       </>
     )

@@ -991,12 +991,15 @@ export class SyncPipeline {
         : integration.changedNoteIds.length
 
       // Notify renderer & ReminderScheduler immediately after working.sqlite has been swapped,
-      // even if a subsequent git push fails or retries!
-      if (integration.changedNoteIds.length > 0) {
+      // even if only folders/tags/reminders changed or if a subsequent git push fails/retries!
+      if (integration.hasAnyChange) {
         this.deps.onDatabaseReloaded?.({
           changedNoteIds: integration.changedNoteIds,
           mergedCount: changedCount,
-          conflictCount: report?.conflictCopiesCreated ?? 0
+          conflictCount: report?.conflictCopiesCreated ?? 0,
+          foldersChanged: integration.foldersChanged,
+          tagsChanged: integration.tagsChanged,
+          remindersChanged: integration.remindersChanged
         })
       }
 
@@ -1070,6 +1073,10 @@ export class SyncPipeline {
   }): Promise<{
     needsPush: boolean
     changedNoteIds: string[]
+    foldersChanged: boolean
+    tagsChanged: boolean
+    remindersChanged: boolean
+    hasAnyChange: boolean
     mergeReport: MergeReport | null
     newSnapVersion: number
   }> {
@@ -1175,6 +1182,10 @@ export class SyncPipeline {
       await this.flushRendererWithTimeout()
 
       let changedNoteIds: string[] = []
+      let foldersChanged = false
+      let tagsChanged = false
+      let remindersChanged = false
+      let hasAnyChange = false
       let didSecondStageMerge = false
       let combinedReport: MergeReport | null = stage1Report
       let chosenFinalPath: string | null = stage1DbPath
@@ -1211,6 +1222,10 @@ export class SyncPipeline {
           }
           const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync', { skipVerify: true })
           changedNoteIds = swapRes.changedNoteIds
+          foldersChanged = swapRes.foldersChanged
+          tagsChanged = swapRes.tagsChanged
+          remindersChanged = swapRes.remindersChanged
+          hasAnyChange = swapRes.hasAnyChange
           swappedVersion = db.getDataVersion()
           // Mark snapshot DIRTY until Git tree + data/notes.sqlite are finalized below.
           // If any later Git step fails, the next sync will safely regenerate the snapshot from working.sqlite.
@@ -1235,6 +1250,10 @@ export class SyncPipeline {
         return {
           needsPush: false,
           changedNoteIds,
+          foldersChanged,
+          tagsChanged,
+          remindersChanged,
+          hasAnyChange,
           mergeReport: combinedReport,
           newSnapVersion: swappedVersion
         }
@@ -1256,6 +1275,10 @@ export class SyncPipeline {
         return {
           needsPush: true,
           changedNoteIds,
+          foldersChanged,
+          tagsChanged,
+          remindersChanged,
+          hasAnyChange,
           mergeReport: combinedReport,
           newSnapVersion: swappedVersion
         }
@@ -1297,6 +1320,10 @@ export class SyncPipeline {
       return {
         needsPush: true,
         changedNoteIds,
+        foldersChanged,
+        tagsChanged,
+        remindersChanged,
+        hasAnyChange,
         mergeReport: combinedReport,
         newSnapVersion: swappedVersion
       }

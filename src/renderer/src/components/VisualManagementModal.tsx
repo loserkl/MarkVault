@@ -288,10 +288,15 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
       const report = await window.api.runHealthCheck()
       setHealth(report)
       onToast(
-        report.workingDbOk && report.searchDbOk && report.missingAssetPaths.length === 0
+        report.workingDbOk &&
+          report.searchDbOk &&
+          report.historyDbOk !== false &&
+          report.missingAssetPaths.length === 0
           ? '仓库健康巡检通过，所有数据与索引完好'
           : '巡检完成，请查看下方异常项提示',
-        report.workingDbOk && report.searchDbOk ? 'success' : 'error'
+        report.workingDbOk && report.searchDbOk && report.historyDbOk !== false
+          ? 'success'
+          : 'error'
       )
     } catch (err) {
       onToast(`巡检失败：${err instanceof Error ? err.message : String(err)}`, 'error')

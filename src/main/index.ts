@@ -4606,20 +4606,39 @@ function registerIpcHandlers(): void {
 
   handle('notes:backlinks', (_e, noteId: string) => requireDb().getBacklinks(noteId))
 
-  handle('notes:preview-by-title', (_e, title: string) => requireDb().previewNoteByTitle(title))
+  handle('notes:preview-by-title', (_e, title: string) => {
+    const db = requireDb()
+    return db.previewNoteByTitle(title, {
+      sessionUnlocked: !db.hasLockPassword() || lockSessionUnlocked
+    })
+  })
+
+  handle('notes:headings-by-title', (_e, title: string) => {
+    const db = requireDb()
+    return db.getNoteHeadingsByTitle(title, {
+      sessionUnlocked: !db.hasLockPassword() || lockSessionUnlocked
+    })
+  })
 
   handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) =>
     runDbWrite(() => {
       const db = requireDb()
-      const existing = db.findNoteByTitle(title)
-      if (existing) return { note: redactNoteIfLocked(existing)!, created: false }
+      const resolved = db.resolveWikiLinkNote(title)
+      if (resolved.note) {
+        return {
+          note: redactNoteIfLocked(resolved.note)!,
+          created: false,
+          targetHeading: resolved.targetHeading
+        }
+      }
+      const cleanTitle = resolved.resolvedTitle.trim() || '无标题笔记'
       const created = db.createNote({
         folderId,
-        title: title.trim() || '无标题笔记',
-        contentMd: `# ${title.trim()}\n\n`
+        title: cleanTitle,
+        contentMd: `# ${cleanTitle}\n\n`
       })
       activeSync?.notifyLocalChange()
-      return { note: created, created: true }
+      return { note: created, created: true, targetHeading: resolved.targetHeading }
     })
   )
 
@@ -5862,6 +5881,25 @@ function registerIpcHandlers(): void {
   })
   handle('workbench:cancel', (e) => {
     cancelWorkbenchJob(e.sender.id)
+  })
+  handle('workbench:parse-excel', async (e, bytes: Uint8Array, fileName: string, sheetIndex = 0) => {
+    requireWorkbench(e.sender, [
+      'builtin.data-converter',
+      'builtin.data-compare',
+      'builtin.sql-workbench'
+    ])
+    const { parseExcelForWorkbench } = await import('./plugins/officeBridge')
+    return parseExcelForWorkbench(bytes, fileName, sheetIndex)
+  })
+  handle('workbench:build-excel', async (e, rows: string[][], sheetName = '数据') => {
+    requireWorkbench(e.sender, ['builtin.data-converter'])
+    const { buildExcelForWorkbench } = await import('./plugins/officeBridge')
+    return buildExcelForWorkbench(rows, sheetName)
+  })
+  handle('workbench:extract-docx', async (e, bytes: Uint8Array) => {
+    requireWorkbench(e.sender, ['builtin.document-diff'])
+    const { extractDocxTextForWorkbench } = await import('./plugins/officeBridge')
+    return extractDocxTextForWorkbench(bytes)
   })
   handle('workbench:read-clipboard', async (e, imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => {
     requireWorkbench(e.sender, [

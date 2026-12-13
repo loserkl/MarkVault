@@ -1,6 +1,10 @@
+import { parseWikiLinkRaw } from '@shared/wikiLinks'
+
 export interface WikiLink {
   title: string
   alias: string | null
+  noteTitle?: string
+  heading?: string | null
 }
 
 function stripBlockquotePrefix(line: string): string {
@@ -60,12 +64,16 @@ function scanLineForWikiLinks(line: string, links: Map<string, WikiLink>): void 
       if (end > i + 2) {
         const raw = line.slice(i + 2, end)
         if (!/[\[\]\r\n]/.test(raw)) {
-          const pipeIdx = raw.indexOf('|')
-          const title = (pipeIdx >= 0 ? raw.slice(0, pipeIdx) : raw).trim()
-          const alias = pipeIdx >= 0 ? raw.slice(pipeIdx + 1).trim() || null : null
+          const parsed = parseWikiLinkRaw(raw)
+          const title = parsed.rawTarget
+          const alias = parsed.alias
           const key = title.toLocaleLowerCase()
           if (title && !links.has(key)) {
-            links.set(key, { title, alias })
+            links.set(key, {
+              title,
+              alias,
+              ...(parsed.heading ? { noteTitle: parsed.noteTitle, heading: parsed.heading } : {})
+            })
           }
           i = end + 2
           continue

@@ -156,42 +156,77 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
     }
   }, [sessions])
 
+  const remainingSecRef = useRef(remainingSec)
+  remainingSecRef.current = remainingSec
+  const elapsedSecRef = useRef(elapsedSec)
+  elapsedSecRef.current = elapsedSec
+  const deadlineMsRef = useRef<number | null>(null)
+  const stopwatchBaseMsRef = useRef<number | null>(null)
+
   useEffect(() => {
     if (!running) {
+      deadlineMsRef.current = null
+      stopwatchBaseMsRef.current = null
       return
     }
-    const timer = window.setInterval(() => {
+    const now = Date.now()
+    if (mode === 'stopwatch') {
+      stopwatchBaseMsRef.current = now - elapsedSecRef.current * 1000
+      deadlineMsRef.current = null
+    } else {
+      const startSec = remainingSecRef.current > 0 ? remainingSecRef.current : totalSec
+      deadlineMsRef.current = now + startSec * 1000
+      stopwatchBaseMsRef.current = null
+    }
+
+    let completed = false
+    const syncTick = () => {
+      if (completed) return
+      const currentNow = Date.now()
       if (mode === 'stopwatch') {
-        setElapsedSec((prev) => prev + 1)
+        const base = stopwatchBaseMsRef.current ?? currentNow
+        const nextElapsed = Math.max(0, Math.floor((currentNow - base) / 1000))
+        setElapsedSec((prev) => (prev === nextElapsed ? prev : nextElapsed))
         return
       }
-      setRemainingSec((prev) => {
-        if (prev <= 1) {
-          setRunning(false)
-          if (soundRef.current) {
-            chimeRef.current?.play()
-          }
-          if (mode === 'pomodoro' && phase === 'focus') {
-            const mins = PHASE_PRESETS.focus.minutes
-            const record: FocusSessionRecord = {
-              id: `focus-${Date.now()}`,
-              task: currentTaskRef.current.trim() || '深度专注',
-              minutes: mins,
-              finishedAt: nowTimeLabel()
-            }
-            setClearedBackup(null)
-            setSessions((list) => [record, ...list].slice(0, MAX_FOCUS_SESSIONS))
-            onToastRef.current(`完成 1 个番茄专注（${mins} 分钟），休息一下吧！`, 'success')
-          } else {
-            onToastRef.current('计时结束！', 'success')
-          }
-          return 0
+      const deadline = deadlineMsRef.current ?? currentNow
+      const nextRemaining = Math.max(0, Math.ceil((deadline - currentNow) / 1000))
+      if (nextRemaining <= 0) {
+        completed = true
+        setRemainingSec(0)
+        setRunning(false)
+        if (soundRef.current) {
+          chimeRef.current?.play()
         }
-        return prev - 1
-      })
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [running, mode, phase])
+        if (mode === 'pomodoro' && phase === 'focus') {
+          const mins = PHASE_PRESETS.focus.minutes
+          const record: FocusSessionRecord = {
+            id: `focus-${Date.now()}`,
+            task: currentTaskRef.current.trim() || '深度专注',
+            minutes: mins,
+            finishedAt: nowTimeLabel()
+          }
+          setClearedBackup(null)
+          setSessions((list) => [record, ...list].slice(0, MAX_FOCUS_SESSIONS))
+          onToastRef.current(`完成 1 个番茄专注（${mins} 分钟），休息一下吧！`, 'success')
+        } else {
+          onToastRef.current('计时结束！', 'success')
+        }
+        return
+      }
+      setRemainingSec((prev) => (prev === nextRemaining ? prev : nextRemaining))
+    }
+
+    const timer = window.setInterval(syncTick, 250)
+    const onVisibility = () => {
+      if (!document.hidden) syncTick()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [running, mode, phase, totalSec])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

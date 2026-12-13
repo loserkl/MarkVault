@@ -1,4 +1,135 @@
+import type Database from 'better-sqlite3'
+
 export const CURRENT_SCHEMA_VERSION = 1
+
+export class SchemaVersionIncompatibleError extends Error {
+  public readonly foundVersion: number
+  public readonly supportedVersion: number
+  public readonly sourceLabel: string
+
+  constructor(foundVersion: number, supportedVersion: number, sourceLabel = '笔记库') {
+    super(
+      `${sourceLabel}数据库架构版本 (v${foundVersion}) 高于当前 MarkVault 支持的最高版本 (v${supportedVersion})，请先升级软件后再打开或同步，以免丢失新版本数据`
+    )
+    this.name = 'SchemaVersionIncompatibleError'
+    this.foundVersion = foundVersion
+    this.supportedVersion = supportedVersion
+    this.sourceLabel = sourceLabel
+  }
+}
+
+export interface SchemaMigration {
+  version: number
+  name: string
+  up: (db: Database.Database) => void
+}
+
+function hasSqliteTable(db: Database.Database, tableName: string): boolean {
+  const row = db
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`)
+    .get(tableName)
+  return row !== undefined
+}
+
+/**
+ * Read the declared schema_version from app_meta without mutating the database.
+ * Brand-new or legacy databases lacking app_meta/schema_version default to v1.
+ */
+export function readSchemaVersion(db: Database.Database): number {
+  if (!hasSqliteTable(db, 'app_meta')) return 1
+  const row = db
+    .prepare(`SELECT value FROM app_meta WHERE key = 'schema_version'`)
+    .get() as { value: string } | undefined
+  if (!row) return 1
+  const parsed = Number.parseInt(String(row.value).trim(), 10)
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
+}
+
+/**
+ * Abort before mutating or merging if the database was created/migrated by a newer MarkVault release.
+ */
+export function assertSchemaVersionCompatible(
+  db: Database.Database,
+  sourceLabel = '笔记库'
+): number {
+  const found = readSchemaVersion(db)
+  if (found > CURRENT_SCHEMA_VERSION) {
+    throw new SchemaVersionIncompatibleError(found, CURRENT_SCHEMA_VERSION, sourceLabel)
+  }
+  return found
+}
+
+function ensureV1BaselineColumns(db: Database.Database): void {
+  const noteCols = db.prepare(`PRAGMA table_info(notes)`).all() as Array<{ name: string }>
+  if (noteCols.length > 0 && !noteCols.some((c) => c.name === 'is_locked')) {
+    db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
+  }
+
+  const remCols = new Set(
+    (db.prepare(`PRAGMA table_info(reminders)`).all() as Array<{ name: string }>).map((c) => c.name)
+  )
+  if (remCols.size > 0) {
+    const addRemCol = (name: string, ddl: string): boolean => {
+      if (remCols.has(name)) return false
+      db.exec(`ALTER TABLE reminders ADD COLUMN ${ddl}`)
+      remCols.add(name)
+      return true
+    }
+    const addedMode = addRemCol('mode', `mode TEXT NOT NULL DEFAULT 'todo'`)
+    addRemCol('interval_minutes', `interval_minutes INTEGER NULL`)
+    addRemCol('interval_days', `interval_days TEXT NOT NULL DEFAULT 'daily'`)
+    addRemCol('window_start_min', `window_start_min INTEGER NULL`)
+    addRemCol('window_end_min', `window_end_min INTEGER NULL`)
+    addRemCol('anchor_at', `anchor_at INTEGER NULL`)
+    addRemCol('is_paused', `is_paused INTEGER NOT NULL DEFAULT 0`)
+    addRemCol('snooze_until', `snooze_until INTEGER NULL`)
+    addRemCol('snooze_for_occurrence', `snooze_for_occurrence INTEGER NULL`)
+    addRemCol('schedule_version', `schedule_version INTEGER NOT NULL DEFAULT 1`)
+    addRemCol('last_fired_occurrence', `last_fired_occurrence INTEGER NULL`)
+    if (addedMode) {
+      db.exec(
+        `UPDATE reminders SET mode = 'scheduled' WHERE remind_at IS NOT NULL AND mode = 'todo'`
+      )
+    }
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_reminders_snooze ON reminders(is_deleted, is_done, is_paused, snooze_until)`
+    )
+  }
+}
+
+/**
+ * Ordered registry of forward schema migrations (append v2, v3, ... here as schema evolves).
+ */
+export const SCHEMA_MIGRATIONS: readonly SchemaMigration[] = []
+
+/**
+ * Verify schema compatibility, reconcile v1 legacy columns, and execute any pending forward migrations
+ * sequentially inside a single transaction.
+ */
+export function runSchemaMigrations(db: Database.Database, sourceLabel = '笔记库'): number {
+  const current = assertSchemaVersionCompatible(db, sourceLabel)
+  ensureV1BaselineColumns(db)
+
+  const pending = SCHEMA_MIGRATIONS.filter((m) => m.version > current && m.version <= CURRENT_SCHEMA_VERSION)
+    .sort((a, b) => a.version - b.version)
+
+  if (pending.length > 0) {
+    const now = Date.now()
+    const upsertVersion = db.prepare(
+      `INSERT INTO app_meta (key, value, updated_at) VALUES ('schema_version', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    db.transaction(() => {
+      for (const migration of pending) {
+        migration.up(db)
+        upsertVersion.run(String(migration.version), now)
+      }
+    })()
+    return pending[pending.length - 1].version
+  }
+
+  return Math.max(current, CURRENT_SCHEMA_VERSION)
+}
 
 // Permanently cleared notes keep a tombstone for Git synchronization.
 export function isPurgedNote(note: { is_deleted: number; deleted_at: number | null }): boolean {
@@ -144,7 +275,9 @@ CREATE TABLE IF NOT EXISTS note_fts_map (
   note_id TEXT PRIMARY KEY,
   fts_rowid INTEGER NOT NULL
 );
+`
 
+export const HISTORY_DB_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sync_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   status TEXT NOT NULL,

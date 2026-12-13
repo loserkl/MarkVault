@@ -188,6 +188,12 @@ export default function App() {
   const beginSidebarResize = useCallback(() => setDraggingSidebar(true), [])
   const [editorFocusTrigger, setEditorFocusTrigger] = useState(0)
   const [titleFocusTrigger, setTitleFocusTrigger] = useState(0)
+  const [pendingHeadingJump, setPendingHeadingJump] = useState<{
+    noteId: string
+    heading: string
+    seq: number
+  } | null>(null)
+  const consumeHeadingJumpCb = useCallback(() => setPendingHeadingJump(null), [])
 
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
@@ -754,7 +760,18 @@ export default function App() {
     const folderId = options.folderId !== undefined ? options.folderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
     try {
       const wiki = options.wikiTitle ? await window.api.openOrCreateNoteByTitle(options.wikiTitle, folderId) : null
-      if (wiki && !wiki.created) { setActiveNote(wiki.note); setMainView('editor'); return }
+      if (wiki && !wiki.created) {
+        setActiveNote(wiki.note)
+        setMainView('editor')
+        if (wiki.targetHeading) {
+          setPendingHeadingJump({
+            noteId: wiki.note.id,
+            heading: wiki.targetHeading,
+            seq: Date.now()
+          })
+        }
+        return
+      }
       const created = wiki?.note ?? (options.copyId
         ? await window.api.duplicateNote(options.copyId)
         : await window.api.createNote({ folderId, title: options.title?.trim() || '无标题笔记', contentMd: options.contentMd ?? '' }))
@@ -2317,7 +2334,14 @@ export default function App() {
           action: { label: '查看', onClick: () => handleSelectNav({ type: 'conflicts' }) },
           durationMs: 6000
         })
-      } else if (payload?.changedNoteIds && payload.changedNoteIds.length > 0 && !payload.localSource) {
+      } else if (
+        payload &&
+        (payload.changedNoteIds.length > 0 ||
+          payload.foldersChanged ||
+          payload.tagsChanged ||
+          payload.remindersChanged) &&
+        !payload.localSource
+      ) {
         toast({ kind: 'info', message: '已从其他设备同步更新' })
       }
     })
@@ -3367,6 +3391,8 @@ export default function App() {
           onCreateNoteFromAi={handleCreateNoteFromAi}
           focusTrigger={editorFocusTrigger}
           titleFocusTrigger={titleFocusTrigger}
+          pendingHeadingJump={pendingHeadingJump}
+          onConsumeHeadingJump={consumeHeadingJumpCb}
         />
           </div>
         </div>

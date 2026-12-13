@@ -46,18 +46,8 @@ export function useVault(vaultPath: string | null) {
     selection: NavSelection
     filter: string
   }>({ key: '', selection: { type: 'all' }, filter: '' })
-  const [sortBy, setSortByState] = useState<NoteSortBy>(() => {
-    const saved = localStorage.getItem('mv:sortBy')
-    return saved === 'created_at' || saved === 'title' || saved === 'updated_at'
-      ? saved
-      : 'updated_at'
-  })
-  const [sortDir, setSortDirState] = useState<NoteSortDir>(() => {
-    const savedDir = localStorage.getItem('mv:sortDir')
-    if (savedDir === 'asc' || savedDir === 'desc') return savedDir
-    const savedBy = localStorage.getItem('mv:sortBy')
-    return savedBy === 'title' ? 'asc' : 'desc'
-  })
+  const [sortBy, setSortByState] = useState<NoteSortBy>('updated_at')
+  const [sortDir, setSortDirState] = useState<NoteSortDir>('desc')
 
   const listSeqRef = useRef(0)
   const metaSeqRef = useRef(0)

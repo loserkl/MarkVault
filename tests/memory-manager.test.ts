@@ -188,13 +188,13 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     const db = new VaultDatabase(dir, 'test-device')
     try {
       const created = db.createNote({ title: '内存测试笔记', contentMd: '# Hello\n\nBody text' })
-      expect(db.reclaimMemory()).toBe(2)
+      expect(db.reclaimMemory()).toBe(3)
       // Database remains fully readable/writable right after shrink_memory
       expect(db.getNote(created.id)?.title).toBe('内存测试笔记')
       const memStats = db.getMemoryStats()
-      expect(memStats.dbCount).toBe(2)
+      expect(memStats.dbCount).toBe(3)
       expect(memStats.pageCacheBytes).toBeGreaterThanOrEqual(0)
-      expect(db.reclaimMemory('gentle')).toBe(2)
+      expect(db.reclaimMemory('gentle')).toBe(3)
     } finally {
       db.close()
     }

@@ -1,8 +1,8 @@
 // 悬停预览短时缓存结果，同一标题的并发请求共享查询。
-import type { Folder, NoteSummary } from '@shared/types'
+import type { Folder, WikiLinkPreview } from '@shared/types'
 import { registerMemoryCache } from './cacheRegistry'
 
-const cache = new Map<string, { data: NoteSummary | null; fetchedAt: number }>()
+const cache = new Map<string, { data: WikiLinkPreview | null; fetchedAt: number }>()
 const TTL = 15_000
 const MAX_CACHE_ENTRIES = 200
 let generation = 0
@@ -58,7 +58,7 @@ export async function fetchCachedFolders(): Promise<Folder[]> {
   return data
 }
 
-export async function fetchWikiPreview(title: string): Promise<NoteSummary | null> {
+export async function fetchWikiPreview(title: string): Promise<WikiLinkPreview | null> {
   const key = title.trim().toLowerCase()
   if (!key) return null
   const cached = cache.get(key)

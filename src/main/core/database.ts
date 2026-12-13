@@ -17,6 +17,7 @@ import type {
   IntervalDaysRule,
   LocalBackupInfo,
   Note,
+  NoteHeadingsResponse,
   NoteLockStatus,
   NoteQueryFilter,
   NoteSummary,
@@ -38,7 +39,8 @@ import type {
   Tag,
   UpdateNoteResult,
   VaultInsights,
-  VaultStats
+  VaultStats,
+  WikiLinkPreview
 } from '../../shared/types'
 import {
   clampIntervalMinutes,
@@ -50,9 +52,12 @@ import {
   normalizeWindowBounds
 } from '../../shared/reminderSchedule'
 import {
+  assertSchemaVersionCompatible,
   CURRENT_SCHEMA_VERSION,
+  HISTORY_DB_SCHEMA_SQL,
   isPurgedNote,
   MAIN_DB_SCHEMA_SQL,
+  runSchemaMigrations,
   SEARCH_DB_SCHEMA_SQL,
   VAULT_GITIGNORE_CONTENT
 } from './schema'
@@ -68,7 +73,13 @@ import {
   sha256String,
   toPosixPath
 } from './pathUtils'
-import { rewriteWikiLinksInMarkdown } from '../../shared/wikiLinks'
+import {
+  extractHeadingIndex,
+  extractSectionSnippet,
+  markdownReferencesWikiTitle,
+  parseWikiLinkRaw,
+  rewriteWikiLinksInMarkdown
+} from '../../shared/wikiLinks'
 import { stripTableLayoutComments } from '../../shared/tableLayout'
 
 export interface VaultPaths {
@@ -81,6 +92,7 @@ export interface VaultPaths {
   backupsDir: string
   workingDb: string
   searchDb: string
+  historyDb: string
   gitignore: string
 }
 
@@ -98,6 +110,7 @@ export function getVaultPaths(vaultRoot: string): VaultPaths {
     backupsDir: path.join(localDir, 'backups'),
     workingDb: path.join(localDir, 'working.sqlite'),
     searchDb: path.join(localDir, 'search_fts.sqlite'),
+    historyDb: path.join(localDir, 'history.sqlite'),
     gitignore: path.join(root, '.gitignore')
   }
 }
@@ -139,6 +152,7 @@ export function verifySqliteFile(
       if (!names.has('notes') || !names.has('folders')) {
         return { ok: false, detail: '缺少核心业务表 (notes/folders)，不是有效的 MarkVault 数据库' }
       }
+      assertSchemaVersionCompatible(testDb, '数据库')
     }
     return { ok: true, detail: 'ok' }
   } catch (err) {
@@ -212,9 +226,11 @@ export class VaultDatabase {
   public readonly deviceName: string
   private db!: Database.Database
   private searchDb!: Database.Database
+  private historyDb!: Database.Database
   private static readonly MAX_STMT_CACHE_SIZE = 96
   private stmtCache = new Map<string, Database.Statement>()
   private searchStmtCache = new Map<string, Database.Statement>()
+  private historyStmtCache = new Map<string, Database.Statement>()
   private closed = false
   private periodicBackupPending = false
   private pendingFtsRetryTimer: ReturnType<typeof setTimeout> | null = null
@@ -248,6 +264,22 @@ export class VaultDatabase {
     }
     const stmt = this.searchDb.prepare(sql)
     this.searchStmtCache.set(sql, stmt)
+    return stmt
+  }
+
+  private prepHistory(sql: string): Database.Statement {
+    const cached = this.historyStmtCache.get(sql)
+    if (cached) {
+      return cached
+    }
+    if (this.historyStmtCache.size >= VaultDatabase.MAX_STMT_CACHE_SIZE) {
+      const oldestKey = this.historyStmtCache.keys().next().value
+      if (oldestKey !== undefined) {
+        this.historyStmtCache.delete(oldestKey)
+      }
+    }
+    const stmt = this.historyDb.prepare(sql)
+    this.historyStmtCache.set(sql, stmt)
     return stmt
   }
 
@@ -318,14 +350,14 @@ export class VaultDatabase {
   }
 
   public assertSafeVaultLayout(): void {
-    const { root, dataDir, assetsDir, exportsDir, localDir, backupsDir, snapshotDb, workingDb, searchDb, gitignore } = this.paths
+    const { root, dataDir, assetsDir, exportsDir, localDir, backupsDir, snapshotDb, workingDb, searchDb, historyDb, gitignore } = this.paths
     resolveInsideVault(root, '.git')
     for (const dir of [dataDir, assetsDir, exportsDir, localDir, backupsDir]) {
       const fullPath = resolveInsideVault(root, path.relative(root, dir))
       const entry = fs.lstatSync(fullPath, { throwIfNoEntry: false })
       if (entry && !entry.isDirectory()) throw new Error(`笔记仓库目录无效: ${path.relative(root, dir)}`)
     }
-    const dbFiles = [snapshotDb, workingDb, searchDb].flatMap((dbPath) =>
+    const dbFiles = [snapshotDb, workingDb, searchDb, historyDb].flatMap((dbPath) =>
       ['', '-wal', '-shm', '-journal'].map((suffix) => dbPath + suffix)
     )
     for (const file of [gitignore, ...dbFiles]) {
@@ -341,18 +373,29 @@ export class VaultDatabase {
   private openDatabases(deferStartupBackup = false): void {
     this.stmtCache.clear()
     this.searchStmtCache.clear()
+    this.historyStmtCache.clear()
     this.db = new Database(this.paths.workingDb)
-    this.db.pragma('trusted_schema = OFF')
-    this.db.pragma('journal_mode = WAL')
-    this.db.pragma('synchronous = NORMAL')
-    this.db.pragma('foreign_keys = OFF') // Allow flexible row-level merging without strict FK ordering failures
-    this.db.pragma('busy_timeout = 5000')
-    this.db.pragma('cache_size = -8000') // Cap SQLite page cache at 8MB to keep memory footprint lean
-    this.db.pragma('mmap_size = 0')
-    this.db.pragma('temp_store = FILE')
-    this.db.pragma('wal_autocheckpoint = 1000')
-    this.db.exec(MAIN_DB_SCHEMA_SQL)
-    this.ensureSchemaMigrations()
+    try {
+      this.db.pragma('trusted_schema = OFF')
+      assertSchemaVersionCompatible(this.db, '工作数据库')
+      this.db.pragma('journal_mode = WAL')
+      this.db.pragma('synchronous = NORMAL')
+      this.db.pragma('foreign_keys = OFF') // Allow flexible row-level merging without strict FK ordering failures
+      this.db.pragma('busy_timeout = 5000')
+      this.db.pragma('cache_size = -8000') // Cap SQLite page cache at 8MB to keep memory footprint lean
+      this.db.pragma('mmap_size = 0')
+      this.db.pragma('temp_store = FILE')
+      this.db.pragma('wal_autocheckpoint = 1000')
+      this.db.exec(MAIN_DB_SCHEMA_SQL)
+      this.ensureSchemaMigrations()
+    } catch (err) {
+      try {
+        this.db.close()
+      } catch {
+        // ignore
+      }
+      throw err
+    }
 
     const now = Date.now()
     const initMeta = this.db.prepare(
@@ -362,29 +405,78 @@ export class VaultDatabase {
     initMeta.run('data_version', '1', now)
     initMeta.run('last_snapshot_version', '0', now)
 
-    // Self-heal search_fts.sqlite if ever corrupted (since FTS index is 100% rebuildable)
-    if (fs.existsSync(this.paths.searchDb) && !verifySqliteFile(this.paths.searchDb, false).ok) {
-      for (const suffix of ['', '-wal', '-shm']) {
-        const p = this.paths.searchDb + suffix
-        if (fs.existsSync(p)) {
-          try {
-            fs.unlinkSync(p)
-          } catch {
-            // ignore
+    // Dedicated local history DB for non-rebuildable note_versions and sync_logs (isolated from FTS cache self-heal)
+    try {
+      if (fs.existsSync(this.paths.historyDb) && !verifySqliteFile(this.paths.historyDb, false).ok) {
+        const stamp = Date.now()
+        for (const suffix of ['', '-wal', '-shm']) {
+          const p = this.paths.historyDb + suffix
+          if (fs.existsSync(p)) {
+            try {
+              fs.renameSync(p, `${this.paths.historyDb}.corrupt-${stamp}${suffix}`)
+            } catch {
+              try {
+                fs.unlinkSync(p)
+              } catch {
+                // ignore
+              }
+            }
           }
         }
       }
-    }
 
-    this.searchDb = new Database(this.paths.searchDb)
-    this.searchDb.pragma('trusted_schema = OFF')
-    this.searchDb.pragma('journal_mode = WAL')
-    this.searchDb.pragma('synchronous = NORMAL')
-    this.searchDb.pragma('busy_timeout = 5000')
-    this.searchDb.pragma('cache_size = -4000') // Cap FTS5 search DB page cache at 4MB
-    this.searchDb.pragma('mmap_size = 0')
-    this.searchDb.pragma('temp_store = FILE')
-    this.searchDb.exec(SEARCH_DB_SCHEMA_SQL)
+      this.historyDb = new Database(this.paths.historyDb)
+      this.historyDb.pragma('trusted_schema = OFF')
+      this.historyDb.pragma('journal_mode = WAL')
+      this.historyDb.pragma('synchronous = NORMAL')
+      this.historyDb.pragma('busy_timeout = 5000')
+      this.historyDb.pragma('cache_size = -2000')
+      this.historyDb.pragma('mmap_size = 0')
+      this.historyDb.pragma('temp_store = FILE')
+      this.historyDb.exec(HISTORY_DB_SCHEMA_SQL)
+
+      // Self-heal search_fts.sqlite if ever corrupted (pure derived FTS index; never touches history.sqlite)
+      if (fs.existsSync(this.paths.searchDb) && !verifySqliteFile(this.paths.searchDb, false).ok) {
+        for (const suffix of ['', '-wal', '-shm']) {
+          const p = this.paths.searchDb + suffix
+          if (fs.existsSync(p)) {
+            try {
+              fs.unlinkSync(p)
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+
+      this.searchDb = new Database(this.paths.searchDb)
+      this.searchDb.pragma('trusted_schema = OFF')
+      this.searchDb.pragma('journal_mode = WAL')
+      this.searchDb.pragma('synchronous = NORMAL')
+      this.searchDb.pragma('busy_timeout = 5000')
+      this.searchDb.pragma('cache_size = -4000') // Cap FTS5 search DB page cache at 4MB
+      this.searchDb.pragma('mmap_size = 0')
+      this.searchDb.pragma('temp_store = FILE')
+      this.searchDb.exec(SEARCH_DB_SCHEMA_SQL)
+      this.migrateLegacyHistoryFromSearchDb()
+    } catch (err) {
+      try {
+        this.searchDb?.close()
+      } catch {
+        // ignore
+      }
+      try {
+        this.historyDb?.close()
+      } catch {
+        // ignore
+      }
+      try {
+        this.db?.close()
+      } catch {
+        // ignore
+      }
+      throw err
+    }
 
     // Ensure FTS5 index is populated if empty while working DB has notes
     const noteCountRow = this.db
@@ -476,6 +568,138 @@ flowchart LR
     this.createSnapshot(true)
   }
 
+  private migrateLegacyHistoryFromSearchDb(): void {
+    try {
+      const legacyTables = new Set(
+        (
+          this.searchDb
+            .prepare(
+              `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('note_versions', 'sync_logs')`
+            )
+            .all() as Array<{ name: string }>
+        ).map((r) => r.name)
+      )
+      if (legacyTables.size === 0) return
+
+      if (legacyTables.has('note_versions')) {
+        const legacyVersions = this.searchDb
+          .prepare(
+            `SELECT id, note_id, title, content_md, word_count, reason, created_at FROM note_versions ORDER BY id ASC`
+          )
+          .all() as Array<{
+          id: number
+          note_id: string
+          title: string
+          content_md: string
+          word_count: number
+          reason: string
+          created_at: number
+        }>
+        if (legacyVersions.length > 0) {
+          const existingCount = (
+            this.historyDb.prepare(`SELECT COUNT(*) AS cnt FROM note_versions`).get() as {
+              cnt: number
+            }
+          ).cnt
+          const insertWithId = this.historyDb.prepare(
+            `INSERT OR IGNORE INTO note_versions (id, note_id, title, content_md, word_count, reason, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          const insertAutoId = this.historyDb.prepare(
+            `INSERT INTO note_versions (note_id, title, content_md, word_count, reason, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          )
+          this.historyDb.transaction(() => {
+            for (const v of legacyVersions) {
+              if (existingCount === 0) {
+                insertWithId.run(
+                  v.id,
+                  v.note_id,
+                  v.title,
+                  v.content_md,
+                  v.word_count,
+                  v.reason,
+                  v.created_at
+                )
+              } else {
+                insertAutoId.run(
+                  v.note_id,
+                  v.title,
+                  v.content_md,
+                  v.word_count,
+                  v.reason,
+                  v.created_at
+                )
+              }
+            }
+          })()
+        }
+        this.searchDb.exec(`DROP TABLE IF EXISTS note_versions`)
+      }
+
+      if (legacyTables.has('sync_logs')) {
+        const legacyLogs = this.searchDb
+          .prepare(
+            `SELECT id, status, commit_hash, changed_notes, conflict_count, message, duration_ms, synced_at FROM sync_logs ORDER BY id ASC`
+          )
+          .all() as Array<{
+          id: number
+          status: string
+          commit_hash: string | null
+          changed_notes: number
+          conflict_count: number
+          message: string
+          duration_ms: number
+          synced_at: number
+        }>
+        if (legacyLogs.length > 0) {
+          const existingCount = (
+            this.historyDb.prepare(`SELECT COUNT(*) AS cnt FROM sync_logs`).get() as {
+              cnt: number
+            }
+          ).cnt
+          const insertWithId = this.historyDb.prepare(
+            `INSERT OR IGNORE INTO sync_logs (id, status, commit_hash, changed_notes, conflict_count, message, duration_ms, synced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          const insertAutoId = this.historyDb.prepare(
+            `INSERT INTO sync_logs (status, commit_hash, changed_notes, conflict_count, message, duration_ms, synced_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          )
+          this.historyDb.transaction(() => {
+            for (const l of legacyLogs) {
+              if (existingCount === 0) {
+                insertWithId.run(
+                  l.id,
+                  l.status,
+                  l.commit_hash,
+                  l.changed_notes,
+                  l.conflict_count,
+                  l.message,
+                  l.duration_ms,
+                  l.synced_at
+                )
+              } else {
+                insertAutoId.run(
+                  l.status,
+                  l.commit_hash,
+                  l.changed_notes,
+                  l.conflict_count,
+                  l.message,
+                  l.duration_ms,
+                  l.synced_at
+                )
+              }
+            }
+          })()
+        }
+        this.searchDb.exec(`DROP TABLE IF EXISTS sync_logs`)
+      }
+    } catch (err) {
+      console.warn('[MarkVault] Legacy history migration from search_fts.sqlite skipped:', err)
+    }
+  }
+
   public isClosed(): boolean {
     return this.closed
   }
@@ -489,6 +713,7 @@ flowchart LR
     }
     this.stmtCache.clear()
     this.searchStmtCache.clear()
+    this.historyStmtCache.clear()
     try {
       this.db?.close()
     } catch {
@@ -496,6 +721,11 @@ flowchart LR
     }
     try {
       this.searchDb?.close()
+    } catch {
+      // ignore
+    }
+    try {
+      this.historyDb?.close()
     } catch {
       // ignore
     }
@@ -543,6 +773,90 @@ flowchart LR
     return map
   }
 
+  private getEntityChangeSnapshot(): {
+    notes: Map<string, string>
+    folders: Map<string, string>
+    tags: Map<string, string>
+    tagSearchTokens: Map<string, string>
+    noteTags: Map<string, { noteId: string; tagId: string; fp: string }>
+    reminders: Map<string, string>
+  } {
+    const notes = this.getNoteFingerprints()
+    const folders = new Map<string, string>()
+    for (const r of this.db
+      .prepare(`SELECT id, name, parent_id, sort_order, is_deleted, updated_at FROM folders`)
+      .all() as Array<{
+      id: string
+      name: string
+      parent_id: string | null
+      sort_order: number
+      is_deleted: number
+      updated_at: number
+    }>) {
+      folders.set(
+        r.id,
+        `${r.name}|${r.parent_id ?? ''}|${r.sort_order}|${r.is_deleted}|${r.updated_at}`
+      )
+    }
+
+    const tags = new Map<string, string>()
+    const tagSearchTokens = new Map<string, string>()
+    for (const r of this.db
+      .prepare(`SELECT id, name, color, is_deleted, updated_at FROM tags`)
+      .all() as Array<{
+      id: string
+      name: string
+      color: string
+      is_deleted: number
+      updated_at: number
+    }>) {
+      tags.set(r.id, `${r.name}|${r.color}|${r.is_deleted}|${r.updated_at}`)
+      tagSearchTokens.set(r.id, `${r.name}|${r.is_deleted}`)
+    }
+
+    const noteTags = new Map<string, { noteId: string; tagId: string; fp: string }>()
+    for (const r of this.db
+      .prepare(`SELECT note_id, tag_id, is_deleted, updated_at FROM note_tags`)
+      .all() as Array<{
+      note_id: string
+      tag_id: string
+      is_deleted: number
+      updated_at: number
+    }>) {
+      noteTags.set(`${r.note_id}\u0000${r.tag_id}`, {
+        noteId: r.note_id,
+        tagId: r.tag_id,
+        fp: `${r.is_deleted}|${r.updated_at}`
+      })
+    }
+
+    const reminders = new Map<string, string>()
+    for (const r of this.db
+      .prepare(
+        `SELECT id, title, detail, note_id, mode, remind_at, repeat_rule, interval_minutes, interval_days,
+                window_start_min, window_end_min, anchor_at, is_paused, snooze_until, snooze_for_occurrence,
+                schedule_version, last_fired_occurrence, priority, is_done, done_at, is_deleted, updated_at
+         FROM reminders`
+      )
+      .all() as Array<Record<string, unknown>>) {
+      const id = String(r.id)
+      reminders.set(
+        id,
+        `${r.title}|${r.detail}|${r.note_id ?? ''}|${r.mode ?? ''}|${r.remind_at ?? ''}|${r.repeat_rule}|${r.interval_minutes ?? ''}|${r.interval_days ?? ''}|${r.window_start_min ?? ''}|${r.window_end_min ?? ''}|${r.anchor_at ?? ''}|${r.is_paused ?? 0}|${r.snooze_until ?? ''}|${r.snooze_for_occurrence ?? ''}|${r.schedule_version ?? 1}|${r.last_fired_occurrence ?? ''}|${r.priority}|${r.is_done}|${r.done_at ?? ''}|${r.is_deleted}|${r.updated_at}`
+      )
+    }
+
+    return { notes, folders, tags, tagSearchTokens, noteTags, reminders }
+  }
+
+  private mapsDiffer(a: Map<string, string>, b: Map<string, string>): boolean {
+    if (a.size !== b.size) return true
+    for (const [k, v] of a) {
+      if (b.get(k) !== v) return true
+    }
+    return false
+  }
+
   /**
    * Write a transactionally consistent copy of the live working database to `targetPath`
    * WITHOUT touching last_snapshot_version (used for the second-stage sync merge).
@@ -572,7 +886,14 @@ flowchart LR
       deferPrune?: boolean
       verifyErrorPrefix?: string
     }
-  ): { changedNoteIds: string[]; rollbackPath: string | null } {
+  ): {
+    changedNoteIds: string[]
+    rollbackPath: string | null
+    foldersChanged: boolean
+    tagsChanged: boolean
+    remindersChanged: boolean
+    hasAnyChange: boolean
+  } {
     if (this.closed) {
       throw new Error('VaultDatabase is closed')
     }
@@ -589,13 +910,39 @@ flowchart LR
       if (!options?.skipVerify) {
         const check = verifySqliteFile(stagedPath, true, true)
         if (!check.ok) {
+          // Preserve typed SchemaVersionIncompatibleError if the failure was a higher schema version
+          let probe: Database.Database | null = null
+          try {
+            probe = new Database(stagedPath, { readonly: true, fileMustExist: true })
+            probe.pragma('trusted_schema = OFF')
+            assertSchemaVersionCompatible(probe, '替换数据库')
+          } catch (schemaErr) {
+            if (schemaErr instanceof Error && schemaErr.name === 'SchemaVersionIncompatibleError') {
+              throw schemaErr
+            }
+          } finally {
+            try {
+              probe?.close()
+            } catch {
+              // ignore
+            }
+          }
           const prefix =
             options?.verifyErrorPrefix ?? '同步结果完整性校验未通过，已保留本地数据库不变'
           throw new Error(`${prefix}: ${check.detail}`)
         }
+      } else {
+        // Always guard schema version compatibility even when caller already ran structural integrity_check
+        const probe = new Database(stagedPath, { readonly: true, fileMustExist: true })
+        try {
+          probe.pragma('trusted_schema = OFF')
+          assertSchemaVersionCompatible(probe, '替换数据库')
+        } finally {
+          probe.close()
+        }
       }
 
-      const before = options?.rebuildFts ? null : this.getNoteFingerprints()
+      const beforeSnap = this.getEntityChangeSnapshot()
 
       // 2. Save a mandatory verified rollback backup BEFORE touching working.sqlite (defer pruning!)
       let rollbackPath: string | null = null
@@ -658,7 +1005,44 @@ flowchart LR
       const currentVer = this.getDataVersion()
       this.setMeta('last_snapshot_version', String(currentVer))
 
-      const changedNoteIds: string[] = []
+      const afterSnap = this.getEntityChangeSnapshot()
+      const changedNoteIdSet = new Set<string>()
+      for (const id of new Set([...beforeSnap.notes.keys(), ...afterSnap.notes.keys()])) {
+        if (beforeSnap.notes.get(id) !== afterSnap.notes.get(id)) {
+          changedNoteIdSet.add(id)
+        }
+      }
+
+      const foldersChanged = this.mapsDiffer(beforeSnap.folders, afterSnap.folders)
+      const remindersChanged = this.mapsDiffer(beforeSnap.reminders, afterSnap.reminders)
+      let tagsChanged = this.mapsDiffer(beforeSnap.tags, afterSnap.tags)
+
+      // Track tags whose searchable name/deleted status changed so every linked note refreshes FTS tags_text
+      const searchChangedTagIds = new Set<string>()
+      for (const tagId of new Set([
+        ...beforeSnap.tagSearchTokens.keys(),
+        ...afterSnap.tagSearchTokens.keys()
+      ])) {
+        if (beforeSnap.tagSearchTokens.get(tagId) !== afterSnap.tagSearchTokens.get(tagId)) {
+          searchChangedTagIds.add(tagId)
+        }
+      }
+      for (const key of new Set([...beforeSnap.noteTags.keys(), ...afterSnap.noteTags.keys()])) {
+        const b = beforeSnap.noteTags.get(key)
+        const a = afterSnap.noteTags.get(key)
+        if (b?.fp !== a?.fp) {
+          tagsChanged = true
+          const noteId = a?.noteId ?? b?.noteId
+          if (noteId) changedNoteIdSet.add(noteId)
+        } else if (a && searchChangedTagIds.has(a.tagId)) {
+          changedNoteIdSet.add(a.noteId)
+        }
+      }
+
+      const changedNoteIds = Array.from(changedNoteIdSet)
+      const hasAnyChange =
+        changedNoteIds.length > 0 || foldersChanged || tagsChanged || remindersChanged
+
       const runFullFtsRebuildSafe = (): void => {
         try {
           this.rebuildFtsIndex()
@@ -675,17 +1059,10 @@ flowchart LR
         }
       }
 
-      if (options?.rebuildFts || !before) {
+      if (options?.rebuildFts) {
         runFullFtsRebuildSafe()
       } else {
-        const after = this.getNoteFingerprints()
-        for (const id of new Set([...before.keys(), ...after.keys()])) {
-          if (before.get(id) !== after.get(id)) {
-            changedNoteIds.push(id)
-          }
-        }
-
-        if (changedNoteIds.length > 200 || before.size === 0) {
+        if (changedNoteIds.length > 200 || beforeSnap.notes.size === 0) {
           runFullFtsRebuildSafe()
         } else if (changedNoteIds.length > 0) {
           const now = Date.now()
@@ -704,7 +1081,14 @@ flowchart LR
         this.pruneLocalBackups()
       }
 
-      return { changedNoteIds, rollbackPath }
+      return {
+        changedNoteIds,
+        rollbackPath,
+        foldersChanged,
+        tagsChanged,
+        remindersChanged,
+        hasAnyChange
+      }
     } finally {
       this.removeLocalBackupTempFile(stagedPath)
     }
@@ -716,55 +1100,31 @@ flowchart LR
     }
     this.stmtCache.clear()
     this.db = new Database(this.paths.workingDb)
-    this.db.pragma('trusted_schema = OFF')
-    this.db.pragma('journal_mode = WAL')
-    this.db.pragma('synchronous = NORMAL')
-    this.db.pragma('foreign_keys = OFF')
-    this.db.pragma('busy_timeout = 5000')
-    this.db.pragma('cache_size = -8000')
-    this.db.pragma('mmap_size = 0')
-    this.db.pragma('temp_store = FILE')
-    this.db.pragma('wal_autocheckpoint = 1000')
-    this.db.exec(MAIN_DB_SCHEMA_SQL)
-    this.ensureSchemaMigrations()
+    try {
+      this.db.pragma('trusted_schema = OFF')
+      assertSchemaVersionCompatible(this.db, '工作数据库')
+      this.db.pragma('journal_mode = WAL')
+      this.db.pragma('synchronous = NORMAL')
+      this.db.pragma('foreign_keys = OFF')
+      this.db.pragma('busy_timeout = 5000')
+      this.db.pragma('cache_size = -8000')
+      this.db.pragma('mmap_size = 0')
+      this.db.pragma('temp_store = FILE')
+      this.db.pragma('wal_autocheckpoint = 1000')
+      this.db.exec(MAIN_DB_SCHEMA_SQL)
+      this.ensureSchemaMigrations()
+    } catch (err) {
+      try {
+        this.db.close()
+      } catch {
+        // ignore
+      }
+      throw err
+    }
   }
 
   private ensureSchemaMigrations(): void {
-    const noteCols = this.db.prepare(`PRAGMA table_info(notes)`).all() as Array<{ name: string }>
-    if (!noteCols.some((c) => c.name === 'is_locked')) {
-      this.db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
-    }
-
-    const remCols = new Set(
-      (this.db.prepare(`PRAGMA table_info(reminders)`).all() as Array<{ name: string }>).map(
-        (c) => c.name
-      )
-    )
-    const addRemCol = (name: string, ddl: string): boolean => {
-      if (remCols.has(name)) return false
-      this.db.exec(`ALTER TABLE reminders ADD COLUMN ${ddl}`)
-      remCols.add(name)
-      return true
-    }
-    const addedMode = addRemCol('mode', `mode TEXT NOT NULL DEFAULT 'todo'`)
-    addRemCol('interval_minutes', `interval_minutes INTEGER NULL`)
-    addRemCol('interval_days', `interval_days TEXT NOT NULL DEFAULT 'daily'`)
-    addRemCol('window_start_min', `window_start_min INTEGER NULL`)
-    addRemCol('window_end_min', `window_end_min INTEGER NULL`)
-    addRemCol('anchor_at', `anchor_at INTEGER NULL`)
-    addRemCol('is_paused', `is_paused INTEGER NOT NULL DEFAULT 0`)
-    addRemCol('snooze_until', `snooze_until INTEGER NULL`)
-    addRemCol('snooze_for_occurrence', `snooze_for_occurrence INTEGER NULL`)
-    addRemCol('schedule_version', `schedule_version INTEGER NOT NULL DEFAULT 1`)
-    addRemCol('last_fired_occurrence', `last_fired_occurrence INTEGER NULL`)
-    if (addedMode) {
-      this.db.exec(
-        `UPDATE reminders SET mode = 'scheduled' WHERE remind_at IS NOT NULL AND mode = 'todo'`
-      )
-    }
-    this.db.exec(
-      `CREATE INDEX IF NOT EXISTS idx_reminders_snooze ON reminders(is_deleted, is_done, is_paused, snooze_until)`
-    )
+    runSchemaMigrations(this.db, '工作数据库')
   }
 
   /**
@@ -1755,8 +2115,8 @@ flowchart LR
 
     if (clearedNotes.length > 0) {
       try {
-        this.searchDb.transaction(() => {
-          const removeVersions = this.searchDb.prepare(`DELETE FROM note_versions WHERE note_id = ?`)
+        this.historyDb.transaction(() => {
+          const removeVersions = this.historyDb.prepare(`DELETE FROM note_versions WHERE note_id = ?`)
           for (const { id } of clearedNotes) removeVersions.run(id)
         })()
       } catch (err) {
@@ -1892,7 +2252,8 @@ flowchart LR
   }
 
   /**
-   * Find all active notes that link to this note via [[Note Title]] WikiLinks.
+   * Find all active notes that link to this note via [[Note Title]], [[Note Title|Alias]],
+   * or [[Note Title#Section]] WikiLinks (strictly ignoring code blocks & inline code).
    */
   public getBacklinks(noteId: string): NoteSummary[] {
     const target = this.prep(`SELECT title FROM notes WHERE id = ?`).get(noteId) as
@@ -1903,42 +2264,48 @@ flowchart LR
       return []
     }
 
-    const wikiToken = `[[${trimmedTitle}]]`
-    const pattern = `%${wikiToken}%`
+    const wikiPrefix = `[[${trimmedTitle}`
+    const escapedLike = wikiPrefix.replace(/[\\%_]/g, '\\$&')
+    const pattern = `%${escapedLike}%`
 
     // Fast path: use FTS5 trigram index to narrow candidate IDs instead of full-scanning every content_md blob
     let candidateIds: string[] | null = null
-    try {
-      const escaped = `"${wikiToken.replace(/"/g, '""')}"`
-      const ftsRows = this.prepSearch(
-        `SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 200`
-      ).all(escaped) as Array<{ note_id: string }>
-      candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== noteId)
-    } catch {
-      candidateIds = null
+    if (wikiPrefix.length >= 3) {
+      try {
+        const escaped = `"${wikiPrefix.replace(/"/g, '""')}"`
+        const ftsRows = this.prepSearch(
+          `SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 200`
+        ).all(escaped) as Array<{ note_id: string }>
+        candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== noteId)
+      } catch {
+        candidateIds = null
+      }
     }
 
-    let rows: NoteSummaryRow[]
+    let rawRows: Array<NoteSummaryRow & { content_md: string }>
     if (candidateIds !== null) {
       if (candidateIds.length === 0) return []
       const ph = candidateIds.map(() => '?').join(',')
-      rows = this.db
+      rawRows = this.db
         .prepare(
-          `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
-           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id IN (${ph}) AND n.content_md LIKE ?
-           ORDER BY n.updated_at DESC LIMIT 50`
+          `SELECT ${NOTE_SUMMARY_COLUMNS}, n.content_md FROM notes n
+           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id IN (${ph}) AND n.content_md LIKE ? ESCAPE '\\'
+           ORDER BY n.updated_at DESC LIMIT 100`
         )
-        .all(...candidateIds, pattern) as NoteSummaryRow[]
+        .all(...candidateIds, pattern) as Array<NoteSummaryRow & { content_md: string }>
     } else {
-      rows = this.db
+      rawRows = this.db
         .prepare(
-          `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
-           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id != ? AND n.content_md LIKE ?
-           ORDER BY n.updated_at DESC LIMIT 50`
+          `SELECT ${NOTE_SUMMARY_COLUMNS}, n.content_md FROM notes n
+           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id != ? AND n.content_md LIKE ? ESCAPE '\\'
+           ORDER BY n.updated_at DESC LIMIT 100`
         )
-        .all(noteId, pattern) as NoteSummaryRow[]
+        .all(noteId, pattern) as Array<NoteSummaryRow & { content_md: string }>
     }
 
+    const rows = rawRows
+      .filter((row) => markdownReferencesWikiTitle(row.content_md || '', trimmedTitle))
+      .slice(0, 50)
     const tagsMap = this.getTagsMapForNotes(rows.map((r) => r.id))
     return rows.map((r) => this.mapNoteSummary(r, tagsMap.get(r.id) || []))
   }
@@ -1954,18 +2321,109 @@ flowchart LR
   }
 
   /**
-   * Lightweight hover-preview lookup for WikiLink chips (avoids loading full content_md blobs).
+   * Resolve a WikiLink target (`Note` or `Note#Section`).
+   * Honors exact existing note titles containing `#` first; otherwise splits `#Section`
+   * so callers never create bogus notes literally titled `Note#Section`.
    */
-  public previewNoteByTitle(title: string): NoteSummary | null {
+  public resolveWikiLinkNote(rawTarget: string): {
+    note: Note | null
+    resolvedTitle: string
+    targetHeading: string | null
+  } {
+    const parsed = parseWikiLinkRaw(rawTarget)
+    if (!parsed.rawTarget) {
+      return { note: null, resolvedTitle: '', targetHeading: null }
+    }
+    const exact = this.findNoteByTitle(parsed.rawTarget)
+    if (exact) {
+      return { note: exact, resolvedTitle: exact.title, targetHeading: null }
+    }
+    if (parsed.heading && parsed.noteTitle) {
+      const byNote = this.findNoteByTitle(parsed.noteTitle)
+      return {
+        note: byNote,
+        resolvedTitle: byNote ? byNote.title : parsed.noteTitle,
+        targetHeading: parsed.heading
+      }
+    }
+    return { note: null, resolvedTitle: parsed.rawTarget, targetHeading: null }
+  }
+
+  /**
+   * List headings for a note by exact title (used for `[[Note#` section autocomplete).
+   * Respects privacy lock so locked note structure is never exposed while locked.
+   */
+  public getNoteHeadingsByTitle(
+    title: string,
+    options?: { sessionUnlocked?: boolean }
+  ): NoteHeadingsResponse | null {
     const trimmed = title.trim()
     if (!trimmed) return null
     const row = this.prep(
+      `SELECT id, title, content_md, is_locked FROM notes
+       WHERE is_deleted = 0 AND title = ? COLLATE NOCASE
+       ORDER BY updated_at DESC LIMIT 1`
+    ).get(trimmed) as { id: string; title: string; content_md: string; is_locked: number } | undefined
+    if (!row) return null
+    const isLocked = Boolean(row.is_locked)
+    if (isLocked && !options?.sessionUnlocked) {
+      return { noteId: row.id, title: row.title, isLocked: true, headings: [] }
+    }
+    return {
+      noteId: row.id,
+      title: row.title,
+      isLocked,
+      headings: extractHeadingIndex(row.content_md || '')
+    }
+  }
+
+  /**
+   * Lightweight hover-preview lookup for WikiLink chips (supports both `[[Note]]` and `[[Note#Section]]`
+   * while respecting note privacy lock and legacy titles containing `#`).
+   */
+  public previewNoteByTitle(
+    title: string,
+    options?: { sessionUnlocked?: boolean }
+  ): WikiLinkPreview | null {
+    const parsed = parseWikiLinkRaw(title)
+    if (!parsed.rawTarget) return null
+
+    // 1. Exact title match first (fast summary query, preserves legacy titles with `#`)
+    const exactRow = this.prep(
       `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
        WHERE n.is_deleted = 0 AND n.title = ? COLLATE NOCASE
        ORDER BY n.updated_at DESC LIMIT 1`
-    ).get(trimmed) as NoteSummaryRow | undefined
-    if (!row) return null
-    return this.mapNoteSummary(row, this.getTagsForNote(row.id))
+    ).get(parsed.rawTarget) as NoteSummaryRow | undefined
+    if (exactRow) {
+      return this.mapNoteSummary(exactRow, this.getTagsForNote(exactRow.id))
+    }
+
+    // 2. Section link `Note#Heading`
+    if (!parsed.heading || !parsed.noteTitle) return null
+    const fullRow = this.prep(
+      `SELECT ${NOTE_SUMMARY_COLUMNS}, n.content_md FROM notes n
+       WHERE n.is_deleted = 0 AND n.title = ? COLLATE NOCASE
+       ORDER BY n.updated_at DESC LIMIT 1`
+    ).get(parsed.noteTitle) as (NoteSummaryRow & { content_md: string }) | undefined
+    if (!fullRow) return null
+
+    const summary = this.mapNoteSummary(fullRow, this.getTagsForNote(fullRow.id))
+    if (summary.isLocked && !options?.sessionUnlocked) {
+      return {
+        ...summary,
+        sectionQuery: parsed.heading
+      }
+    }
+
+    const { heading, snippet } = extractSectionSnippet(fullRow.content_md || '', parsed.heading)
+    return {
+      ...summary,
+      sectionQuery: parsed.heading,
+      sectionHeading: heading?.text,
+      sectionPath: heading?.path,
+      sectionSnippet: snippet,
+      sectionFound: Boolean(heading)
+    }
   }
 
   /**
@@ -2844,7 +3302,7 @@ flowchart LR
     return results
   }
 
-  // ==================== Sync Logs (stored in local search_fts.sqlite) ====================
+  // ==================== Sync Logs (stored in dedicated local history.sqlite) ====================
 
   public addSyncLog(entry: {
     status: SyncLogStatus
@@ -2855,7 +3313,7 @@ flowchart LR
     durationMs: number
   }): SyncLog {
     const now = Date.now()
-    const info = this.prepSearch(
+    const info = this.prepHistory(
       `INSERT INTO sync_logs (status, commit_hash, changed_notes, conflict_count, message, duration_ms, synced_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).run(
@@ -2867,8 +3325,8 @@ flowchart LR
       entry.durationMs,
       now
     )
-    // Keep sync_logs bounded to latest 200 entries so local search_fts.sqlite never grows indefinitely
-    this.prepSearch(
+    // Keep sync_logs bounded to latest 200 entries so local history.sqlite never grows indefinitely
+    this.prepHistory(
       `DELETE FROM sync_logs WHERE id NOT IN (SELECT id FROM sync_logs ORDER BY id DESC LIMIT 200)`
     ).run()
     return {
@@ -2884,7 +3342,7 @@ flowchart LR
   }
 
   public listSyncLogs(limit = 50): SyncLog[] {
-    const rows = this.searchDb
+    const rows = this.historyDb
       .prepare(`SELECT * FROM sync_logs ORDER BY synced_at DESC LIMIT ?`)
       .all(limit) as Array<{
       id: number
@@ -2922,7 +3380,7 @@ flowchart LR
       const now = Date.now()
       if (!force) {
         // Lightweight metadata check first to avoid loading large content_md blobs during throttled autosaves
-        const latestMeta = this.prepSearch(
+        const latestMeta = this.prepHistory(
           `SELECT id, title, LENGTH(content_md) AS content_len, created_at
            FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 1`
         ).get(noteId) as
@@ -2937,7 +3395,7 @@ flowchart LR
             return
           }
           if (latestMeta.title === title && latestMeta.content_len === contentMd.length) {
-            const full = this.prepSearch(`SELECT content_md FROM note_versions WHERE id = ?`).get(
+            const full = this.prepHistory(`SELECT content_md FROM note_versions WHERE id = ?`).get(
               latestMeta.id
             ) as { content_md: string } | undefined
             if (full && full.content_md === contentMd) {
@@ -2947,13 +3405,13 @@ flowchart LR
         }
       }
 
-      this.prepSearch(
+      this.prepHistory(
         `INSERT INTO note_versions (note_id, title, content_md, word_count, reason, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`
       ).run(noteId, title, contentMd, wordCount, reason, now)
 
       // Keep latest 50 versions per note to stay lightweight
-      this.prepSearch(
+      this.prepHistory(
         `DELETE FROM note_versions
          WHERE note_id = ? AND id NOT IN (
            SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 50
@@ -2969,7 +3427,7 @@ flowchart LR
       `SELECT 1 FROM notes WHERE id = ? AND NOT (is_deleted = 1 AND deleted_at IS NULL)`
     ).get(noteId)
     if (!exists) return []
-    const rows = this.prepSearch(
+    const rows = this.prepHistory(
       `SELECT * FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT ?`
     ).all(noteId, limit) as Array<{
       id: number
@@ -3000,7 +3458,7 @@ flowchart LR
       `SELECT 1 FROM notes WHERE id = ? AND NOT (is_deleted = 1 AND deleted_at IS NULL)`
     ).get(noteId)
     if (!exists) return []
-    const rows = this.prepSearch(
+    const rows = this.prepHistory(
       `SELECT id, note_id, title, word_count, reason, created_at FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT ?`
     ).all(noteId, limit) as Array<{
       id: number
@@ -3022,7 +3480,7 @@ flowchart LR
 
   /** Fetch a single snapshot's full content on demand when selected in VersionHistoryModal. */
   public getNoteVersion(versionId: number): NoteVersion | null {
-    const row = this.prepSearch(`SELECT * FROM note_versions WHERE id = ?`).get(versionId) as
+    const row = this.prepHistory(`SELECT * FROM note_versions WHERE id = ?`).get(versionId) as
       | {
           id: number
           note_id: string
@@ -3055,7 +3513,7 @@ flowchart LR
   public restoreNoteVersion(noteId: string, versionId: number): Note {
     const current = this.getNote(noteId)
     if (!current) throw new Error('笔记不存在')
-    const ver = this.searchDb
+    const ver = this.historyDb
       .prepare(`SELECT * FROM note_versions WHERE id = ? AND note_id = ?`)
       .get(versionId, noteId) as
       | { id: number; title: string; content_md: string; word_count: number }
@@ -3290,6 +3748,7 @@ flowchart LR
       ? verifySqliteFile(this.paths.snapshotDb, true, true)
       : { ok: true, detail: '尚未生成快照（下次同步时自动生成）' }
     const searchCheck = verifySqliteFile(this.paths.searchDb, true, false)
+    const historyCheck = verifySqliteFile(this.paths.historyDb, true, false)
 
     // Verify every asset referenced by active notes actually exists on disk
     const activeNotes = this.db
@@ -3309,7 +3768,12 @@ flowchart LR
 
     const backups = this.scanBackupFiles()
     return {
-      ok: workingCheck.ok && snapshotCheck.ok && searchCheck.ok && missingSet.size === 0,
+      ok:
+        workingCheck.ok &&
+        snapshotCheck.ok &&
+        searchCheck.ok &&
+        historyCheck.ok &&
+        missingSet.size === 0,
       checkedAt,
       workingDbOk: workingCheck.ok,
       workingDbDetail: workingCheck.detail,
@@ -3317,6 +3781,8 @@ flowchart LR
       snapshotDbDetail: snapshotCheck.detail,
       searchDbOk: searchCheck.ok,
       searchDbDetail: searchCheck.detail,
+      historyDbOk: historyCheck.ok,
+      historyDbDetail: historyCheck.detail,
       missingAssetPaths: Array.from(missingSet),
       backupCount: backups.length
     }
@@ -3331,7 +3797,8 @@ flowchart LR
     let walBytes = 0
     const pairs: Array<{ conn: Database.Database | null; walPath: string }> = [
       { conn: this.db, walPath: `${this.paths.workingDb}-wal` },
-      { conn: this.searchDb, walPath: `${this.paths.searchDb}-wal` }
+      { conn: this.searchDb, walPath: `${this.paths.searchDb}-wal` },
+      { conn: this.historyDb, walPath: `${this.paths.historyDb}-wal` }
     ]
     for (const { conn, walPath } of pairs) {
       if (!conn || !conn.open) continue
@@ -3364,7 +3831,7 @@ flowchart LR
    */
   public reclaimMemory(mode: 'gentle' | 'deep' = 'deep'): number {
     let shrunk = 0
-    for (const conn of [this.db, this.searchDb]) {
+    for (const conn of [this.db, this.searchDb, this.historyDb]) {
       try {
         if (!conn || !conn.open) continue
         if (mode === 'deep') {
@@ -4431,8 +4898,8 @@ flowchart LR
       }
     }
 
-    // Also include historical version snapshots within window (stored in local searchDb)
-    const versionRows = this.searchDb
+    // Also include historical version snapshots within window (stored in local historyDb)
+    const versionRows = this.historyDb
       .prepare(
         `SELECT note_id, created_at FROM note_versions WHERE created_at >= ? ORDER BY created_at DESC LIMIT 2000`
       )

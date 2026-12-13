@@ -55,11 +55,16 @@ import {
   BookmarkPlus,
   RefreshCw,
   ArrowDownRight,
-  Sparkles
+  Sparkles,
+  Scale,
+  BookMarked,
+  ListChecks
 } from 'lucide-react'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
+import { TablePasteBanner } from './TablePasteBanner'
+import { convertTabularPasteToMarkdown, detectTabularPaste } from '../../utils/smartTablePaste'
 import { polishMarkdownTypography } from '@shared/textPolish'
-import type { Note, NoteSummary } from '@shared/types'
+import type { Note, NoteHeadingsResponse, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
 import {
   type CalloutKind,
@@ -100,7 +105,7 @@ import { usePresence } from '../../hooks/usePresence'
 import { registerEditorContentFlusher } from './nodeViewDraft'
 import { BlockHandle } from './BlockHandle'
 import { SlashMenu, filterSlashGroups } from './SlashMenu'
-import type { SlashRecipe } from './slashCommands'
+import { WRITING_BLOCK_TEMPLATES, type SlashRecipe } from './slashCommands'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 
 export interface SelectionAiPayload {
@@ -562,10 +567,31 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     const [wikiCandidates, setWikiCandidates] = useState<NoteSummary[]>([])
     const wikiCandidatesLoadedAtRef = useRef<number>(0)
+    const sectionHeadingsCacheRef = useRef<
+      Map<string, { data: NoteHeadingsResponse | null; fetchedAt: number }>
+    >(new Map())
+    const [activeSectionHeadings, setActiveSectionHeadings] = useState<{
+      queryKey: string
+      data: NoteHeadingsResponse | null
+    } | null>(null)
 
     const [tableToolbarPos, setTableToolbarPos] = useState<{ x: number; y: number } | null>(null)
     const tableToolbarPosRef = useRef(tableToolbarPos)
     tableToolbarPosRef.current = tableToolbarPos
+    const [tablePasteBanner, setTablePasteBanner] = useState<{
+      noteId: string
+      from: number
+      to: number
+      rawText: string
+      rows: number
+      cols: number
+      hasHeader: boolean
+      x: number
+      y: number
+      docRef: unknown
+    } | null>(null)
+    const tablePasteBannerRef = useRef(tablePasteBanner)
+    tablePasteBannerRef.current = tablePasteBanner
 
     const [tableAlign, setTableAlign] = useState<'left' | 'center' | 'right' | null>(null)
     const tableAlignRef = useRef(tableAlign)
@@ -827,6 +853,56 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const html = dt.getData('text/html')
           const text = dt.getData('text/plain')
           const inCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock'
+          const hasHtmlTable = Boolean(html && /<table[\s>]/i.test(html))
+          const inTableCell = Boolean(editorRef.current?.isActive('table'))
+          if (!hasHtmlTable && !inCodeBlock && !inTableCell && text) {
+            const tabular = detectTabularPaste(text)
+            if (tabular?.oversized) {
+              onToastRef.current(
+                '表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴',
+                'info'
+              )
+              return false
+            }
+            if (tabular) {
+              event.preventDefault()
+              const ed = editorRef.current
+              if (!ed) return false
+              const pasteFrom = view.state.selection.from
+              const escHtml = (s: string) =>
+                s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+              const plainHtml = text
+                .replace(/\r\n?/g, '\n')
+                .split('\n')
+                .map((line) => `<p>${escHtml(line)}</p>`)
+                .join('')
+              ed.commands.insertContent(plainHtml)
+              const pasteTo = view.state.selection.to
+              const nextDoc = view.state.doc
+              let x = Math.round(window.innerWidth / 2)
+              let y = 100
+              try {
+                const coords = view.coordsAtPos(pasteFrom)
+                x = Math.round(coords.left + 120)
+                y = Math.round(coords.top > 110 ? coords.top - 44 : coords.bottom + 8)
+              } catch {
+                // fallback to default coords
+              }
+              setTablePasteBanner({
+                noteId: loadedNoteIdRef.current,
+                from: pasteFrom,
+                to: pasteTo,
+                rawText: text,
+                rows: tabular.rows,
+                cols: tabular.cols,
+                hasHeader: true,
+                x,
+                y,
+                docRef: nextDoc
+              })
+              return true
+            }
+          }
           const polished = !html && text && !inCodeBlock && getPref('pasteTypography')
             ? polishMarkdownTypography(text).content
             : text
@@ -929,6 +1005,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       editorProps,
       onUpdate: ({ editor: ed, transaction }) => {
         if (syncingExternalRef.current) return
+        if (tablePasteBannerRef.current && tablePasteBannerRef.current.docRef !== ed.state.doc) {
+          setTablePasteBanner(null)
+        }
         hasPendingSerializeRef.current = true
         onDirtyRef.current?.()
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
@@ -1138,11 +1217,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
 
       if (empty && editor.isEditable && !inCodeBlock && $from.parent.isTextblock) {
-        const sliceStart = Math.max(0, $from.parentOffset - 44)
+        const sliceStart = Math.max(0, $from.parentOffset - 68)
         const textBefore = $from.parent.textBetween(sliceStart, $from.parentOffset, undefined, '\ufffc')
 
-        // 1. Floating `[[` WikiLink autocomplete detector (fast char check before regex)
-        const wikiMatch = textBefore.includes('[[') ? /\[\[([^\[\]\n]{0,40})$/.exec(textBefore) : null
+        // 1. Floating `[[` WikiLink autocomplete detector (supports `[[Note#Section` too!)
+        const wikiMatch = textBefore.includes('[[') ? /\[\[([^\[\]\n]{0,64})$/.exec(textBefore) : null
         if (wikiMatch) {
           const triggerStr = wikiMatch[0]
           const wikiFrom = from - triggerStr.length
@@ -1403,6 +1482,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (linkPopoverRef.current !== null) setLinkPopover(null)
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
+        if (tablePasteBannerRef.current !== null) setTablePasteBanner(null)
         if (noteChanged) {
           setFindOpen(false)
           setReplaceOpen(false)
@@ -1996,6 +2076,48 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           }
         },
         {
+          id: 'decision',
+          label: '决策卡',
+          desc: '记录结论、依据、负责人与复核日期',
+          keywords: 'decision adr jc juece 决策 结论 评审',
+          icon: <Scale className="w-4 h-4" strokeWidth={1.75} />,
+          run: () => {
+            editor
+              .chain()
+              .focus()
+              .insertContent(markdownToTiptapHtml(WRITING_BLOCK_TEMPLATES.decision).trim())
+              .run()
+          }
+        },
+        {
+          id: 'excerpt',
+          label: '摘录卡',
+          desc: '保存原文引用、来源出处与个人批注',
+          keywords: 'excerpt quote zl zhailu 摘录 书摘 批注 出处',
+          icon: <BookMarked className="w-4 h-4" strokeWidth={1.75} />,
+          run: () => {
+            editor
+              .chain()
+              .focus()
+              .insertContent(markdownToTiptapHtml(WRITING_BLOCK_TEMPLATES.excerpt).trim())
+              .run()
+          }
+        },
+        {
+          id: 'steps',
+          label: '操作步骤',
+          desc: '插入带编号的步骤列表，支持图片与代码',
+          keywords: 'steps guide bz buzhou 步骤 流程 操作 手册',
+          icon: <ListChecks className="w-4 h-4" strokeWidth={1.75} />,
+          run: () => {
+            editor
+              .chain()
+              .focus()
+              .insertContent(markdownToTiptapHtml(WRITING_BLOCK_TEMPLATES.steps).trim())
+              .run()
+          }
+        },
+        {
           id: 'quote',
           label: '引用块',
           desc: '摘录段落或备注说明',
@@ -2132,11 +2254,127 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       return () => window.removeEventListener('keydown', onKey, true)
     }, [Boolean(slashMenu), executeSlashItem])
 
+    const activeWikiQuery = wikiMenu ? wikiMenu.query : wikiPromptOpen ? wikiInput : ''
+    const activeSectionNoteKey = useMemo(() => {
+      const hashIdx = activeWikiQuery.indexOf('#')
+      if (hashIdx <= 0) return null
+      const notePart = activeWikiQuery.slice(0, hashIdx).trim()
+      return notePart ? notePart.toLowerCase() : null
+    }, [activeWikiQuery])
+
+    useEffect(() => {
+      if (!activeSectionNoteKey) {
+        setActiveSectionHeadings(null)
+        return
+      }
+      const notePart = activeWikiQuery.slice(0, activeWikiQuery.indexOf('#')).trim()
+      const cached = sectionHeadingsCacheRef.current.get(activeSectionNoteKey)
+      if (cached && Date.now() - cached.fetchedAt < 10_000) {
+        setActiveSectionHeadings({ queryKey: activeSectionNoteKey, data: cached.data })
+        return
+      }
+      let cancelled = false
+      void window.api
+        ?.getNoteHeadingsByTitle?.(notePart)
+        .then((res) => {
+          if (cancelled) return
+          sectionHeadingsCacheRef.current.set(activeSectionNoteKey, {
+            data: res ?? null,
+            fetchedAt: Date.now()
+          })
+          setActiveSectionHeadings({ queryKey: activeSectionNoteKey, data: res ?? null })
+        })
+        .catch(() => {
+          if (!cancelled) setActiveSectionHeadings({ queryKey: activeSectionNoteKey, data: null })
+        })
+      return () => {
+        cancelled = true
+      }
+    }, [activeSectionNoteKey, activeWikiQuery])
+
     // Ranked WikiLink autocomplete suggestions for both `[[` inline popup and modal prompt
+    // Supports `[[Note#Section` heading picker while preserving legacy note titles containing `#`.
     const computeWikiSuggestions = useCallback(
-      (rawQuery: string): Array<{ title: string; summary: string; isNew?: boolean; id?: string }> => {
-        const q = rawQuery.trim().toLowerCase()
+      (
+        rawQuery: string
+      ): Array<{
+        title: string
+        displayLabel?: string
+        summary: string
+        isNew?: boolean
+        isSection?: boolean
+        id?: string
+      }> => {
+        const trimmedRaw = rawQuery.trim()
+        const q = trimmedRaw.toLowerCase()
         const others = wikiCandidates.filter((n) => n.id !== note.id && !n.isDeleted)
+
+        const hashIdx = rawQuery.indexOf('#')
+        const hasExactLegacyMatch =
+          hashIdx > 0 && wikiCandidates.some((n) => !n.isDeleted && n.title.toLowerCase() === q)
+
+        if (hashIdx > 0 && !hasExactLegacyMatch) {
+          const notePart = rawQuery.slice(0, hashIdx).trim()
+          const headingPart = rawQuery.slice(hashIdx + 1).trim().toLowerCase()
+          const key = notePart.toLowerCase()
+          const resolved =
+            activeSectionHeadings?.queryKey === key
+              ? activeSectionHeadings.data
+              : sectionHeadingsCacheRef.current.get(key)?.data ?? null
+
+          if (resolved) {
+            if (resolved.isLocked && resolved.headings.length === 0) {
+              return [
+                {
+                  id: `locked-${resolved.noteId}`,
+                  title: resolved.title,
+                  displayLabel: resolved.title,
+                  summary: '笔记已锁定，解锁后可选择章节（回车链接整篇笔记）'
+                }
+              ]
+            }
+            const matching = resolved.headings.filter((h) => {
+              if (!headingPart) return true
+              return (
+                h.text.toLowerCase().includes(headingPart) ||
+                h.path.toLowerCase().includes(headingPart) ||
+                h.slug.toLowerCase().includes(headingPart)
+              )
+            })
+            if (matching.length > 0) {
+              return matching.slice(0, 8).map((h) => ({
+                id: `${resolved.noteId}#${h.slug}`,
+                title: `${resolved.title}#${h.slug}`,
+                displayLabel: h.text,
+                summary: h.path !== h.text ? `H${h.level} · ${h.path}` : `H${h.level} · ${resolved.title}`,
+                isSection: true
+              }))
+            }
+            return [
+              {
+                id: resolved.noteId,
+                title: resolved.title,
+                displayLabel: resolved.title,
+                summary:
+                  resolved.headings.length === 0
+                    ? '该笔记暂无标题，回车链接整篇笔记'
+                    : '未匹配到该章节，回车链接整篇笔记'
+              }
+            ]
+          }
+          // Target note not found yet — never suggest creating a bogus `Note#Section` note
+          return notePart
+            ? [
+                {
+                  title: notePart,
+                  displayLabel: notePart,
+                  summary: '未找到该笔记，回车创建并链接整篇笔记',
+                  isNew: true
+                }
+              ]
+            : []
+        }
+
         const ranked = q
           ? others
               .map((n) => {
@@ -2154,23 +2392,29 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               .map((item) => item.note)
           : others
 
-        const items: Array<{ title: string; summary: string; isNew?: boolean; id?: string }> =
-          ranked.slice(0, 7).map((n) => ({
-            id: n.id,
-            title: n.title,
-            summary: n.summary || '（空白笔记）'
-          }))
+        const items: Array<{
+          title: string
+          displayLabel?: string
+          summary: string
+          isNew?: boolean
+          isSection?: boolean
+          id?: string
+        }> = ranked.slice(0, 7).map((n) => ({
+          id: n.id,
+          title: n.title,
+          summary: n.summary || '（空白笔记）'
+        }))
 
-        if (rawQuery.trim()) {
+        if (trimmedRaw) {
           items.push({
-            title: rawQuery.trim(),
+            title: trimmedRaw,
             summary: '新建并链接这篇双链笔记',
             isNew: true
           })
         }
         return items
       },
-      [wikiCandidates, note.id]
+      [wikiCandidates, note.id, activeSectionHeadings]
     )
 
     const filteredWikiItems = useMemo(
@@ -3184,7 +3428,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
                   <span className="inline-flex items-center gap-1">
                     <FileSymlink className="w-3 h-3 text-accent" strokeWidth={1.75} />
-                    <span>双链引用笔记</span>
+                    <span>{wikiMenu.query.includes('#') ? '选择目标章节' : '双链引用笔记（输入 # 选章节）'}</span>
                   </span>
                   <span className="font-mono text-tertiary">↑↓ · ↵</span>
                 </div>
@@ -3212,13 +3456,17 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       >
                         {item.isNew ? (
                           <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                        ) : item.isSection ? (
+                          <span className="text-caption font-mono font-semibold">#</span>
                         ) : (
                           <FileSymlink className="w-3.5 h-3.5" strokeWidth={1.75} />
                         )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-body font-medium truncate">
-                          {item.isNew ? `+ 新建「${item.title}」` : item.title}
+                          {item.isNew
+                            ? `+ 新建「${item.displayLabel ?? item.title}」`
+                            : item.displayLabel ?? item.title}
                         </span>
                         <span className="block text-caption text-secondary truncate">
                           {item.summary}
@@ -3439,7 +3687,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                             />
                             <span className="min-w-0 flex-1">
                               <span className="block text-footnote font-medium truncate">
-                                {item.isNew ? `新建双链「${item.title}」` : item.title}
+                                {item.isNew
+                                  ? `新建双链「${item.displayLabel ?? item.title}」`
+                                  : item.isSection
+                                    ? `# ${item.displayLabel ?? item.title}`
+                                    : item.displayLabel ?? item.title}
                               </span>
                               <span className="block text-caption text-tertiary truncate">
                                 {item.summary}
@@ -3475,6 +3727,41 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   </div>
                 </div>
           </Sheet>
+          <TablePasteBanner
+            banner={tablePasteBanner}
+            onToggleHeader={() =>
+              setTablePasteBanner((prev) => (prev ? { ...prev, hasHeader: !prev.hasHeader } : null))
+            }
+            onConvert={() => {
+              const banner = tablePasteBannerRef.current
+              setTablePasteBanner(null)
+              if (
+                !editor ||
+                !banner ||
+                editor.isDestroyed ||
+                loadedNoteIdRef.current !== banner.noteId ||
+                editor.state.doc !== banner.docRef
+              ) {
+                return
+              }
+              try {
+                const { markdown } = convertTabularPasteToMarkdown(
+                  banner.rawText,
+                  banner.hasHeader,
+                  'tsv'
+                )
+                const tableHtml = markdownToTiptapHtml(markdown).trim()
+                editor
+                  .chain()
+                  .focus()
+                  .insertContentAt({ from: banner.from, to: banner.to }, tableHtml)
+                  .run()
+              } catch (err) {
+                onToastRef.current(err instanceof Error ? err.message : '转换表格失败', 'error')
+              }
+            }}
+            onDismiss={() => setTablePasteBanner(null)}
+          />
         </div>
         </EditorEditableContext.Provider>
         </EditorNoteIdContext.Provider>

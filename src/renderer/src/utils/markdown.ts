@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
 // @ts-ignore markdown-it-task-lists lacks bundled types
 import taskLists from 'markdown-it-task-lists'
 import hljs from '@shared/hljsCore'
@@ -298,10 +299,9 @@ function richInlinePlugin(md: MarkdownIt): void {
     return true
   })
   md.renderer.rules.wikilink = (tokens, idx) => {
-    const [rawTitle, ...alias] = tokens[idx].content.split('|')
-    const title = rawTitle.trim()
-    const label = alias.join('|').trim() || title
-    return `<a href="#" class="md-wikilink" data-wikilink="${escapeAttr(title)}">${md.utils.escapeHtml(label)}</a>`
+    const parsed = parseWikiLinkRaw(tokens[idx].content)
+    const label = formatWikiLinkDisplay(tokens[idx].content)
+    return `<a href="#" class="md-wikilink" data-wikilink="${escapeAttr(parsed.rawTarget)}">${md.utils.escapeHtml(label)}</a>`
   }
 
   // ^superscript^

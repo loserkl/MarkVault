@@ -13,6 +13,19 @@ import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
 import { registerEditorContentFlusher } from './nodeViewDraft'
+import { detectTabularPaste, isInsideMarkdownCodeFence } from '../../utils/smartTablePaste'
+
+export interface CodeTablePasteState {
+  from: number
+  to: number
+  rawText: string
+  rows: number
+  cols: number
+  hasHeader: boolean
+  x: number
+  y: number
+  docRef: unknown
+}
 
 export interface SlashMenuState {
   from: number
@@ -140,6 +153,9 @@ export function useCodeMirror(params: {
   const selectionBubbleRef = useRef(selectionBubble)
   selectionBubbleRef.current = selectionBubble
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null)
+  const [tablePasteBanner, setTablePasteBanner] = useState<CodeTablePasteState | null>(null)
+  const tablePasteBannerRef = useRef(tablePasteBanner)
+  tablePasteBannerRef.current = tablePasteBanner
 
   const slashMenuRef = useRef(slashMenu)
   slashMenuRef.current = slashMenu
@@ -302,6 +318,7 @@ export function useCodeMirror(params: {
       }
       setSlashMenu(null)
       setSelectionBubble(null)
+      setTablePasteBanner(null)
       return
     }
 
@@ -399,6 +416,9 @@ export function useCodeMirror(params: {
             return
           }
           if (update.docChanged && !syncingExternalRef.current) {
+            if (tablePasteBannerRef.current && tablePasteBannerRef.current.docRef !== update.state.doc) {
+              setTablePasteBanner(null)
+            }
             onDirtyRef.current?.()
             hasPendingDocEmitRef.current = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
@@ -516,11 +536,43 @@ export function useCodeMirror(params: {
               return true
             }
             const text = event.clipboardData?.getData('text/plain')
+            const view = viewRef.current
+            if (text && view && !isInsideMarkdownCodeFence(view.state.doc.toString(), view.state.selection.main.from)) {
+              const tabular = detectTabularPaste(text)
+              if (tabular?.oversized) {
+                onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
+                return false
+              }
+              if (tabular) {
+                event.preventDefault()
+                const { from, to } = view.state.selection.main
+                view.dispatch({
+                  changes: { from, to, insert: text },
+                  selection: { anchor: from + text.length }
+                })
+                const coords = view.coordsAtPos(from) ?? view.coordsAtPos(from + text.length)
+                const x = coords ? Math.round(coords.left + 120) : Math.round(window.innerWidth / 2)
+                const y = coords
+                  ? Math.round(coords.top > 110 ? coords.top - 44 : coords.bottom + 8)
+                  : 100
+                setTablePasteBanner({
+                  from,
+                  to: from + text.length,
+                  rawText: text,
+                  rows: tabular.rows,
+                  cols: tabular.cols,
+                  hasHeader: true,
+                  x,
+                  y,
+                  docRef: view.state.doc
+                })
+                return true
+              }
+            }
             if (text && getPref('pasteTypography')) {
               const { content } = polishMarkdownTypography(text)
               if (content !== text) {
                 event.preventDefault()
-                const view = viewRef.current
                 if (view) view.dispatch(view.state.replaceSelection(content))
                 return true
               }
@@ -589,6 +641,7 @@ export function useCodeMirror(params: {
     return () => {
       unregisterFlusher()
       flushPendingEmit()
+      setTablePasteBanner(null)
       flushPendingEmitRef.current = () => {}
       hasPendingDocEmitRef.current = false
       cancelAnimationFrame(restoreFrame)
@@ -669,6 +722,8 @@ export function useCodeMirror(params: {
     selectionBubble,
     setSelectionBubble,
     slashMenu,
-    setSlashMenu
+    setSlashMenu,
+    tablePasteBanner,
+    setTablePasteBanner
   }
 }

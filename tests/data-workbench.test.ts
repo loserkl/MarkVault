@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Document, Packer, Paragraph } from 'docx'
+import {
+  buildExcelForWorkbench,
+  extractDocxTextForWorkbench,
+  parseExcelForWorkbench
+} from '../src/main/plugins/officeBridge'
 import {
   asDataRows, buildExcelFile, dataToDelimited, dataToMarkdownTable, dataToXml, detectDataFormat,
   parseData, parseDelimited, parseMarkdownTable, readComparableDocument, readLocalDataFile, TEXT_LIMIT,
@@ -14,6 +19,26 @@ import { buildCurlCommand, parseCurlCommand } from '../src/renderer/src/utils/ap
 import { dedupeJsonArrays } from '../src/renderer/src/utils/jsonTool'
 
 describe('Data workbench converters', () => {
+  const prevWindow = (globalThis as Record<string, unknown>).window
+  beforeAll(() => {
+    ;(globalThis as Record<string, unknown>).window = {
+      api: {
+        workbenchParseExcel: async (bytes: Uint8Array, fileName: string, sheetIndex = 0) =>
+          parseExcelForWorkbench(bytes, fileName, sheetIndex),
+        workbenchBuildExcel: async (rows: string[][], sheetName = '数据') =>
+          buildExcelForWorkbench(rows, sheetName),
+        workbenchExtractDocx: async (bytes: Uint8Array) => extractDocxTextForWorkbench(bytes)
+      }
+    }
+  })
+  afterAll(() => {
+    if (prevWindow === undefined) {
+      delete (globalThis as Record<string, unknown>).window
+    } else {
+      ;(globalThis as Record<string, unknown>).window = prevWindow
+    }
+  })
+
   it('preserves quoted CSV/TSV, BOM, Unicode, newlines, and empty quoted values', async () => {
     const text = '\uFEFFid,name,notes\r\n1,"内容,带逗号","第一行\n第二行"\r\n2,"A""B",\r\n'
     const value = await parseData(text, 'csv')

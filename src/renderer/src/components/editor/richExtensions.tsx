@@ -1,5 +1,7 @@
 import { Button, formatShortcut, IconButton } from '../../ui'
 import { TagPill } from '../../ui'
+import type { WikiLinkPreview } from '@shared/types'
+import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
 import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -1573,9 +1575,9 @@ export const DetailsBlockExtension = Node.create({
 const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<NodeViewProps> => {
   const WikiLinkView: React.FC<NodeViewProps> = React.memo(({ node }) => {
     const rawTitle = String(node.attrs.title || '')
-    const [targetTitle, ...aliasParts] = rawTitle.split('|')
-    const title = targetTitle.trim()
-    const displayTitle = aliasParts.join('|').trim() || title
+    const parsedTarget = parseWikiLinkRaw(rawTitle)
+    const title = parsedTarget.rawTarget
+    const displayTitle = formatWikiLinkDisplay(rawTitle)
     const chipRef = useRef<HTMLSpanElement | null>(null)
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const mountedRef = useRef(true)
@@ -1584,7 +1586,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
       y: number
       above: boolean
       loading: boolean
-      preview: NoteSummary | null
+      preview: WikiLinkPreview | null
       folder?: string
     } | null>(null)
 
@@ -1700,8 +1702,24 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
                       {hoverCard.preview.wordCount} 字
                     </span>
                   </div>
+                  {hoverCard.preview.sectionQuery && (
+                    <div className="flex items-center gap-1.5 text-caption">
+                      <span className="px-1.5 py-0.5 rounded-sm bg-accent-soft text-accent font-medium truncate">
+                        # {hoverCard.preview.sectionPath || hoverCard.preview.sectionHeading || hoverCard.preview.sectionQuery}
+                      </span>
+                      {hoverCard.preview.sectionFound === false && (
+                        <span className="text-warning shrink-0">章节未找到</span>
+                      )}
+                    </div>
+                  )}
                   <p className="text-caption text-secondary leading-relaxed line-clamp-3">
-                    {hoverCard.preview.summary || '（空白笔记）'}
+                    {hoverCard.preview.sectionQuery
+                      ? hoverCard.preview.isLocked && hoverCard.preview.sectionFound === undefined
+                        ? '已锁定笔记，解锁后可预览该章节内容'
+                        : hoverCard.preview.sectionFound === false
+                          ? hoverCard.preview.summary || '目标章节可能已被改名或删除，点击将打开原笔记'
+                          : hoverCard.preview.sectionSnippet || '（该章节暂无正文）'
+                      : hoverCard.preview.summary || '（空白笔记）'}
                   </p>
                   <div className="pt-1 flex items-center justify-between gap-2 text-caption text-tertiary">
                     <span className="truncate">

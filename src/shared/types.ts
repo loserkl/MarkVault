@@ -195,11 +195,37 @@ export interface ConflictPair {
 
 export type ConflictResolution = 'keep_original' | 'use_copy' | 'keep_both'
 
+export interface NoteHeadingItem {
+  level: number
+  text: string
+  slug: string
+  path: string
+  line: number
+}
+
+export interface NoteHeadingsResponse {
+  noteId: string
+  title: string
+  isLocked: boolean
+  headings: NoteHeadingItem[]
+}
+
+export interface WikiLinkPreview extends NoteSummary {
+  sectionQuery?: string
+  sectionHeading?: string
+  sectionPath?: string
+  sectionSnippet?: string
+  sectionFound?: boolean
+}
+
 export interface VaultReloadPayload {
   changedNoteIds: string[]
   mergedCount?: number
   conflictCount?: number
   localSource?: boolean
+  foldersChanged?: boolean
+  tagsChanged?: boolean
+  remindersChanged?: boolean
 }
 
 export interface VaultStats {
@@ -337,6 +363,8 @@ export interface HealthCheckReport {
   snapshotDbDetail: string
   searchDbOk: boolean
   searchDbDetail: string
+  historyDbOk?: boolean
+  historyDbDetail?: string
   missingAssetPaths: string[]
   backupCount: number
 }

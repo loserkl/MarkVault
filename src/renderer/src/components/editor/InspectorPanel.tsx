@@ -7,6 +7,7 @@ import { Copy, Link2 } from 'lucide-react'
 import type { Folder, Note, NoteSummary, ReminderItem, Tag } from '@shared/types'
 import { formatRelativeTime, formatDateTime } from '../../utils/format'
 import { buildFolderHierarchy } from '../../utils/folders'
+import { formatWikiLinkDisplay } from '@shared/wikiLinks'
 import { extractWikiLinks } from '../../utils/wikiLinks'
 import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import { readingMinutes } from '../../utils/reading'
@@ -96,9 +97,9 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
           {links.map((link) => {
             const target = targets[link.title]
             return <button data-composite-row key={link.title} type="button" className="mv-keyboard-focus flex w-full items-center gap-2 rounded-lg bg-subtle px-2.5 py-2 text-left hover:bg-subtle-hover" disabled={target === undefined || target === 'error'}
-              onClick={() => target && target !== 'error' ? onSelectNote(target.id) : void onOpenWikiLink(link.title).catch((error) => toast({ kind: 'error', message: `打开链接失败：${String(error)}，请重试` }))}>
+              onClick={() => target && target !== 'error' && !link.heading ? onSelectNote(target.id) : void onOpenWikiLink(link.title).catch((error) => toast({ kind: 'error', message: `打开链接失败：${String(error)}，请重试` }))}>
               <Link2 size={14} className="shrink-0 text-accent" />
-              <span className={`min-w-0 flex-1 truncate ${target === null ? 'italic text-tertiary' : ''}`}>{link.alias || link.title}</span>
+              <span className={`min-w-0 flex-1 truncate ${target === null ? 'italic text-tertiary' : ''}`}>{link.alias || formatWikiLinkDisplay(link.title)}</span>
               {target === null && <span className="text-caption text-tertiary">未创建</span>}
               {target === undefined && <span className="text-caption text-tertiary">查询中</span>}
               {target === 'error' && <span className="text-caption text-danger">查询失败</span>}

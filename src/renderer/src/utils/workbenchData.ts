@@ -404,25 +404,14 @@ export async function readLocalDataFile(
     if (file.size > OFFICE_FILE_LIMIT) throw new Error('Excel 文件超过 8 MiB 上限')
     const buffer = await file.arrayBuffer()
     if (extension === 'xlsx') validateOfficeArchive(buffer)
-    const xlsx = await import('xlsx')
-    const workbook = xlsx.read(buffer, { sheetRows: MAX_ROWS + 2, cellHTML: false, cellFormula: false })
-    const safeIdx = Math.max(0, Math.min(sheetIndex, workbook.SheetNames.length - 1))
-    const name = workbook.SheetNames[safeIdx]
-    const sheet = workbook.Sheets[name]
-    if (!sheet) throw new Error('Excel 工作簿为空')
-    const range = sheet['!fullref'] ?? sheet['!ref']
-    if (range) {
-      const dimensions = xlsx.utils.decode_range(range)
-      const rows = dimensions.e.r - dimensions.s.r + 1
-      const columns = dimensions.e.c - dimensions.s.c + 1
-      if (rows > MAX_ROWS + 1 || rows * columns > MAX_CELLS) throw new Error('Excel 工作表过大，请分批处理')
-    }
-    const rows = xlsx.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: '', blankrows: false })
+    const parser = typeof window !== 'undefined' ? window.api?.workbenchParseExcel : undefined
+    if (!parser) throw new Error('当前环境不支持解析 Excel 文件')
+    const { rows, sheetName, sheets } = await parser(new Uint8Array(buffer), file.name, sheetIndex)
     return {
       text: checkText(JSON.stringify(rowsToData(rows), null, 2)),
       format: 'json',
-      info: `${file.name} · ${name}`,
-      sheets: workbook.SheetNames
+      info: `${file.name} · ${sheetName}`,
+      sheets
     }
   }
   if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')
@@ -443,11 +432,12 @@ export async function readLocalDataFile(
 export async function buildExcelFile(csvText: string, sheetName = '数据'): Promise<Blob> {
   const rows = parseDelimited(csvText)
   if (!rows.length) throw new Error('没有可以导出的表格数据')
-  const xlsx = await import('xlsx')
-  const workbook = xlsx.utils.book_new()
-  xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet(rows), sheetName.trim().slice(0, 31) || '数据')
-  const bytes = xlsx.write(workbook, { bookType: 'xlsx', type: 'array', compression: true }) as ArrayBuffer
-  return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const builder = typeof window !== 'undefined' ? window.api?.workbenchBuildExcel : undefined
+  if (!builder) throw new Error('当前环境不支持导出 Excel 文件')
+  const bytes = await builder(rows, sheetName)
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  return new Blob([copy], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 }
 
 export async function readComparableDocument(file: File): Promise<string> {
@@ -455,10 +445,10 @@ export async function readComparableDocument(file: File): Promise<string> {
     if (file.size > OFFICE_FILE_LIMIT) throw new Error('Word 文件超过 8 MiB 上限')
     const buffer = await file.arrayBuffer()
     validateOfficeArchive(buffer)
-    const mammoth = await import('mammoth')
-    const input = typeof Buffer === 'undefined' ? { arrayBuffer: buffer } : { arrayBuffer: buffer, buffer: Buffer.from(buffer) }
-    const result = await mammoth.extractRawText(input)
-    return checkText(result.value)
+    const extractor = typeof window !== 'undefined' ? window.api?.workbenchExtractDocx : undefined
+    if (!extractor) throw new Error('当前环境不支持读取 Word 文档')
+    const text = await extractor(new Uint8Array(buffer))
+    return checkText(text)
   }
   if (!/\.(?:md|markdown|txt)$/i.test(file.name)) throw new Error('请选择 Markdown、TXT 或 .docx 文件')
   if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')

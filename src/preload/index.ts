@@ -47,6 +47,7 @@ import type {
   NoteSummary,
   NoteTaskItem,
   NoteUpdatePatch,
+  NoteHeadingsResponse,
   NoteVersion,
   NotificationPreferences,
   OrphanCleanupResult,
@@ -80,7 +81,8 @@ import type {
   VaultReloadPayload,
   VaultStats,
   WidgetData,
-  WidgetState
+  WidgetState,
+  WikiLinkPreview
 } from '../shared/types'
 
 export const api = {
@@ -91,6 +93,16 @@ export const api = {
   chooseFolderSearchDirectory: (): Promise<string | null> => ipcRenderer.invoke('workbench:folder-search-choose-directory'),
   openWorkbenchSearchResult: (entryPath: string): Promise<void> => ipcRenderer.invoke('workbench:folder-search-open', entryPath),
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
+  workbenchParseExcel: (
+    bytes: Uint8Array,
+    fileName: string,
+    sheetIndex = 0
+  ): Promise<{ rows: string[][]; sheetName: string; sheets: string[] }> =>
+    ipcRenderer.invoke('workbench:parse-excel', bytes, fileName, sheetIndex),
+  workbenchBuildExcel: (rows: string[][], sheetName = '数据'): Promise<Uint8Array> =>
+    ipcRenderer.invoke('workbench:build-excel', rows, sheetName),
+  workbenchExtractDocx: (bytes: Uint8Array): Promise<string> =>
+    ipcRenderer.invoke('workbench:extract-docx', bytes),
   readWorkbenchClipboard: (imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => ipcRenderer.invoke('workbench:read-clipboard', imageOnly, previousFingerprint),
   writeWorkbenchImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('workbench:write-image', dataUrl),
   getClipboardHistoryState: (): Promise<BackgroundClipboardState> =>
@@ -212,12 +224,14 @@ export const api = {
   duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
   getBacklinks: (noteId: string): Promise<NoteSummary[]> =>
     ipcRenderer.invoke('notes:backlinks', noteId),
-  previewNoteByTitle: (title: string): Promise<NoteSummary | null> =>
+  previewNoteByTitle: (title: string): Promise<WikiLinkPreview | null> =>
     ipcRenderer.invoke('notes:preview-by-title', title),
+  getNoteHeadingsByTitle: (title: string): Promise<NoteHeadingsResponse | null> =>
+    ipcRenderer.invoke('notes:headings-by-title', title),
   openOrCreateNoteByTitle: (
     title: string,
     folderId: string | null
-  ): Promise<{ note: Note; created: boolean }> =>
+  ): Promise<{ note: Note; created: boolean; targetHeading?: string | null }> =>
     ipcRenderer.invoke('notes:open-or-create-by-title', title, folderId),
   writeStyledClipboard: (
     html: string,
