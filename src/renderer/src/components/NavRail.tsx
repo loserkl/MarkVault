@@ -1,10 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   House, AlertTriangle, Bell, CalendarDays, Check, FolderOpen, FolderTree, Hash,
-  LibraryBig, NotebookPen, Pencil, Puzzle, Settings, Star, Tags, Trash2, X, ArrowLeftRight
+  LibraryBig, NotebookPen, PanelLeftClose, PanelLeftOpen, Pencil, Puzzle, Settings, Star, Tags, Trash2, X, ArrowLeftRight
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginUsageSnapshot } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
+import { usePref } from '../utils/prefs'
 import { TagPill, useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
@@ -61,6 +62,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
   plugins, onOpenPluginCenter, onOpenPlugin, onOpenSettings
 }) => {
   const toast = useToast()
+  const [railLabels, setRailLabels] = usePref('railLabels')
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false)
   const [frequentIds, setFrequentIds] = useState<readonly string[]>([])
@@ -166,7 +168,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       observer.disconnect()
       scroll.removeEventListener('scroll', onScroll)
     }
-  }, [selection.type, stats?.conflictCount, homeActive])
+  }, [selection.type, stats?.conflictCount, homeActive, railLabels])
 
   const submitRenameTag = async () => {
     if (!renamingTagId || !onRenameTag) {
@@ -184,10 +186,29 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     setRenameTagText('')
   }
 
+  const railToggleButton = (
+    <IconButton
+      label={railLabels ? '收起导航栏' : '展开导航栏'}
+      aria-expanded={railLabels}
+      tooltipSide={railLabels ? 'bottom' : 'right'}
+      className="titlebar-no-drag"
+      onClick={() => setRailLabels(!railLabels)}
+    >
+      {railLabels ? (
+        <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
+      ) : (
+        <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
+      )}
+    </IconButton>
+  )
+
   return (
     <nav ref={railRef} className="mv-nav-rail" aria-label="工作台导航">
-      <div className={`mv-rail-drag titlebar-drag ${isMac ? 'is-mac' : ''}`} />
+      <div className={`mv-rail-drag titlebar-drag ${isMac ? 'is-mac' : ''}`}>
+        {(railLabels || !isMac) && railToggleButton}
+      </div>
       <div className="mv-rail-brand">
+        {isMac && !railLabels && railToggleButton}
         <Tooltip label="MarkVault" side="right">
           <span className="mv-rail-brand-mark mv-brand-mark" role="img" aria-label="MarkVault"><NotebookPen aria-hidden="true" /></span>
         </Tooltip>

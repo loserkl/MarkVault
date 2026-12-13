@@ -2,7 +2,7 @@ import { TabCloseButton } from '../ui'
 import type { NoteSummary } from '@shared/types'
 import { NoteMenuItems, type NoteMenuContext } from './NoteMenu'
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, Pin, FileText, Lock, PanelLeft, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, Pin, FileText, Lock, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
 import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
@@ -193,7 +193,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
       <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-1.5 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
           <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
-            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeft className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} /></IconButton>
             <IconButton size="sm" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           </div>
         )}

@@ -5,8 +5,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   ChevronRight,
   Search,
-  ArrowUp,
-  ArrowDown,
   Folder as FolderIcon,
   FolderInput,
   FolderOpen,
@@ -27,7 +25,6 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   PanelLeftClose,
-  SlidersHorizontal,
   Hash,
   Lock,
   Upload
@@ -36,7 +33,6 @@ import type {
   Folder,
   NoteSummary,
 } from '@shared/types'
-import type { NoteSortBy } from '../hooks/useVault'
 import { shortcut } from '../data/shortcuts'
 import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
@@ -60,12 +56,6 @@ import {
 } from '../ui'
 
 import type { NoteBatchAction, UnifiedSidebarProps } from './UnifiedSidebar'
-
-const SORT_LABELS: Record<NoteSortBy, string> = {
-  updated_at: '按修改时间',
-  created_at: '按创建时间',
-  title: '按标题排序'
-}
 
 type NoteListPanelProps = Omit<UnifiedSidebarProps, 'width' | 'narrowWidth' | 'dragging' | 'onResizeStart' |
   'onSwitchVault' | 'onOpenVaultInOs' |
@@ -93,11 +83,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     selectedNoteId,
     filterText,
     sortBy,
-    sortDir = 'desc',
     onSelectNav,
     onFilterTextChange,
     onCommitFilterNow,
-    onSortByChange,
     onSelectNote,
     onFocusEditor,
     onCreateNote,
@@ -159,7 +147,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const clearDrag = useCallback(() => { if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current); dragExpandTimer.current = null; dragFolder.current = null; setDragOverFolderId(null); setDragOverRoot(false) }, [])
     useEffect(() => { window.addEventListener('dragend', clearDrag); return () => { window.removeEventListener('dragend', clearDrag); if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current) } }, [clearDrag])
 
-    const [sortMenuOpen, setSortMenuOpen] = useState(false)
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
     const [folderCtxMenu, setFolderCtxMenu] = useState<{
       folder: Folder
@@ -167,7 +154,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       y: number
     } | null>(null)
 
-    const sortBtnRef = useRef<HTMLButtonElement | null>(null)
     const filterInputRef = useRef<HTMLInputElement | null>(null)
     const filterEnterGuardRef = useRef(new SearchEnterGuard<void>())
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
@@ -964,15 +950,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         <section className="mv-library-browser min-w-0 flex-1 h-full flex flex-col" aria-label="笔记浏览器" data-page-guide-surface>
           <div className="mv-library-header shrink-0">
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
-              <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag mr-1" onClick={onToggleList}>
-                <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
-              </IconButton>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
                 {selection.type === 'tree' ? '文件目录' : title}
                 <span className="mv-list-count"> {displayedNotes.length}</span>
               </h2>
-              <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen((v) => !v)}>
-                <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
+              <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
+                <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>
             </div>
             <div className="mv-list-search-wrap">
@@ -1347,56 +1330,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             <Button type="submit" variant="primary" size="sm" disabled={!batchTag.trim()}>添加标签</Button>
           </form>
         </Popover>
-
-        {/* Portal: Sort Menu (supports Asc/Desc toggling on re-click) */}
-        <PortalMenu
-          open={sortMenuOpen}
-          anchorEl={sortBtnRef.current}
-          align="right"
-          widthClass="w-44"
-          onClose={() => setSortMenuOpen(false)}
-        >
-          <MenuItem icon={<Crosshair className="w-4 h-4" />} label="定位当前笔记" disabled={!selectedNoteId} onSelect={locateActiveNote} />
-          <MenuSeparator />
-          <MenuSection title="排序" />
-          {(['updated_at', 'created_at', 'title'] as const).map((key) => {
-            const active = sortBy === key
-            return (
-              <button
-                key={key}
-                type="button"
-                role="menuitem"
-                title={active ? (sortDir === 'asc' ? '切换为降序' : '切换为升序') : undefined}
-                onClick={() => {
-                  onSortByChange(key)
-                  setSortMenuOpen(false)
-                }}
-                className={`mv-menu-row w-full text-left flex items-center gap-2 select-none ${
-                  active
-                    ? 'bg-accent-soft text-accent font-medium focus-visible:bg-accent-soft'
-                    : 'text-primary hover:bg-subtle focus-visible:bg-subtle'
-                }`}
-              >
-                <span className="flex-1 truncate text-footnote">{SORT_LABELS[key]}</span>
-                {active && (
-                  <span className="inline-flex items-center gap-0.5 text-caption shrink-0">
-                    {sortDir === 'asc' ? (
-                      <>
-                        <ArrowUp className="w-3 h-3" strokeWidth={2} />
-                        <span>升序</span>
-                      </>
-                    ) : (
-                      <>
-                        <ArrowDown className="w-3 h-3" strokeWidth={2} />
-                        <span>降序</span>
-                      </>
-                    )}
-                  </span>
-                )}
-              </button>
-            )
-          })}
-        </PortalMenu>
 
         {/* Portal: Note Right-Click Context Menu */}
         <PortalMenu

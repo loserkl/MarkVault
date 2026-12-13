@@ -4,7 +4,7 @@ import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
 import React, { useRef, useState } from 'react'
 import {
-  PanelLeft,
+  PanelLeftOpen,
   PanelLeftClose,
   PanelRight,
   Share,
@@ -397,7 +397,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         <MenuItem
           icon={
             sidebarCollapsed ? (
-              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+              <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
             ) : (
               <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
             )

@@ -17,7 +17,7 @@ import {
   LayoutTemplate,
   ListTodo,
   Lock,
-  PanelLeft,
+  PanelLeftOpen,
   PictureInPicture2,
   Pin,
   Plus,
@@ -641,7 +641,7 @@ export const HomeDashboard = memo(function HomeDashboard({
         {!listVisible && (
           <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
             <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}>
-              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+              <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
             </IconButton>
           </div>
         )}

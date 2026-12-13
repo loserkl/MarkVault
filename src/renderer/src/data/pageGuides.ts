@@ -58,7 +58,7 @@ export const EDITOR_GUIDES = {
 
 export const LIBRARY_GUIDES = {
   all: guide('library.all', '全部笔记',
-    ['筛选与排序', '搜索当前列表，按更新时间、创建时间或标题排序。', '[aria-label="筛选与排序"]'],
+    ['快速筛选', '搜索当前列表中的标题与正文，快速定位所需笔记。', '[aria-label="搜索当前列表"]'],
     ['笔记操作', '右键笔记可复制文件、置顶、收藏、移动或删除。可多选进行批量整理。', ['[data-note-id]', '.mv-library-list']]),
   tree: guide('library.tree', '文件目录',
     ['目录管理', '展开文件夹查看笔记，右键文件夹可新建、重命名或导入。', ['[aria-label="新建文件夹"]', '.mv-library-title']],
@@ -72,7 +72,7 @@ export const LIBRARY_GUIDES = {
     ['整理标签', '打开标签管理搜索、合并重命名或删除标签。', '[aria-label="筛选当前列表"]']),
   favorites: guide('library.favorites', '收藏夹',
     ['快速访问', '这里显示已收藏的笔记，点击笔记继续阅读或编辑。', ['[data-note-id]', '.mv-library-list']],
-    ['管理收藏', '右键笔记，或在编辑器的「更多操作」里更改收藏状态。也可以置顶常用笔记。', '[aria-label="筛选与排序"]']),
+    ['管理收藏', '右键笔记，或在编辑器的「更多操作」里更改收藏状态。也可以置顶常用笔记。', '.mv-library-title']),
   conflicts: guide('library.conflicts', '同步冲突',
     ['查看副本', '打开冲突副本，从编辑器的冲突提示进入对比。', ['[data-note-id]', '.mv-library-list']],
     ['解决冲突', '核对原笔记与副本的内容，再选择保留或合并的结果。', '.mv-library-title']),
