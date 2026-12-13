@@ -1,16 +1,19 @@
 // 同一个文件的摘要并行计算，校验时先统一摘要格式。
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   ClipboardPaste,
   Copy,
   Eraser,
   FileCheck2,
+  FileText,
   FileUp,
   XCircle
 } from 'lucide-react'
-import { Button, TextField } from '../../ui'
+import { evaluateFileHashEntry, parseHashManifest } from '@shared/waveCBuiltinHelpers'
+import { Button, Select, TextField } from '../../ui'
 import { normalizeHashDigest } from '../../utils/everydayTools'
 import { computeHashHex } from '../../utils/workbenchExtras'
 import {
@@ -40,6 +43,9 @@ const MAX_FILE_BYTES = 100 * 1024 * 1024
 export default function FileHashTool(tool: WorkbenchToolProps) {
   const [entries, setEntries] = useState<FileHashEntry[]>([])
   const [expectedHash, setExpectedHash] = useState('')
+  const [manifestOpen, setManifestOpen] = useState(false)
+  const [manifestText, setManifestText] = useState('')
+  const [disambigChoices, setDisambigChoices] = useState<Record<string, number>>({})
   const [computing, setComputing] = useState(false)
   const [draggingOver, setDraggingOver] = useState(false)
   const [error, setError] = useState('')
@@ -90,34 +96,69 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
   }, [])
 
   const normalizedExpected = useMemo(() => normalizeHashDigest(expectedHash), [expectedHash])
+  const manifestEntries = useMemo(() => parseHashManifest(manifestText), [manifestText])
 
-  const matchAlgorithm = (entry: FileHashEntry): string | null => {
-    if (!normalizedExpected) return null
-    if (entry.sha256 === normalizedExpected) return 'SHA-256'
-    if (entry.sha512 === normalizedExpected) return 'SHA-512'
-    if (entry.md5 === normalizedExpected) return 'MD5'
-    if (entry.sha1 === normalizedExpected) return 'SHA-1'
-    return null
-  }
+  const entryVerdicts = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof evaluateFileHashEntry>>()
+    for (const e of entries) {
+      map.set(
+        e.id,
+        evaluateFileHashEntry(e, {
+          manifestEntries,
+          singleExpectedHash: normalizedExpected,
+          selectedManifestIndex: disambigChoices[e.id]
+        })
+      )
+    }
+    return map
+  }, [entries, manifestEntries, normalizedExpected, disambigChoices])
+
+  const summaryCounts = useMemo(() => {
+    let matched = 0
+    let mismatch = 0
+    let unprovided = 0
+    let ambiguous = 0
+    for (const v of entryVerdicts.values()) {
+      if (v.status === 'matched') matched++
+      else if (v.status === 'mismatch') mismatch++
+      else if (v.status === 'ambiguous') ambiguous++
+      else unprovided++
+    }
+    return { matched, mismatch, unprovided, ambiguous }
+  }, [entryVerdicts])
 
   const reportText = useMemo(() => {
     if (!entries.length) return ''
-    return entries
+    const hasExpectation = manifestEntries.length > 0 || Boolean(normalizedExpected)
+    const header = hasExpectation
+      ? `核验汇总：共 ${entries.length} 个文件 · 匹配 ${summaryCounts.matched} · 内容不同 ${summaryCounts.mismatch} · 未提供 ${summaryCounts.unprovided}${summaryCounts.ambiguous > 0 ? ` · 同名待确认 ${summaryCounts.ambiguous}` : ''}`
+      : ''
+    const body = entries
       .map((e) => {
-        const matched = matchAlgorithm(e)
+        const verdict = entryVerdicts.get(e.id)
+        const verdictLine = !hasExpectation || !verdict
+          ? ''
+          : verdict.status === 'matched'
+            ? `校验结论：匹配（${verdict.algorithm} 一致 · 预期 ${verdict.expectedHash}）`
+            : verdict.status === 'mismatch'
+              ? `校验结论：内容不同（预期 ${verdict.expectedHash}）`
+              : verdict.status === 'ambiguous'
+                ? '校验结论：同名待确认（清单存在多个同名预期值）'
+                : '校验结论：未提供预期'
         return [
           `文件：${e.name} (${formatByteCount(e.size)})`,
           `SHA-256: ${e.sha256}`,
           `SHA-512: ${e.sha512}`,
           `SHA-1:   ${e.sha1}`,
           `MD5:     ${e.md5}`,
-          normalizedExpected ? `校验核对：${matched ? `通过 (${matched} 一致)` : '不一致'}` : ''
+          verdictLine
         ]
           .filter(Boolean)
           .join('\n')
       })
       .join('\n\n')
-  }, [entries, normalizedExpected])
+    return header ? `${header}\n\n${body}` : body
+  }, [entries, entryVerdicts, manifestEntries.length, normalizedExpected, summaryCounts])
 
   const pasteExpected = async () => {
     try {
@@ -176,15 +217,25 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
             >
               粘贴校验值
             </Button>
+            <Button
+              size="sm"
+              variant={manifestOpen || manifestEntries.length > 0 ? 'primary' : 'secondary'}
+              icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => setManifestOpen((v) => !v)}
+            >
+              {manifestEntries.length > 0 ? `多行清单 (${manifestEntries.length})` : '多行校验清单'}
+            </Button>
           </div>
           <Button
             size="sm"
             variant="plain"
             icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            disabled={entries.length === 0 && !expectedHash}
+            disabled={entries.length === 0 && !expectedHash && !manifestText}
             onClick={() => {
               setEntries([])
               setExpectedHash('')
+              setManifestText('')
+              setDisambigChoices({})
               setError('')
             }}
           >
@@ -197,8 +248,10 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
           {computing
             ? '正在本地离线计算文件摘要…'
             : entries.length > 0
-              ? `已计算 ${entries.length} 个文件（单文件上限 100 MB，纯离线不上传）`
-              : '支持一次拖入多个文件进行 SHA-256 / SHA-512 / MD5 校验'}
+              ? manifestEntries.length > 0 || normalizedExpected
+                ? `共 ${entries.length} 文件 · 匹配 ${summaryCounts.matched} · 内容不同 ${summaryCounts.mismatch} · 未提供 ${summaryCounts.unprovided}${summaryCounts.ambiguous > 0 ? ` · 同名待确认 ${summaryCounts.ambiguous}` : ''}`
+                : `已计算 ${entries.length} 个文件（单文件上限 100 MB，纯离线不上传）`
+              : '支持一次拖入多个文件，或粘贴多行「SHA-256 + 文件名」清单逐份核对'}
         </span>
       }
       actions={
@@ -214,6 +267,34 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
       }
     >
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+      {manifestOpen && (
+        <div className="shrink-0 border-b border-separator bg-list/50 px-4 py-2.5 space-y-1.5 text-caption">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-primary">
+              多行校验清单（每行「SHA-256 摘要 + 文件名」或「文件名: 摘要」，已解析 {manifestEntries.length} 条）
+            </span>
+            <Button
+              size="xs"
+              variant="plain"
+              onClick={() => {
+                setManifestText('')
+                setDisambigChoices({})
+              }}
+              disabled={!manifestText}
+            >
+              清空清单
+            </Button>
+          </div>
+          <textarea
+            rows={3}
+            value={manifestText}
+            onChange={(e) => setManifestText(e.target.value)}
+            spellCheck={false}
+            placeholder="例如：\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  A.txt\n9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  B.txt"
+            className="w-full p-2 rounded-md border border-separator bg-window font-mono text-caption text-primary resize-none focus:outline-none focus:border-accent"
+          />
+        </div>
+      )}
       <div
         className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-3 transition-colors ${
           draggingOver ? 'bg-accent-soft/20' : 'bg-sidebar/20'
@@ -251,7 +332,9 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
           </div>
         ) : (
           entries.map((entry) => {
-            const matchedAlgo = matchAlgorithm(entry)
+            const verdict = entryVerdicts.get(entry.id)
+            const hasCheck = manifestEntries.length > 0 || Boolean(normalizedExpected)
+            const matchedHash = verdict?.status === 'matched' ? verdict.expectedHash : ''
             const rows: Array<{ algo: string; value: string }> = [
               { algo: 'SHA-256', value: entry.sha256 },
               { algo: 'SHA-512', value: entry.sha512 },
@@ -270,32 +353,56 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
                       {formatByteCount(entry.size)} · 耗时 {entry.elapsedMs} ms
                     </div>
                   </div>
-                  {normalizedExpected && (
-                    <span
-                      className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 px-2.5 py-1 rounded-full text-caption font-semibold ${
-                        matchedAlgo
-                          ? 'bg-success-soft text-success'
-                          : 'bg-danger-soft text-danger'
-                      }`}
-                    >
-                      {matchedAlgo ? (
-                        <>
+                  {hasCheck && verdict && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {verdict.status === 'matched' && (
+                        <span className="inline-flex whitespace-nowrap items-center gap-1.5 px-2.5 py-1 rounded-full text-caption font-semibold bg-success-soft text-success">
                           <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
-                          校验一致 ({matchedAlgo})
-                        </>
-                      ) : (
-                        <>
-                          <XCircle className="w-3.5 h-3.5" strokeWidth={2} />
-                          校验不一致
-                        </>
+                          匹配 ({verdict.algorithm})
+                        </span>
                       )}
-                    </span>
+                      {verdict.status === 'mismatch' && (
+                        <span className="inline-flex whitespace-nowrap items-center gap-1.5 px-2.5 py-1 rounded-full text-caption font-semibold bg-danger-soft text-danger">
+                          <XCircle className="w-3.5 h-3.5" strokeWidth={2} />
+                          内容不同
+                        </span>
+                      )}
+                      {verdict.status === 'unprovided' && (
+                        <span className="inline-flex whitespace-nowrap items-center gap-1.5 px-2.5 py-1 rounded-full text-caption font-semibold bg-subtle text-secondary">
+                          未提供预期
+                        </span>
+                      )}
+                      {verdict.status === 'ambiguous' && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex whitespace-nowrap items-center gap-1 px-2 py-0.5 rounded-full text-caption font-semibold bg-warning-soft text-warning">
+                            <AlertCircle className="w-3.5 h-3.5" strokeWidth={2} />
+                            同名待确认
+                          </span>
+                          <Select
+                            controlSize="sm"
+                            ariaLabel={`选择 ${entry.name} 的预期摘要`}
+                            value={String(disambigChoices[entry.id] ?? '')}
+                            onChange={(e) =>
+                              setDisambigChoices((prev) => ({ ...prev, [entry.id]: Number(e.target.value) }))
+                            }
+                            className="w-40"
+                          >
+                            <option value="">选择清单项…</option>
+                            {verdict.candidates.map((c) => (
+                              <option key={c.index} value={String(c.index)}>
+                                L{c.lineNo}: {c.hash.slice(0, 12)}…
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
                 <div className="space-y-1.5">
                   {rows.map((row) => {
-                    const isMatched = Boolean(normalizedExpected && row.value === normalizedExpected)
+                    const isMatched = Boolean(matchedHash && row.value.toLowerCase() === matchedHash)
                     const copyId = `${entry.id}:${row.algo}`
                     return (
                       <div

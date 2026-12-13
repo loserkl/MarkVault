@@ -722,6 +722,7 @@ export const StandalonePluginHost: React.FC = () => {
           onReadyChange={setScreenshotReady}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
+          activeNoteTitle={noteAvailability.activeNoteTitle ?? null}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
           onOpenPluginCenter={handleOpenPluginCenter}

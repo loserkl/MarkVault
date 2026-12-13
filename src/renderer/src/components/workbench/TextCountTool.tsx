@@ -1,7 +1,8 @@
 // 统计结果随文本变化刷新，分别统计字符和高频词。
 import { useMemo, useState } from 'react'
 import { Check, ClipboardPaste, Copy, Eraser, Hash, Sparkles } from 'lucide-react'
-import { Button } from '../../ui'
+import { toReadingProseText } from '@shared/waveCBuiltinHelpers'
+import { Button, Checkbox, SegmentedControl } from '../../ui'
 import { countPastedText } from '../../utils/everydayTools'
 import { SplitPane } from './SplitPane'
 import {
@@ -22,17 +23,40 @@ Next meeting is on Monday.`
 
 export default function TextCountTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(SAMPLE_TEXT)
-  useInitialToolText(tool.initialText, setSource)
+  const [sourceLabel, setSourceLabel] = useState<string>(() =>
+    tool.initialText
+      ? tool.activeNoteTitle
+        ? `《${tool.activeNoteTitle}》 / 选区`
+        : '笔记选区'
+      : '输入文本'
+  )
+  const [countMode, setCountMode] = useState<'source' | 'prose'>('source')
+  const [includeCodeInProse, setIncludeCodeInProse] = useState(false)
+  useInitialToolText(tool.initialText, (txt) => {
+    setSource(txt)
+    setSourceLabel(tool.activeNoteTitle ? `《${tool.activeNoteTitle}》 / 选区` : '笔记选区')
+  })
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
+
+  const effectiveText = useMemo(
+    () => (countMode === 'prose' ? toReadingProseText(source, includeCodeInProse) : source),
+    [source, countMode, includeCodeInProse]
+  )
 
   const stats = useMemo(() => {
     if (!source) return null
     try {
-      return countPastedText(source)
+      const base = countPastedText(effectiveText)
+      const modeName =
+        countMode === 'prose'
+          ? `阅读正文（去除 Markdown 标记，${includeCodeInProse ? '计入代码' : '不含代码'}）`
+          : 'Markdown 源码（含标记）'
+      const reportWithHeader = `统计范围：${sourceLabel}\n统计口径：${modeName}\n\n${base.text}`
+      return { ...base, text: reportWithHeader, status: `${sourceLabel} · ${modeName} · ${base.status}` }
     } catch {
       return null
     }
-  }, [source])
+  }, [source, effectiveText, countMode, includeCodeInProse, sourceLabel])
 
   const handlePaste = async () => {
     try {
@@ -42,6 +66,7 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
         return
       }
       setSource(text)
+      setSourceLabel('输入文本')
       tool.onToast('已粘贴文本并实时统计', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
@@ -84,11 +109,32 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
           >
             粘贴文本
           </Button>
+          <SegmentedControl<'source' | 'prose'>
+            size="sm"
+            value={countMode}
+            onChange={setCountMode}
+            options={[
+              { value: 'source', label: '源码口径' },
+              { value: 'prose', label: '阅读正文' }
+            ]}
+          />
+          {countMode === 'prose' && (
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer whitespace-nowrap">
+              <Checkbox checked={includeCodeInProse} onChange={(e) => setIncludeCodeInProse(e.target.checked)} />
+              <span>计入代码块</span>
+            </label>
+          )}
+          <span className="px-2 py-0.5 rounded-full bg-subtle text-caption text-secondary">
+            范围：{sourceLabel}
+          </span>
           <Button
             size="sm"
             variant="plain"
             icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => setSource(SAMPLE_TEXT)}
+            onClick={() => {
+              setSource(SAMPLE_TEXT)
+              setSourceLabel('输入文本')
+            }}
           >
             示例
           </Button>
@@ -96,7 +142,10 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
             size="sm"
             variant="plain"
             icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => setSource('')}
+            onClick={() => {
+              setSource('')
+              setSourceLabel('输入文本')
+            }}
             disabled={!source}
           >
             清空
@@ -127,7 +176,10 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
             />
             <textarea
               value={source}
-              onChange={(e) => setSource(e.target.value)}
+              onChange={(e) => {
+                setSource(e.target.value)
+                setSourceLabel('输入文本')
+              }}
               placeholder="输入或粘贴文本"
               className={workbenchFlushProseEditorClass}
             />

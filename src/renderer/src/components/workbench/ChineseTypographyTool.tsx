@@ -4,7 +4,12 @@ import {
   formatChineseTypography,
   type ChineseConvertMode
 } from '@shared/newPlugins'
-import { Button, SegmentedControl } from '../../ui'
+import {
+  computeTypographyLineDiff,
+  splitDocumentSections,
+  stitchSectionIntoDocument
+} from '@shared/waveCBuiltinHelpers'
+import { Button, SegmentedControl, Select } from '../../ui'
 import { SplitPane } from './SplitPane'
 import {
   PaneHeader,
@@ -37,19 +42,48 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
   const [normalizePunctuation, setNormalizePunctuation] = useState(true)
   const [trimWhitespace, setTrimWhitespace] = useState(true)
   const [convertMode, setConvertMode] = useState<ChineseConvertMode>('none')
+  const [showDiff, setShowDiff] = useState(false)
+  const [selectedSectionIdx, setSelectedSectionIdx] = useState<number>(-1)
 
   const { copyText } = useCopyFeedback(props.onToast)
   const { clearWithUndo, undoButton } = useUndoableClear(input, setInput, props.onToast)
 
+  const sections = useMemo(() => splitDocumentSections(input), [input])
+  const isOverLimit = input.length > 500_000
+  const activeSection = useMemo(() => {
+    if (selectedSectionIdx >= 0 && selectedSectionIdx < sections.length) return sections[selectedSectionIdx]
+    if (isOverLimit && sections.length > 0) return sections[0]
+    return null
+  }, [isOverLimit, sections, selectedSectionIdx])
+
+  const targetSlice = activeSection ? input.slice(activeSection.start, activeSection.end) : input
+
   const result = useMemo(
     () =>
-      formatChineseTypography(input, {
+      formatChineseTypography(targetSlice, {
         panguSpacing,
         normalizePunctuation,
         trimWhitespace,
         convertMode
       }),
-    [input, panguSpacing, normalizePunctuation, trimWhitespace, convertMode]
+    [targetSlice, panguSpacing, normalizePunctuation, trimWhitespace, convertMode]
+  )
+
+  // Always stitch processed section back with untouched head/tail so long-doc tail (e.g. END-1213) is NEVER lost!
+  const fullStitchedOutput = useMemo(() => {
+    if (!input) return ''
+    if (activeSection) {
+      return stitchSectionIntoDocument(input, activeSection, result.output)
+    }
+    if (result.truncated && input.length > 500_000) {
+      return `${result.output}${input.slice(500_000)}`
+    }
+    return result.output
+  }, [activeSection, input, result.output, result.truncated])
+
+  const lineDiffs = useMemo(
+    () => (showDiff ? computeTypographyLineDiff(targetSlice, result.output, 60) : []),
+    [showDiff, targetSlice, result.output]
   )
 
   return (
@@ -109,11 +143,38 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
             ]}
           />
           <div className="ml-auto flex items-center gap-1.5">
+            {sections.length > 1 && (
+              <Select
+                controlSize="sm"
+                className="w-44"
+                ariaLabel="选择处理章节"
+                value={String(activeSection ? activeSection.index : -1)}
+                onChange={(e) => setSelectedSectionIdx(Number(e.target.value))}
+              >
+                {!isOverLimit && <option value="-1">整篇处理</option>}
+                {sections.map((s) => (
+                  <option key={s.index} value={String(s.index)}>
+                    仅处理：{s.title}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Button
+              size="sm"
+              variant={showDiff ? 'primary' : 'secondary'}
+              disabled={!input}
+              onClick={() => setShowDiff((v) => !v)}
+            >
+              查看变动 ({result.stats.totalChanges})
+            </Button>
             <Button
               size="sm"
               variant="plain"
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => setInput(SAMPLE_TEXT)}
+              onClick={() => {
+                setInput(SAMPLE_TEXT)
+                setSelectedSectionIdx(-1)
+              }}
             >
               填入示例
             </Button>
@@ -134,17 +195,22 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!result.output || result.output === input}
+            disabled={!fullStitchedOutput || fullStitchedOutput === input}
             icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
-              setInput(result.output)
-              props.onToast('已将结果回填到左侧', 'info')
+              setInput(fullStitchedOutput)
+              props.onToast(
+                activeSection
+                  ? `已将「${activeSection.title}」回填并与其余未处理部分完整拼接`
+                  : '已将结果回填到左侧',
+                'info'
+              )
             }}
           >
-            回填左侧
+            {activeSection ? '回填并保留其余章节' : '回填左侧'}
           </Button>
           <TextResultActions
-            text={result.output}
+            text={fullStitchedOutput}
             title="中文排版结果"
             tool={props}
             language=""
@@ -153,6 +219,23 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
         </>
       }
     >
+      {showDiff && (
+        <div className="shrink-0 max-h-40 overflow-y-auto mv-thin-scroll border-b border-separator bg-list/50 px-4 py-2 space-y-1 text-caption font-mono">
+          <div className="font-sans text-secondary font-medium">
+            受影响范围：{activeSection ? `${activeSection.title}（其余部分原样保留）` : '全文'} · 变更行数 {lineDiffs.length}
+          </div>
+          {lineDiffs.length === 0 ? (
+            <div className="font-sans text-tertiary">当前规则下无内容变动</div>
+          ) : (
+            lineDiffs.map((d) => (
+              <div key={d.lineNo} className="rounded-md border border-separator/60 bg-window px-2 py-1 space-y-0.5">
+                <div className="text-danger">- L{d.lineNo}: {d.before}</div>
+                <div className="text-success">+ L{d.lineNo}: {d.after}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
       <SplitPane
         storageKey="mv:split:chinese-typography"
         defaultRatio={50}

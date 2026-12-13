@@ -1,6 +1,7 @@
 // 优先读取剪贴板中的 HTML，按选项保留链接、图片和格式。
 import React, { useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, FileText, Sparkles } from 'lucide-react'
+import { summarizeRichMarkdown } from '@shared/waveCBuiltinHelpers'
 import { Button, Switch } from '../../ui'
 import { htmlToCleanMarkdown } from '../../utils/everydayTools'
 import { SplitPane } from './SplitPane'
@@ -35,6 +36,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
   const [collapseBlankLines, setCollapseBlankLines] = useState(true)
   const [stripFormatting, setStripFormatting] = useState(false)
   const [sourceKind, setSourceKind] = useState<'html' | 'plain'>('html')
+  const [sourceUrl, setSourceUrl] = useState('')
   const [dismissedError, setDismissedError] = useState('')
 
   const result = useMemo(() => {
@@ -74,6 +76,26 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
     }
   }, [rawHtml, sourceKind, keepLinks, keepImages, collapseBlankLines, stripFormatting])
 
+  const structureSummary = useMemo(
+    () => (result.ok && result.markdown ? summarizeRichMarkdown(result.markdown) : null),
+    [result]
+  )
+
+  const finalMarkdown = useMemo(() => {
+    if (!result.ok || !result.markdown) return ''
+    const url = sourceUrl.trim()
+    if (!url) return result.markdown
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return `${result.markdown}\n\n> 来源：[${parsed.hostname}](${parsed.toString()})`
+      }
+    } catch {
+      // ignore invalid url
+    }
+    return result.markdown
+  }, [result, sourceUrl])
+
   const errorMsg = !result.ok && result.error !== dismissedError ? result.error : ''
 
   const handleRichPasteEvent = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -83,12 +105,16 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       e.preventDefault()
       setSourceKind('html')
       setRawHtml(html)
+      // Extract SourceURL comment if browser/Word provided one, otherwise clear prior URL
+      const srcM = /SourceURL:(https?:\/\/[^\s]+)/i.exec(html)
+      setSourceUrl(srcM ? srcM[1] : '')
       setDismissedError('')
       tool.onToast('已捕获富文本 HTML 并转为干净 Markdown', 'success')
       return
     }
     if (plain && plain.trim()) {
       setSourceKind(/<[a-z][\s\S]*>/i.test(plain) ? 'html' : 'plain')
+      setSourceUrl('')
       setDismissedError('')
     }
   }
@@ -104,6 +130,8 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
             if (html.trim()) {
               setSourceKind('html')
               setRawHtml(html)
+              const srcM = /SourceURL:(https?:\/\/[^\s]+)/i.exec(html)
+              setSourceUrl(srcM ? srcM[1] : '')
               setDismissedError('')
               tool.onToast('已读取富文本 HTML 并转换', 'success')
               return
@@ -118,6 +146,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       }
       setSourceKind(/<[a-z][\s\S]*>/i.test(text) ? 'html' : 'plain')
       setRawHtml(text)
+      setSourceUrl('')
       setDismissedError('')
       tool.onToast('已读取剪贴板文本并整理', 'success')
     } catch {
@@ -190,16 +219,38 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       actions={
         <TextResultActions
           compact
-          text={result.ok ? result.markdown : ''}
+          text={finalMarkdown}
           title="富文本转换笔记"
           tool={tool}
           language=""
-          disabled={!result.ok || !result.markdown}
+          disabled={!result.ok || !finalMarkdown}
           copyLabel="复制 Markdown"
         />
       }
     >
       <WorkbenchErrorBanner error={errorMsg} onDismiss={() => setDismissedError(errorMsg)} />
+      <div className="shrink-0 px-4 py-1.5 border-b border-separator/70 bg-list/40 flex flex-wrap items-center justify-between gap-2 text-caption">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent font-medium">
+            {sourceKind === 'html' ? '本次粘贴为富文本' : '本次粘贴为纯文本'}
+          </span>
+          {structureSummary && (
+            <span className="text-secondary">
+              保留：标题 {structureSummary.headings} · 列表 {structureSummary.listItems} · 链接 {structureSummary.links} · 表格 {structureSummary.tables}
+            </span>
+          )}
+        </div>
+        <label className="flex items-center gap-1.5 min-w-[220px]">
+          <span className="text-tertiary shrink-0">来源链接（可选）:</span>
+          <input
+            type="text"
+            value={sourceUrl}
+            onChange={(e) => setSourceUrl(e.target.value)}
+            placeholder="https://…（留空不附加）"
+            className="flex-1 h-6 px-2 rounded-md border border-separator bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent"
+          />
+        </label>
+      </div>
       <SplitPane
         storageKey="mv:split:rich-paste"
         defaultRatio={45}
@@ -230,7 +281,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
               badge={result.ok && result.markdown ? `${result.markdown.length} 字符` : undefined}
             />
             <CodeBlockViewer
-              code={result.ok ? result.markdown : ''}
+              code={finalMarkdown}
               language="markdown"
               wrap
               emptyText="在左侧粘贴网页或文档内容即可实时转为规范 Markdown"

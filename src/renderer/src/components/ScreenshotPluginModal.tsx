@@ -67,6 +67,7 @@ interface ScreenshotPluginModalProps {
   onReadyChange?: (ready: boolean) => void
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  activeNoteTitle?: string | null
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
@@ -142,6 +143,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   onReadyChange,
   plugins = [],
   hasActiveNote = false,
+  activeNoteTitle = null,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
@@ -968,6 +970,21 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                 >
                   返回
                 </Button>
+                {activeImage.editingPinId && (
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-accent/30 bg-accent-soft/50 text-caption">
+                    <img
+                      src={activeImage.dataUrl}
+                      alt="正在编辑的贴图"
+                      className="h-5 w-7 rounded-sm object-cover border border-separator/70 shrink-0"
+                    />
+                    <span className="font-medium text-primary">编辑已有贴图</span>
+                    {annotations.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-warning-soft text-warning font-medium">
+                        有未应用标注 ({annotations.length})
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="mx-1 h-4 w-px bg-separator-strong" />
                 {TOOL_BUTTONS.map((item) => {
                   const isActive = tool === item.id
@@ -1140,28 +1157,29 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   onClick={() => void handlePinCurrent(false)}
                   icon={<Pin className="h-3.5 w-3.5 text-accent" strokeWidth={2} />}
                 >
-                  {activeImage.editingPinId ? '更新屏幕贴图' : '固定到屏幕'}
+                  {activeImage.editingPinId ? '更新这张贴图' : '固定到屏幕'}
                 </Button>
                 {activeImage.editingPinId && (
                   <Button
-                    variant="plain"
+                    variant="secondary"
                     size="sm"
                     onClick={() => void handlePinCurrent(true)}
                   >
-                    另存为新贴图
+                    另存贴图
                   </Button>
                 )}
                 <Button
                   variant="secondary"
                   size="sm"
                   disabled={!hasActiveNote}
+                  title={hasActiveNote ? `将当前标注结果插入${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}` : '请先在主窗口打开或解锁一篇笔记'}
                   onClick={() => {
                     const url = exportCompositeDataUrl()
                     if (url) void handleInsertDataUrlToNote(url)
                   }}
                   icon={<FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
                 >
-                  插入笔记
+                  {activeNoteTitle ? `将当前标注插入《${activeNoteTitle}》` : '将当前标注插入…'}
                 </Button>
                 <Button
                   variant="plain"

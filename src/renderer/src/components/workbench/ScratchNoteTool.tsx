@@ -1,6 +1,6 @@
 // 随手记直接读写当前笔记仓库的「随手记」目录，与主软件和 Git 同步完全一致；未打开仓库时降级到本机草稿。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckSquare, Clock, Eraser, ExternalLink, Plus, StickyNote, Trash2 } from 'lucide-react'
+import { CheckSquare, Clock, Eraser, ExternalLink, Plus, RefreshCw, StickyNote, Trash2 } from 'lucide-react'
 import { Button, IconButton } from '../../ui'
 import { SplitPane } from './SplitPane'
 import {
@@ -91,6 +91,9 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
   const [activeId, setActiveId] = useState<string>(() => pads[0]?.id ?? '')
   const [savedAt, setSavedAt] = useState<number>(Date.now())
   const [syncing, setSyncing] = useState<boolean>(false)
+  const [failedPadErrors, setFailedPadErrors] = useState<Record<string, string>>({})
+  // Isolate unsaved pending edits by source vaultPath so fast vault switch A -> B NEVER leaks A's draft into B!
+  const vaultStashRef = useRef<Map<string, ScratchPadItem[]>>(new Map())
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const folderIdRef = useRef<string | null>(null)
   const vaultPathRef = useRef<string | null>(null)
@@ -153,7 +156,8 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
       if (!target) return null
       dirtyPadIdsRef.current.delete(padId)
 
-      if (!vaultPathRef.current) {
+      const targetVault = vaultPathRef.current
+      if (!targetVault) {
         try {
           const snapshot = padsRef.current.slice(0, 30).map((p) => ({
             id: p.id,
@@ -162,59 +166,89 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
             updatedAt: p.updatedAt
           }))
           localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
-          if (mountedRef.current) setSavedAt(Date.now())
+          if (mountedRef.current) {
+            setSavedAt(Date.now())
+            setFailedPadErrors((prev) => {
+              if (!prev[padId]) return prev
+              const next = { ...prev }
+              delete next[padId]
+              return next
+            })
+          }
         } catch {
           // ignore quota error
         }
         return null
       }
 
-      if (target.noteId) {
-        const updated = await window.api.updateNote(target.noteId, {
-          title: target.title || '未命名便签',
+      try {
+        if (target.noteId) {
+          const updated = await window.api.updateNote(target.noteId, {
+            title: target.title || '未命名便签',
+            contentMd: target.content
+          })
+          if (mountedRef.current) {
+            setSavedAt(updated.updatedAt || Date.now())
+            setFailedPadErrors((prev) => {
+              if (!prev[padId]) return prev
+              const next = { ...prev }
+              delete next[padId]
+              return next
+            })
+          }
+          return updated.id
+        }
+
+        if (!target.content.trim()) return null
+
+        const folderId = await ensureScratchFolderId()
+        if (!folderId) return null
+        const created = await window.api.createNote({
+          folderId,
+          title: target.title || deriveScratchTitle(target.content),
           contentMd: target.content
         })
         if (mountedRef.current) {
-          setSavedAt(updated.updatedAt || Date.now())
-        }
-        return updated.id
-      }
-
-      if (!target.content.trim()) return null
-
-      const folderId = await ensureScratchFolderId()
-      if (!folderId) return null
-      const created = await window.api.createNote({
-        folderId,
-        title: target.title || deriveScratchTitle(target.content),
-        contentMd: target.content
-      })
-      if (mountedRef.current) {
-        const typedDuringCreate = dirtyPadIdsRef.current.has(padId)
-        if (typedDuringCreate) {
-          dirtyPadIdsRef.current.delete(padId)
-          dirtyPadIdsRef.current.add(created.id)
-        }
-        setPads((prev) =>
-          prev.map((p) =>
-            p.id === padId
-              ? {
-                  ...p,
-                  id: created.id,
-                  noteId: created.id,
-                  title: typedDuringCreate ? p.title : created.title,
-                  updatedAt: typedDuringCreate ? p.updatedAt : created.updatedAt,
-                  loaded: true
-                }
-              : p
+          const typedDuringCreate = dirtyPadIdsRef.current.has(padId)
+          if (typedDuringCreate) {
+            dirtyPadIdsRef.current.delete(padId)
+            dirtyPadIdsRef.current.add(created.id)
+          }
+          setPads((prev) =>
+            prev.map((p) =>
+              p.id === padId
+                ? {
+                    ...p,
+                    id: created.id,
+                    noteId: created.id,
+                    title: typedDuringCreate ? p.title : created.title,
+                    updatedAt: typedDuringCreate ? p.updatedAt : created.updatedAt,
+                    loaded: true
+                  }
+                : p
+            )
           )
-        )
-        if (activeIdRef.current === padId) {
-          setActiveId(created.id)
+          if (activeIdRef.current === padId) {
+            setActiveId(created.id)
+          }
+          setSavedAt(created.updatedAt || Date.now())
+          setFailedPadErrors((prev) => {
+            if (!prev[padId]) return prev
+            const next = { ...prev }
+            delete next[padId]
+            return next
+          })
         }
-        setSavedAt(created.updatedAt || Date.now())
+        return created.id
+      } catch (err) {
+        // Re-mark dirty and record per-pad error so user can retry without creating a duplicate note
+        dirtyPadIdsRef.current.add(padId)
+        const msg = err instanceof Error ? err.message : String(err)
+        if (mountedRef.current) {
+          setFailedPadErrors((prev) => ({ ...prev, [padId]: msg }))
+        }
+        throw err
       }
-      return created.id
     },
     [ensureScratchFolderId]
   )
@@ -266,9 +300,20 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
     try {
       const stats = await window.api.getVaultStats()
       if (!mountedRef.current) return
+      const prevVault = vaultPathRef.current
       const nextVault = stats?.vaultPath ?? null
-      if (nextVault !== vaultPathRef.current) {
+      const vaultChanged = prevVault !== nextVault
+      if (vaultChanged) {
+        // Stash any unsaved dirty pads under the exact source vault so switching A -> B never leaks A's text into B
+        if (prevVault && dirtyPadIdsRef.current.size > 0) {
+          const dirtyPads = padsRef.current.filter((p) => dirtyPadIdsRef.current.has(p.id))
+          if (dirtyPads.length > 0) {
+            vaultStashRef.current.set(prevVault, dirtyPads)
+          }
+          dirtyPadIdsRef.current.clear()
+        }
         folderIdRef.current = null
+        setFailedPadErrors({})
       }
       vaultPathRef.current = nextVault
       setVaultPath(nextVault)
@@ -334,9 +379,20 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
       if (!mountedRef.current) return
 
       const prevById = new Map(padsRef.current.map((p) => [p.id, p]))
-      const unsavedDrafts = padsRef.current.filter(
-        (p) => p.noteId === null && (p.content.trim().length > 0 || dirtyPadIdsRef.current.has(p.id))
-      )
+      // Restore stashed dirty edits belonging strictly to nextVault (never from another vault!)
+      const stashedForThisVault = vaultStashRef.current.get(nextVault) ?? []
+      if (stashedForThisVault.length > 0) {
+        vaultStashRef.current.delete(nextVault)
+        for (const sp of stashedForThisVault) {
+          prevById.set(sp.id, sp)
+          dirtyPadIdsRef.current.add(sp.id)
+        }
+      }
+      const unsavedDrafts = vaultChanged
+        ? stashedForThisVault.filter((p) => p.noteId === null && p.content.trim().length > 0)
+        : padsRef.current.filter(
+            (p) => p.noteId === null && (p.content.trim().length > 0 || dirtyPadIdsRef.current.has(p.id))
+          )
       const mapped: ScratchPadItem[] = summaries
         .filter((s) => !s.isLocked)
         .map((s) => {
@@ -489,16 +545,21 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
     return { chars, lines }
   }, [activePad?.content])
 
+  const vaultDisplayName = useMemo(() => {
+    if (!vaultPath) return '本机草稿'
+    const clean = vaultPath.replace(/[\\/]+$/, '')
+    const base = clean.split(/[\\/]/).pop() || clean
+    return `${base} / ${SCRATCH_FOLDER_NAME}`
+  }, [vaultPath])
+
+  const activeSaveError = activePad ? failedPadErrors[activePad.id] : undefined
+
   return (
     <WorkbenchLayout
       {...tool}
       flush
       title="随手记"
-      subtitle={
-        vaultPath
-          ? `与主软件共用笔记库（目录：${SCRATCH_FOLDER_NAME}），实时保存并支持 Git 同步`
-          : '未打开笔记仓库，当前暂存本机草稿'
-      }
+      subtitle={`存储目标：${vaultDisplayName}`}
       icon={<StickyNote className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onCopyResult={() => {
         if (activePad?.content) void copyText(activePad.content, 'pad', '已复制当前便签')
@@ -563,23 +624,35 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
       statusBar={
         <span className="truncate">
           {stats.chars} 字 · {stats.lines} 行 ·{' '}
-          {vaultPath
-            ? syncing
-              ? '正在同步至主笔记库…'
-              : `已存至主库「${SCRATCH_FOLDER_NAME}」(${formatStamp(savedAt)})`
-            : `本机已自动保存 (${formatStamp(savedAt)})`}
+          {activeSaveError
+            ? `保存失败（${activeSaveError}），尚未写入 ${vaultDisplayName}`
+            : dirtyPadIdsRef.current.size > 0 || syncing
+              ? `正在同步至 ${vaultDisplayName}…`
+              : `已存至 ${vaultDisplayName} (${formatStamp(savedAt)})`}
         </span>
       }
       actions={
-        <TextResultActions
-          compact
-          text={activePad?.content ?? ''}
-          title={activePad?.title || '随手记'}
-          tool={tool}
-          language=""
-          disabled={!activePad?.content.trim()}
-          copyLabel="复制内容"
-        />
+        <>
+          {activePad && activeSaveError && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void flushPendingSaves()}
+            >
+              重试保存此条
+            </Button>
+          )}
+          <TextResultActions
+            compact
+            text={activePad?.content ?? ''}
+            title={activePad?.title || '随手记'}
+            tool={tool}
+            language=""
+            disabled={!activePad?.content.trim()}
+            copyLabel="复制内容"
+          />
+        </>
       }
     >
       <SplitPane

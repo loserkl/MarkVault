@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   Eraser,
+  FileInput,
   FileUp,
   Trash2
 } from 'lucide-react'
@@ -50,6 +51,9 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
   const [radius, setRadius] = useState(8)
   const [bgStyle, setBgStyle] = useState<BgStyle>('white')
   const [output, setOutput] = useState<{ blob: Blob; url: string; width: number; height: number } | null>(null)
+  const [rendering, setRendering] = useState(false)
+  const [insertConfirmOpen, setInsertConfirmOpen] = useState(false)
+  const [inserting, setInserting] = useState(false)
   const [copiedImg, setCopiedImg] = useState(false)
   const [error, setError] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
@@ -147,11 +151,43 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       }
     }
     window.addEventListener('paste', onPaste)
-    return () => window.removeEventListener('paste', onPaste)
+    const handleInsertStitchedToNote = async () => {
+    if (!output || rendering || inserting || !tool.hasActiveNote) return
+    setInserting(true)
+    setError('')
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || '').replace(/^data:[^;]+;base64,/, ''))
+        reader.onerror = () => reject(new Error('读取拼图数据失败'))
+        reader.readAsDataURL(output.blob)
+      })
+      const fileName = `stitched-${frames.length}p-${output.width}x${output.height}.png`
+      const res = await window.api.insertPluginWithAttachments({
+        requestId: `stitch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        markdownTemplate: `\n![拼图（${frames.length} 张 · ${output.width}×${output.height}）]({{STITCH_IMG}})\n`,
+        attachments: [{ placeholder: '{{STITCH_IMG}}', dataBase64, fileName, mimeType: 'image/png' }]
+      })
+      if (!res.ok) {
+        setError(res.error || '插入拼图失败（未产生多余附件，仍可下载）')
+        return
+      }
+      setInsertConfirmOpen(false)
+      tool.onToast(`已将拼图插入${tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}`, 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '插入拼图失败'))
+    } finally {
+      setInserting(false)
+    }
+  }
+
+  return () => window.removeEventListener('paste', onPaste)
   }, [addFiles, pasteFromSystemClipboard])
 
   useEffect(() => {
     if (frames.length === 0) {
+      setRendering(false)
+      setInsertConfirmOpen(false)
       setOutput((prev) => {
         if (prev?.url) URL.revokeObjectURL(prev.url)
         return null
@@ -159,6 +195,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       return
     }
     let cancelled = false
+    setRendering(true)
     const timer = window.setTimeout(() => {
       try {
         const rects: Array<{ frame: StitchFrame; x: number; y: number; w: number; h: number }> = []
@@ -271,6 +308,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
         canvas.toBlob((blob) => {
           canvas.width = canvas.height = 0
           if (cancelled) return
+          setRendering(false)
           if (!blob) {
             setError('生成拼接图片失败，请减少图片数量或间距')
             return
@@ -283,10 +321,43 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
           setError('')
         }, 'image/png')
       } catch (err) {
-        if (!cancelled) setError(formatWorkbenchError(err, '拼接图片失败'))
+        if (!cancelled) {
+          setRendering(false)
+          setError(formatWorkbenchError(err, '拼接图片失败'))
+        }
       }
     }, 90)
-    return () => {
+    const handleInsertStitchedToNote = async () => {
+    if (!output || rendering || inserting || !tool.hasActiveNote) return
+    setInserting(true)
+    setError('')
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || '').replace(/^data:[^;]+;base64,/, ''))
+        reader.onerror = () => reject(new Error('读取拼图数据失败'))
+        reader.readAsDataURL(output.blob)
+      })
+      const fileName = `stitched-${frames.length}p-${output.width}x${output.height}.png`
+      const res = await window.api.insertPluginWithAttachments({
+        requestId: `stitch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        markdownTemplate: `\n![拼图（${frames.length} 张 · ${output.width}×${output.height}）]({{STITCH_IMG}})\n`,
+        attachments: [{ placeholder: '{{STITCH_IMG}}', dataBase64, fileName, mimeType: 'image/png' }]
+      })
+      if (!res.ok) {
+        setError(res.error || '插入拼图失败（未产生多余附件，仍可下载）')
+        return
+      }
+      setInsertConfirmOpen(false)
+      tool.onToast(`已将拼图插入${tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}`, 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '插入拼图失败'))
+    } finally {
+      setInserting(false)
+    }
+  }
+
+  return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
@@ -343,6 +414,36 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       tool.onToast('已复制拼接图到剪贴板', 'success')
     } catch {
       tool.onToast('复制图片失败，请尝试下载 PNG', 'error')
+    }
+  }
+
+  const handleInsertStitchedToNote = async () => {
+    if (!output || rendering || inserting || !tool.hasActiveNote) return
+    setInserting(true)
+    setError('')
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || '').replace(/^data:[^;]+;base64,/, ''))
+        reader.onerror = () => reject(new Error('读取拼图数据失败'))
+        reader.readAsDataURL(output.blob)
+      })
+      const fileName = `stitched-${frames.length}p-${output.width}x${output.height}.png`
+      const res = await window.api.insertPluginWithAttachments({
+        requestId: `stitch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        markdownTemplate: `\n![拼图（${frames.length} 张 · ${output.width}×${output.height}）]({{STITCH_IMG}})\n`,
+        attachments: [{ placeholder: '{{STITCH_IMG}}', dataBase64, fileName, mimeType: 'image/png' }]
+      })
+      if (!res.ok) {
+        setError(res.error || '插入拼图失败（未产生多余附件，仍可下载）')
+        return
+      }
+      setInsertConfirmOpen(false)
+      tool.onToast(`已将拼图插入${tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}`, 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '插入拼图失败'))
+    } finally {
+      setInserting(false)
     }
   }
 
@@ -468,7 +569,8 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
         <>
           <Button
             size="sm"
-            disabled={!output}
+            variant="secondary"
+            disabled={!output || rendering}
             icon={
               copiedImg ? (
                 <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
@@ -482,8 +584,18 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
           </Button>
           <Button
             size="sm"
+            variant="secondary"
+            disabled={!output || rendering || !tool.hasActiveNote}
+            title={tool.hasActiveNote ? '预览最终尺寸并将拼图作为单一附件插入笔记' : '请先在主窗口打开或解锁一篇笔记'}
+            icon={<FileInput className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => setInsertConfirmOpen((v) => !v)}
+          >
+            将拼图插入…
+          </Button>
+          <Button
+            size="sm"
             variant="primary"
-            disabled={!output}
+            disabled={!output || rendering}
             icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => output && downloadLocalFile(output.blob, `stitched-${Date.now()}.png`)}
           >
@@ -493,6 +605,31 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       }
     >
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+      {insertConfirmOpen && output && (
+        <div className="shrink-0 border-b border-accent/30 bg-accent-soft/40 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-caption">
+          <div className="flex flex-wrap items-center gap-2 text-primary">
+            <span className="font-semibold">
+              将生成 1 张附件（{frames.length} 张按当前顺序拼接 · {output.width}×{output.height} px · {formatByteCount(output.blob.size)}）
+            </span>
+            <span className="text-secondary">
+              目标：{tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button size="xs" variant="secondary" disabled={inserting} onClick={() => setInsertConfirmOpen(false)}>
+              取消
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={inserting || rendering || !tool.hasActiveNote}
+              onClick={() => void handleInsertStitchedToNote()}
+            >
+              {inserting ? '插入中…' : tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '确认插入'}
+            </Button>
+          </div>
+        </div>
+      )}
       <SplitPane
         storageKey="mv:split:image-stitch"
         defaultRatio={36}

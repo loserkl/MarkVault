@@ -2,11 +2,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, BellOff, Check, Clock, Pause, Play, Plus, RotateCcw, Sparkles, Timer, Trash2 } from 'lucide-react'
 import {
-  buildFocusReviewMarkdown,
-  formatPomodoroClock,
-  type FocusSessionRecord
+  formatPomodoroClock
 } from '@shared/newPlugins'
-import { Button, IconButton, SegmentedControl, TextField } from '../../ui'
+import {
+  buildScopedFocusReview,
+  filterFocusSessionsByNote,
+  type ScopedFocusSession
+} from '@shared/waveCBuiltinHelpers'
+import type { NoteSummary } from '@shared/types'
+import { Button, IconButton, SegmentedControl, Select, TextField } from '../../ui'
 import { SplitPane } from './SplitPane'
 import { PaneHeader, TextResultActions, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
@@ -95,13 +99,16 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
   const [running, setRunning] = useState(false)
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [currentTask, setCurrentTask] = useState('')
+  const [vaultNotes, setVaultNotes] = useState<NoteSummary[]>([])
+  const [linkedNoteId, setLinkedNoteId] = useState<string>('')
+  const [filterNoteId, setFilterNoteId] = useState<string>('all')
   const [laps, setLaps] = useState<string[]>([])
-  const [clearedBackup, setClearedBackup] = useState<FocusSessionRecord[] | null>(null)
-  const [sessions, setSessions] = useState<FocusSessionRecord[]>(() => {
+  const [clearedBackup, setClearedBackup] = useState<ScopedFocusSession[] | null>(null)
+  const [sessions, setSessions] = useState<ScopedFocusSession[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY)
       if (!raw) return []
-      const parsed = JSON.parse(raw) as { date?: string; sessions?: FocusSessionRecord[] }
+      const parsed = JSON.parse(raw) as { date?: string; sessions?: ScopedFocusSession[] }
       if (parsed.date === todayKey() && Array.isArray(parsed.sessions)) {
         return parsed.sessions
       }
@@ -110,6 +117,27 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       return []
     }
   })
+
+  useEffect(() => {
+    let live = true
+    void window.api
+      .listNotes?.({ sortBy: 'updated_at', sortDir: 'desc', limit: 60 })
+      .then((list) => {
+        if (live && Array.isArray(list)) setVaultNotes(list.filter((n) => !n.isDeleted && !n.isLocked))
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const linkedNoteTitle = useMemo(() => {
+    if (!linkedNoteId) return null
+    return vaultNotes.find((n) => n.id === linkedNoteId)?.title || null
+  }, [linkedNoteId, vaultNotes])
+
+  const linkedNoteRef = useRef<{ id: string | null; title: string | null }>({ id: null, title: null })
+  linkedNoteRef.current = { id: linkedNoteId || null, title: linkedNoteTitle }
 
   const totalSec = useMemo(() => {
     if (mode === 'pomodoro') return PHASE_PRESETS[phase].minutes * 60
@@ -201,11 +229,13 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
         }
         if (mode === 'pomodoro' && phase === 'focus') {
           const mins = PHASE_PRESETS.focus.minutes
-          const record: FocusSessionRecord = {
+          const record: ScopedFocusSession = {
             id: `focus-${Date.now()}`,
             task: currentTaskRef.current.trim() || '深度专注',
             minutes: mins,
-            finishedAt: nowTimeLabel()
+            finishedAt: nowTimeLabel(),
+            linkedNoteId: linkedNoteRef.current.id,
+            linkedNoteTitle: linkedNoteRef.current.title
           }
           setClearedBackup(null)
           setSessions((list) => [record, ...list].slice(0, MAX_FOCUS_SESSIONS))
@@ -280,30 +310,56 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
 
   const addManualSession = useCallback(() => {
     const mins = mode === 'pomodoro' ? PHASE_PRESETS.focus.minutes : Math.max(1, customMinutes)
-    const record: FocusSessionRecord = {
+    const record: ScopedFocusSession = {
       id: `focus-${Date.now()}`,
       task: currentTask.trim() || '自由专注',
       minutes: mins,
-      finishedAt: nowTimeLabel()
+      finishedAt: nowTimeLabel(),
+      linkedNoteId: linkedNoteId || null,
+      linkedNoteTitle: linkedNoteTitle
     }
     setClearedBackup(null)
     setSessions((list) => [record, ...list].slice(0, MAX_FOCUS_SESSIONS))
     props.onToast(`已记录「${record.task}」${mins} 分钟`, 'success')
-  }, [mode, customMinutes, currentTask, props])
+  }, [mode, customMinutes, currentTask, linkedNoteId, linkedNoteTitle, props])
 
   const progressPct = useMemo(() => {
     if (mode === 'stopwatch' || totalSec <= 0) return 0
     return Math.min(100, Math.max(0, Math.round(((totalSec - remainingSec) / totalSec) * 100)))
   }, [mode, totalSec, remainingSec])
 
+  const filteredSessions = useMemo(
+    () => filterFocusSessionsByNote(sessions, filterNoteId),
+    [sessions, filterNoteId]
+  )
+
+  const filterNoteTitle = useMemo(() => {
+    if (filterNoteId === 'all') return null
+    return (
+      vaultNotes.find((n) => n.id === filterNoteId)?.title ||
+      sessions.find((s) => s.linkedNoteId === filterNoteId)?.linkedNoteTitle ||
+      '已关联项目'
+    )
+  }, [filterNoteId, sessions, vaultNotes])
+
+  const filterOptions = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const s of sessions) {
+      if (s.linkedNoteId) {
+        map.set(s.linkedNoteId, vaultNotes.find((n) => n.id === s.linkedNoteId)?.title || s.linkedNoteTitle || '已删除笔记')
+      }
+    }
+    return Array.from(map.entries())
+  }, [sessions, vaultNotes])
+
   const totalFocusMinutes = useMemo(
-    () => sessions.reduce((sum, item) => sum + item.minutes, 0),
-    [sessions]
+    () => filteredSessions.reduce((sum, item) => sum + item.minutes, 0),
+    [filteredSessions]
   )
 
   const reviewMarkdown = useMemo(
-    () => buildFocusReviewMarkdown(sessions, todayKey()),
-    [sessions]
+    () => buildScopedFocusReview(filteredSessions, todayKey(), filterNoteTitle),
+    [filteredSessions, filterNoteTitle]
   )
 
   return (
@@ -362,18 +418,19 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       }
       statusBar={
         <span className="truncate">
-          今日完成 {sessions.length} 次专注 · 累计 {totalFocusMinutes} 分钟 · 空格或 Cmd/Ctrl+Enter 开始/暂停
+          {filterNoteTitle ? `筛选「${filterNoteTitle}」：` : '今日累计：'}
+          {filteredSessions.length} 次专注 · 合计 {totalFocusMinutes} 分钟 · 空格或 Cmd/Ctrl+Enter 开始/暂停
         </span>
       }
       actions={
         <TextResultActions
           text={reviewMarkdown}
-          title={`专注复盘 ${todayKey()}`}
+          title={filterNoteTitle ? `专注复盘 · ${filterNoteTitle}` : `专注复盘 ${todayKey()}`}
           tool={props}
           language=""
           compact
-          copyLabel="复制今日复盘"
-          disabled={sessions.length === 0}
+          copyLabel={filterNoteTitle ? `复制「${filterNoteTitle}」复盘` : '复制今日复盘'}
+          disabled={filteredSessions.length === 0}
         />
       }
     >
@@ -385,13 +442,32 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
         stackBelowPx={600}
         first={
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 flex flex-col items-center justify-between gap-4 bg-window">
-            <div className="w-full max-w-md flex items-center gap-2">
+            <div className="w-full max-w-md space-y-2">
               <TextField
                 value={currentTask}
                 onChange={(e) => setCurrentTask(e.target.value)}
                 placeholder="写下此刻要专注的一件事（例如：完成接口联调与文档整理）"
-                className="flex-1"
+                className="w-full"
               />
+              {vaultNotes.length > 0 && (
+                <div className="flex items-center gap-2 text-caption text-secondary">
+                  <span className="shrink-0">关联笔记（可选）：</span>
+                  <Select
+                    controlSize="sm"
+                    className="flex-1"
+                    ariaLabel="关联项目笔记"
+                    value={linkedNoteId}
+                    onChange={(e) => setLinkedNoteId(e.target.value)}
+                  >
+                    <option value="">自由计时（不关联特定笔记）</option>
+                    {vaultNotes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.title || '无标题笔记'}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col items-center justify-center py-4 gap-3 w-full">
@@ -487,9 +563,29 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
         second={
           <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
             <PaneHeader
-              title={mode === 'stopwatch' && laps.length > 0 ? `计次记录 (${laps.length})` : `今日专注记录 (${sessions.length})`}
+              title={
+                mode === 'stopwatch' && laps.length > 0
+                  ? `计次记录 (${laps.length})`
+                  : `今日专注记录 (${filteredSessions.length}/${sessions.length})`
+              }
               actions={
                 <>
+                  {filterOptions.length > 0 && (
+                    <Select
+                      controlSize="sm"
+                      className="w-32"
+                      ariaLabel="按关联笔记筛选专注记录"
+                      value={filterNoteId}
+                      onChange={(e) => setFilterNoteId(e.target.value)}
+                    >
+                      <option value="all">全部 ({sessions.length})</option>
+                      {filterOptions.map(([id, title]) => (
+                        <option key={id} value={id}>
+                          《{title}》
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   {clearedBackup && clearedBackup.length > 0 && (
                     <Button
                       size="xs"
@@ -542,13 +638,15 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                     <span>{lap}</span>
                   </div>
                 ))
-              ) : sessions.length === 0 ? (
+              ) : filteredSessions.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 gap-2 text-tertiary">
                   <Sparkles className="w-5 h-5 opacity-60" strokeWidth={1.75} />
-                  <div className="text-footnote text-secondary">今日暂无专注记录</div>
+                  <div className="text-footnote text-secondary">
+                    {sessions.length > 0 ? '该筛选条件下暂无专注记录' : '今日暂无专注记录'}
+                  </div>
                 </div>
               ) : (
-                sessions.map((item) => (
+                filteredSessions.map((item) => (
                   <div
                     key={item.id}
                     className="px-3 py-2 rounded-lg bg-subtle/70 border border-separator flex items-center justify-between gap-2"
@@ -557,8 +655,9 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                       <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
                       <div className="min-w-0">
                         <div className="text-footnote text-primary truncate">{item.task}</div>
-                        <div className="text-caption text-tertiary tabular-nums">
+                        <div className="text-caption text-tertiary tabular-nums truncate">
                           {item.finishedAt} · {item.minutes} 分钟
+                          {item.linkedNoteTitle ? ` · 《${item.linkedNoteTitle}》` : ''}
                         </div>
                       </div>
                     </div>

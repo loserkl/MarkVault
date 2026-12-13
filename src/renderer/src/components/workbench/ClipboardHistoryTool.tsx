@@ -169,6 +169,8 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const [draft, setDraft] = useState('')
   const [imgZoom100, setImgZoom100] = useState(false)
   const [fullImages, setFullImages] = useState<Record<string, string>>({})
+  const [failedFullImageIds, setFailedFullImageIds] = useState<Set<string>>(() => new Set())
+  const [insertingImage, setInsertingImage] = useState(false)
   const [docVisible, setDocVisible] = useState(() =>
     typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
   )
@@ -360,6 +362,31 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     })
   }, [])
 
+  const retryFetchFullImage = useCallback(async (id: string): Promise<string | null> => {
+    setFailedFullImageIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+    try {
+      const fullDataUrl = await window.api.getClipboardHistoryImage?.(id)
+      if (!fullDataUrl) {
+        setFailedFullImageIds((prev) => new Set(prev).add(id))
+        return null
+      }
+      setFullImages((prev) => {
+        const nextEntries = Object.entries(prev).slice(-3)
+        nextEntries.push([id, fullDataUrl])
+        return Object.fromEntries(nextEntries)
+      })
+      return fullDataUrl
+    } catch {
+      setFailedFullImageIds((prev) => new Set(prev).add(id))
+      return null
+    }
+  }, [])
+
   useEffect(() => {
     if (!isWindowVisible || !selectedImageId || cachedSelectedFullImage) {
       return
@@ -369,9 +396,19 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     void window.api
       .getClipboardHistoryImage?.(selectedImageId)
       .then((fullDataUrl) => {
-        if (!active || seq !== fullImageFetchSeqRef.current || !isWindowVisibleRef.current || !fullDataUrl) {
+        if (!active || seq !== fullImageFetchSeqRef.current || !isWindowVisibleRef.current) {
           return
         }
+        if (!fullDataUrl) {
+          setFailedFullImageIds((prev) => new Set(prev).add(selectedImageId))
+          return
+        }
+        setFailedFullImageIds((prev) => {
+          if (!prev.has(selectedImageId)) return prev
+          const next = new Set(prev)
+          next.delete(selectedImageId)
+          return next
+        })
         setFullImages((prev) => {
           if (prev[selectedImageId] === fullDataUrl) {
             return prev
@@ -381,7 +418,11 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           return Object.fromEntries(nextEntries)
         })
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (active && seq === fullImageFetchSeqRef.current) {
+          setFailedFullImageIds((prev) => new Set(prev).add(selectedImageId))
+        }
+      })
     return () => {
       active = false
     }
@@ -389,16 +430,54 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
 
   const handleDownloadSelectedImage = useCallback(async (item: BackgroundClipboardEntry) => {
     try {
-      const fullSrc =
-        fullImages[item.id] ??
-        (await window.api.getClipboardHistoryImage?.(item.id)) ??
-        item.value
+      const fullSrc = fullImages[item.id] ?? (await retryFetchFullImage(item.id))
+      if (!fullSrc) {
+        setError('原始图片暂未能读回（为防止质量下降，不会把缩略图当原图保存），请点击「重新读取原图」重试')
+        return
+      }
       const ext = fullSrc.startsWith('data:image/jpeg') ? 'jpg' : 'png'
       downloadLocalFile(imageUrlToBlob(fullSrc), `clipboard-${item.savedAt}.${ext}`)
     } catch (err) {
       setError(formatWorkbenchError(err, '保存图片失败'))
     }
-  }, [fullImages])
+  }, [fullImages, retryFetchFullImage])
+
+  const handleInsertSelectedImageToNote = useCallback(async (item: BackgroundClipboardEntry) => {
+    if (!tool.hasActiveNote || insertingImage) return
+    setInsertingImage(true)
+    setError('')
+    try {
+      const fullSrc = fullImages[item.id] ?? (await retryFetchFullImage(item.id))
+      if (!fullSrc) {
+        setError('原始图片暂未能读回（不会用缩略图替代原图写入笔记），请重试或选择其他条目')
+        return
+      }
+      const mimeMatch = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(fullSrc)
+      const mimeType = mimeMatch ? mimeMatch[1] : 'image/png'
+      const ext = mimeType.includes('jpeg') ? 'jpg' : mimeType.includes('webp') ? 'webp' : 'png'
+      const res = await window.api.insertPluginWithAttachments({
+        requestId: `clip-img-${item.id}-${Date.now()}`,
+        markdownTemplate: `\n![剪贴板图片]({{CLIP_IMG}})\n`,
+        attachments: [
+          {
+            placeholder: '{{CLIP_IMG}}',
+            dataBase64: fullSrc.replace(/^data:[^;]+;base64,/, ''),
+            fileName: `clipboard-${item.savedAt}.${ext}`,
+            mimeType
+          }
+        ]
+      })
+      if (!res.ok) {
+        setError(res.error || '插入图片失败')
+        return
+      }
+      tool.onToast(`已将原图插入${tool.activeNoteTitle ? `《${tool.activeNoteTitle}》` : '当前笔记'}`, 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '插入图片失败'))
+    } finally {
+      setInsertingImage(false)
+    }
+  }, [fullImages, insertingImage, retryFetchFullImage, tool])
 
   const selectEntry = useCallback((item: BackgroundClipboardEntry | null) => {
     setChosenId(item?.id ?? null)
@@ -860,9 +939,27 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 void handleDownloadSelectedImage(selected)
               }}
             >
-              保存图片
+              保存原图
             </Button>
+            {failedFullImageIds.has(selected.id) && (
+              <Button
+                size="xs"
+                variant="secondary"
+                icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={() => void retryFetchFullImage(selected.id)}
+              >
+                重新读取原图
+              </Button>
+            )}
           </div>
+          {failedFullImageIds.has(selected.id) && (
+            <div className="shrink-0 px-3 py-1.5 border-b border-warning/40 bg-warning-soft/60 text-caption text-warning flex items-center justify-between gap-2">
+              <span>原始图片暂未能读回，当前仅展示缩略图（不会将缩略图当原图保存）</span>
+              <Button size="xs" variant="secondary" onClick={() => void retryFetchFullImage(selected.id)}>
+                重取此条
+              </Button>
+            </div>
+          )}
           <div
             className={`flex-1 min-h-0 overflow-auto mv-thin-scroll p-4 bg-subtle/50 flex ${
               imgZoom100 ? '' : 'items-center justify-center'
@@ -1051,17 +1148,58 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         )
       }
       actions={
-        isStandalone && viewStyle === 'winv' ? undefined : (
+        isStandalone && viewStyle === 'winv' ? (
+          selected ? (
+            <>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={selected.kind === 'text' && !draft}
+                icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, true)}
+              >
+                仅复制
+              </Button>
+              {tool.hasActiveNote && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  disabled={insertingImage || (selected.kind === 'text' && !draft)}
+                  icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() =>
+                    selected.kind === 'image'
+                      ? void handleInsertSelectedImageToNote(selected)
+                      : tool.onInsertToNote(draft || selected.value)
+                  }
+                >
+                  {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
+                </Button>
+              )}
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={selected.kind === 'text' && !draft}
+                onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)}
+              >
+                粘贴回原应用
+              </Button>
+            </>
+          ) : undefined
+        ) : (
           <>
             {tool.hasActiveNote && (
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={selected?.kind !== 'text' || !draft}
+                disabled={!selected || insertingImage || (selected.kind === 'text' && !draft)}
                 icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() => tool.onInsertToNote(draft)}
+                onClick={() =>
+                  selected?.kind === 'image'
+                    ? void handleInsertSelectedImageToNote(selected)
+                    : tool.onInsertToNote(draft)
+                }
               >
-                插入笔记
+                {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
               </Button>
             )}
             {(tool.canCreateNote ?? tool.hasActiveNote) && (
@@ -1077,13 +1215,23 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             )}
             <Button
               size="sm"
-              variant="primary"
+              variant="secondary"
               disabled={!selected || (selected.kind === 'text' && !draft)}
               icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
+              onClick={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined, true)}
             >
-              {selected?.kind === 'image' ? '复制图片' : '复制'}
+              仅复制
             </Button>
+            {isStandalone && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!selected || (selected.kind === 'text' && !draft)}
+                onClick={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)}
+              >
+                粘贴回原应用
+              </Button>
+            )}
           </>
         )
       }
