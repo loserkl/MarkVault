@@ -335,16 +335,20 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     }
                     className="mv-outline-row group relative flex items-start gap-1"
                   >
-                    {/* Subtle depth dot OR interactive disclosure triangle (uniform 20px lane for zero zigzag) */}
+                    {/* Interactive 24×24 disclosure toggle OR aligned 24×24 spacer for zero zigzag */}
                     {node.hasChildren && !isFiltering ? (
-                      <Button variant="plain" size="xs"
+                      <Button
+                        variant="plain"
+                        size="xs"
                         type="button"
-                        aria-label={isCollapsed ? '展开子章节' : '折叠子章节'}
+                        data-outline-fold
+                        aria-expanded={!isCollapsed}
+                        aria-label={`${isCollapsed ? '展开' : '折叠'}「${node.displayText}」`}
                         onClick={(e) => {
                           e.stopPropagation()
                           toggleNodeCollapse(node.index)
                         }}
-                        className="!w-5 !h-5 !p-0 rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
+                        className="w-6 h-6 px-0 rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
                       >
                         <ChevronRight
                           data-open={!isCollapsed}
@@ -353,7 +357,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                         />
                       </Button>
                     ) : hasFoldable && !isFiltering ? (
-                      <span className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      <span className="w-6 h-6 shrink-0" aria-hidden="true" />
                     ) : null}
 
                     {/* Main clickable heading label */}
@@ -362,7 +366,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       data-composite-row
                       title={node.heading.text}
                       onClick={() => onJumpHeading(node.heading, node.index)}
-                      className="mv-keyboard-focus rounded-sm flex-1 min-w-0 text-left flex items-start gap-1.5"
+                      className="mv-keyboard-focus rounded-sm flex-1 min-w-0 py-[2px] text-left flex items-start gap-1.5"
                     >
                       {node.taskState !== 'none' && (
                         <span

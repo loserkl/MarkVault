@@ -1716,38 +1716,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {notifPrefs && (
                     <>
                       <SettingsGroup title="通知方式">
-                        <SettingsRow
+                        <SwitchSettingsRow
                           label="系统通知"
                           description="显示在系统通知中心"
-                          control={
-                            <Switch
-                              checked={notifPrefs.systemNotification}
-                              onChange={(v) => void patchNotifPrefs({ systemNotification: v })}
-                              ariaLabel="系统通知"
-                            />
-                          }
+                          checked={notifPrefs.systemNotification}
+                          onChange={(v) => void patchNotifPrefs({ systemNotification: v })}
                         />
-                        <SettingsRow
+                        <SwitchSettingsRow
                           label="桌面悬浮提醒"
                           description="在其他应用上方显示，不抢输入焦点"
-                          control={
-                            <Switch
-                              checked={notifPrefs.floatingPopup}
-                              onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
-                              ariaLabel="桌面悬浮提醒"
-                            />
-                          }
+                          checked={notifPrefs.floatingPopup}
+                          onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
                         />
-                        <SettingsRow
+                        <SwitchSettingsRow
                           label="提示音"
                           description="同一次提醒只播放一次"
-                          control={
-                            <Switch
-                              checked={notifPrefs.soundEnabled}
-                              onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
-                              ariaLabel="提示音"
-                            />
-                          }
+                          checked={notifPrefs.soundEnabled}
+                          onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
                         />
                         {!notifPrefs.systemNotification && !notifPrefs.floatingPopup && (
                           <div className="px-4 py-2.5 bg-warning-soft text-footnote text-primary flex items-center gap-2">
@@ -1814,17 +1799,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           }
                         />
-                        <SettingsRow
+                        <SwitchSettingsRow
                           label="仅周一至周五"
                           description="仅用于新建的间隔提醒"
-                          control={
-                            <Switch
-                              checked={(notifPrefs.defaultIntervalDays ?? 'weekdays') === 'weekdays'}
-                              onChange={(v) =>
-                                void patchNotifPrefs({ defaultIntervalDays: v ? 'weekdays' : 'daily' })
-                              }
-                              ariaLabel="仅周一至周五"
-                            />
+                          checked={(notifPrefs.defaultIntervalDays ?? 'weekdays') === 'weekdays'}
+                          onChange={(v) =>
+                            void patchNotifPrefs({ defaultIntervalDays: v ? 'weekdays' : 'daily' })
                           }
                         />
                         <SettingsRow
@@ -2193,16 +2173,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   {/* Card 3: Automatic Schedule */}
                   <SettingsGroup title="自动同步">
-                    <SettingsRow
+                    <SwitchSettingsRow
                       label="启用定时同步"
                       description="后台定时同步数据库快照与图片"
-                      control={
-                        <Switch
-                          checked={gitCfg.autoSyncEnabled}
-                          onChange={(v) => void patchGitOption({ autoSyncEnabled: v })}
-                          ariaLabel="启用定时同步"
-                        />
-                      }
+                      checked={gitCfg.autoSyncEnabled}
+                      onChange={(v) => void patchGitOption({ autoSyncEnabled: v })}
                     />
                     <SettingsRow
                       label="同步频率"
@@ -2243,16 +2218,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                       }
                     />
-                    <SettingsRow
+                    <SwitchSettingsRow
                       label="退出时同步"
                       description="有未同步更改时在关闭前自动提交上传"
-                      control={
-                        <Switch
-                          checked={gitCfg.syncOnQuit}
-                          onChange={(v) => void patchGitOption({ syncOnQuit: v })}
-                          ariaLabel="退出时同步"
-                        />
-                      }
+                      checked={gitCfg.syncOnQuit}
+                      onChange={(v) => void patchGitOption({ syncOnQuit: v })}
                     />
                   </SettingsGroup>
 
@@ -2276,16 +2246,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <SatinCollapse open={advancedOpen}>
                       <div className="border-t border-separator divide-y divide-separator">
-                        <SettingsRow
+                        <SwitchSettingsRow
                           label="同步可读 Markdown 镜像"
                           description="同步导出副本到 exports/ 目录"
-                          control={
-                            <Switch
-                              checked={gitCfg.mirrorExportsMd}
-                              onChange={(v) => void patchGitOption({ mirrorExportsMd: v })}
-                              ariaLabel="同步 Markdown 镜像"
-                            />
-                          }
+                          ariaLabel="同步 Markdown 镜像"
+                          checked={gitCfg.mirrorExportsMd}
+                          onChange={(v) => void patchGitOption({ mirrorExportsMd: v })}
                         />
                         <SettingsRow
                           label="Git 可执行文件路径"
@@ -3229,16 +3195,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
 
                     {updatePrefs.customFeedUrl && (
-                      <SettingsRow
+                      <SwitchSettingsRow
                         label="启动时自动检查此链接"
                         description="默认关闭；仅在你主动开启时，联网启动才会静默检查上方更新链接"
-                        control={
-                          <Switch
-                            checked={updatePrefs.autoCheckEnabled}
-                            onChange={(checked) => void handleToggleAutoCheck(checked)}
-                            ariaLabel="启动时自动检查此链接"
-                          />
-                        }
+                        checked={updatePrefs.autoCheckEnabled}
+                        onChange={(checked) => void handleToggleAutoCheck(checked)}
                       />
                     )}
 
@@ -3261,28 +3222,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </SettingsGroup>
 
                   <SettingsGroup title="隐私与网络透明">
-                    <SettingsRow
+                    <SwitchSettingsRow
                       label="严格离线模式（完全断网）"
+                      ariaLabel="严格离线模式"
                       description={
                         networkAudit?.strictOfflineMode
                           ? '已生效：底层已拦截全部外网请求（含更新检查、Git 同步、AI、网页工具与页面外链），笔记与本地工具完全不受影响'
                           : '开启后将在应用底层拦截一切外部网络连接，可彻底断网安心使用，需要同步或更新时再临时关闭'
                       }
-                      control={
-                        <div className="flex items-center gap-2.5">
-                          {networkAudit?.strictOfflineMode && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-success-soft text-success whitespace-nowrap">
-                              <WifiOff className="w-3 h-3" strokeWidth={2} />
-                              已断网保护
-                            </span>
-                          )}
-                          <Switch
-                            checked={Boolean(networkAudit?.strictOfflineMode)}
-                            disabled={togglingOffline}
-                            onChange={(checked) => void handleToggleStrictOffline(checked)}
-                            ariaLabel="严格离线模式"
-                          />
-                        </div>
+                      checked={Boolean(networkAudit?.strictOfflineMode)}
+                      disabled={togglingOffline}
+                      onChange={(checked) => void handleToggleStrictOffline(checked)}
+                      badge={
+                        networkAudit?.strictOfflineMode ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-success-soft text-success whitespace-nowrap">
+                            <WifiOff className="w-3 h-3" strokeWidth={2} />
+                            已断网保护
+                          </span>
+                        ) : undefined
                       }
                     />
 
@@ -3538,6 +3495,41 @@ const SettingsRow: React.FC<{
     <div className="shrink-0">{control}</div>
   </div>
 )
+
+const SwitchSettingsRow: React.FC<{
+  label: string
+  description?: string
+  ariaLabel?: string
+  checked: boolean
+  disabled?: boolean
+  badge?: React.ReactNode
+  onChange: (checked: boolean) => void
+}> = ({ label, description, ariaLabel, checked, disabled = false, badge, onChange }) => {
+  const id = React.useId()
+  return (
+    <label
+      htmlFor={id}
+      className={`min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 select-none transition-colors duration-[var(--mv-dur-fast)] ${
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
+      }`}
+    >
+      <div className="min-w-0 flex-1 basis-[200px]">
+        <div className="text-body font-medium text-primary">{label}</div>
+        {description && <div className="text-footnote text-tertiary mt-0.5">{description}</div>}
+      </div>
+      <div className="shrink-0 flex items-center gap-2.5">
+        {badge}
+        <Switch
+          id={id}
+          checked={checked}
+          disabled={disabled}
+          onChange={onChange}
+          ariaLabel={ariaLabel ?? label}
+        />
+      </div>
+    </label>
+  )
+}
 
 const StatTile: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="p-3.5 rounded-xl mv-surface-card">

@@ -125,6 +125,27 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
       }
     }, [noteId])
     const popRef = useRef<HTMLDivElement | null>(null)
+    const retryButtonRef = useRef<HTMLButtonElement | null>(null)
+    const focusModeBtnRef = useRef<HTMLButtonElement | null>(null)
+    const retryFocusPendingRef = useRef(false)
+
+    useEffect(() => {
+      if (!retryFocusPendingRef.current || saving) return
+      retryFocusPendingRef.current = false
+      if (saveFailed) {
+        retryButtonRef.current?.focus()
+        return
+      }
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement) {
+        const editorEl = document.querySelector<HTMLElement>('.mv-rich-prosemirror, .cm-content')
+        if (editorEl) {
+          editorEl.focus()
+        } else {
+          focusModeBtnRef.current?.focus()
+        }
+      }
+    }, [saving, saveFailed])
 
     const readingMinutes = calculateReadingMinutes(wordCount)
     const goalPct = wordGoal > 0 ? Math.min(100, Math.round((wordCount / wordGoal) * 100)) : 0
@@ -307,36 +328,67 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
           )}
           <FocusTimerPill />
           {!focusMode && (
-            <div
-              className="inline-flex h-5 shrink-0 items-center justify-start gap-1.5 px-1 whitespace-nowrap"
-              aria-live="polite"
-            >
-              {saving ? (
-                <Loader2 className="w-3 h-3 animate-spin text-warning shrink-0" aria-hidden="true" />
-              ) : saveFailed ? (
-                <AlertTriangle className="w-3 h-3 text-danger shrink-0" aria-hidden="true" />
-              ) : (
-                <Check className="w-3 h-3 text-success shrink-0" aria-hidden="true" />
-              )}
-              {saveFailed && !saving ? (
-                <Button
-                  variant="link"
-                  size="xs"
-                  type="button"
-                  className="h-5 px-0 text-caption leading-none whitespace-nowrap"
-                  onClick={onRetrySave}
-                >
-                  重试保存
-                </Button>
-              ) : (
-                <span className={`truncate leading-none ${saving ? 'text-secondary' : ''}`}>
-                  {saving ? '保存中…' : '已保存'}
-                </span>
-              )}
+            <div className="mv-save-status-slot inline-grid h-6 shrink-0 items-center whitespace-nowrap">
+              {/* Reserve exact max width across all three save states so adjacent footer controls never shift */}
+              <span
+                className="col-start-1 row-start-1 invisible pointer-events-none inline-flex h-6 items-center gap-1.5 px-1.5 text-caption font-medium"
+                aria-hidden="true"
+              >
+                <Check className="w-3 h-3 shrink-0" strokeWidth={2} />
+                <span>已保存</span>
+              </span>
+              <span
+                className="col-start-1 row-start-1 invisible pointer-events-none inline-flex h-6 items-center gap-1.5 px-1.5 text-caption font-medium"
+                aria-hidden="true"
+              >
+                <Loader2 className="w-3 h-3 shrink-0" strokeWidth={2} />
+                <span>保存中…</span>
+              </span>
+              <span
+                className="col-start-1 row-start-1 invisible pointer-events-none inline-flex h-6 items-center gap-1.5 px-1.5 text-caption font-medium"
+                aria-hidden="true"
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={2} />
+                <span>重试保存</span>
+              </span>
+
+              <div className="col-start-1 row-start-1 flex h-6 items-center" aria-live="polite">
+                {saveFailed && !saving ? (
+                  <Button
+                    ref={retryButtonRef}
+                    variant="danger"
+                    size="xs"
+                    type="button"
+                    className="h-6 w-full justify-start px-1.5 gap-1.5 text-caption leading-none whitespace-nowrap"
+                    onClick={(event) => {
+                      retryFocusPendingRef.current =
+                        event.detail === 0 || document.activeElement === retryButtonRef.current
+                      onRetrySave()
+                    }}
+                  >
+                    <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                    <span>重试保存</span>
+                  </Button>
+                ) : (
+                  <span
+                    className={`inline-flex h-6 items-center gap-1.5 px-1.5 text-caption leading-none ${
+                      saving ? 'text-secondary' : ''
+                    }`}
+                  >
+                    {saving ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-warning shrink-0" strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <Check className="w-3 h-3 text-success shrink-0" strokeWidth={2} aria-hidden="true" />
+                    )}
+                    <span className="truncate">{saving ? '保存中…' : '已保存'}</span>
+                  </span>
+                )}
+              </div>
             </div>
           )}
           {!focusMode && onToggleFocus && (
             <IconButton
+              ref={focusModeBtnRef}
               size="xs"
               label="进入专注模式"
               shortcut={shortcut('focus')}

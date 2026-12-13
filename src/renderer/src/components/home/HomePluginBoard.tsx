@@ -352,7 +352,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
           <Button
             variant="link"
             size="sm"
-            className="mv-home-plugin-center"
+            className="mv-home-plugin-center h-7 px-1.5 -mr-1.5 gap-1"
             onClick={onOpenPluginCenter}
             onPointerEnter={(event) => {
               if (event.pointerType === 'mouse') {
@@ -472,7 +472,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       ) : enabled.length === 0 ? (
         <div className="mv-home-plugins-empty-bar">
           <span className="text-footnote text-tertiary">还没有启用工具</span>
-          <Button variant="link" size="sm" onClick={onOpenPluginCenter}>
+          <Button variant="link" size="sm" className="h-7 px-1.5 -ml-1.5 gap-1" onClick={onOpenPluginCenter}>
             打开插件中心
           </Button>
         </div>

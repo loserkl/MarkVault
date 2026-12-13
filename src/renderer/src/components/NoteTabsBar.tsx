@@ -77,12 +77,36 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null)
     const dragIdRef = useRef<string | null>(null)
     const activeTabRef = useRef<HTMLDivElement | null>(null)
+    const pendingFocusTabRef = useRef<{ closedId: string; targetId: string | null } | null>(null)
     const [ctxMenu, setCtxMenu] = useState<{
       tab: OpenNoteTab
       index: number
       anchor?: HTMLElement
       point: { x: number; y: number }
     } | null>(null)
+
+    const closeTabWithKeyboardFocus = (tabId: string, idx: number) => {
+      const nextTargetId = tabs[idx + 1]?.id ?? tabs[idx - 1]?.id ?? null
+      pendingFocusTabRef.current = { closedId: tabId, targetId: nextTargetId }
+      onCloseTab(tabId)
+    }
+
+    useEffect(() => {
+      const pending = pendingFocusTabRef.current
+      if (!pending) return
+      // Wait until the closed tab is actually removed from the tab strip
+      if (tabs.some((tab) => tab.id === pending.closedId)) return
+      pendingFocusTabRef.current = null
+      const strip = stripRef.current
+      if (!strip || tabs.length === 0) return
+      const targetEl =
+        (pending.targetId
+          ? strip.querySelector<HTMLElement>(`[role="tab"][data-tab-id="${CSS.escape(pending.targetId)}"]`)
+          : null) ??
+        activeTabRef.current ??
+        strip.querySelector<HTMLElement>('[role="tab"]')
+      targetEl?.focus()
+    }, [tabs, activeNoteId])
 
     useEffect(() => {
       const strip = stripRef.current
@@ -234,6 +258,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                 key={t.id}
                 ref={active ? activeTabRef : null}
                 role="tab"
+                data-tab-id={t.id}
                 tabIndex={active || (!activeNoteId && idx === 0) ? 0 : -1}
                 aria-selected={active}
                 onClick={() => onSelectTab(t.id)}
@@ -245,7 +270,15 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                     const target = (idx + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length
                     onSelectTab(tabs[target].id)
                     stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus()
-                  } else if (e.key === 'Delete') { e.preventDefault(); onCloseTab(t.id) }
+                  } else if (e.key === 'Home' || e.key === 'End') {
+                    e.preventDefault()
+                    const target = e.key === 'Home' ? 0 : tabs.length - 1
+                    onSelectTab(tabs[target].id)
+                    stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus()
+                  } else if (e.key === 'Delete') {
+                    e.preventDefault()
+                    closeTabWithKeyboardFocus(t.id, idx)
+                  }
                   else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
                     e.preventDefault(); const bounds = e.currentTarget.getBoundingClientRect()
                     setCtxMenu({ tab: t, index: idx, anchor: e.currentTarget, point: {x:bounds.left, y:bounds.bottom} })
@@ -308,7 +341,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   setDropTarget(null)
                 }}
                 title={pinned ? `${t.title || '无标题笔记'}（右键查看更多标签操作）` : undefined}
-                className="mv-note-tab group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
+                className="mv-note-tab group relative h-7 pl-2.5 pr-1 flex items-center gap-1 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
               >
                 {t.isLocked ? (
                   <Lock
@@ -331,7 +364,21 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                     {t.title || '无标题笔记'}
                   </span>
                 )}
-                {!pinned && <TabCloseButton label={`关闭标签 ${t.title}`} active={active} dirty={active && dirty} onClick={(event) => { event.stopPropagation(); onCloseTab(t.id) }} />}
+                {!pinned && (
+                  <TabCloseButton
+                    label={`关闭标签 ${t.title || '无标题笔记'}`}
+                    active={active}
+                    dirty={active && dirty}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      if (event.detail === 0) {
+                        closeTabWithKeyboardFocus(t.id, idx)
+                      } else {
+                        onCloseTab(t.id)
+                      }
+                    }}
+                  />
+                )}
                 {pinned && active && dirty && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"/>}
               </div>
             )

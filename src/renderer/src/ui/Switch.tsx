@@ -2,14 +2,16 @@
 import React from 'react'
 
 interface SwitchProps {
+  id?: string
   checked: boolean
   onChange: (checked: boolean) => void
   disabled?: boolean
   ariaLabel?: string
 }
 
-export const Switch: React.FC<SwitchProps> = ({ checked, onChange, disabled = false, ariaLabel }) => (
+export const Switch: React.FC<SwitchProps> = ({ id, checked, onChange, disabled = false, ariaLabel }) => (
   <button
+    id={id}
     type="button"
     role="switch"
     aria-checked={checked}

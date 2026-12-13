@@ -1,7 +1,7 @@
 // 偏好面板订阅本机选项，修改后应用到当前窗口。
 import { Select, Slider } from '../ui'
 import { Check, FileText } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { ACCENTS, usePref } from '../utils/prefs'
 import { SegmentedControl, Switch, Tooltip } from '../ui'
 
@@ -14,6 +14,36 @@ export function PreferenceRow({ label, description, children }: { label: string;
       </div>
       {children}
     </div>
+  )
+}
+
+export function SwitchPreferenceRow({
+  label,
+  description,
+  checked,
+  disabled = false,
+  onChange
+}: {
+  label: string
+  description?: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <label
+      htmlFor={id}
+      className={`flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 select-none transition-colors duration-[var(--mv-dur-fast)] ${
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
+      }`}
+    >
+      <div>
+        <div className="text-body font-medium">{label}</div>
+        {description && <p className="text-footnote text-tertiary">{description}</p>}
+      </div>
+      <Switch id={id} ariaLabel={label} checked={checked} disabled={disabled} onChange={onChange} />
+    </label>
   )
 }
 
@@ -73,9 +103,7 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
           <PreferenceRow label="界面密度">
             <SegmentedControl label="界面密度" value={density} onChange={setDensity} options={[{ value: 'comfortable', label: '舒适' }, { value: 'standard', label: '标准' }, { value: 'compact', label: '紧凑' }]} />
           </PreferenceRow>
-          <PreferenceRow label="侧栏显示文字">
-            <Switch ariaLabel="侧栏显示文字" checked={railLabels} onChange={setRailLabels} />
-          </PreferenceRow>
+          <SwitchPreferenceRow label="侧栏显示文字" checked={railLabels} onChange={setRailLabels} />
         </div>
         <div className={`mv-card bg-window p-3 editor-font-${fontStyle}`}>
           <p className="mb-2 text-caption text-tertiary">实时预览</p>
@@ -130,7 +158,9 @@ export function EditorPreferences() {
       <PreferenceRow label="正文宽度"><SegmentedControl label="正文宽度" value={width} onChange={setWidth} options={[{ value: 'narrow', label: '窄' }, { value: 'standard', label: '标准' }, { value: 'wide', label: '宽' }, { value: 'full', label: '全宽' }]} /></PreferenceRow>
       <PreferenceRow label="默认视图"><SegmentedControl label="默认视图" value={defaultView} onChange={setDefaultView} options={[{ value: 'edit', label: '写作' }, { value: 'split', label: '源码' }, { value: 'preview', label: '阅读' }]} /></PreferenceRow>
       <PreferenceRow label="Tab 缩进" description="适用于源码编辑"><SegmentedControl label="Tab 缩进" value={indent} onChange={setIndent} options={[{ value: '2', label: '2 空格' }, { value: '4', label: '4 空格' }]} /></PreferenceRow>
-      {toggles.map(([label, value, setter]) => <PreferenceRow key={label} label={label}><Switch ariaLabel={label} checked={value} onChange={setter} /></PreferenceRow>)}
+      {toggles.map(([label, value, setter]) => (
+        <SwitchPreferenceRow key={label} label={label} checked={value} onChange={setter} />
+      ))}
     </>
   )
 }

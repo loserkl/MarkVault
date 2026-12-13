@@ -186,6 +186,26 @@ export default function App() {
   sidebarWidthsRef.current = { wide: sidebarWidth, narrow: sidebarNarrowWidth }
   const [draggingSidebar, setDraggingSidebar] = useState(false)
   const beginSidebarResize = useCallback(() => setDraggingSidebar(true), [])
+  const handleSidebarResizeStep = useCallback((delta: number): { width: number; boundary: 'min' | 'max' | null } => {
+    const compact = window.innerWidth < 1100
+    const railEdge = document.querySelector('.mv-nav-rail')?.getBoundingClientRect().right ?? 0
+    const minW = 260
+    const maxW = Math.max(minW, Math.min(380, Math.round(window.innerWidth - railEdge - 480)))
+    const current = sidebarWidthsRef.current[compact ? 'narrow' : 'wide']
+    const raw = current + delta
+    const next = Math.max(minW, Math.min(maxW, raw))
+    const boundary: 'min' | 'max' | null = raw <= minW ? 'min' : raw >= maxW ? 'max' : null
+    if (next !== current) {
+      if (compact) setSidebarNarrowWidth(next)
+      else setSidebarWidth(next)
+      try {
+        localStorage.setItem(compact ? 'mv:noteListNarrowW' : 'mv:noteListW', String(next))
+      } catch {
+        // ignore
+      }
+    }
+    return { width: next, boundary }
+  }, [])
   const [editorFocusTrigger, setEditorFocusTrigger] = useState(0)
   const [titleFocusTrigger, setTitleFocusTrigger] = useState(0)
   const [pendingHeadingJump, setPendingHeadingJump] = useState<{
@@ -3265,6 +3285,7 @@ export default function App() {
           onToggleList={toggleSidebar}
           onOpenGlobalSearch={handleOpenGlobalSearch}
           onResizeStart={beginSidebarResize}
+          onResizeStep={handleSidebarResizeStep}
           isMac={isMac}
           title={activeListTitle}
           folders={folders}

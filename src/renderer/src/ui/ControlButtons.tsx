@@ -30,6 +30,7 @@ export function TabCloseButton({
   label,
   dirty = false,
   active = false,
+  tabIndex,
   className = '',
   ...props
 }: TabCloseButtonProps) {
@@ -38,8 +39,9 @@ export function TabCloseButton({
       <button
         type="button"
         aria-label={label}
+        tabIndex={tabIndex ?? (active ? 0 : -1)}
         {...props}
-        className={`mv-tab-close relative w-5 h-5 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${
+        className={`mv-tab-close relative w-6 h-6 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${
           active
             ? 'opacity-100'
             : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'

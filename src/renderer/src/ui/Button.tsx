@@ -59,6 +59,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const hasJustify = /\bjustify-/.test(className)
   const hasPx = /\bpx-/.test(className)
   const hasH = /\bh-/.test(className)
+  const hasRounded = /\brounded(?:-\S+)?\b/.test(className)
   const hasWhitespace = /(?:^|\s)whitespace-\S+/.test(className)
   const hasShrinkOrFlex = /(?:^|\s)(?:shrink(?:-\S+)?|flex-1|flex-auto)(?=\s|$)/.test(className)
   const hasTextSize = /\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b/.test(className)
@@ -136,7 +137,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       style={{ ...style, ...(loading && initialWidth.current ? { minWidth: initialWidth.current } : {}) }}
       className={`mv-button ${hasPos ? '' : 'relative'} inline-flex items-center ${
         hasJustify ? '' : 'justify-center'
-      } ${!hasWhitespace && variant !== 'link' ? 'whitespace-nowrap' : ''} font-medium rounded-lg select-none ${
+      } ${!hasWhitespace && variant !== 'link' ? 'whitespace-nowrap' : ''} font-medium ${
+        hasRounded ? '' : 'rounded-lg'
+      } select-none ${
         hasShrinkOrFlex ? '' : 'shrink-0'
       } ${sizeClass} ${appearanceClass} ${className}`}
     >

@@ -1,5 +1,5 @@
 // 导航栏负责切换视图，列表负责展示和操作当前视图中的笔记。
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { Folder, InstalledPluginRecord, NoteSummary, Tag, VaultStats } from '@shared/types'
 import type { NavSelection, NoteSortBy, NoteSortDir } from '../hooks/useVault'
 import { NavRail } from './NavRail'
@@ -20,6 +20,7 @@ export interface UnifiedSidebarProps {
   onToggleList: () => void
   onOpenGlobalSearch: () => void
   onResizeStart: () => void
+  onResizeStep?: (delta: number) => { width: number; boundary: 'min' | 'max' | null } | void
   isMac: boolean
   title: string
   folders: Folder[]
@@ -83,12 +84,34 @@ export interface UnifiedSidebarProps {
 
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
-    width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, homeActive, onOpenHome,
+    width, narrowWidth, visible, dragging, onResizeStart, onResizeStep, isMac, stats, selection, tags, homeActive, onOpenHome,
     onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs,
     dueReminderCount, pendingReminderCount, onOpenDailyNote, onOpenDailyHub,
     plugins, onOpenPluginCenter, onOpenPlugin, onOpenSettings, onOpenTemplates,
     ...listProps
   } = props
+  const [boundaryHit, setBoundaryHit] = useState<'min' | 'max' | null>(null)
+  const boundaryTimerRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (boundaryTimerRef.current !== null) window.clearTimeout(boundaryTimerRef.current)
+  }, [])
+  const currentWidth = typeof window !== 'undefined' && window.innerWidth < 1100 ? narrowWidth : width
+  const triggerResizeStep = (delta: number) => {
+    const res = onResizeStep?.(delta)
+    if (boundaryTimerRef.current !== null) {
+      window.clearTimeout(boundaryTimerRef.current)
+      boundaryTimerRef.current = null
+    }
+    if (res?.boundary) {
+      setBoundaryHit(res.boundary)
+      boundaryTimerRef.current = window.setTimeout(() => {
+        boundaryTimerRef.current = null
+        setBoundaryHit(null)
+      }, 280)
+    } else {
+      setBoundaryHit(null)
+    }
+  }
   return (
     <>
       <NavRail homeActive={homeActive} onOpenHome={onOpenHome} isMac={isMac} stats={stats} selection={selection} tags={tags}
@@ -110,7 +133,34 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
       </div>
       {visible && (
         <div
+          role="separator"
+          aria-label="调整侧边栏宽度"
+          aria-orientation="vertical"
+          aria-valuemin={260}
+          aria-valuemax={380}
+          aria-valuenow={currentWidth}
+          aria-valuetext={
+            boundaryHit === 'min'
+              ? `${currentWidth}px（已达最窄）`
+              : boundaryHit === 'max'
+                ? `${currentWidth}px（已达最宽）`
+                : `${currentWidth}px`
+          }
+          tabIndex={0}
+          data-boundary-hit={boundaryHit ? 'true' : undefined}
           className={`pane-resizer mv-list-resizer ${dragging ? 'dragging' : ''}`}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault()
+              triggerResizeStep(event.key === 'ArrowRight' ? 10 : -10)
+            } else if (event.key === 'Home') {
+              event.preventDefault()
+              triggerResizeStep(-1000)
+            } else if (event.key === 'End') {
+              event.preventDefault()
+              triggerResizeStep(1000)
+            }
+          }}
           onMouseDown={(event) => {
             event.preventDefault()
             onResizeStart()

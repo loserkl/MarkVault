@@ -107,11 +107,11 @@
   background: var(--mv-text-tertiary);
 }
 
-/* Resizable Pane Divider */
+/* Resizable Pane Divider: 1px visual line centered inside a 10px transparent hit target */
 .pane-resizer {
-  width: 5px;
-  margin-left: -2px;
-  margin-right: -3px;
+  width: 10px;
+  margin-left: -5px;
+  margin-right: -5px;
   cursor: col-resize;
   position: relative;
   z-index: var(--mv-z-sticky);
@@ -124,18 +124,36 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 2px;
+  left: 50%;
   width: 1px;
+  transform: translateX(-0.5px);
   background: transparent;
   transform-origin: center;
-  transition: background-color 120ms ease, transform 120ms ease;
+  transition: background-color 120ms ease, transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
 }
 
 .pane-resizer:hover::after,
 .pane-resizer.dragging::after {
-  transform: scaleX(2);
+  transform: translateX(-0.5px) scaleX(2);
   background-color: var(--mv-fill-accent);
-  opacity: 0.6;
+  opacity: 0.65;
+}
+
+.pane-resizer:focus-visible {
+  outline: none;
+}
+
+.pane-resizer:focus-visible::after {
+  transform: translateX(-0.5px) scaleX(2);
+  background-color: var(--mv-fill-accent);
+  opacity: 0.9;
+  box-shadow: 0 0 0 2px var(--mv-focus-ring);
+}
+
+.pane-resizer[data-boundary-hit='true']::after {
+  transform: translateX(-0.5px) scaleX(3);
+  background-color: var(--mv-fill-warning);
+  opacity: 0.95;
 }
 
 /* Typography style presets for editor & preview */

@@ -57,11 +57,13 @@ import {
 
 import type { NoteBatchAction, UnifiedSidebarProps } from './UnifiedSidebar'
 
-type NoteListPanelProps = Omit<UnifiedSidebarProps, 'width' | 'narrowWidth' | 'dragging' | 'onResizeStart' |
+type NoteListPanelProps = Omit<UnifiedSidebarProps, 'width' | 'narrowWidth' | 'dragging' | 'onResizeStart' | 'onResizeStep' |
   'onSwitchVault' | 'onOpenVaultInOs' |
   'onOpenDailyNote' | 'onOpenDailyHub' | 'plugins' | 'onOpenPluginCenter' | 'onOpenPlugin' |
   'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
   'onManageTags' | 'homeActive' | 'onOpenHome'>
+
+const NARROW_NOTE_LIST_BREAKPOINT = 280
 
 export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   ({
@@ -153,6 +155,26 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       x: number
       y: number
     } | null>(null)
+
+    const browserRef = useRef<HTMLElement | null>(null)
+    const [isNarrowList, setIsNarrowList] = useState(true)
+    useLayoutEffect(() => {
+      const el = browserRef.current
+      if (!el) return
+      const update = (width: number) => {
+        if (width <= 0) return
+        const next = width <= NARROW_NOTE_LIST_BREAKPOINT
+        setIsNarrowList((prev) => (prev === next ? prev : next))
+      }
+      update(el.clientWidth)
+      if (typeof ResizeObserver === 'undefined') return
+      const observer = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        if (entry) update(entry.contentRect.width)
+      })
+      observer.observe(el)
+      return () => observer.disconnect()
+    }, [])
 
     const filterInputRef = useRef<HTMLInputElement | null>(null)
     const filterEnterGuardRef = useRef(new SearchEnterGuard<void>())
@@ -656,6 +678,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           data-note-id={note.id}
           data-selected={isSelected || multiSelection.ids.has(note.id)}
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
+          data-menu-open={ctxMenu?.note.id === note.id || undefined}
           title={note.title || '无标题笔记'}
           draggable={!isTrashView}
           onDragStart={(event) => startNoteDrag(event, note.id)}
@@ -665,7 +688,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             e.preventDefault()
             setCtxMenu({ note, x: e.clientX, y: e.clientY })
           }}
-          className="mv-tree-item mv-sidebar-note group relative min-h-[var(--mv-row-h)] py-0.5 px-2.5 rounded-md flex items-center gap-2 cursor-pointer select-none"
+          className="mv-tree-item mv-sidebar-note group relative min-h-[var(--mv-row-h)] py-0.5 pl-2.5 pr-1.5 rounded-md flex items-center gap-1.5 cursor-pointer select-none"
         >
           {note.isPinned ? (
             <Pin
@@ -683,7 +706,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             />
           )}
 
-          <span className="text-footnote font-medium truncate flex-1">
+          <span className="text-footnote font-medium truncate min-w-0 flex-1">
             {note.title || '无标题笔记'}
           </span>
 
@@ -699,10 +722,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               strokeWidth={1.75}
             />
           )}
-          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center rounded-md bg-elevated/95 border border-separator/80 shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]">
+          <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
             <IconButton
               size="xs"
               type="button"
+              nativeTooltip
               label={`更多操作 ${note.title || '无标题笔记'}`}
               onClick={(e) => {
                 e.stopPropagation()
@@ -948,7 +972,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     }
 
     return (
-        <section className="mv-library-browser min-w-0 flex-1 h-full flex flex-col" aria-label="笔记浏览器" data-page-guide-surface>
+        <section
+          ref={browserRef}
+          data-narrow={isNarrowList ? 'true' : 'false'}
+          className="mv-library-browser min-w-0 flex-1 h-full flex flex-col"
+          aria-label="笔记浏览器"
+          data-page-guide-surface
+        >
           <div className="mv-library-header shrink-0">
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
@@ -1236,6 +1266,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                             data-note-id={note.id}
                             data-selected={isSelected || multiSelection.ids.has(note.id)}
                             data-multi-selected={multiSelection.ids.has(note.id) || undefined}
+                            data-menu-open={ctxMenu?.note.id === note.id || undefined}
                             draggable={!isTrashView}
                             onDragStart={(event) => startNoteDrag(event, note.id)}
                             onClick={(event) => selectRow(event, note.id)}
@@ -1260,7 +1291,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                   strokeWidth={1.75}
                                 />
                               )}
-                              <h3 className="mv-note-card-title truncate flex-1">
+                              <h3 className="mv-note-card-title truncate min-w-0 flex-1">
                                 {note.title || '无标题笔记'}
                               </h3>
                               {note.isLocked && (
@@ -1280,6 +1311,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                             <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
                               {isTrashView ? (
                                 <IconButton size="xs" nativeTooltip label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
+                              ) : isNarrowList ? (
+                                <IconButton size="xs" nativeTooltip label="更多笔记操作" onClick={(event) => {
+                                  const rect = event.currentTarget.getBoundingClientRect()
+                                  setCtxMenu({ note, x: rect.left, y: rect.bottom + 4 })
+                                }}><MoreHorizontal size={14} /></IconButton>
                               ) : (
                                 <>
                                   <IconButton size="xs" nativeTooltip label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>

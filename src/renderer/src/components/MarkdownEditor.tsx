@@ -367,6 +367,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
   const outlineWidth = inspectorTab === 'ai' && !hasCustomWidth ? 360 : storedWidth
   const [draggingOutline, setDraggingOutline] = useState(false)
+  const [inspectorBoundaryHit, setInspectorBoundaryHit] = useState<'min' | 'max' | null>(null)
+  const inspectorBoundaryTimerRef = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (inspectorBoundaryTimerRef.current !== null) window.clearTimeout(inspectorBoundaryTimerRef.current)
+  }, [])
   const noteRef = useRef(note)
   noteRef.current = note
   const outlineDragRef = useRef<{ startX: number; startWidth: number }>({
@@ -1437,19 +1442,57 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const renderInspector = () => (
     <>
       {inspectorOpen && (
-        <div role="separator" aria-label="调整检查器宽度" aria-orientation="vertical" tabIndex={0}
+        <div
+          role="separator"
+          aria-label="调整检查器宽度"
+          aria-orientation="vertical"
+          aria-valuemin={220}
+          aria-valuemax={420}
+          aria-valuenow={outlineWidth}
+          aria-valuetext={
+            inspectorBoundaryHit === 'min'
+              ? `${outlineWidth}px（已达最窄）`
+              : inspectorBoundaryHit === 'max'
+                ? `${outlineWidth}px（已达最宽）`
+                : `${outlineWidth}px`
+          }
+          tabIndex={0}
+          data-boundary-hit={inspectorBoundaryHit ? 'true' : undefined}
           onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
               event.preventDefault()
               setHasCustomWidth(true)
-              setOutlineWidth(Math.max(220, Math.min(420, outlineWidth + (event.key === 'ArrowLeft' ? 10 : -10))))
+              const raw =
+                event.key === 'Home'
+                  ? 220
+                  : event.key === 'End'
+                    ? 420
+                    : outlineWidth + (event.key === 'ArrowLeft' ? 10 : -10)
+              const next = Math.max(220, Math.min(420, raw))
+              setOutlineWidth(next)
+              if (inspectorBoundaryTimerRef.current !== null) {
+                window.clearTimeout(inspectorBoundaryTimerRef.current)
+                inspectorBoundaryTimerRef.current = null
+              }
+              const boundary: 'min' | 'max' | null = raw <= 220 ? 'min' : raw >= 420 ? 'max' : null
+              if (boundary) {
+                setInspectorBoundaryHit(boundary)
+                inspectorBoundaryTimerRef.current = window.setTimeout(() => {
+                  inspectorBoundaryTimerRef.current = null
+                  setInspectorBoundaryHit(null)
+                }, 280)
+              } else {
+                setInspectorBoundaryHit(null)
+              }
             }
           }}
           onMouseDown={(event) => {
             event.preventDefault()
             outlineDragRef.current = { startX: event.clientX, startWidth: outlineWidth }
             setDraggingOutline(true)
-          }} className={`pane-resizer mv-v3-inspector-resizer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${draggingOutline ? 'dragging' : ''}`} />
+          }}
+          className={`pane-resizer mv-v3-inspector-resizer ${draggingOutline ? 'dragging' : ''}`}
+        />
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (

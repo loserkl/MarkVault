@@ -407,7 +407,7 @@
   min-height: var(--mv-row-h);
   display: flex;
   align-items: center;
-  padding: 0 10px;
+  padding: 0 6px 0 10px;
   border-radius: var(--mv-radius-md);
   margin-bottom: 3px;
   border: 1px solid transparent;
@@ -1376,24 +1376,18 @@ textarea.mv-document-title {
 }
 
 .mv-note-row-actions {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  right: 7px;
   display: flex;
+  flex: none;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--mv-radius-md);
-  border: 1px solid var(--mv-separator);
-  background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-card);
+  margin-inline-start: 4px;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-.mv-note-card:is(:hover, :focus-within) .mv-note-row-actions {
+:is(.mv-note-card, .mv-tree-item):is(:hover, :focus-within, [data-menu-open='true']) .mv-note-row-actions {
   opacity: 1;
   pointer-events: auto;
 }

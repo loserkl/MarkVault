@@ -768,7 +768,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                     </div>
                   )}
                 </div>
-                <Button variant="link" size="sm" onClick={() => onNavigate({ type: 'all' })}>
+                <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'all' })}>
                   全部笔记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                 </Button>
               </div>
@@ -818,7 +818,7 @@ export const HomeDashboard = memo(function HomeDashboard({
               ) : (
                 <div className="mv-home-inline-empty">
                   <span className="text-footnote text-tertiary">暂无笔记</span>
-                  <Button variant="link" size="sm" onClick={() => onCreateNote()}>
+                  <Button variant="link" size="sm" className="h-7 px-1.5 -ml-1.5 gap-1" onClick={() => onCreateNote()}>
                     新建一篇
                   </Button>
                 </div>
@@ -831,6 +831,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 <Button
                   variant="link"
                   size="sm"
+                  className="h-7 px-1.5 -mr-1.5 gap-1"
                   icon={<Plus size={13} strokeWidth={1.75} />}
                   disabled={reminderSaving}
                   onClick={() => setEditing('create')}
@@ -871,9 +872,6 @@ export const HomeDashboard = memo(function HomeDashboard({
               ) : (
                 <div className="mv-home-inline-empty">
                   <span className="text-footnote text-tertiary">暂无待办或提醒</span>
-                  <Button variant="link" size="sm" onClick={() => setEditing('create')}>
-                    新建提醒
-                  </Button>
                 </div>
               )}
 
@@ -962,7 +960,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         <IconButton size="xs" label="新建提醒" disabled={reminderSaving} onClick={() => setEditing('create')}>
                           <Plus size={14} strokeWidth={1.75} />
                         </IconButton>
-                        <Button variant="link" size="sm" onClick={onReminders}>
+                        <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onReminders}>
                           全部 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                         </Button>
                       </div>
@@ -1027,7 +1025,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                           <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>
                         )}
                       </h2>
-                      <Button variant="link" size="sm" onClick={onTasks}>
+                      <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onTasks}>
                         全部待办 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                       </Button>
                     </div>
@@ -1075,7 +1073,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         <span className="mv-home-section-count">{data.daily.memos.length}</span>
                       )}
                     </h2>
-                    <Button variant="link" size="sm" onClick={onOpenDaily}>
+                    <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onOpenDaily}>
                       打开日记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                     </Button>
                   </div>
@@ -1107,7 +1105,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                       <Activity size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
                       <span>写作统计与专注</span>
                     </h2>
-                    <Button variant="link" size="sm" onClick={onInsights}>
+                    <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onInsights}>
                       详细统计 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                     </Button>
                   </div>
@@ -1153,7 +1151,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                             <FolderOpen size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
                             文件夹
                           </span>
-                          <Button variant="link" size="xs" onClick={() => onNavigate({ type: 'tree' })}>
+                          <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'tree' })}>
                             目录 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
                           </Button>
                         </div>
@@ -1183,7 +1181,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                             <Tags size={13} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
                             常用标签
                           </span>
-                          <Button variant="link" size="xs" onClick={onManageTags}>
+                          <Button variant="link" size="xs" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onManageTags}>
                             管理 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
                           </Button>
                         </div>
