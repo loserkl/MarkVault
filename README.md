@@ -5,12 +5,14 @@
 **本地优先的跨平台 Markdown 知识库、三路 Git 同步与百款桌面效率工具工作台**
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](https://gitee.com/losertangxuesong/mark-vault/releases)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](https://github.com/loserkl/MarkVault/releases)
 [![Electron](https://img.shields.io/badge/Electron-45-47848F.svg)](https://www.electronjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6.svg)](https://www.typescriptlang.org/)
+[![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkVault?style=flat&logo=github)](https://github.com/loserkl/MarkVault/stargazers)
 [![Gitee Stars](https://gitee.com/losertangxuesong/mark-vault/badge/star.svg?theme=dark)](https://gitee.com/losertangxuesong/mark-vault/stargazers)
-[![Gitee Forks](https://gitee.com/losertangxuesong/mark-vault/badge/fork.svg?theme=dark)](https://gitee.com/losertangxuesong/mark-vault/members)
+
+**仓库镜像**：[GitHub](https://github.com/loserkl/MarkVault) · [Gitee（码云，国内加速）](https://gitee.com/losertangxuesong/mark-vault)
 
 [功能亮点](#-核心特性) · [下载安装](#-下载与安装) · [快速上手](#-快速上手) · [升级与热更新](#-应用更新与热更新) · [常见问题](#-常见问题排查-faq) · [本地开发](#-开发测试与打包)
 
@@ -93,7 +95,7 @@ MyNoteVault/
 
 ## 📦 下载与安装
 
-前往 [**Gitee Releases**](https://gitee.com/losertangxuesong/mark-vault/releases) 下载对应系统的安装包：
+前往 [**GitHub Releases**](https://github.com/loserkl/MarkVault/releases) 或 [**Gitee Releases（国内加速）**](https://gitee.com/losertangxuesong/mark-vault/releases) 下载对应系统的安装包：
 
 ### Windows（Windows 10 / 11）
 
