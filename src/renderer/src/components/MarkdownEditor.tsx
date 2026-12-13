@@ -95,6 +95,12 @@ const EMPTY_FORMAT_STATE: ActiveFormatState = {
 const codeCopyTimers = new WeakMap<HTMLButtonElement, number>()
 import type { PreviewPaneHandle } from './editor/PreviewPane'
 import type { AiSelectionContext } from './AiAssistantPanel'
+import {
+  verifyAiReplacementPreflight,
+  type AiReplaceOutcome,
+  type AiReplacementTarget,
+  type EditorCursorContextSnapshot
+} from '../utils/aiContext'
 
 // Lazy-load Tiptap / lowlight RichMarkdownEditor so WelcomeScreen, HomeDashboard & Split-only sessions skip ~750 KB JS!
 const RichMarkdownEditor = lazy(() =>
@@ -1204,9 +1210,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       setAiSelectionRequest({
         id: aiSelectionSeqRef.current,
         noteId: cur.id,
+        noteRevision: cur.revision,
         source,
         action: payload.action,
         text: payload.text,
+        rawText: payload.rawText ?? payload.text,
         from: payload.from,
         to: payload.to
       })
@@ -1229,32 +1237,80 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
   const handlePickImageRich = useCallback(() => void handlePickImage(), [handlePickImage])
 
+  const appliedAiMsgIdsRef = useRef<Set<string>>(new Set())
+  const isAiNoteLocked = Boolean(
+    note?.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked)
+  )
+
+  useEffect(() => {
+    if (isAiNoteLocked) {
+      setAiSelectionRequest(null)
+    }
+  }, [isAiNoteLocked])
+
+  const handleGetEditorCursorContext = useCallback((): EditorCursorContextSnapshot | null => {
+    if (isAiNoteLocked) return null
+    if (isRichMode && richRef.current) return richRef.current.getCursorContext()
+    if (viewMode === 'split' && splitRef.current) return splitRef.current.getCursorContext()
+    return null
+  }, [isAiNoteLocked, isRichMode, viewMode])
+
+  const handleFocusEditorForSelection = useCallback(() => {
+    if (isRichMode) richRef.current?.focus()
+    else if (viewMode === 'split') splitRef.current?.focus()
+  }, [isRichMode, viewMode])
+
   const handleReplaceSelectionFromAi = useCallback(
-    (
-      markdown: string,
-      range: { noteId: string; source: 'rich' | 'split'; from: number; to: number }
-    ) => {
-      if (!note || note.isDeleted || note.id !== range.noteId) {
-        handleInsertMarkdownFromAi(markdown)
-        return
+    (messageId: string, markdown: string, range: AiReplacementTarget): AiReplaceOutcome => {
+      const activeMode: 'rich' | 'split' | 'preview' =
+        viewMode === 'preview' ? 'preview' : isRichMode ? 'rich' : 'split'
+      const liveSliceAtRange =
+        activeMode === 'rich' && richRef.current
+          ? richRef.current.getRangeText(range.from, range.to)
+          : activeMode === 'split' && splitRef.current
+            ? splitRef.current.getRangeText(range.from, range.to)
+            : null
+
+      const conflict = verifyAiReplacementPreflight({
+        messageId,
+        appliedMessageIds: appliedAiMsgIdsRef.current,
+        activeNote: note
+          ? { id: note.id, revision: note.revision, isDeleted: note.isDeleted, isLocked: note.isLocked }
+          : null,
+        isLockedRedacted: isAiNoteLocked,
+        activeMode,
+        target: range,
+        liveSliceAtRange
+      })
+      if (conflict) {
+        onToast(conflict.message, conflict.status === 'already-applied' ? 'info' : 'error')
+        return conflict
       }
+
       const trimmed = markdown.trim()
+      if (!trimmed) {
+        return { status: 'unavailable', message: '建议内容为空，未修改原文' }
+      }
       if (range.source === 'rich' && isRichMode && richRef.current) {
         const ok = richRef.current.replaceRangeWithMarkdown(range.from, range.to, trimmed)
         if (ok) {
+          appliedAiMsgIdsRef.current.add(messageId)
           setAiSelectionRequest(null)
-          onToast(`已替换选中段落（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
-          return
+          onToast(`已替换选中段落（支持 ${formatShortcut('Mod+Z')} 一次撤销）`, 'success')
+          return { status: 'replaced' }
         }
       } else if (range.source === 'split' && viewMode === 'split' && splitRef.current) {
         splitRef.current.insertTextAtCursor(trimmed, range.from, range.to)
+        appliedAiMsgIdsRef.current.add(messageId)
         setAiSelectionRequest(null)
-        onToast(`已替换选中内容（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
-        return
+        onToast(`已替换选中内容（支持 ${formatShortcut('Mod+Z')} 一次撤销）`, 'success')
+        return { status: 'replaced' }
       }
-      handleInsertMarkdownFromAi(markdown)
+      const fallbackMsg = '编辑器暂未就绪，原文未作任何改动'
+      onToast(fallbackMsg, 'error')
+      return { status: 'unavailable', message: fallbackMsg }
     },
-    [handleInsertMarkdownFromAi, isRichMode, note, onToast, viewMode]
+    [isAiNoteLocked, isRichMode, note, onToast, viewMode]
   )
 
   const isRichModeRef = useRef(isRichMode)
@@ -1510,7 +1566,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
-                <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
+                <AiAssistantPanel note={note} isNoteLocked={isAiNoteLocked} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
+                  getCursorContext={handleGetEditorCursorContext}
+                  onFocusEditor={handleFocusEditorForSelection}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}
                   onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {

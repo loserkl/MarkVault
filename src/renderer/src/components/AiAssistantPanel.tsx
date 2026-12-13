@@ -1,9 +1,11 @@
-import { FilterChip } from '../ui'
-import { Button } from '../ui'
+import { FilterChip, Button, SegmentedControl, formatShortcut, IconButton } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   CornerDownLeft,
   FilePlus2,
@@ -12,6 +14,7 @@ import {
   Languages,
   ListChecks,
   ListTree,
+  Lock,
   Quote,
   RefreshCw,
   Replace,
@@ -21,37 +24,64 @@ import {
   Square,
   Wand2
 } from 'lucide-react'
-import type { AiChatMessage, AiConfig, AiStreamEvent, Note } from '@shared/types'
+import type { AiConfig, AiStreamEvent, Note } from '@shared/types'
+import { assembleAiRequestMessages } from '@shared/aiPromptAssembly'
+import {
+  formatAiEndpointBadge,
+  formatPreSendDisclosure,
+  isLocalAiEndpoint,
+  MAX_NOTE_CONTEXT_CHARS,
+  resolveAiMaterial,
+  type AiReplaceOutcome,
+  type AiReplacementTarget,
+  type AiScopeChoice,
+  type AiTaskKind,
+  type EditorCursorContextSnapshot,
+  type OverLimitAiMaterial
+} from '../utils/aiContext'
 import type { SelectionAiAction } from './editor/SelectionBubble'
-import { formatShortcut, IconButton } from '../ui'
 
 export interface AiSelectionContext {
   id: number
   noteId: string
+  noteRevision?: number
   source: 'rich' | 'split'
   action: SelectionAiAction
   text: string
+  rawText?: string
   from: number
   to: number
 }
 
-export interface AiSelectionTarget {
-  noteId: string
-  source: 'rich' | 'split'
-  from: number
-  to: number
-}
+export type AiSelectionTarget = AiReplacementTarget
 
 export interface AiAssistantPanelProps {
   recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
   note: Note | null
+  isNoteLocked?: boolean
   selectionRequest?: AiSelectionContext | null
+  getCursorContext?: () => EditorCursorContextSnapshot | null
+  onFocusEditor?: () => void
   onClearSelectionRequest?: () => void
   onOpenSettings: () => void
   onInsertToNote: (markdown: string) => void
-  onReplaceSelection?: (markdown: string, range: AiSelectionTarget) => void
+  onReplaceSelection?: (
+    messageId: string,
+    markdown: string,
+    range: AiSelectionTarget
+  ) => AiReplaceOutcome
   onCreateNoteFromAi: (title: string, markdown: string) => Promise<void>
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+interface UsedMaterialRecord {
+  sourceLabel: string
+  scopeLabel: string
+  charCount: number
+  endpointLabel: string
+  excerpt: string
+  historyCount: number
+  truncatedNote?: string
 }
 
 interface UiMessage {
@@ -62,58 +92,47 @@ interface UiMessage {
   error?: boolean
   promptLabel?: string
   rawPrompt?: string
+  taskKind?: AiTaskKind
   selectionTarget?: AiSelectionTarget
   selectionText?: string
+  usedMaterial?: UsedMaterialRecord
+  applied?: boolean
+  replaceConflict?: string | null
+  sourceNoteId?: string | null
 }
 
+/**
+ * Selection task prompts contain ONLY the task instruction — the quoted selection
+ * text is attached ONCE by assembleAiRequestMessages so it is never duplicated.
+ */
 const SELECTION_ACTION_PROMPTS: Record<
   Exclude<SelectionAiAction, 'ask'>,
-  { label: string; build: (text: string) => string }
+  { label: string; instruction: string }
 > = {
   polish: {
     label: '润色选中内容',
-    build: (text) =>
-      `请润色以下选中文本，保持原意与语境，优化表达流畅度与准确度，仅直接输出润色后的 Markdown 正文，不要附加解释或多余前后缀：\n\n${text}`
+    instruction:
+      '请润色下方引用材料，保持原意与语境，优化表达流畅度与准确度，仅直接输出润色后的 Markdown 正文，不要附加解释或多余前后缀。'
   },
   concise: {
     label: '精简选中内容',
-    build: (text) =>
-      `请精简以下选中文本，保留所有核心信息并消除冗余，仅直接输出精简后的 Markdown 正文，不要附加解释或多余前后缀：\n\n${text}`
+    instruction:
+      '请精简下方引用材料，保留所有核心信息并消除冗余，仅直接输出精简后的 Markdown 正文，不要附加解释或多余前后缀。'
   },
   translate: {
     label: '翻译选中内容',
-    build: (text) =>
-      `请将以下选中文本翻译为自然地道的英文（若原文为英文则译为雅致中文），保留 Markdown 格式，仅直接输出译文，不要附加解释：\n\n${text}`
+    instruction:
+      '请将下方引用材料翻译为自然地道的英文（若原文为英文则译为雅致中文），保留 Markdown 格式，仅直接输出译文，不要附加解释。'
   },
   explain: {
     label: '解释选中内容',
-    build: (text) =>
-      `请用清晰易懂的中文解释以下选中文本的核心含义、背景或关键概念，并给出简明要点：\n\n${text}`
-  }
-}
-
-function isPrivateOrLocalUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl.trim())
-    const host = parsed.hostname.toLowerCase()
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host.endsWith('.local')
-    ) {
-      return true
-    }
-    if (/^10\./.test(host) || /^192\.168\./.test(host)) return true
-    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true
-    return false
-  } catch {
-    return false
+    instruction:
+      '请用清晰易懂的中文解释下方引用材料的核心含义、背景或关键概念，并给出简明要点。'
   }
 }
 
 interface QuickPromptRecipe {
-  id: string
+  id: Exclude<AiTaskKind, 'chat' | 'selection'>
   label: string
   subtitle: string
   icon: React.FC<{ className?: string; strokeWidth?: number }>
@@ -129,7 +148,7 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     icon: Feather,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请为《${title}》进行文字润色：保持原意与个人风格，消除冗余和拗口表达，让行文更克制、流畅、有质感，直接输出润色后的 Markdown 正文。`
+      `请为《${title}》的引用内容进行文字润色：保持原意与个人风格，消除冗余和拗口表达，直接输出润色后的 Markdown 正文。`
   },
   {
     id: 'summary',
@@ -138,7 +157,7 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     icon: FileText,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请阅读《${title}》，用简洁凝练的中文输出：1）一句话核心主旨；2）3~5 条关键要点（无序列表）。`
+      `请阅读《${title}》的引用内容，用简洁凝练的中文输出：1）一句话核心主旨；2）3~5 条关键要点（无序列表）。`
   },
   {
     id: 'outline',
@@ -147,16 +166,16 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     icon: ListTree,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请为《${title}》梳理一份结构清晰、层次递进的 Markdown 二级/三级标题大纲，并指出当前逻辑可补充的切入点。`
+      `请为《${title}》的引用内容梳理一份结构清晰、层次递进的 Markdown 二级/三级标题大纲，并指出当前逻辑可补充的切入点。`
   },
   {
     id: 'continue',
     label: '续写灵感',
-    subtitle: '承接语境自然延伸下一段',
+    subtitle: '承接光标前文自然延伸',
     icon: Wand2,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请承接《${title}》的结尾语境与行文节奏，自然续写 2~3 个高质量段落，保持语气一致、避免套话。`
+      `请紧接《${title}》光标前文的结尾语境与结论节奏，自然续写 2~3 个高质量段落，保持语气一致、避免套话。`
   },
   {
     id: 'translate',
@@ -166,7 +185,7 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     requiresNote: false,
     buildPrompt: (title) =>
       title
-        ? `请将《${title}》的核心内容翻译为自然、地道的英文（若原文为英文则译为雅致中文），保留 Markdown 结构。`
+        ? `请将《${title}》的引用内容翻译为自然、地道的英文（若原文为英文则译为雅致中文），保留 Markdown 结构。`
         : '请帮我把下面这段文字翻译为自然、地道的英文（如为英文则译为雅致中文）：\n'
   },
   {
@@ -176,11 +195,9 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     icon: ListChecks,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请从《${title}》中提取所有具体可落地的行动项，以标准 Markdown 任务清单（- [ ] 事项）格式输出，按优先级排序。`
+      `请从《${title}》的引用内容中提取所有具体可落地的行动项，以标准 Markdown 任务清单（- [ ] 事项）格式输出，按优先级排序。`
   }
 ]
-
-const MAX_NOTE_CONTEXT_CHARS = 6000
 
 const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
   ({ lang, content }) => {
@@ -200,7 +217,9 @@ const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
           <span className="text-caption font-mono text-tertiary uppercase tracking-wider truncate">
             {lang || 'code'}
           </span>
-          <Button variant="plain" size="xs"
+          <Button
+            variant="plain"
+            size="xs"
             type="button"
             onClick={() => void handleCopyCode()}
             className="shrink-0"
@@ -227,9 +246,6 @@ const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
 )
 AiCodeBlock.displayName = 'AiCodeBlock'
 
-/**
- * Lightweight, XSS-safe Markdown block renderer for AI replies (headings, code blocks, lists, inline bold/code).
- */
 const AiMarkdownBody: React.FC<{ text: string; streaming?: boolean }> = React.memo(
   ({ text, streaming }) => {
     const blocks = useMemo(() => {
@@ -400,8 +416,11 @@ AiMarkdownBody.displayName = 'AiMarkdownBody'
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
+  isNoteLocked = false,
   recipeRequest,
   selectionRequest,
+  getCursorContext,
+  onFocusEditor,
   onClearSelectionRequest,
   onOpenSettings,
   onInsertToNote,
@@ -413,8 +432,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [includeNoteContext, setIncludeNoteContext] = useState(true)
+  const [noteScope, setNoteScope] = useState<'full' | 'section'>('full')
   const [streamingReqId, setStreamingReqId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [expandedMaterialIds, setExpandedMaterialIds] = useState<Set<string>>(() => new Set())
+  const [expandedDiffIds, setExpandedDiffIds] = useState<Set<string>>(() => new Set())
+  const [materialNotice, setMaterialNotice] = useState<string | null>(null)
+  const [pendingOverLimit, setPendingOverLimit] = useState<{
+    promptText: string
+    promptLabel: string
+    taskKind: AiTaskKind
+    info: OverLimitAiMaterial
+  } | null>(null)
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -489,7 +518,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 }
               : m
           )
-          // Cap retained chat history to 60 messages to bound memory over long sessions
           return next.length > 60 ? next.slice(-60) : next
         })
         activeReqIdRef.current = null
@@ -529,14 +557,32 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     }
   }, [])
 
-  // Smart auto-scroll: only follow streaming chunks if user hasn't scrolled up to read earlier replies
+  // Protected note relock enforcement: immediately stop active generation and purge sensitive materials
+  useEffect(() => {
+    if (!isNoteLocked) return
+    clearBufferedDeltaRef.current()
+    if (activeReqIdRef.current) {
+      void window.api.abortAiChat(activeReqIdRef.current)
+      activeReqIdRef.current = null
+      activeAssistantIdRef.current = null
+      setStreamingReqId(null)
+    }
+    setPendingOverLimit(null)
+    setMaterialNotice(null)
+    onClearSelectionRequest?.()
+    if (note?.id) {
+      setMessages((prev) => prev.filter((m) => m.sourceNoteId !== note.id && m.selectionTarget?.noteId !== note.id))
+    } else {
+      setMessages([])
+    }
+  }, [isNoteLocked, note?.id, onClearSelectionRequest])
+
   useEffect(() => {
     const el = scrollRef.current
     if (!el || !isNearBottomRef.current) return
     el.scrollTop = el.scrollHeight
   }, [messages])
 
-  // Auto-grow textarea cleanly up to 120px
   useEffect(() => {
     const el = inputRef.current
     if (!el) return
@@ -545,15 +591,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [input])
 
   const activeSelection = useMemo(
-    () => (selectionRequest && note && selectionRequest.noteId === note.id ? selectionRequest : null),
-    [note, selectionRequest]
+    () =>
+      !isNoteLocked && selectionRequest && note && selectionRequest.noteId === note.id
+        ? selectionRequest
+        : null,
+    [isNoteLocked, note, selectionRequest]
   )
 
   const allowKeylessEndpoint = Boolean(
     aiConfig &&
       (aiConfig.provider === 'ollama' ||
         aiConfig.provider === 'custom' ||
-        isPrivateOrLocalUrl(aiConfig.baseUrl))
+        isLocalAiEndpoint(aiConfig.baseUrl))
   )
 
   const isConfigured = Boolean(
@@ -563,6 +612,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       (aiConfig.hasApiKey || allowKeylessEndpoint)
   )
   const modelName = isConfigured ? aiConfig?.model.trim() : undefined
+  const endpointBadge = useMemo(() => formatAiEndpointBadge(aiConfig?.baseUrl), [aiConfig?.baseUrl])
 
   const handleStop = useCallback(() => {
     const reqId = activeReqIdRef.current
@@ -570,11 +620,39 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     void window.api.abortAiChat(reqId)
   }, [])
 
+  // Live pre-send disclosure preview (Source · Scope · Actual chars · Local/Remote model)
+  const preSendPreview = useMemo(() => {
+    if (isNoteLocked) return '受保护笔记已锁定 · 暂不读取正文'
+    const cursorCtx = getCursorContext?.() ?? null
+    const resolved = resolveAiMaterial({
+      taskKind: activeSelection ? 'selection' : 'chat',
+      noteTitle: note?.title,
+      noteContentMd: note?.contentMd,
+      includeNoteContext,
+      selectionText: activeSelection?.text ?? null,
+      cursorContext: cursorCtx,
+      scopeChoice: activeSelection ? 'auto' : noteScope
+    })
+    if (resolved.status === 'ready') {
+      return formatPreSendDisclosure({
+        sourceLabel: resolved.sourceLabel,
+        scopeLabel: resolved.scopeLabel,
+        charCount: resolved.charCount,
+        endpointLabel: endpointBadge.label
+      })
+    }
+    return `未附加材料 · ${endpointBadge.label}`
+  }, [activeSelection, endpointBadge.label, getCursorContext, includeNoteContext, isNoteLocked, note?.contentMd, note?.title, noteScope])
+
   const sendPrompt = useCallback(
     async (
       promptText: string,
       options?: {
         promptLabel?: string
+        taskKind?: AiTaskKind
+        scopeOverride?: AiScopeChoice
+        segmentIndex?: number
+        isolateHistory?: boolean
         selectionOverride?: {
           target: AiSelectionTarget
           text: string
@@ -585,16 +663,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const trimmed = promptText.trim()
       if (!trimmed || activeReqIdRef.current) return
 
+      if (isNoteLocked && (includeNoteContext || options?.selectionOverride || activeSelection)) {
+        onToast('当前笔记已锁定，请先解锁后再读取正文', 'info')
+        return
+      }
+
       if (!isConfigured) {
         onToast('请先配置 AI 接口与密钥（支持 DeepSeek、通义千问、OpenAI 或本地 Ollama）', 'info')
         onOpenSettings()
         return
       }
 
-      const reqId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      const userMsgId = `${reqId}-u`
-      const assistantMsgId = `${reqId}-a`
-
+      const taskKind: AiTaskKind = options?.taskKind ?? (options?.selectionOverride || activeSelection ? 'selection' : 'chat')
       const effectiveSelection =
         options?.selectionOverride !== undefined
           ? options.selectionOverride
@@ -602,39 +682,82 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             ? {
                 target: {
                   noteId: activeSelection.noteId,
+                  noteRevision: activeSelection.noteRevision,
                   source: activeSelection.source,
                   from: activeSelection.from,
-                  to: activeSelection.to
+                  to: activeSelection.to,
+                  originalText: activeSelection.text,
+                  rawOriginalText: activeSelection.rawText ?? activeSelection.text
                 },
                 text: activeSelection.text
               }
             : null
 
-      const historyPayload: AiChatMessage[] = []
-      if (effectiveSelection && note) {
-        historyPayload.push({
-          role: 'system',
-          content: `当前用户正在编辑 MarkVault 笔记《${note.title || '无标题笔记'}》，并选中了以下局部段落作为处理目标：\n\n${effectiveSelection.text}`
-        })
-      } else if (includeNoteContext && note) {
-        const body = note.contentMd.trim()
-        const clipped =
-          body.length > MAX_NOTE_CONTEXT_CHARS
-            ? `${body.slice(0, MAX_NOTE_CONTEXT_CHARS)}\n\n[…后续内容因长度已截断]`
-            : body
-        historyPayload.push({
-          role: 'system',
-          content: `当前用户正在编辑的 MarkVault 笔记信息：\n标题：《${note.title || '无标题笔记'}》\n正文：\n${clipped || '（正文目前为空）'}`
-        })
+      const cursorCtx = getCursorContext?.() ?? null
+      const materialRes = resolveAiMaterial({
+        taskKind,
+        noteTitle: note?.title,
+        noteContentMd: isNoteLocked ? '' : note?.contentMd,
+        includeNoteContext: isNoteLocked ? false : includeNoteContext,
+        selectionText: effectiveSelection?.text ?? null,
+        cursorContext: cursorCtx,
+        scopeChoice: options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
+        segmentIndex: options?.segmentIndex
+      })
+
+      if (materialRes.status === 'no-material') {
+        setMaterialNotice(materialRes.reason)
+        onToast(materialRes.reason, 'info')
+        return
       }
 
-      const baseMessages = options?.historySlice ?? messages
-      for (const m of baseMessages.slice(-10)) {
-        if (!m.error && m.content.trim()) {
-          historyPayload.push({ role: m.role, content: m.content })
-        }
+      if (materialRes.status === 'over-limit') {
+        setPendingOverLimit({
+          promptText: trimmed,
+          promptLabel: options?.promptLabel || trimmed,
+          taskKind,
+          info: materialRes
+        })
+        return
       }
-      historyPayload.push({ role: 'user', content: trimmed })
+
+      setMaterialNotice(null)
+      setPendingOverLimit(null)
+
+      const reqId = `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const userMsgId = `${reqId}-u`
+      const assistantMsgId = `${reqId}-a`
+
+      const baseMessages = options?.historySlice ?? messages
+      const historyForModel = options?.isolateHistory
+        ? []
+        : baseMessages
+            .filter((m) => !m.error && m.content.trim())
+            .slice(-10)
+            .map((m) => ({ role: m.role, content: m.content }))
+
+      const assembledPayload = assembleAiRequestMessages({
+        material: materialRes.text
+          ? {
+              sourceLabel: materialRes.sourceLabel,
+              scopeLabel: materialRes.scopeLabel,
+              text: materialRes.text,
+              truncatedNote: materialRes.truncatedNote
+            }
+          : null,
+        history: historyForModel,
+        userTask: trimmed
+      })
+
+      const usedMaterial: UsedMaterialRecord = {
+        sourceLabel: materialRes.sourceLabel,
+        scopeLabel: materialRes.scopeLabel,
+        charCount: materialRes.charCount,
+        endpointLabel: endpointBadge.label,
+        excerpt: materialRes.text,
+        historyCount: historyForModel.length,
+        truncatedNote: materialRes.truncatedNote
+      }
 
       isNearBottomRef.current = true
       setMessages([
@@ -642,7 +765,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         {
           id: userMsgId,
           role: 'user',
-          content: options?.promptLabel ? options.promptLabel : trimmed
+          content: options?.promptLabel ? options.promptLabel : trimmed,
+          sourceNoteId: note?.id ?? null
         },
         {
           id: assistantMsgId,
@@ -651,8 +775,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           streaming: true,
           promptLabel: options?.promptLabel,
           rawPrompt: trimmed,
+          taskKind,
           selectionTarget: effectiveSelection?.target,
-          selectionText: effectiveSelection?.text
+          selectionText: effectiveSelection?.text,
+          usedMaterial,
+          sourceNoteId: note?.id ?? null
         }
       ])
       setInput('')
@@ -663,7 +790,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       try {
         await window.api.streamAiChat({
           requestId: reqId,
-          messages: historyPayload
+          messages: assembledPayload
         })
       } catch (err) {
         clearBufferedDeltaRef.current()
@@ -680,12 +807,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         setStreamingReqId(null)
       }
     },
-    [activeSelection, includeNoteContext, isConfigured, messages, note, onOpenSettings, onToast]
+    [
+      activeSelection,
+      endpointBadge.label,
+      getCursorContext,
+      includeNoteContext,
+      isConfigured,
+      isNoteLocked,
+      messages,
+      note,
+      noteScope,
+      onOpenSettings,
+      onToast
+    ]
   )
 
   // React to incoming editor selection AI action (once AI config is loaded)
   useEffect(() => {
-    if (!activeSelection || aiConfig === null) return
+    if (!activeSelection || aiConfig === null || isNoteLocked) return
     if (activeSelection.id === lastHandledSelectionIdRef.current) return
     lastHandledSelectionIdRef.current = activeSelection.id
 
@@ -703,19 +842,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     }
 
     const spec = SELECTION_ACTION_PROMPTS[activeSelection.action]
-    void sendPrompt(spec.build(activeSelection.text), {
+    void sendPrompt(spec.instruction, {
       promptLabel: `${spec.label}（${activeSelection.text.length} 字）`,
+      taskKind: 'selection',
+      isolateHistory: true,
       selectionOverride: {
         target: {
           noteId: activeSelection.noteId,
+          noteRevision: activeSelection.noteRevision,
           source: activeSelection.source,
           from: activeSelection.from,
-          to: activeSelection.to
+          to: activeSelection.to,
+          originalText: activeSelection.text,
+          rawOriginalText: activeSelection.rawText ?? activeSelection.text
         },
         text: activeSelection.text
       }
     })
-  }, [activeSelection, aiConfig, sendPrompt])
+  }, [activeSelection, aiConfig, isNoteLocked, sendPrompt])
 
   const handleRegenerate = useCallback(
     (assistantMsgId: string) => {
@@ -729,6 +873,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const historySlice = messages.slice(0, prevIsUser ? idx - 1 : idx)
       void sendPrompt(rawPrompt, {
         promptLabel: targetMsg.promptLabel,
+        taskKind: targetMsg.taskKind,
         selectionOverride:
           targetMsg.selectionTarget && targetMsg.selectionText
             ? { target: targetMsg.selectionTarget, text: targetMsg.selectionText }
@@ -739,32 +884,51 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [messages, sendPrompt]
   )
 
-  const handleRecipeClick = (recipe: QuickPromptRecipe) => {
-    if (activeSelection) {
-      const snippet = activeSelection.text
-      const selectionRecipePrompt = `${recipe.label}以下选中内容（保留 Markdown 结构）：\n\n${snippet}`
-      void sendPrompt(selectionRecipePrompt, {
-        promptLabel: `${recipe.label} · 选中片段（${snippet.length} 字）`
+  const handleRecipeClick = useCallback(
+    (recipe: QuickPromptRecipe) => {
+      if (isNoteLocked) {
+        onToast('当前笔记已锁定，请先解锁后再操作', 'info')
+        return
+      }
+      if (activeSelection) {
+        const instruction = `${recipe.label}下方引用材料（保留 Markdown 结构，直接输出结果）：`
+        void sendPrompt(instruction, {
+          promptLabel: `${recipe.label} · 选中片段（${activeSelection.text.length} 字）`,
+          taskKind: recipe.id,
+          isolateHistory: true
+        })
+        return
+      }
+      if (recipe.requiresNote && !includeNoteContext) {
+        const msg = `「${recipe.label}」需要正文材料：请先开启「关联笔记」或在编辑器中选中一段文字`
+        setMaterialNotice(msg)
+        onToast(msg, 'info')
+        return
+      }
+      if (recipe.requiresNote && (!note || !note.contentMd.trim())) {
+        const msg = '当前笔记暂无正文内容，请先写一点文字或选中片段后再试'
+        setMaterialNotice(msg)
+        onToast(msg, 'info')
+        return
+      }
+      const prompt = recipe.buildPrompt(note?.title || '')
+      if (!recipe.requiresNote && (!includeNoteContext || !note?.contentMd.trim())) {
+        setInput(prompt)
+        inputRef.current?.focus()
+        return
+      }
+      void sendPrompt(prompt, {
+        promptLabel: `${recipe.label} · 《${note?.title || '当前笔记'}》`,
+        taskKind: recipe.id
       })
-      return
-    }
-    if (recipe.requiresNote && (!note || !note.contentMd.trim())) {
-      onToast('当前笔记暂无正文内容，请先写一点文字或直接下方提问', 'info')
-      inputRef.current?.focus()
-      return
-    }
-    const prompt = recipe.buildPrompt(note?.title || '')
-    if (!recipe.requiresNote && !note?.contentMd.trim()) {
-      setInput(prompt)
-      inputRef.current?.focus()
-      return
-    }
-    void sendPrompt(prompt, { promptLabel: `${recipe.label} · 《${note?.title || '当前笔记'}》` })
-  }
+    },
+    [activeSelection, includeNoteContext, isNoteLocked, note, onToast, sendPrompt]
+  )
 
   const handledRecipe = useRef(0)
   useEffect(() => {
-    if (!recipeRequest || recipeRequest.noteId !== note?.id || !aiConfig || handledRecipe.current === recipeRequest.id) return
+    if (!recipeRequest || recipeRequest.noteId !== note?.id || !aiConfig || handledRecipe.current === recipeRequest.id)
+      return
     handledRecipe.current = recipeRequest.id
     const recipe = QUICK_RECIPES.find((entry) => entry.id === recipeRequest.recipe)
     if (recipe) handleRecipeClick(recipe)
@@ -774,6 +938,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) handleStop()
     setMessages([])
+    setPendingOverLimit(null)
+    setMaterialNotice(null)
   }
 
   const handleCopy = async (id: string, text: string) => {
@@ -794,10 +960,23 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     await onCreateNoteFromAi(title, text)
   }
 
-  const canInsert = Boolean(note && !note.isDeleted)
-  // Avoid copying full note.contentMd via .trim() on every autosave render
+  const handleApplyReplace = (msg: UiMessage) => {
+    if (!onReplaceSelection || !msg.selectionTarget || msg.applied) return
+    const outcome = onReplaceSelection(msg.id, msg.content, msg.selectionTarget)
+    if (outcome.status === 'replaced' || outcome.status === 'already-applied') {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, applied: true, replaceConflict: null } : m))
+      )
+      return
+    }
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: outcome.message } : m))
+    )
+  }
+
+  const canInsert = Boolean(note && !note.isDeleted && !isNoteLocked)
   const noteBodyLength = note?.contentMd.length || 0
-  const isContextTruncated = !activeSelection && includeNoteContext && noteBodyLength > MAX_NOTE_CONTEXT_CHARS
+  const isContextTruncated = !activeSelection && includeNoteContext && noteScope === 'full' && noteBodyLength > MAX_NOTE_CONTEXT_CHARS
   const lastAssistantId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return messages[i].id
@@ -809,7 +988,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     <aside className="h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/50 px-3">
         <div className="min-w-0 flex-1">
-          <Button variant={isConfigured ? 'plain' : 'primary'} size="sm"
+          <Button
+            variant={isConfigured ? 'plain' : 'primary'}
+            size="sm"
             type="button"
             onClick={onOpenSettings}
             aria-label="AI 模型设置"
@@ -827,8 +1008,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         )}
       </div>
 
-      {/* Active Selection Context Strip OR Full Note Context Strip */}
-      {activeSelection ? (
+      {/* Active Lock / Selection / Note Context Strip */}
+      {isNoteLocked ? (
+        <div className="px-3.5 py-2 border-b border-separator/70 bg-warning-soft/50 flex items-center gap-2 text-caption text-warning shrink-0">
+          <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+          <span>当前笔记已加锁，已停止生成并清除相关材料</span>
+        </div>
+      ) : activeSelection ? (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-1.5 text-caption">
             <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
@@ -840,7 +1026,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </span>
           </div>
           {onClearSelectionRequest && (
-            <Button variant="link" size="xs"
+            <Button
+              variant="link"
+              size="xs"
               type="button"
               onClick={onClearSelectionRequest}
               className="shrink-0"
@@ -851,40 +1039,134 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         </div>
       ) : (
         note && (
-          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/50 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex min-w-0 items-center gap-2 text-caption">
-              <span
-                aria-hidden="true"
-                className={`w-2 h-2 rounded-full shrink-0 transition-colors ${
-                  includeNoteContext ? 'bg-success' : 'bg-tertiary/50'
-                }`}
-              />
-              <span className="truncate text-secondary" title={includeNoteContext ? note.title : undefined}>
-                {includeNoteContext
-                  ? `已关联《${note.title || '无标题笔记'}》`
-                  : '自由对话（未读取当前笔记）'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {isContextTruncated && (
+          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/50 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2 text-caption">
                 <span
-                  title={`当前笔记共 ${noteBodyLength} 字，为控制上下文长度已截取前 ${MAX_NOTE_CONTEXT_CHARS} 字`}
-                  className="px-1.5 py-0.5 rounded-sm bg-warning-soft text-warning text-caption font-medium"
-                >
-                  前 {MAX_NOTE_CONTEXT_CHARS} 字
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full shrink-0 transition-colors ${
+                    includeNoteContext ? 'bg-success' : 'bg-tertiary/50'
+                  }`}
+                />
+                <span className="truncate text-secondary" title={includeNoteContext ? note.title : undefined}>
+                  {includeNoteContext
+                    ? `已关联《${note.title || '无标题笔记'}》`
+                    : '自由对话（未读取当前笔记）'}
                 </span>
-              )}
-              <Button
-                variant="plain"
-                size="xs"
-                onClick={() => setIncludeNoteContext((v) => !v)}
-                className="px-1"
-              >
-                {includeNoteContext ? '取消关联' : '关联笔记'}
-              </Button>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {includeNoteContext && (
+                  <SegmentedControl<'section' | 'full'>
+                    size="sm"
+                    value={noteScope}
+                    onChange={(v) => {
+                      setNoteScope(v)
+                      setPendingOverLimit(null)
+                    }}
+                    options={[
+                      { value: 'section', label: '当前节' },
+                      { value: 'full', label: '全文' }
+                    ]}
+                  />
+                )}
+                <Button
+                  variant={materialNotice && !includeNoteContext ? 'primary' : 'plain'}
+                  size="xs"
+                  onClick={() => {
+                    setIncludeNoteContext((v) => !v)
+                    setMaterialNotice(null)
+                    setPendingOverLimit(null)
+                  }}
+                  className="px-1.5"
+                >
+                  {includeNoteContext ? '取消关联' : '关联笔记'}
+                </Button>
+              </div>
             </div>
+            {isContextTruncated && (
+              <div className="text-caption text-warning flex items-center justify-between gap-2">
+                <span>全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），总结/提炼时可按节或分段处理</span>
+              </div>
+            )}
           </div>
         )
+      )}
+
+      {/* Missing material inline stop bar */}
+      {materialNotice && (
+        <div role="alert" className="px-3.5 py-2 border-b border-warning/30 bg-warning-soft/50 text-caption text-primary space-y-1.5 shrink-0">
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" strokeWidth={2} />
+            <span>{materialNotice}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {note && !includeNoteContext && (
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => {
+                  setIncludeNoteContext(true)
+                  setMaterialNotice(null)
+                }}
+              >
+                开启关联笔记
+              </Button>
+            )}
+            <Button size="xs" variant="secondary" onClick={() => setMaterialNotice(null)}>
+              知道了
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Over-limit explicit choice bar for long note summary/tasks */}
+      {pendingOverLimit && (
+        <div className="px-3.5 py-2.5 border-b border-warning/40 bg-warning-soft/50 text-caption space-y-2 shrink-0">
+          <div className="font-medium text-primary">
+            {pendingOverLimit.info.sourceLabel} 共 {pendingOverLimit.info.totalSourceChars.toLocaleString()} 字，超过单次 {pendingOverLimit.info.maxChars.toLocaleString()} 字上限，请选择处理范围：
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {pendingOverLimit.info.currentSection && (
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => {
+                  const req = pendingOverLimit
+                  setPendingOverLimit(null)
+                  void sendPrompt(req.promptText, {
+                    promptLabel: `${req.promptLabel}（当前节）`,
+                    taskKind: req.taskKind,
+                    scopeOverride: 'section'
+                  })
+                }}
+              >
+                仅处理当前节「{pendingOverLimit.info.currentSection.title}」
+              </Button>
+            )}
+            {pendingOverLimit.info.segments.slice(0, 4).map((seg) => (
+              <Button
+                key={seg.index}
+                size="xs"
+                variant="secondary"
+                onClick={() => {
+                  const req = pendingOverLimit
+                  setPendingOverLimit(null)
+                  void sendPrompt(req.promptText, {
+                    promptLabel: `${req.promptLabel}（${seg.label}）`,
+                    taskKind: req.taskKind,
+                    scopeOverride: 'segment',
+                    segmentIndex: seg.index
+                  })
+                }}
+              >
+                分段 {seg.index + 1}（{seg.label}）
+              </Button>
+            ))}
+            <Button size="xs" variant="plain" onClick={() => setPendingOverLimit(null)}>
+              取消
+            </Button>
+          </div>
+        </div>
       )}
 
       {/* Body: Empty Satin Hero OR Conversation Stream */}
@@ -909,8 +1191,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     <button
                       key={recipe.id}
                       type="button"
+                      disabled={isNoteLocked}
                       onClick={() => handleRecipeClick(recipe)}
-                      className="group text-left p-3 rounded-xl mv-satin-card flex flex-col gap-1.5"
+                      className="group text-left p-3 rounded-xl mv-satin-card flex flex-col gap-1.5 disabled:opacity-50"
                     >
                       <div className="flex items-center gap-1.5 text-primary">
                         <Icon
@@ -934,37 +1217,73 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           )
         ) : (
           <div className="space-y-4">
-            {messages.map((msg) =>
-              msg.role === 'user' ? (
-                <div key={msg.id} className="flex justify-end mv-note-enter">
-                  <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
-                    {msg.content}
+            {messages.map((msg) => {
+              if (msg.role === 'user') {
+                return (
+                  <div key={msg.id} className="flex justify-end mv-note-enter">
+                    <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                      {msg.content}
+                    </div>
                   </div>
-                </div>
-              ) : (
+                )
+              }
+
+              const matOpen = expandedMaterialIds.has(msg.id)
+              const diffOpen = expandedDiffIds.has(msg.id)
+              return (
                 <div key={msg.id} className="space-y-2 mv-note-enter">
-                  <div className="flex items-center gap-1.5 min-w-0 text-caption text-tertiary">
-                    <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                    <span className="min-w-0 truncate">{aiConfig?.model || 'AI 助手'}</span>
+                  <div className="flex items-center justify-between gap-2 min-w-0 text-caption text-tertiary">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                      <span className="min-w-0 truncate">{aiConfig?.model || 'AI 助手'}</span>
+                    </div>
+                    {msg.usedMaterial && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedMaterialIds((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(msg.id)) next.delete(msg.id)
+                            else next.add(msg.id)
+                            return next
+                          })
+                        }
+                        className="inline-flex items-center gap-0.5 text-caption text-secondary hover:text-primary shrink-0"
+                      >
+                        <span>所用材料 ({msg.usedMaterial.charCount} 字)</span>
+                        {matOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </button>
+                    )}
                   </div>
+
+                  {msg.usedMaterial && matOpen && (
+                    <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
+                      <div className="text-primary font-medium">
+                        {msg.usedMaterial.sourceLabel} · {msg.usedMaterial.scopeLabel} · {msg.usedMaterial.endpointLabel}
+                      </div>
+                      <div className="text-tertiary">
+                        附带历史消息：{msg.usedMaterial.historyCount} 条
+                        {msg.usedMaterial.truncatedNote ? ` · ${msg.usedMaterial.truncatedNote}` : ''}
+                      </div>
+                      {msg.usedMaterial.excerpt && (
+                        <pre className="max-h-32 overflow-auto mv-thin-scroll p-2 rounded-md bg-subtle/70 font-mono text-caption text-primary whitespace-pre-wrap break-words select-text">
+                          {msg.usedMaterial.excerpt}
+                        </pre>
+                      )}
+                    </div>
+                  )}
 
                   {msg.error ? (
                     <div className="p-3 rounded-xl bg-danger-soft/70 border border-danger/25 text-footnote text-danger leading-relaxed space-y-2">
                       <div>{msg.content}</div>
                       <div className="flex items-center gap-3">
                         {msg.rawPrompt && !streamingReqId && (
-                          <Button variant="danger" size="xs"
-                            type="button"
-                            onClick={() => handleRegenerate(msg.id)}
-                          >
+                          <Button variant="danger" size="xs" type="button" onClick={() => handleRegenerate(msg.id)}>
                             <RefreshCw className="w-3 h-3" strokeWidth={2} />
                             <span>重试</span>
                           </Button>
                         )}
-                        <Button variant="link" size="xs"
-                          type="button"
-                          onClick={onOpenSettings}
-                        >
+                        <Button variant="link" size="xs" type="button" onClick={onOpenSettings}>
                           检查 AI 模型配置 →
                         </Button>
                       </div>
@@ -982,24 +1301,114 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </div>
                   )}
 
-                  {!msg.streaming && !msg.error && msg.content.trim() && (
-                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
-                      {canInsert &&
-                        onReplaceSelection &&
-                        msg.selectionTarget &&
-                        note?.id === msg.selectionTarget.noteId && (
-                          <Button variant="secondary" size="xs"
-                            type="button"
-                            onClick={() =>
-                              onReplaceSelection(msg.content, msg.selectionTarget!)
-                            }
+                  {/* Original vs Suggestion preview for selection replacements */}
+                  {!msg.streaming && !msg.error && msg.selectionText && msg.content.trim() && diffOpen && (
+                    <div className="rounded-lg border border-separator/80 bg-window p-2.5 space-y-2 text-caption">
+                      <div>
+                        <div className="text-danger font-medium mb-0.5">原文（{msg.selectionText.length} 字）</div>
+                        <div className="p-2 rounded-md bg-danger-soft/40 text-primary whitespace-pre-wrap break-words select-text max-h-28 overflow-auto mv-thin-scroll">
+                          {msg.selectionText}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-success font-medium mb-0.5">建议（{msg.content.trim().length} 字）</div>
+                        <div className="p-2 rounded-md bg-success-soft/40 text-primary whitespace-pre-wrap break-words select-text max-h-28 overflow-auto mv-thin-scroll">
+                          {msg.content.trim()}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Replacement Conflict Recovery Banner (Zero silent fallback insertion!) */}
+                  {msg.replaceConflict && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-xl bg-warning-soft/70 border border-warning/40 text-caption text-primary space-y-2"
+                    >
+                      <div className="flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" strokeWidth={2} />
+                        <span>{msg.replaceConflict}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onFocusEditor && (
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            onClick={() => {
+                              onFocusEditor()
+                              onToast('请在编辑器中重新选中要替换的原文', 'info')
+                            }}
                           >
-                            <Replace className="w-3 h-3" strokeWidth={2} />
-                            <span>替换选中</span>
+                            重新选择原文
                           </Button>
                         )}
+                        <Button size="xs" variant="secondary" onClick={() => void handleCopy(msg.id, msg.content)}>
+                          复制建议
+                        </Button>
+                        {canInsert && (
+                          <Button
+                            size="xs"
+                            variant="plain"
+                            onClick={() => {
+                              onInsertToNote(msg.content)
+                              setMessages((prev) =>
+                                prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: null } : m))
+                              )
+                            }}
+                          >
+                            改为插入当前光标
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {!msg.streaming && !msg.error && msg.content.trim() && (
+                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                      {onReplaceSelection && msg.selectionTarget && (
+                        <>
+                          <Button
+                            variant={msg.applied ? 'plain' : 'secondary'}
+                            size="xs"
+                            type="button"
+                            disabled={msg.applied || isNoteLocked}
+                            onClick={() => handleApplyReplace(msg)}
+                          >
+                            {msg.applied ? (
+                              <>
+                                <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                                <span className="text-success">已替换</span>
+                              </>
+                            ) : (
+                              <>
+                                <Replace className="w-3 h-3" strokeWidth={2} />
+                                <span>替换选中</span>
+                              </>
+                            )}
+                          </Button>
+                          {msg.selectionText && (
+                            <Button
+                              variant="plain"
+                              size="xs"
+                              type="button"
+                              onClick={() =>
+                                setExpandedDiffIds((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(msg.id)) next.delete(msg.id)
+                                  else next.add(msg.id)
+                                  return next
+                                })
+                              }
+                            >
+                              {diffOpen ? '收起对照' : '对照原文'}
+                            </Button>
+                          )}
+                        </>
+                      )}
                       {canInsert && (
-                        <Button variant="secondary" size="xs"
+                        <Button
+                          variant="secondary"
+                          size="xs"
                           type="button"
                           onClick={() => onInsertToNote(msg.content)}
                         >
@@ -1007,14 +1416,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                           <span>插入笔记</span>
                         </Button>
                       )}
-                      <Button variant="secondary" size="xs"
+                      <Button
+                        variant="secondary"
+                        size="xs"
                         type="button"
                         onClick={() => void handleSaveAsNewNote(msg.content)}
                       >
                         <FilePlus2 className="w-3 h-3" strokeWidth={1.75} />
-                        <span>存为新笔记</span>
+                        <span>{note?.isLocked ? '存为受保护笔记' : '存为新笔记'}</span>
                       </Button>
-                      <Button variant="secondary" size="xs"
+                      <Button
+                        variant="secondary"
+                        size="xs"
                         type="button"
                         onClick={() => void handleCopy(msg.id, msg.content)}
                       >
@@ -1031,7 +1444,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         )}
                       </Button>
                       {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
-                        <Button variant="secondary" size="xs"
+                        <Button
+                          variant="secondary"
+                          size="xs"
                           type="button"
                           onClick={() => handleRegenerate(msg.id)}
                           title="使用相同提示词重新生成"
@@ -1044,14 +1459,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   )}
                 </div>
               )
-            )}
+            })}
           </div>
         )}
       </div>
 
       {/* Satin Floating Input Dock */}
       <div className="p-3 border-t border-separator/80 bg-sidebar/90 shrink-0 space-y-2">
-        {messages.length > 0 && !streamingReqId && (
+        {messages.length > 0 && !streamingReqId && !isNoteLocked && (
           <div className="flex items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {QUICK_RECIPES.map((recipe) => {
               const Icon = recipe.icon
@@ -1070,11 +1485,21 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         )}
 
+        {/* Pre-send disclosure strip: Source · Scope · Actual Chars · Local/Remote Model */}
+        <div
+          data-testid="ai-presend-disclosure"
+          className="px-1 text-caption text-tertiary truncate tabular-nums"
+          title={preSendPreview}
+        >
+          发送范围：{preSendPreview}
+        </div>
+
         <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">
           <textarea
             ref={inputRef}
             rows={2}
             value={input}
+            disabled={isNoteLocked}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
@@ -1089,13 +1514,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
             }}
             placeholder={
-              activeSelection
-                ? '对选中段落输入指令…'
-                : note && includeNoteContext
-                  ? '围绕当前笔记提问或输入指令…'
-                  : '输入问题或写作需求…'
+              isNoteLocked
+                ? '受保护笔记已锁定，解锁后可继续提问'
+                : activeSelection
+                  ? '对选中段落输入指令…'
+                  : note && includeNoteContext
+                    ? '围绕当前笔记提问或输入指令…'
+                    : '输入问题或写作需求…'
             }
-            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text"
+            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text disabled:opacity-50"
           />
 
           <div className="flex items-center justify-between gap-2 min-w-0">
@@ -1104,17 +1531,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </span>
 
             {streamingReqId ? (
-              <Button variant="danger" size="sm"
-                type="button"
-                onClick={handleStop}
-              >
+              <Button variant="danger" size="sm" type="button" onClick={handleStop}>
                 <Square className="w-3 h-3 fill-current" strokeWidth={2} />
                 <span>停止</span>
               </Button>
             ) : (
-              <Button variant="primary" size="sm"
+              <Button
+                variant="primary"
+                size="sm"
                 type="button"
-                disabled={!input.trim()}
+                disabled={!input.trim() || isNoteLocked}
                 aria-label="发送给 AI"
                 onClick={() => void sendPrompt(input)}
               >

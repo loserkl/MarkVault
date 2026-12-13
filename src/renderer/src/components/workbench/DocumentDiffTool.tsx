@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from 'diff'
 import {
+  ArrowLeft,
   ArrowLeftRight,
   ChevronDown,
   ChevronUp,
@@ -10,6 +11,7 @@ import {
   Sparkles,
   Trash2
 } from 'lucide-react'
+import type { DocumentDiffHandoffFile, PluginHandoffPayload } from '@shared/workbenchTypes'
 import {
   Button,
   Checkbox,
@@ -167,9 +169,19 @@ function renderInlineWordDiff(left: string, right: string, side: 'left' | 'right
 export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const [oldName, setOldName] = useState('原文档.md')
   const [newName, setNewName] = useState('新文档.md')
+  const [oldParentDir, setOldParentDir] = useState('')
+  const [newParentDir, setNewParentDir] = useState('')
   const [oldText, setOldText] = useState(SAMPLE_OLD_DOC)
-  useInitialToolText(tool.initialText, setOldText)
+  useInitialToolText(tool.initialText, (txt) => {
+    setOldText(txt)
+    setHasUserDraft(true)
+  })
   const [newText, setNewText] = useState(SAMPLE_NEW_DOC)
+  const [hasUserDraft, setHasUserDraft] = useState(false)
+  const [handoffSourcePluginId, setHandoffSourcePluginId] = useState<string | null>(null)
+  const [pendingHandoff, setPendingHandoff] = useState<PluginHandoffPayload | null>(null)
+  const [pendingFiles, setPendingFiles] = useState<[DocumentDiffHandoffFile, DocumentDiffHandoffFile] | null>(null)
+  const [loadingHandoff, setLoadingHandoff] = useState(false)
   const [inputsOpen, setInputsOpen] = useState(false)
 
   const [viewMode, setViewMode] = useState<'side-by-side' | 'unified'>('side-by-side')
@@ -187,6 +199,63 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const diffScrollRef = useRef<HTMLDivElement | null>(null)
   const oldFileRef = useRef<HTMLInputElement | null>(null)
   const newFileRef = useRef<HTMLInputElement | null>(null)
+  const lastHandledHandoffIdRef = useRef<string | null>(null)
+  const hasUserDraftRef = useRef(hasUserDraft)
+  hasUserDraftRef.current = hasUserDraft
+
+  const applyHandoffFiles = useCallback(
+    async (files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile], sourcePluginId: string) => {
+      setLoadingHandoff(true)
+      setError('')
+      try {
+        const [leftRes, rightRes] = await Promise.allSettled([
+          window.api.readWorkbenchComparableFile(files[0].path),
+          window.api.readWorkbenchComparableFile(files[1].path)
+        ])
+        const errors: string[] = []
+        if (leftRes.status === 'fulfilled') {
+          setOldName(leftRes.value.name || files[0].name)
+          setOldParentDir(files[0].parentDir)
+          setOldText(leftRes.value.content)
+          setHasUserDraft(true)
+        } else {
+          errors.push(`旧版「${files[0].name}」读取失败：${formatWorkbenchError(leftRes.reason, '无法读取文档')}`)
+        }
+        if (rightRes.status === 'fulfilled') {
+          setNewName(rightRes.value.name || files[1].name)
+          setNewParentDir(files[1].parentDir)
+          setNewText(rightRes.value.content)
+          setHasUserDraft(true)
+        } else {
+          errors.push(`新版「${files[1].name}」读取失败：${formatWorkbenchError(rightRes.reason, '无法读取文档')}`)
+        }
+        setExpandedGaps(new Set())
+        setHandoffSourcePluginId(sourcePluginId)
+        if (errors.length > 0) {
+          setError(`${errors.join('；')}（未受影响的一侧与既有草稿已保留）`)
+        } else {
+          tool.onToast(`已载入「${files[0].name}」与「${files[1].name}」`, 'success')
+        }
+      } finally {
+        setLoadingHandoff(false)
+      }
+    },
+    [tool]
+  )
+
+  useEffect(() => {
+    const incoming = tool.handoff
+    if (!incoming || incoming.kind !== 'document-diff-files') return
+    if (incoming.id === lastHandledHandoffIdRef.current) return
+    lastHandledHandoffIdRef.current = incoming.id
+    tool.onConsumeHandoff?.(incoming.id)
+    if (hasUserDraftRef.current) {
+      setPendingHandoff(incoming)
+      setPendingFiles([incoming.files[0], incoming.files[1]])
+      return
+    }
+    void applyHandoffFiles(incoming.files, incoming.sourcePluginId)
+  }, [applyHandoffFiles, tool])
 
   const pairedRows = useMemo(
     () => buildPairedRows(oldText, newText, { ignoreWhitespace, ignoreCase, ignoreBlankLines }),
@@ -315,16 +384,29 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       const content = await readComparableDocument(file)
       if (side === 'old') {
         setOldName(file.name)
+        setOldParentDir('')
         setOldText(content)
       } else {
         setNewName(file.name)
+        setNewParentDir('')
         setNewText(content)
       }
+      setHasUserDraft(true)
       setExpandedGaps(new Set())
       tool.onToast(`已载入「${file.name}」`, 'success')
     } catch (err) {
-      setError(formatWorkbenchError(err, '读取文档失败'))
+      const label = side === 'old' ? '旧版' : '新版'
+      setError(`${label}「${file.name}」读取失败：${formatWorkbenchError(err, '读取文档失败')}`)
     }
+  }
+
+  const handleSwapSides = () => {
+    setOldText(newText)
+    setNewText(oldText)
+    setOldName(newName)
+    setNewName(oldName)
+    setOldParentDir(newParentDir)
+    setNewParentDir(oldParentDir)
   }
 
   return (
@@ -387,12 +469,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               size="sm"
               variant="secondary"
               icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => {
-                setOldText(newText)
-                setNewText(oldText)
-                setOldName(newName)
-                setNewName(oldName)
-              }}
+              onClick={handleSwapSides}
             >
               交换
             </Button>
@@ -403,8 +480,11 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               onClick={() => {
                 setOldName('方案_v1.md')
                 setNewName('方案_v2.md')
+                setOldParentDir('')
+                setNewParentDir('')
                 setOldText(SAMPLE_OLD_DOC)
                 setNewText(SAMPLE_NEW_DOC)
+                setHasUserDraft(false)
                 setExpandedGaps(new Set())
               }}
             >
@@ -487,6 +567,122 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
 
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
 
+      {/* Incoming Handoff Draft-Protection Banner */}
+      {pendingHandoff && pendingFiles && (
+        <div className="shrink-0 border-b border-warning/40 bg-warning-soft/50 px-4 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+            <span className="font-semibold text-primary">
+              当前有正在编辑的对比草稿，是否载入来自文件搜索的两份文档？
+            </span>
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => setPendingFiles((prev) => (prev ? [prev[1], prev[0]] : null))}
+            >
+              交换左右
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-caption">
+            <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-medium shrink-0">旧版</span>
+                <span className="font-medium text-primary truncate">{pendingFiles[0].name}</span>
+              </div>
+              <div className="truncate text-tertiary mt-0.5" title={pendingFiles[0].parentDir}>
+                {pendingFiles[0].parentDir}
+              </div>
+            </div>
+            <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success font-medium shrink-0">新版</span>
+                <span className="font-medium text-primary truncate">{pendingFiles[1].name}</span>
+              </div>
+              <div className="truncate text-tertiary mt-0.5" title={pendingFiles[1].parentDir}>
+                {pendingFiles[1].parentDir}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={loadingHandoff}
+              onClick={() => {
+                setPendingHandoff(null)
+                setPendingFiles(null)
+              }}
+            >
+              取消并保留草稿
+            </Button>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={loadingHandoff}
+              onClick={() => {
+                const sourceId = pendingHandoff.sourcePluginId
+                const chosen = pendingFiles
+                setPendingHandoff(null)
+                setPendingFiles(null)
+                void applyHandoffFiles(chosen, sourceId)
+              }}
+            >
+              {loadingHandoff ? '载入中…' : '载入这两份文档'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Dual Source Cards (visible whenever files came from handoff or have parent paths) */}
+      {(oldParentDir || newParentDir || handoffSourcePluginId) && (
+        <div className="shrink-0 border-b border-separator/80 bg-list/40 dark:bg-sidebar/30 px-4 py-2 flex flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5 text-caption">
+                <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger font-medium shrink-0">旧版</span>
+                <span className="font-medium text-primary truncate">{oldName}</span>
+              </div>
+              {oldParentDir && (
+                <div className="truncate text-caption text-tertiary mt-0.5" title={oldParentDir}>
+                  {oldParentDir}
+                </div>
+              )}
+            </div>
+            <div className="min-w-0 rounded-lg border border-separator/80 bg-window px-2.5 py-1.5">
+              <div className="flex items-center gap-1.5 text-caption">
+                <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success font-medium shrink-0">新版</span>
+                <span className="font-medium text-primary truncate">{newName}</span>
+              </div>
+              {newParentDir && (
+                <div className="truncate text-caption text-tertiary mt-0.5" title={newParentDir}>
+                  {newParentDir}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={handleSwapSides}
+            >
+              交换左右
+            </Button>
+            {handoffSourcePluginId === 'builtin.folder-search' && (
+              <Button
+                size="xs"
+                variant="secondary"
+                icon={<ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => tool.onSwitchPlugin('builtin.folder-search')}
+              >
+                返回文件搜索
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Collapsible dual document editor */}
       {inputsOpen && (
         <div className="h-[42%] min-h-[170px] shrink-0 border-b border-separator flex overflow-hidden">
@@ -511,6 +707,8 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         onPaste={(text) => {
                           setOldText(text)
                           setOldName('剪贴板原文档')
+                          setOldParentDir('')
+                          setHasUserDraft(true)
                         }}
                         onToast={tool.onToast}
                       />
@@ -533,7 +731,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 <textarea
                   className={workbenchFlushEditorClass}
                   value={oldText}
-                  onChange={(e) => setOldText(e.target.value)}
+                  onChange={(e) => {
+                    setOldText(e.target.value)
+                    setHasUserDraft(true)
+                  }}
                   placeholder="粘贴原文档文本，或拖入 .docx / .md / .txt 文件…"
                   spellCheck={false}
                 />
@@ -557,6 +758,8 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         onPaste={(text) => {
                           setNewText(text)
                           setNewName('剪贴板新文档')
+                          setNewParentDir('')
+                          setHasUserDraft(true)
                         }}
                         onToast={tool.onToast}
                       />
@@ -579,7 +782,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 <textarea
                   className={workbenchFlushEditorClass}
                   value={newText}
-                  onChange={(e) => setNewText(e.target.value)}
+                  onChange={(e) => {
+                    setNewText(e.target.value)
+                    setHasUserDraft(true)
+                  }}
                   placeholder="粘贴新文档文本，或拖入 .docx / .md / .txt 文件…"
                   spellCheck={false}
                 />

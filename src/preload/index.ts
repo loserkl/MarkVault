@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PathSearchResult, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -103,7 +103,12 @@ export const api = {
   searchWorkbenchPaths: (query: string, directory: string | null, forceRefresh?: boolean): Promise<PathSearchResult> =>
     ipcRenderer.invoke('workbench:folder-search', query, directory, forceRefresh),
   chooseFolderSearchDirectory: (): Promise<string | null> => ipcRenderer.invoke('workbench:folder-search-choose-directory'),
-  openWorkbenchSearchResult: (entryPath: string): Promise<void> => ipcRenderer.invoke('workbench:folder-search-open', entryPath),
+  openWorkbenchSearchResult: (entryPath: string, mode?: FolderSearchOpenMode): Promise<void> =>
+    ipcRenderer.invoke('workbench:folder-search-open', entryPath, mode),
+  checkWorkbenchPathsExist: (paths: string[]): Promise<PathExistenceCheck[]> =>
+    ipcRenderer.invoke('workbench:folder-search-check-paths', paths),
+  readWorkbenchComparableFile: (filePath: string): Promise<{ name: string; content: string }> =>
+    ipcRenderer.invoke('workbench:read-comparable-file', filePath),
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
   workbenchParseExcel: (
     bytes: Uint8Array,
@@ -611,6 +616,11 @@ export const api = {
     url: string
   ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
     ipcRenderer.invoke('plugins:install-url', url),
+  resolveOfficialPluginUpdate: (
+    id: string,
+    choice: 'keep-custom' | 'install-copy' | 'replace-official'
+  ): Promise<InstalledPluginRecord[]> =>
+    ipcRenderer.invoke('plugins:resolve-official-update', id, choice),
   uninstallPlugin: (id: string): Promise<InstalledPluginRecord[]> =>
     ipcRenderer.invoke('plugins:uninstall', id),
   listPluginRegistries: (): Promise<PluginRegistrySource[]> =>
@@ -629,7 +639,10 @@ export const api = {
     input: string,
     timeoutMs?: number,
     runKey?: string
-  ): Promise<{ ok: true; output: string; info?: string } | { ok: false; error: string }> =>
+  ): Promise<
+    | { ok: true; output: string; info?: string; meta?: Record<string, unknown> }
+    | { ok: false; error: string; meta?: Record<string, unknown> }
+  > =>
     ipcRenderer.invoke('plugins:run-script', scriptCode, input, timeoutMs, runKey),
   cancelScriptPlugin: (runKey?: string): Promise<boolean> =>
     ipcRenderer.invoke('plugins:cancel-script', runKey),
@@ -638,7 +651,11 @@ export const api = {
     ipcRenderer.invoke('plugins:write-json-draft', contents),
   openPluginWindow: (
     pluginId: string,
-    options?: { toggleIfOpen?: boolean; initialText?: string | null }
+    options?: {
+      toggleIfOpen?: boolean
+      initialText?: string | null
+      handoff?: PluginHandoffPayload | null
+    }
   ): Promise<boolean> => ipcRenderer.invoke('plugin-window:open', pluginId, options),
   getPluginUsage: (): Promise<PluginUsageSnapshot> => ipcRenderer.invoke('plugins:get-usage'),
   onPluginUsageChanged: (callback: (usage: PluginUsageSnapshot) => void): (() => void) => {
@@ -677,6 +694,7 @@ export const api = {
     } | null
     initialText: string | null
     invocationContext?: PluginInvocationContext | null
+    handoff?: PluginHandoffPayload | null
     plugins: InstalledPluginRecord[]
     noteAvailability: PluginNoteAvailability
     isMac: boolean
@@ -732,6 +750,11 @@ export const api = {
     ) => callback(text, context ?? null)
     ipcRenderer.on('plugin-window:initial-text', handler)
     return () => ipcRenderer.removeListener('plugin-window:initial-text', handler)
+  },
+  onPluginWindowHandoff: (callback: (payload: PluginHandoffPayload) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload: PluginHandoffPayload) => callback(payload)
+    ipcRenderer.on('plugin-window:handoff', handler)
+    return () => ipcRenderer.removeListener('plugin-window:handoff', handler)
   },
   onPluginWindowVisibility: (callback: (visible: boolean, revealRevision: number) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, visible: boolean, revealRevision: number) =>

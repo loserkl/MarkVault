@@ -1,0 +1,111 @@
+import type { PathSearchMatch } from './workbenchTypes'
+
+const MAC_PACKAGE_RE =
+  /\.(app|bundle|framework|pkg|plugin|prefpane|workflow|photoslibrary|musiclibrary|tvlibrary|kext|xpc|appex)\/?$/i
+
+const EXECUTABLE_OR_INSTALLER_RE =
+  /\.(exe|bat|cmd|com|msi|scr|vbs|ps1|sh|command|dmg|pkg|run|appimage|bin)$/i
+
+const COMPARABLE_DOC_RE = /\.(md|markdown|txt|docx)$/i
+
+export function isMacPackagePath(entryPath: string, isMac: boolean): boolean {
+  return isMac && MAC_PACKAGE_RE.test(entryPath.trim())
+}
+
+export function isExecutableOrInstallerPath(entryPath: string): boolean {
+  return EXECUTABLE_OR_INSTALLER_RE.test(entryPath.trim())
+}
+
+export function canDirectOpenSearchEntry(
+  entry: Pick<PathSearchMatch, 'path' | 'kind'>,
+  isMac: boolean
+): boolean {
+  if (entry.kind !== 'file') return false
+  if (isMacPackagePath(entry.path, isMac)) return false
+  if (isExecutableOrInstallerPath(entry.path)) return false
+  return true
+}
+
+export function isComparableDocumentPath(entryPath: string): boolean {
+  return COMPARABLE_DOC_RE.test(entryPath.trim())
+}
+
+export function getParentDirLabel(entryPath: string): string {
+  const cleaned = entryPath.replace(/[\\/]+$/, '')
+  const sepIdx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
+  if (sepIdx <= 0) return cleaned.startsWith('/') ? '/' : ''
+  return cleaned.slice(0, sepIdx)
+}
+
+export function computeRelativeSearchPath(entryPath: string, scopeDir: string | null): string | null {
+  if (!scopeDir) return null
+  const normScope = scopeDir.replace(/[\\/]+$/, '')
+  const normEntry = entryPath.replace(/[\\/]+$/, '')
+  if (!normScope || normEntry === normScope) return null
+  const useLower = /^[a-zA-Z]:/.test(normScope)
+  const cmpScope = useLower ? normScope.toLowerCase() : normScope
+  const cmpEntry = useLower ? normEntry.toLowerCase() : normEntry
+  if (!cmpEntry.startsWith(cmpScope)) return null
+  const nextChar = normEntry[normScope.length]
+  if (nextChar !== '/' && nextChar !== '\\') return null
+  return normEntry.slice(normScope.length + 1)
+}
+
+export function getRevealLabel(isMac: boolean): string {
+  return isMac ? '在 Finder 中定位' : '在资源管理器中定位'
+}
+
+export function describeSearchEntryActions(
+  entry: Pick<PathSearchMatch, 'path' | 'kind'> | undefined,
+  isMac: boolean
+): {
+  isPackage: boolean
+  canOpenFile: boolean
+  isNormalFolder: boolean
+  primaryLabel: string
+  enterHint: string
+  revealLabel: string
+} {
+  const revealLabel = getRevealLabel(isMac)
+  if (!entry) {
+    return {
+      isPackage: false,
+      canOpenFile: false,
+      isNormalFolder: false,
+      primaryLabel: '定位',
+      enterHint: '定位',
+      revealLabel
+    }
+  }
+  const isPackage = isMacPackagePath(entry.path, isMac)
+  const isNormalFolder = entry.kind === 'folder' && !isPackage
+  const canOpenFile = canDirectOpenSearchEntry(entry, isMac)
+  if (isNormalFolder) {
+    return {
+      isPackage: false,
+      canOpenFile: false,
+      isNormalFolder: true,
+      primaryLabel: '打开目录',
+      enterHint: '打开目录',
+      revealLabel
+    }
+  }
+  if (canOpenFile) {
+    return {
+      isPackage: false,
+      canOpenFile: true,
+      isNormalFolder: false,
+      primaryLabel: '打开文件',
+      enterHint: '定位',
+      revealLabel
+    }
+  }
+  return {
+    isPackage,
+    canOpenFile: false,
+    isNormalFolder: false,
+    primaryLabel: revealLabel,
+    enterHint: '定位',
+    revealLabel
+  }
+}

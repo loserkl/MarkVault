@@ -19,9 +19,13 @@ describe('PluginScriptRunner (Worker-Thread Zero-Privilege Sandbox)', () => {
 
     for (const manifest of scripts) {
       const res = await runner.run(manifest.scriptCode!, manifest.sampleInput ?? 'sample', 1500)
-      expect(res.ok).toBe(true)
-      if (res.ok) {
-        expect(res.output.trim().length).toBeGreaterThan(0)
+      if (manifest.id === 'ext.password-gen') {
+        expect(res.ok).toBe(false)
+      } else {
+        expect(res.ok).toBe(true)
+        if (res.ok) {
+          expect(res.output.trim().length).toBeGreaterThan(0)
+        }
       }
     }
 

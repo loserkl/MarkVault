@@ -75,12 +75,17 @@ import type {
   ApiWorkbenchRequest,
   ClipboardPasteResult,
   ClipboardWorkbenchItem,
+  FolderSearchOpenMode,
+  PathExistenceCheck,
+  PluginHandoffPayload,
   PluginInvocationContext,
   PluginNoteAvailability,
   PluginNoteInsertOptions,
   PluginNoteInsertRequest,
   PluginNoteInsertResponse
 } from '../shared/workbenchTypes'
+import { canDirectOpenSearchEntry, isComparableDocumentPath, isMacPackagePath } from '../shared/folderSearchActions'
+import { mergeConfiguredSystemPrompt } from '../shared/aiPromptAssembly'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
@@ -505,6 +510,7 @@ interface StandalonePluginWindowEntry {
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
   pendingInitialText: string | null
   pendingInvocationContext: PluginInvocationContext | null
+  pendingHandoff: PluginHandoffPayload | null
   blurHideTimer: ReturnType<typeof setTimeout> | null
   launchPageReady: boolean
   revealRevision: number
@@ -861,6 +867,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   entry.pendingInvocationContext = null
+  entry.pendingHandoff = null
   entry.webToolView?.setLayout(null, false)
   scheduleHiddenWebToolRelease(entry)
   if (!entry.win.webContents.isDestroyed()) {
@@ -995,6 +1002,7 @@ function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry)
   }
   deliverStandalonePluginEdit(entry)
   deliverStandalonePluginInitialText(entry)
+  deliverStandalonePluginHandoff(entry)
   showStandalonePluginWindowOnActiveSpace(entry, true)
 }
 
@@ -1026,6 +1034,20 @@ function deliverStandalonePluginInitialText(entry: StandalonePluginWindowEntry):
   entry.pendingInitialText = null
   entry.pendingInvocationContext = null
   entry.win.webContents.send('plugin-window:initial-text', text ?? '', context)
+}
+
+function deliverStandalonePluginHandoff(entry: StandalonePluginWindowEntry): void {
+  if (
+    (!entry.contentPainted && !entry.standbyMounted) ||
+    entry.hidden ||
+    entry.win.isDestroyed() ||
+    !entry.pendingHandoff
+  ) {
+    return
+  }
+  const payload = entry.pendingHandoff
+  entry.pendingHandoff = null
+  entry.win.webContents.send('plugin-window:handoff', payload)
 }
 
 function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): void {
@@ -1105,7 +1127,7 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   clearStandalonePluginIdleTimer(entry)
   clearWebToolIdleTimer(entry)
   const updatedInputBeforeReveal = !entry.revealed && entry.standbyMounted &&
-    (entry.pendingEditPayload !== null || entry.pendingInitialText !== null || entry.pendingInvocationContext !== null)
+    (entry.pendingEditPayload !== null || entry.pendingInitialText !== null || entry.pendingInvocationContext !== null || entry.pendingHandoff !== null)
   if (entry.hidden || updatedInputBeforeReveal) {
     entry.hidden = false
     entry.revealRevision++
@@ -1114,12 +1136,14 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
     if (entry.standbyMounted) {
       deliverStandalonePluginEdit(entry)
       deliverStandalonePluginInitialText(entry)
+      deliverStandalonePluginHandoff(entry)
       entry.win.webContents.send('plugin-window:visibility', true, entry.revealRevision)
     }
   }
   if (entry.revealed) {
     deliverStandalonePluginEdit(entry)
     deliverStandalonePluginInitialText(entry)
+    deliverStandalonePluginHandoff(entry)
     showStandalonePluginWindowOnActiveSpace(entry, true)
   } else {
     revealStandalonePluginWindowIfReady(entry)
@@ -1145,6 +1169,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   entry.pendingInvocationContext = null
+  entry.pendingHandoff = null
   entry.webToolView?.setLayout(null, false)
   scheduleHiddenWebToolRelease(entry)
   win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
@@ -1244,6 +1269,7 @@ function destroyStandalonePluginWindow(
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   entry.pendingInvocationContext = null
+  entry.pendingHandoff = null
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
@@ -1330,6 +1356,7 @@ function closeAllStandalonePluginWindows(): void {
     entry.pendingEditPayload = null
     entry.pendingInitialText = null
     entry.pendingInvocationContext = null
+    entry.pendingHandoff = null
     if (entry.revealFallbackTimer) {
       clearTimeout(entry.revealFallbackTimer)
       entry.revealFallbackTimer = null
@@ -1394,7 +1421,8 @@ function createStandalonePluginEntry(
   editPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null,
   prewarming = false,
   initialText: string | null = null,
-  invocationContext: PluginInvocationContext | null = null
+  invocationContext: PluginInvocationContext | null = null,
+  handoff: PluginHandoffPayload | null = null
 ): StandalonePluginWindowEntry {
   const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
@@ -1442,6 +1470,7 @@ function createStandalonePluginEntry(
     pendingEditPayload: editPayload,
     pendingInitialText: initialText,
     pendingInvocationContext: invocationContext,
+    pendingHandoff: handoff,
     blurHideTimer: null,
     launchPageReady: false,
     revealRevision: 0,
@@ -1835,6 +1864,7 @@ function openStandalonePluginWindow(
     editPayload?: { pinId?: string; dataUrl: string; width: number; height: number }
     fromWorkspace?: boolean
     initialText?: string | null
+    handoff?: PluginHandoffPayload | null
   }
 ): boolean {
   if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
@@ -1845,6 +1875,7 @@ function openStandalonePluginWindow(
   const pluginId = normalizeStandalonePluginId(rawPluginId)
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
   const nextInitialText = typeof options?.initialText === 'string' ? options.initialText : null
+  const nextHandoff = options?.handoff ?? null
   const invocationContext =
     options?.fromWorkspace && nextInitialText !== null
       ? pluginWriteback.createInvocation({
@@ -1888,6 +1919,7 @@ function openStandalonePluginWindow(
     if (options?.editPayload) existing.pendingEditPayload = options.editPayload
     if (nextInitialText !== null) existing.pendingInitialText = nextInitialText
     if (invocationContext !== null) existing.pendingInvocationContext = invocationContext
+    if (nextHandoff !== null) existing.pendingHandoff = nextHandoff
     resumeStandalonePluginWindow(existing)
     recordPluginOpen(pluginId)
     return true
@@ -1911,6 +1943,7 @@ function openStandalonePluginWindow(
     standby.pendingEditPayload = options?.editPayload ?? null
     standby.pendingInitialText = nextInitialText
     standby.pendingInvocationContext = invocationContext
+    standby.pendingHandoff = nextHandoff
     standalonePluginWindows.set(pluginId, standby)
 
     const { minWidth, minHeight, ...bounds } = computeStandalonePluginBounds(pluginId)
@@ -1931,7 +1964,8 @@ function openStandalonePluginWindow(
     options?.editPayload ?? null,
     false,
     nextInitialText,
-    invocationContext
+    invocationContext,
+    nextHandoff
   )
   recordPluginOpen(pluginId)
   return true
@@ -5745,10 +5779,7 @@ function registerIpcHandlers(): void {
       sender.once('destroyed', abortOnSenderGone)
       sender.once('did-start-navigation', abortOnSenderGone)
 
-      const messages: AiChatMessage[] =
-        params.messages[0]?.role === 'system'
-          ? params.messages
-          : [{ role: 'system', content: cfg.systemPrompt }, ...params.messages]
+      const messages: AiChatMessage[] = mergeConfiguredSystemPrompt(params.messages, cfg.systemPrompt)
 
       // Coalesce rapid SSE token deltas (~32ms) to reduce IPC messages & renderer re-renders by ~5-10x
       let pendingDelta = ''
@@ -5879,6 +5910,14 @@ function registerIpcHandlers(): void {
     publishPluginCatalogChange()
     return installed
   })
+  handle(
+    'plugins:resolve-official-update',
+    (_e, id: string, choice: 'keep-custom' | 'install-copy' | 'replace-official') => {
+      const next = pluginStore.resolveOfficialPluginUpdate(id, choice)
+      publishPluginCatalogChange()
+      return next
+    }
+  )
   handle('plugins:uninstall', (_e, id: string) => {
     const next = pluginStore.uninstallPlugin(id)
     publishPluginCatalogChange()
@@ -6008,17 +6047,71 @@ function registerIpcHandlers(): void {
     })
     return result.canceled ? null : result.filePaths[0] ?? null
   })
-  handle('workbench:folder-search-open', async (e, entryPath: string) => {
+  handle('workbench:folder-search-open', async (e, entryPath: string, mode: FolderSearchOpenMode = 'default') => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
     const { getSearchPathKind } = await import('./plugins/folderSearchService')
     const kind = await getSearchPathKind(entryPath)
     if (!kind) throw new Error('文件或文件夹已移动或无法访问')
-    const isMacPackage = process.platform === 'darwin' && /\.(app|bundle|pkg|plugin|prefpane|workflow)\/?$/i.test(entryPath)
-    if (kind === 'file' || isMacPackage) {
+    const isMac = process.platform === 'darwin'
+    const isPackage = isMacPackagePath(entryPath, isMac)
+    if (mode === 'reveal') {
       shell.showItemInFolder(path.normalize(entryPath).replace(/\/$/, ''))
-    } else if (await shell.openPath(entryPath)) {
-      throw new Error('无法打开该文件夹')
+      return
     }
+    if (kind === 'folder' && !isPackage) {
+      if (await shell.openPath(entryPath)) throw new Error('无法打开该文件夹')
+      return
+    }
+    if (mode === 'open' && canDirectOpenSearchEntry({ path: entryPath, kind }, isMac)) {
+      const openErr = await shell.openPath(entryPath)
+      if (openErr) throw new Error(`无法使用默认应用打开文件：${openErr}`)
+      return
+    }
+    shell.showItemInFolder(path.normalize(entryPath).replace(/\/$/, ''))
+  })
+  handle('workbench:folder-search-check-paths', async (e, paths: string[]): Promise<PathExistenceCheck[]> => {
+    requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+    if (!Array.isArray(paths) || paths.length > 16) throw new Error('路径数量超出限制')
+    const { getSearchPathKind } = await import('./plugins/folderSearchService')
+    return Promise.all(
+      paths.map(async (p) => {
+        const str = typeof p === 'string' ? p : ''
+        const kind = str ? await getSearchPathKind(str) : null
+        return { path: str, exists: kind !== null, kind }
+      })
+    )
+  })
+  handle('workbench:read-comparable-file', async (e, filePath: string): Promise<{ name: string; content: string }> => {
+    requireWorkbench(e.sender, ['builtin.document-diff'])
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      throw new Error('文件路径无效')
+    }
+    const normalized = path.normalize(filePath)
+    if (!isComparableDocumentPath(normalized)) {
+      throw new Error('仅支持对比 Markdown (.md)、TXT (.txt) 或 Word (.docx) 文档')
+    }
+    let st: fs.Stats
+    try {
+      st = await fs.promises.stat(normalized)
+    } catch {
+      throw new Error('文件已移动、删除或无法访问')
+    }
+    if (!st.isFile()) {
+      throw new Error('目标不是可读取的普通文件')
+    }
+    const name = path.basename(normalized)
+    if (/\.docx$/i.test(name)) {
+      if (st.size > 8 * 1024 * 1024) throw new Error('Word 文件超过 8 MiB 上限')
+      const buf = await fs.promises.readFile(normalized)
+      const { extractDocxTextForWorkbench } = await import('./plugins/officeBridge')
+      const content = await extractDocxTextForWorkbench(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
+      if (content.length > 2 * 1024 * 1024) throw new Error('文档正文超出 2 Mi 字符上限')
+      return { name, content }
+    }
+    if (st.size > 2 * 1024 * 1024) throw new Error('文本文件超过 2 MiB 上限')
+    const content = await fs.promises.readFile(normalized, 'utf8')
+    if (content.length > 2 * 1024 * 1024) throw new Error('文本超出 2 Mi 字符上限')
+    return { name, content }
   })
   handle('workbench:cancel', (e) => {
     cancelWorkbenchJob(e.sender.id)
@@ -6253,7 +6346,15 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   )
   handle(
     'plugin-window:open',
-    (e, pluginId: string, options?: { toggleIfOpen?: boolean; initialText?: string | null }) => {
+    (
+      e,
+      pluginId: string,
+      options?: {
+        toggleIfOpen?: boolean
+        initialText?: string | null
+        handoff?: PluginHandoffPayload | null
+      }
+    ) => {
       const workspace = mainWindow
       const fromWorkspace = Boolean(
         workspace && !workspace.isDestroyed() && workspace.webContents === e.sender &&
@@ -6263,10 +6364,38 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         typeof options?.initialText === 'string' && options.initialText.length <= 512 * 1024
           ? options.initialText
           : null
+      let handoff: PluginHandoffPayload | null = null
+      if (
+        options?.handoff &&
+        options.handoff.kind === 'document-diff-files' &&
+        Array.isArray(options.handoff.files) &&
+        options.handoff.files.length === 2 &&
+        typeof options.handoff.files[0]?.path === 'string' &&
+        typeof options.handoff.files[1]?.path === 'string'
+      ) {
+        handoff = {
+          id: String(options.handoff.id || randomUUID()).slice(0, 80),
+          kind: 'document-diff-files',
+          sourcePluginId: String(options.handoff.sourcePluginId || '').slice(0, 64),
+          files: [
+            {
+              path: options.handoff.files[0].path.slice(0, 4096),
+              name: String(options.handoff.files[0].name || path.basename(options.handoff.files[0].path)).slice(0, 260),
+              parentDir: String(options.handoff.files[0].parentDir || path.dirname(options.handoff.files[0].path)).slice(0, 4096)
+            },
+            {
+              path: options.handoff.files[1].path.slice(0, 4096),
+              name: String(options.handoff.files[1].name || path.basename(options.handoff.files[1].path)).slice(0, 260),
+              parentDir: String(options.handoff.files[1].parentDir || path.dirname(options.handoff.files[1].path)).slice(0, 4096)
+            }
+          ],
+          createdAt: Number(options.handoff.createdAt) || Date.now()
+        }
+      }
       if (options?.toggleIfOpen) {
         return toggleStandalonePluginWindow(pluginId, { fromWorkspace, initialText })
       }
-      return openStandalonePluginWindow(pluginId, { fromWorkspace, initialText })
+      return openStandalonePluginWindow(pluginId, { fromWorkspace, initialText, handoff })
     }
   )
   handle('plugin-window:set-pinned', (e, pinned: boolean) => {
@@ -6370,11 +6499,14 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     entry.pendingInitialText = null
     const invocationContext = entry.pendingInvocationContext
     entry.pendingInvocationContext = null
+    const handoff = entry.pendingHandoff
+    entry.pendingHandoff = null
     return {
       pluginId: entry.pluginId,
       editPayload,
       initialText,
       invocationContext,
+      handoff,
       plugins: pluginStore.listPlugins(),
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',

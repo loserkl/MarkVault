@@ -1,8 +1,8 @@
 import { Worker } from 'worker_threads'
 
 export type SandboxedScriptResult =
-  | { ok: true; output: string; info?: string }
-  | { ok: false; error: string }
+  | { ok: true; output: string; info?: string; meta?: Record<string, unknown> }
+  | { ok: false; error: string; meta?: Record<string, unknown> }
 
 interface WorkerRunRequest {
   id: number
@@ -18,6 +18,7 @@ interface WorkerRunResponse {
   output?: string
   info?: string
   error?: string
+  meta?: Record<string, unknown>
 }
 
 const MAX_OUTPUT_CHARS = 2 * 1024 * 1024 // 2M chars hard cap to prevent OOM IPC clones
@@ -61,6 +62,7 @@ parentPort.on('message', (req) => {
       'const __mv_input = __mv_Str(__mv_raw_input);\\n' +
       'let __mv_info = "";\\n' +
       'let __mv_err = "";\\n' +
+      'let __mv_meta = "";\\n' +
       'const __mv_state = {\\n' +
       '  text: __mv_input,\\n' +
       '  fullText: __mv_input,\\n' +
@@ -68,7 +70,13 @@ parentPort.on('message', (req) => {
       '  isSelection: false,\\n' +
       '  insert(str) { this.text = __mv_Str(str ?? ""); },\\n' +
       '  postInfo(msg) { __mv_info = __mv_Str(msg ?? "").slice(0, 500); },\\n' +
-      '  postError(msg) { __mv_err = __mv_Str(msg ?? "").slice(0, 1000); }\\n' +
+      '  postError(msg) { __mv_err = __mv_Str(msg ?? "").slice(0, 1000); },\\n' +
+      '  postMeta(payload) {\\n' +
+      '    try {\\n' +
+      '      const s = typeof payload === "string" ? payload : JSON.stringify(payload);\\n' +
+      '      if (typeof s === "string" && s.length <= 524288) __mv_meta = s;\\n' +
+      '    } catch { /* ignore invalid meta */ }\\n' +
+      '  }\\n' +
       '};\\n' +
       String(code ?? '') +
       '\\nlet __mv_out = "";\\n' +
@@ -84,7 +92,8 @@ parentPort.on('message', (req) => {
       'const __mv_o = __mv_Str(__mv_out);\\n' +
       'const __mv_i = __mv_Str(__mv_info);\\n' +
       'const __mv_e = __mv_Str(__mv_err);\\n' +
-      '__mv_o.length + ":" + __mv_o + ":" + __mv_i.length + ":" + __mv_i + ":" + __mv_e.length + ":" + __mv_e;';
+      'const __mv_m = __mv_Str(__mv_meta);\\n' +
+      '__mv_o.length + ":" + __mv_o + ":" + __mv_i.length + ":" + __mv_i + ":" + __mv_e.length + ":" + __mv_e + ":" + __mv_m.length + ":" + __mv_m;';
 
     const encoded = vm.runInContext(wrapped, sandbox, {
       timeout: Math.max(50, Math.min(10000, Number(timeoutMs) || 2000)),
@@ -109,9 +118,23 @@ parentPort.on('message', (req) => {
     const f1 = decodeField(encoded, 0);
     const f2 = decodeField(encoded, f1.next);
     const f3 = decodeField(encoded, f2.next);
+    let meta;
+    if (f3.next < encoded.length) {
+      const f4 = decodeField(encoded, f3.next);
+      if (f4.val) {
+        try {
+          const parsedMeta = JSON.parse(f4.val);
+          if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+            meta = parsedMeta;
+          }
+        } catch {
+          // ignore malformed meta payload
+        }
+      }
+    }
 
     if (f3.val) {
-      parentPort.postMessage({ id, ok: false, error: f3.val });
+      parentPort.postMessage({ id, ok: false, error: f3.val, meta });
       return;
     }
 
@@ -125,7 +148,7 @@ parentPort.on('message', (req) => {
       return;
     }
 
-    parentPort.postMessage({ id, ok: true, output, info: f2.val || undefined });
+    parentPort.postMessage({ id, ok: true, output, info: f2.val || undefined, meta });
   } catch (err) {
     let msg = '脚本执行异常';
     try {
@@ -224,9 +247,9 @@ export class PluginScriptRunner {
       this.activeJob = null
       clearTimeout(job.timer)
       if (msg.ok) {
-        job.resolve({ ok: true, output: msg.output ?? '', info: msg.info })
+        job.resolve({ ok: true, output: msg.output ?? '', info: msg.info, meta: msg.meta })
       } else {
-        job.resolve({ ok: false, error: msg.error || '脚本执行失败' })
+        job.resolve({ ok: false, error: msg.error || '脚本执行失败', meta: msg.meta })
       }
       this.scheduleIdleTerminate()
     })

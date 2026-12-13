@@ -713,12 +713,18 @@ export interface RemoteRegistryFetchResult {
   fetchedAt: number
 }
 
+export interface OfficialPluginUpdateNotice {
+  version: string
+  locallyModified: boolean
+}
+
 export interface InstalledPluginRecord {
   manifest: PluginManifest
   builtin: boolean
   enabled: boolean
   pinned: boolean
   installedAt: number
+  officialUpdate?: OfficialPluginUpdateNotice
 }
 
 export interface PluginMove {

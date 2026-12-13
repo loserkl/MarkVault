@@ -219,7 +219,10 @@ export async function executeSandboxedScriptPlugin(
   input: string,
   timeoutMs = 2000,
   options?: { signal?: AbortSignal; runKey?: string }
-): Promise<{ ok: true; output: string; info?: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; output: string; info?: string; meta?: Record<string, unknown> }
+  | { ok: false; error: string; meta?: Record<string, unknown> }
+> {
   if (options?.signal?.aborted) {
     return { ok: false, error: '已取消脚本执行' }
   }
@@ -234,7 +237,10 @@ export async function executeSandboxedScriptPlugin(
               text: string,
               timeout?: number,
               runKey?: string
-            ) => Promise<{ ok: true; output: string; info?: string } | { ok: false; error: string }>
+            ) => Promise<
+              | { ok: true; output: string; info?: string; meta?: Record<string, unknown> }
+              | { ok: false; error: string; meta?: Record<string, unknown> }
+            >
             cancelScriptPlugin?: (runKey?: string) => Promise<boolean>
           }
         }).api
@@ -265,6 +271,7 @@ export async function executeSandboxedScriptPlugin(
       const vm = (await import(/* @vite-ignore */ nodeVmSpecifier)) as typeof import('vm')
       let infoMsg = ''
       let errMsg = ''
+      let metaObj: Record<string, unknown> | undefined
       const state = {
         text: input,
         fullText: input,
@@ -278,6 +285,19 @@ export async function executeSandboxedScriptPlugin(
         },
         postError(msg: string) {
           errMsg = String(msg ?? '')
+        },
+        postMeta(payload: unknown) {
+          try {
+            const raw = typeof payload === 'string' ? payload : JSON.stringify(payload)
+            if (typeof raw === 'string' && raw.length <= 524288) {
+              const parsed = JSON.parse(raw)
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                metaObj = parsed as Record<string, unknown>
+              }
+            }
+          } catch {
+            // ignore invalid meta
+          }
         }
       }
       const sandbox = vm.createContext(
@@ -293,6 +313,7 @@ export async function executeSandboxedScriptPlugin(
           String,
           Number,
           Boolean,
+          BigInt,
           Map,
           Set,
           parseInt,
@@ -320,8 +341,8 @@ export async function executeSandboxedScriptPlugin(
         }
       `
       const result = vm.runInContext(wrapped, sandbox, { timeout: timeoutMs })
-      if (errMsg) return { ok: false, error: errMsg }
-      return { ok: true, output: String(result ?? ''), info: infoMsg || undefined }
+      if (errMsg) return { ok: false, error: errMsg, meta: metaObj }
+      return { ok: true, output: String(result ?? ''), info: infoMsg || undefined, meta: metaObj }
     } catch (err) {
       return {
         ok: false,

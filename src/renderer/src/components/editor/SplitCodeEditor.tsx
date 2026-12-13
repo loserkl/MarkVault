@@ -7,6 +7,7 @@ import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
+import { findSectionAtOffset, type EditorCursorContextSnapshot } from '../../utils/aiContext'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 import type {
   EditorCursorAnchor,
@@ -37,6 +38,8 @@ export interface SplitCodeEditorHandle {
   linePrefix: (prefix: string) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
+  getRangeText: (from: number, to: number) => string | null
+  getCursorContext: () => EditorCursorContextSnapshot | null
   getSelectedText: () => string | null
   getScrollRatio: () => number
   setScrollRatio: (ratio: number) => void
@@ -317,6 +320,25 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           })
           view.focus()
         },
+        getRangeText: (from, to) => {
+          const view = viewRef.current
+          if (!view) return null
+          if (from < 0 || to > view.state.doc.length || from >= to) return null
+          return view.state.sliceDoc(from, to)
+        },
+        getCursorContext: () => {
+          const view = viewRef.current
+          if (!view) return null
+          const offset = view.state.selection.main.from
+          const fullMd = view.state.doc.toString()
+          const section = findSectionAtOffset(fullMd, offset)
+          return {
+            offset,
+            textBeforeCursor: fullMd.slice(0, offset),
+            sectionTitle: section?.title ?? null,
+            sectionText: section?.text ?? null
+          }
+        },
         getSelectedText: () => {
           const view = viewRef.current
           if (!view) return null
@@ -474,10 +496,11 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
                   const view = viewRef.current
                   if (!view) return
                   const { from, to } = view.state.selection.main
-                  const text = view.state.sliceDoc(from, to).trim()
+                  const rawText = view.state.sliceDoc(from, to)
+                  const text = rawText.trim()
                   if (!text) return
                   setSelectionBubble(null)
-                  onAskAiWithSelection({ action, text, from, to })
+                  onAskAiWithSelection({ action, text, rawText, from, to })
                 }
               : undefined
           }

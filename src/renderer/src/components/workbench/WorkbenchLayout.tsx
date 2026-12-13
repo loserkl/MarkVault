@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ClipboardPaste, Copy, FilePlus2, FileText, RotateCcw, X } from 'lucide-react'
-import type { InstalledPluginRecord } from '@shared/types'
-import type { PluginInvocationContext, PluginNoteInsertOptions } from '@shared/workbenchTypes'
+import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import type { PluginHandoffPayload, PluginInvocationContext, PluginNoteInsertOptions } from '@shared/workbenchTypes'
 import hljs from '@shared/hljsCore'
 import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
 import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
@@ -9,10 +9,17 @@ import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
 export interface WorkbenchToolProps {
   pluginId: string
   plugins: InstalledPluginRecord[]
+  isMac?: boolean
   hasActiveNote: boolean
+  activeNoteTitle?: string | null
   canCreateNote?: boolean
   initialText?: string | null
   invocationContext?: PluginInvocationContext | null
+  handoff?: PluginHandoffPayload | null
+  onConsumeHandoff?: (id: string) => void
+  onOpenPluginWithHandoff?: (pluginId: string, handoff: PluginHandoffPayload) => Promise<boolean>
+  onInstallManifest?: (manifest: PluginManifest) => Promise<boolean>
+  onTogglePluginEnabled?: (pluginId: string, enabled: boolean) => Promise<void>
   onContentReady?: () => void
   onClose: () => void
   onSwitchPlugin: (id: string) => void
@@ -351,6 +358,9 @@ export function TextResultActions({
   const blocked = disabled || !text
   const canInsert = tool.hasActiveNote
   const canCreate = tool.canCreateNote ?? tool.hasActiveNote
+  const targetNoteLabel = tool.activeNoteTitle?.trim()
+    ? `插入《${tool.activeNoteTitle.trim()}》`
+    : '插入当前笔记'
   const noInsertTip = !canInsert ? '请先在主窗口打开一篇可编辑的笔记' : undefined
   const noCreateTip = !canCreate ? '请先在主窗口打开笔记仓库' : undefined
   const noAnyNoteTip = !canInsert && !canCreate ? '请先在主窗口打开笔记仓库' : undefined
@@ -408,7 +418,7 @@ export function TextResultActions({
         >
           <MenuItem
             icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            label="插入当前笔记"
+            label={targetNoteLabel}
             disabled={!canInsert}
             onSelect={() => tool.onInsertToNote(resultForNote(text, tool.pluginId, language))}
           />
@@ -442,10 +452,10 @@ export function TextResultActions({
       <Button
         size="sm"
         disabled={blocked || !canInsert}
-        title={noInsertTip}
+        title={noInsertTip ?? targetNoteLabel}
         onClick={() => tool.onInsertToNote(resultForNote(text, tool.pluginId, language))}
       >
-        插入当前笔记
+        {targetNoteLabel}
       </Button>
       <Button
         size="sm"

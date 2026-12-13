@@ -58,6 +58,10 @@ interface PluginCenterModalProps extends PluginCardActions {
   onInstallFromFile: () => Promise<void>
   onInstallFromUrl: (url: string) => Promise<boolean>
   onInstallManifest: (manifest: PluginManifest) => Promise<boolean | void>
+  onResolveOfficialUpdate?: (
+    pluginId: string,
+    choice: 'keep-custom' | 'install-copy' | 'replace-official'
+  ) => Promise<void>
   onUninstallPlugin: (pluginId: string) => Promise<void>
   onExportPlugin: (pluginId: string) => Promise<void>
   onOpenPluginsDir: () => Promise<void>
@@ -184,6 +188,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   onInstallFromFile,
   onInstallFromUrl,
   onInstallManifest,
+  onResolveOfficialUpdate,
   onUninstallPlugin,
   onExportPlugin,
   onOpenPluginsDir,
@@ -243,7 +248,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [customWebUrl, setCustomWebUrl] = useState('')
   const catalogSearchRef = useRef<HTMLInputElement>(null)
 
-  const installedIdSet = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins])
+  const installedById = useMemo(
+    () => new Map(plugins.map((p) => [p.manifest.id, p] as const)),
+    [plugins]
+  )
   const filteredInstalled = useMemo(() => {
     const q = installedSearch.trim().toLowerCase()
     return plugins.filter((rec) => {
@@ -695,18 +703,33 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
-                  title="没有匹配的插件"
+                  title="没有匹配的已安装插件"
                   actions={
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setInstalledSearch('')
-                        setInstalledFilter('all')
-                      }}
-                    >
-                      重置筛选
-                    </Button>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {installedSearch.trim() && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            setCatalogSearch(installedSearch.trim())
+                            setCatalogFilter('all')
+                            setTab('catalog')
+                          }}
+                        >
+                          在插件市场搜索「{installedSearch.trim()}」
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setInstalledSearch('')
+                          setInstalledFilter('all')
+                        }}
+                      >
+                        重置筛选
+                      </Button>
+                    </div>
                   }
                 />
               ) : (
@@ -834,6 +857,32 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             />
                           </div>
                         </div>
+                        {record.officialUpdate && onResolveOfficialUpdate && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-1 pt-2 border-t border-separator/60 flex flex-wrap items-center justify-between gap-2 text-caption"
+                          >
+                            <span className="text-warning font-medium">
+                              官方已发布 v{record.officialUpdate.version}（已保留自定义脚本）
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                onClick={() => void onResolveOfficialUpdate(manifest.id, 'keep-custom')}
+                              >
+                                保留自定义版
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="primary"
+                                onClick={() => void onResolveOfficialUpdate(manifest.id, 'install-copy')}
+                              >
+                                另装官方新版
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )
                   })}
@@ -1021,7 +1070,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             ) : (
             <div className="mv-sheet-grid-2 gap-3">
               {filteredCatalog.map(({ manifest: item, sourceName }) => {
-                const installed = installedIdSet.has(item.id)
+                const installedRecord = installedById.get(item.id)
                 const installing = busyId === item.id
                 const badge = getKindBadge(item, false)
                 return (
@@ -1059,22 +1108,45 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         v{item.version} · {sourceName}
                       </span>
 
-                      {installed ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-success font-medium">
-                            <Check className="w-3.5 h-3.5" strokeWidth={2} />
-                            已安装
-                          </span>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              openPluginFromCenter(item.id)
-                            }}
-                          >
-                            打开
-                          </Button>
-                        </div>
+                      {installedRecord ? (
+                        installedRecord.enabled ? (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-success font-medium">
+                              <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                              已安装
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                openPluginFromCenter(item.id)
+                              }}
+                            >
+                              打开
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-warning font-medium">
+                              已停用
+                            </span>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={installing}
+                              onClick={async () => {
+                                setBusyId(item.id)
+                                try {
+                                  await onToggleEnabled(item.id, true)
+                                } finally {
+                                  setBusyId(null)
+                                }
+                              }}
+                            >
+                              {installing ? '启用中…' : '启用'}
+                            </Button>
+                          </div>
+                        )
                       ) : (
                         <Button
                           variant="primary"

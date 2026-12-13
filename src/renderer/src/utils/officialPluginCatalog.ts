@@ -1,6 +1,7 @@
 import type { PluginManifest } from '@shared/types'
 import { MARKVAULT_AUTHOR } from '@shared/appInfo'
 import { normalizeOfficialPluginCopy } from '@shared/officialPluginCopy'
+import { OFFICIAL_BATCH1_UPGRADED_MANIFESTS } from '@shared/officialPluginUpgrades'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '@shared/workbenchPlugins'
 
 const CORE_PREINSTALLED_IDS = new Set([
@@ -29,72 +30,7 @@ const httpsUrl = (hostAndPath: string): string => `https://${hostAndPath}`
  * Split into its own module so TransformPluginRunnerModal and main App chunks never pay for catalog bytes.
  */
 const RAW_OFFICIAL_PLUGIN_CATALOG: readonly PluginManifest[] = [
-  {
-    id: 'ext.excel-to-sql-insert',
-    name: 'Excel 转 INSERT',
-    shortName: 'INSERT',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '表格批量生成 INSERT 语句',
-    icon: 'database',
-    category: 'data',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'sql',
-    sampleInput: 'bill_no\tbill_type\tqty\tremark\nSO2026001\t83\t12\t正常入库\nSO2026002\t84\t5\tNULL',
-    scriptCode: `/**
-{
-  "api": 1,
-  "name": "Excel 转 INSERT",
-  "description": "首行作为列名，后续行转为批量 INSERT 语句"
-}
-**/
-function main(state) {
-  const lines = state.text.replace(/\\r\\n/g, '\\n').split('\\n').filter(l => l.trim());
-  if (lines.length < 2) {
-    state.postError('至少需要 2 行（首行为表头，次行起为数据，支持 Tab 或逗号分隔）');
-    return;
-  }
-  const sep = lines[0].includes('\\t') ? '\\t' : ',';
-  const rawCols = lines[0].split(sep);
-  const cols = [];
-  for (let i = 0; i < rawCols.length; i++) {
-    const name = rawCols[i].trim();
-    if (name) {
-      cols.push({ name, idx: i });
-    }
-  }
-  if (cols.length === 0) {
-    state.postError('首行未识别到有效字段名');
-    return;
-  }
-  const colSql = cols.map(c => '\`' + c.name.replace(/\`/g, '\`\`') + '\`').join(', ');
-  const isSafeNum = raw => {
-    if (!/^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$/.test(raw)) {
-      return false;
-    }
-    if (raw.includes('.')) {
-      return raw.replace(/^-/, '').replace('.', '').length <= 15;
-    }
-    return Number.isSafeInteger(Number(raw));
-  };
-  const values = lines.slice(1).map(line => {
-    const cells = line.split(sep);
-    const formatted = cols.map(col => {
-      const raw = (cells[col.idx] ?? '').trim();
-      if (!raw || raw.toUpperCase() === 'NULL') {
-        return 'NULL';
-      }
-      if (isSafeNum(raw)) {
-        return raw;
-      }
-      return "'" + raw.replace(/'/g, "''") + "'";
-    });
-    return '  (' + formatted.join(', ') + ')';
-  });
-  state.text = 'INSERT INTO \`your_table\` (' + colSql + ') VALUES\\n' + values.join(',\\n') + ';';
-}`
-  },
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.excel-to-sql-insert'],
   {
     id: 'ext.json-to-java-ts',
     name: 'JSON 转实体类',
@@ -228,32 +164,7 @@ function main(state) {
   state.text = '// ========== Java DTO ==========\\n' + javaClasses.reverse().join('\\n\\n') + '\\n\\n// ========== TypeScript ==========\\n' + tsIfaces.reverse().join('\\n\\n');
 }`
   },
-  {
-    id: 'ext.excel-to-md-table',
-    name: 'Excel / TSV 转 Markdown 表格',
-    shortName: '转MD表',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '将从 Excel 复制的多行多列单元格一键转换为对齐美观的 Markdown 表格，可直接插入当前笔记',
-    icon: 'table',
-    category: 'format',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'markdown',
-    sampleInput: '模块\t接口编码\t状态\n金蝶云星空\tk3cloud.purchaseIn\t已验证\n易仓WMS\tyicang.syncOrder\t待核对',
-    scriptCode: `function main(state) {
-  const lines = state.text.replace(/\\r\\n/g, '\\n').split('\\n').filter(l => l.trim());
-  if (lines.length === 0) return;
-  const sep = lines[0].includes('\\t') ? '\\t' : ',';
-  const rows = lines.map(l => l.split(sep).map(c => c.trim().replace(/\\|/g, '\\\\|')));
-  const colCount = Math.max(...rows.map(r => r.length));
-  const pad = r => Array.from({ length: colCount }, (_, i) => r[i] || '');
-  const header = '| ' + pad(rows[0]).join(' | ') + ' |';
-  const divider = '| ' + Array.from({ length: colCount }, () => '---').join(' | ') + ' |';
-  const body = rows.slice(1).map(r => '| ' + pad(r).join(' | ') + ' |');
-  state.text = [header, divider, ...body].join('\\n');
-}`
-  },
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.excel-to-md-table'],
   {
     id: 'ext.excel-two-col-case',
     name: 'Excel 双列转 SQL CASE WHEN',
@@ -908,53 +819,7 @@ function main(state) {
   state.text = out.join('\\n') + '\\n\\n<!-- 单行压缩 -->\\n' + compact;
 }`
   },
-  {
-    id: 'ext.password-gen',
-    name: '强密码 / API Secret 批量生成',
-    shortName: '强密码',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '输入「长度 数量」（如 16 8），一键生成高强度混合密码、无歧义密码与 URL 安全 API Token',
-    icon: 'hash',
-    category: 'developer',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'text',
-    sampleInput: '16 6',
-    scriptCode: `function main(state) {
-  const nums = state.text.trim().split(/\\s+/).map(x => parseInt(x, 10)).filter(Number.isFinite);
-  const len = Math.max(8, Math.min(64, nums[0] || 16));
-  const count = Math.max(1, Math.min(30, nums[1] || 6));
-  const pick = chars => chars[Math.floor(Math.random() * chars.length)];
-  const make = (sets, targetLen) => {
-    const all = sets.join('');
-    const arr = sets.map(pick);
-    while (arr.length < targetLen) arr.push(pick(all));
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
-    }
-    return arr.join('');
-  };
-  const strong = Array.from({ length: count }, () =>
-    make(['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%^&*_-+='], len)
-  );
-  const alnum = Array.from({ length: count }, () =>
-    make(['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789'], len)
-  );
-  const token = make(['ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'], Math.max(32, len));
-  state.text = [
-    '# 高强度随机密码（' + len + ' 位，含符号）',
-    ...strong,
-    '',
-    '# 纯字母数字密码（' + len + ' 位，无歧义字符）',
-    ...alnum,
-    '',
-    '# API Secret Token',
-    'mv_' + token
-  ].join('\\n');
-}`
-  },
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.password-gen'],
   {
     id: 'ext.env-json-convert',
     name: '.env / Properties ↔ JSON 互转',
@@ -1030,85 +895,8 @@ function main(state) {
   state.text = JSON.stringify(res, null, 2);
 }`
   },
-  {
-    id: 'ext.radix-unit-calc',
-    name: '进制转换与存储单位换算',
-    shortName: '进制/单位',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '支持十进制 / 0x十六进制 / 0b二进制 / 0o八进制互转，以及 B / KB / MB / GB / TB 存储单位精确换算',
-    icon: 'terminal',
-    category: 'developer',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'text',
-    sampleInput: '255\n0x1A4\n512MB\n2.5GB',
-    scriptCode: `function main(state) {
-  const lines = state.text.replace(/\\r\\n/g, '\\n').split('\\n').map(l => l.trim()).filter(Boolean);
-  const units = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
-  const out = [];
-  for (const line of lines) {
-    const unitM = /^([\\d.]+)\\s*(TB|GB|MB|KB|B)$/i.exec(line);
-    if (unitM) {
-      const bytes = parseFloat(unitM[1]) * units[unitM[2].toUpperCase()];
-      out.push(
-        line + ' => ' +
-        Math.round(bytes).toLocaleString() + ' B | ' +
-        (bytes / 1024).toFixed(2) + ' KB | ' +
-        (bytes / 1024 ** 2).toFixed(3) + ' MB | ' +
-        (bytes / 1024 ** 3).toFixed(4) + ' GB'
-      );
-      continue;
-    }
-    let n = NaN;
-    if (/^0x[0-9a-f]+$/i.test(line)) n = parseInt(line.slice(2), 16);
-    else if (/^0b[01]+$/i.test(line)) n = parseInt(line.slice(2), 2);
-    else if (/^0o[0-7]+$/i.test(line)) n = parseInt(line.slice(2), 8);
-    else if (/^-?\\d+$/.test(line)) n = parseInt(line, 10);
-    if (Number.isFinite(n)) {
-      const u = n >>> 0;
-      out.push(
-        line + ' => DEC: ' + n + ' | HEX: 0x' + u.toString(16).toUpperCase() +
-        ' | OCT: 0o' + u.toString(8) + ' | BIN: 0b' + u.toString(2)
-      );
-    } else {
-      out.push(line + ' => （未识别的数值或单位）');
-    }
-  }
-  state.text = out.join('\\n');
-}`
-  },
-  {
-    id: 'ext.md-table-to-tsv',
-    name: 'Markdown 表格转 Excel / CSV',
-    shortName: 'MD表→Excel',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '将笔记中的 Markdown 表格一键转换为可直接粘贴进 Excel 的 TSV 制表符格式与标准 CSV',
-    icon: 'table',
-    category: 'format',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'text',
-    sampleInput: '| 单号 | 状态 | 数量 |\n| --- | --- | --- |\n| SO001 | 已完成 | 12 |\n| SO002 | 处理中 | 8 |',
-    scriptCode: `function main(state) {
-  const lines = state.text.replace(/\\r\\n/g, '\\n').split('\\n').map(l => l.trim()).filter(l => l.includes('|'));
-  const rows = [];
-  for (const l of lines) {
-    const stripped = l.replace(/^\\|/, '').replace(/\\|$/, '');
-    const cells = stripped.split('|').map(c => c.trim());
-    if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
-    rows.push(cells);
-  }
-  if (rows.length === 0) {
-    state.postError('未检测到有效 Markdown 表格行');
-    return;
-  }
-  const tsv = rows.map(r => r.join('\\t')).join('\\n');
-  const csv = rows.map(r => r.map(c => /[",\\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c).join(',')).join('\\n');
-  state.text = tsv + '\\n\\n# CSV 格式\\n' + csv;
-}`
-  },
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.radix-unit-calc'],
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.md-table-to-tsv'],
   {
     id: 'ext.text-stats-clean',
     name: '文本统计与链接/邮箱提取清洗',
@@ -1531,80 +1319,7 @@ function main(state) {
   state.text = sections.join('\\n\\n');
 }`
   },
-  {
-    id: 'ext.json-api-doc',
-    name: 'JSON 转接口文档',
-    shortName: '接口文档',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '递归提取字段路径与示例表',
-    icon: 'braces',
-    category: 'developer',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'markdown',
-    sampleInput: '{\n  "code": 200,\n  "message": "OK",\n  "data": {\n    "billNo": "SO20261209001",\n    "totalAmount": 1280.5,\n    "approved": true,\n    "items": [{"skuCode": "SKU-01", "qty": 10}]\n  }\n}',
-    scriptCode: `function main(state) {
-  let parsed;
-  try {
-    parsed = JSON.parse(state.text);
-  } catch (err) {
-    state.postError('JSON 格式有误：' + (err && err.message ? err.message : String(err)));
-    return;
-  }
-  const isObj = v => typeof v === 'object' && v !== null && !Array.isArray(v);
-  const mergeArr = arr => {
-    const out = {};
-    for (const item of arr) {
-      if (isObj(item)) {
-        for (const [k, v] of Object.entries(item)) {
-          if (!(k in out) || out[k] === null) {
-            out[k] = v;
-          }
-        }
-      }
-    }
-    return out;
-  };
-  const root = isObj(parsed) ? parsed : Array.isArray(parsed) ? mergeArr(parsed) : null;
-  if (!root || Object.keys(root).length === 0) {
-    state.postError('请输入非空 JSON 对象或对象数组');
-    return;
-  }
-  const rows = ['| 字段路径 | 类型 | 必填 | 示例值 | 说明 |', '| --- | --- | :---: | --- | --- |'];
-  const esc = s => String(s).replace(/\\|/g, '\\\\|').replace(/\\r?\\n/g, ' ');
-  const walk = (obj, prefix) => {
-    for (const [k, v] of Object.entries(obj)) {
-      const path = prefix ? prefix + '.' + k : k;
-      if (isObj(v)) {
-        rows.push('| \`' + esc(path) + '\` | Object | 是 | - | 嵌套对象 |');
-        walk(v, path);
-      } else if (Array.isArray(v)) {
-        const sample = v.find(x => x !== null && x !== undefined);
-        if (isObj(sample)) {
-          rows.push('| \`' + esc(path) + '\` | Array<Object> | 是 | \`[' + v.length + '项]\` | 对象列表 |');
-          walk(mergeArr(v), path + '[]');
-        } else {
-          const elemType = sample === undefined ? 'any' : typeof sample;
-          rows.push('| \`' + esc(path) + '\` | Array<' + elemType + '> | 否 | \`' + esc(JSON.stringify(v.slice(0, 3))) + '\` | 数组 |');
-        }
-      } else {
-        let typeName = 'String';
-        if (typeof v === 'boolean') {
-          typeName = 'Boolean';
-        } else if (typeof v === 'number') {
-          typeName = Number.isInteger(v) ? 'Long' : 'Decimal';
-        }
-        const req = v === null || v === undefined ? '否' : '是';
-        const sampleStr = v === null || v === undefined ? 'null' : esc(String(v).slice(0, 48));
-        rows.push('| \`' + esc(path) + '\` | ' + typeName + ' | ' + req + ' | \`' + sampleStr + '\` |  |');
-      }
-    }
-  };
-  walk(root, '');
-  state.text = rows.join('\\n');
-}`
-  },
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.json-api-doc'],
   {
     id: 'ext.query-json-bridge',
     name: 'URL 参数转 JSON',
@@ -1886,49 +1601,7 @@ function main(state) {
   ].join('\\n');
 }`
   },
-  {
-    id: 'ext.batch-tpl-generator',
-    name: '批量模板套打',
-    shortName: '模板套打',
-    version: '1.0.0',
-    author: MARKVAULT_AUTHOR,
-    description: '按模板与多列数据批量生成',
-    icon: 'wand',
-    category: 'text',
-    kind: 'script',
-    compatibility: 'boop-js',
-    outputLanguage: 'text',
-    sampleInput: "INSERT INTO sys_dict (code, label, sort) VALUES ('{{1}}', '{{2}}', {{3}});\n---\n83\t借用入库\t10\n84\t归还入库\t20\n85\t其他入库\t30",
-    scriptCode: `function main(state) {
-  const normalized = state.text.replace(/\\r\\n/g, '\\n');
-  const parts = normalized.split(/^\\s*---+\\s*$/m);
-  if (parts.length < 2) {
-    state.postError('请使用 --- 分隔上方模板（含 {{1}}、{{2}} 占位符）与下方多行数据');
-    return;
-  }
-  const tpl = parts[0].replace(/^\\n+|\\n+$/g, '');
-  const dataLines = parts.slice(1).join('\\n').split('\\n').filter(l => l.trim());
-  if (!tpl.trim() || dataLines.length === 0) {
-    state.postError('模板或数据行不能为空');
-    return;
-  }
-  const sep = dataLines[0].includes('\\t') ? '\\t' : ',';
-  const rendered = dataLines.map((line, idx) => {
-    const cols = line.split(sep).map(c => c.trim());
-    return tpl.replace(/\\{\\{\\s*(i|\\d+)\\s*\\}\\}/g, (_, token) => {
-      if (token === 'i') {
-        return String(idx + 1);
-      }
-      const colIdx = parseInt(token, 10);
-      if (colIdx === 0) {
-        return line.trim();
-      }
-      return cols[colIdx - 1] !== undefined ? cols[colIdx - 1] : '';
-    });
-  });
-  state.text = rendered.join('\\n');
-}`
-  },
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS['ext.batch-tpl-generator'],
   {
     id: 'ext.log-timestamp-human',
     name: '日志时间戳转换',

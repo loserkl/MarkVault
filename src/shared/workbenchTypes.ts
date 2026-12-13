@@ -144,3 +144,25 @@ export interface PathSearchResult {
   items: PathSearchMatch[]
   limited: boolean
 }
+
+export type FolderSearchOpenMode = 'default' | 'reveal' | 'open'
+
+export interface DocumentDiffHandoffFile {
+  path: string
+  name: string
+  parentDir: string
+}
+
+export interface PluginHandoffPayload {
+  id: string
+  kind: 'document-diff-files'
+  sourcePluginId: string
+  files: [DocumentDiffHandoffFile, DocumentDiffHandoffFile]
+  createdAt: number
+}
+
+export interface PathExistenceCheck {
+  path: string
+  exists: boolean
+  kind: 'file' | 'folder' | null
+}

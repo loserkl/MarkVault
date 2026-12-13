@@ -1,8 +1,15 @@
+import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { networkGuard } from '../core/networkGuard'
 import { MARKVAULT_AUTHOR } from '../../shared/appInfo'
 import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
+import {
+  compareSemver,
+  normalizeScriptForHash,
+  OFFICIAL_BATCH1_UPGRADED_MANIFESTS,
+  OFFICIAL_PLUGIN_LEGACY_HASHES
+} from '../../shared/officialPluginUpgrades'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
   InstalledPluginRecord,
@@ -134,11 +141,13 @@ interface PluginStateFile {
   registries: PluginRegistrySource[]
   installedOptionalBuiltins: string[]
   order: string[]
+  dismissedOfficialUpdates?: Record<string, string>
 }
 
 interface StoredExternalPlugin {
   manifest: PluginManifest
   installedAt: number
+  officialUpdate?: { version: string; locallyModified: boolean }
 }
 
 const BUILTIN_ID_SET = new Set(BUILTIN_PLUGIN_MANIFESTS.map((m) => m.id))
@@ -541,7 +550,11 @@ export class PluginStore {
         states: parsed && typeof parsed.states === 'object' && parsed.states ? parsed.states : {},
         registries: Array.isArray(parsed?.registries) ? parsed.registries : [],
         installedOptionalBuiltins,
-        order: Array.isArray(parsed?.order) ? [...new Set(parsed.order.filter((id) => typeof id === 'string'))] : []
+        order: Array.isArray(parsed?.order) ? [...new Set(parsed.order.filter((id) => typeof id === 'string'))] : [],
+        dismissedOfficialUpdates:
+          parsed && typeof parsed.dismissedOfficialUpdates === 'object' && parsed.dismissedOfficialUpdates
+            ? { ...parsed.dismissedOfficialUpdates }
+            : {}
       }
     }
     const state = this.cachedStateFile
@@ -550,7 +563,8 @@ export class PluginStore {
       states: { ...state.states },
       registries: state.registries.map((r) => ({ ...r })),
       installedOptionalBuiltins: [...state.installedOptionalBuiltins],
-      order: [...state.order]
+      order: [...state.order],
+      dismissedOfficialUpdates: { ...(state.dismissedOfficialUpdates ?? {}) }
     }
   }
 
@@ -565,7 +579,8 @@ export class PluginStore {
       states: { ...data.states },
       registries: data.registries.map((r) => ({ ...r })),
       installedOptionalBuiltins: [...data.installedOptionalBuiltins],
-      order: [...data.order]
+      order: [...data.order],
+      dismissedOfficialUpdates: { ...(data.dismissedOfficialUpdates ?? {}) }
     }
     // Only invalidate assembled list cache; keep cachedExternals intact so toggles/registries never re-read installed/*.json!
     this.cachedPlugins = null
@@ -597,7 +612,7 @@ export class PluginStore {
           raw && typeof raw === 'object' && 'manifest' in raw
             ? (raw as StoredExternalPlugin).manifest
             : raw
-        const manifest = normalizeOfficialPluginCopy(validateExternalManifest(manifestRaw))
+        let manifest = normalizeOfficialPluginCopy(validateExternalManifest(manifestRaw))
         const installedAt =
           raw &&
           typeof raw === 'object' &&
@@ -605,7 +620,36 @@ export class PluginStore {
           typeof (raw as StoredExternalPlugin).installedAt === 'number'
             ? (raw as StoredExternalPlugin).installedAt
             : Math.floor(fs.statSync(full).mtimeMs)
-        map.set(manifest.id, { manifest, installedAt })
+
+        let officialUpdate: { version: string; locallyModified: boolean } | undefined
+        const officialLatest = OFFICIAL_BATCH1_UPGRADED_MANIFESTS[manifest.id]
+        if (officialLatest && compareSemver(manifest.version, officialLatest.version) < 0) {
+          const currentHash = createHash('sha256')
+            .update(normalizeScriptForHash(manifest.scriptCode), 'utf8')
+            .digest('hex')
+          const knownLegacy = OFFICIAL_PLUGIN_LEGACY_HASHES[manifest.id] ?? []
+          const latestHash = createHash('sha256')
+            .update(normalizeScriptForHash(officialLatest.scriptCode), 'utf8')
+            .digest('hex')
+          if (knownLegacy.includes(currentHash) || currentHash === latestHash) {
+            // Unmodified official script -> seamlessly upgrade on disk while preserving enabled/pinned/order/installedAt
+            manifest = normalizeOfficialPluginCopy({
+              ...officialLatest,
+              shortcut: manifest.shortcut ?? officialLatest.shortcut
+            })
+            try {
+              const tmp = `${full}.tmp`
+              fs.writeFileSync(tmp, JSON.stringify({ manifest, installedAt }, null, 2), 'utf8')
+              fs.renameSync(tmp, full)
+            } catch {
+              // Keep upgraded manifest in memory even if disk write transiently fails
+            }
+          } else {
+            // User modified the script locally -> NEVER overwrite; surface an opt-in choice
+            officialUpdate = { version: officialLatest.version, locallyModified: true }
+          }
+        }
+        map.set(manifest.id, { manifest, installedAt, officialUpdate })
       } catch {
         // Ignore corrupted third-party plugin file without crashing app startup
       }
@@ -642,17 +686,23 @@ export class PluginStore {
         }
       })
 
+    const dismissedUpdates = stateFile.dismissedOfficialUpdates ?? {}
     const externalsMap = this.ensureExternalsCache()
     const externals: InstalledPluginRecord[] = Array.from(externalsMap.values())
       .sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
       .map((entry) => {
         const st = stateFile.states[entry.manifest.id]
+        const updateNotice =
+          entry.officialUpdate && dismissedUpdates[entry.manifest.id] !== entry.officialUpdate.version
+            ? entry.officialUpdate
+            : undefined
         return {
           manifest: entry.manifest,
           builtin: false,
           enabled: st ? Boolean(st.enabled) : true,
           pinned: st ? Boolean(st.pinned) : true,
-          installedAt: entry.installedAt
+          installedAt: entry.installedAt,
+          ...(updateNotice ? { officialUpdate: updateNotice } : {})
         }
       })
 
@@ -759,7 +809,8 @@ export class PluginStore {
     const manifest = normalizeOfficialPluginCopy(validateExternalManifest(rawManifest))
     fs.mkdirSync(this.installedDir, { recursive: true })
     const filePath = this.pluginFilePath(manifest.id)
-    const now = Date.now()
+    const existingExternal = this.ensureExternalsCache().get(manifest.id)
+    const now = existingExternal?.installedAt ?? Date.now()
     const stored: StoredExternalPlugin = { manifest, installedAt: now }
     const tmp = `${filePath}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(stored, null, 2), 'utf8')
@@ -770,12 +821,57 @@ export class PluginStore {
     this.cachedPlugins = null
 
     const stateFile = this.readStateFile()
-    stateFile.states[manifest.id] = { enabled: true, pinned: true }
+    // Preserve existing enabled/pinned settings on upgrade/reinstall; default true on brand-new install
+    if (!stateFile.states[manifest.id]) {
+      stateFile.states[manifest.id] = { enabled: true, pinned: true }
+    }
+    if (stateFile.dismissedOfficialUpdates?.[manifest.id]) {
+      delete stateFile.dismissedOfficialUpdates[manifest.id]
+    }
     this.writeStateFile(stateFile)
 
     const plugins = this.listPlugins()
     const installed = plugins.find((p) => p.manifest.id === manifest.id)!
     return { installed, plugins }
+  }
+
+  /**
+   * Resolves a locally customized official plugin update:
+   * - 'keep-custom': keeps the user's modified script untouched and dismisses the notice for this version
+   * - 'install-copy': keeps the user's modified script AND installs the latest official version side-by-side
+   * - 'replace-official': replaces the script with the latest official version while preserving enabled/pinned state
+   */
+  resolveOfficialPluginUpdate(
+    id: string,
+    choice: 'keep-custom' | 'install-copy' | 'replace-official'
+  ): InstalledPluginRecord[] {
+    const latest = OFFICIAL_BATCH1_UPGRADED_MANIFESTS[id]
+    if (!latest) throw new Error(`插件「${id}」暂无官方更新`)
+    const stateFile = this.readStateFile()
+    if (choice === 'keep-custom') {
+      stateFile.dismissedOfficialUpdates = {
+        ...(stateFile.dismissedOfficialUpdates ?? {}),
+        [id]: latest.version
+      }
+      this.writeStateFile(stateFile)
+      return this.listPlugins()
+    }
+    if (choice === 'install-copy') {
+      const copyId = `${id}.official`
+      const copyManifest: PluginManifest = normalizeOfficialPluginCopy({
+        ...latest,
+        id: copyId,
+        name: `${latest.name}（官方新版）`,
+        shortName: latest.shortName ? `${latest.shortName}新` : undefined
+      })
+      stateFile.dismissedOfficialUpdates = {
+        ...(stateFile.dismissedOfficialUpdates ?? {}),
+        [id]: latest.version
+      }
+      this.writeStateFile(stateFile)
+      return this.installManifest(copyManifest).plugins
+    }
+    return this.installManifest(latest).plugins
   }
 
   installFromFile(filePath: string): {

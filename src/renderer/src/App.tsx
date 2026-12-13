@@ -774,7 +774,7 @@ export default function App() {
     return false
   }, [])
 
-  const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string }) => {
+  const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string; inheritLocked?: boolean }) => {
     if (!(await flushPendingSave())) return
     const current = selectionRef.current
     const folderId = options.folderId !== undefined ? options.folderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
@@ -804,10 +804,18 @@ export default function App() {
         try { await window.api.createAndAttachTag(created.id, name) }
         catch (error) { toast({ kind: 'warning', message: `笔记已创建，添加标签失败：${String(error)}` }) }
       }
-      const note = tagNames.size ? await window.api.getNote(created.id) : created
+      let finalNote = tagNames.size ? await window.api.getNote(created.id) : created
+      if (options.inheritLocked) {
+        try {
+          const lockedRes = await window.api.setNoteLocked(created.id, true)
+          finalNote = lockedRes.note
+        } catch {
+          // If no vault lock password is set, keep created note without crashing
+        }
+      }
       if (current.type === 'trash' || current.type === 'conflicts') setSelection({ type: 'all' })
       if (viewModeRef.current === 'preview') setViewMode('edit')
-      setActiveNote(note ?? created)
+      setActiveNote(finalNote ?? created)
       setMainView('editor')
       setTitleFocusTrigger((value) => value + 1)
       await refreshVaultLists()
@@ -850,7 +858,16 @@ export default function App() {
     [handleChangeContent, refreshVaultLists, toast]
   )
 
-  const handleCreateNoteFromAi = useCallback((title: string, contentMd: string) => createAndOpen({ title: title.trim() || 'AI 写作整理', contentMd, message: '已另存为新笔记' }), [createAndOpen])
+  const handleCreateNoteFromAi = useCallback(
+    (title: string, contentMd: string) =>
+      createAndOpen({
+        title: title.trim() || 'AI 写作整理',
+        contentMd,
+        inheritLocked: Boolean(activeNoteRef.current?.isLocked),
+        message: activeNoteRef.current?.isLocked ? '已另存为受保护新笔记' : '已另存为新笔记'
+      }),
+    [createAndOpen]
+  )
 
   const handleOpenAiPanel = useCallback(() => {
     setPref('inspectorTab', 'ai')

@@ -417,8 +417,13 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
           manifest.scriptCode,
           manifest.sampleInput ?? 'sample'
         )
-        expect(run.ok, `script plugin ${manifest.id} failed: ${run.ok ? '' : run.error}`).toBe(true)
-        if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
+        if (manifest.id === 'ext.password-gen') {
+          // Official password-gen fails closed in raw sandbox (uses dedicated local CSPRNG, zero Math.random fallback)
+          expect(run.ok).toBe(false)
+        } else {
+          expect(run.ok, `script plugin ${manifest.id} failed: ${run.ok ? '' : run.error}`).toBe(true)
+          if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
+        }
       }
     }
 
@@ -444,12 +449,14 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
 
     const radixRun = await executeSandboxedScriptPlugin(
       byId.get('ext.radix-unit-calc')!.scriptCode!,
-      '0xFF\n1.5 GB'
+      '0xFF\n4294967296\n1.5 GB\n1.5 GiB'
     )
     expect(radixRun.ok).toBe(true)
     if (radixRun.ok) {
       expect(radixRun.output).toContain('DEC: 255')
-      expect(radixRun.output).toContain('1536.000 MB')
+      expect(radixRun.output).toContain('HEX: 0x100000000')
+      expect(radixRun.output).toContain('1,500,000,000 B')
+      expect(radixRun.output).toContain('1536 MiB')
     }
 
     // Infinite loop must be safely terminated by timeout
@@ -538,7 +545,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
 
     // 2. Switching / opening another plugin from a plugin window never hides or mutates the caller window
     const openWindowHandler = mainSrc.match(/handle\(\s*'plugin-window:open',[\s\S]*?\n  \)/)?.[0]
-    expect(openWindowHandler).toContain('openStandalonePluginWindow(pluginId, { fromWorkspace, initialText })')
+    expect(openWindowHandler).toContain('openStandalonePluginWindow(pluginId, { fromWorkspace, initialText, handoff })')
     expect(openWindowHandler).not.toContain('hideStandalonePluginWindow')
     expect(openWindowHandler).not.toContain('entry.pluginId =')
 

@@ -3,6 +3,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest, PluginMove } from '@shared/types'
 import type {
+  PluginHandoffPayload,
   PluginInvocationContext,
   PluginNoteAvailability,
   PluginNoteInsertOptions
@@ -136,6 +137,7 @@ export const StandalonePluginHost: React.FC = () => {
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
   const [initialText, setInitialText] = useState<string | null>(null)
   const [invocationContext, setInvocationContext] = useState<PluginInvocationContext | null>(null)
+  const [handoff, setHandoff] = useState<PluginHandoffPayload | null>(null)
   const invocationContextRef = useRef<PluginInvocationContext | null>(null)
   invocationContextRef.current = invocationContext
   const activeIdRef = useRef(activeId)
@@ -201,6 +203,7 @@ export const StandalonePluginHost: React.FC = () => {
           if (init.editPayload) setEditPayload(init.editPayload)
           if (typeof init.initialText === 'string') setInitialText(init.initialText)
           if (init.invocationContext) setInvocationContext(init.invocationContext)
+          if (init.handoff) setHandoff(init.handoff)
         }
         if (
           init.pluginId &&
@@ -313,6 +316,7 @@ export const StandalonePluginHost: React.FC = () => {
         setEditPayload(null)
         setInitialText(null)
         setInvocationContext(null)
+        setHandoff(null)
         window.dispatchEvent(new Event('blur'))
       } else {
         setHasOpened(true)
@@ -323,6 +327,9 @@ export const StandalonePluginHost: React.FC = () => {
     const offInitialText = window.api.onPluginWindowInitialText?.((text, context) => {
       if (text) setInitialText(text)
       if (context !== undefined) setInvocationContext(context ?? null)
+    })
+    const offHandoff = window.api.onPluginWindowHandoff?.((payload) => {
+      if (payload) setHandoff(payload)
     })
     const offMax = window.api.onPluginWindowMaximizedChanged?.((nextMax) => {
       setMaximized(nextMax)
@@ -338,6 +345,7 @@ export const StandalonePluginHost: React.FC = () => {
       offSwitch()
       offVisibility()
       offInitialText?.()
+      offHandoff?.()
       offMax?.()
       offEdit()
     }
@@ -570,6 +578,43 @@ export const StandalonePluginHost: React.FC = () => {
     await window.api.openPluginsDir()
   }, [])
 
+  const handleResolveOfficialUpdate = useCallback(
+    async (pluginId: string, choice: 'keep-custom' | 'install-copy' | 'replace-official') => {
+      try {
+        const next = await window.api.resolveOfficialPluginUpdate(pluginId, choice)
+        setPlugins(next)
+        const msg =
+          choice === 'keep-custom'
+            ? '已保留自定义脚本版本'
+            : choice === 'install-copy'
+              ? '已另装官方新版（保留原自定义脚本）'
+              : '已更新到官方新版'
+        showToast(msg, 'success')
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '处理官方更新失败', 'error')
+      }
+    },
+    [showToast]
+  )
+
+  const handleConsumeHandoff = useCallback((id: string) => {
+    setHandoff((prev) => (prev && prev.id === id ? null : prev))
+  }, [])
+
+  const handleOpenPluginWithHandoff = useCallback(
+    async (targetId: string, payload: PluginHandoffPayload): Promise<boolean> => {
+      try {
+        const opened = await window.api.openPluginWindow(targetId, { handoff: payload })
+        if (!opened) showToast('打开目标插件窗口失败，请重试', 'error')
+        return opened
+      } catch {
+        showToast('打开目标插件窗口失败，请重试', 'error')
+        return false
+      }
+    },
+    [showToast]
+  )
+
   const ctxValue = useMemo<StandalonePluginWindowContextValue>(
     () => ({
       standalone: true,
@@ -604,6 +649,7 @@ export const StandalonePluginHost: React.FC = () => {
           onInstallFromFile={handleInstallFromFile}
           onInstallFromUrl={handleInstallFromUrl}
           onInstallManifest={handleInstallManifest}
+          onResolveOfficialUpdate={handleResolveOfficialUpdate}
           onUninstallPlugin={handleUninstallPlugin}
           onExportPlugin={handleExportPlugin}
           onOpenPluginsDir={handleOpenPluginsDir}
@@ -690,11 +736,18 @@ export const StandalonePluginHost: React.FC = () => {
           <Tool
             key={activeId}
             pluginId={activeId}
+            isMac={isMac}
             initialText={initialText}
             invocationContext={invocationContext}
+            handoff={handoff}
+            onConsumeHandoff={handleConsumeHandoff}
+            onOpenPluginWithHandoff={handleOpenPluginWithHandoff}
+            onInstallManifest={handleInstallManifest}
+            onTogglePluginEnabled={handleTogglePluginEnabled}
             onContentReady={activeId === 'builtin.clipboard-history' ? markClipboardReady : undefined}
             plugins={plugins}
             hasActiveNote={noteAvailability.canInsert}
+            activeNoteTitle={noteAvailability.activeNoteTitle ?? null}
             canCreateNote={noteAvailability.canCreate}
             onClose={handleCloseWindow}
             onSwitchPlugin={(id) => void handleSwitchPlugin(id)}

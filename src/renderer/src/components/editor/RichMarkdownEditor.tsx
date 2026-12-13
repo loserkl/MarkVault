@@ -113,11 +113,13 @@ import { registerEditorContentFlusher } from './nodeViewDraft'
 import { BlockHandle } from './BlockHandle'
 import { SlashMenu, filterSlashGroups } from './SlashMenu'
 import { WRITING_BLOCK_TEMPLATES, type SlashRecipe } from './slashCommands'
+import type { EditorCursorContextSnapshot } from '../../utils/aiContext'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 
 export interface SelectionAiPayload {
   action: SelectionAiAction
   text: string
+  rawText?: string
   from: number
   to: number
 }
@@ -234,6 +236,8 @@ export interface RichEditorHandle {
   setScrollRatio: (ratio: number) => void
   replaceFullMarkdown: (md: string) => void
   replaceRangeWithMarkdown: (from: number, to: number, md: string) => boolean
+  getRangeText: (from: number, to: number) => string | null
+  getCursorContext: () => EditorCursorContextSnapshot | null
   captureCursorAnchor: () => EditorCursorAnchor | null
   restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
   insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
@@ -2874,6 +2878,58 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             flushSerializedMarkdown()
             return true
           },
+          getRangeText: (from, to) => {
+            if (!editor || editor.isDestroyed || !getMountedEditorView(editor)) return null
+            const docSize = editor.state.doc.content.size
+            if (from < 0 || to > docSize || from >= to) return null
+            return editor.state.doc.textBetween(from, to, '\n', ' ')
+          },
+          getCursorContext: () => {
+            if (!editor || editor.isDestroyed || !getMountedEditorView(editor)) return null
+            const { doc, selection } = editor.state
+            const pos = selection.from
+            const textBeforeCursor = doc.textBetween(0, pos, '\n', ' ')
+            // Walk top-level blocks to locate the enclosing heading section around cursor
+            const blocks: Array<{ start: number; end: number; headingLevel: number | null; text: string }> = []
+            doc.forEach((node, offset) => {
+              const start = offset
+              const end = offset + node.nodeSize
+              const headingLevel = node.type.name === 'heading' ? Number(node.attrs?.level || 1) : null
+              blocks.push({ start, end, headingLevel, text: node.textContent })
+            })
+            let curIdx = blocks.findIndex((b) => pos >= b.start && pos <= b.end)
+            if (curIdx < 0) curIdx = Math.max(0, blocks.length - 1)
+            let secStartIdx = 0
+            let secLevel = 0
+            let secTitle: string | null = null
+            for (let i = curIdx; i >= 0; i--) {
+              if (blocks[i].headingLevel !== null) {
+                secStartIdx = i
+                secLevel = blocks[i].headingLevel!
+                secTitle = blocks[i].text.trim() || null
+                break
+              }
+            }
+            let secEndIdx = blocks.length - 1
+            if (secLevel > 0) {
+              for (let i = secStartIdx + 1; i < blocks.length; i++) {
+                if (blocks[i].headingLevel !== null && blocks[i].headingLevel! <= secLevel) {
+                  secEndIdx = i - 1
+                  break
+                }
+              }
+            }
+            const sectionText =
+              blocks.length > 0
+                ? doc.textBetween(blocks[secStartIdx].start, blocks[secEndIdx].end, '\n', ' ').trim()
+                : ''
+            return {
+              offset: textBeforeCursor.length,
+              textBeforeCursor,
+              sectionTitle: secTitle,
+              sectionText: sectionText || null
+            }
+          },
           captureCursorAnchor: () => {
             if (!editor || editor.isDestroyed || !getMountedEditorView(editor)) return null
             return {
@@ -3374,12 +3430,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     if (!editor || editor.isDestroyed) return
                     const { from, to, empty } = editor.state.selection
                     if (empty) return
-                    const selectedText = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
+                    const rawText = editor.state.doc.textBetween(from, to, '\n', ' ')
+                    const selectedText = rawText.trim()
                     if (!selectedText) return
                     setBubblePos(null)
                     onAskAiWithSelectionRef.current?.({
                       action,
                       text: selectedText,
+                      rawText,
                       from,
                       to
                     })
