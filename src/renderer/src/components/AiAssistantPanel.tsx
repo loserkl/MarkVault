@@ -7,6 +7,7 @@ import {
   SegmentedControl,
   Sheet
 } from '../ui'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -1200,7 +1201,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const handleCopy = async (id: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text)
+      const ok = await copyTextToClipboard(text)
+      if (!ok) {
+        onToast('复制失败', 'error')
+        return
+      }
       setCopiedId(id)
       onToast('已复制到剪贴板', 'success')
       setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1600)

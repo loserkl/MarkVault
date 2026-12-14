@@ -128,6 +128,11 @@ import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
+import {
+  readSystemClipboardTextWithRetry,
+  writeSystemClipboardItems,
+  writeSystemClipboardText
+} from './plugins/clipboardWrite'
 import { OcrSessionStore } from './plugins/ocrSessionStore'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
@@ -5142,15 +5147,35 @@ function registerIpcHandlers(): void {
       ])
       const safeHtml = sanitizeNoteHtml(html, { resolveImageSrc: resolvePublishImg })
       const styledHtml = buildStyledPublishHtml(safeHtml, theme, title)
-      await clipboard.write([
-        new ClipboardItem({
-          'text/html': styledHtml,
-          'text/plain': text
-        })
-      ])
-      return true
+      const runWrite = () =>
+        writeSystemClipboardItems(() => [
+          new ClipboardItem({
+            'text/html': styledHtml,
+            'text/plain': text
+          })
+        ])
+      return clipboardHistoryService
+        ? clipboardHistoryService.runWithClipboardWriteLock(runWrite)
+        : runWrite()
     }
   )
+
+  handle('clipboard:write-text', async (_e, text: string): Promise<boolean> => {
+    if (typeof text !== 'string' || text.length > 20 * 1024 * 1024) {
+      return false
+    }
+    const runWrite = () => writeSystemClipboardText(text)
+    return clipboardHistoryService
+      ? clipboardHistoryService.runWithClipboardWriteLock(runWrite)
+      : runWrite()
+  })
+
+  handle('clipboard:read-text', async (): Promise<string> => {
+    const runRead = () => readSystemClipboardTextWithRetry()
+    return clipboardHistoryService
+      ? clipboardHistoryService.runWithClipboardWriteLock(runRead)
+      : runRead()
+  })
 
   handle('notes:list-versions', (_e, noteId: string) => {
     const db = requireDb()
@@ -6887,7 +6912,18 @@ function registerIpcHandlers(): void {
     const image = nativeImage.createFromDataURL(dataUrl)
     if (image.isEmpty()) throw new Error('图片为空')
     const pngBuf = image.toPNG()
-    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(pngBuf)], { type: 'image/png' }) })])
+    const runWrite = () =>
+      writeSystemClipboardItems(() => [
+        new ClipboardItem({
+          'image/png': new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
+        })
+      ])
+    const ok = clipboardHistoryService
+      ? await clipboardHistoryService.runWithClipboardWriteLock(runWrite)
+      : await runWrite()
+    if (!ok) {
+      throw new Error('写入剪贴板失败')
+    }
     clipboardHistoryService?.recordImageDataUrl(dataUrl)
     return true
   })

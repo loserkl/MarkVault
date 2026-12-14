@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -842,9 +843,9 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                   size="xs"
                   label="复制该行"
                   onClick={() =>
-                    void navigator.clipboard
-                      .writeText(selectedJsonPretty ?? selectedRow.text)
-                      .then(() => tool.onToast('已复制该行内容', 'success'))
+                    void copyTextToClipboard(selectedJsonPretty ?? selectedRow.text).then((ok) =>
+                      tool.onToast(ok ? '已复制该行内容' : '复制失败', ok ? 'success' : 'error')
+                    )
                   }
                 >
                   <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -888,9 +889,9 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                     size="xs"
                     variant="secondary"
                     onClick={() =>
-                      void navigator.clipboard
-                        .writeText(excerptDraft)
-                        .then(() => tool.onToast('已复制事件摘录', 'success'))
+                      void copyTextToClipboard(excerptDraft).then((ok) =>
+                        tool.onToast(ok ? '已复制事件摘录' : '复制失败', ok ? 'success' : 'error')
+                      )
                     }
                   >
                     复制

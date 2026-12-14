@@ -33,6 +33,7 @@ import type {
   ThemeMode
 } from '../../shared/types'
 import { readSystemClipboardImage } from './clipboardImageIO'
+import { writeSystemClipboardItems, writeSystemClipboardText } from './clipboardWrite'
 import {
   clampPinOpacity,
   clampPinPositionToArea,
@@ -2013,12 +2014,7 @@ export class ScreenshotService {
   }
 
   async copyTextToClipboard(text: string): Promise<boolean> {
-    try {
-      await clipboard.writeText(text)
-      return true
-    } catch {
-      return false
-    }
+    return writeSystemClipboardText(text)
   }
 
   async captureFromClipboard(): Promise<ScreenshotCaptureResult> {
@@ -2439,8 +2435,12 @@ export class ScreenshotService {
         pngBuf = img.toPNG()
       }
       const pngView = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
-      const blob = new Blob([pngView], { type: 'image/png' })
-      await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      const ok = await writeSystemClipboardItems(() => [
+        new ClipboardItem({ 'image/png': new Blob([pngView], { type: 'image/png' }) })
+      ])
+      if (!ok) {
+        return false
+      }
       if (this.deps.onCopiedImage) {
         const notifyUrl = dataUrl.startsWith('data:image/')
           ? dataUrl

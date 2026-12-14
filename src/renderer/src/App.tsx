@@ -1,4 +1,5 @@
 import { BootSplashReady } from './utils/bootSplash'
+import { copyTextToClipboard } from './utils/clipboardWrite'
 import { isPageGuidePreparing } from './ui/PageGuide'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
@@ -1196,8 +1197,8 @@ export default function App() {
     async (title: string) => {
       const link = `[[${title.trim() || '无标题笔记'}]]`
       try {
-        await navigator.clipboard.writeText(link)
-        toast({ kind: 'success', message: `已复制双链 ${link}` })
+        const ok = await copyTextToClipboard(link)
+        toast(ok ? { kind: 'success', message: `已复制双链 ${link}` } : { kind: 'error', message: '复制双链失败' })
       } catch {
         toast({ kind: 'error', message: '复制双链失败' })
       }

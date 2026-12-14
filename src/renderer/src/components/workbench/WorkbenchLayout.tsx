@@ -4,6 +4,7 @@ import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { PluginHandoffPayload, PluginInvocationContext, PluginNoteInsertOptions } from '@shared/workbenchTypes'
 import hljs from '@shared/hljsCore'
 import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
+import { copyTextToClipboard, readTextFromClipboard } from '../../utils/clipboardWrite'
 import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
 
 export interface WorkbenchToolProps {
@@ -366,15 +367,16 @@ export function TextResultActions({
   const noAnyNoteTip = !canInsert && !canCreate ? '请先在主窗口打开笔记仓库' : undefined
 
   const handleCopy = () => {
-    void navigator.clipboard.writeText(text).then(
-      () => {
-        setCopied(true)
-        tool.onToast('已复制到剪贴板', 'success')
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-        timerRef.current = window.setTimeout(() => setCopied(false), 1400)
-      },
-      () => tool.onToast('复制失败', 'error')
-    )
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) {
+        tool.onToast('复制失败', 'error')
+        return
+      }
+      setCopied(true)
+      tool.onToast('已复制到剪贴板', 'success')
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setCopied(false), 1400)
+    })
   }
 
   if (compact) {
@@ -501,7 +503,11 @@ export function useCopyFeedback(onToast?: (message: string, kind?: 'info' | 'suc
   const copyText = useCallback(
     async (text: string, key = 'default', toastMsg = '已复制到剪贴板') => {
       try {
-        await navigator.clipboard.writeText(text)
+        const ok = await copyTextToClipboard(text)
+        if (!ok) {
+          onToast?.('复制失败', 'error')
+          return false
+        }
         if (!mountedRef.current) {
           return true
         }
@@ -623,7 +629,7 @@ export function PasteClipboardButton({
 
   const handlePaste = useCallback(async () => {
     try {
-      const text = await navigator.clipboard.readText()
+      const text = await readTextFromClipboard()
       if (!mountedRef.current) {
         return
       }

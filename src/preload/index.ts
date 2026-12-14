@@ -307,6 +307,9 @@ export const api = {
     theme: PublishTheme,
     title?: string
   ): Promise<boolean> => ipcRenderer.invoke('clipboard:write-styled', html, text, theme, title),
+  writeClipboardText: (text: string): Promise<boolean> =>
+    ipcRenderer.invoke('clipboard:write-text', text),
+  readClipboardText: (): Promise<string> => ipcRenderer.invoke('clipboard:read-text'),
   listNoteVersions: (noteId: string): Promise<NoteVersion[]> =>
     ipcRenderer.invoke('notes:list-versions', noteId),
   listNoteVersionsMeta: (

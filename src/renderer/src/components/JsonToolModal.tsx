@@ -36,6 +36,7 @@ import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { formatJsonNodeExampleMarkdown } from '@shared/pluginCandidateHelpers'
 import { Button, formatShortcut, hasOpenPortalMenu, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet, StandalonePluginContext } from '../ui'
 import { isConfirmDialogOpen } from '../hooks/useHotkeys'
+import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { JsonSourceEditor, type JsonSourceEditorHandle } from './JsonSourceEditor'
 import {
@@ -1317,7 +1318,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
   const handlePasteFromClipboard = useCallback(async () => {
     try {
-      const clip = await navigator.clipboard.readText()
+      const clip = await readTextFromClipboard()
       if (!clip.trim()) {
         notify('剪贴板为空', 'info')
         return
@@ -1345,7 +1346,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   const handleCopyText = useCallback(
     async (text: string, label: string, idKey?: string) => {
       try {
-        await navigator.clipboard.writeText(text)
+        const ok = await copyTextToClipboard(text)
+        if (!ok) {
+          notify('复制失败', 'error')
+          return
+        }
         if (idKey) flashCopied(idKey)
         notify(`已复制${label}`, 'success')
       } catch {

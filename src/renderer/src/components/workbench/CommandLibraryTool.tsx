@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   ChevronDown,
   Copy,
@@ -341,7 +342,8 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
       const entryParams = paramValuesById[entry.id] ?? {}
       const text = customText ?? renderCommandWithParams(entry.content, entryParams)
       try {
-        await navigator.clipboard.writeText(text)
+        const ok = await copyTextToClipboard(text)
+        if (!ok) throw new Error('复制失败')
         const updated = commands.map((c) =>
           c.id === entry.id
             ? { ...c, usageCount: (c.usageCount ?? 0) + 1, lastUsedAt: Date.now() }

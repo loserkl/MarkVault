@@ -58,26 +58,36 @@
   -webkit-user-select: text;
 }
 
-/* Subtle macOS-style overlay scrollbars */
+/* Sleek hover-thickening overlay scrollbars (zero layout shift via transparent border inset) */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 12px;
+  height: 12px;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--mv-separator-strong);
+  background-color: var(--mv-scrollbar-thumb);
   border-radius: 9999px;
-  border: 2px solid transparent;
+  border: 4px solid transparent;
   background-clip: content-box;
+  min-height: 32px;
+  min-width: 32px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--mv-text-tertiary);
-  background-clip: content-box;
+*:hover::-webkit-scrollbar-thumb {
+  background-color: var(--mv-scrollbar-thumb-hover);
+  border-width: 3px;
+}
+
+*:hover::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--mv-scrollbar-thumb-active);
+  border-width: 2px;
 }
 
 /* Reserve consistent gutter on vertical scroll areas so toggling scrollbars never shifts layout horizontally */
@@ -86,25 +96,51 @@
   scrollbar-gutter: stable;
 }
 
-/* Whisper-thin auto-fading sidebar scrollbar (macOS Sequoia overlay aesthetic) */
+/* Whisper-thin content & sidebar scrollbar: 3px hairline at rest -> 5px on pane hover -> 7px bold on thumb hover */
 .mv-thin-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 11px;
+  height: 11px;
+}
+
+.mv-thin-scroll::-webkit-scrollbar-track,
+.mv-thin-scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .mv-thin-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
-  border: 0;
-  background-clip: border-box;
+  background-color: var(--mv-scrollbar-thumb);
   border-radius: 9999px;
+  border: 4px solid transparent;
+  background-clip: content-box;
+  min-height: 28px;
+  min-width: 28px;
 }
 
 .mv-thin-scroll:hover::-webkit-scrollbar-thumb {
-  background: var(--mv-separator-strong);
+  background-color: var(--mv-scrollbar-thumb-hover);
+  border-width: 3px;
 }
 
-.mv-thin-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--mv-text-tertiary);
+.mv-thin-scroll:hover::-webkit-scrollbar-thumb:hover,
+.mv-thin-scroll::-webkit-scrollbar-thumb:hover,
+.mv-thin-scroll::-webkit-scrollbar-thumb:active {
+  background-color: var(--mv-scrollbar-thumb-active);
+  border-width: 2px;
+}
+
+/* Keep single-row horizontal strips compact while retaining hover thickening */
+.mv-thin-scroll.overflow-x-auto:not(.overflow-auto):not(.overflow-y-auto)::-webkit-scrollbar {
+  height: 7px;
+}
+
+.mv-thin-scroll.overflow-x-auto:not(.overflow-auto):not(.overflow-y-auto)::-webkit-scrollbar-thumb {
+  border-width: 2px;
+}
+
+.mv-thin-scroll.overflow-x-auto:not(.overflow-auto):not(.overflow-y-auto):hover::-webkit-scrollbar-thumb:hover,
+.mv-thin-scroll.overflow-x-auto:not(.overflow-auto):not(.overflow-y-auto)::-webkit-scrollbar-thumb:hover,
+.mv-thin-scroll.overflow-x-auto:not(.overflow-auto):not(.overflow-y-auto)::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
 }
 
 /* Resizable Pane Divider: 1px visual line centered inside a 10px transparent hit target */
@@ -714,8 +750,6 @@
 
 .mv-json-source-editor .cm-scroller {
   padding: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--mv-separator-strong) transparent;
 }
 
 .mv-json-source-match:not(.mv-find-match-active),

@@ -6,6 +6,7 @@ import {
   type JsonFieldPresenceStatus
 } from '@shared/waveDBuiltinHelpers'
 import { Button, FilterChip, SegmentedControl } from '../../ui'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   discoverJsonPaths,
   extractJsonFields,
@@ -319,9 +320,12 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
                             .filter((r) => r.status === 'missing')
                             .map((r) => r.concretePath)
                             .join('\n')
-                          void navigator.clipboard
-                            .writeText(paths)
-                            .then(() => tool.onToast(`已复制 ${paths.split('\n').length} 条缺失项路径`, 'success'))
+                          void copyTextToClipboard(paths).then((ok) =>
+                            tool.onToast(
+                              ok ? `已复制 ${paths.split('\n').length} 条缺失项路径` : '复制失败',
+                              ok ? 'success' : 'error'
+                            )
+                          )
                         }}
                       >
                         仅复制缺失项路径

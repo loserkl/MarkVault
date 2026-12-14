@@ -4,12 +4,15 @@ import path from 'node:path'
 import { clipboard, ClipboardItem, nativeImage } from 'electron'
 import type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 import {
+  clipboardItemsHaveMime,
+  clipboardItemsMayCarryImage,
   formatsMayCarryClipboardImage,
   getAvailableClipboardFormatsFast,
   hasSystemClipboardImage,
   hashImageBuffer,
   readSystemClipboardImage
 } from './clipboardImageIO'
+import { writeSystemClipboardItems, writeSystemClipboardText } from './clipboardWrite'
 
 export type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 
@@ -25,6 +28,14 @@ const ACTIVE_POLL_INTERVAL_MS = 350
 const WARM_POLL_INTERVAL_MS = 700
 const IDLE_POLL_INTERVAL_MS = 1_200
 const DEEP_IDLE_IMAGE_POLL_INTERVAL_MS = 2_400
+
+// Windows OpenClipboard() is an OS-wide exclusive lock: keep polling calm so background
+// monitoring never steals the clipboard mutex while the user presses Ctrl+C in other apps.
+const WIN32_ACTIVE_POLL_INTERVAL_MS = 850
+const WIN32_WARM_POLL_INTERVAL_MS = 1_800
+const WIN32_IDLE_POLL_INTERVAL_MS = 3_200
+const WIN32_IMAGE_OR_EMPTY_IDLE_POLL_INTERVAL_MS = 3_500
+const WIN32_DEEP_IDLE_IMAGE_POLL_INTERVAL_MS = 6_000
 
 const IMAGE_FILENAME_OR_URL_RE =
   /^(?:https?:\/\/\S+|file:\/\/\S+|[^\r\n]{1,240}\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg))$/i
@@ -49,6 +60,7 @@ export class ClipboardHistoryService {
   private readonly filePath: string
   private readonly blobDir: string
   private readonly onChanged: (state: BackgroundClipboardState) => void
+  private readonly platform: NodeJS.Platform
   private monitoring = true
   private items: BackgroundClipboardEntry[] = []
   private maxItems = DEFAULT_MAX_ITEMS
@@ -65,11 +77,15 @@ export class ClipboardHistoryService {
   private lastTextSnapshot = ''
   private lastFingerprint = ''
   private lastQuickImageSignature = ''
+  private lastClipboardEmpty = false
   private lastConvertedPng: { fingerprint: string; pngBuf: Buffer; pngFp: string } | null = null
   private suppressFingerprints = new Set<string>()
   private suppressUntil = 0
   private saveTimer: NodeJS.Timeout | null = null
   private pendingSyncPromise: Promise<BackgroundClipboardEntry | null> | null = null
+  private pollInFlightPromise: Promise<unknown> | null = null
+  private writeLockCount = 0
+  private nextPollNotBefore = 0
   private saveInFlight = false
   private savePendingAgain = false
   private diskBlobStatsCache: { count: number; bytes: number } | null = null
@@ -79,11 +95,17 @@ export class ClipboardHistoryService {
   constructor(
     userDataDir: string,
     onChanged: (state: BackgroundClipboardState) => void,
-    initialCapacity?: { maxItems?: number; maxTotalChars?: number; softKeepImages?: number }
+    initialCapacity?: {
+      maxItems?: number
+      maxTotalChars?: number
+      softKeepImages?: number
+      platform?: NodeJS.Platform
+    }
   ) {
     this.filePath = path.join(userDataDir, 'clipboard-history.json')
     this.blobDir = path.join(userDataDir, 'clipboard-blobs')
     this.onChanged = onChanged
+    this.platform = initialCapacity?.platform ?? process.platform
     if (typeof initialCapacity?.maxItems === 'number' || typeof initialCapacity?.maxTotalChars === 'number') {
       this.setHistoryCapacity(
         initialCapacity.maxItems ?? this.maxItems,
@@ -366,6 +388,31 @@ export class ClipboardHistoryService {
     return this.items.some((i) => i.id === id)
   }
 
+  /**
+   * Coordinate MarkVault's own clipboard writes with background polling so we never race
+   * against Win32's exclusive `OpenClipboard()` mutex during in-app/plugin copy operations.
+   */
+  async runWithClipboardWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+    this.writeLockCount += 1
+    this.stopPolling()
+    if (this.pollInFlightPromise) {
+      await Promise.race([
+        this.pollInFlightPromise.catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 160))
+      ])
+    }
+    try {
+      return await fn()
+    } finally {
+      this.writeLockCount = Math.max(0, this.writeLockCount - 1)
+      const cooldownMs = this.platform === 'win32' ? 380 : 140
+      this.nextPollNotBefore = Math.max(this.nextPollNotBefore, Date.now() + cooldownMs)
+      if (this.writeLockCount === 0 && !this.stopped && this.monitoring) {
+        this.scheduleNextPoll()
+      }
+    }
+  }
+
   async copyItem(id: string, overrideText?: string): Promise<boolean> {
     const target = this.items.find((i) => i.id === id)
     if (!target) {
@@ -377,29 +424,46 @@ export class ClipboardHistoryService {
         return false
       }
       const { pngBuf, pngFp } = resolved
-      this.suppressFingerprints = new Set([pngFp, target.fingerprint])
-      this.suppressUntil = Date.now() + 5000
-      this.lastFingerprint = pngFp
-      this.lastQuickImageSignature = ''
-      this.lastTextSnapshot = ''
-      const view = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
-      await clipboard.write([
-        new ClipboardItem({
-          'image/png': new Blob([view], { type: 'image/png' })
-        })
-      ])
-    } else {
-      const hasOverride = typeof overrideText === 'string' && overrideText.length > 0 && overrideText !== target.value
-      const value = hasOverride ? overrideText : target.value
-      const fp = hasOverride ? this.hashText(value) : target.fingerprint
+      return this.runWithClipboardWriteLock(async () => {
+        this.suppressFingerprints = new Set([pngFp, target.fingerprint])
+        this.suppressUntil = Date.now() + 5000
+        const view = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
+        const ok = await writeSystemClipboardItems(
+          () => [
+            new ClipboardItem({
+              'image/png': new Blob([view], { type: 'image/png' })
+            })
+          ],
+          { platform: this.platform }
+        )
+        if (!ok) {
+          this.suppressUntil = 0
+          return false
+        }
+        this.lastFingerprint = pngFp
+        this.lastQuickImageSignature = ''
+        this.lastTextSnapshot = ''
+        this.lastClipboardEmpty = false
+        return true
+      })
+    }
+    const hasOverride = typeof overrideText === 'string' && overrideText.length > 0 && overrideText !== target.value
+    const value = hasOverride ? overrideText : target.value
+    const fp = hasOverride ? this.hashText(value) : target.fingerprint
+    return this.runWithClipboardWriteLock(async () => {
       this.suppressFingerprints = new Set([fp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
+      const ok = await writeSystemClipboardText(value, { platform: this.platform })
+      if (!ok) {
+        this.suppressUntil = 0
+        return false
+      }
       this.lastTextSnapshot = value
       this.lastFingerprint = fp
       this.lastQuickImageSignature = ''
-      await clipboard.writeText(value)
-    }
-    return true
+      this.lastClipboardEmpty = false
+      return true
+    })
   }
 
   /** Lightweight incremental sync when opening Clipboard History (coalesces concurrent calls). */
@@ -447,6 +511,7 @@ export class ClipboardHistoryService {
       this.lastFingerprint = encoded.fingerprint
       this.lastQuickImageSignature = ''
       this.lastTextSnapshot = ''
+      this.lastClipboardEmpty = false
       this.suppressFingerprints = new Set([encoded.fingerprint])
       this.suppressUntil = Date.now() + 2500
       return this.recordEntry({
@@ -702,8 +767,24 @@ export class ClipboardHistoryService {
     }
   }
 
-  private computeNextPollDelayMs(): number {
-    if (!this.lastTextSnapshot && this.lastFingerprint && this.unchangedPollStreak >= 30) {
+  computeNextPollDelayMs(): number {
+    const isImageOrEmpty = !this.lastTextSnapshot && (Boolean(this.lastFingerprint) || this.lastClipboardEmpty)
+    if (this.platform === 'win32') {
+      if (isImageOrEmpty && this.unchangedPollStreak >= 14) {
+        return WIN32_DEEP_IDLE_IMAGE_POLL_INTERVAL_MS
+      }
+      if (isImageOrEmpty && this.unchangedPollStreak >= 4) {
+        return WIN32_IMAGE_OR_EMPTY_IDLE_POLL_INTERVAL_MS
+      }
+      if (this.unchangedPollStreak >= 18) {
+        return WIN32_IDLE_POLL_INTERVAL_MS
+      }
+      if (this.unchangedPollStreak >= 6) {
+        return WIN32_WARM_POLL_INTERVAL_MS
+      }
+      return WIN32_ACTIVE_POLL_INTERVAL_MS
+    }
+    if (isImageOrEmpty && this.unchangedPollStreak >= 30) {
       return DEEP_IDLE_IMAGE_POLL_INTERVAL_MS
     }
     if (this.unchangedPollStreak >= 45) {
@@ -716,13 +797,15 @@ export class ClipboardHistoryService {
   }
 
   private scheduleNextPoll(): void {
-    if (this.timer || this.stopped || !this.monitoring) {
+    if (this.timer || this.stopped || !this.monitoring || this.writeLockCount > 0) {
       return
     }
-    const delay = this.computeNextPollDelayMs()
+    const baseDelay = this.computeNextPollDelayMs()
+    const cooldownRemaining = Math.max(0, this.nextPollNotBefore - Date.now())
+    const delay = Math.max(baseDelay, cooldownRemaining)
     this.timer = setTimeout(() => {
       this.timer = null
-      if (this.stopped || !this.monitoring) {
+      if (this.stopped || !this.monitoring || this.writeLockCount > 0) {
         return
       }
       if (this.polling) {
@@ -730,7 +813,7 @@ export class ClipboardHistoryService {
         return
       }
       this.polling = true
-      void this.pollOnce(false)
+      const p = this.pollOnce(false)
         .then((captured) => {
           if (captured) {
             this.unchangedPollStreak = 0
@@ -740,8 +823,12 @@ export class ClipboardHistoryService {
         })
         .finally(() => {
           this.polling = false
+          if (this.pollInFlightPromise === p) {
+            this.pollInFlightPromise = null
+          }
           this.scheduleNextPoll()
         })
+      this.pollInFlightPromise = p
     }, delay)
     this.timer.unref?.()
   }
@@ -770,8 +857,12 @@ export class ClipboardHistoryService {
     return hasSystemClipboardImage()
   }
 
-  private async readClipboardImage(skipFingerprint?: string, skipQuickSignature?: string) {
-    return readSystemClipboardImage(skipFingerprint, skipQuickSignature)
+  private async readClipboardImage(
+    skipFingerprint?: string,
+    skipQuickSignature?: string,
+    preloadedItems?: Electron.ClipboardItem[]
+  ) {
+    return readSystemClipboardImage(skipFingerprint, skipQuickSignature, preloadedItems)
   }
 
   private buildThumbnailDataUrl(img: Electron.NativeImage, format: 'png' | 'jpg'): string {
@@ -863,10 +954,27 @@ export class ClipboardHistoryService {
   }
 
   /**
+   * Fast synchronous heuristic (0 clipboard calls) for obviously rich/tabular text copies
+   * vs image filename/URL placeholders.
+   */
+  private isObviouslyRichText(text: string): boolean {
+    const trimmed = text.trim()
+    if (!trimmed || IMAGE_FILENAME_OR_URL_RE.test(trimmed)) {
+      return false
+    }
+    return /\t/.test(trimmed) || trimmed.includes('\n') || trimmed.length > 200
+  }
+
+  /**
    * Decide whether a clipboard containing both text and image is actually a rich-document / Excel
    * text copy (which attaches a preview TIFF/PNG) vs an actual image copy (which attaches filename/URL).
+   * Reuses pre-fetched formats or ClipboardItems whenever available to avoid extra Win32 OpenClipboard() locks.
    */
-  private async shouldPreferTextOverImage(text: string): Promise<boolean> {
+  private async shouldPreferTextOverImage(
+    text: string,
+    fastFormats?: readonly string[] | null,
+    preloadedItems?: readonly Electron.ClipboardItem[] | null
+  ): Promise<boolean> {
     const trimmed = text.trim()
     if (!trimmed) {
       return false
@@ -874,8 +982,14 @@ export class ClipboardHistoryService {
     if (IMAGE_FILENAME_OR_URL_RE.test(trimmed)) {
       return false
     }
-    if (/\t/.test(trimmed) || trimmed.includes('\n') || trimmed.length > 200) {
+    if (this.isObviouslyRichText(trimmed)) {
       return true
+    }
+    if (fastFormats !== undefined && fastFormats !== null) {
+      return fastFormats.includes('text/rtf')
+    }
+    if (preloadedItems !== undefined && preloadedItems !== null) {
+      return clipboardItemsHaveMime(preloadedItems, 'text/rtf')
     }
     try {
       if (await clipboard.has('text/rtf')) {
@@ -887,30 +1001,57 @@ export class ClipboardHistoryService {
     return false
   }
 
+  private async readClipboardItemsOnce(): Promise<Electron.ClipboardItem[] | null> {
+    if (typeof clipboard.read !== 'function') {
+      return null
+    }
+    try {
+      return await clipboard.read()
+    } catch {
+      return null
+    }
+  }
+
   private async seedInitialFingerprint(): Promise<void> {
     try {
-      const hasImage = await this.hasClipboardImage()
+      const fastFormats = getAvailableClipboardFormatsFast()
       const text = await clipboard.readText()
+      const obviouslyRich = this.isObviouslyRichText(text)
+      let preloadedItems: Electron.ClipboardItem[] | null = null
+      if (!obviouslyRich && fastFormats === null) {
+        preloadedItems = await this.readClipboardItemsOnce()
+      }
+      const hasImage =
+        fastFormats !== null
+          ? formatsMayCarryClipboardImage(fastFormats)
+          : preloadedItems !== null
+            ? clipboardItemsMayCarryImage(preloadedItems)
+            : await this.hasClipboardImage()
+      const preferText =
+        obviouslyRich || (await this.shouldPreferTextOverImage(text, fastFormats, preloadedItems))
       const shouldCheckImage =
-        (hasImage || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) &&
-        !(await this.shouldPreferTextOverImage(text))
+        (hasImage || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) && !preferText
       if (shouldCheckImage) {
-        const imageResult = await this.readClipboardImage()
+        const imageResult = await this.readClipboardImage(undefined, undefined, preloadedItems ?? undefined)
         if (imageResult.status === 'image') {
           this.lastFingerprint = imageResult.rawFp
           this.lastQuickImageSignature = imageResult.quickSignature ?? ''
           this.lastTextSnapshot = ''
+          this.lastClipboardEmpty = false
           return
         }
       }
       if (text) {
         this.lastQuickImageSignature = ''
+        this.lastClipboardEmpty = false
         if (text.length <= MAX_TEXT_CHARS) {
           this.lastTextSnapshot = text
           this.lastFingerprint = this.hashText(text)
         } else {
           this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
         }
+      } else {
+        this.lastClipboardEmpty = true
       }
     } catch {
       // ignore
@@ -918,24 +1059,46 @@ export class ClipboardHistoryService {
   }
 
   private async pollOnce(force: boolean): Promise<BackgroundClipboardEntry | null> {
+    if (!force && this.writeLockCount > 0) {
+      return null
+    }
     try {
       const fastFormats = getAvailableClipboardFormatsFast()
       if (!force && fastFormats !== null && fastFormats.length === 0) {
+        this.lastClipboardEmpty = true
         return null
       }
       const text = await clipboard.readText()
       // Zero-cost fast path: unchanged non-image plain text avoids native pasteboard image probes
       if (!force && text && text === this.lastTextSnapshot && !IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
+        this.lastClipboardEmpty = false
         return null
       }
-      const preferText = await this.shouldPreferTextOverImage(text)
+
+      // Single-read optimization: inspect `text/rtf` + image MIME types + image blobs from ONE
+      // `clipboard.read()` call instead of 3 separate Win32 OpenClipboard() locks per tick!
+      const obviouslyRich = this.isObviouslyRichText(text)
+      let preloadedItems: Electron.ClipboardItem[] | null = null
+      if (!obviouslyRich && fastFormats === null) {
+        preloadedItems = await this.readClipboardItemsOnce()
+        if (!force && !text && preloadedItems !== null && preloadedItems.length === 0) {
+          this.lastClipboardEmpty = true
+          return null
+        }
+      }
+
+      const preferText =
+        obviouslyRich || (await this.shouldPreferTextOverImage(text, fastFormats, preloadedItems))
       let shouldCheckImage = false
       if (!preferText) {
-        if (force || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
-          shouldCheckImage = fastFormats !== null ? formatsMayCarryClipboardImage(fastFormats) || force : true
+        if (fastFormats !== null) {
+          shouldCheckImage = formatsMayCarryClipboardImage(fastFormats) || force
+        } else if (preloadedItems !== null) {
+          shouldCheckImage = clipboardItemsMayCarryImage(preloadedItems)
+        } else if (force || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
+          shouldCheckImage = true
         } else {
-          shouldCheckImage =
-            fastFormats !== null ? formatsMayCarryClipboardImage(fastFormats) : await this.hasClipboardImage()
+          shouldCheckImage = await this.hasClipboardImage()
         }
       }
 
@@ -944,9 +1107,11 @@ export class ClipboardHistoryService {
       if (shouldCheckImage) {
         const imageResult = await this.readClipboardImage(
           force ? undefined : this.lastFingerprint,
-          force ? undefined : this.lastQuickImageSignature || undefined
+          force ? undefined : this.lastQuickImageSignature || undefined,
+          preloadedItems ?? undefined
         )
         if (imageResult.status === 'unchanged') {
+          this.lastClipboardEmpty = false
           if (imageResult.quickSignature) {
             this.lastQuickImageSignature = imageResult.quickSignature
           }
@@ -955,6 +1120,7 @@ export class ClipboardHistoryService {
         if (imageResult.status === 'image') {
           const { rawFp, img, quickSignature } = imageResult
           this.lastQuickImageSignature = quickSignature ?? ''
+          this.lastClipboardEmpty = false
           if (!force && this.isSuppressed(rawFp)) {
             this.lastFingerprint = rawFp
             this.lastTextSnapshot = ''
@@ -984,6 +1150,7 @@ export class ClipboardHistoryService {
       // Text path
       if (text) {
         this.lastQuickImageSignature = ''
+        this.lastClipboardEmpty = false
         if (text.length > MAX_TEXT_CHARS) {
           this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
           return null
@@ -1010,6 +1177,7 @@ export class ClipboardHistoryService {
           pinned: false
         })
       }
+      this.lastClipboardEmpty = true
     } catch {
       // ignore clipboard busy/locked errors on OS
     }

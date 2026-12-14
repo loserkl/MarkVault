@@ -6,6 +6,7 @@ import type { PluginHandoffPayload, WebToolPageState } from '@shared/workbenchTy
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
 import { getWebToolActionMeta } from '@shared/webToolActions'
 import { Button, IconButton, PluginSheet, StandalonePluginContext } from '../ui'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { WebToolActionDrawer } from './WebToolActionDrawer'
 
@@ -168,7 +169,11 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     }
     setSaveError('')
     try {
-      await navigator.clipboard.writeText(res.markdown)
+      const ok = await copyTextToClipboard(res.markdown)
+      if (!ok) {
+        setSaveError('复制链接失败')
+        return
+      }
       onToast?.('已复制 Markdown 链接', 'success')
     } catch {
       setSaveError('复制链接失败')
@@ -232,14 +237,12 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     }
   }
   const copyUrl = () => {
-    void navigator.clipboard
-      .writeText(address)
-      .then(() => {
-        setCopiedUrl(true)
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-        copyTimerRef.current = window.setTimeout(() => setCopiedUrl(false), 1400)
-      })
-      .catch(() => undefined)
+    void copyTextToClipboard(address).then((ok) => {
+      if (!ok) return
+      setCopiedUrl(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedUrl(false), 1400)
+    })
   }
 
   return (

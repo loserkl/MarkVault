@@ -18,6 +18,7 @@ import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { Button, Checkbox, IconButton, PluginSheet, SegmentedControl, StandalonePluginContext } from '../ui'
 import { unicodeDecodeJson, unicodeEncodeJson } from '../utils/jsonTool'
 import { base64ToUtf8, utf8ToBase64 } from '../utils/pluginRuntime'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
 
@@ -366,7 +367,11 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     async (text: string, label: string, key: string) => {
       if (!text) return
       try {
-        await navigator.clipboard.writeText(text)
+        const ok = await copyTextToClipboard(text)
+        if (!ok) {
+          onToast?.('复制失败', 'error')
+          return
+        }
         setCopiedId(key)
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
         copyTimerRef.current = window.setTimeout(() => {

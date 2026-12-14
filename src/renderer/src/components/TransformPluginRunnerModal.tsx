@@ -33,6 +33,7 @@ import {
 import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
 import { Button, Checkbox, formatShortcut, IconButton, PluginSheet, SegmentedControl, Select, StandalonePluginContext } from '../ui'
 import { executeSandboxedScriptPlugin, executeTransformPlugin } from '../utils/pluginRuntime'
+import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 import {
   generateOfficialCredentials,
   maskSecretPreview,
@@ -584,7 +585,11 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const handleCopySingleSecret = useCallback(
     async (secret: string, idx: number) => {
       try {
-        await navigator.clipboard.writeText(secret)
+        const ok = await copyTextToClipboard(secret)
+        if (!ok) {
+          onToast?.('复制失败', 'error')
+          return
+        }
         setPwCopiedIdx(idx)
         if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
         copyTimerRef.current = window.setTimeout(() => setPwCopiedIdx(null), 1300)
@@ -599,7 +604,11 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const handleCopy = useCallback(async () => {
     if (!liveCanSubmit() || !resolvedOutputText) return
     try {
-      await navigator.clipboard.writeText(resolvedOutputText)
+      const ok = await copyTextToClipboard(resolvedOutputText)
+      if (!ok) {
+        onToast?.('复制失败', 'error')
+        return
+      }
       setCopied(true)
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1300)
@@ -611,7 +620,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
 
   const handlePaste = useCallback(async () => {
     try {
-      const text = await navigator.clipboard.readText()
+      const text = await readTextFromClipboard()
       if (!text) {
         onToast?.('剪贴板为空', 'info')
         return
@@ -1206,8 +1215,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                     onChangeOptions={updateWaveBOptions}
                     onSelectLine={selectInputLine}
                     onCopyText={(txt, label) => {
-                      void navigator.clipboard.writeText(txt).then(() => {
-                        onToast?.(`已复制 ${label}`, 'success')
+                      void copyTextToClipboard(txt).then((ok) => {
+                        onToast?.(ok ? `已复制 ${label}` : '复制失败', ok ? 'success' : 'error')
                       })
                     }}
                   />

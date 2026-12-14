@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from 'diff'
 import {
   ArrowLeft,
@@ -388,7 +389,11 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     async (hunksToCopy: DiffHunk[]) => {
       if (hunksToCopy.length === 0) return
       const md = formatSelectedDiffHunksMarkdown({ oldName, newName, hunks: hunksToCopy })
-      await navigator.clipboard.writeText(md)
+      const ok = await copyTextToClipboard(md)
+      if (!ok) {
+        tool.onToast('复制失败', 'error')
+        return
+      }
       tool.onToast(
         hunksToCopy.length === 1 ? `已复制「${hunksToCopy[0].title}」` : `已复制 ${hunksToCopy.length} 处选中差异`,
         'success'

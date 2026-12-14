@@ -6,6 +6,7 @@ import {
 } from '../data/settingsSearchIndex'
 import { PageGuide } from '../ui/PageGuide'
 import { CloseButton } from '../ui'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   GitBranch,
@@ -879,8 +880,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           return `[${time}] [${NETWORK_SOURCE_LABELS[e.source]}] ${e.method} ${e.host}${e.path} -> ${tag}`
         }))
     ]
-    await navigator.clipboard.writeText(lines.join('\n'))
-    onToast('网络自查报告已复制到剪贴板', 'success')
+    const ok = await copyTextToClipboard(lines.join('\n'))
+    onToast(ok ? '网络自查报告已复制到剪贴板' : '复制失败', ok ? 'success' : 'error')
   }
 
   const handleCheckUpdates = async () => {
@@ -1112,8 +1113,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         : null,
       recentLogs: logs.slice(0, 10)
     }
-    await navigator.clipboard.writeText(JSON.stringify(summary, null, 2))
-    onToast('诊断信息已复制', 'success')
+    const ok = await copyTextToClipboard(JSON.stringify(summary, null, 2))
+    onToast(ok ? '诊断信息已复制' : '复制失败', ok ? 'success' : 'error')
   }
 
   const handleCompressHistory = async () => {
@@ -2681,8 +2682,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               size="sm"
                               icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
                               onClick={async () => {
-                                await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
-                                onToast('仓库路径已复制', 'success')
+                                const ok = await copyTextToClipboard(appConfig.currentVaultPath || '')
+                                onToast(ok ? '仓库路径已复制' : '复制失败', ok ? 'success' : 'error')
                               }}
                             >
                               复制
@@ -3387,8 +3388,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               size="sm"
                               icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
                               onClick={async () => {
-                                await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
-                                onToast('仓库路径已复制', 'success')
+                                const ok = await copyTextToClipboard(appConfig.currentVaultPath || '')
+                                onToast(ok ? '仓库路径已复制' : '复制失败', ok ? 'success' : 'error')
                               }}
                             >
                               复制

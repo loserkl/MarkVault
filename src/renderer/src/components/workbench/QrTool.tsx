@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   Clipboard,
   Copy,
@@ -761,12 +762,9 @@ export default function QrTool(tool: WorkbenchToolProps) {
                   variant="primary"
                   icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
                   onClick={() =>
-                    void navigator.clipboard
-                      .writeText(decodedAction.password)
-                      .then(
-                        () => tool.onToast('Wi-Fi 密码已复制', 'success'),
-                        () => tool.onToast('复制密码失败', 'error')
-                      )
+                    void copyTextToClipboard(decodedAction.password).then((ok) =>
+                      tool.onToast(ok ? 'Wi-Fi 密码已复制' : '复制密码失败', ok ? 'success' : 'error')
+                    )
                   }
                 >
                   复制密码

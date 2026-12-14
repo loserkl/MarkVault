@@ -228,19 +228,19 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           onDoubleClick={resetRatio}
           className={`mv-keyboard-focus group shrink-0 relative z-10 flex items-center justify-center transition-colors duration-[var(--mv-dur-fast)] ${
             isHorizontal
-              ? 'w-[7px] -ml-[2px] -mr-[4px] cursor-col-resize'
-              : 'h-[9px] -my-[4px] cursor-row-resize'
+              ? 'w-[7px] -ml-[1px] -mr-[5px] cursor-col-resize'
+              : 'h-[7px] -mt-[1px] -mb-[5px] cursor-row-resize'
           }`}
         >
           <span
-            className={`block transition-colors duration-[var(--mv-dur-fast)] ${
-              isHorizontal ? 'w-px h-full' : 'h-px w-full'
+            className={`pointer-events-none absolute block transition-colors duration-[var(--mv-dur-fast)] ${
+              isHorizontal ? 'left-px top-0 bottom-0 w-px' : 'top-px left-0 right-0 h-px'
             } ${dragging ? 'bg-accent' : 'bg-separator/80 group-hover:bg-accent/70'}`}
           />
           <span
             aria-hidden="true"
-            className={`absolute rounded-full transition-opacity duration-[var(--mv-dur-fast)] ${
-              isHorizontal ? 'w-1 h-9' : 'h-1 w-9'
+            className={`pointer-events-none absolute rounded-full transition-opacity duration-[var(--mv-dur-fast)] ${
+              isHorizontal ? 'left-0 w-1 h-9' : 'top-0 h-1 w-9'
             } ${dragging ? 'bg-accent opacity-95 shadow-card' : 'bg-separator-strong/90 group-hover:bg-accent/90 opacity-0 group-hover:opacity-100'}`}
           />
         </div>

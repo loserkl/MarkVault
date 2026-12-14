@@ -3,6 +3,7 @@ import { TagPill } from '../../ui'
 import type { WikiLinkPreview } from '@shared/types'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
 import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCache'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
@@ -758,7 +759,8 @@ const createCodeBlockCardView = (
     const handleCopy = (e: React.MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      void navigator.clipboard.writeText(codeText).then(() => {
+      void copyTextToClipboard(codeText).then((ok) => {
+        if (!ok) return
         setCopied(true)
         if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
         copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)
@@ -1650,7 +1652,8 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              void navigator.clipboard.writeText(activeCode).then(() => {
+              void copyTextToClipboard(activeCode).then((ok) => {
+                if (!ok) return
                 setCopied(true)
                 if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
                 copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)

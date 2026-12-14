@@ -95,6 +95,27 @@ export function formatsMayCarryClipboardImage(formats: readonly string[]): boole
   return false
 }
 
+export function clipboardItemsHaveMime(
+  items: readonly Electron.ClipboardItem[],
+  mime: string
+): boolean {
+  for (const item of items) {
+    if (item.types.includes(mime)) {
+      return true
+    }
+  }
+  return false
+}
+
+export function clipboardItemsMayCarryImage(items: readonly Electron.ClipboardItem[]): boolean {
+  for (const item of items) {
+    if (formatsMayCarryClipboardImage(item.types)) {
+      return true
+    }
+  }
+  return false
+}
+
 export async function hasSystemClipboardImage(): Promise<boolean> {
   const fastFormats = getAvailableClipboardFormatsFast()
   if (fastFormats !== null) {
@@ -240,9 +261,10 @@ async function decodeBufferToNativeImage(raw: Buffer): Promise<Electron.NativeIm
  */
 export async function readSystemClipboardImage(
   skipFingerprint?: string,
-  skipQuickSignature?: string
+  skipQuickSignature?: string,
+  preloadedItems?: Electron.ClipboardItem[]
 ): Promise<ClipboardImageReadResult> {
-  const items = await clipboard.read()
+  const items = preloadedItems ?? (await clipboard.read())
   for (const item of items) {
     // 1. Try direct fast-path PNG/JPEG/image/* types first (before TIFF fallback)
     const orderedTypes = getOrderedImageTypes(item.types)

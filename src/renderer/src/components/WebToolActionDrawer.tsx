@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowUpRight, Copy, FileInput, FilePlus2, FileUp, X } from 'lucide-react'
 import type { PluginAttachmentUploadItem, PluginHandoffPayload } from '@shared/workbenchTypes'
 import { isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
 import {
   analyzeSvgStatic,
   analyzeWebCronExpression,
@@ -614,8 +615,8 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
     for (const att of built.attachments) {
       md = md.split(att.placeholder).join(att.fileName)
     }
-    await navigator.clipboard.writeText(md)
-    onToast?.('已复制 Markdown 内容', 'success')
+    const ok = await copyTextToClipboard(md)
+    onToast?.(ok ? '已复制 Markdown 内容' : '复制失败', ok ? 'success' : 'error')
   }
 
   const handleInsert = async () => {

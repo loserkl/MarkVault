@@ -90,6 +90,9 @@
   /* Whisper-Fine 1px Hairlines & Subtle Architectural Shadows */
   --mv-separator: rgba(0, 0, 0, 0.072);
   --mv-separator-strong: rgba(0, 0, 0, 0.13);
+  --mv-scrollbar-thumb: color-mix(in srgb, var(--mv-text-tertiary) 30%, transparent);
+  --mv-scrollbar-thumb-hover: color-mix(in srgb, var(--mv-text-tertiary) 52%, transparent);
+  --mv-scrollbar-thumb-active: color-mix(in srgb, var(--mv-text-secondary) 76%, transparent);
   --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --mv-glass-bg: color-mix(in srgb, var(--mv-bg-popover) 85%, transparent);
   --mv-glass-blur: saturate(180%) blur(20px);
@@ -204,6 +207,9 @@
   /* Razor-Fine Hairlines & Subtle Dark Elevation */
   --mv-separator: rgba(255, 255, 255, 0.075);
   --mv-separator-strong: rgba(255, 255, 255, 0.14);
+  --mv-scrollbar-thumb: color-mix(in srgb, var(--mv-text-tertiary) 32%, transparent);
+  --mv-scrollbar-thumb-hover: color-mix(in srgb, var(--mv-text-tertiary) 56%, transparent);
+  --mv-scrollbar-thumb-active: color-mix(in srgb, var(--mv-text-secondary) 80%, transparent);
   --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.068);
   --mv-glass-bg: color-mix(in srgb, var(--mv-bg-popover) 84%, transparent);
   --mv-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 14px -4px rgba(0, 0, 0, 0.38);

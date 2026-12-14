@@ -3,6 +3,7 @@ import { Brain, ChevronDown, ChevronRight } from 'lucide-react'
 import { splitReasoningAndAnswer } from '@shared/aiTextDiff'
 import { renderMarkdownChunksWithToc } from '../../utils/markdown'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 
 interface AiMarkdownRendererProps {
@@ -170,21 +171,19 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
         } catch {
           code = rawEncoded
         }
-        void navigator.clipboard
-          .writeText(code)
-          .then(() => {
-            const prev = copyBtn.textContent
-            copyBtn.textContent = '已复制'
-            copyBtn.classList.add('copied')
-            onCopySuccess?.('已复制代码块')
-            window.setTimeout(() => {
-              if (copyBtn.isConnected) {
-                copyBtn.textContent = prev || '复制'
-                copyBtn.classList.remove('copied')
-              }
-            }, 1400)
-          })
-          .catch(() => undefined)
+        void copyTextToClipboard(code).then((ok) => {
+          if (!ok) return
+          const prev = copyBtn.textContent
+          copyBtn.textContent = '已复制'
+          copyBtn.classList.add('copied')
+          onCopySuccess?.('已复制代码块')
+          window.setTimeout(() => {
+            if (copyBtn.isConnected) {
+              copyBtn.textContent = prev || '复制'
+              copyBtn.classList.remove('copied')
+            }
+          }, 1400)
+        })
         return
       }
 

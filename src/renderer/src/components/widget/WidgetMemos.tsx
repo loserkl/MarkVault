@@ -2,6 +2,7 @@
 import React, { useEffect, useRef } from 'react'
 import { Copy, CalendarDays, BellPlus, Sparkles } from 'lucide-react'
 import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextArea } from '../../ui'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import type { WidgetController } from './useWidget'
 import type { ReminderDraft } from './WidgetTodos'
 
@@ -135,7 +136,14 @@ export function WidgetMemos({
                         size="xs"
                         label="复制闪念"
                         onClick={() =>
-                          void run('复制闪念', () => navigator.clipboard.writeText(memo.text), '已复制')
+                          void run(
+                            '复制闪念',
+                            async () => {
+                              const ok = await copyTextToClipboard(memo.text)
+                              if (!ok) throw new Error('复制失败')
+                            },
+                            '已复制'
+                          )
                         }
                       >
                         <Icon as={Copy} size="sm" />

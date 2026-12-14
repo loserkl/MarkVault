@@ -1,3 +1,4 @@
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   lazy,
   Suspense,
@@ -451,7 +452,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const copyText = useCallback(
     async (text: string, label: string) => {
       try {
-        await navigator.clipboard.writeText(text)
+        const ok = await copyTextToClipboard(text)
+        if (!ok) {
+          tool.onToast(`复制${label}失败`, 'error')
+          return
+        }
         tool.onToast(`已复制${label}`, 'success')
       } catch {
         tool.onToast(`复制${label}失败`, 'error')

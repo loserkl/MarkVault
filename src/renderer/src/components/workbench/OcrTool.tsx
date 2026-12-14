@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   ArrowLeft,
   Camera,
@@ -831,12 +832,12 @@ export default function OcrTool(tool: WorkbenchToolProps) {
                           toggleParagraphSelection(matchingPara.id)
                           return
                         }
-                        void navigator.clipboard
-                          .writeText(reg.text)
-                          .then(
-                            () => tool.onToast(`已复制「${reg.text.slice(0, 28)}」`, 'success'),
-                            () => tool.onToast('复制失败', 'error')
+                        void copyTextToClipboard(reg.text).then((ok) =>
+                          tool.onToast(
+                            ok ? `已复制「${reg.text.slice(0, 28)}」` : '复制失败',
+                            ok ? 'success' : 'error'
                           )
+                        )
                       }}
                       style={{
                         left: `${reg.x * 100}%`,

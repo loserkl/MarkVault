@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import {
   Bookmark,
   Braces,
@@ -861,9 +862,11 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       const { draft, envText } = buildRequestDraft(activeTab)
       const resolved = resolveWorkbenchRequest(draft, envText)
       const snippet = kind === 'curl' ? buildCurlCommand(resolved) : buildFetchSnippet(resolved)
-      void navigator.clipboard.writeText(snippet).then(
-        () => tool.onToast(`已复制 ${kind === 'curl' ? 'cURL 命令' : 'fetch() 代码'}`, 'success'),
-        () => tool.onToast('复制失败', 'error')
+      void copyTextToClipboard(snippet).then((ok) =>
+        tool.onToast(
+          ok ? `已复制 ${kind === 'curl' ? 'cURL 命令' : 'fetch() 代码'}` : '复制失败',
+          ok ? 'success' : 'error'
+        )
       )
     } catch (err) {
       patchTab({ error: formatWorkbenchError(err, '生成代码失败') })
@@ -1468,7 +1471,11 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                     size="xs"
                     label="复制"
                     className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1 right-2 bg-elevated/95 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                    onClick={() => void navigator.clipboard.writeText(`${k}: ${v}`).then(() => tool.onToast('已复制响应头', 'success'))}
+                    onClick={() =>
+                      void copyTextToClipboard(`${k}: ${v}`).then((ok) =>
+                        tool.onToast(ok ? '已复制响应头' : '复制失败', ok ? 'success' : 'error')
+                      )
+                    }
                   >
                     <Copy className="w-3 h-3" strokeWidth={1.75} />
                   </IconButton>

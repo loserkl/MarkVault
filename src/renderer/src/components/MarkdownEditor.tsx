@@ -37,6 +37,7 @@ import {
 } from '../utils/markdownLight'
 import type { SectionMoveDirection } from '../utils/sectionMove'
 import { formatRelativeTime } from '../utils/format'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
 import {
   Button,
   CloseButton,
@@ -1042,7 +1043,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         const encoded = copyBtn.getAttribute('data-copy-code')
         if (encoded) {
           try {
-            await navigator.clipboard.writeText(decodeURIComponent(encoded))
+            const ok = await copyTextToClipboard(decodeURIComponent(encoded))
+            if (!ok) {
+              onToast('复制代码失败，请重试', 'error')
+              return
+            }
             const prevTimer = codeCopyTimers.get(copyBtn)
             if (prevTimer !== undefined) window.clearTimeout(prevTimer)
             copyBtn.textContent = '已复制'
@@ -1160,7 +1165,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onToast('当前笔记还没有正文', 'info')
         return
       }
-      await navigator.clipboard.writeText(markdown)
+      const ok = await copyTextToClipboard(markdown)
+      if (!ok) {
+        onToast('复制 Markdown 正文失败，请重试', 'error')
+        return
+      }
       onToast('已复制 Markdown 正文', 'success')
     } catch {
       onToast('复制 Markdown 正文失败，请重试', 'error')

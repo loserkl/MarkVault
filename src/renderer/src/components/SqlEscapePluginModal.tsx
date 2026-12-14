@@ -20,6 +20,7 @@ import { buildSqlEscapeAuditRows } from '@shared/waveEBuiltinHelpers'
 import { Button, Checkbox, formatShortcut, IconButton, PluginSheet, Popover, Select, StandalonePluginContext } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
+import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 import {
   DEFAULT_SQL_ESCAPE_OPTIONS,
   reverseExtractSqlIn,
@@ -118,10 +119,13 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const advancedBtnRef = useRef<HTMLButtonElement | null>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const autoCopyTimerRef = useRef<number | null>(null)
+  const autoCopySeqRef = useRef(0)
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      if (autoCopyTimerRef.current) window.clearTimeout(autoCopyTimerRef.current)
     }
   }, [])
 
@@ -238,7 +242,11 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     async (text: string, label: string, key: string): Promise<boolean> => {
       if (!text) return false
       try {
-        await navigator.clipboard.writeText(text)
+        const ok = await copyTextToClipboard(text)
+        if (!ok) {
+          onToast?.('复制失败，请重试', 'error')
+          return false
+        }
         setCopiedKey(key)
         if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
         copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
@@ -254,7 +262,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
 
   const handlePasteClipboard = useCallback(async () => {
     try {
-      const text = await navigator.clipboard.readText()
+      const text = await readTextFromClipboard()
       if (!text.trim()) {
         onToast?.('剪贴板为空', 'info')
         return
@@ -264,11 +272,15 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       if (autoCopyOnPaste) {
         const converted = transformColumnToSql(text, options)
         if (converted.output) {
-          await navigator.clipboard.writeText(converted.output)
-          setCopiedKey('main')
-          if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-          copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
-          onToast?.(`已转换 ${converted.items.length} 条并自动复制 SQL 结果`, 'success')
+          const ok = await copyTextToClipboard(converted.output)
+          if (ok) {
+            setCopiedKey('main')
+            if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+            copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
+            onToast?.(`已转换 ${converted.items.length} 条并自动复制 SQL 结果`, 'success')
+            return
+          }
+          onToast?.('自动复制失败，请手动复制转换结果', 'error')
           return
         }
       }
@@ -602,7 +614,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           storageKey="mv:split:sqlescape"
           defaultRatio={44}
           first={
-            <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+            <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-window">
               <div className="mv-plugin-pane-header h-9 shrink-0 px-3 flex items-center justify-between gap-2 overflow-hidden text-caption">
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className="font-semibold text-secondary truncate">Excel / 原始数据列</span>
@@ -729,17 +741,23 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     rawInput.slice(0, el.selectionStart) + pasted + rawInput.slice(el.selectionEnd)
                   const converted = transformColumnToSql(nextRaw, options)
                   if (converted.output) {
-                    void navigator.clipboard
-                      .writeText(converted.output)
-                      .then(() => {
-                        setCopiedKey('main')
-                        if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
-                        copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
-                        onToast?.(`已转换 ${converted.items.length} 条并自动复制 SQL 结果`, 'success')
+                    const seq = ++autoCopySeqRef.current
+                    if (autoCopyTimerRef.current) window.clearTimeout(autoCopyTimerRef.current)
+                    // Defer briefly so Windows/Chromium finishes releasing the native paste clipboard handle
+                    autoCopyTimerRef.current = window.setTimeout(() => {
+                      autoCopyTimerRef.current = null
+                      void copyTextToClipboard(converted.output).then((ok) => {
+                        if (seq !== autoCopySeqRef.current) return
+                        if (ok) {
+                          setCopiedKey('main')
+                          if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+                          copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
+                          onToast?.(`已转换 ${converted.items.length} 条并自动复制 SQL 结果`, 'success')
+                        } else {
+                          onToast?.('自动复制失败，请手动复制转换结果', 'error')
+                        }
                       })
-                      .catch(() => {
-                        onToast?.('自动复制失败，请手动复制转换结果', 'error')
-                      })
+                    }, 25)
                   }
                 }}
                 spellCheck={false}
@@ -789,7 +807,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
             </div>
           }
           second={
-            <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+            <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden bg-window">
               <div className="mv-plugin-pane-header h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary shrink-0">转换结果</span>
