@@ -979,6 +979,50 @@ flowchart LR
     this.db.exec(`VACUUM INTO '${escaped}'`)
   }
 
+  // Delivery ticks and snoozes do not bump data_version. A remote reorder can
+  // fast-forward past them. Keep the live device's receipts on the working
+  // copy only, and only while the same reminder plan is still active.
+  private preserveReminderDelivery(stagedPath: string): void {
+    const local = this.db.prepare(
+      `SELECT * FROM reminders WHERE is_deleted = 0 AND is_done = 0 AND is_paused = 0
+       AND (mode = 'interval' OR (mode = 'scheduled' AND notified_at IS NOT NULL))`
+    ).all() as ReminderRow[]
+    if (!local.length) return
+    const staged = new Database(stagedPath, { fileMustExist: true })
+    try {
+      staged.pragma('trusted_schema = OFF')
+      const columns = new Set((staged.pragma('table_info(reminders)') as { name: string }[]).map(c => c.name))
+      if (!columns.has('last_fired_occurrence') || !columns.has('schedule_version')) return
+      const scheduled = staged.prepare(`
+        UPDATE reminders SET notified_at = @notified_at
+        WHERE id = @id AND mode = 'scheduled' AND is_deleted = 0 AND is_done = 0 AND is_paused = 0
+          AND notified_at IS NULL AND remind_at = @remind_at AND repeat_rule = @repeat_rule
+          AND schedule_version = @schedule_version AND done_at IS @done_at
+      `)
+      const interval = staged.prepare(`
+        UPDATE reminders SET remind_at = @remind_at, notified_at = @notified_at,
+          snooze_until = @snooze_until, snooze_for_occurrence = @snooze_for_occurrence,
+          last_fired_occurrence = @last_fired_occurrence
+        WHERE id = @id AND mode = 'interval' AND is_deleted = 0 AND is_done = 0 AND is_paused = 0
+          AND schedule_version = @schedule_version AND done_at IS @done_at
+          AND anchor_at IS @anchor_at AND interval_minutes IS @interval_minutes
+          AND interval_days IS @interval_days AND window_start_min IS @window_start_min
+          AND window_end_min IS @window_end_min
+          AND (remind_at IS NOT @remind_at OR notified_at IS NOT @notified_at
+            OR snooze_until IS NOT @snooze_until OR snooze_for_occurrence IS NOT @snooze_for_occurrence
+            OR last_fired_occurrence IS NOT @last_fired_occurrence)
+      `)
+      staged.transaction(() => {
+        for (const item of local) {
+          const stmt = item.mode === 'interval' ? interval : scheduled
+          stmt.run(item)
+        }
+      })()
+    } finally {
+      staged.close()
+    }
+  }
+
   /**
    * Atomically replace working.sqlite with a verified SQLite file produced by sync integration or restore.
    * - Pins & verifies full integrity BEFORE creating any rollback backup or touching the live database.
@@ -993,6 +1037,7 @@ flowchart LR
     backupTag: string | null = 'pre-sync',
     options?: {
       skipVerify?: boolean
+      preserveLocalDelivery?: boolean
       rebuildFts?: boolean
       deferPrune?: boolean
       verifyErrorPrefix?: string
@@ -1053,6 +1098,7 @@ flowchart LR
         }
       }
 
+      if (options?.preserveLocalDelivery) this.preserveReminderDelivery(stagedPath)
       const beforeSnap = this.getEntityChangeSnapshot()
 
       // 2. Save a mandatory verified rollback backup BEFORE touching working.sqlite (defer pruning!)
@@ -4817,7 +4863,7 @@ flowchart LR
     return this.setReminderDeleted(id, false)
   }
 
-  public reorderReminders(orderedIds: string[], nowMs = Date.now()): number {
+  public reorderReminders(orderedIds: string[], _nowMs?: number): number {
     const uniqueIds: string[] = []
     const seen = new Set<string>()
     for (const raw of orderedIds) {
@@ -4829,33 +4875,21 @@ flowchart LR
     }
     if (uniqueIds.length === 0) return 0
 
-    const now = Math.floor(nowMs)
-    const selectStmt = this.db.prepare(
-      `SELECT sort_order FROM reminders WHERE id = ? AND is_deleted = 0`
-    )
+    // updated_at/updated_by resolve business edits, including deletion, on older clients.
+    // Moving a row must never advance those clocks.
     const updateStmt = this.db.prepare(
-      `UPDATE reminders
-       SET sort_order = ?, updated_at = ?, updated_by = ?
-       WHERE id = ? AND is_deleted = 0`
+      `UPDATE reminders SET sort_order = ?
+       WHERE id = ? AND is_deleted = 0 AND sort_order IS NOT ?`
     )
-    let changed = 0
-    this.db.transaction(() => {
+    return this.db.transaction(() => {
+      let changed = 0
       for (let i = 0; i < uniqueIds.length; i++) {
-        const id = uniqueIds[i]
-        const existing = selectStmt.get(id) as { sort_order: number | null } | undefined
-        if (!existing) continue
         const nextOrder = (i + 1) * 10
-        if (existing.sort_order !== nextOrder) {
-          const info = updateStmt.run(nextOrder, now, this.deviceName, id)
-          changed += info.changes
-        }
+        changed += updateStmt.run(nextOrder, uniqueIds[i], nextOrder).changes
       }
+      if (changed > 0) this.bumpDataVersion()
+      return changed
     })()
-
-    if (changed > 0) {
-      this.bumpDataVersion()
-    }
-    return changed
   }
 
   private setReminderDeleted(id: string, deleted: boolean): boolean {
@@ -5162,11 +5196,18 @@ flowchart LR
 
   public reorderDailyMemos(
     orderedDisplayIndices: number[],
-    dateKey?: string
+    dateKey?: string,
+    expected?: DailySummary['memoSource']
   ): { note: Note; memos: DailyMemoEntry[]; changed: boolean } | null {
     const targetKey =
       dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : formatLocalDateKey(Date.now())
     const row = this.findDailyNoteRow(targetKey)
+    if (expected && (
+      !row || row.id !== expected.id || row.content_hash !== expected.contentHash ||
+      sha256String(`${row.title}\n${row.content_md}`) !== expected.contentHash
+    )) {
+      throw new Error('日记内容已变化，请刷新后再调整闪念顺序')
+    }
     if (!row) return null
     const rewritten = reorderDailyMemosInMarkdown(row.content_md || '', orderedDisplayIndices)
     if (!rewritten.changed) {
@@ -5206,6 +5247,7 @@ flowchart LR
       dateKey: targetKey,
       title: row?.title || title,
       noteId: row?.id ?? null,
+      memoSource: row && memos.length > 0 ? { id: row.id, contentHash: row.content_hash } : undefined,
       memos,
       ...counts
     }
@@ -5791,74 +5833,84 @@ interface ParsedDailyMemoBlock {
   text: string
   start: number
   end: number
-  rawLines: string[]
 }
 
-function parseDailyMemoBlocks(md: string): { rawLines: string[]; blocks: ParsedDailyMemoBlock[] } {
-  const rawLines = md.split(/\r?\n/)
-  const hasMemoHeading = rawLines.some((l) => /^##\s+闪念记录\s*$/.test(l.trim()))
+function memoFenceAfterLine(fence: string | null, trimmed: string): string | null {
+  const match = /^(`{3,}|~{3,})(.*)$/.exec(trimmed)
+  if (!match) return fence
+  const [, marker, rest] = match
+  if (fence) return marker.startsWith(fence) && !rest.trim() ? null : fence
+  return marker[0] === '`' && rest.includes('`') ? null : marker
+}
+
+function parseDailyMemoBlocks(md: string): { blocks: ParsedDailyMemoBlock[]; incompleteFence: boolean } {
+  // Preserve source offsets. Only the blocks themselves move, never the separators between them.
+  const rawLines = md.split(/(?<=\n)/)
   const blocks: ParsedDailyMemoBlock[] = []
   let current: { time: string; lines: string[]; start: number; end: number } | undefined
-  let inMemoSection = !hasMemoHeading
-  let fenceChar: '`' | '~' | null = null
-  let fenceLen = 0
+  let hasMemoHeading = false
+  let inMemoSection = true
+  let outsideFence: string | null = null
+  let memoFence: string | null = null
+  let incompleteFence = false
 
   const flush = () => {
     if (current) {
+      if (memoFence) incompleteFence = true
+      memoFence = null
       blocks.push({
         time: current.time,
         text: current.lines.join('\n'),
         start: current.start,
-        end: current.end,
-        rawLines: rawLines.slice(current.start, current.end)
+        end: current.end
       })
       current = undefined
     }
   }
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i]
+  let offset = 0
+  for (const raw of rawLines) {
+    const start = offset
+    offset += raw.length
+    const line = raw.replace(/\r?\n$/, '')
+    const end = start + line.length
     const trimmed = line.trim()
-    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed)
-    if (fenceMatch) {
-      const ch = fenceMatch[1][0] as '`' | '~'
-      const len = fenceMatch[1].length
-      const rest = fenceMatch[2].trim()
-      if (fenceChar === null) {
-        flush()
-        fenceChar = ch
-        fenceLen = len
-        continue
-      }
-      if (ch === fenceChar && len >= fenceLen && rest === '') {
-        fenceChar = null
-        fenceLen = 0
-        continue
-      }
+    // appendDailyMemo indents every continuation by two spaces, including headings and fences.
+    if (current && (line.startsWith('  ') || (memoFence && !trimmed))) {
+      current.lines.push(line.slice(2))
+      current.end = end
+      memoFence = memoFenceAfterLine(memoFence, trimmed)
+      continue
     }
-    if (fenceChar !== null) continue
+    flush()
+    const inFence = outsideFence !== null
+    outsideFence = memoFenceAfterLine(outsideFence, trimmed)
+    if (inFence || outsideFence) continue
 
-    if (hasMemoHeading && /^##\s+/.test(trimmed)) {
-      flush()
-      inMemoSection = /^##\s+闪念记录\s*$/.test(trimmed)
+    if (/^##\s+/.test(trimmed)) {
+      const isMemoHeading = /^##\s+闪念记录\s*$/.test(trimmed)
+      // Older diaries use bold timestamps without a section. Only a real heading supersedes them.
+      if (isMemoHeading && !hasMemoHeading) {
+        hasMemoHeading = true
+        blocks.length = 0
+        incompleteFence = false
+      }
+      inMemoSection = !hasMemoHeading || isMemoHeading
       continue
     }
     if (!inMemoSection) continue
 
-    if (current && line.startsWith('  ')) {
-      current.lines.push(line.slice(2))
-      current.end = i + 1
-      continue
-    }
-    flush()
     const re = hasMemoHeading
       ? /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/
       : /^[-*]\s+\*\*(\d{2}:\d{2})\*\*\s+(.+)$/
     const m = re.exec(trimmed)
-    current = m ? { time: m[1], lines: [m[2]], start: i, end: i + 1 } : undefined
+    if (m) {
+      current = { time: m[1], lines: [m[2]], start, end }
+      memoFence = memoFenceAfterLine(null, m[2])
+    }
   }
   flush()
-  return { rawLines, blocks }
+  return { blocks, incompleteFence }
 }
 
 function parseDailyMemos(md: string): DailyMemoEntry[] {
@@ -5871,7 +5923,7 @@ function reorderDailyMemosInMarkdown(
   md: string,
   orderedDisplayIndices: number[]
 ): { content: string; changed: boolean } {
-  const { rawLines, blocks } = parseDailyMemoBlocks(md)
+  const { blocks, incompleteFence } = parseDailyMemoBlocks(md)
   const n = blocks.length
   if (n < 2 || orderedDisplayIndices.length !== n) {
     return { content: md, changed: false }
@@ -5889,23 +5941,21 @@ function reorderDailyMemosInMarkdown(
   if (isIdentity) {
     return { content: md, changed: false }
   }
+  if (incompleteFence) {
+    throw new Error('闪念中的代码块不完整，请先在日记中检查缩进与结束标记')
+  }
 
   const out: string[] = []
   let cursor = 0
   for (let r = 0; r < n; r++) {
-    for (let i = cursor; i < blocks[r].start; i++) {
-      out.push(rawLines[i])
-    }
+    out.push(md.slice(cursor, blocks[r].start))
     const desiredDisplayIdx = orderedDisplayIndices[n - 1 - r]
-    const desiredRawIdx = n - 1 - desiredDisplayIdx
-    out.push(...blocks[desiredRawIdx].rawLines)
+    const desired = blocks[n - 1 - desiredDisplayIdx]
+    out.push(md.slice(desired.start, desired.end))
     cursor = blocks[r].end
   }
-  for (let i = cursor; i < rawLines.length; i++) {
-    out.push(rawLines[i])
-  }
-  const eol = md.includes('\r\n') ? '\r\n' : '\n'
-  const next = out.join(eol)
+  out.push(md.slice(cursor))
+  const next = out.join('')
   return { content: next, changed: next !== md }
 }
 

@@ -44,6 +44,7 @@ import type {
   AutoLaunchUpdatePatch,
   CloneVaultParams,
   ConflictResolution,
+  DailySummary,
   FloatingAlertPayload,
   FocusTimerState,
   GitAuthType,
@@ -5889,17 +5890,26 @@ function registerIpcHandlers(): void {
 
   handle(
     'daily:reorder-memos',
-    async (e, orderedDisplayIndices: number[], dateKey?: string, vaultPath?: string) => {
+    async (
+      e,
+      orderedDisplayIndices: number[],
+      dateKey?: string,
+      vaultPath?: string,
+      expected?: DailySummary['memoSource']
+    ) => {
       if (!Array.isArray(orderedDisplayIndices)) return null
       if (mainWindow && !mainWindow.isDestroyed() && e.sender !== mainWindow.webContents) {
-        await requestRendererFlush(600).catch(() => undefined)
+        const flush = await requestRendererFlush()
+        if (flush.status !== 'ok' || flush.pendingCount) {
+          throw new Error('主窗口还有笔记未保存，暂时无法调整闪念顺序')
+        }
       }
       const res = await writeReminderOrDaily(vaultPath, (db) => {
         const existingId = db.findDailyNoteId(dateKey)
         if (existingId) {
           assertNoteUnlocked(db, existingId)
         }
-        return db.reorderDailyMemos(orderedDisplayIndices, dateKey)
+        return db.reorderDailyMemos(orderedDisplayIndices, dateKey, expected)
       })
       if (!res) return null
       if (res.changed) {

@@ -349,6 +349,88 @@ afterEach(() => {
 
 describe('Step 0 · Compatibility Baseline & Comparator Self-Check', () => {
   describe('1. Comparator Self-Check (Mutation Detection)', () => {
+    it.each(['workingDb', 'snapshotDb'] as const)('detects lost reminder order in %s and reads legacy tables', (which) => {
+      const { bundle, ids } = buildSyntheticVaultFixture(makeTempRoot('mv-order-audit-'))
+      const db = new VaultDatabase(bundle.vaultDir, 'test', { deferStartupBackup: true })
+      const target = which === 'workingDb' ? db.paths.workingDb : db.paths.snapshotDb
+      try {
+        db.reorderReminders([ids.remIntervalId, ids.remPausedId])
+        db.createSnapshot(true)
+      } finally {
+        db.close()
+      }
+      const capture = () => auditLib.captureCompatSnapshot(bundle)
+      const before = capture()
+      const mutate = (sql: string) => {
+        const conn = new Database(target)
+        try { conn.exec(sql) } finally { conn.close() }
+      }
+      mutate('UPDATE reminders SET sort_order = NULL')
+      const unranked = capture()
+      const result = auditLib.compareCompatSnapshots(before, unranked)
+      expect(result.unexpectedDiffs).toContainEqual(expect.objectContaining({
+        category: which === 'workingDb' ? 'reminders' : 'snapshotDb.reminders',
+        field: 'sortOrder',
+        id: ids.remIntervalId
+      }))
+      // An absent column means the same as a NULL rank on an unranked legacy vault.
+      mutate('ALTER TABLE reminders DROP COLUMN sort_order')
+      const legacy = capture()
+      expect(legacy[which]).toEqual(unranked[which])
+    })
+
+    it('reports the failing build, error type and exit code without revealing the build log', () => {
+      const cli = path.resolve(__dirname, '../scripts/test-compat-baseline.cjs')
+      const result = spawnSync(process.execPath, ['-e', `
+        const child = require('node:child_process')
+        child.execFileSync = () => 'abc1234'
+        child.spawnSync = (bin) => bin.endsWith('tar')
+          ? { status: 0 }
+          : { status: 37, stderr: 'sensitive build log /Users/private/build' }
+        require(process.argv[1])
+      `, cli], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      expect(result.status).toBe(1)
+      const failure = result.stderr.split('=== Step 0 Compatibility Baseline FAILED ===')[1]
+      expect(JSON.parse(failure)).toMatchObject({
+        phase: 'build', build: 'v0.2.3', errorType: 'ProcessError', exitCode: 37
+      })
+      expect(failure).not.toContain('sensitive build log')
+      expect(failure).not.toContain('/Users/')
+    })
+
+    it('refuses an unverified --builds-dir before launching Electron or replacing any file', () => {
+      const root = makeTempRoot('mv-old-builds-')
+      const file = path.join(root, 'builds', 'candidate', 'out', 'main', 'index.js')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, 'previous build')
+      const cli = path.resolve(__dirname, '../scripts/test-compat-baseline.cjs')
+      const result = spawnSync(process.execPath, ['-e', `
+        const child = require('node:child_process')
+        child.execFileSync = () => 'abc1234'
+        child.spawnSync = () => { throw new Error('unexpected launch') }
+        require(process.argv[1])
+      `, cli, `--builds-dir=${root}`], { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      expect(result.status).toBe(1)
+      const failure = result.stderr.split('=== Step 0 Compatibility Baseline FAILED ===')[1]
+      expect(JSON.parse(failure)).toMatchObject({ phase: 'build_cache', field: 'manifest' })
+      expect(fs.readFileSync(file, 'utf8')).toBe('previous build')
+    })
+
+    it('rejects a stale stored snapshot content_hash even when the original text is intact', () => {
+      const { bundle, ids } = buildSyntheticVaultFixture(makeTempRoot('mv-snapshot-hash-'))
+      const before = auditLib.captureCompatSnapshot(bundle)
+      const conn = new Database(path.join(bundle.vaultDir, 'data', 'notes.sqlite'))
+      try {
+        conn.prepare("UPDATE notes SET content_hash='wrong' WHERE id=?").run(ids.noteAId)
+      } finally {
+        conn.close()
+      }
+      const result = auditLib.compareCompatSnapshots(before, auditLib.captureCompatSnapshot(bundle))
+      expect(result.unexpectedDiffs).toContainEqual(expect.objectContaining({
+        category: 'snapshotDb.notes', id: ids.noteAId, field: 'contentHashMatchesRecomputed'
+      }))
+    })
+
     it('detects swapped bodies between two same-title notes even when counts and stored hashes stay consistent', () => {
       const root = makeTempRoot('mv-compat-selfcheck-swap-')
       const { bundle, ids } = buildSyntheticVaultFixture(root)

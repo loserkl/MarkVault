@@ -115,7 +115,17 @@ function parseCliArgs(argv) {
 }
 
 function gitOut(args, cwd = REPO_ROOT) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+}
+
+function checkProcess(result) {
+  if (result.error) throw result.error
+  if (result.status === 0) return
+  const err = new Error(`Process failed: ${result.stdout || ''}\n${result.stderr || ''}`)
+  err.name = 'ProcessError'
+  err.status = result.status
+  err.signal = result.signal
+  throw err
 }
 
 function countOccurrences(haystack, needle) {
@@ -151,12 +161,26 @@ function buildGitTagIsolated(tagName, tempRoot) {
     input: tarBuf,
     stdio: ['pipe', 'inherit', 'inherit']
   })
-  if (untar.error) throw untar.error
-  if (untar.status !== 0) {
-    throw new Error(`Failed to extract git archive for ${tagName} (exit ${untar.status})`)
-  }
+  checkProcess(untar)
 
   return runIsolatedElectronViteBuild(buildDir, tagName)
+}
+
+const CANDIDATE_INPUTS = [
+  'src', 'native', 'resources', 'package.json', 'electron.vite.config.ts',
+  'tsconfig.json', 'tsconfig.node.json', 'tsconfig.web.json', 'tailwind.config.js', 'postcss.config.js'
+]
+
+function buildCacheDigest(releaseCommit, legacyCommit, electronVersion) {
+  const inputs = [...CANDIDATE_INPUTS, 'package-lock.json'].map(rel => {
+    const file = path.join(REPO_ROOT, rel)
+    if (!fs.existsSync(file)) return [rel, null]
+    return [rel, fs.statSync(file).isDirectory() ? computeBuildManifest(file).manifestSha256 : fileSha256(file)]
+  })
+  return sha256Text(JSON.stringify({
+    releaseCommit, legacyCommit, inputs, electronVersion, node: process.version,
+    platform: process.platform, arch: process.arch
+  }))
 }
 
 /**
@@ -169,19 +193,7 @@ function buildCandidateIsolated(tempRoot) {
   assertInsideRoot(tempRoot, buildDir, 'buildDir(candidate)')
   fs.mkdirSync(buildDir, { recursive: true })
 
-  const copyList = [
-    'src',
-    'native',
-    'resources',
-    'package.json',
-    'electron.vite.config.ts',
-    'tsconfig.json',
-    'tsconfig.node.json',
-    'tsconfig.web.json',
-    'tailwind.config.js',
-    'postcss.config.js'
-  ]
-  for (const rel of copyList) {
+  for (const rel of CANDIDATE_INPUTS) {
     const srcPath = path.join(REPO_ROOT, rel)
     if (!fs.existsSync(srcPath)) continue
     const dstPath = path.join(buildDir, rel)
@@ -203,12 +215,7 @@ function runIsolatedElectronViteBuild(buildDir, label) {
     encoding: 'utf8',
     env: { ...process.env }
   })
-  if (res.error) throw res.error
-  if (res.status !== 0) {
-    throw new Error(
-      `Isolated electron-vite build failed for ${label} (exit ${res.status}):\n${res.stdout}\n${res.stderr}`
-    )
-  }
+  checkProcess(res)
 
   const outDir = path.join(buildDir, 'out')
   const mainEntry = path.join(outDir, 'main', 'index.js')
@@ -289,9 +296,6 @@ function createEmptyBundle({ tempRoot, name, deviceName, withBareRemote = true }
   }
 }
 
-/**
- * Launch ONE isolated Electron instance serially for a given phase, waiting for clean exit (code 0).
- */
 function resolvePrebuiltTree(buildsRoot, safeName, label) {
   const buildDir = path.join(buildsRoot, safeName)
   const outDir = path.join(buildDir, 'out')
@@ -357,12 +361,7 @@ function runElectronPhase({ tempRoot, buildsRoot, build, bundle, phase, payload 
     stdio: 'inherit',
     timeout: 90_000
   })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(
-      `Electron compat phase "${phase}" (${build.label}) failed with exit code ${result.status}`
-    )
-  }
+  checkProcess(result)
 
   assertConfigPathsIsolated(tempRoot, bundle.userDataDir)
   assertGitRepoConfigIsolated(tempRoot, bundle.vaultDir)
@@ -404,57 +403,86 @@ function assertCompareOk(phase, buildLabel, compareRes) {
 }
 
 function runParent() {
-  const opts = parseCliArgs(process.argv.slice(2))
-  const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10)
-  assert.ok(nodeMajor >= 22, `Step 0 requires Node 22+, found ${process.version}`)
-  if (opts.reportJsonPath) {
-    assertExclusiveCompatReportTarget(opts.reportDir, opts.reportJsonPath)
-  }
-
-  const gitStatusShort = gitOut(['status', '--short'])
-  const headCommit = gitOut(['rev-parse', '--short', 'HEAD'])
-  const headCommitFull = gitOut(['rev-parse', 'HEAD'])
-  const releaseCommit = gitOut(['rev-parse', '--short', `${opts.releaseTag}^{commit}`])
-  const legacyCommit = gitOut(['rev-parse', '--short', `${opts.legacyTag}^{commit}`])
-  const candidateDiffStat = gitOut(['diff', '--stat', opts.releaseTag])
-  const electronPkgVersion = require('electron/package.json').version
-
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-compat-step0-'))
+  let opts = {}
+  let tempRoot
   const frozenDirs = []
   let failed = false
-
-  console.log(`[Compat Step 0] Isolated temp root: ${tempRoot}`)
-  if (opts.injectFault) {
-    console.log(`[Compat Step 0] Fault injection mode (isolated synthetic copy ONLY): ${opts.injectFault}`)
+  let stage
+  const mark = (phase, build = 'harness', field = 'validation') => {
+    stage = { phase, build, id: phase, field }
   }
-  console.log(
-    `[Compat Step 0] Env: Node ${process.version} | Electron ${electronPkgVersion} | ${process.platform} ${process.arch} | HEAD=${headCommit} | release=${opts.releaseTag}(${releaseCommit}) | legacy=${opts.legacyTag}(${legacyCommit})`
-  )
 
   try {
-    // 0.1 Build release tags and candidate into three completely separate out/ trees
-    const buildsRoot = opts.buildsDir || tempRoot
-    const safeRelease = opts.releaseTag.replace(/[^A-Za-z0-9._-]/g, '_')
-    const safeLegacy = opts.legacyTag.replace(/[^A-Za-z0-9._-]/g, '_')
-    let buildRelease = opts.buildsDir
-      ? resolvePrebuiltTree(path.join(opts.buildsDir, 'builds'), safeRelease, opts.releaseTag)
-      : null
-    let buildLegacy = opts.buildsDir
-      ? resolvePrebuiltTree(path.join(opts.buildsDir, 'builds'), safeLegacy, opts.legacyTag)
-      : null
-    let buildCandidate = opts.buildsDir
-      ? resolvePrebuiltTree(path.join(opts.buildsDir, 'builds'), 'candidate', 'candidate')
-      : null
-    if (!buildRelease || !buildLegacy || !buildCandidate) {
-      console.log('[Compat Step 0] Building isolated out/ trees for v0.2.3, v0.2.2, and candidate...')
-      if (opts.buildsDir) fs.mkdirSync(opts.buildsDir, { recursive: true })
-      buildRelease = buildRelease || buildGitTagIsolated(opts.releaseTag, buildsRoot)
-      buildLegacy = buildLegacy || buildGitTagIsolated(opts.legacyTag, buildsRoot)
-      buildCandidate = buildCandidate || buildCandidateIsolated(buildsRoot)
-    } else {
-      console.log('[Compat Step 0] Reusing prebuilt isolated out/ trees from --builds-dir...')
+    mark('preflight')
+    opts = parseCliArgs(process.argv.slice(2))
+    const nodeMajor = Number.parseInt(process.versions.node.split('.')[0], 10)
+    assert.ok(nodeMajor >= 22, `Step 0 requires Node 22+, found ${process.version}`)
+    if (opts.reportJsonPath) {
+      assertExclusiveCompatReportTarget(opts.reportDir, opts.reportJsonPath)
     }
-    const execPhase = (params) => runElectronPhase({ ...params, buildsRoot })
+
+    mark('resolve_candidate', 'candidate', 'git')
+    const gitStatusShort = gitOut(['status', '--short'])
+    const headCommit = gitOut(['rev-parse', '--short', 'HEAD'])
+    const headCommitFull = gitOut(['rev-parse', 'HEAD'])
+    mark('resolve_release', opts.releaseTag, 'git')
+    const releaseCommit = gitOut(['rev-parse', '--verify', `${opts.releaseTag}^{commit}`])
+    const candidateDiffStat = gitOut(['diff', '--stat', opts.releaseTag])
+    mark('resolve_legacy', opts.legacyTag, 'git')
+    const legacyCommit = gitOut(['rev-parse', '--verify', `${opts.legacyTag}^{commit}`])
+    mark('prepare_workspace')
+    const electronPkgVersion = require('electron/package.json').version
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-compat-step0-'))
+
+    console.log(`[Compat Step 0] Isolated temp root: ${tempRoot}`)
+    if (opts.injectFault) {
+      console.log(`[Compat Step 0] Fault injection mode (isolated synthetic copy ONLY): ${opts.injectFault}`)
+    }
+    console.log(
+      `[Compat Step 0] Env: Node ${process.version} | Electron ${electronPkgVersion} | ${process.platform} ${process.arch} | HEAD=${headCommit} | release=${opts.releaseTag}(${releaseCommit}) | legacy=${opts.legacyTag}(${legacyCommit})`
+    )
+
+    // Cache reuse is valid only for the same source inputs AND the same built artifacts.
+    const buildsRoot = opts.buildsDir || tempRoot
+    const trees = path.join(buildsRoot, 'builds')
+    const stamp = path.join(buildsRoot, 'compat-builds.sha256')
+    const reuse = opts.buildsDir && fs.existsSync(trees)
+    mark('build_cache')
+    const digest = () => buildCacheDigest(releaseCommit, legacyCommit, electronPkgVersion)
+    const inputDigest = opts.buildsDir && digest()
+    const rejectCache = () => failWithDetails('build_cache', 'harness', 'builds', 'manifest',
+      'Missing, stale or changed build cache. Use a fresh --builds-dir.')
+    if (reuse && !fs.existsSync(stamp)) rejectCache()
+    console.log(`[Compat Step 0] ${reuse ? 'Checking prebuilt' : 'Building'} isolated out/ trees...`)
+    const build = label => {
+      mark(reuse ? 'build_cache' : 'build', label, reuse ? 'manifest' : 'electron-vite')
+      if (reuse) {
+        const cached = resolvePrebuiltTree(trees, label.replace(/[^A-Za-z0-9._-]/g, '_'), label)
+        if (!cached) rejectCache()
+        return cached
+      }
+      return label === 'candidate' ? buildCandidateIsolated(buildsRoot) : buildGitTagIsolated(label, buildsRoot)
+    }
+    const buildRelease = build(opts.releaseTag)
+    const buildLegacy = build(opts.legacyTag)
+    const buildCandidate = build('candidate')
+    mark('validate_builds')
+    if (opts.buildsDir) {
+      const manifests = [buildRelease, buildLegacy, buildCandidate].map(b => b.manifest.manifestSha256)
+      const expected = sha256Text(JSON.stringify([inputDigest, ...manifests]))
+      if (reuse) {
+        if (fs.readFileSync(stamp, 'utf8') !== expected) rejectCache()
+      } else {
+        if (digest() !== inputDigest) rejectCache()
+        fs.writeFileSync(stamp, expected, { flag: 'wx' })
+      }
+    }
+    const execPhase = params => {
+      mark(params.phase, params.build.label, 'electron')
+      const output = runElectronPhase({ ...params, buildsRoot })
+      mark(params.phase, params.build.label)
+      return output
+    }
 
     assert.notEqual(buildRelease.outDir, buildCandidate.outDir)
     assert.notEqual(buildLegacy.outDir, buildCandidate.outDir)
@@ -465,6 +493,7 @@ function runParent() {
 
     // 0.2 Seed rich master fixture using REAL v0.2.3
     console.log(`[Compat Step 0] Seeding rich master fixture using real ${opts.releaseTag}...`)
+    mark('seed_v023', buildRelease.label, 'fixture')
     const masterV023 = createEmptyBundle({
       tempRoot,
       name: 'master-v023',
@@ -610,6 +639,7 @@ function runParent() {
     setTreeReadOnly(masterV023.bundleDir, true)
     frozenDirs.push(masterV023.bundleDir)
 
+    mark('comparator_self_check')
     // 0.3 Row 6 (RUN FIRST): Self-check comparator mutation detection on one-off clones
     console.log('[Compat Step 0] Running comparator self-check (swap same-title bodies + missing attachment)...')
     const selfCheckSwapBundle = cloneFixtureBundle({
@@ -671,6 +701,7 @@ function runParent() {
 
     // 0.2 Seed legacy v0.2.2 master sample using REAL v0.2.2
     console.log(`[Compat Step 0] Seeding legacy sample using real ${opts.legacyTag}...`)
+    mark('seed_v022', buildLegacy.label, 'fixture')
     const masterV022 = createEmptyBundle({
       tempRoot,
       name: 'master-v022',
@@ -1327,7 +1358,10 @@ function runParent() {
     let vitestSummary = { skipped: true }
     if (!opts.skipVitest) {
       console.log('[Compat Step 0] Running Vitest fault/sync/legacy compatibility suites...')
+      mark('vitest', 'candidate', 'tests')
       const vitestFiles = [
+        'tests/reminder-order-sync.test.ts',
+        'tests/daily-memo-reorder.test.ts',
         'tests/compat-baseline.test.ts',
         'tests/sync-race.test.ts',
         'tests/architecture-reliability.test.ts',
@@ -1337,11 +1371,11 @@ function runParent() {
         cwd: REPO_ROOT,
         stdio: 'inherit'
       })
-      if (vRes.error) throw vRes.error
-      assert.equal(vRes.status, 0, `Vitest compatibility suites failed with exit code ${vRes.status}`)
+      checkProcess(vRes)
       vitestSummary = { skipped: false, passed: true, files: vitestFiles }
     }
 
+    mark('report')
     // Strip any path-like fields from synthetic IDs so public report contains ONLY synthetic IDs
     const pickSyntheticIds = (rawIds, extra = {}) => {
       const out = { ...extra }
@@ -1599,11 +1633,13 @@ function runParent() {
       ...(err && err.phaseFailure
         ? err.phaseFailure
         : {
-            phase: 'unknown',
-            build: 'unknown',
-            id: 'unknown',
-            field: 'error',
-            reason: err instanceof Error ? err.message : String(err)
+            ...stage,
+            errorType: err?.name || 'Error',
+            errorCode: typeof err?.code === 'string' ? err.code : null,
+            exitCode: err?.status ?? null,
+            signal: err?.signal ?? null,
+            reason: 'Stage failed',
+            errorDigest: shortHash(sha256Text(err instanceof Error ? err.message : String(err)))
           })
     })
     console.error('\n=== Step 0 Compatibility Baseline FAILED ===')
@@ -1617,9 +1653,9 @@ function runParent() {
         // ignore
       }
     }
-    if (failed && opts.keepTempOnFail) {
+    if (tempRoot && failed && opts.keepTempOnFail) {
       console.error(`[Compat Step 0] Keeping temp root for failure diagnosis: ${tempRoot}`)
-    } else {
+    } else if (tempRoot) {
       fs.rmSync(tempRoot, { recursive: true, force: true })
     }
   }

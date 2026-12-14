@@ -486,6 +486,8 @@ export interface DailySummary {
   dateKey: string
   title: string
   noteId: string | null
+  /** Source of the displayed memo indices. Omitted for hidden or absent entries. */
+  memoSource?: Pick<Note, 'id' | 'contentHash'>
   memos: DailyMemoEntry[]
   pendingCount: number
   dueCount: number

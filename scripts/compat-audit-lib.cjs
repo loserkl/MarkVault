@@ -1147,6 +1147,7 @@ function readMainSqliteBusinessState(dbPath, vaultDir, includeDiskAssetReadback)
                   ${colOr('snooze_for_occurrence', 'NULL')},
                   ${colOr('schedule_version', '1')},
                   ${colOr('last_fired_occurrence', 'NULL')},
+                  ${colOr('sort_order', 'NULL')},
                   priority, is_done, done_at, notified_at, is_deleted
            FROM reminders ORDER BY id ASC`
         )
@@ -1171,6 +1172,7 @@ function readMainSqliteBusinessState(dbPath, vaultDir, includeDiskAssetReadback)
           scheduleVersion: Number(r.schedule_version),
           lastFiredOccurrence: r.last_fired_occurrence === null ? null : Number(r.last_fired_occurrence),
           priority: Number(r.priority),
+          sortOrder: r.sort_order === null ? null : Number(r.sort_order),
           isDone: Number(r.is_done),
           doneAt: r.done_at === null ? null : Number(r.done_at),
           notifiedAt: r.notified_at === null ? null : Number(r.notified_at),
@@ -2247,6 +2249,7 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
       'scheduleVersion',
       'lastFiredOccurrence',
       'priority',
+      'sortOrder',
       'isDone',
       'doneAt',
       'notifiedAt',
@@ -2328,6 +2331,12 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
       if (!after.snapshotDb.quickCheckOk) {
         addDiff(unexpectedDiffs, 'snapshotDb', 'data/notes.sqlite', 'quickCheckOk', true, false, 'snapshot DB failed quick_check')
       }
+      for (const [id, note] of Object.entries(after.snapshotDb.notes)) {
+        if (!note.isDeleted && !note.contentHashMatchesRecomputed) {
+          addDiff(unexpectedDiffs, 'snapshotDb.notes', id, 'contentHashMatchesRecomputed', true, false,
+            'snapshot content_hash does not match the original title and Markdown')
+        }
+      }
       compareEntityMap('snapshotDb.notes', before.snapshotDb.notes, after.snapshotDb.notes, [
         'folderId',
         'title',
@@ -2389,6 +2398,7 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
         'scheduleVersion',
         'lastFiredOccurrence',
         'priority',
+        'sortOrder',
         'isDone',
         'doneAt',
         'notifiedAt',

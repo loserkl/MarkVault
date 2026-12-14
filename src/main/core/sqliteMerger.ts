@@ -11,7 +11,8 @@ import {
   assertSchemaVersionCompatible,
   CURRENT_SCHEMA_VERSION,
   isPurgedNote,
-  MAIN_DB_SCHEMA_SQL
+  MAIN_DB_SCHEMA_SQL,
+  runSchemaMigrations
 } from './schema'
 import { sha256String } from './pathUtils'
 import { SyncIntegrityError } from '../sync/errors'
@@ -111,6 +112,53 @@ interface RawReminder {
   updated_by: string
 }
 
+function reminderPlanEquals(a: RawReminder, b: RawReminder): boolean {
+  // Interval delivery moves remind_at locally. The anchor and schedule version
+  // describe the actual plan; snoozes and notification receipts are per device.
+  return a.title === b.title && a.detail === b.detail && a.note_id === b.note_id &&
+    a.priority === b.priority && a.is_deleted === b.is_deleted &&
+    a.is_done === b.is_done && a.done_at === b.done_at &&
+    a.mode === b.mode && (a.mode === 'interval' || a.remind_at === b.remind_at) &&
+    a.repeat_rule === b.repeat_rule && a.interval_minutes === b.interval_minutes &&
+    a.interval_days === b.interval_days && a.window_start_min === b.window_start_min &&
+    a.window_end_min === b.window_end_min && a.anchor_at === b.anchor_at &&
+    a.is_paused === b.is_paused && a.schedule_version === b.schedule_version
+}
+
+function chooseReminderPlan(l: RawReminder, r: RawReminder, base?: RawReminder): RawReminder {
+  // Earlier builds stamped a reorder as a business edit. A known sort-only
+  // change must not defeat the other side's actual change, even with clock skew.
+  if (base) {
+    const moved = (item: RawReminder) => item.sort_order != null && item.sort_order !== base.sort_order
+    if (moved(l) && reminderPlanEquals(l, base) && !reminderPlanEquals(r, base)) return r
+    if (moved(r) && reminderPlanEquals(r, base) && !reminderPlanEquals(l, base)) return l
+  }
+  if (l.updated_at !== r.updated_at) return r.updated_at > l.updated_at ? r : l
+  return (r.schedule_version ?? 1) > (l.schedule_version ?? 1) ? r : l
+}
+
+// Concurrent incompatible moves must pick one permutation for the whole list.
+// Break ties by the first conflicting ID, independent of merge direction.
+function conflictingOrderWinner(
+  local: Map<string, RawReminder>,
+  remote: Map<string, RawReminder>,
+  base: Map<string, RawReminder>
+): 'local' | 'remote' | undefined {
+  let firstId: string | undefined
+  let winner: 'local' | 'remote' | undefined
+  for (const [id, row] of local) {
+    const l = row.sort_order
+    const r = remote.get(id)?.sort_order
+    const b = base.get(id)?.sort_order
+    if (l == null || r == null || l === r || l === b || r === b) continue
+    if (firstId === undefined || id < firstId) {
+      firstId = id
+      winner = l < r ? 'local' : 'remote'
+    }
+  }
+  return winner
+}
+
 function formatConflictStamp(ts: number): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -127,6 +175,50 @@ function hasTable(db: Database.Database, tableName: string): boolean {
 function hasColumn(db: Database.Database, tableName: string, columnName: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>
   return cols.some((c) => c.name === columnName)
+}
+
+/**
+ * A v0.2.3 merge rebuilds reminders without sort_order. Recover only the lost
+ * column from a verified ancestor, only on the extracted temporary snapshot.
+ */
+export async function recoverLegacyReminderOrder(
+  incomingTmp: string,
+  findSource: () => Promise<string | null>
+): Promise<boolean> {
+  const incoming = new Database(incomingTmp, { fileMustExist: true })
+  try {
+    incoming.pragma('trusted_schema = OFF')
+    assertSchemaVersionCompatible(incoming, '远端数据库')
+    if (!hasTable(incoming, 'reminders') || hasColumn(incoming, 'reminders', 'sort_order')) return false
+    if (!hasTable(incoming, 'app_meta')) return false
+    const sourcePath = await findSource()
+    if (!sourcePath) return false
+    const source = new Database(sourcePath, { readonly: true, fileMustExist: true })
+    try {
+      source.pragma('trusted_schema = OFF')
+      assertSchemaVersionCompatible(source, '历史数据库')
+      if (!hasColumn(source, 'reminders', 'sort_order')) return false
+      const ranks = source.prepare('SELECT id, sort_order FROM reminders WHERE sort_order IS NOT NULL')
+        .all() as Array<{ id: string; sort_order: number }>
+      if (!ranks.length) return false
+      const existing = incoming.prepare('SELECT 1 FROM reminders WHERE id = ?')
+      if (!ranks.some(row => existing.get(row.id))) return false
+      return incoming.transaction(() => {
+        runSchemaMigrations(incoming, '远端临时副本')
+        const update = incoming.prepare('UPDATE reminders SET sort_order = ? WHERE id = ?')
+        for (const row of ranks) update.run(row.sort_order, row.id)
+        const version = Math.max(readDataVersion(source, 'ancestor'), readDataVersion(incoming, 'remote')) + 1
+        incoming.prepare(
+          "UPDATE app_meta SET value = ?, updated_at = ? WHERE key IN ('data_version', 'last_snapshot_version')"
+        ).run(String(version), Date.now())
+        return true
+      })()
+    } finally {
+      source.close()
+    }
+  } finally {
+    incoming.close()
+  }
 }
 
 function buildNoteMetaSql(db: Database.Database): string {
@@ -926,6 +1018,13 @@ export function mergeSqliteDatabases(params: {
           'remote.reminders'
         ).map((r) => [r.id, r])
       )
+      const baseReminders = new Map(
+        baseDb
+          ? readOptionalTableAll<RawReminder>(baseDb, 'reminders', 'SELECT * FROM reminders', 'base.reminders')
+              .map((row) => [row.id, row] as const)
+          : []
+      )
+      const orderWinner = conflictingOrderWinner(localReminders, remoteReminders, baseReminders)
       const allReminderIds = new Set([...localReminders.keys(), ...remoteReminders.keys()])
       const insReminder = outDb.prepare(
         `INSERT INTO reminders (
@@ -938,19 +1037,17 @@ export function mergeSqliteDatabases(params: {
       for (const id of allReminderIds) {
         const l = localReminders.get(id)
         const r = remoteReminders.get(id)
-        let chosen: RawReminder | null = null
-        if (l && !r) chosen = l
-        else if (!l && r) chosen = r
-        else if (l && r) {
-          const lVer = l.schedule_version ?? 1
-          const rVer = r.schedule_version ?? 1
-          if (r.updated_at !== l.updated_at) {
-            chosen = r.updated_at > l.updated_at ? r : l
-          } else {
-            chosen = rVer > lVer ? r : l
-          }
-        }
+        const base = baseReminders.get(id)
+        const chosen = l && r ? chooseReminderPlan(l, r, base) : l ?? r
         if (!chosen) continue
+        // Legacy clients lack the column; absence is not an explicit reset.
+        const localRank = l?.sort_order
+        const remoteRank = r?.sort_order
+        const sortOrder = localRank == null || remoteRank == null
+          ? localRank ?? remoteRank ?? base?.sort_order ?? null
+          : orderWinner
+            ? (orderWinner === 'local' ? localRank : remoteRank)
+            : mergeField3Way(localRank, remoteRank, base?.sort_order ?? undefined, !!base, false)
         const inferredMode =
           chosen.mode === 'interval' && chosen.interval_minutes && chosen.interval_minutes > 0
             ? 'interval'
@@ -981,7 +1078,7 @@ export function mergeSqliteDatabases(params: {
           chosen.schedule_version ?? 1,
           keepLocalDelivery ? (l!.last_fired_occurrence ?? null) : null,
           chosen.priority ?? 0,
-          chosen.sort_order ?? null,
+          sortOrder,
           chosen.is_done ?? 0,
           chosen.done_at ?? null,
           chosen.notified_at ?? null,

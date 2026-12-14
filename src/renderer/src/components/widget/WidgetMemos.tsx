@@ -1,7 +1,7 @@
 // 保存闪念后把焦点送回输入框，便于连续记录；支持拖拽排序与一键移到最前。
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUpToLine, Copy, CalendarDays, BellPlus, GripVertical, Sparkles } from 'lucide-react'
-import type { DailyMemoEntry } from '@shared/types'
+import type { DailyMemoEntry, DailySummary } from '@shared/types'
 import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextArea } from '../../ui'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import type { WidgetController } from './useWidget'
@@ -35,10 +35,11 @@ export function WidgetMemos({
   const refocusAfterSave = useRef(false)
   const savingRef = useRef(false)
   const compositionEndAtRef = useRef(0)
-  const dragIndexRef = useRef<number | null>(null)
+  const dragRef = useRef<{ index: number; memos: DailyMemoEntry[] } | null>(null)
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<{ index: number; edge: WidgetDropEdge } | null>(null)
   const reorderChainRef = useRef<Promise<void>>(Promise.resolve())
+  const appliedSources = useRef(new WeakMap<DailyMemoEntry[], NonNullable<DailySummary['memoSource']>>())
   const reorderInFlightRef = useRef(0)
   const reorderAbortedRef = useRef(false)
   useEffect(() => {
@@ -56,15 +57,21 @@ export function WidgetMemos({
   const memosRef = useRef<DailyMemoEntry[]>(memos)
   memosRef.current = memos
   const dateKey = summary?.dateKey
+  const memoSource = summary?.memoSource
 
   const clearDrag = useCallback(() => {
-    dragIndexRef.current = null
+    dragRef.current = null
     setDraggedIndex(null)
     setDropTarget(null)
   }, [])
 
   const commitMemoOrder = useCallback(
     (nextMemos: DailyMemoEntry[], orderedIndices: number[], scrollToTop = false) => {
+      if (!vaultPath || !memoSource) {
+        void reload(0)
+        return
+      }
+      const before = memosRef.current
       memosRef.current = nextMemos
       applyOptimisticMemos(() => nextMemos)
       if (scrollToTop) {
@@ -81,7 +88,11 @@ export function WidgetMemos({
         .then(async () => {
           try {
             if (!reorderAbortedRef.current) {
-              await window.api.reorderDailyMemos(orderedIndices, dateKey, vaultPath ?? undefined)
+              // Rapid moves are relative to the preceding optimistic list, not the last reload.
+              const expected = appliedSources.current.get(before) ?? memoSource
+              const result = await window.api.reorderDailyMemos(orderedIndices, dateKey, vaultPath, expected)
+              if (!result) throw new Error('日记内容已变化')
+              appliedSources.current.set(nextMemos, { id: result.note.id, contentHash: result.note.contentHash })
             }
           } catch (error) {
             reorderAbortedRef.current = true
@@ -95,7 +106,7 @@ export function WidgetMemos({
           }
         })
     },
-    [applyOptimisticMemos, dateKey, reload, report, vaultPath]
+    [applyOptimisticMemos, dateKey, memoSource, reload, report, vaultPath]
   )
 
   const handleMoveMemoToFront = useCallback(
@@ -232,12 +243,12 @@ export function WidgetMemos({
                     }
                     event.dataTransfer.setData(MEMO_DRAG_MIME, String(index))
                     event.dataTransfer.effectAllowed = 'move'
-                    dragIndexRef.current = index
+                    dragRef.current = { index, memos }
                     setDraggedIndex(index)
                   }}
                   onDragOver={(event) => {
-                    const sourceIdx = dragIndexRef.current
-                    if (!canDragMemos || sourceIdx === null || sourceIdx === index) return
+                    const drag = dragRef.current
+                    if (!canDragMemos || !drag || drag.index === index) return
                     event.preventDefault()
                     event.stopPropagation()
                     event.dataTransfer.dropEffect = 'move'
@@ -247,17 +258,21 @@ export function WidgetMemos({
                     )
                   }}
                   onDragLeave={(event) => {
-                    if (dragIndexRef.current === null || event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                    if (!dragRef.current || event.currentTarget.contains(event.relatedTarget as Node | null)) return
                     setDropTarget((prev) => (prev?.index === index ? null : prev))
                   }}
                   onDrop={(event) => {
-                    const sourceIdx = dragIndexRef.current
-                    if (!canDragMemos || sourceIdx === null || event.dataTransfer.getData(MEMO_DRAG_MIME) !== String(sourceIdx)) return
+                    const drag = dragRef.current
+                    if (!canDragMemos || !drag || event.dataTransfer.getData(MEMO_DRAG_MIME) !== String(drag.index)) return
                     event.preventDefault()
                     event.stopPropagation()
                     const edge = dropEdgeAtPointerY(event.currentTarget.getBoundingClientRect(), event.clientY)
                     clearDrag()
-                    const result = reorderArrayByIndex(memosRef.current, sourceIdx, index, edge)
+                    if (drag.memos !== memosRef.current) {
+                      report('调整闪念顺序', new Error('闪念列表已刷新'))
+                      return
+                    }
+                    const result = reorderArrayByIndex(drag.memos, drag.index, index, edge)
                     if (result) commitMemoOrder(result.items, result.indices)
                   }}
                   onDragEnd={clearDrag}

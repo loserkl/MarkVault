@@ -17,7 +17,7 @@ import type {
 import { VaultDatabase, verifySqliteFile } from '../core/database'
 import { validateGitRemoteUrl } from '../core/configStore'
 import { isRemoteGitUrl, networkGuard } from '../core/networkGuard'
-import { mergeSqliteDatabases } from '../core/sqliteMerger'
+import { mergeSqliteDatabases, recoverLegacyReminderOrder } from '../core/sqliteMerger'
 import { VAULT_GITIGNORE_CONTENT } from '../core/schema'
 import { WriteGate } from './writeGate'
 import {
@@ -1129,6 +1129,7 @@ export class SyncPipeline {
 
       let stage1Report: MergeReport | null = null
       let stage1DbPath: string | null = null
+      let needsSnapshotCommit = false
 
       if (!hasRemote) {
         // Remote branch confirmed to have no data/notes.sqlite yet (e.g. Gitee repo initialized with README only)
@@ -1137,6 +1138,25 @@ export class SyncPipeline {
         const remoteCheck = verifySqliteFile(remoteTmp, true, true)
         if (!remoteCheck.ok) {
           throw new SyncIntegrityError(`远端数据库完整性校验失败: ${remoteCheck.detail}`)
+        }
+
+        if (hasPreMerge) {
+          needsSnapshotCommit = await recoverLegacyReminderOrder(remoteTmp, async () => {
+            // MarkVault merges the published branch as the second parent. A third
+            // device's pre-merge HEAD can have an older order than that branch.
+            const merge = await runGit(
+              ['rev-list', '--parents', '--merges', '-1', `${preMergeHead}..${remoteCommit}`], opts
+            )
+            const published = merge.trim().split(/\s+/)[2]
+            if (!published || published === preMergeHead) return ahead === 0 ? preMergeTmp : null
+            const source = path.join(tmpDir, 'published.sqlite')
+            const result = await this.extractGitBlob(published, 'data/notes.sqlite', source, opts)
+            if (result.status === 'error') throw new SyncIntegrityError(`提取排序来源快照失败: ${result.message}`)
+            if (result.status !== 'present') return null
+            const check = verifySqliteFile(source, true, true)
+            if (!check.ok) throw new SyncIntegrityError(`排序来源快照完整性校验失败: ${check.detail}`)
+            return source
+          })
         }
 
         if (ahead === 0 || !hasPreMerge) {
@@ -1186,7 +1206,6 @@ export class SyncPipeline {
       let tagsChanged = false
       let remindersChanged = false
       let hasAnyChange = false
-      let didSecondStageMerge = false
       let combinedReport: MergeReport | null = stage1Report
       let chosenFinalPath: string | null = stage1DbPath
       let swappedVersion = params.snapVersion
@@ -1207,12 +1226,12 @@ export class SyncPipeline {
             outputDbPath: finalTmp
           })
           chosenFinalPath = finalTmp
-          didSecondStageMerge = true
+          needsSnapshotCommit = true
           combinedReport = combineMergeReports(stage1Report, stage2Report)
         } else if (hadInFlightEdits && !stage1DbPath) {
           await this.createVerifiedSnapshot(finalTmp)
           chosenFinalPath = finalTmp
-          didSecondStageMerge = true
+          needsSnapshotCommit = true
         }
 
         if (chosenFinalPath) {
@@ -1220,7 +1239,10 @@ export class SyncPipeline {
           if (!finalCheck.ok) {
             throw new SyncIntegrityError(`最终合并结果完整性校验失败: ${finalCheck.detail}`)
           }
-          const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync', { skipVerify: true })
+          const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync', {
+            skipVerify: true,
+            preserveLocalDelivery: true
+          })
           changedNoteIds = swapRes.changedNoteIds
           foldersChanged = swapRes.foldersChanged
           tagsChanged = swapRes.tagsChanged
@@ -1240,7 +1262,7 @@ export class SyncPipeline {
       }
 
       // WriteGate is now open; apply Git tree update & commit
-      if (ahead === 0 && !didSecondStageMerge && hasRemote) {
+      if (ahead === 0 && !needsSnapshotCommit && hasRemote) {
         await runGit(['merge', '--ff-only', remoteCommit], opts)
         gitMutated = 'ff'
         markFinalized()
@@ -1259,7 +1281,7 @@ export class SyncPipeline {
         }
       }
 
-      if (ahead === 0 && didSecondStageMerge && hasRemote) {
+      if (ahead === 0 && needsSnapshotCommit && hasRemote) {
         // Fast-forward to remote (brings in remote assets/), then layer final merged snapshot on top
         await runGit(['merge', '--ff-only', remoteCommit], opts)
         gitMutated = 'ff'

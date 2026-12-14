@@ -494,9 +494,10 @@ export const api = {
   reorderDailyMemos: (
     orderedDisplayIndices: number[],
     dateKey?: string,
-    vaultPath?: string
+    vaultPath?: string,
+    expected?: DailySummary['memoSource']
   ): Promise<{ note: Note; memos: DailyMemoEntry[]; changed: boolean } | null> =>
-    ipcRenderer.invoke('daily:reorder-memos', orderedDisplayIndices, dateKey, vaultPath),
+    ipcRenderer.invoke('daily:reorder-memos', orderedDisplayIndices, dateKey, vaultPath, expected),
 
   getWidgetData: (options?: WidgetDataOptions): Promise<WidgetData> =>
     ipcRenderer.invoke('widget:get-data', options),
