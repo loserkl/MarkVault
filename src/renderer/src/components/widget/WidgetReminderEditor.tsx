@@ -134,6 +134,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3">
         <UnifiedReminderEditor
           open
+          layout="widget"
           mode={mode}
           initialTitle={initialTitle}
           initialDetail={initialDetail}

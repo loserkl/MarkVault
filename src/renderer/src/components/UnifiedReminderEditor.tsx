@@ -59,6 +59,10 @@ export interface ReminderDraftSavePayload {
 export interface UnifiedReminderEditorProps {
   /** Whether the editor is currently visible/open */
   open?: boolean
+  /** 'modal' pins the title & mode tabs and uses spacious 2-col controls; 'widget' stays compact 1-col */
+  layout?: 'modal' | 'widget'
+  /** Increment to force-reset create mode draft cleanly after consecutive saves in an inline pane */
+  resetKey?: number
   mode?: 'create' | 'edit'
   initialTitle?: string
   initialDetail?: string
@@ -138,6 +142,8 @@ function defaultScheduledTime(nowMs: number): number {
 
 export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
   open = true,
+  layout = 'widget',
+  resetKey = 0,
   initialTitle = '',
   initialDetail = '',
   initialMode,
@@ -246,7 +252,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
     }
     const initKey = editingItem
       ? `edit:${editingItem.id}:${editingItem.updatedAt}`
-      : `create:${initialMode ?? ''}:${initialTitle}:${initialRemindAt ?? ''}:${initialIntervalMinutes ?? ''}`
+      : `create:${resetKey}:${initialMode ?? ''}:${initialTitle}:${initialRemindAt ?? ''}:${initialIntervalMinutes ?? ''}`
     if (initializedKeyRef.current === initKey) return
     initializedKeyRef.current = initKey
 
@@ -357,6 +363,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
     return () => window.clearTimeout(focusTimer)
   }, [
     open,
+    resetKey,
     editingItem,
     initialTitle,
     initialDetail,
@@ -666,9 +673,10 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
   })
 
   const tonightLabel = new Date(nowTick).getHours() >= 20 ? '明晚 20 点' : '今晚 20 点'
+  const isModalLayout = layout === 'modal'
 
-  return (
-    <div className="space-y-3">
+  const headerControls = (
+    <>
       {errorMessage && (
         <div role="alert" className="rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-footnote text-danger flex items-center gap-2">
           <AlertCircle size={14} strokeWidth={1.75} className="shrink-0" />
@@ -695,7 +703,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !detailOpen)) {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey || !detailOpen || reminderMode === 'todo')) {
               e.preventDefault()
               void handleSubmit()
             }
@@ -752,6 +760,77 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
         ]}
         onChange={handleModeSwitch}
       />
+    </>
+  )
+
+  const bodyControls = (
+    <>
+      {/* 2b. Todo-only clean inline notes & priority card in modal layout (avoids empty void in fixed-height dialog) */}
+      {isModalLayout && reminderMode === 'todo' && (
+        <div className="space-y-3">
+          <div className="rounded-lg bg-subtle/60 px-3 py-2 text-caption text-secondary">
+            {summaryText}
+          </div>
+
+          <div className="space-y-1.5">
+            <span className="block text-footnote font-medium text-secondary">备注（可选）</span>
+            <TextArea
+              rows={5}
+              aria-label="备注（可选）"
+              placeholder="补充待办细节、步骤或参考信息（可选）…"
+              disabled={saving}
+              value={detail}
+              onChange={(e) => {
+                setDetail(e.target.value)
+                setDirty(true)
+              }}
+            />
+          </div>
+
+          <div className="rounded-lg border border-separator/80 bg-subtle/30 px-3 py-2.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Flag size={14} strokeWidth={1.75} className={priority === 1 ? 'text-warning shrink-0' : 'text-tertiary shrink-0'} />
+                <div className="min-w-0">
+                  <div className="text-caption font-medium text-primary leading-snug">标记为重要</div>
+                  <div className="text-caption text-tertiary leading-tight">在待办列表中高亮突出显示</div>
+                </div>
+              </div>
+              <Switch
+                checked={priority === 1}
+                ariaLabel="标记为重要"
+                disabled={saving}
+                onChange={(checked) => {
+                  setPriority(checked ? 1 : 0)
+                  setDirty(true)
+                }}
+              />
+            </div>
+
+            {!editingItem && activeNoteId && (
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-separator/60">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Link2 size={14} strokeWidth={1.75} className={linkNote ? 'text-accent shrink-0' : 'text-tertiary shrink-0'} />
+                  <div className="min-w-0">
+                    <div className="text-caption font-medium text-primary leading-snug">关联当前笔记</div>
+                    {activeNoteTitle && (
+                      <div className="text-caption text-tertiary truncate leading-tight">《{activeNoteTitle}》</div>
+                    )}
+                  </div>
+                </div>
+                <Switch
+                  checked={linkNote}
+                  ariaLabel="关联当前笔记"
+                  onChange={(checked) => {
+                    setLinkNote(checked)
+                    setDirty(true)
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 3. Interval Configuration (Only in Interval Mode) */}
       {reminderMode === 'interval' && (
@@ -1135,45 +1214,89 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
       )}
 
       {reminderMode === 'interval' && (
-        <div className="space-y-2 pt-1" data-guide-target="widget-reminder-repeat">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-footnote text-secondary shrink-0">生效日期</span>
-            <DropdownSelect
-              size="sm"
-              ariaLabel="生效日期"
-              className="!w-36 shrink-0"
-              align="right"
-              value={intervalDays}
-              options={[
-                { value: 'daily', label: '每天' },
-                { value: 'weekdays', label: '周一至周五' }
-              ]}
-              onChange={(val) => {
-                setIntervalDays(val === 'weekdays' ? 'weekdays' : 'daily')
-                setDirty(true)
-              }}
-            />
-          </div>
+        <div className="space-y-2 pt-0.5" data-guide-target="widget-reminder-repeat">
+          {isModalLayout ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <span className="block text-caption text-secondary">生效日期</span>
+                <DropdownSelect
+                  size="sm"
+                  ariaLabel="生效日期"
+                  className="w-full"
+                  value={intervalDays}
+                  options={[
+                    { value: 'daily', label: '每天' },
+                    { value: 'weekdays', label: '周一至周五' }
+                  ]}
+                  onChange={(val) => {
+                    setIntervalDays(val === 'weekdays' ? 'weekdays' : 'daily')
+                    setDirty(true)
+                  }}
+                />
+              </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-footnote text-secondary shrink-0">提醒时段</span>
-            <DropdownSelect
-              size="sm"
-              ariaLabel="提醒时段"
-              className="!w-36 shrink-0"
-              align="right"
-              value={windowPreset}
-              options={[
-                { value: 'all-day', label: '全天' },
-                { value: 'work-hours', label: '09:00 – 18:00' },
-                { value: 'custom', label: '自定义时段' }
-              ]}
-              onChange={(val) => {
-                setWindowPreset(val as WindowPreset)
-                setDirty(true)
-              }}
-            />
-          </div>
+              <div className="space-y-1">
+                <span className="block text-caption text-secondary">提醒时段</span>
+                <DropdownSelect
+                  size="sm"
+                  ariaLabel="提醒时段"
+                  className="w-full"
+                  align="right"
+                  value={windowPreset}
+                  options={[
+                    { value: 'all-day', label: '全天' },
+                    { value: 'work-hours', label: '09:00 – 18:00' },
+                    { value: 'custom', label: '自定义时段' }
+                  ]}
+                  onChange={(val) => {
+                    setWindowPreset(val as WindowPreset)
+                    setDirty(true)
+                  }}
+                />
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-footnote text-secondary shrink-0">生效日期</span>
+                <DropdownSelect
+                  size="sm"
+                  ariaLabel="生效日期"
+                  className="!w-36 shrink-0"
+                  align="right"
+                  value={intervalDays}
+                  options={[
+                    { value: 'daily', label: '每天' },
+                    { value: 'weekdays', label: '周一至周五' }
+                  ]}
+                  onChange={(val) => {
+                    setIntervalDays(val === 'weekdays' ? 'weekdays' : 'daily')
+                    setDirty(true)
+                  }}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-footnote text-secondary shrink-0">提醒时段</span>
+                <DropdownSelect
+                  size="sm"
+                  ariaLabel="提醒时段"
+                  className="!w-36 shrink-0"
+                  align="right"
+                  value={windowPreset}
+                  options={[
+                    { value: 'all-day', label: '全天' },
+                    { value: 'work-hours', label: '09:00 – 18:00' },
+                    { value: 'custom', label: '自定义时段' }
+                  ]}
+                  onChange={(val) => {
+                    setWindowPreset(val as WindowPreset)
+                    setDirty(true)
+                  }}
+                />
+              </div>
+            </>
+          )}
 
           {windowPreset === 'custom' && (
             <div className="space-y-1.5">
@@ -1217,96 +1340,149 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
       )}
 
       {/* 6. Live Summary Strip & Next-3 Preview */}
-      {reminderMode !== 'todo' && (
+      {reminderMode === 'scheduled' && (
         <div className="rounded-lg bg-accent-soft px-3 py-2 text-caption font-medium text-accent tabular-nums">
           {summaryText}
         </div>
       )}
 
-      {reminderMode === 'interval' && nextThreePreview.length > 0 && (
-        <div className="rounded-lg border border-separator bg-subtle/40 px-3 py-2 space-y-1.5">
-          <div className="flex items-center gap-1.5 text-caption font-medium text-secondary">
-            <Clock size={12} strokeWidth={1.75} />
-            <span>接下来三次提醒</span>
+      {reminderMode === 'interval' && isModalLayout && (
+        <div className="rounded-lg border border-separator/80 bg-subtle/40 px-3 py-2 space-y-2">
+          <div className="text-caption font-medium text-accent tabular-nums leading-snug">
+            {summaryText}
           </div>
-          <div className="divide-y divide-separator/60">
-            {nextThreePreview.map((ts, index) => {
-              const row = formatOccurrencePreviewRow(ts, nowTick)
-              return (
-                <div key={`${ts}-${index}`} className="py-1 flex items-center justify-between gap-2 text-caption tabular-nums">
-                  <span className="text-secondary">{row.dateLabel}</span>
-                  <span className="font-mono font-medium text-accent">{row.timeLabel}</span>
-                </div>
-              )
-            })}
-          </div>
+          {nextThreePreview.length > 0 && (
+            <div className="grid grid-cols-3 gap-1.5">
+              {nextThreePreview.map((ts, index) => {
+                const row = formatOccurrencePreviewRow(ts, nowTick)
+                return (
+                  <div
+                    key={`${ts}-${index}`}
+                    className="rounded-md bg-window/90 border border-separator/70 px-2 py-1 flex items-center justify-between gap-1 text-caption tabular-nums"
+                  >
+                    <span className="text-tertiary truncate">{row.dateLabel.replace(/\s*周[一二三四五六日]$/, '')}</span>
+                    <span className="font-mono font-semibold text-accent shrink-0">{row.timeLabel}</span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
-      {/* 7. Low-Emphasis Metadata Footer (+ 备注, 重要, 关联笔记) */}
-      <div className="pt-1 border-t border-separator/70 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            variant="plain"
-            size="xs"
-            type="button"
-            onClick={() => setDetailOpen((v) => !v)}
-          >
-            {detailOpen ? '收起备注' : '+ 备注'}
-          </Button>
-          <Button
-            variant="plain"
-            size="xs"
-            type="button"
-            pressed={priority === 1}
-            disabled={saving}
-            icon={<Flag size={13} strokeWidth={1.75} className={priority === 1 ? 'text-warning' : ''} />}
-            onClick={() => {
-              setPriority((p) => (p === 1 ? 0 : 1))
-              setDirty(true)
-            }}
-          >
-            重要
-          </Button>
-        </div>
-
-        {detailOpen && (
-          <TextArea
-            rows={2}
-            autoGrow
-            aria-label="备注（可选）"
-            placeholder="补充细节或说明（可选）…"
-            disabled={saving}
-            value={detail}
-            onChange={(e) => {
-              setDetail(e.target.value)
-              setDirty(true)
-            }}
-          />
-        )}
-
-        {!editingItem && activeNoteId && (
-          <div className="flex items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2 min-w-0">
-              <Link2 size={14} strokeWidth={1.75} className={linkNote ? 'text-accent shrink-0' : 'text-tertiary shrink-0'} />
-              <div className="min-w-0">
-                <div className="text-caption font-medium text-primary leading-snug">关联当前笔记</div>
-                {activeNoteTitle && (
-                  <div className="text-caption text-tertiary truncate leading-tight">《{activeNoteTitle}》</div>
-                )}
+      {reminderMode === 'interval' && !isModalLayout && (
+        <>
+          <div className="rounded-lg bg-accent-soft px-3 py-2 text-caption font-medium text-accent tabular-nums">
+            {summaryText}
+          </div>
+          {nextThreePreview.length > 0 && (
+            <div className="rounded-lg border border-separator bg-subtle/40 px-3 py-2 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-caption font-medium text-secondary">
+                <Clock size={12} strokeWidth={1.75} />
+                <span>接下来三次提醒</span>
+              </div>
+              <div className="divide-y divide-separator/60">
+                {nextThreePreview.map((ts, index) => {
+                  const row = formatOccurrencePreviewRow(ts, nowTick)
+                  return (
+                    <div key={`${ts}-${index}`} className="py-1 flex items-center justify-between gap-2 text-caption tabular-nums">
+                      <span className="text-secondary">{row.dateLabel}</span>
+                      <span className="font-mono font-medium text-accent">{row.timeLabel}</span>
+                    </div>
+                  )
+                })}
               </div>
             </div>
-            <Switch
-              checked={linkNote}
-              ariaLabel="关联当前笔记"
-              onChange={(checked) => {
-                setLinkNote(checked)
+          )}
+        </>
+      )}
+
+      {/* 7. Low-Emphasis Metadata Footer (+ 备注, 重要, 关联笔记) */}
+      {(!isModalLayout || reminderMode !== 'todo') && (
+        <div className="pt-1 border-t border-separator/70 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="plain"
+              size="xs"
+              type="button"
+              onClick={() => setDetailOpen((v) => !v)}
+            >
+              {detailOpen ? '收起备注' : '+ 备注'}
+            </Button>
+            <Button
+              variant="plain"
+              size="xs"
+              type="button"
+              pressed={priority === 1}
+              disabled={saving}
+              icon={<Flag size={13} strokeWidth={1.75} className={priority === 1 ? 'text-warning' : ''} />}
+              onClick={() => {
+                setPriority((p) => (p === 1 ? 0 : 1))
+                setDirty(true)
+              }}
+            >
+              重要
+            </Button>
+          </div>
+
+          {detailOpen && (
+            <TextArea
+              rows={2}
+              autoGrow
+              aria-label="备注（可选）"
+              placeholder="补充细节或说明（可选）…"
+              disabled={saving}
+              value={detail}
+              onChange={(e) => {
+                setDetail(e.target.value)
                 setDirty(true)
               }}
             />
-          </div>
-        )}
+          )}
+
+          {!editingItem && activeNoteId && (
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <Link2 size={14} strokeWidth={1.75} className={linkNote ? 'text-accent shrink-0' : 'text-tertiary shrink-0'} />
+                <div className="min-w-0">
+                  <div className="text-caption font-medium text-primary leading-snug">关联当前笔记</div>
+                  {activeNoteTitle && (
+                    <div className="text-caption text-tertiary truncate leading-tight">《{activeNoteTitle}》</div>
+                  )}
+                </div>
+              </div>
+              <Switch
+                checked={linkNote}
+                ariaLabel="关联当前笔记"
+                onChange={(checked) => {
+                  setLinkNote(checked)
+                  setDirty(true)
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+
+  if (isModalLayout) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="shrink-0 px-4 pt-3.5 pb-3 border-b border-separator/60 space-y-2.5">
+          {headerControls}
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-3 space-y-2.5">
+          {bodyControls}
+        </div>
       </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      {headerControls}
+      {bodyControls}
     </div>
   )
 }

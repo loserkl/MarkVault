@@ -123,6 +123,10 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
     <Sheet
       open={open}
       size="sm"
+      widthClass="max-w-[448px]"
+      heightClass="h-[min(610px,84vh)]"
+      minWidth={380}
+      minHeight={440}
       resizeStorageKey="mv:sheetSize:reminder"
       title={displayMode === 'edit' ? '编辑提醒' : '新建提醒'}
       pageGuide={PAGE_GUIDES.reminderEditor}
@@ -145,9 +149,10 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
         </>
       }
     >
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <UnifiedReminderEditor
           open={open}
+          layout="modal"
           mode={displayMode}
           initialTitle={initialTitle}
           initialMode={initialMode}

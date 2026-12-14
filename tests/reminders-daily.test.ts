@@ -454,4 +454,32 @@ describe('Daily Journal, Quick Memos, Reminders & Zero-Polling Scheduler', () =>
       dbA.close()
     }
   })
+
+  it('eliminates nested popups in DailyHubModal via inline master-detail editing and keeps reminder editor fixed-height', () => {
+    const dailyHubSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/DailyHubModal.tsx'),
+      'utf8'
+    )
+    const sheetSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/ReminderEditorSheet.tsx'),
+      'utf8'
+    )
+    const editorSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/UnifiedReminderEditor.tsx'),
+      'utf8'
+    )
+    // DailyHubModal embeds UnifiedReminderEditor directly with zero nested ReminderEditorSheet modal
+    expect(dailyHubSrc).not.toContain('ReminderEditorSheet')
+    expect(dailyHubSrc).toContain('<UnifiedReminderEditor')
+    expect(dailyHubSrc).toContain('layout="modal"')
+    expect(dailyHubSrc).toContain('heightClass="h-[min(650px,86vh)]"')
+
+    // Standalone ReminderEditorSheet (used from HomeDashboard) stays fixed-height with zero tab-switch jump
+    expect(sheetSrc).toContain('widthClass="max-w-[448px]"')
+    expect(sheetSrc).toContain('heightClass="h-[min(610px,84vh)]"')
+    expect(sheetSrc).toContain('layout="modal"')
+    expect(editorSrc).toContain('isModalLayout && reminderMode === \'todo\'')
+    expect(editorSrc).toContain('grid-cols-2 gap-2.5')
+    expect(editorSrc).toContain('grid-cols-3 gap-1.5')
+  })
 })
