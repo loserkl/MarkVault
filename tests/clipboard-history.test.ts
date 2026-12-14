@@ -288,6 +288,38 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     expect(fs.readdirSync(blobDir).length).toBe(0)
     svc.stop()
   })
+
+  it('supports synchronous hasItem check, lightweight syncNow skip, and caches JPEG-to-PNG copy conversions', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockClipboardState.text = 'fast paste text'
+    const first = await svc.captureNow()
+    expect(first).toBeTruthy()
+    expect(svc.hasItem(first!.id)).toBe(true)
+    expect(svc.hasItem('non-existent-id')).toBe(false)
+
+    // Unchanged clipboard -> syncNow returns null cleanly without duplicate writes
+    const unchanged = await svc.syncNow()
+    expect(unchanged).toBeNull()
+
+    // Record a JPEG-backed Retina screenshot and copy it twice
+    mockImageState.pngSizeBytes = 2_800_000
+    mockImageState.jpegSizeBytes = 240_000
+    mockClipboardState.text = ''
+    mockClipboardState.mimes.set('image/png', Buffer.from('retina-jpeg-cache-test'))
+    const imgEntry = await svc.captureNow()
+    expect(imgEntry?.kind).toBe('image')
+
+    // Copy twice: succeeds both times and exercises JPEG->PNG cache cleanly
+    mockImageState.pngSizeBytes = 1200
+    expect(await svc.copyItem(imgEntry!.id)).toBe(true)
+    expect(await svc.copyItem(imgEntry!.id)).toBe(true)
+    expect(mockClipboardState.writtenItems.length).toBe(1)
+
+    // Memory pressure trim clears conversion cache cleanly
+    expect(svc.trimForMemoryPressure('deep')).toBeGreaterThanOrEqual(1200)
+    svc.stop()
+  })
 })
 
 describe('Standalone plugin independence invariants', () => {
@@ -310,11 +342,24 @@ describe('Standalone plugin independence invariants', () => {
     expect(openMatch).toBeTruthy()
     expect(openMatch![0]).toContain('captureFrontmostExternalPidMacSync()')
     expect(openMatch![0]).toContain('consumeLastTriggeredFrontPid(')
+    expect(openMatch![0]).toContain('clipboardHistoryService?.syncNow()')
+
+    const activatePidMatch = mainSrc.match(/function activatePidMac\([\s\S]*?\n\}/)
+    expect(activatePidMatch).toBeTruthy()
+    expect(activatePidMatch![0]).toContain('macEventTapBridge?.activatePid(pid)')
 
     const pasteHandlerIdx = mainSrc.indexOf("'clipboard-history:paste-item'")
     expect(pasteHandlerIdx).toBeGreaterThan(-1)
-    const pasteHandlerSlice = mainSrc.slice(pasteHandlerIdx, pasteHandlerIdx + 3200)
+    const pasteHandlerSlice = mainSrc.slice(pasteHandlerIdx, pasteHandlerIdx + 3600)
     expect(pasteHandlerSlice).toContain('macEventTapBridge.synthesizePaste(')
+    // Native macOS paste runs BEFORE fallback globalShortcutManager.setPaused(true) to avoid shortcut teardown storms
+    expect(pasteHandlerSlice.indexOf('macEventTapBridge.synthesizePaste(')).toBeLessThan(
+      pasteHandlerSlice.indexOf('globalShortcutManager?.setPaused(true)')
+    )
+    // Window hides concurrently with copyPromise instead of waiting serially behind disk/image I/O
+    expect(pasteHandlerSlice.indexOf('hideStandalonePluginWindow(')).toBeLessThan(
+      pasteHandlerSlice.indexOf('await copyPromise')
+    )
 
     const triggerMatch = mainSrc.match(/function triggerGlobalShortcutAction\([\s\S]*?\n\}/)
     expect(triggerMatch).toBeTruthy()

@@ -65,6 +65,7 @@ export class ClipboardHistoryService {
   private lastTextSnapshot = ''
   private lastFingerprint = ''
   private lastQuickImageSignature = ''
+  private lastConvertedPng: { fingerprint: string; pngBuf: Buffer; pngFp: string } | null = null
   private suppressFingerprints = new Set<string>()
   private suppressUntil = 0
   private saveTimer: NodeJS.Timeout | null = null
@@ -103,6 +104,7 @@ export class ClipboardHistoryService {
   stop(): void {
     this.stopped = true
     this.stopPolling()
+    this.lastConvertedPng = null
     let saved = !this.dirty
     if (this.saveTimer) {
       clearTimeout(this.saveTimer)
@@ -236,6 +238,10 @@ export class ClipboardHistoryService {
       evictedBytes += this.lastTextSnapshot.length
       this.lastTextSnapshot = ''
     }
+    if (this.lastConvertedPng) {
+      evictedBytes += this.lastConvertedPng.pngBuf.length
+      this.lastConvertedPng = null
+    }
 
     this.lastEvictedBytes = evictedBytes
     if (mutatedItems) {
@@ -285,6 +291,9 @@ export class ClipboardHistoryService {
     if (!removed) {
       return this.getState()
     }
+    if (removed.kind === 'image' && this.lastConvertedPng?.fingerprint === removed.fingerprint) {
+      this.lastConvertedPng = null
+    }
     this.items = this.items.filter((i) => i.id !== id)
     this.dirty = true
     if (this.saveTimer) {
@@ -302,6 +311,12 @@ export class ClipboardHistoryService {
 
   clearUnpinned(): BackgroundClipboardState {
     this.items = this.items.filter((i) => i.pinned)
+    if (
+      this.lastConvertedPng &&
+      !this.items.some((i) => i.kind === 'image' && i.fingerprint === this.lastConvertedPng?.fingerprint)
+    ) {
+      this.lastConvertedPng = null
+    }
     this.dirty = true
     if (this.saveTimer) {
       clearTimeout(this.saveTimer)
@@ -337,30 +352,36 @@ export class ClipboardHistoryService {
     return state
   }
 
+  hasItem(id: string): boolean {
+    return this.items.some((i) => i.id === id)
+  }
+
   async copyItem(id: string, overrideText?: string): Promise<boolean> {
     const target = this.items.find((i) => i.id === id)
     if (!target) {
       return false
     }
     if (target.kind === 'image') {
-      const pngBuf = await this.resolveCopyablePngBuffer(target)
-      if (!pngBuf || pngBuf.length === 0) {
+      const resolved = await this.resolveCopyablePngBuffer(target)
+      if (!resolved || resolved.pngBuf.length === 0) {
         return false
       }
-      const pngFp = hashImageBuffer(pngBuf)
+      const { pngBuf, pngFp } = resolved
       this.suppressFingerprints = new Set([pngFp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
       this.lastFingerprint = pngFp
       this.lastQuickImageSignature = ''
       this.lastTextSnapshot = ''
+      const view = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
       await clipboard.write([
         new ClipboardItem({
-          'image/png': new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
+          'image/png': new Blob([view], { type: 'image/png' })
         })
       ])
     } else {
-      const value = typeof overrideText === 'string' && overrideText.length > 0 ? overrideText : target.value
-      const fp = this.hashText(value)
+      const hasOverride = typeof overrideText === 'string' && overrideText.length > 0 && overrideText !== target.value
+      const value = hasOverride ? overrideText : target.value
+      const fp = hasOverride ? this.hashText(value) : target.fingerprint
       this.suppressFingerprints = new Set([fp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
       this.lastTextSnapshot = value
@@ -369,6 +390,11 @@ export class ClipboardHistoryService {
       await clipboard.writeText(value)
     }
     return true
+  }
+
+  /** Lightweight incremental sync when opening Clipboard History (zero redundant image re-encoding). */
+  async syncNow(): Promise<BackgroundClipboardEntry | null> {
+    return this.pollOnce(false)
   }
 
   async captureNow(): Promise<BackgroundClipboardEntry | null> {
@@ -409,22 +435,35 @@ export class ClipboardHistoryService {
     }
   }
 
-  private async resolveCopyablePngBuffer(target: BackgroundClipboardEntry): Promise<Buffer | null> {
+  private async resolveCopyablePngBuffer(
+    target: BackgroundClipboardEntry
+  ): Promise<{ pngBuf: Buffer; pngFp: string } | null> {
     const diskBlob = await this.readFullImageBlobAsync(target.fingerprint)
     if (diskBlob) {
       if (diskBlob.ext === 'png') {
-        return diskBlob.buffer
+        // Disk PNG blob's content hash is already stored as target.fingerprint -> skip multi-MB SHA-256!
+        return { pngBuf: diskBlob.buffer, pngFp: target.fingerprint }
+      }
+      if (this.lastConvertedPng && this.lastConvertedPng.fingerprint === target.fingerprint) {
+        return { pngBuf: this.lastConvertedPng.pngBuf, pngFp: this.lastConvertedPng.pngFp }
       }
       const decoded = nativeImage.createFromBuffer(diskBlob.buffer)
-      return decoded.isEmpty() ? null : decoded.toPNG()
+      if (decoded.isEmpty()) return null
+      const pngBuf = decoded.toPNG()
+      if (pngBuf.length === 0) return null
+      const pngFp = hashImageBuffer(pngBuf)
+      this.lastConvertedPng = { fingerprint: target.fingerprint, pngBuf, pngFp }
+      return { pngBuf, pngFp }
     }
     const pngPrefix = 'data:image/png;base64,'
     if (target.value.startsWith(pngPrefix)) {
       const pngBuf = Buffer.from(target.value.slice(pngPrefix.length), 'base64')
-      return pngBuf.length > 0 ? pngBuf : null
+      return pngBuf.length > 0 ? { pngBuf, pngFp: target.fingerprint } : null
     }
     const img = nativeImage.createFromDataURL(target.value)
-    return img.isEmpty() ? null : img.toPNG()
+    if (img.isEmpty()) return null
+    const pngBuf = img.toPNG()
+    return pngBuf.length > 0 ? { pngBuf, pngFp: hashImageBuffer(pngBuf) } : null
   }
 
   private resolveBlobPath(fingerprint: string, ext: 'png' | 'jpg'): string | null {

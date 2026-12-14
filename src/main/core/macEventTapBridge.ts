@@ -357,27 +357,51 @@ export class MacEventTapBridge {
   }
 
   /**
-   * Activate targetPid (when provided) and synthesize a native CoreGraphics Cmd+V
-   * directly inside the resident Swift helper (~35-40ms total, zero osascript spawn).
+   * Immediately activate an external PID via the resident Swift helper (<1ms, zero osascript spawn).
+   * Returns true if the command was dispatched to a live helper process.
    */
-  synthesizePaste(targetPid: number | null, delayMs = 40): Promise<boolean> {
+  activatePid(targetPid: number): boolean {
+    if (
+      this.stopped ||
+      !Number.isInteger(targetPid) ||
+      targetPid <= 0 ||
+      !this.proc ||
+      this.proc.killed ||
+      this.proc.exitCode !== null ||
+      !this.proc.stdin.writable
+    ) {
+      return false
+    }
+    try {
+      this.proc.stdin.write(`${JSON.stringify({ cmd: 'activate', pid: targetPid })}\n`)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Activate targetPid (when provided), poll until macOS hands focus to it, and synthesize
+   * a native CoreGraphics Cmd+V directly inside the resident Swift helper (~8-20ms typical, zero osascript spawn).
+   */
+  synthesizePaste(targetPid: number | null, maxWaitMs = 80, trustVerified = false): Promise<boolean> {
     if (
       this.stopped ||
       !this.proc ||
       this.proc.killed ||
       this.proc.exitCode !== null ||
       !this.proc.stdin.writable ||
-      !this.status.trusted
+      (!this.status.trusted && !trustVerified)
     ) {
       return Promise.resolve(false)
     }
     const reqId = `p-${++this.pasteReqSeq}`
-    const clampedDelay = Math.max(0, Math.min(500, Math.round(delayMs)))
+    const clampedWait = Math.max(12, Math.min(250, Math.round(maxWaitMs)))
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.pendingPasteResolvers.delete(reqId)
         resolve(false)
-      }, Math.max(450, clampedDelay + 400))
+      }, Math.max(350, clampedWait + 260))
       this.pendingPasteResolvers.set(reqId, { resolve, timer })
       try {
         this.proc!.stdin.write(
@@ -385,7 +409,7 @@ export class MacEventTapBridge {
             cmd: 'paste',
             reqId,
             pid: targetPid && Number.isInteger(targetPid) && targetPid > 0 ? targetPid : 0,
-            delayMs: clampedDelay
+            delayMs: clampedWait
           })}\n`
         )
       } catch {

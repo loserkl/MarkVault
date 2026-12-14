@@ -39,6 +39,7 @@ final class HotkeyTapController {
 
     private var bindings: [KeyBinding] = []
     private var paused: Bool = false
+    private var suppressTapUntil: CFAbsoluteTime = 0
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private let writeLock = NSLock()
@@ -135,6 +136,9 @@ final class HotkeyTapController {
         guard type == .keyDown, !paused, !bindings.isEmpty else {
             return Unmanaged.passUnretained(event)
         }
+        if CFAbsoluteTimeGetCurrent() < suppressTapUntil {
+            return Unmanaged.passUnretained(event)
+        }
 
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         let flags = event.flags.intersection(relevantModifiers)
@@ -158,39 +162,86 @@ final class HotkeyTapController {
         return Unmanaged.passUnretained(event)
     }
 
-    private func performNativePaste(targetPid: Int32, delayMs: Int, reqId: String) {
-        if targetPid > 0, let targetApp = NSRunningApplication(processIdentifier: targetPid) {
-            if #available(macOS 14.0, *) {
-                targetApp.activate()
-            } else {
-                targetApp.activate(options: [.activateIgnoringOtherApps])
-            }
+    private func activateApplication(pid: Int32) -> Bool {
+        guard pid > 0, let targetApp = NSRunningApplication(processIdentifier: pid) else {
+            return false
         }
-
-        let dispatchPaste = { [weak self] in
-            guard let self = self else { return }
-            guard AXIsProcessTrusted() else {
-                self.emit(["type": "paste-done", "reqId": reqId, "ok": false])
-                return
-            }
-            // Virtual key 9 is ANSI 'V' on macOS
-            let src = CGEventSource(stateID: .combinedSessionState)
-            guard let keyDown = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true),
-                  let keyUp = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false) else {
-                self.emit(["type": "paste-done", "reqId": reqId, "ok": false])
-                return
-            }
-            keyDown.flags = .maskCommand
-            keyUp.flags = .maskCommand
-            keyDown.post(tap: .cgAnnotatedSessionEventTap)
-            keyUp.post(tap: .cgAnnotatedSessionEventTap)
-            self.emit(["type": "paste-done", "reqId": reqId, "ok": true])
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+            return true
         }
-
-        if delayMs > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: dispatchPaste)
+        var ok = false
+        if #available(macOS 14.0, *) {
+            ok = targetApp.activate()
         } else {
-            dispatchPaste()
+            ok = targetApp.activate(options: [.activateIgnoringOtherApps])
+        }
+        // On macOS 14+ cooperative activation, a background helper's activate() alone can be ignored
+        // when floating MarkVault overlays stay visible; setting kAXFrontmostAttribute via Accessibility
+        // reliably promotes the target app immediately with zero subprocess overhead.
+        if AXIsProcessTrusted() {
+            let axApp = AXUIElementCreateApplication(pid)
+            if AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success {
+                ok = true
+            }
+        }
+        return ok
+    }
+
+    private func postCmdV(reqId: String) {
+        guard AXIsProcessTrusted() else {
+            self.emit(["type": "paste-done", "reqId": reqId, "ok": false])
+            return
+        }
+        // Ignore our own synthetic Cmd+V in handleEvent without tearing down or pausing the CGEventTap
+        self.suppressTapUntil = CFAbsoluteTimeGetCurrent() + 0.08
+        // Virtual key 9 is ANSI 'V' on macOS
+        let src = CGEventSource(stateID: .combinedSessionState)
+        guard let keyDown = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false) else {
+            self.emit(["type": "paste-done", "reqId": reqId, "ok": false])
+            return
+        }
+        keyDown.flags = .maskCommand
+        keyUp.flags = .maskCommand
+        keyDown.post(tap: .cgAnnotatedSessionEventTap)
+        keyUp.post(tap: .cgAnnotatedSessionEventTap)
+        self.emit(["type": "paste-done", "reqId": reqId, "ok": true])
+    }
+
+    private func performNativePaste(targetPid: Int32, maxWaitMs: Int, reqId: String) {
+        let alreadyFront = targetPid > 0 &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPid
+        if targetPid > 0 && !alreadyFront {
+            _ = activateApplication(pid: targetPid)
+        }
+
+        // If target app is already frontmost (e.g. app.hide() already switched focus), post almost immediately.
+        if targetPid <= 0 || alreadyFront {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) { [weak self] in
+                self?.postCmdV(reqId: reqId)
+            }
+            return
+        }
+
+        // Poll frontmostApplication every 4ms and fire the instant macOS hands focus to targetPid.
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(12, min(250, maxWaitMs))) / 1000.0
+        func pollFrontmost() {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPid {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) { [weak self] in
+                    self?.postCmdV(reqId: reqId)
+                }
+                return
+            }
+            if CFAbsoluteTimeGetCurrent() >= deadline {
+                self.postCmdV(reqId: reqId)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {
+                pollFrontmost()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {
+            pollFrontmost()
         }
     }
 
@@ -216,11 +267,14 @@ final class HotkeyTapController {
         case "status":
             ensureTap(recreate: false)
             emitStatus()
+        case "activate":
+            let targetPid = command.pid ?? 0
+            _ = activateApplication(pid: targetPid)
         case "paste":
             let reqId = command.reqId ?? ""
             let targetPid = command.pid ?? 0
-            let delayMs = max(0, min(500, command.delayMs ?? 35))
-            performNativePaste(targetPid: targetPid, delayMs: delayMs, reqId: reqId)
+            let maxWaitMs = max(12, min(250, command.delayMs ?? 80))
+            performNativePaste(targetPid: targetPid, maxWaitMs: maxWaitMs, reqId: reqId)
         case "quit":
             teardownTap()
             CFRunLoopStop(CFRunLoopGetMain())

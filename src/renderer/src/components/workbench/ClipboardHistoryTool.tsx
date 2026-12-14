@@ -505,12 +505,11 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       try {
         const shouldClose = !forceKeepOpen && (autoCloseOnCopy || forceAutoPaste) && isStandalone
         const shouldAutoPaste = shouldClose && (forceAutoPaste || autoPasteOnCopy)
-        setCopiedId(item.id)
         if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
         if (shouldClose) {
           pastingRef.current = true
-          setError('')
           if (shouldAutoPaste && typeof window.api.pasteClipboardHistoryItem === 'function') {
+            // Fire IPC immediately BEFORE any React state updates so the window hides and pastes at t=0ms
             void window.api
               .pasteClipboardHistoryItem(item.id, overrideText, {
                 closeWindow: true,
@@ -531,19 +530,18 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 setError(formatWorkbenchError(err, '自动粘贴失败'))
               })
               .finally(() => {
-                setCopiedId(null)
                 pastingRef.current = false
               })
             return
           }
           const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, true)
           pastingRef.current = false
-          setCopiedId(null)
           if (!ok) {
             throw new Error('写入剪贴板失败')
           }
           return
         }
+        setCopiedId(item.id)
         const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
         if (!ok) throw new Error('写入剪贴板失败')
         setError('')
@@ -647,7 +645,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         const hit = visible[Number(e.key) - 1]
         if (hit) {
           e.preventDefault()
-          selectEntry(hit.item)
+          if (!(autoCloseOnCopy && isStandalone)) {
+            selectEntry(hit.item)
+          }
           void copyEntry(hit.item)
         }
         return
@@ -766,9 +766,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               data-active={active ? 'true' : undefined}
               data-copied={justCopied ? 'true' : undefined}
               onClick={() => {
-                selectEntry(item)
                 if (clickCopiesImmediately) {
+                  if (!(autoCloseOnCopy && isStandalone)) {
+                    selectEntry(item)
+                  }
                   void copyEntry(item)
+                } else {
+                  selectEntry(item)
                 }
               }}
               onDoubleClick={() => {

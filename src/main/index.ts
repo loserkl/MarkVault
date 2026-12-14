@@ -516,6 +516,10 @@ function scheduleExternalAppSwitchCheck(): void {
 
 function activatePidMac(pid: number): Promise<boolean> {
   if (process.platform !== 'darwin' || !Number.isInteger(pid) || pid <= 0) return Promise.resolve(false)
+  // Fast native path via resident Swift helper (<1ms, zero osascript JXA spawn)
+  if (macEventTapBridge?.activatePid(pid)) {
+    return Promise.resolve(true)
+  }
   const script = `ObjC.import('AppKit'); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); Boolean(a && a.activateWithOptions(3));`
   return new Promise((resolve) => {
     execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 600 }, (err, stdout) => {
@@ -1194,7 +1198,11 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   }
 }
 
-function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switching = false): void {
+function hideStandalonePluginWindow(
+  entry: StandalonePluginWindowEntry,
+  switching = false,
+  skipExternalActivate = false
+): void {
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
@@ -1255,7 +1263,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
       win.blur()
       win.hide()
       releaseStandalonePluginSpacePlacement(entry)
-      if (process.platform === 'darwin' && lastExternalPidMac) {
+      if (!skipExternalActivate && process.platform === 'darwin' && lastExternalPidMac) {
         void activatePidMac(lastExternalPidMac)
       }
       return
@@ -1939,8 +1947,9 @@ function openStandalonePluginWindow(
     if (Date.now() < suppressClipboardReopenUntil) {
       return false
     }
-    // Capture immediately before revealing so ⌘C → ⌥⇧C never misses a freshly copied item
-    void clipboardHistoryService?.captureNow()
+    // Lightweight incremental sync so ⌘C → shortcut never misses a freshly copied item
+    // without forcing redundant multi-MB image re-encoding on every open.
+    void clipboardHistoryService?.syncNow()
     // Capture the external frontmost PID before app.focus({ steal: true }) steals focus:
     // prefer the 0ms PID already captured by the resident CGEventTap helper, falling back to fast lsappinfo/osascript.
     if (openedFromBackground && process.platform === 'darwin') {
@@ -6937,11 +6946,11 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       if (clipboardPasteInFlight) {
         return { ok: true, pasted: false }
       }
+      if (!clipboardHistoryService?.hasItem(id)) {
+        return { ok: false, pasted: false }
+      }
       clipboardPasteInFlight = true
       try {
-        const ok = (await clipboardHistoryService?.copyItem(id, overrideText)) ?? false
-        if (!ok) return { ok: false, pasted: false }
-
         const entry = findStandalonePluginEntryBySender(e.sender)
         const wasOpenedFromBackground = Boolean(entry?.openedFromBackground)
         const mainWindowVisible = Boolean(
@@ -6959,41 +6968,57 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         const shouldAutoPaste = Boolean(
           options?.autoPaste && shouldClose && (wasOpenedFromBackground || Boolean(targetExternalPid))
         )
+
+        // Start clipboard write immediately and overlap window hide + OS focus return in parallel
+        // so the panel vanishes at t=0ms and target app activation runs concurrently with disk/image copy!
+        const copyPromise = clipboardHistoryService.copyItem(id, overrideText)
+
         if (shouldClose) {
-          suppressClipboardReopenUntil = Date.now() + 800
+          suppressClipboardReopenUntil = Date.now() + 500
           if (entry) {
             if (wasOpenedFromBackground || Boolean(targetExternalPid)) {
               entry.openedFromBackground = true
             }
-            hideStandalonePluginWindow(entry)
+            hideStandalonePluginWindow(entry, false, shouldAutoPaste)
           }
         }
+
+        const ok = await copyPromise
+        if (!ok) {
+          suppressClipboardReopenUntil = 0
+          return { ok: false, pasted: false }
+        }
         if (!shouldAutoPaste) {
+          suppressClipboardReopenUntil = Date.now() + 80
           return { ok: true, pasted: false }
         }
         if (process.platform === 'darwin') {
           const trusted = systemPreferences.isTrustedAccessibilityClient(false)
           if (!trusted) {
+            suppressClipboardReopenUntil = Date.now() + 80
             return { ok: true, pasted: false, needsAccessibility: true }
           }
-        }
-        // Pause global shortcuts while synthesizing Cmd+V / Ctrl+V so our own paste keystroke can NEVER re-open the panel
-        globalShortcutManager?.setPaused(true)
-        try {
-          if (process.platform === 'darwin' && macEventTapBridge) {
-            const nativePasted = await macEventTapBridge.synthesizePaste(targetExternalPid, 40)
+          // Fast zero-overhead native path: Swift helper suppresses its own Cmd+V inline (~8-20ms),
+          // avoiding expensive globalShortcutManager.setPaused(true/false) unregister/re-register & IPC storms!
+          if (macEventTapBridge) {
+            const nativePasted = await macEventTapBridge.synthesizePaste(targetExternalPid, 80, true)
             if (nativePasted) {
+              suppressClipboardReopenUntil = Date.now() + 90
               return { ok: true, pasted: true }
             }
           }
+        }
+        // Fallback path (Windows or macOS helper unavailable): pause Electron shortcuts while simulating paste
+        globalShortcutManager?.setPaused(true)
+        try {
           if (process.platform === 'darwin' && targetExternalPid) {
             await activatePidMac(targetExternalPid)
           }
-          await new Promise((resolve) => setTimeout(resolve, 50))
+          await new Promise((resolve) => setTimeout(resolve, 30))
           const pasted = await simulateSystemPasteShortcut()
           return { ok: true, pasted }
         } finally {
-          suppressClipboardReopenUntil = Date.now() + 350
+          suppressClipboardReopenUntil = Date.now() + 140
           globalShortcutManager?.setPaused(false)
         }
       } finally {
