@@ -42,7 +42,8 @@ const VALID_ICONS = new Set<PluginIconName>([
   'file-text',
   'sparkles',
   'camera',
-  'folder-search'
+  'folder-search',
+  'wifi'
 ])
 
 const VALID_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])

@@ -32,6 +32,17 @@ export interface WebToolCredentialPrompt {
   isUpdate: boolean
 }
 
+// Wi-Fi passwords stay in the system viewer. Only current connection metadata crosses IPC.
+export type WifiViewer = 'passwords' | 'keychain' | 'windows-settings' | 'windows-control' | 'unsupported'
+export type WifiPage = 'viewer' | 'settings'
+export type WifiConnection =
+  | { status: 'connected'; ssid: string | null; security: 'open' | 'personal' | 'enterprise' | 'unknown' }
+  | { status: 'off' | 'disconnected' | 'unavailable' }
+export interface CurrentWifiInfo {
+  viewer: WifiViewer
+  connection: WifiConnection
+}
+
 export interface ApiWorkbenchRequest {
   method: string
   url: string

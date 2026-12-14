@@ -29,6 +29,7 @@ const PLUGIN_CATEGORY_MAP: Record<string, 'developer' | 'data' | 'text' | 'forma
   'builtin.screenshot-pin:manager': 'format',
   'builtin.ocr-tool': 'format',
   'builtin.qr-tool': 'format',
+  'builtin.wifi-password': 'format',
   'builtin.diagram-tool': 'format',
   'builtin.color-studio': 'format',
   'builtin.calc-converter': 'format',

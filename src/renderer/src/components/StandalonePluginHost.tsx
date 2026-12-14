@@ -58,6 +58,7 @@ const WORKBENCH_COMPONENTS = {
   'builtin.clipboard-history': lazy(WORKBENCH_TOOL_LOADERS['builtin.clipboard-history']),
   'builtin.ocr-tool': OcrTool,
   'builtin.qr-tool': lazy(WORKBENCH_TOOL_LOADERS['builtin.qr-tool']),
+  'builtin.wifi-password': lazy(WORKBENCH_TOOL_LOADERS['builtin.wifi-password']),
   'builtin.diagram-tool': lazy(WORKBENCH_TOOL_LOADERS['builtin.diagram-tool']),
   'builtin.command-library': lazy(WORKBENCH_TOOL_LOADERS['builtin.command-library']),
   // Flattened directly (no nested Suspense) so PluginPaintedSignal fires ONLY after the real tool chunk paints

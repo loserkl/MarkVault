@@ -3,8 +3,10 @@ import type { PluginManifest } from './types'
 import { MARKVAULT_AUTHOR } from './appInfo'
 
 export const FOLDER_SEARCH_PLUGIN_ID = 'builtin.folder-search'
+export const WIFI_PASSWORD_PLUGIN_ID = 'builtin.wifi-password'
 
 export const EVERYDAY_PLUGINS = [
+  { id: WIFI_PASSWORD_PLUGIN_ID, name: 'Wi-Fi 密码', shortName: 'Wi-Fi 密码', description: '识别当前无线网络，在系统中查看密码', icon: 'wifi', category: 'format' },
   { id: 'builtin.json-extract', name: 'JSON 批量取值', shortName: 'JSON取值', description: '按路径批量提取字段与数组值', icon: 'braces', category: 'developer' },
   { id: 'builtin.table-paste', name: '表格快贴', shortName: '表格快贴', description: '粘贴 Excel/CSV 转 MD 表格', icon: 'table', category: 'data' },
   { id: 'builtin.image-stitch', name: '截图拼接', shortName: '截图拼接', description: '多张截图一键拼长图或横向并排', icon: 'camera', category: 'format' },

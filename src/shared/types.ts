@@ -764,6 +764,7 @@ export type PluginIconName =
   | 'sparkles'
   | 'camera'
   | 'folder-search'
+  | 'wifi'
 
 export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
 

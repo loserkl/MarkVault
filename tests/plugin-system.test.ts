@@ -112,15 +112,26 @@ describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
 })
 
 describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
-  it.each(['builtin.link-extract', 'builtin.task-filter'])('lists and installs %s from Plugin Center', (id) => {
+  it.each([
+    { id: 'builtin.link-extract', category: 'text', icon: 'code' },
+    { id: 'builtin.task-filter', category: 'text', icon: 'table' },
+    { id: 'builtin.wifi-password', category: 'format', icon: 'wifi' }
+  ])('lists and installs $id from Plugin Center without changing existing plugins', ({ id, category, icon }) => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)
     const manifest = OPTIONAL_WORKBENCH_CATALOG.find((plugin) => plugin.id === id)
-    expect(manifest).toMatchObject({ id, kind: 'builtin-ui', category: 'text' })
-    expect(store.listPlugins().some((plugin) => plugin.manifest.id === id)).toBe(false)
-    expect(store.installManifest(manifest!).installed.enabled).toBe(true)
-    expect(new PluginStore(dir).listPlugins().some((plugin) => plugin.manifest.id === id)).toBe(true)
-    expect(store.uninstallPlugin(id).some((plugin) => plugin.manifest.id === id)).toBe(false)
+    expect(manifest).toMatchObject({ id, kind: 'builtin-ui', category, icon })
+    const initial = store.listPlugins()
+    expect(initial.map((plugin) => plugin.manifest.id)).toEqual(DEFAULT_INSTALLED_BUILTIN_IDS)
+    expect(store.getPluginManifest(id)).toBeUndefined()
+    const { installed, plugins } = store.installManifest(manifest!)
+    expect(installed).toMatchObject({ manifest: { id, category, icon }, enabled: true })
+    expect(plugins).toEqual([...initial, installed])
+    const reloaded = new PluginStore(dir)
+    expect(reloaded.isPluginEnabled(id)).toBe(true)
+    expect(reloaded.listPlugins()).toEqual(plugins)
+    expect(reloaded.uninstallPlugin(id)).toEqual(initial)
+    expect(new PluginStore(dir).listPlugins()).toEqual(initial)
   })
 
   it('ships with 5 core builtin plugins installed and pinned by default, supports optional workbench install/uninstall & registries', () => {

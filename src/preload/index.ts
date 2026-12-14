@@ -6,6 +6,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
+import type { CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -103,6 +104,8 @@ import type {
 } from '../shared/types'
 
 export const api = {
+  getCurrentWifi: (): Promise<CurrentWifiInfo> => ipcRenderer.invoke('workbench:wifi-current'),
+  openWifiPage: (page: WifiPage): Promise<boolean> => ipcRenderer.invoke('workbench:wifi-open', page),
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
   ocrSessionCachePut: (key: string, dataUrl: string): Promise<{ ok: boolean; bytes: number }> =>

@@ -115,7 +115,7 @@ import { focusSessionOutcome } from '../shared/focusSession'
 import { isPluginShortcutId, pluginShortcutId } from '../shared/pluginShortcuts'
 import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
-import { FOLDER_SEARCH_PLUGIN_ID } from '../shared/workbenchPlugins'
+import { FOLDER_SEARCH_PLUGIN_ID, WIFI_PASSWORD_PLUGIN_ID } from '../shared/workbenchPlugins'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { buildLoginItemSettingsPayload, shouldStartWindowHidden } from './core/autoLaunch'
 import {
@@ -847,7 +847,9 @@ function computeStandalonePluginBounds(pluginId: string) {
     const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
     return { x, y, width, height, minWidth: 340, minHeight: 380 }
   }
-  const defaultSize = pluginId === FOLDER_SEARCH_PLUGIN_ID ? { width: 690, height: 500 } : STANDALONE_WORKBENCH_DEFAULT_SIZE
+  const defaultSize = pluginId === FOLDER_SEARCH_PLUGIN_ID || pluginId === WIFI_PASSWORD_PLUGIN_ID
+    ? { width: 690, height: 500 }
+    : STANDALONE_WORKBENCH_DEFAULT_SIZE
   const preferred = preferredPluginWindowSizes.get(pluginId) ?? defaultSize
   const base = fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
   // Gently cascade newly created independent plugin windows when other plugins are open on the same display
@@ -6748,6 +6750,31 @@ function registerIpcHandlers(): void {
       if (workbenchJobs.get(sender.id) === controller) workbenchJobs.delete(sender.id)
     }
   }
+  const requireWifiWindow = (sender: Electron.WebContents) => {
+    const entry = findStandalonePluginEntryBySender(sender)
+    if (!entry || entry.hidden || entry.pluginId !== WIFI_PASSWORD_PLUGIN_ID ||
+        !pluginStore?.isPluginEnabled(WIFI_PASSWORD_PLUGIN_ID)) {
+      throw new Error('此工具当前不可用')
+    }
+    return entry.win
+  }
+  handle('workbench:wifi-current', (e) =>
+    runWorkbenchJob(e.sender, [WIFI_PASSWORD_PLUGIN_ID], async (signal) => {
+      const { getCurrentWifi } = await import('./plugins/wifiService')
+      requireWifiWindow(e.sender)
+      const info = await getCurrentWifi(signal)
+      requireWifiWindow(e.sender)
+      return info
+    }, 4000)
+  )
+  handle('workbench:wifi-open', async (e, page: unknown) => {
+    if (page !== 'viewer' && page !== 'settings') return false
+    requireWifiWindow(e.sender)
+    const { openWifiPage } = await import('./plugins/wifiService')
+    const win = requireWifiWindow(e.sender)
+    if (!win.isVisible() || !win.isFocused()) return false
+    return openWifiPage(page, shell)
+  })
   handle('workbench:request', (e, input: ApiWorkbenchRequest) =>
     runWorkbenchJob(e.sender, ['builtin.api-client'], async (signal) => {
       const { sendWorkbenchRequest } = await import('./plugins/workbenchService')

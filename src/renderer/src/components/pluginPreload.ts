@@ -10,6 +10,7 @@ export const WORKBENCH_TOOL_LOADERS = {
   'builtin.clipboard-history': () => import('./workbench/ClipboardHistoryTool'),
   'builtin.ocr-tool': () => import('./workbench/OcrTool'),
   'builtin.qr-tool': () => import('./workbench/QrTool'),
+  'builtin.wifi-password': () => import('./workbench/WifiPasswordTool'),
   'builtin.diagram-tool': () => import('./workbench/DiagramTool'),
   'builtin.command-library': () => import('./workbench/CommandLibraryTool'),
   'builtin.sql-workbench': () => import('./workbench/SqlWorkbenchTool'),

@@ -12,7 +12,8 @@ import {
   Sparkles,
   Table as TableIcon,
   Terminal,
-  Wand2
+  Wand2,
+  Wifi
 } from 'lucide-react'
 import type { PluginIconName } from '@shared/types'
 
@@ -31,6 +32,7 @@ function colorClassFor(icon: PluginIconName): string {
     case 'code':
     case 'sparkles':
     case 'camera':
+    case 'wifi':
     case 'folder-search':
       return 'text-accent'
     case 'hash':
@@ -77,6 +79,8 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
       return <Camera className={cls} strokeWidth={2} />
     case 'folder-search':
       return <FolderSearch className={cls} strokeWidth={2} />
+    case 'wifi':
+      return <Wifi className={cls} strokeWidth={2} />
     default:
       return <Wand2 className={cls} strokeWidth={2} />
   }
