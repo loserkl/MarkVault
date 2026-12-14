@@ -11,7 +11,11 @@
 [![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkVault?style=flat&logo=github)](https://github.com/loserkl/MarkVault/stargazers)
 [![Gitee Stars](https://gitee.com/losertangxuesong/mark-vault/badge/star.svg?theme=dark)](https://gitee.com/losertangxuesong/mark-vault/stargazers)
 
-[GitHub 仓库](https://github.com/loserkl/MarkVault) · [Gitee 国内镜像](https://gitee.com/losertangxuesong/mark-vault) · [下载安装](#下载与安装) · [快速上手](#三步快速上手) · [在线更新](#如何更新) · [常见问题](#常见问题)
+[GitHub 仓库](https://github.com/loserkl/MarkVault) · [Gitee 国内镜像](https://gitee.com/losertangxuesong/mark-vault) · [界面预览](#界面预览) · [下载安装](#下载与安装) · [快速上手](#三步快速上手) · [在线更新](#如何更新) · [常见问题](#常见问题)
+
+<br>
+
+<img src="./docs/screenshots/01-editor-workspace.png" alt="MarkVault 主写作工作台" width="960" />
 
 </div>
 
@@ -51,6 +55,16 @@
 - **默认零后台联网**：无遥测、无统计上报，内置网络访问审计与严格离线模式；敏感笔记支持单独加密码锁。
 - **按需接入 AI**：可自由配置 DeepSeek、OpenAI、Ollama 等兼容接口，支持多模型切换、对话记录保存及 Diff 对比回写。
 - **开机自启与托盘常驻**：支持开机自启、静默启动到系统托盘，随叫随用不打扰。
+
+---
+
+## 界面预览
+
+| 首页工作台（常用工具 · 最近笔记 · 今日提醒） | 百款插件与工具市场 |
+| :---: | :---: |
+| ![首页工作台](./docs/screenshots/02-home-workbench.png) | ![插件市场](./docs/screenshots/03-plugin-center.png) |
+| **日程与待办分栏工作台（自然语言定时）** | **护眼深色模式** |
+| ![日程与待办工作台](./docs/screenshots/04-reminders-workbench.png) | ![深色模式](./docs/screenshots/05-dark-mode.png) |
 
 ---
 
