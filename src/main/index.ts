@@ -63,8 +63,10 @@ import type {
   NoteQueryFilter,
   NoteUpdatePatch,
   NotificationPreferences,
+  PluginBatchAction,
   PluginManifest,
   PluginMove,
+  PluginRepeatShortcutBehavior,
   PublishTheme,
   RecoveryDraftEntry,
   ReminderActionContext,
@@ -93,7 +95,8 @@ import type {
   PluginNoteInsertOptions,
   PluginNoteInsertRequest,
   PluginNoteInsertResponse,
-  PluginToAiHandoffPayload
+  PluginToAiHandoffPayload,
+  WebToolCredentialUpsertInput
 } from '../shared/workbenchTypes'
 import {
   canDirectOpenSearchEntry,
@@ -968,6 +971,10 @@ function showStandalonePluginWindowOnActiveSpace(
   entry.win.webContents.setBackgroundThrottling(false)
   beginStandalonePluginTransitionGuard()
 
+  if (entry.win.isMinimized()) {
+    entry.win.restore()
+  }
+
   if (recenterIfOtherDisplay) {
     const cursor = screen.getCursorScreenPoint()
     const targetDisplay = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
@@ -1022,7 +1029,14 @@ function showStandalonePluginWindowOnActiveSpace(
     // apps BEFORE activating NSApp, otherwise macOS automatically raises every visible NSWindow
     // of MarkVault together (making multiple old plugins pop up at once!).
     for (const other of Array.from(standalonePluginWindows.values())) {
-      if (other === entry || other.hidden || other.pinned || other.win.isDestroyed() || !other.win.isVisible()) {
+      if (
+        other === entry ||
+        other.hidden ||
+        other.pinned ||
+        other.win.isDestroyed() ||
+        !other.win.isVisible() ||
+        other.win.isMinimized()
+      ) {
         continue
       }
       if (other.buriedBehindExternalApp || (entry.openedFromBackground && externalAppWasForeground)) {
@@ -1394,6 +1408,34 @@ function closeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   hideStandalonePluginWindow(entry)
 }
 
+function minimizeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  if (entry.win.isDestroyed() || entry.hidden) return
+  clearStandalonePluginIdleTimer(entry)
+  clearWebToolIdleTimer(entry)
+  if (entry.blurHideTimer) {
+    clearTimeout(entry.blurHideTimer)
+    entry.blurHideTimer = null
+  }
+  if (entry.revealFallbackTimer) {
+    clearTimeout(entry.revealFallbackTimer)
+    entry.revealFallbackTimer = null
+  }
+  if (!entry.pinned) {
+    releaseStandalonePluginSpacePlacement(entry)
+  }
+  beginStandalonePluginTransitionGuard()
+  entry.win.minimize()
+}
+
+function dismissStandalonePluginOnRepeatShortcut(entry: StandalonePluginWindowEntry): void {
+  const behavior = pluginStore?.getRepeatShortcutBehavior(entry.pluginId) ?? 'close'
+  if (behavior === 'minimize') {
+    minimizeStandalonePluginWindow(entry)
+    return
+  }
+  closeStandalonePluginWindow(entry)
+}
+
 function destroyStandalonePluginWindow(
   entry: StandalonePluginWindowEntry,
   options?: { silent?: boolean }
@@ -1552,7 +1594,7 @@ function attachStandalonePluginInputShortcuts(
           void screenshotService?.triggerGlobalCapture()
         } else if (nextId === entry.pluginId) {
           if (shouldHideStandalonePluginOnRepeatShortcut(entry)) {
-            closeStandalonePluginWindow(entry)
+            dismissStandalonePluginOnRepeatShortcut(entry)
           }
         } else {
           // Open the target plugin in its own independent window without affecting the current plugin
@@ -2174,7 +2216,7 @@ function toggleStandalonePluginWindow(
   }
   const existing = standalonePluginWindows.get(pluginId)
   if (existing && shouldHideStandalonePluginOnRepeatShortcut(existing)) {
-    closeStandalonePluginWindow(existing)
+    dismissStandalonePluginOnRepeatShortcut(existing)
     return true
   }
   return openStandalonePluginWindow(pluginId, options)
@@ -2198,7 +2240,15 @@ function sendToWidget(action: string): boolean {
 
 function tuckUnpinnedStandalonePlugins(onlyBuried = false): void {
   for (const entry of Array.from(standalonePluginWindows.values())) {
-    if (entry.hidden || entry.pinned || entry.win.isDestroyed() || !entry.win.isVisible()) continue
+    if (
+      entry.hidden ||
+      entry.pinned ||
+      entry.win.isDestroyed() ||
+      !entry.win.isVisible() ||
+      entry.win.isMinimized()
+    ) {
+      continue
+    }
     if (onlyBuried && !entry.buriedBehindExternalApp) continue
     tuckBuriedStandalonePluginWindow(entry)
   }
@@ -6435,12 +6485,55 @@ function registerIpcHandlers(): void {
   handle('plugins:cancel-script', (_e, runKey?: string) => pluginScriptRunner.cancel(runKey))
   handle(
     'plugins:set-state',
-    (_e, id: string, patch: { enabled?: boolean; pinned?: boolean }) => {
+    (
+      _e,
+      id: string,
+      patch: {
+        enabled?: boolean
+        pinned?: boolean
+        repeatShortcutBehavior?: PluginRepeatShortcutBehavior
+      }
+    ) => {
       const next = pluginStore.setPluginState(id, patch)
       publishPluginCatalogChange()
       return next
     }
   )
+  handle('plugins:list-custom-categories', () => pluginStore.listCustomCategories())
+  handle('plugins:create-custom-category', (_e, name: string) => {
+    const res = pluginStore.createCustomCategory(name)
+    publishPluginCatalogChange()
+    return res
+  })
+  handle('plugins:rename-custom-category', (_e, id: string, name: string) => {
+    const res = pluginStore.renameCustomCategory(id, name)
+    publishPluginCatalogChange()
+    return res
+  })
+  handle('plugins:delete-custom-category', (_e, id: string) => {
+    const res = pluginStore.deleteCustomCategory(id)
+    publishPluginCatalogChange()
+    return res
+  })
+  handle('plugins:set-plugin-custom-categories', (_e, pluginId: string, categoryIds: string[]) => {
+    const next = pluginStore.setPluginCustomCategories(pluginId, categoryIds)
+    publishPluginCatalogChange()
+    return next
+  })
+  handle('plugins:set-custom-category-plugins', (_e, categoryId: string, pluginIds: string[]) => {
+    const next = pluginStore.setCustomCategoryPlugins(categoryId, pluginIds)
+    publishPluginCatalogChange()
+    return next
+  })
+  handle('app:open-home', (e) => {
+    const senderEntry = findStandalonePluginEntryBySender(e.sender)
+    ensureMainWindow(true)
+    sendMenuActionToMainWindow('open-home')
+    if (senderEntry && senderEntry.pluginId === '__plugin-center__') {
+      hideStandalonePluginWindow(senderEntry)
+    }
+    return true
+  })
   handle('plugins:install-dialog', async (e) => {
     const parentWin =
       BrowserWindow.fromWebContents(e.sender) ??
@@ -6516,8 +6609,29 @@ function registerIpcHandlers(): void {
   )
   handle('plugins:uninstall', (_e, id: string) => {
     const next = pluginStore.uninstallPlugin(id)
+    configStore.clearWebToolCredentialsForPlugin(id)
+    const openEntry = standalonePluginWindows.get(id)
+    if (openEntry && !openEntry.win.isDestroyed()) {
+      destroyStandalonePluginWindow(openEntry, { silent: true })
+    }
     publishPluginCatalogChange()
     return next
+  })
+  handle('plugins:batch-action', (_e, pluginIds: string[], action: PluginBatchAction) => {
+    const res = pluginStore.batchPluginAction(pluginIds, action)
+    if (res.uninstalledIds && res.uninstalledIds.length > 0) {
+      for (const id of res.uninstalledIds) {
+        configStore.clearWebToolCredentialsForPlugin(id)
+        const openEntry = standalonePluginWindows.get(id)
+        if (openEntry && !openEntry.win.isDestroyed()) {
+          destroyStandalonePluginWindow(openEntry, { silent: true })
+        }
+      }
+    }
+    if (res.affected > 0) {
+      publishPluginCatalogChange()
+    }
+    return res
   })
   handle('plugins:list-registries', () => pluginStore.listRegistries())
   handle('plugins:add-registry', (_e, name: string, url: string) =>
@@ -6647,6 +6761,14 @@ function registerIpcHandlers(): void {
         },
         15_000
       )
+  )
+  handle(
+    'workbench:folder-search-prewarm',
+    async (e, directory: string | null): Promise<boolean> => {
+      requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+      const { prewarmFolderSearchScope } = await import('./plugins/folderSearchService')
+      return prewarmFolderSearchScope(typeof directory === 'string' && directory.trim() ? directory : null)
+    }
   )
   handle('workbench:folder-search-quick-scopes', async (e): Promise<FolderSearchQuickScope[]> => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
@@ -7682,7 +7804,19 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         return
       }
       try {
-        entry.webToolView = new WebToolView(entry.win, plugin.manifest.webUrl)
+        entry.webToolView = new WebToolView(entry.win, plugin.manifest.webUrl, {
+          pluginId: entry.pluginId,
+          credentialBridge: {
+            findAutoFill: (pluginId, origin) =>
+              configStore.findAutoFillWebToolCredential(pluginId, origin),
+            hasMatching: (pluginId, origin, username, password) =>
+              configStore.hasMatchingWebToolCredential(pluginId, origin, username, password),
+            save: (input) => {
+              configStore.upsertWebToolCredential(input)
+              return true
+            }
+          }
+        })
       } catch (error) {
         console.warn('[WebTool] Failed to create the browser view:', error)
         e.sender.send('web-tool:state', { status: 'error', message: '无法创建网页视图' })
@@ -7759,6 +7893,40 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     return closed
   })
+  handle('web-tool:list-credentials', (_e, pluginId: string, origin?: string) =>
+    typeof pluginId === 'string' ? configStore.listWebToolCredentials(pluginId, origin) : []
+  )
+  handle('web-tool:save-credential', (_e, input: WebToolCredentialUpsertInput) =>
+    configStore.upsertWebToolCredential(input)
+  )
+  handle(
+    'web-tool:delete-credential',
+    (_e, credentialId: string, pluginId?: string, origin?: string) =>
+      configStore.deleteWebToolCredential(credentialId, pluginId, origin)
+  )
+  handle('web-tool:fill-credential', async (e, credentialId: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    const view = entry?.webToolView
+    if (!entry || !view || view.isLocalHtml) return false
+    const cred = configStore.getDecryptedWebToolCredential(String(credentialId ?? ''))
+    if (!cred || cred.pluginId !== entry.pluginId) return false
+    return view.fillCredentials(cred.username, cred.password, cred.origin, false)
+  })
+  handle('web-tool:capture-form-credential', async (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view || view.isLocalHtml) return null
+    return view.readLiveFormCredentials()
+  })
+  handle('web-tool:confirm-pending-credential', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view || view.isLocalHtml) return { ok: false, error: '当前网页视图不可用' }
+    return view.confirmPendingCredential()
+  })
+  handle('web-tool:dismiss-pending-credential', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    view?.dismissPendingCredential()
+    return true
+  })
   handle('plugin-window:get-init-state', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry) return null
@@ -7778,6 +7946,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       invocationContext,
       handoff,
       plugins: pluginStore.listPlugins(),
+      customCategories: pluginStore.listCustomCategories(),
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
       visible: !entry.hidden,
@@ -9028,6 +9197,9 @@ app.on('before-quit', (event) => {
       screenshotService?.destroy()
       ocrSessionStore?.clearAllSync()
       void pluginScriptRunner.dispose()
+      void import('./plugins/folderSearchService')
+        .then(({ disposeWindowsSearchWorker }) => disposeWindowsSearchWorker())
+        .catch(() => undefined)
       if (onlineWatcherTimer) {
         clearInterval(onlineWatcherTimer)
         onlineWatcherTimer = null

@@ -26,6 +26,7 @@ import {
   Network,
   Palette,
   Pin,
+  Plus,
   Puzzle,
   QrCode,
   ScanText,
@@ -41,16 +42,25 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory, PluginMove } from '@shared/types'
+import { PLUGIN_WORKBENCH_GUIDE } from '../../data/pageGuides'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading, useToast } from '../../ui'
+import { PageGuide } from '../../ui/PageGuide'
+import { usePluginCustomCategories } from '../../hooks/usePluginCustomCategories'
 import { useRunningWebTools } from '../../hooks/useRunningWebTools'
 import { usePref } from '../../utils/prefs'
-import { usePluginCardInteractions, usePluginPrewarm, type PluginCardActions } from '../PluginCardInteractions'
+import { PluginCategoryManagerDialog } from '../PluginCategoryManagerDialog'
+import {
+  PLUGIN_DRAG_TYPE,
+  usePluginCardInteractions,
+  usePluginPrewarm,
+  type PluginCardActions
+} from '../PluginCardInteractions'
 import { PluginIcon } from '../PluginIcon'
 import './HomePluginBoard.css'
 
-type Category = 'all' | 'pinned' | PluginCategory
+type Category = 'all' | 'pinned' | PluginCategory | `custom:${string}`
 
-const categories: { value: Category; label: string }[] = [
+const defaultCategories: { value: 'all' | 'pinned' | PluginCategory; label: string }[] = [
   { value: 'all', label: '全部' },
   { value: 'pinned', label: '已固定' },
   { value: 'developer', label: '开发' },
@@ -99,9 +109,10 @@ const icons: Record<string, LucideIcon> = {
 const PAGE_SIZE = 36
 
 function columnsForWidth(width: number): number {
-  if (width >= 1160) return 5
-  if (width >= 720) return 4
-  if (width >= 480) return 3
+  if (width >= 960) return 6
+  if (width >= 760) return 5
+  if (width >= 580) return 4
+  if (width >= 440) return 3
   return 2
 }
 
@@ -130,9 +141,14 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const [searchOpen, setSearchOpen] = useState(false)
   const [showAll, setShowAll] = usePref('homePluginsExpanded')
   const [page, setPage] = useState(0)
-  const [columns, setColumns] = useState(4)
+  const [columns, setColumns] = useState(6)
   const [focusPluginId, setFocusPluginId] = useState<string | null>(null)
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false)
+  const [categoryManagerTargetId, setCategoryManagerTargetId] = useState<string | null>(null)
+  const [categoryManagerFocusPluginId, setCategoryManagerFocusPluginId] = useState<string | null>(null)
+  const [dropCategoryId, setDropCategoryId] = useState<string | null>(null)
   const toast = useToast()
+  const { customCategories } = usePluginCustomCategories(active)
   const runningWebToolIds = useRunningWebTools(active)
   const searchId = useId()
   const resultsId = useId()
@@ -171,11 +187,30 @@ export const HomePluginBoard = memo(function HomePluginBoard({
     return [...pinnedList, ...unpinnedList]
   }, [plugins])
 
+  useEffect(() => {
+    if (!category.startsWith('custom:')) return
+    const catId = category.slice('custom:'.length)
+    if (!customCategories.some((c) => c.id === catId)) {
+      setCategory('all')
+    }
+  }, [category, customCategories])
+
+  const activeCustomCategory = useMemo(() => {
+    if (!category.startsWith('custom:')) return null
+    const catId = category.slice('custom:'.length)
+    return customCategories.find((c) => c.id === catId) ?? null
+  }, [category, customCategories])
+
   const filtered = useMemo(() => {
     const search = query.trim().toLowerCase()
-    return enabled.filter(({ manifest, pinned }) => {
+    return enabled.filter(({ manifest, pinned, customCategories: pluginCats }) => {
       if (category === 'pinned' && !pinned) return false
-      if (category !== 'all' && category !== 'pinned' && manifest.category !== category) return false
+      if (category.startsWith('custom:')) {
+        const catId = category.slice('custom:'.length)
+        if (!pluginCats?.includes(catId)) return false
+      } else if (category !== 'all' && category !== 'pinned' && manifest.category !== category) {
+        return false
+      }
       return (
         !search ||
         [manifest.name, manifest.shortName, manifest.description, manifest.id].some((value) =>
@@ -217,6 +252,40 @@ export const HomePluginBoard = memo(function HomePluginBoard({
     }
   }
 
+  const handleOpenCategoryManager = (pluginId?: string, catId?: string | null) => {
+    setCategoryManagerFocusPluginId(pluginId ?? null)
+    setCategoryManagerTargetId(catId ?? activeCustomCategory?.id ?? null)
+    setCategoryManagerOpen(true)
+  }
+
+  const handleDropPluginOnCustomCategory = async (
+    event: React.DragEvent<HTMLButtonElement>,
+    catId: string,
+    catName: string
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setDropCategoryId(null)
+    const pluginId = event.dataTransfer.getData(PLUGIN_DRAG_TYPE)
+    if (!pluginId) return
+    const target = plugins.find((p) => p.manifest.id === pluginId)
+    if (!target) return
+    if (target.customCategories?.includes(catId)) {
+      toast({ kind: 'info', message: `「${target.manifest.shortName || target.manifest.name}」已在「${catName}」中` })
+      return
+    }
+    const nextCats = [...new Set([...(target.customCategories ?? []), catId])]
+    if (pluginActions.onSetPluginCustomCategories) {
+      await pluginActions.onSetPluginCustomCategories(pluginId, nextCats)
+    } else {
+      await window.api.setPluginCustomCategories(pluginId, nextCats)
+    }
+    toast({
+      kind: 'success',
+      message: `已将「${target.manifest.shortName || target.manifest.name}」加入「${catName}」`
+    })
+  }
+
   const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLButtonElement>({
     ...pluginActions,
     plugins: filtered,
@@ -224,6 +293,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
     canDrag: visiblePlugins.length > 1,
     onOpenPlugin,
     onMovePlugin: movePlugin,
+    customCategories,
+    onManageCategories: (pluginId) => handleOpenCategoryManager(pluginId),
     runningWebToolIds,
     onDestroyWebTool: handleDestroyWebTool
   })
@@ -366,10 +437,18 @@ export const HomePluginBoard = memo(function HomePluginBoard({
           >
             <span>快捷键</span>
           </Button>
+          <PageGuide
+            guide={PLUGIN_WORKBENCH_GUIDE}
+            active={active}
+            size="sm"
+            text="操作指引"
+            className="mv-home-plugin-help"
+          />
           <Button
             variant="link"
             size="sm"
             className="mv-home-plugin-center h-7 px-1.5 -mr-1.5 gap-1"
+            data-guide-target="home-plugin-center"
             onClick={onOpenPluginCenter}
             onPointerEnter={(event) => {
               if (event.pointerType === 'mouse') {
@@ -385,8 +464,13 @@ export const HomePluginBoard = memo(function HomePluginBoard({
 
       {enabled.length > 0 && (
         <div className="mv-home-plugins-controls">
-          <div className="mv-home-plugins-categories" role="group" aria-label="插件分类">
-            {categories.map((item) => (
+          <div
+            data-guide-target="home-plugin-categories"
+            className="mv-home-plugins-categories"
+            role="group"
+            aria-label="插件分类"
+          >
+            {defaultCategories.map((item) => (
               <button
                 type="button"
                 key={item.value}
@@ -401,6 +485,51 @@ export const HomePluginBoard = memo(function HomePluginBoard({
                 <span>{item.label}</span>
               </button>
             ))}
+            {customCategories.map((cat) => {
+              const value = `custom:${cat.id}` as const
+              return (
+                <button
+                  type="button"
+                  key={cat.id}
+                  data-composite-row
+                  data-custom-category-id={cat.id}
+                  data-category-drop={dropCategoryId === cat.id ? 'true' : undefined}
+                  title={`自定义分类「${cat.name}」（可拖入插件卡片归类，右键管理）`}
+                  className="mv-home-plugin-filter mv-keyboard-focus"
+                  aria-pressed={category === value}
+                  onClick={() => {
+                    setCategory(value)
+                    setPage(0)
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    handleOpenCategoryManager(undefined, cat.id)
+                  }}
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes(PLUGIN_DRAG_TYPE)) return
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'copy'
+                    if (dropCategoryId !== cat.id) setDropCategoryId(cat.id)
+                  }}
+                  onDragLeave={() => {
+                    if (dropCategoryId === cat.id) setDropCategoryId(null)
+                  }}
+                  onDrop={(e) => void handleDropPluginOnCustomCategory(e, cat.id, cat.name)}
+                >
+                  <span>{cat.name}</span>
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className="mv-home-plugin-filter-manage mv-keyboard-focus"
+              aria-label="管理自定义分类"
+              title="新建或管理自定义分类"
+              onClick={() => handleOpenCategoryManager()}
+            >
+              <Plus size={12} strokeWidth={2} aria-hidden="true" />
+              <span>{customCategories.length > 0 ? '管理' : '自定义分类'}</span>
+            </button>
           </div>
           {!loading &&
             (query.trim() || category !== 'all' ? (
@@ -515,7 +644,22 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       ) : (
         <div className="mv-home-plugins-empty">
           <Puzzle size={18} strokeWidth={1.75} aria-hidden="true" />
-          <p>{category === 'pinned' && !query.trim() ? '暂无已固定的工具' : '没有匹配的工具'}</p>
+          <p>
+            {activeCustomCategory && !query.trim()
+              ? `分类「${activeCustomCategory.name}」还没有工具`
+              : category === 'pinned' && !query.trim()
+                ? '暂无已固定的工具'
+                : '没有匹配的工具'}
+          </p>
+          {activeCustomCategory && !query.trim() && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => handleOpenCategoryManager(undefined, activeCustomCategory.id)}
+            >
+              添加工具到此分类
+            </Button>
+          )}
           <Button
             variant="plain"
             size="sm"
@@ -552,6 +696,18 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         </div>
       )}
       {menu}
+      <PluginCategoryManagerDialog
+        open={categoryManagerOpen}
+        categories={customCategories}
+        plugins={plugins}
+        initialCategoryId={categoryManagerTargetId}
+        focusPluginId={categoryManagerFocusPluginId}
+        onClose={() => setCategoryManagerOpen(false)}
+        onSelectCategory={(catId) => {
+          setCategory(`custom:${catId}`)
+          setPage(0)
+        }}
+      />
     </section>
   )
 })

@@ -29,6 +29,10 @@ import type {
 } from '../../shared/types'
 import type { UpdatePreferences } from '../../shared/updateTypes'
 import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
+import type {
+  WebToolCredentialSummary,
+  WebToolCredentialUpsertInput
+} from '../../shared/workbenchTypes'
 import { MEMORY_POLICY_PROFILES } from './memoryManager'
 
 export interface HistoryRetentionConfig {
@@ -89,6 +93,18 @@ interface PersistedVaultGitConfig {
   gitBinaryPath: string
 }
 
+interface PersistedWebToolCredential {
+  id: string
+  pluginId: string
+  origin: string
+  label?: string
+  username: string
+  encryptedPassword: string
+  passwordEncryptedWithOs: boolean
+  autoFill: boolean
+  updatedAt: number
+}
+
 interface PersistedAppConfig {
   currentVaultPath: string | null
   recentVaults: string[]
@@ -113,6 +129,7 @@ interface PersistedAppConfig {
   }
   memoryPolicy?: MemoryPolicy
   webToolKeepAliveIds?: string[]
+  webToolCredentials?: PersistedWebToolCredential[]
   historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
   privacyNetwork?: PrivacyNetworkConfig
@@ -161,6 +178,55 @@ function sanitizeSavedModels(models: unknown, currentModel?: string): string[] {
   }
   if (currentModel) push(currentModel)
   return out.slice(0, 64)
+}
+
+function normalizeWebCredentialOrigin(raw: string): string {
+  const parsed = URL.parse(String(raw ?? '').trim())
+  if (
+    !parsed ||
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password
+  ) {
+    throw new Error('仅支持为 http:// 或 https:// 在线网站保存账号密码')
+  }
+  return parsed.origin.toLowerCase()
+}
+
+function sanitizePersistedWebToolCredentials(raw: unknown): PersistedWebToolCredential[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: PersistedWebToolCredential[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Partial<PersistedWebToolCredential>
+    const id = typeof obj.id === 'string' ? obj.id.trim() : ''
+    const pluginId = typeof obj.pluginId === 'string' ? obj.pluginId.trim() : ''
+    const username = typeof obj.username === 'string' ? obj.username.trim() : ''
+    const encryptedPassword = typeof obj.encryptedPassword === 'string' ? obj.encryptedPassword : ''
+    if (!id || !pluginId || !username || !encryptedPassword || seen.has(id)) continue
+    let origin = ''
+    try {
+      origin = normalizeWebCredentialOrigin(String(obj.origin ?? ''))
+    } catch {
+      continue
+    }
+    seen.add(id)
+    out.push({
+      id,
+      pluginId,
+      origin,
+      label: typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 40) : undefined,
+      username: username.slice(0, 200),
+      encryptedPassword,
+      passwordEncryptedWithOs: Boolean(obj.passwordEncryptedWithOs),
+      autoFill: obj.autoFill !== false,
+      updatedAt: typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : 0
+    })
+    if (out.length >= 200) break
+  }
+  return out
 }
 
 export function defaultGitConfig(): GitConfig {
@@ -250,6 +316,7 @@ export class ConfigStore {
                 )
               )
             : [],
+          webToolCredentials: sanitizePersistedWebToolCredentials(parsed.webToolCredentials),
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
           vaultGitConfigs: parsed.vaultGitConfigs || {}
         },
@@ -350,6 +417,208 @@ export class ConfigStore {
       this.save()
     }
     return keepAlive
+  }
+
+  private toWebCredentialSummary(item: PersistedWebToolCredential): WebToolCredentialSummary {
+    return {
+      id: item.id,
+      pluginId: item.pluginId,
+      origin: item.origin,
+      label: item.label,
+      username: item.username,
+      hasPassword: Boolean(item.encryptedPassword && item.passwordEncryptedWithOs),
+      autoFill: item.autoFill,
+      updatedAt: item.updatedAt
+    }
+  }
+
+  public listWebToolCredentials(pluginId: string, origin?: string): WebToolCredentialSummary[] {
+    const cleanPluginId = pluginId.trim()
+    if (!cleanPluginId) return []
+    let normOrigin: string | null = null
+    if (origin && origin.trim()) {
+      try {
+        normOrigin = normalizeWebCredentialOrigin(origin)
+      } catch {
+        return []
+      }
+    }
+    const list = this.data.webToolCredentials ?? []
+    return list
+      .filter((item) => item.pluginId === cleanPluginId && (!normOrigin || item.origin === normOrigin))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((item) => this.toWebCredentialSummary(item))
+  }
+
+  public getDecryptedWebToolCredential(credentialId: string): {
+    id: string
+    pluginId: string
+    origin: string
+    username: string
+    password: string
+    autoFill: boolean
+  } | null {
+    const entry = (this.data.webToolCredentials ?? []).find((c) => c.id === credentialId)
+    if (!entry || !entry.encryptedPassword || !entry.passwordEncryptedWithOs) return null
+    if (!this.crypto.isAvailable()) return null
+    try {
+      const password = this.crypto.decrypt(entry.encryptedPassword)
+      if (!password) return null
+      return {
+        id: entry.id,
+        pluginId: entry.pluginId,
+        origin: entry.origin,
+        username: entry.username,
+        password,
+        autoFill: entry.autoFill
+      }
+    } catch {
+      return null
+    }
+  }
+
+  public findAutoFillWebToolCredential(
+    pluginId: string,
+    origin: string
+  ): { id: string; pluginId: string; origin: string; username: string; password: string } | null {
+    let normOrigin: string
+    try {
+      normOrigin = normalizeWebCredentialOrigin(origin)
+    } catch {
+      return null
+    }
+    const matches = (this.data.webToolCredentials ?? [])
+      .filter((c) => c.pluginId === pluginId && c.origin === normOrigin && c.autoFill)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+    for (const candidate of matches) {
+      const dec = this.getDecryptedWebToolCredential(candidate.id)
+      if (dec) return dec
+    }
+    return null
+  }
+
+  public hasMatchingWebToolCredential(
+    pluginId: string,
+    origin: string,
+    username: string,
+    password: string
+  ): { matched: boolean; existingId?: string } {
+    let normOrigin: string
+    try {
+      normOrigin = normalizeWebCredentialOrigin(origin)
+    } catch {
+      return { matched: false }
+    }
+    const cleanUser = username.trim()
+    const existing = (this.data.webToolCredentials ?? []).find(
+      (c) => c.pluginId === pluginId && c.origin === normOrigin && c.username === cleanUser
+    )
+    if (!existing) return { matched: false }
+    const dec = this.getDecryptedWebToolCredential(existing.id)
+    if (dec && dec.password === password) {
+      return { matched: true, existingId: existing.id }
+    }
+    return { matched: false, existingId: existing.id }
+  }
+
+  public upsertWebToolCredential(input: WebToolCredentialUpsertInput): {
+    saved: WebToolCredentialSummary
+    credentials: WebToolCredentialSummary[]
+  } {
+    const pluginId = String(input.pluginId ?? '').trim()
+    if (!pluginId) throw new Error('插件标识无效')
+    const origin = normalizeWebCredentialOrigin(input.origin)
+    const username = String(input.username ?? '').trim().slice(0, 200)
+    if (!username) throw new Error('请输入登录账号')
+    const label =
+      typeof input.label === 'string' && input.label.trim()
+        ? input.label.trim().slice(0, 40)
+        : undefined
+    const list = [...(this.data.webToolCredentials ?? [])]
+    const existingIdx = list.findIndex(
+      (item) =>
+        (input.id && item.id === input.id && item.pluginId === pluginId) ||
+        (item.pluginId === pluginId && item.origin === origin && item.username === username)
+    )
+    const now = Date.now()
+
+    if (existingIdx >= 0) {
+      const prev = list[existingIdx]
+      let encryptedPassword = prev.encryptedPassword
+      let passwordEncryptedWithOs = prev.passwordEncryptedWithOs
+      if (typeof input.password === 'string' && input.password.length > 0) {
+        if (!this.crypto.isAvailable()) {
+          throw new Error('系统安全存储不可用，无法安全保存网页密码')
+        }
+        encryptedPassword = this.crypto.encrypt(input.password)
+        passwordEncryptedWithOs = true
+      }
+      const next: PersistedWebToolCredential = {
+        ...prev,
+        origin,
+        username,
+        label: input.label !== undefined ? label : prev.label,
+        encryptedPassword,
+        passwordEncryptedWithOs,
+        autoFill: input.autoFill !== undefined ? Boolean(input.autoFill) : prev.autoFill,
+        updatedAt: now
+      }
+      list[existingIdx] = next
+      this.data.webToolCredentials = list
+      this.save()
+      return {
+        saved: this.toWebCredentialSummary(next),
+        credentials: this.listWebToolCredentials(pluginId, origin)
+      }
+    }
+
+    if (!input.password || input.password.length === 0) {
+      throw new Error('请输入登录密码')
+    }
+    if (!this.crypto.isAvailable()) {
+      throw new Error('系统安全存储不可用，无法安全保存网页密码')
+    }
+    const created: PersistedWebToolCredential = {
+      id: `wcred-${crypto.randomUUID().slice(0, 12)}`,
+      pluginId,
+      origin,
+      label,
+      username,
+      encryptedPassword: this.crypto.encrypt(input.password),
+      passwordEncryptedWithOs: true,
+      autoFill: input.autoFill !== false,
+      updatedAt: now
+    }
+    const nextList = [created, ...list].slice(0, 200)
+    this.data.webToolCredentials = nextList
+    this.save()
+    return {
+      saved: this.toWebCredentialSummary(created),
+      credentials: this.listWebToolCredentials(pluginId, origin)
+    }
+  }
+
+  public deleteWebToolCredential(
+    credentialId: string,
+    pluginId?: string,
+    origin?: string
+  ): WebToolCredentialSummary[] {
+    const prev = this.data.webToolCredentials ?? []
+    const next = prev.filter((item) => item.id !== credentialId)
+    if (next.length !== prev.length) {
+      this.data.webToolCredentials = next
+      this.save()
+    }
+    return pluginId ? this.listWebToolCredentials(pluginId, origin) : []
+  }
+
+  public clearWebToolCredentialsForPlugin(pluginId: string): void {
+    const prev = this.data.webToolCredentials ?? []
+    const next = prev.filter((item) => item.pluginId !== pluginId)
+    if (next.length !== prev.length) {
+      this.data.webToolCredentials = next
+      this.save()
+    }
   }
 
   public getAppConfig(): AppConfig {

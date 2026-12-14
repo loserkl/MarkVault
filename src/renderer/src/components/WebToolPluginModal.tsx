@@ -7,23 +7,33 @@ import {
   BookmarkPlus,
   Check,
   Copy,
+  Eye,
+  EyeOff,
   FileCode2,
   FileInput,
   FilePlus2,
   FolderOpen,
   Globe,
+  KeyRound,
   Loader2,
   Power,
   RotateCw,
+  ShieldCheck,
+  Trash2,
   X,
   Zap
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import type { PluginHandoffPayload, WebToolPageState } from '@shared/workbenchTypes'
-import { formatLocalHtmlDisplayPath, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
+import type {
+  PluginHandoffPayload,
+  WebToolCredentialPrompt,
+  WebToolCredentialSummary,
+  WebToolPageState
+} from '@shared/workbenchTypes'
+import { formatLocalHtmlDisplayPath, isHttpWebUrl, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
 import { getWebToolActionMeta } from '@shared/webToolActions'
-import { Button, IconButton, PluginSheet, StandalonePluginContext } from '../ui'
+import { Button, IconButton, PluginSheet, StandalonePluginContext, Switch } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { WebToolActionDrawer } from './WebToolActionDrawer'
@@ -76,6 +86,16 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const [keepAlive, setKeepAlive] = useState(false)
+  const [credOpen, setCredOpen] = useState(false)
+  const [savedCredentials, setSavedCredentials] = useState<WebToolCredentialSummary[]>([])
+  const [credentialPrompt, setCredentialPrompt] = useState<WebToolCredentialPrompt | null>(null)
+  const [credUsername, setCredUsername] = useState('')
+  const [credPassword, setCredPassword] = useState('')
+  const [credLabel, setCredLabel] = useState('')
+  const [credAutoFill, setCredAutoFill] = useState(true)
+  const [credShowPwd, setCredShowPwd] = useState(false)
+  const [credSaving, setCredSaving] = useState(false)
+  const [credError, setCredError] = useState('')
   const viewportRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<number | null>(null)
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
@@ -87,6 +107,40 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }, [])
 
   useLayoutEffect(() => window.api.onWebToolState(setPageState), [])
+
+  useEffect(() => {
+    return window.api?.onWebToolCredentialPrompt?.((prompt) => {
+      setCredentialPrompt(prompt)
+    })
+  }, [])
+
+  const currentHttpOrigin = (() => {
+    const candidate = pageState.url ?? displayPlugin?.webUrl ?? ''
+    if (!isHttpWebUrl(candidate)) return ''
+    try {
+      return new URL(candidate).origin.toLowerCase()
+    } catch {
+      return ''
+    }
+  })()
+
+  useEffect(() => {
+    const id = displayPlugin?.id
+    if (!id || !currentHttpOrigin) {
+      setSavedCredentials([])
+      return
+    }
+    let active = true
+    void window.api
+      ?.listWebToolCredentials?.(id, currentHttpOrigin)
+      .then((list) => {
+        if (active && Array.isArray(list)) setSavedCredentials(list)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [displayPlugin?.id, currentHttpOrigin])
 
   useEffect(() => {
     const id = displayPlugin?.id
@@ -172,6 +226,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
 
   const openDedicatedDrawer = async () => {
     setSaveOpen(false)
+    setCredOpen(false)
     let liveUrl = address
     let liveTitle = pageState.title?.trim() || displayPlugin.name
     try {
@@ -187,6 +242,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
 
   const openSavePanel = async () => {
     setActionDrawerOpen(false)
+    setCredOpen(false)
     setSaveError('')
     let liveUrl = address
     let liveTitle = pageState.title?.trim() || displayPlugin.name
@@ -340,6 +396,146 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     void window.api?.destroyWebTool?.()
   }
 
+  const refreshCredentials = async () => {
+    if (!displayPlugin?.id || !currentHttpOrigin) return
+    try {
+      const list = await window.api?.listWebToolCredentials?.(displayPlugin.id, currentHttpOrigin)
+      if (Array.isArray(list)) setSavedCredentials(list)
+    } catch {
+      // ignore
+    }
+  }
+
+  const toggleCredentialPanel = () => {
+    if (credOpen) {
+      setCredOpen(false)
+      return
+    }
+    setSaveOpen(false)
+    setActionDrawerOpen(false)
+    setCredError('')
+    setCredShowPwd(false)
+    setCredOpen(true)
+    void refreshCredentials()
+  }
+
+  const handleCaptureLiveForm = async () => {
+    setCredError('')
+    try {
+      const live = await window.api?.captureWebToolFormCredential?.()
+      if (!live || (!live.username && !live.password)) {
+        setCredError('未在当前页面检测到已填写的登录表单，可手动输入后保存')
+        return
+      }
+      if (live.username) setCredUsername(live.username)
+      if (live.password) setCredPassword(live.password)
+      onToast?.('已读取当前页面的登录表单内容，核对后点击保存即可', 'info')
+    } catch {
+      setCredError('读取页面表单失败，请手动输入账号密码')
+    }
+  }
+
+  const handleSaveCredential = async () => {
+    if (!displayPlugin?.id || !currentHttpOrigin || credSaving) return
+    const username = credUsername.trim()
+    if (!username) {
+      setCredError('请输入登录账号')
+      return
+    }
+    if (!credPassword) {
+      setCredError('请输入登录密码')
+      return
+    }
+    setCredError('')
+    setCredSaving(true)
+    try {
+      const res = await window.api.saveWebToolCredential({
+        pluginId: displayPlugin.id,
+        origin: currentHttpOrigin,
+        label: credLabel.trim() || undefined,
+        username,
+        password: credPassword,
+        autoFill: credAutoFill
+      })
+      setSavedCredentials(res.credentials)
+      setCredUsername('')
+      setCredPassword('')
+      setCredLabel('')
+      setCredShowPwd(false)
+      onToast?.(`已加密保存账号「${username}」（下次打开自动填充）`, 'success')
+    } catch (err) {
+      setCredError(err instanceof Error ? err.message : '保存账号密码失败')
+    } finally {
+      setCredSaving(false)
+    }
+  }
+
+  const handleFillCredential = async (cred: WebToolCredentialSummary) => {
+    try {
+      const filled = await window.api?.fillWebToolCredential?.(cred.id)
+      if (filled) {
+        onToast?.(`已自动填入账号「${cred.username}」`, 'success')
+        setCredOpen(false)
+      } else {
+        onToast?.('当前页面未找到可填入的登录密码框', 'info')
+      }
+    } catch {
+      onToast?.('填入账号密码失败', 'error')
+    }
+  }
+
+  const handleToggleCredAutoFill = async (cred: WebToolCredentialSummary, nextAutoFill: boolean) => {
+    if (!displayPlugin?.id || !currentHttpOrigin) return
+    try {
+      const res = await window.api.saveWebToolCredential({
+        id: cred.id,
+        pluginId: displayPlugin.id,
+        origin: cred.origin,
+        username: cred.username,
+        autoFill: nextAutoFill
+      })
+      setSavedCredentials(res.credentials)
+    } catch {
+      onToast?.('更新自动填充设置失败', 'error')
+    }
+  }
+
+  const handleDeleteCredential = async (cred: WebToolCredentialSummary) => {
+    if (!displayPlugin?.id) return
+    try {
+      const next = await window.api.deleteWebToolCredential(
+        cred.id,
+        displayPlugin.id,
+        currentHttpOrigin || undefined
+      )
+      setSavedCredentials(next)
+      onToast?.(`已移除已存账号「${cred.username}」`, 'info')
+    } catch {
+      onToast?.('删除已存账号失败', 'error')
+    }
+  }
+
+  const handleConfirmPendingCredential = async () => {
+    try {
+      const res = await window.api?.confirmPendingWebToolCredential?.()
+      setCredentialPrompt(null)
+      if (res?.ok) {
+        await refreshCredentials()
+        onToast?.(`已加密记住账号「${res.username ?? ''}」（仅当前站点自动填充）`, 'success')
+      } else if (res?.error) {
+        onToast?.(res.error, 'error')
+      }
+    } catch {
+      setCredentialPrompt(null)
+      onToast?.('保存账号密码失败', 'error')
+    }
+  }
+
+  const handleDismissPendingCredential = () => {
+    setCredentialPrompt(null)
+    void window.api?.dismissPendingWebToolCredential?.()
+  }
+
   return (
     <PluginSheet
       pluginId={displayPlugin.id}
@@ -399,6 +595,21 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
           )}
+          {!isLocalHtml && currentHttpOrigin && (
+            <IconButton
+              size="xs"
+              active={credOpen || savedCredentials.length > 0}
+              data-web-tool-credentials
+              label={
+                savedCredentials.length > 0
+                  ? `账号密码记忆（已存 ${savedCredentials.length} 个账号，系统钥匙串加密）`
+                  : '记忆并自动填充登录账号密码（系统钥匙串加密）'
+              }
+              onClick={toggleCredentialPanel}
+            >
+              <KeyRound className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
           {dedicatedAction && (
             <Button
               size="xs"
@@ -449,6 +660,189 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             </IconButton>
           )}
         </div>
+
+        {!isLocalHtml && credentialPrompt && (
+          <div
+            data-web-tool-credential-prompt
+            className="shrink-0 border-b border-accent/30 bg-accent-soft/50 px-3 py-2 flex items-center justify-between gap-2 flex-wrap text-caption"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <KeyRound className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+              <span className="text-primary truncate">
+                {credentialPrompt.isUpdate
+                  ? `是否更新 ${credentialPrompt.origin} 账号「${credentialPrompt.username}」的已存密码？`
+                  : `是否记住 ${credentialPrompt.origin} 的账号「${credentialPrompt.username}」？`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button size="xs" variant="plain" onClick={handleDismissPendingCredential}>
+                暂不
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => void handleConfirmPendingCredential()}
+              >
+                {credentialPrompt.isUpdate ? '更新密码' : '记住账号密码'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {!isLocalHtml && credOpen && currentHttpOrigin && (
+          <div className="shrink-0 border-b border-separator bg-list/70 dark:bg-sidebar/60 px-3 py-2.5 space-y-2.5 text-caption">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-semibold text-primary">账号密码记忆</span>
+                <span className="font-mono text-tertiary truncate">{currentHttpOrigin}</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-success-soft text-success">
+                  <ShieldCheck className="w-3 h-3" strokeWidth={2} />
+                  系统钥匙串加密
+                </span>
+              </div>
+              <IconButton size="xs" label="关闭账号密码面板" onClick={() => setCredOpen(false)}>
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+
+            {savedCredentials.length > 0 && (
+              <div className="space-y-1.5">
+                {savedCredentials.map((cred) => (
+                  <div
+                    key={cred.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-separator/80 bg-window px-2.5 py-1.5"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-medium text-primary truncate">{cred.username}</span>
+                      {cred.label && (
+                        <span className="px-1.5 py-[1px] rounded-sm bg-subtle text-tertiary shrink-0">
+                          {cred.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
+                        <span>自动填充</span>
+                        <Switch
+                          checked={cred.autoFill}
+                          onChange={(next) => void handleToggleCredAutoFill(cred, next)}
+                          aria-label={`为账号 ${cred.username} 开启或关闭自动填充`}
+                        />
+                      </label>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => void handleFillCredential(cred)}
+                      >
+                        立即填入
+                      </Button>
+                      <IconButton
+                        size="xs"
+                        danger
+                        label={`删除已存账号 ${cred.username}`}
+                        onClick={() => void handleDeleteCredential(cred)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {credError && (
+              <div className="rounded-md border border-danger/40 bg-danger-soft/60 px-2.5 py-1.5 text-danger">
+                {credError}
+              </div>
+            )}
+
+            <form
+              className="space-y-2 pt-0.5"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void handleSaveCredential()
+              }}
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <label className="flex flex-col gap-1 min-w-0">
+                  <span className="text-secondary">账号 / 用户名 *</span>
+                  <input
+                    type="text"
+                    value={credUsername}
+                    onChange={(e) => {
+                      setCredUsername(e.target.value)
+                      setCredError('')
+                    }}
+                    placeholder="输入登录账号"
+                    className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 min-w-0">
+                  <span className="text-secondary">密码 *</span>
+                  <div className="relative flex items-center">
+                    <input
+                      type={credShowPwd ? 'text' : 'password'}
+                      value={credPassword}
+                      onChange={(e) => {
+                        setCredPassword(e.target.value)
+                        setCredError('')
+                      }}
+                      placeholder="输入登录密码"
+                      className="w-full h-7 pl-2 pr-7 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
+                    />
+                    <button
+                      type="button"
+                      aria-label={credShowPwd ? '隐藏密码' : '显示密码'}
+                      onClick={() => setCredShowPwd((v) => !v)}
+                      className="absolute right-1.5 text-tertiary hover:text-primary"
+                    >
+                      {credShowPwd ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </label>
+                <label className="flex flex-col gap-1 min-w-0">
+                  <span className="text-secondary">备注（可选）</span>
+                  <input
+                    type="text"
+                    value={credLabel}
+                    maxLength={40}
+                    onChange={(e) => setCredLabel(e.target.value)}
+                    placeholder="如：生产账号 / 测试"
+                    className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
+                  <Switch
+                    checked={credAutoFill}
+                    onChange={setCredAutoFill}
+                    aria-label="打开此站点时自动填充"
+                  />
+                  <span>打开此站点时自动填充</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => void handleCaptureLiveForm()}
+                  >
+                    从当前页表单读取
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="xs"
+                    variant="primary"
+                    disabled={credSaving}
+                  >
+                    {credSaving ? '保存中…' : '加密保存'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
+        )}
 
         {actionDrawerOpen && dedicatedAction && (
           <WebToolActionDrawer

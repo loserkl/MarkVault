@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -65,9 +65,13 @@ import type {
   PinnedScreenshotDetail,
   PinnedScreenshotSummary,
   PinnedScreenshotUpdate,
+  PluginBatchAction,
+  PluginBatchActionResult,
+  PluginCustomCategory,
   PluginManifest,
   PluginMove,
   PluginRegistrySource,
+  PluginRepeatShortcutBehavior,
   PluginUsageSnapshot,
   PublishTheme,
   RecoveryDraftEntry,
@@ -115,6 +119,8 @@ export const api = {
     optionsOrForce?: FolderSearchOptions | boolean
   ): Promise<PathSearchResult> =>
     ipcRenderer.invoke('workbench:folder-search', query, directory, optionsOrForce),
+  prewarmFolderSearchScope: (directory: string | null): Promise<boolean> =>
+    ipcRenderer.invoke('workbench:folder-search-prewarm', directory),
   getFolderSearchQuickScopes: (): Promise<FolderSearchQuickScope[]> =>
     ipcRenderer.invoke('workbench:folder-search-quick-scopes'),
   openWorkbenchSearchTerminal: (entryPath: string): Promise<boolean> =>
@@ -701,8 +707,35 @@ export const api = {
   movePlugin: (move: PluginMove): Promise<InstalledPluginRecord[]> => ipcRenderer.invoke('plugins:move', move),
   setPluginState: (
     id: string,
-    patch: { enabled?: boolean; pinned?: boolean }
+    patch: {
+      enabled?: boolean
+      pinned?: boolean
+      repeatShortcutBehavior?: PluginRepeatShortcutBehavior
+    }
   ): Promise<InstalledPluginRecord[]> => ipcRenderer.invoke('plugins:set-state', id, patch),
+  listPluginCustomCategories: (): Promise<PluginCustomCategory[]> =>
+    ipcRenderer.invoke('plugins:list-custom-categories'),
+  createPluginCustomCategory: (
+    name: string
+  ): Promise<{ category: PluginCustomCategory; categories: PluginCustomCategory[] }> =>
+    ipcRenderer.invoke('plugins:create-custom-category', name),
+  renamePluginCustomCategory: (id: string, name: string): Promise<PluginCustomCategory[]> =>
+    ipcRenderer.invoke('plugins:rename-custom-category', id, name),
+  deletePluginCustomCategory: (
+    id: string
+  ): Promise<{ categories: PluginCustomCategory[]; plugins: InstalledPluginRecord[] }> =>
+    ipcRenderer.invoke('plugins:delete-custom-category', id),
+  setPluginCustomCategories: (
+    pluginId: string,
+    categoryIds: string[]
+  ): Promise<InstalledPluginRecord[]> =>
+    ipcRenderer.invoke('plugins:set-plugin-custom-categories', pluginId, categoryIds),
+  setCustomCategoryPlugins: (
+    categoryId: string,
+    pluginIds: string[]
+  ): Promise<InstalledPluginRecord[]> =>
+    ipcRenderer.invoke('plugins:set-custom-category-plugins', categoryId, pluginIds),
+  openHomeWindow: (): Promise<boolean> => ipcRenderer.invoke('app:open-home'),
   installPluginDialog: (): Promise<{
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
@@ -726,6 +759,11 @@ export const api = {
     ipcRenderer.invoke('plugins:resolve-official-update', id, choice),
   uninstallPlugin: (id: string): Promise<InstalledPluginRecord[]> =>
     ipcRenderer.invoke('plugins:uninstall', id),
+  batchPluginAction: (
+    pluginIds: string[],
+    action: PluginBatchAction
+  ): Promise<PluginBatchActionResult> =>
+    ipcRenderer.invoke('plugins:batch-action', pluginIds, action),
   listPluginRegistries: (): Promise<PluginRegistrySource[]> =>
     ipcRenderer.invoke('plugins:list-registries'),
   addPluginRegistry: (name: string, url: string): Promise<PluginRegistrySource[]> =>
@@ -796,6 +834,44 @@ export const api = {
   destroyWebTool: (pluginId?: string): Promise<boolean> =>
     ipcRenderer.invoke('web-tool:destroy', pluginId),
   destroyAllWebTools: (): Promise<number> => ipcRenderer.invoke('web-tool:destroy-all'),
+  listWebToolCredentials: (
+    pluginId: string,
+    origin?: string
+  ): Promise<WebToolCredentialSummary[]> =>
+    ipcRenderer.invoke('web-tool:list-credentials', pluginId, origin),
+  saveWebToolCredential: (
+    input: WebToolCredentialUpsertInput
+  ): Promise<{ saved: WebToolCredentialSummary; credentials: WebToolCredentialSummary[] }> =>
+    ipcRenderer.invoke('web-tool:save-credential', input),
+  deleteWebToolCredential: (
+    credentialId: string,
+    pluginId?: string,
+    origin?: string
+  ): Promise<WebToolCredentialSummary[]> =>
+    ipcRenderer.invoke('web-tool:delete-credential', credentialId, pluginId, origin),
+  fillWebToolCredential: (credentialId: string): Promise<boolean> =>
+    ipcRenderer.invoke('web-tool:fill-credential', credentialId),
+  captureWebToolFormCredential: (): Promise<{
+    origin: string
+    username: string
+    password: string
+  } | null> => ipcRenderer.invoke('web-tool:capture-form-credential'),
+  confirmPendingWebToolCredential: (): Promise<{
+    ok: boolean
+    origin?: string
+    username?: string
+    error?: string
+  }> => ipcRenderer.invoke('web-tool:confirm-pending-credential'),
+  dismissPendingWebToolCredential: (): Promise<boolean> =>
+    ipcRenderer.invoke('web-tool:dismiss-pending-credential'),
+  onWebToolCredentialPrompt: (
+    callback: (prompt: WebToolCredentialPrompt | null) => void
+  ): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, prompt: WebToolCredentialPrompt | null) =>
+      callback(prompt)
+    ipcRenderer.on('web-tool:credential-prompt', handler)
+    return () => ipcRenderer.removeListener('web-tool:credential-prompt', handler)
+  },
   onWebToolState: (callback: (state: WebToolPageState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: WebToolPageState) => callback(state)
     ipcRenderer.on('web-tool:state', handler)
@@ -817,6 +893,7 @@ export const api = {
     invocationContext?: PluginInvocationContext | null
     handoff?: PluginHandoffPayload | null
     plugins: InstalledPluginRecord[]
+    customCategories?: PluginCustomCategory[]
     noteAvailability: PluginNoteAvailability
     isMac: boolean
     visible: boolean

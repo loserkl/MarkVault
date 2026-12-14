@@ -1,7 +1,13 @@
 import { FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
-import type { InstalledPluginRecord, PluginManifest, PluginMove } from '@shared/types'
+import type {
+  InstalledPluginRecord,
+  PluginCustomCategory,
+  PluginManifest,
+  PluginMove,
+  PluginRepeatShortcutBehavior
+} from '@shared/types'
 import type {
   PluginHandoffPayload,
   PluginInvocationContext,
@@ -126,6 +132,7 @@ export const StandalonePluginHost: React.FC = () => {
   const confirm = useConfirm()
   const [activeId, setActiveId] = useState<string>(() => readInitialPluginId())
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
+  const [customCategories, setCustomCategories] = useState<PluginCustomCategory[]>([])
   const [loading, setLoading] = useState(true)
   const [centerModule, setCenterModule] = useState<typeof import('./PluginCenterModal') | null>(null)
   const [windowVisible, setWindowVisible] = useState(() => {
@@ -211,6 +218,7 @@ export const StandalonePluginHost: React.FC = () => {
           return
         }
         if (Array.isArray(init.plugins)) setPlugins(init.plugins)
+        if (Array.isArray(init.customCategories)) setCustomCategories(init.customCategories)
         if (!receivedNoteAvailability.current) {
           setNoteAvailability(init.noteAvailability)
         }
@@ -494,6 +502,38 @@ export const StandalonePluginHost: React.FC = () => {
     [showToast]
   )
 
+  const handleSetRepeatShortcutBehavior = useCallback(
+    async (pluginId: string, repeatShortcutBehavior: PluginRepeatShortcutBehavior) => {
+      try {
+        setPlugins(await window.api.setPluginState(pluginId, { repeatShortcutBehavior }))
+        showToast(
+          repeatShortcutBehavior === 'minimize'
+            ? '二次按快捷键将最小化该插件窗口'
+            : '二次按快捷键将关闭该插件窗口',
+          'info'
+        )
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '无法更新快捷键行为', 'error')
+      }
+    },
+    [showToast]
+  )
+
+  const handleSetPluginCustomCategories = useCallback(
+    async (pluginId: string, categoryIds: string[]) => {
+      try {
+        setPlugins(await window.api.setPluginCustomCategories(pluginId, categoryIds))
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '无法更新自定义分类', 'error')
+      }
+    },
+    [showToast]
+  )
+
+  const handleOpenHome = useCallback(() => {
+    void window.api?.openHomeWindow?.()
+  }, [])
+
   const handleMovePlugin = useCallback(async (move: PluginMove): Promise<boolean> => {
     try {
       setPlugins(await window.api.movePlugin(move))
@@ -657,10 +697,14 @@ export const StandalonePluginHost: React.FC = () => {
           open
           isMac={isMac}
           plugins={plugins}
+          initialCustomCategories={customCategories}
           onClose={handleCloseWindow}
+          onOpenHome={handleOpenHome}
           onOpenPlugin={(id) => void handleSwitchPlugin(id)}
           onToggleEnabled={handleTogglePluginEnabled}
           onTogglePinned={handleTogglePluginPinned}
+          onSetRepeatShortcutBehavior={handleSetRepeatShortcutBehavior}
+          onSetPluginCustomCategories={handleSetPluginCustomCategories}
           onMovePlugin={handleMovePlugin}
           onInstallFromFile={handleInstallFromFile}
           onInstallFromUrl={handleInstallFromUrl}

@@ -4,6 +4,34 @@ export type WebToolPageState = { url?: string; title?: string; canGoBack?: boole
   | { status: 'error'; message: string }
 )
 
+export interface WebToolCredentialSummary {
+  id: string
+  pluginId: string
+  origin: string
+  label?: string
+  username: string
+  hasPassword: boolean
+  autoFill: boolean
+  updatedAt: number
+}
+
+export interface WebToolCredentialUpsertInput {
+  id?: string
+  pluginId: string
+  origin: string
+  label?: string
+  username: string
+  password?: string
+  autoFill?: boolean
+}
+
+export interface WebToolCredentialPrompt {
+  pluginId: string
+  origin: string
+  username: string
+  isUpdate: boolean
+}
+
 export interface ApiWorkbenchRequest {
   method: string
   url: string

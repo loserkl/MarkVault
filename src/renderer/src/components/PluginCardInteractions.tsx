@@ -1,7 +1,30 @@
 // 拖拽和右键共用相对位置操作，筛选结果只确定移动目标。
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, ArrowUpToLine, Keyboard, Pin, PinOff, Power, XCircle } from 'lucide-react'
-import type { InstalledPluginRecord, PluginMove } from '@shared/types'
+import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpRight,
+  ArrowUpToLine,
+  FolderCog,
+  Keyboard,
+  Minus,
+  Pin,
+  PinOff,
+  Power,
+  Tag,
+  Trash2,
+  X,
+  XCircle
+} from 'lucide-react'
+import type {
+  InstalledPluginRecord,
+  PluginBatchAction,
+  PluginBatchActionResult,
+  PluginCustomCategory,
+  PluginMove,
+  PluginRepeatShortcutBehavior
+} from '@shared/types'
 import { MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../ui'
 import { isScrollingActive } from '../utils/spotlight'
 
@@ -9,6 +32,13 @@ export interface PluginCardActions {
   onMovePlugin: (move: PluginMove) => Promise<boolean>
   onTogglePinned: (id: string, pinned: boolean) => Promise<void>
   onToggleEnabled: (id: string, enabled: boolean) => Promise<void>
+  onSetRepeatShortcutBehavior?: (id: string, behavior: PluginRepeatShortcutBehavior) => Promise<void>
+  onSetPluginCustomCategories?: (id: string, categoryIds: string[]) => Promise<void>
+  onUninstallPlugin?: (id: string) => Promise<void>
+  onBatchPluginAction?: (
+    pluginIds: string[],
+    action: PluginBatchAction
+  ) => Promise<PluginBatchActionResult | null>
 }
 
 interface CardMenu {
@@ -23,7 +53,8 @@ interface DropTarget {
   edge: 'left' | 'right' | 'top' | 'bottom'
 }
 
-const DRAG_TYPE = 'application/x-markvault-plugin'
+export const PLUGIN_DRAG_TYPE = 'application/x-markvault-plugin'
+const DRAG_TYPE = PLUGIN_DRAG_TYPE
 const PluginShortcutDialog = lazy(() => import('./PluginShortcutDialog'))
 
 export function usePluginPrewarm(active: boolean) {
@@ -58,12 +89,16 @@ function dropTargetAtPointer(id: string, event: DragEvent<HTMLElement>): DropTar
 
 export function usePluginCardInteractions<T extends HTMLElement>({
   plugins, active, canDrag, onOpenPlugin, onMovePlugin, onTogglePinned, onToggleEnabled,
+  onSetRepeatShortcutBehavior, onSetPluginCustomCategories, onUninstallPlugin,
+  customCategories, onManageCategories,
   runningWebToolIds, onDestroyWebTool
 }: PluginCardActions & {
   plugins: readonly InstalledPluginRecord[]
   active: boolean
   canDrag: boolean
   onOpenPlugin: (id: string) => void
+  customCategories?: readonly PluginCustomCategory[]
+  onManageCategories?: (pluginId?: string) => void
   runningWebToolIds?: ReadonlySet<string>
   onDestroyWebTool?: (id: string, name: string) => void | Promise<void>
 }) {
@@ -177,6 +212,24 @@ export function usePluginCardInteractions<T extends HTMLElement>({
     if (plugin && target) void onMovePlugin({ id: plugin.manifest.id, targetId: target.manifest.id, position })
   })
 
+  const repeatBehavior: PluginRepeatShortcutBehavior =
+    plugin?.repeatShortcutBehavior === 'minimize' ? 'minimize' : 'close'
+  const showRepeatBehaviorControls = Boolean(
+    plugin && plugin.manifest.id !== 'builtin.screenshot-pin' && onSetRepeatShortcutBehavior
+  )
+  const quickCustomCategories = (customCategories ?? []).slice(0, 6)
+  const showCustomCategoryMenu = Boolean(
+    plugin && (onManageCategories || (quickCustomCategories.length > 0 && onSetPluginCustomCategories))
+  )
+
+  const togglePluginCustomCategory = (targetPlugin: InstalledPluginRecord, categoryId: string) => {
+    if (!onSetPluginCustomCategories) return
+    const current = new Set(targetPlugin.customCategories ?? [])
+    if (current.has(categoryId)) current.delete(categoryId)
+    else current.add(categoryId)
+    void onSetPluginCustomCategories(targetPlugin.manifest.id, [...current])
+  }
+
   const menu = <>
     <PortalMenu open={Boolean(plugin)} anchorEl={context?.anchor} point={context?.point} onClose={closeMenu}>
       {plugin && <>
@@ -188,6 +241,52 @@ export function usePluginCardInteractions<T extends HTMLElement>({
         <MenuItem icon={plugin.pinned ? <PinOff size={14} /> : <Pin size={14} />}
           label={plugin.pinned ? '取消固定' : '固定到快捷区'} disabled={!plugin.enabled}
           onSelect={select(() => void onTogglePinned(plugin.manifest.id, !plugin.pinned))} />
+        {showRepeatBehaviorControls && (
+          <>
+            <MenuSeparator />
+            <MenuSection title="二次按快捷键" />
+            <MenuItem
+              icon={<X size={14} />}
+              label="关闭插件"
+              checked={repeatBehavior !== 'minimize'}
+              disabled={!plugin.enabled}
+              onSelect={select(() => void onSetRepeatShortcutBehavior?.(plugin.manifest.id, 'close'))}
+            />
+            <MenuItem
+              icon={<Minus size={14} />}
+              label="最小化窗口"
+              checked={repeatBehavior === 'minimize'}
+              disabled={!plugin.enabled}
+              onSelect={select(() => void onSetRepeatShortcutBehavior?.(plugin.manifest.id, 'minimize'))}
+            />
+          </>
+        )}
+        {showCustomCategoryMenu && (
+          <>
+            <MenuSeparator />
+            <MenuSection title="自定义分类" />
+            {quickCustomCategories.map((cat) => {
+              const inCat = Boolean(plugin.customCategories?.includes(cat.id))
+              return (
+                <MenuItem
+                  key={cat.id}
+                  icon={<Tag size={14} />}
+                  label={cat.name}
+                  checked={inCat}
+                  disabled={!plugin.enabled || !onSetPluginCustomCategories}
+                  onSelect={select(() => togglePluginCustomCategory(plugin, cat.id))}
+                />
+              )
+            })}
+            {onManageCategories && (
+              <MenuItem
+                icon={<FolderCog size={14} />}
+                label={quickCustomCategories.length > 0 ? '管理分类…' : '新建并加入分类…'}
+                onSelect={select(() => onManageCategories(plugin.manifest.id))}
+              />
+            )}
+          </>
+        )}
         <MenuSeparator />
         <MenuItem icon={<ArrowUp size={14} />} label="前移一位" disabled={index === 0}
           onSelect={moveTo(index - 1, 'before')} />
@@ -214,6 +313,14 @@ export function usePluginCardInteractions<T extends HTMLElement>({
         )}
         <MenuItem icon={<Power size={14} />} label={plugin.enabled ? '停用插件' : '启用插件'}
           onSelect={select(() => void onToggleEnabled(plugin.manifest.id, !plugin.enabled))} />
+        {!plugin.builtin && onUninstallPlugin && (
+          <MenuItem
+            danger
+            icon={<Trash2 size={14} />}
+            label="卸载插件"
+            onSelect={select(() => void onUninstallPlugin(plugin.manifest.id))}
+          />
+        )}
       </>}
     </PortalMenu>
     {shortcutPlugin && (

@@ -14,6 +14,31 @@ function guide(id: string, title: string, ...items: PageGuideContent['items']): 
   return { id, title, items }
 }
 
+export const PLUGIN_WORKBENCH_GUIDE: PageGuideContent = guide(
+  'home.plugin-workbench',
+  '插件工作台',
+  [
+    '默认与自定义分类',
+    '保留全部、已固定、开发、数据、文本、效率等默认分类；点击分类栏末尾「＋」可新建、重命名或删除自定义分类，也可直接把插件卡片拖到自定义分类标签上快速归类。',
+    ['[data-guide-target="home-plugin-categories"]', '.mv-home-plugins']
+  ],
+  [
+    '拖动排序与右键管理',
+    '按住卡片拖动调整展示顺序；右键任意卡片可固定置顶、移入自定义分类、置顶移位或停用插件。',
+    ['.mv-home-plugin-card[data-plugin-id]', '.mv-home-plugins']
+  ],
+  [
+    '快捷键与二次按键行为',
+    '右键插件可设置全局快捷键，并单独选择「二次按快捷键时最小化窗口还是关闭插件」；选择最小化后再次按键可瞬间恢复，网页状态不会丢失。',
+    ['.mv-home-plugin-card[data-plugin-id]', '[data-guide-target="home-shortcuts"]']
+  ],
+  [
+    '在线 Web、本地 HTML 与账号记忆',
+    '点击「插件中心」可接入任意在线 Web 或本地 HTML 文件；在线 Web 窗口支持系统钥匙串加密记忆账号密码与自动填充，并可按需开启后台保活。',
+    ['[data-guide-target="home-plugin-center"]', '.mv-home-plugins']
+  ]
+)
+
 export const WORKSPACE_GUIDES = {
   welcome: guide('welcome', '欢迎使用 MarkVault',
     ['试试插件', '搜索 JSON、剪贴板或截图等工具，点击卡片即可打开。', '[aria-label="搜索插件"]'],
@@ -386,7 +411,7 @@ export function getPluginPageGuide(id: string, title: string, manifest?: PluginM
     return guide(`plugin.${id}`, title, ...introduction,
       ['打开网页', isLocalHtml
         ? '直接加载本机 HTML 与同目录资源，离线照常可用；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。'
-        : '默认点 × 立即释放内存；点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。',
+        : '支持点击钥匙图标记忆并自动填充登录账号密码（系统钥匙串加密）；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。',
       '[data-guide-target="web-tool-navigation"]'],
       ['切换工具', '使用顶部插件切换器打开其他工具，或将窗口置顶方便对照。', '.mv-plugin-switcher'])
   }

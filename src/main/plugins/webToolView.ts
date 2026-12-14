@@ -3,7 +3,7 @@ import { session, shell, WebContentsView, type BrowserWindow, type Rectangle } f
 import fs from 'fs'
 import path from 'path'
 import { isHttpWebUrl, isLocalHtmlFileUrl } from '../../shared/localHtmlUrl'
-import type { WebToolPageState } from '../../shared/workbenchTypes'
+import type { WebToolCredentialPrompt, WebToolPageState } from '../../shared/workbenchTypes'
 import { networkGuard } from '../core/networkGuard'
 import {
   fileUrlToLocalPathAndParts,
@@ -12,6 +12,38 @@ import {
   LocalHtmlFileError,
   localHtmlScopeRegistry
 } from './localHtmlProtocol'
+import {
+  buildConsumeSubmittedCredentialScript,
+  buildFillCredentialScript,
+  buildInstallCredentialWatcherScript,
+  buildReadLiveCredentialScript,
+  WEB_TOOL_ISOLATED_WORLD_ID
+} from './webToolCredentialScripts'
+
+export interface WebToolCredentialBridge {
+  findAutoFill(pluginId: string, origin: string): { username: string; password: string } | null
+  hasMatching(
+    pluginId: string,
+    origin: string,
+    username: string,
+    password: string
+  ): { matched: boolean; existingId?: string }
+  save(input: {
+    pluginId: string
+    origin: string
+    username: string
+    password: string
+    autoFill?: boolean
+  }): boolean
+}
+
+interface PendingCapturedCredential {
+  origin: string
+  username: string
+  password: string
+  isUpdate: boolean
+  expiresAt: number
+}
 
 const WEB_TOOL_PARTITION = 'persist:markvault-web-tools'
 let webToolSession: Electron.Session | undefined
@@ -63,7 +95,9 @@ function isAllowedLocalSubframeUrl(rawUrl: string, scopeId: string | null): bool
 
 export class WebToolView {
   readonly isLocalHtml: boolean
+  readonly pluginId: string
   private readonly view: WebContentsView
+  private readonly credentialBridge?: WebToolCredentialBridge
   private state: WebToolPageState = { status: 'loading' }
   private showPage = false
   private loadSequence = 0
@@ -71,9 +105,19 @@ export class WebToolView {
   private localScopeId: string | null = null
   private localStartUrl: string | null = null
   private currentInternalUrl: string | null = null
+  private autoFillTimers: ReturnType<typeof setTimeout>[] = []
+  private captureCheckTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingCredential: PendingCapturedCredential | null = null
+  private lastAutoFilledKey = ''
 
-  constructor(private readonly owner: BrowserWindow, readonly url: string) {
+  constructor(
+    private readonly owner: BrowserWindow,
+    readonly url: string,
+    options?: { pluginId?: string; credentialBridge?: WebToolCredentialBridge }
+  ) {
     this.isLocalHtml = isLocalHtmlFileUrl(url)
+    this.pluginId = options?.pluginId ?? ''
+    this.credentialBridge = options?.credentialBridge
     this.view = new WebContentsView({
       webPreferences: {
         session: this.isLocalHtml ? getLocalHtmlSession() : getWebToolSession(),
@@ -93,6 +137,8 @@ export class WebToolView {
           if (this.isLocalHtml && isWebsiteUrl(event.url)) {
             void shell.openExternal(event.url).catch(() => undefined)
           }
+        } else if (!this.isLocalHtml) {
+          void this.pollSubmittedCredential()
         }
         return
       }
@@ -134,6 +180,7 @@ export class WebToolView {
       const publicUrl = this.toPublicUrl(navUrl)
       if (publicUrl) {
         if (this.isLocalHtml) this.currentInternalUrl = navUrl
+        else this.lastAutoFilledKey = ''
         this.updateState({
           ...this.state,
           url: publicUrl,
@@ -147,6 +194,7 @@ export class WebToolView {
       const publicUrl = this.toPublicUrl(navUrl)
       if (publicUrl) {
         if (this.isLocalHtml) this.currentInternalUrl = navUrl
+        else this.scheduleCredentialHooks()
         this.updateState({
           ...this.state,
           url: publicUrl,
@@ -172,7 +220,22 @@ export class WebToolView {
           canGoBack: this.canGoBack()
         })
       }
+      if (!this.isLocalHtml) {
+        this.scheduleCredentialHooks()
+      }
     })
+    if (!this.isLocalHtml && this.credentialBridge) {
+      contents.on('before-input-event', (_event, input) => {
+        if (input.type === 'keyDown' && (input.key === 'Enter' || input.code === 'NumpadEnter')) {
+          this.scheduleSubmittedCredentialCheck(140)
+        }
+      })
+      contents.on('input-event', (_event, inputEvent) => {
+        if (inputEvent.type === 'mouseUp') {
+          this.scheduleSubmittedCredentialCheck(160)
+        }
+      })
+    }
     contents.on('did-fail-load', (_event, code, description, failedUrl, mainFrame) => {
       if (mainFrame && code !== -3) {
         const publicUrl = this.toPublicUrl(failedUrl) ?? this.url
@@ -434,9 +497,185 @@ export class WebToolView {
     })
   }
 
+  private getLiveHttpOrigin(): string | null {
+    if (this.isLocalHtml || !this.hasLiveWebContents()) return null
+    const liveUrl = this.webContents!.getURL()
+    if (!isWebsiteUrl(liveUrl)) return null
+    try {
+      return new URL(liveUrl).origin.toLowerCase()
+    } catch {
+      return null
+    }
+  }
+
+  private clearCredentialTimers(): void {
+    for (const timer of this.autoFillTimers) clearTimeout(timer)
+    this.autoFillTimers = []
+    if (this.captureCheckTimer) {
+      clearTimeout(this.captureCheckTimer)
+      this.captureCheckTimer = null
+    }
+  }
+
+  private emitCredentialPrompt(prompt: WebToolCredentialPrompt | null): void {
+    if (this.destroyed || this.owner.isDestroyed()) return
+    this.owner.webContents.send('web-tool:credential-prompt', prompt)
+  }
+
+  private scheduleCredentialHooks(): void {
+    if (this.isLocalHtml || !this.credentialBridge || !this.pluginId || !this.hasLiveWebContents()) return
+    const origin = this.getLiveHttpOrigin()
+    if (!origin) return
+    const watcherScript = buildInstallCredentialWatcherScript()
+    void this.webContents!
+      .executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [{ code: watcherScript }])
+      .catch(() => undefined)
+
+    for (const timer of this.autoFillTimers) clearTimeout(timer)
+    this.autoFillTimers = []
+    const attemptFill = () => {
+      void this.tryAutoFillCurrentOrigin()
+    }
+    // Try immediately and retry for SPA login forms hydrated asynchronously
+    attemptFill()
+    this.autoFillTimers.push(setTimeout(attemptFill, 450))
+    this.autoFillTimers.push(setTimeout(attemptFill, 1300))
+  }
+
+  private async tryAutoFillCurrentOrigin(): Promise<void> {
+    if (this.isLocalHtml || !this.credentialBridge || !this.pluginId || !this.hasLiveWebContents()) return
+    const origin = this.getLiveHttpOrigin()
+    if (!origin) return
+    const liveUrl = this.webContents!.getURL()
+    const fillKey = `${origin}|${liveUrl}`
+    if (this.lastAutoFilledKey === fillKey) return
+    const cred = this.credentialBridge.findAutoFill(this.pluginId, origin)
+    if (!cred) return
+    const ok = await this.fillCredentials(cred.username, cred.password, origin, true)
+    if (ok) {
+      this.lastAutoFilledKey = fillKey
+    }
+  }
+
+  async fillCredentials(
+    username: string,
+    password: string,
+    expectedOrigin: string,
+    onlyIfEmpty = false
+  ): Promise<boolean> {
+    if (this.isLocalHtml || !this.hasLiveWebContents()) return false
+    const liveOrigin = this.getLiveHttpOrigin()
+    if (!liveOrigin || liveOrigin !== expectedOrigin.toLowerCase()) return false
+    const script = buildFillCredentialScript(username, password, onlyIfEmpty)
+    try {
+      const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
+        WEB_TOOL_ISOLATED_WORLD_ID,
+        [{ code: script }]
+      )) as { filled?: boolean } | null
+      return Boolean(res?.filled)
+    } catch {
+      return false
+    }
+  }
+
+  async readLiveFormCredentials(): Promise<{
+    origin: string
+    username: string
+    password: string
+  } | null> {
+    if (this.isLocalHtml || !this.hasLiveWebContents()) return null
+    const origin = this.getLiveHttpOrigin()
+    if (!origin) return null
+    const script = buildReadLiveCredentialScript()
+    try {
+      const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
+        WEB_TOOL_ISOLATED_WORLD_ID,
+        [{ code: script }]
+      )) as { username?: string; password?: string } | null
+      return {
+        origin,
+        username: String(res?.username ?? '').trim(),
+        password: String(res?.password ?? '')
+      }
+    } catch {
+      return { origin, username: '', password: '' }
+    }
+  }
+
+  private scheduleSubmittedCredentialCheck(delayMs: number): void {
+    if (this.isLocalHtml || !this.credentialBridge || !this.pluginId) return
+    if (this.captureCheckTimer) clearTimeout(this.captureCheckTimer)
+    this.captureCheckTimer = setTimeout(() => {
+      this.captureCheckTimer = null
+      void this.pollSubmittedCredential()
+    }, delayMs)
+  }
+
+  private async pollSubmittedCredential(): Promise<void> {
+    if (this.isLocalHtml || !this.credentialBridge || !this.pluginId || !this.hasLiveWebContents()) return
+    const origin = this.getLiveHttpOrigin()
+    if (!origin) return
+    const script = buildConsumeSubmittedCredentialScript()
+    try {
+      const captured = (await this.webContents!.executeJavaScriptInIsolatedWorld(
+        WEB_TOOL_ISOLATED_WORLD_ID,
+        [{ code: script }]
+      )) as { username?: string; password?: string } | null
+      if (!captured?.username || !captured?.password) return
+      const username = captured.username.trim()
+      const password = captured.password
+      if (!username || !password) return
+      const check = this.credentialBridge.hasMatching(this.pluginId, origin, username, password)
+      if (check.matched) return
+      this.pendingCredential = {
+        origin,
+        username,
+        password,
+        isUpdate: Boolean(check.existingId),
+        expiresAt: Date.now() + 90_000
+      }
+      this.emitCredentialPrompt({
+        pluginId: this.pluginId,
+        origin,
+        username,
+        isUpdate: Boolean(check.existingId)
+      })
+    } catch {
+      // frame navigated or destroyed
+    }
+  }
+
+  confirmPendingCredential(): { ok: boolean; origin?: string; username?: string; error?: string } {
+    const pending = this.pendingCredential
+    this.pendingCredential = null
+    this.emitCredentialPrompt(null)
+    if (!pending || Date.now() > pending.expiresAt || !this.credentialBridge || !this.pluginId) {
+      return { ok: false, error: '待保存的登录信息已过期，请重新登录或手动保存' }
+    }
+    try {
+      this.credentialBridge.save({
+        pluginId: this.pluginId,
+        origin: pending.origin,
+        username: pending.username,
+        password: pending.password,
+        autoFill: true
+      })
+      return { ok: true, origin: pending.origin, username: pending.username }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : '保存账号密码失败' }
+    }
+  }
+
+  dismissPendingCredential(): void {
+    this.pendingCredential = null
+    this.emitCredentialPrompt(null)
+  }
+
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    this.clearCredentialTimers()
+    this.pendingCredential = null
     this.releaseLocalScope()
     if (!this.owner.isDestroyed()) {
       try {

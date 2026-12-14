@@ -7,6 +7,7 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  House,
   Pencil,
   Pin,
   Plus,
@@ -19,6 +20,7 @@ import {
 import type {
   InstalledPluginRecord,
   LocalHtmlTargetResolution,
+  PluginCustomCategory,
   PluginIconName,
   PluginManifest,
   PluginRegistrySource,
@@ -43,14 +45,24 @@ import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { handleSpotlightPointerMove } from '../utils/spotlight'
+import { usePluginCustomCategories } from '../hooks/usePluginCustomCategories'
 import { useRunningWebTools } from '../hooks/useRunningWebTools'
+import { PluginCategoryManagerDialog } from './PluginCategoryManagerDialog'
 import { usePluginCardInteractions, type PluginCardActions } from './PluginCardInteractions'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
 
 type CenterTab = 'installed' | 'catalog' | 'create'
-type InstalledFilter = 'all' | 'pinned' | 'developer' | 'data' | 'text' | 'format' | 'external'
+type InstalledFilter =
+  | 'all'
+  | 'pinned'
+  | 'developer'
+  | 'data'
+  | 'text'
+  | 'format'
+  | 'external'
+  | `custom:${string}`
 type CatalogFilter = 'all' | 'developer' | 'data' | 'text' | 'format' | 'web' | 'remote'
 type CreateMode = 'transform' | 'web-tool' | 'local-html'
 
@@ -58,7 +70,9 @@ interface PluginCenterModalProps extends PluginCardActions {
   open: boolean
   isMac: boolean
   plugins: InstalledPluginRecord[]
+  initialCustomCategories?: PluginCustomCategory[]
   onClose: () => void
+  onOpenHome?: () => void
   onOpenPlugin: (pluginId: string) => void
   onInstallFromFile: () => Promise<void>
   onInstallFromUrl: (url: string) => Promise<boolean>
@@ -189,10 +203,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   open,
   isMac,
   plugins,
+  initialCustomCategories,
   onClose,
+  onOpenHome,
   onOpenPlugin,
   onToggleEnabled,
   onTogglePinned,
+  onSetRepeatShortcutBehavior,
+  onSetPluginCustomCategories,
   onMovePlugin,
   onInstallFromFile,
   onInstallFromUrl,
@@ -208,8 +226,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [installedSearch, setInstalledSearch] = useState('')
   const [installedFilter, setInstalledFilter] = useState<InstalledFilter>('all')
   const [openCounts, setOpenCounts] = useState<PluginUsageSnapshot['openCounts']>({})
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false)
+  const [categoryManagerPluginId, setCategoryManagerPluginId] = useState<string | null>(null)
+  const [categoryManagerCatId, setCategoryManagerCatId] = useState<string | null>(null)
   const installedSearchRef = useRef<HTMLInputElement>(null)
   const standaloneCtx = useContext(StandalonePluginContext)
+  const { customCategories } = usePluginCustomCategories(
+    open && (standaloneCtx?.visible ?? true),
+    initialCustomCategories
+  )
   const openPluginFromCenter = (pluginId: string) => {
     if (!standaloneCtx?.standalone) onClose()
     onOpenPlugin(pluginId)
@@ -273,12 +298,23 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     () => new Map(plugins.map((p) => [p.manifest.id, p] as const)),
     [plugins]
   )
+  useEffect(() => {
+    if (!installedFilter.startsWith('custom:')) return
+    const catId = installedFilter.slice('custom:'.length)
+    if (!customCategories.some((c) => c.id === catId)) {
+      setInstalledFilter('all')
+    }
+  }, [installedFilter, customCategories])
+
   const filteredInstalled = useMemo(() => {
     const q = installedSearch.trim().toLowerCase()
     return plugins.filter((rec) => {
       if (installedFilter === 'pinned' && !rec.pinned) return false
       if (installedFilter === 'external' && rec.builtin) return false
-      if (
+      if (installedFilter.startsWith('custom:')) {
+        const catId = installedFilter.slice('custom:'.length)
+        if (!rec.customCategories?.includes(catId)) return false
+      } else if (
         installedFilter !== 'all' &&
         installedFilter !== 'pinned' &&
         installedFilter !== 'external' &&
@@ -308,6 +344,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     plugins: filteredInstalled, active: open && tab === 'installed' && (standaloneCtx?.visible ?? true),
     canDrag: filteredInstalled.length > 1, onOpenPlugin: openPluginFromCenter,
     onToggleEnabled, onTogglePinned, onMovePlugin,
+    onSetRepeatShortcutBehavior, onSetPluginCustomCategories,
+    customCategories,
+    onManageCategories: (pluginId) => {
+      setCategoryManagerPluginId(pluginId ?? null)
+      setCategoryManagerCatId(
+        installedFilter.startsWith('custom:') ? installedFilter.slice('custom:'.length) : null
+      )
+      setCategoryManagerOpen(true)
+    },
     runningWebToolIds,
     onDestroyWebTool: handleDestroyWebTool
   })
@@ -859,6 +904,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             <Button
               variant="plain"
               size="xs"
+              data-plugin-center-home
+              icon={<House className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => (onOpenHome ? onOpenHome() : void window.api?.openHomeWindow?.())}
+            >
+              回到首页
+            </Button>
+            <Button
+              variant="plain"
+              size="xs"
               icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void onOpenPluginsDir()}
             >
@@ -890,7 +944,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     { id: 'format', label: '效率', count: plugins.filter((p) => p.manifest.category === 'format').length },
                     ...(plugins.some((p) => !p.builtin)
                       ? [{ id: 'external' as const, label: '扩展', count: plugins.filter((p) => !p.builtin).length }]
-                      : [])
+                      : []),
+                    ...customCategories.map((cat) => ({
+                      id: `custom:${cat.id}` as const,
+                      label: cat.name,
+                      count: plugins.filter((p) => p.customCategories?.includes(cat.id)).length
+                    }))
                   ] as Array<{ id: InstalledFilter; label: string; count: number }>
                 ).map((f) => (
                   <FilterChip
@@ -902,6 +961,20 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     {f.label}
                   </FilterChip>
                 ))}
+                <Button
+                  variant="plain"
+                  size="xs"
+                  icon={<Plus className="w-3 h-3" strokeWidth={2} />}
+                  onClick={() => {
+                    setCategoryManagerPluginId(null)
+                    setCategoryManagerCatId(
+                      installedFilter.startsWith('custom:') ? installedFilter.slice('custom:'.length) : null
+                    )
+                    setCategoryManagerOpen(true)
+                  }}
+                >
+                  {customCategories.length > 0 ? '管理分类' : '自定义分类'}
+                </Button>
               </div>
               <div className="w-full max-w-[240px]">
                 <SearchField
@@ -1232,6 +1305,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           </>
         )}
         {menu}
+        <PluginCategoryManagerDialog
+          open={categoryManagerOpen}
+          categories={customCategories}
+          plugins={plugins}
+          initialCategoryId={categoryManagerCatId}
+          focusPluginId={categoryManagerPluginId}
+          onClose={() => setCategoryManagerOpen(false)}
+          onSelectCategory={(catId) => setInstalledFilter(`custom:${catId}`)}
+        />
 
         {/* Tab 2: Online Plugin Market + Direct URL Install + Remote Registry Subscriptions */}
         {tab === 'catalog' && (

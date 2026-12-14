@@ -15,12 +15,16 @@ import {
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
   InstalledPluginRecord,
+  PluginBatchAction,
+  PluginBatchActionResult,
   PluginCategory,
   PluginCompatibility,
+  PluginCustomCategory,
   PluginIconName,
   PluginManifest,
   PluginMove,
   PluginRegistrySource,
+  PluginRepeatShortcutBehavior,
   PluginTransformStep,
   PluginUsageSnapshot,
   RemoteRegistryFetchResult
@@ -132,9 +136,13 @@ export const DEFAULT_INSTALLED_BUILTIN_IDS: readonly string[] = [
   'builtin.dev-toolbox'
 ]
 
+const RESERVED_CATEGORY_NAMES = new Set(['全部', '已固定', '开发', '数据', '文本', '效率', '扩展'])
+const MAX_CUSTOM_CATEGORIES = 24
+
 interface PluginStateEntry {
   enabled: boolean
   pinned: boolean
+  repeatShortcutBehavior?: PluginRepeatShortcutBehavior
 }
 
 interface PluginStateFile {
@@ -144,6 +152,8 @@ interface PluginStateFile {
   installedOptionalBuiltins: string[]
   order: string[]
   dismissedOfficialUpdates?: Record<string, string>
+  customCategories?: PluginCustomCategory[]
+  pluginCustomCategories?: Record<string, string[]>
 }
 
 interface StoredExternalPlugin {
@@ -551,6 +561,55 @@ export class PluginStore {
     return { openCounts, frequentPluginIds }
   }
 
+  private sanitizeCustomCategories(raw: unknown): PluginCustomCategory[] {
+    if (!Array.isArray(raw)) return []
+    const seenIds = new Set<string>()
+    const seenNames = new Set<string>()
+    const out: PluginCustomCategory[] = []
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue
+      const obj = item as Partial<PluginCustomCategory>
+      const id = typeof obj.id === 'string' ? obj.id.trim() : ''
+      const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 20) : ''
+      if (!id || !id.startsWith('cat-') || seenIds.has(id)) continue
+      if (!name || RESERVED_CATEGORY_NAMES.has(name) || seenNames.has(name.toLowerCase())) continue
+      seenIds.add(id)
+      seenNames.add(name.toLowerCase())
+      out.push({
+        id,
+        name,
+        createdAt: typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : 0
+      })
+      if (out.length >= MAX_CUSTOM_CATEGORIES) break
+    }
+    return out
+  }
+
+  private sanitizePluginCustomCategories(
+    raw: unknown,
+    validCategoryIds: ReadonlySet<string>
+  ): Record<string, string[]> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out: Record<string, string[]> = {}
+    for (const [pluginId, list] of Object.entries(raw as Record<string, unknown>)) {
+      if (!pluginId || !Array.isArray(list)) continue
+      const filtered = [...new Set(list.filter((id): id is string => typeof id === 'string' && validCategoryIds.has(id)))]
+      if (filtered.length > 0) out[pluginId] = filtered
+    }
+    return out
+  }
+
+  private clonePluginCustomCategories(
+    map: Record<string, string[]> | undefined
+  ): Record<string, string[]> {
+    const out: Record<string, string[]> = {}
+    if (!map) return out
+    for (const [k, v] of Object.entries(map)) {
+      out[k] = [...v]
+    }
+    return out
+  }
+
   private readStateFile(): PluginStateFile {
     if (!this.cachedStateFile) {
       let parsed: Partial<PluginStateFile> | undefined
@@ -562,6 +621,12 @@ export class PluginStore {
       const installedOptionalBuiltins = Array.isArray(parsed?.installedOptionalBuiltins)
         ? [...new Set(parsed.installedOptionalBuiltins.filter((id) => typeof id === 'string' && OPTIONAL_BUILTIN_MAP.has(id)))]
         : []
+      const customCategories = this.sanitizeCustomCategories(parsed?.customCategories)
+      const validCatIds = new Set(customCategories.map((c) => c.id))
+      const pluginCustomCategories = this.sanitizePluginCustomCategories(
+        parsed?.pluginCustomCategories,
+        validCatIds
+      )
       this.cachedStateFile = {
         version: 1,
         states: parsed && typeof parsed.states === 'object' && parsed.states ? parsed.states : {},
@@ -571,33 +636,61 @@ export class PluginStore {
         dismissedOfficialUpdates:
           parsed && typeof parsed.dismissedOfficialUpdates === 'object' && parsed.dismissedOfficialUpdates
             ? { ...parsed.dismissedOfficialUpdates }
-            : {}
+            : {},
+        customCategories,
+        pluginCustomCategories
       }
     }
     const state = this.cachedStateFile
     return {
       version: 1,
-      states: { ...state.states },
+      states: Object.fromEntries(
+        Object.entries(state.states).map(([k, v]) => [k, { ...v }])
+      ),
       registries: state.registries.map((r) => ({ ...r })),
       installedOptionalBuiltins: [...state.installedOptionalBuiltins],
       order: [...state.order],
-      dismissedOfficialUpdates: { ...(state.dismissedOfficialUpdates ?? {}) }
+      dismissedOfficialUpdates: { ...(state.dismissedOfficialUpdates ?? {}) },
+      customCategories: (state.customCategories ?? []).map((c) => ({ ...c })),
+      pluginCustomCategories: this.clonePluginCustomCategories(state.pluginCustomCategories)
     }
   }
 
   private writeStateFile(data: PluginStateFile): void {
     fs.mkdirSync(this.rootDir, { recursive: true })
-    const tmp = `${this.statePath}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
-    fs.renameSync(tmp, this.statePath)
-    // Only commit in-memory cache after atomic rename succeeds so disk failures never poison cachedStateFile
-    this.cachedStateFile = {
+    const customCategories = this.sanitizeCustomCategories(data.customCategories)
+    const validCatIds = new Set(customCategories.map((c) => c.id))
+    const pluginCustomCategories = this.sanitizePluginCustomCategories(
+      data.pluginCustomCategories,
+      validCatIds
+    )
+    const normalized: PluginStateFile = {
       version: 1,
-      states: { ...data.states },
+      states: Object.fromEntries(
+        Object.entries(data.states).map(([k, v]) => [k, { ...v }])
+      ),
       registries: data.registries.map((r) => ({ ...r })),
       installedOptionalBuiltins: [...data.installedOptionalBuiltins],
       order: [...data.order],
-      dismissedOfficialUpdates: { ...(data.dismissedOfficialUpdates ?? {}) }
+      dismissedOfficialUpdates: { ...(data.dismissedOfficialUpdates ?? {}) },
+      customCategories,
+      pluginCustomCategories
+    }
+    const tmp = `${this.statePath}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8')
+    fs.renameSync(tmp, this.statePath)
+    // Only commit in-memory cache after atomic rename succeeds so disk failures never poison cachedStateFile
+    this.cachedStateFile = {
+      ...normalized,
+      states: Object.fromEntries(
+        Object.entries(normalized.states).map(([k, v]) => [k, { ...v }])
+      ),
+      registries: normalized.registries.map((r) => ({ ...r })),
+      installedOptionalBuiltins: [...normalized.installedOptionalBuiltins],
+      order: [...normalized.order],
+      dismissedOfficialUpdates: { ...(normalized.dismissedOfficialUpdates ?? {}) },
+      customCategories: customCategories.map((c) => ({ ...c })),
+      pluginCustomCategories: this.clonePluginCustomCategories(pluginCustomCategories)
     }
     // Only invalidate assembled list cache; keep cachedExternals intact so toggles/registries never re-read installed/*.json!
     this.cachedPlugins = null
@@ -678,6 +771,9 @@ export class PluginStore {
   private getPluginLists() {
     if (this.cachedPlugins) return this.cachedPlugins
     const stateFile = this.readStateFile()
+    const customCatMap = stateFile.pluginCustomCategories ?? {}
+    const resolveBehavior = (st?: PluginStateEntry): PluginRepeatShortcutBehavior =>
+      st?.repeatShortcutBehavior === 'minimize' ? 'minimize' : 'close'
     const builtins: InstalledPluginRecord[] = CORE_BUILTIN_MANIFESTS.map((manifest) => {
       const st = stateFile.states[manifest.id]
       return {
@@ -685,7 +781,9 @@ export class PluginStore {
         builtin: true,
         enabled: st ? Boolean(st.enabled) : true,
         pinned: st ? Boolean(st.pinned) : true,
-        installedAt: 0
+        installedAt: 0,
+        repeatShortcutBehavior: resolveBehavior(st),
+        customCategories: [...(customCatMap[manifest.id] ?? [])]
       }
     })
 
@@ -699,7 +797,9 @@ export class PluginStore {
           builtin: false,
           enabled: st ? Boolean(st.enabled) : true,
           pinned: st ? Boolean(st.pinned) : true,
-          installedAt: 0
+          installedAt: 0,
+          repeatShortcutBehavior: resolveBehavior(st),
+          customCategories: [...(customCatMap[manifest.id] ?? [])]
         }
       })
 
@@ -719,6 +819,8 @@ export class PluginStore {
           enabled: st ? Boolean(st.enabled) : true,
           pinned: st ? Boolean(st.pinned) : true,
           installedAt: entry.installedAt,
+          repeatShortcutBehavior: resolveBehavior(st),
+          customCategories: [...(customCatMap[entry.manifest.id] ?? [])],
           ...(updateNotice ? { officialUpdate: updateNotice } : {})
         }
       })
@@ -738,7 +840,10 @@ export class PluginStore {
   }
 
   listPlugins(): InstalledPluginRecord[] {
-    return this.getPluginLists().ordered.map((entry) => ({ ...entry }))
+    return this.getPluginLists().ordered.map((entry) => ({
+      ...entry,
+      customCategories: [...(entry.customCategories ?? [])]
+    }))
   }
 
   movePlugin(move: PluginMove): InstalledPluginRecord[] {
@@ -786,9 +891,18 @@ export class PluginStore {
     return origins
   }
 
+  getRepeatShortcutBehavior(id: string): PluginRepeatShortcutBehavior {
+    const rec = this.listPlugins().find((p) => p.manifest.id === id)
+    return rec?.repeatShortcutBehavior === 'minimize' ? 'minimize' : 'close'
+  }
+
   setPluginState(
     id: string,
-    patch: { enabled?: boolean; pinned?: boolean }
+    patch: {
+      enabled?: boolean
+      pinned?: boolean
+      repeatShortcutBehavior?: PluginRepeatShortcutBehavior
+    }
   ): InstalledPluginRecord[] {
     const all = this.listPlugins()
     const target = all.find((p) => p.manifest.id === id)
@@ -796,11 +910,135 @@ export class PluginStore {
       throw new Error(`未找到插件：${id}`)
     }
     const stateFile = this.readStateFile()
-    const prev = stateFile.states[id] ?? { enabled: target.enabled, pinned: target.pinned }
+    const prev = stateFile.states[id] ?? {
+      enabled: target.enabled,
+      pinned: target.pinned,
+      repeatShortcutBehavior: target.repeatShortcutBehavior ?? 'close'
+    }
+    const nextBehavior: PluginRepeatShortcutBehavior =
+      patch.repeatShortcutBehavior !== undefined
+        ? patch.repeatShortcutBehavior === 'minimize'
+          ? 'minimize'
+          : 'close'
+        : prev.repeatShortcutBehavior === 'minimize'
+          ? 'minimize'
+          : 'close'
     stateFile.states[id] = {
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
-      pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : prev.pinned
+      pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : prev.pinned,
+      ...(nextBehavior === 'minimize' ? { repeatShortcutBehavior: 'minimize' } : {})
     }
+    this.writeStateFile(stateFile)
+    return this.listPlugins()
+  }
+
+  listCustomCategories(): PluginCustomCategory[] {
+    return (this.readStateFile().customCategories ?? []).map((c) => ({ ...c }))
+  }
+
+  createCustomCategory(rawName: string): {
+    category: PluginCustomCategory
+    categories: PluginCustomCategory[]
+  } {
+    const name = String(rawName ?? '').trim()
+    if (!name || name.length > 20) {
+      throw new Error('分类名称需为 1-20 个字符')
+    }
+    if (RESERVED_CATEGORY_NAMES.has(name)) {
+      throw new Error(`「${name}」为系统默认分类名，请换一个名称`)
+    }
+    const stateFile = this.readStateFile()
+    const list = stateFile.customCategories ?? []
+    if (list.length >= MAX_CUSTOM_CATEGORIES) {
+      throw new Error(`最多支持创建 ${MAX_CUSTOM_CATEGORIES} 个自定义分类`)
+    }
+    if (list.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`分类「${name}」已存在`)
+    }
+    const category: PluginCustomCategory = {
+      id: `cat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      createdAt: Date.now()
+    }
+    stateFile.customCategories = [...list, category]
+    this.writeStateFile(stateFile)
+    return { category, categories: this.listCustomCategories() }
+  }
+
+  renameCustomCategory(id: string, rawName: string): PluginCustomCategory[] {
+    const name = String(rawName ?? '').trim()
+    if (!name || name.length > 20) {
+      throw new Error('分类名称需为 1-20 个字符')
+    }
+    if (RESERVED_CATEGORY_NAMES.has(name)) {
+      throw new Error(`「${name}」为系统默认分类名，请换一个名称`)
+    }
+    const stateFile = this.readStateFile()
+    const list = stateFile.customCategories ?? []
+    const idx = list.findIndex((c) => c.id === id)
+    if (idx < 0) throw new Error('未找到该自定义分类')
+    if (list.some((c, i) => i !== idx && c.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`分类「${name}」已存在`)
+    }
+    stateFile.customCategories = list.map((c, i) => (i === idx ? { ...c, name } : c))
+    this.writeStateFile(stateFile)
+    return this.listCustomCategories()
+  }
+
+  deleteCustomCategory(id: string): {
+    categories: PluginCustomCategory[]
+    plugins: InstalledPluginRecord[]
+  } {
+    const stateFile = this.readStateFile()
+    const list = stateFile.customCategories ?? []
+    if (!list.some((c) => c.id === id)) {
+      return { categories: this.listCustomCategories(), plugins: this.listPlugins() }
+    }
+    stateFile.customCategories = list.filter((c) => c.id !== id)
+    const nextMap: Record<string, string[]> = {}
+    for (const [pluginId, cats] of Object.entries(stateFile.pluginCustomCategories ?? {})) {
+      const remaining = cats.filter((c) => c !== id)
+      if (remaining.length > 0) nextMap[pluginId] = remaining
+    }
+    stateFile.pluginCustomCategories = nextMap
+    this.writeStateFile(stateFile)
+    return { categories: this.listCustomCategories(), plugins: this.listPlugins() }
+  }
+
+  setPluginCustomCategories(pluginId: string, categoryIds: string[]): InstalledPluginRecord[] {
+    const all = this.listPlugins()
+    if (!all.some((p) => p.manifest.id === pluginId)) {
+      throw new Error(`未找到插件：${pluginId}`)
+    }
+    const stateFile = this.readStateFile()
+    const validIds = new Set((stateFile.customCategories ?? []).map((c) => c.id))
+    const next = [...new Set((categoryIds ?? []).filter((id) => typeof id === 'string' && validIds.has(id)))]
+    const map = { ...(stateFile.pluginCustomCategories ?? {}) }
+    if (next.length > 0) map[pluginId] = next
+    else delete map[pluginId]
+    stateFile.pluginCustomCategories = map
+    this.writeStateFile(stateFile)
+    return this.listPlugins()
+  }
+
+  setCustomCategoryPlugins(categoryId: string, pluginIds: string[]): InstalledPluginRecord[] {
+    const stateFile = this.readStateFile()
+    if (!(stateFile.customCategories ?? []).some((c) => c.id === categoryId)) {
+      throw new Error('未找到该自定义分类')
+    }
+    const installedIds = new Set(this.listPlugins().map((p) => p.manifest.id))
+    const desired = new Set(
+      (pluginIds ?? []).filter((id): id is string => typeof id === 'string' && installedIds.has(id))
+    )
+    const map = this.clonePluginCustomCategories(stateFile.pluginCustomCategories)
+    for (const pluginId of installedIds) {
+      const cur = new Set(map[pluginId] ?? [])
+      if (desired.has(pluginId)) cur.add(categoryId)
+      else cur.delete(categoryId)
+      if (cur.size > 0) map[pluginId] = [...cur]
+      else delete map[pluginId]
+    }
+    stateFile.pluginCustomCategories = map
     this.writeStateFile(stateFile)
     return this.listPlugins()
   }
@@ -1076,6 +1314,9 @@ export class PluginStore {
       if (stateFile.states[id]) {
         delete stateFile.states[id]
       }
+      if (stateFile.pluginCustomCategories?.[id]) {
+        delete stateFile.pluginCustomCategories[id]
+      }
       this.writeStateFile(stateFile)
       return this.listPlugins()
     }
@@ -1086,12 +1327,183 @@ export class PluginStore {
     this.cachedExternals?.delete(id)
     this.cachedPlugins = null
     const stateFile = this.readStateFile()
-    if (stateFile.states[id] || stateFile.order.includes(id)) {
+    if (stateFile.states[id] || stateFile.order.includes(id) || stateFile.pluginCustomCategories?.[id]) {
       delete stateFile.states[id]
+      if (stateFile.pluginCustomCategories?.[id]) {
+        delete stateFile.pluginCustomCategories[id]
+      }
       stateFile.order = stateFile.order.filter((item) => item !== id)
       this.writeStateFile(stateFile)
     }
     return this.listPlugins()
+  }
+
+  batchPluginAction(pluginIds: string[], action: PluginBatchAction): PluginBatchActionResult {
+    const uniqueIds = Array.from(
+      new Set(
+        (Array.isArray(pluginIds) ? pluginIds : [])
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter(Boolean)
+      )
+    )
+    if (uniqueIds.length === 0) {
+      return { plugins: this.listPlugins(), affected: 0, skipped: 0 }
+    }
+    const existingById = new Map(this.listPlugins().map((p) => [p.manifest.id, p]))
+    const stateFile = this.readStateFile()
+
+    if (action.type === 'add-category' || action.type === 'remove-category') {
+      if (!(stateFile.customCategories ?? []).some((c) => c.id === action.categoryId)) {
+        throw new Error('未找到该自定义分类')
+      }
+    }
+
+    let affected = 0
+    let skipped = 0
+    let stateChanged = false
+    const uninstalledIds: string[] = []
+
+    const ensureEntry = (id: string, record: InstalledPluginRecord): PluginStateEntry => {
+      const prev = stateFile.states[id]
+      if (prev) return { ...prev }
+      return {
+        enabled: record.enabled,
+        pinned: record.pinned,
+        ...(record.repeatShortcutBehavior === 'minimize'
+          ? { repeatShortcutBehavior: 'minimize' as const }
+          : {})
+      }
+    }
+
+    if (action.type === 'add-category' || action.type === 'remove-category') {
+      const map = this.clonePluginCustomCategories(stateFile.pluginCustomCategories)
+      for (const id of uniqueIds) {
+        if (!existingById.has(id)) {
+          skipped += 1
+          continue
+        }
+        const cur = new Set(map[id] ?? [])
+        const had = cur.has(action.categoryId)
+        if (action.type === 'add-category') {
+          if (had) {
+            skipped += 1
+            continue
+          }
+          cur.add(action.categoryId)
+        } else {
+          if (!had) {
+            skipped += 1
+            continue
+          }
+          cur.delete(action.categoryId)
+        }
+        if (cur.size > 0) map[id] = [...cur]
+        else delete map[id]
+        affected += 1
+        stateChanged = true
+      }
+      if (stateChanged) {
+        stateFile.pluginCustomCategories = map
+      }
+    } else if (action.type === 'uninstall') {
+      const removeSet = new Set<string>()
+      for (const id of uniqueIds) {
+        if (!existingById.has(id) || DEFAULT_INSTALLED_BUILTIN_SET.has(id)) {
+          skipped += 1
+          continue
+        }
+        if (OPTIONAL_BUILTIN_MAP.has(id)) {
+          removeSet.add(id)
+          if (stateFile.states[id]) delete stateFile.states[id]
+          if (stateFile.pluginCustomCategories?.[id]) delete stateFile.pluginCustomCategories[id]
+          uninstalledIds.push(id)
+          affected += 1
+          stateChanged = true
+          continue
+        }
+        const filePath = this.pluginFilePath(id)
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath)
+        }
+        this.cachedExternals?.delete(id)
+        this.cachedPlugins = null
+        removeSet.add(id)
+        if (stateFile.states[id]) delete stateFile.states[id]
+        if (stateFile.pluginCustomCategories?.[id]) delete stateFile.pluginCustomCategories[id]
+        uninstalledIds.push(id)
+        affected += 1
+        stateChanged = true
+      }
+      if (removeSet.size > 0) {
+        stateFile.installedOptionalBuiltins = stateFile.installedOptionalBuiltins.filter(
+          (item) => !removeSet.has(item)
+        )
+        stateFile.order = stateFile.order.filter((item) => !removeSet.has(item))
+      }
+    } else {
+      for (const id of uniqueIds) {
+        const record = existingById.get(id)
+        if (!record) {
+          skipped += 1
+          continue
+        }
+        const entry = ensureEntry(id, record)
+        if (action.type === 'pin') {
+          if (entry.pinned) {
+            skipped += 1
+            continue
+          }
+          entry.pinned = true
+        } else if (action.type === 'unpin') {
+          if (!entry.pinned) {
+            skipped += 1
+            continue
+          }
+          entry.pinned = false
+        } else if (action.type === 'enable') {
+          if (entry.enabled) {
+            skipped += 1
+            continue
+          }
+          entry.enabled = true
+        } else if (action.type === 'disable') {
+          if (!entry.enabled) {
+            skipped += 1
+            continue
+          }
+          entry.enabled = false
+        } else if (action.type === 'set-repeat-behavior') {
+          const nextBehavior: PluginRepeatShortcutBehavior =
+            action.behavior === 'minimize' ? 'minimize' : 'close'
+          const curBehavior: PluginRepeatShortcutBehavior =
+            entry.repeatShortcutBehavior === 'minimize' ? 'minimize' : 'close'
+          if (curBehavior === nextBehavior) {
+            skipped += 1
+            continue
+          }
+          if (nextBehavior === 'minimize') {
+            entry.repeatShortcutBehavior = 'minimize'
+          } else {
+            delete entry.repeatShortcutBehavior
+          }
+        }
+        stateFile.states[id] = entry
+        affected += 1
+        stateChanged = true
+      }
+    }
+
+    if (stateChanged) {
+      this.writeStateFile(stateFile)
+    }
+
+    return {
+      plugins: this.listPlugins(),
+      affected,
+      skipped,
+      ...(uninstalledIds.length > 0 ? { uninstalledIds } : {})
+    }
   }
 
   getPluginManifestForExport(id: string): PluginManifest {

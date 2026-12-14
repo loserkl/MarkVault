@@ -767,6 +767,31 @@ export type PluginIconName =
 
 export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
 
+export type PluginRepeatShortcutBehavior = 'close' | 'minimize'
+
+export type PluginBatchAction =
+  | { type: 'pin' }
+  | { type: 'unpin' }
+  | { type: 'enable' }
+  | { type: 'disable' }
+  | { type: 'uninstall' }
+  | { type: 'set-repeat-behavior'; behavior: PluginRepeatShortcutBehavior }
+  | { type: 'add-category'; categoryId: string }
+  | { type: 'remove-category'; categoryId: string }
+
+export interface PluginBatchActionResult {
+  plugins: InstalledPluginRecord[]
+  affected: number
+  skipped: number
+  uninstalledIds?: string[]
+}
+
+export interface PluginCustomCategory {
+  id: string
+  name: string
+  createdAt: number
+}
+
 export type PluginTransformStep =
   | { op: 'trimLines' }
   | { op: 'filterEmptyLines' }
@@ -859,6 +884,8 @@ export interface InstalledPluginRecord {
   pinned: boolean
   installedAt: number
   officialUpdate?: OfficialPluginUpdateNotice
+  repeatShortcutBehavior?: PluginRepeatShortcutBehavior
+  customCategories?: string[]
 }
 
 export interface PluginMove {

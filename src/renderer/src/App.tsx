@@ -48,7 +48,8 @@ import type {
   Note,
   NoteLockStatus,
   NoteSummary,
-  PluginMove
+  PluginMove,
+  PluginRepeatShortcutBehavior
 } from '@shared/types'
 import { usesDarkPalette } from '@shared/theme'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
@@ -1735,11 +1736,50 @@ export default function App() {
     }
   }, [toast])
 
+  const handleSetRepeatShortcutBehavior = useCallback(
+    async (pluginId: string, repeatShortcutBehavior: PluginRepeatShortcutBehavior) => {
+      try {
+        const next = await window.api.setPluginState(pluginId, { repeatShortcutBehavior })
+        setPlugins(next)
+        toast({
+          kind: 'info',
+          message:
+            repeatShortcutBehavior === 'minimize'
+              ? '二次按快捷键将最小化该插件窗口'
+              : '二次按快捷键将关闭该插件窗口'
+        })
+      } catch (err) {
+        toast({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+      }
+    },
+    [toast]
+  )
+
+  const handleSetPluginCustomCategories = useCallback(
+    async (pluginId: string, categoryIds: string[]) => {
+      try {
+        const next = await window.api.setPluginCustomCategories(pluginId, categoryIds)
+        setPlugins(next)
+      } catch (err) {
+        toast({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+      }
+    },
+    [toast]
+  )
+
   const pluginActions = useMemo(() => ({
     onMovePlugin: handleMovePlugin,
     onTogglePinned: handleTogglePluginPinned,
-    onToggleEnabled: handleTogglePluginEnabled
-  }), [handleMovePlugin, handleTogglePluginPinned, handleTogglePluginEnabled])
+    onToggleEnabled: handleTogglePluginEnabled,
+    onSetRepeatShortcutBehavior: handleSetRepeatShortcutBehavior,
+    onSetPluginCustomCategories: handleSetPluginCustomCategories
+  }), [
+    handleMovePlugin,
+    handleTogglePluginPinned,
+    handleTogglePluginEnabled,
+    handleSetRepeatShortcutBehavior,
+    handleSetPluginCustomCategories
+  ])
 
   const handleInstallPluginFromFile = useCallback(async () => {
     try {
@@ -2504,6 +2544,11 @@ export default function App() {
         return
       }
       const canSwitchPlugin = fromGlobalShortcut || !overlayOpen || shortcutsOpenRef.current
+      if (action === 'open-home') {
+        dismissNonConfirmModals()
+        if (vaultPath) setMainView('home')
+        return
+      }
       if (action === 'open-plugin-center') {
         if (canSwitchPlugin) {
           if (shortcutsOpenRef.current) setShortcutsOpen(false)

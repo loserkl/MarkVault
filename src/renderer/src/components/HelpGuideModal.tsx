@@ -310,9 +310,9 @@ function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCe
         action={<Button size="xs" variant="secondary" onClick={onOpenPluginCenter}>打开插件中心</Button>}>
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>按名称或关键词搜索，按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，<Kbd keys="↓" isMac={isMac} /> 浏览结果，<Kbd keys="Escape" isMac={isMac} /> 清空搜索。</li>
-          <li>在「插件中心」启用、安装或固定插件，固定后可从首页「已固定」分类快速找到。</li>
-          <li>在首页或插件中心拖动卡片排序，也可以右键逐项移动。顺序会自动保存。</li>
-          <li>插件在独立窗口运行。部分插件支持复制或下载结果，打开仓库后也可以把结果插入笔记或另存为新笔记。</li>
+          <li>工作台默认提供「全部 / 已固定 / 开发 / 数据 / 文本 / 效率」分类，点击分类栏末尾「＋」可新建、重命名或删除自定义分类，也支持将插件卡片拖到自定义分类上或右键归类。</li>
+          <li>在首页或插件中心拖动卡片排序；右键可置顶固定、设置全局快捷键，并单独控制「二次按快捷键时最小化窗口还是关闭插件」。</li>
+          <li>在「插件中心」可一键接入在线 Web 工具或本地 HTML 文件；在线 Web 支持系统钥匙串加密记忆账号密码并自动填充，点击「回到首页」可随时切回主工作台。</li>
         </ol>
       </GuideSection>
       {PLUGIN_GUIDES.map((item) => (
