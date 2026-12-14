@@ -358,4 +358,43 @@ describe('Workbench 6-col layout, guide, Plugin Center Home button & wiring regr
     expect(folderSearchSrc).toContain('记忆上次文件夹')
     expect(folderSearchSrc).toContain('prewarmFolderSearchScope')
   })
+
+  it('enforces low-latency standalone plugin launch invariants (parallel cold boot, balanced hover prewarm, atomic standby switch, frame-0 WebTool layout)', () => {
+    const rendererMainSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/main.tsx'),
+      'utf8'
+    )
+    expect(rendererMainSrc).toContain('prefetchPluginInitState()')
+    expect(rendererMainSrc).toContain('preloadPluginChunk(initialPluginId, initialPluginKind)')
+
+    const hostSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/StandalonePluginHost.tsx'),
+      'utf8'
+    )
+    expect(hostSrc).toContain('consumePrefetchedPluginInitState()')
+    expect(hostSrc).toContain('onPluginWindowPrewarmChunk')
+    expect(hostSrc).toContain('if (typeof nextRevealRevision === \'number\')')
+
+    const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8')
+    expect(mainSrc).toContain("standby.win.webContents.send('plugin-window:switch', pluginId, standby.revealRevision)")
+    expect(mainSrc).toContain("standby.win.webContents.send('plugin-window:prewarm-chunk', normalized, kind ?? null)")
+    expect(mainSrc).toContain("if (pluginKind) params.set('kind', pluginKind)")
+    expect(mainSrc).toContain('setImmediate(() => recordPluginOpen(pluginId))')
+    expect(mainSrc).toContain('scheduleStandbyShellReplenish(600)')
+
+    const webToolModalSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/WebToolPluginModal.tsx'),
+      'utf8'
+    )
+    expect(webToolModalSrc).toContain(
+      "document.body.querySelector('[data-page-guide], .mv-portal-menu, [aria-modal=\"true\"]')"
+    )
+
+    const cardInteractionsSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/PluginCardInteractions.tsx'),
+      'utf8'
+    )
+    expect(cardInteractionsSrc).toContain('onPointerDown(event)')
+    expect(cardInteractionsSrc).toContain('prewarmNow(id)')
+  })
 })

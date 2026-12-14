@@ -933,10 +933,27 @@ export const api = {
     ipcRenderer.on('plugins:changed', handler)
     return () => ipcRenderer.removeListener('plugins:changed', handler)
   },
-  onPluginWindowSwitch: (callback: (pluginId: string) => void): (() => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, pluginId: string) => callback(pluginId)
+  onPluginWindowSwitch: (
+    callback: (pluginId: string, revealRevision?: number) => void
+  ): (() => void) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      pluginId: string,
+      revealRevision?: number
+    ) => callback(pluginId, revealRevision)
     ipcRenderer.on('plugin-window:switch', handler)
     return () => ipcRenderer.removeListener('plugin-window:switch', handler)
+  },
+  onPluginWindowPrewarmChunk: (
+    callback: (pluginId: string, kind?: string | null) => void
+  ): (() => void) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      pluginId: string,
+      kind?: string | null
+    ) => callback(pluginId, kind ?? null)
+    ipcRenderer.on('plugin-window:prewarm-chunk', handler)
+    return () => ipcRenderer.removeListener('plugin-window:prewarm-chunk', handler)
   },
   onPluginWindowInitialText: (
     callback: (text: string, context?: PluginInvocationContext | null) => void

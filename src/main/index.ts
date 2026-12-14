@@ -67,6 +67,7 @@ import type {
   PluginManifest,
   PluginMove,
   PluginRepeatShortcutBehavior,
+  PluginUsageSnapshot,
   PublishTheme,
   RecoveryDraftEntry,
   ReminderActionContext,
@@ -820,8 +821,7 @@ function resolveStandalonePluginLabel(pluginId: string): string {
   if (pluginId === WARM_STANDBY_PLUGIN_ID) return '独立插件'
   if (pluginId === '__plugin-center__') return '插件中心'
   if (pluginId === 'builtin.screenshot-pin:manager') return '截图与贴图管理'
-  const found = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
-  return found?.manifest.name || pluginId
+  return pluginStore?.getPluginManifest(pluginId)?.name || pluginId
 }
 
 const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
@@ -1160,9 +1160,7 @@ function clearWebToolIdleTimer(entry: StandalonePluginWindowEntry): void {
 
 function isWebToolPlugin(pluginId: string): boolean {
   if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID || pluginId === '__plugin-center__') return false
-  return Boolean(
-    pluginStore?.listPlugins().some((p) => p.manifest.id === pluginId && p.manifest.kind === 'web-tool')
-  )
+  return pluginStore?.getPluginManifest(pluginId)?.kind === 'web-tool'
 }
 
 function isWebToolEntry(entry: StandalonePluginWindowEntry): boolean {
@@ -1827,12 +1825,17 @@ function createStandalonePluginEntry(
   })
 
   const target = new URL(getRendererEntryBaseUrl())
+  const pluginKind =
+    pluginId !== WARM_STANDBY_PLUGIN_ID && pluginId !== '__plugin-center__'
+      ? pluginStore?.getPluginManifest(pluginId)?.kind
+      : undefined
   const params = new URLSearchParams({
     id: pluginId,
     title: label,
     theme: configuredTheme,
     background: workspaceBackgroundColor(configuredTheme)
   })
+  if (pluginKind) params.set('kind', pluginKind)
   if (prewarming) params.set('prewarm', '1')
   target.hash = `plugin?${params}`
   void win.loadURL(target.href).catch(() => undefined)
@@ -1876,14 +1879,13 @@ function scheduleStandbyShellReplenish(delayMs = 1_800): void {
 }
 
 function resolveResidentFrequentPluginIds(
-  rawPluginIds: readonly string[],
+  { frequentPluginIds, openCounts }: PluginUsageSnapshot,
   policy: MemoryPolicy
 ): string[] {
   if (policy === 'eco') {
     return []
   }
-  const openCounts = pluginStore?.getPluginUsage().openCounts ?? {}
-  const activelyUsed = rawPluginIds.filter((id) => (openCounts[id] ?? 0) > 0 && !isWebToolPlugin(id))
+  const activelyUsed = frequentPluginIds.filter((id) => (openCounts[id] ?? 0) > 0 && !isWebToolPlugin(id))
   if (policy === 'balanced') {
     return activelyUsed.slice(0, 1)
   }
@@ -1899,29 +1901,50 @@ function startStandalonePluginPrewarm(): void {
     screenshotService?.prewarmCaptureOverlay()
   }
   prewarmStandalonePluginStandby()
-  refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
+  refreshFrequentPluginWindows(pluginStore.getPluginUsage())
 }
 
 function prewarmPluginOnIntent(id: string): void {
-  if (
-    isQuitting ||
-    configStore.getMemoryPolicy() !== 'performance' ||
-    memoryManager?.getOsMemoryPressure() !== 'normal'
-  ) {
+  if (isQuitting || memoryManager?.getOsMemoryPressure() !== 'normal') {
     return
   }
-  if (id === '__plugin-center__') {
-    if (!standalonePluginWindows.has(id)) prewarmStandalonePluginStandby()
+  const policy = configStore.getMemoryPolicy()
+  if (policy === 'eco') {
     return
   }
-  if (id === 'builtin.screenshot-pin' || isWebToolPlugin(id) || !pluginStore.isPluginEnabled(id)) {
+  const normalized = normalizeStandalonePluginId(id)
+  if (normalized === 'builtin.screenshot-pin') {
     return
   }
-  const existing = standalonePluginWindows.get(id)
-  if (existing) {
+  if (normalized !== '__plugin-center__' && !pluginStore?.isPluginEnabled(normalized)) {
+    return
+  }
+  const existing = standalonePluginWindows.get(normalized)
+  if (existing && !existing.win.isDestroyed()) {
     if (existing === intentPrewarmEntry && existing.hidden) {
       scheduleStandalonePluginRecycling(existing, 15_000)
     }
+    return
+  }
+
+  // Zero-extra-process acceleration for both 'balanced' and 'performance':
+  // 1. Ensure the single shared standby shell is alive (re-creating it if its idle TTL expired)
+  // 2. Ask the mounted standby shell to pre-parse the hovered plugin's JS chunk into V8
+  const standby = standalonePluginWindows.get(WARM_STANDBY_PLUGIN_ID)
+  if (standby && !standby.win.isDestroyed()) {
+    scheduleStandalonePluginRecycling(standby, policy === 'performance' ? 300_000 : 120_000)
+    if (standby.standbyMounted && !standby.win.webContents.isLoading()) {
+      const kind =
+        normalized === '__plugin-center__'
+          ? undefined
+          : pluginStore?.getPluginManifest(normalized)?.kind
+      standby.win.webContents.send('plugin-window:prewarm-chunk', normalized, kind ?? null)
+    }
+    return
+  }
+
+  prewarmStandalonePluginStandby()
+  if (policy !== 'performance' || normalized === '__plugin-center__' || isWebToolPlugin(normalized)) {
     return
   }
   if (intentPrewarmEntry?.hidden && !frequentStandalonePluginIds.has(intentPrewarmEntry.pluginId)) {
@@ -1931,20 +1954,20 @@ function prewarmPluginOnIntent(id: string): void {
     return
   }
   try {
-    const entry = createStandalonePluginEntry(id, false, null, true)
+    const entry = createStandalonePluginEntry(normalized, false, null, true)
     intentPrewarmEntry = entry
     scheduleStandalonePluginRecycling(entry, 15_000)
   } catch (error) {
-    console.warn('[StandalonePluginWindow] Failed to prewarm:', id, error)
+    console.warn('[StandalonePluginWindow] Failed to prewarm:', normalized, error)
   }
 }
 
-function refreshFrequentPluginWindows(rawPluginIds: readonly string[]): void {
+function refreshFrequentPluginWindows(usage: PluginUsageSnapshot): void {
   if (isQuitting || !rendererEntryUrl) {
     return
   }
   const policy = configStore.getMemoryPolicy()
-  const pluginIds = resolveResidentFrequentPluginIds(rawPluginIds, policy)
+  const pluginIds = resolveResidentFrequentPluginIds(usage, policy)
   const next = policy !== 'eco'
     ? new Set(pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id)))
     : new Set<string>()
@@ -1954,7 +1977,7 @@ function refreshFrequentPluginWindows(rawPluginIds: readonly string[]): void {
   const previous = frequentStandalonePluginIds
   frequentStandalonePluginIds = next
 
-  const keepCaptureWarm = policy === 'performance' && rawPluginIds.includes('builtin.screenshot-pin')
+  const keepCaptureWarm = policy === 'performance' && usage.frequentPluginIds.includes('builtin.screenshot-pin')
   screenshotService?.setKeepCaptureWarm(keepCaptureWarm)
   if (keepCaptureWarm) {
     screenshotService?.prewarmCaptureOverlay()
@@ -2009,7 +2032,7 @@ function refreshFrequentPluginWindows(rawPluginIds: readonly string[]): void {
 
 function publishPluginUsage(): void {
   const usage = pluginStore.getPluginUsage()
-  refreshFrequentPluginWindows(usage.frequentPluginIds)
+  refreshFrequentPluginWindows(usage)
   sendToRenderer('plugins:usage-changed', usage)
   const center = standalonePluginWindows.get('__plugin-center__')
   if (center && !center.win.isDestroyed()) center.win.webContents.send('plugins:usage-changed', usage)
@@ -2123,7 +2146,7 @@ function openStandalonePluginWindow(
     if (invocationContext !== null) existing.pendingInvocationContext = invocationContext
     if (nextHandoff !== null) existing.pendingHandoff = nextHandoff
     resumeStandalonePluginWindow(existing)
-    recordPluginOpen(pluginId)
+    setImmediate(() => recordPluginOpen(pluginId))
     return true
   }
 
@@ -2136,10 +2159,13 @@ function openStandalonePluginWindow(
     !standby.win.webContents.isLoading()
   ) {
     clearStandalonePluginIdleTimer(standby)
+    clearWebToolIdleTimer(standby)
     standalonePluginWindows.delete(WARM_STANDBY_PLUGIN_ID)
     standby.pluginId = pluginId
     standby.label = resolveStandalonePluginLabel(pluginId)
     standby.openedFromBackground = openedFromBackground
+    standby.hidden = false
+    standby.revealRevision++
     standby.contentPainted = false
     standby.revealed = false
     standby.pendingEditPayload = options?.editPayload ?? null
@@ -2152,10 +2178,16 @@ function openStandalonePluginWindow(
     standby.win.setMinimumSize(minWidth, minHeight)
     standby.win.setBounds(bounds, false)
     standby.win.setTitle(`${standby.label} — MarkVault`)
-    standby.win.webContents.send('plugin-window:switch', pluginId)
-    resumeStandalonePluginWindow(standby)
-    recordPluginOpen(pluginId)
-    scheduleStandbyShellReplenish(1_800)
+    standby.win.webContents.setBackgroundThrottling(false)
+    sendPluginNoteAvailabilityToEntry(standby)
+    deliverStandalonePluginInitialText(standby)
+    deliverStandalonePluginHandoff(standby)
+    // Atomic switch + revealRevision so StandalonePluginHost renders once and never fires a discarded rev=0 paint signal
+    standby.win.webContents.send('plugin-window:switch', pluginId, standby.revealRevision)
+    deliverStandalonePluginEdit(standby)
+    revealStandalonePluginWindowIfReady(standby)
+    setImmediate(() => recordPluginOpen(pluginId))
+    scheduleStandbyShellReplenish(600)
     return true
   }
 
@@ -2169,7 +2201,7 @@ function openStandalonePluginWindow(
     invocationContext,
     nextHandoff
   )
-  recordPluginOpen(pluginId)
+  setImmediate(() => recordPluginOpen(pluginId))
   return true
 }
 
@@ -7799,12 +7831,12 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     clearWebToolIdleTimer(entry)
     if (!entry.webToolView) {
-      const plugin = pluginStore.listPlugins().find(({ manifest }) => manifest.id === entry.pluginId)
-      if (!plugin?.enabled || plugin.manifest.kind !== 'web-tool' || !plugin.manifest.webUrl) {
+      const manifest = pluginStore.getPluginManifest(entry.pluginId)
+      if (!pluginStore.isPluginEnabled(entry.pluginId) || manifest?.kind !== 'web-tool' || !manifest.webUrl) {
         return
       }
       try {
-        entry.webToolView = new WebToolView(entry.win, plugin.manifest.webUrl, {
+        entry.webToolView = new WebToolView(entry.win, manifest.webUrl, {
           pluginId: entry.pluginId,
           credentialBridge: {
             findAutoFill: (pluginId, origin) =>
@@ -9058,7 +9090,7 @@ app.whenReady().then(async () => {
   const restoreFrequentPlugins = (): void => {
     if (memoryManager?.getOsMemoryPressure() === 'normal') {
       prewarmStandalonePluginStandby()
-      refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
+      refreshFrequentPluginWindows(pluginStore.getPluginUsage())
     }
   }
   powerMonitor.on('suspend', () => {

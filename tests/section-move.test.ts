@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getSchema } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
@@ -8,9 +8,9 @@ import { NoteTable } from '../src/renderer/src/components/editor/noteTable'
 import { serializeProseMirrorDocToMarkdown } from '../src/renderer/src/components/editor/markdownBridge'
 import { extractHeadingsFromMarkdown } from '../src/renderer/src/utils/markdownLight'
 import { buildOutlineTree } from '../src/renderer/src/utils/outline'
+import { createProseMirrorSectionMoveTransaction } from '../src/renderer/src/utils/proseMirrorSectionMove'
 import {
   computeSectionMoveAvailability,
-  createProseMirrorSectionMoveTransaction,
   moveMarkdownSection
 } from '../src/renderer/src/utils/sectionMove'
 
@@ -210,5 +210,24 @@ describe('Outline section moving (Markdown & ProseMirror)', () => {
     })
     expect(didRedo).toBe(true)
     expect(serializeProseMirrorDocToMarkdown(state.doc)).toBe(swappedMd)
+  })
+
+  it('loads Markdown outline actions without initializing ProseMirror state', async () => {
+    vi.resetModules()
+    const loadState = vi.fn(() => {
+      throw new Error('Markdown outline actions must not load the rich editor')
+    })
+    vi.doMock('@tiptap/pm/state', loadState)
+    try {
+      const outline = await import('../src/renderer/src/utils/sectionMove')
+      expect(outline.moveMarkdownSection('# A\n# B', 1, 'up')).toMatchObject({
+        changed: true,
+        markdown: '# B\n# A'
+      })
+      expect(loadState).not.toHaveBeenCalled()
+    } finally {
+      vi.doUnmock('@tiptap/pm/state')
+      vi.resetModules()
+    }
   })
 })

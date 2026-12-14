@@ -1,8 +1,8 @@
+import { FeatureBoundary } from '../../ui/FeatureBoundary'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { useStoredChoice } from '../../utils/prefs'
 import {
   lazy,
-  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -2223,9 +2223,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       </PortalMenu>
 
       {shortcutOpen && plugin && (
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <PluginShortcutDialog plugin={plugin} onClose={() => setShortcutOpen(false)} />
-        </Suspense>
+        </FeatureBoundary>
       )}
     </PluginSheet>
   )

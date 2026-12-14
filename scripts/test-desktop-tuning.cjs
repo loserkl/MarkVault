@@ -1070,6 +1070,63 @@ async function runElectronChild() {
     await waitFor('plugin window hidden/closed', () => pluginWin.isDestroyed() || !pluginWin.isVisible(), 6000)
   }
 
+  // Opt-in D: measure the real workspace keyboard path, including focus, not just module fetch.
+  if (phase === 'perf_workspace_open') {
+    await waitFor('splash dismissed', () => evalMain(() => !document.getElementById('mv-boot-splash')))
+    const dialogs = [
+      ['search', 'k', '命令面板与全库搜索'],
+      ['templates', 't', '模板配方库', true],
+      ['reminders', 'd', '日常待办与定时提醒', true],
+      ['shortcuts', '/', '快捷键速查'],
+      ['settings', ',', '设置']
+    ]
+    const measure = (key, selector, altKey = false) =>
+      evalMain(async (key, selector, altKey) => {
+        const start = performance.now()
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+          key, altKey, ctrlKey: true, bubbles: true, cancelable: true
+        }))
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+        while (!document.querySelector(selector)) {
+          if (performance.now() - start > 5000) throw new Error('Missing ' + selector)
+          await frame()
+        }
+        await frame()
+        return Math.round((performance.now() - start) * 100) / 100
+      }, key, selector, altKey)
+    const workspaceOpenMs = { first: {}, repeat: {} }
+    for (const samples of Object.values(workspaceOpenMs)) {
+      for (const [name, key, title, alt] of dialogs) {
+        const selector = '[role="dialog"][aria-label="' + title + '"]'
+        samples[name] = await measure(key, selector + ':not([inert])' +
+          (name === 'search' ? ' input[aria-label="检索笔记或命令"]:focus' : ''), alt)
+        if (name === 'search') {
+          mainWin.webContents.sendInputEvent({ type: 'char', keyCode: 'q' })
+          await waitFor('search first key', () => evalMain(() =>
+            document.activeElement?.value === 'q'))
+        }
+        // Escape first clears a nonempty search or leaves an editable field in some sheets.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const open = await evalMain((selector) => {
+            if (!document.querySelector(selector + ':not([inert])')) return false
+            document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+              key: 'Escape', bubbles: true, cancelable: true
+            }))
+            return true
+          }, selector)
+          if (!open) break
+          await awaitTwoRafs(mainWin.webContents)
+        }
+        await waitFor(name + ' unmounted', () => evalMain((s) => !document.querySelector(s), selector))
+      }
+    }
+    workspaceOpenMs.first.createNote = await measure('n', '.mv-rich-prosemirror[contenteditable="true"]')
+    workspaceOpenMs.first.split = await measure('2', '.cm-content[contenteditable="true"]')
+    workspaceOpenMs.repeat.edit = await measure('1', '.mv-rich-prosemirror[contenteditable="true"]')
+    finish({ inputReadyMs, workspaceOpenMs })
+    return
+  }
+
   // ---------- Phase: Workload A (Empty Vault + 5 Frequent Plugins) ----------
   if (phase === 'perf_workload_a') {
     const t0Snap = collectProcessMemorySnapshot(app, BrowserWindow)
@@ -1750,6 +1807,13 @@ function runParent() {
         for (let r = 1; r <= opts.runs; r++) {
           console.log(`[Tuning Harness] Perf Run ${r}/${opts.runs} (real background throttling, no debugger)...`)
           const runEntry = { runIndex: r }
+
+          if (opts.workloads.has('D')) {
+            runEntry.workloadD = runElectronPhase({
+              tempRoot, build: candBuild, bundle: createIsolatedBundle(tempRoot, `run-${r}-workspace`),
+              phase: 'perf_workspace_open'
+            })
+          }
 
           if (opts.workloads.has('A')) {
             const bundleA = createIsolatedBundle(tempRoot, `run-${r}-workload-a`)

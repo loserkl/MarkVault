@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../src/shared/workbenchPlugins'
 import {
   BUILTIN_PLUGIN_MANIFESTS,
@@ -361,6 +361,33 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(reloaded.getAllowedWebToolOrigins()).toEqual(new Set([origin]))
     reloaded.setPluginState(installed.manifest.id, { enabled: false })
     expect(reloaded.getAllowedWebToolOrigins()).toEqual(new Set())
+  })
+
+  it('looks up launch metadata without cloning the catalogue and invalidates it on plugin changes', () => {
+    const store = new PluginStore(makeTempDir())
+    const id = 'web.quick-launch'
+    expect(store.getPluginManifest(id)).toBeUndefined()
+    store.installManifest({ id, name: '快速启动', kind: 'web-tool', webUrl: 'https://example.com/' })
+    store.setPluginState(id, { repeatShortcutBehavior: 'minimize' })
+    const list = vi.spyOn(store, 'listPlugins')
+    expect(store.getPluginManifest(id)).toMatchObject({ name: '快速启动', kind: 'web-tool' })
+    expect(store.isPluginEnabled(id)).toBe(true)
+    expect(store.getRepeatShortcutBehavior(id)).toBe('minimize')
+    expect(store.getAllowedWebToolOrigins()).toEqual(new Set(['https://example.com']))
+    expect(store.recordPluginOpen(id)).toBe(true)
+    store.flushPluginUsage()
+    expect(list).not.toHaveBeenCalled()
+    list.mockRestore()
+
+    store.setPluginState(id, { enabled: false, repeatShortcutBehavior: 'close' })
+    expect(store.getRepeatShortcutBehavior(id)).toBe('close')
+    expect(store.isPluginEnabled(id)).toBe(false)
+    expect(store.getAllowedWebToolOrigins().size).toBe(0)
+    expect(store.recordPluginOpen(id)).toBe(false)
+    store.uninstallPlugin(id)
+    expect(store.getPluginManifest(id)).toBeUndefined()
+    expect(store.isPluginEnabled(id)).toBe(false)
+    expect(store.getPluginUsage().frequentPluginIds).not.toContain(id)
   })
 
   it('ranks the five most opened enabled plugins and persists opens across restarts', () => {

@@ -1,3 +1,4 @@
+import { FeatureBoundary } from './ui/FeatureBoundary'
 import { BootSplashReady } from './utils/bootSplash'
 import { copyTextToClipboard } from './utils/clipboardWrite'
 import { isPageGuidePreparing } from './ui/PageGuide'
@@ -7,7 +8,7 @@ import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Xuesong Tang
  */
-import React, { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Tags,
   House,
@@ -57,13 +58,14 @@ import { usesDarkPalette } from '@shared/theme'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
 import {
   MarkdownEditor,
+  preloadEditor,
   type EditorViewMode,
   type MarkdownEditorHandle
 } from './components/MarkdownEditor'
 import { ContentZoomControls } from './components/ContentZoomControls'
 import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
-import type { PaletteCommandItem } from './components/QuickSearchModal'
+import { QuickSearchModal, type PaletteCommandItem } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
 import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
@@ -96,22 +98,9 @@ import { formatShortcut, LaunchLoadingOverlay, LazyPresence, MenuItem, Popover, 
 const WelcomeScreen = lazy(() =>
   import('./components/WelcomeScreen').then((m) => ({ default: m.WelcomeScreen }))
 )
-const QuickSearchModal = lazy(() =>
-  import('./components/QuickSearchModal').then((m) => ({ default: m.QuickSearchModal }))
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 )
-let cachedSettingsModal: typeof import('./components/SettingsModal').SettingsModal | null = null
-let settingsModalLoadPromise: Promise<typeof import('./components/SettingsModal').SettingsModal> | null = null
-function loadSettingsModal() {
-  if (cachedSettingsModal) return Promise.resolve(cachedSettingsModal)
-  if (!settingsModalLoadPromise) {
-    settingsModalLoadPromise = import('./components/SettingsModal').then((m) => {
-      cachedSettingsModal = m.SettingsModal
-      return m.SettingsModal
-    })
-  }
-  return settingsModalLoadPromise
-}
-const SettingsModal = lazy(() => loadSettingsModal().then((comp) => ({ default: comp })))
 const TemplateModal = lazy(() =>
   import('./components/TemplateModal').then((m) => ({ default: m.TemplateModal }))
 )
@@ -355,26 +344,12 @@ export default function App() {
     []
   )
 
-  const settingsOpenReqRef = useRef(0)
   const openSettings = useCallback(
     (tab: SettingsTab = 'sync', highlightIssue = false, expandLogs = false) => {
-      const reqId = ++settingsOpenReqRef.current
-      if (cachedSettingsModal) {
-        setSettingsTab(tab)
-        setHighlightSyncIssue(highlightIssue)
-        setExpandSyncLogs(expandLogs)
-        setSettingsOpen(true)
-        return
-      }
-      // Resolve lazy chunk BEFORE mounting <SettingsModal> so React 19's 300ms Suspense
-      // fallback throttle is never triggered on cold first open.
-      void loadSettingsModal().then(() => {
-        if (settingsOpenReqRef.current !== reqId) return
-        setSettingsTab(tab)
-        setHighlightSyncIssue(highlightIssue)
-        setExpandSyncLogs(expandLogs)
-        setSettingsOpen(true)
-      })
+      setSettingsTab(tab)
+      setHighlightSyncIssue(highlightIssue)
+      setExpandSyncLogs(expandLogs)
+      setSettingsOpen(true)
     },
     []
   )
@@ -439,11 +414,11 @@ export default function App() {
   const moveFolderOptions = useMemo(() => buildFolderHierarchy(folders), [folders])
   const folderNameById = useMemo(() => {
     const map: Record<string, string> = {}
-    for (const item of buildFolderHierarchy(folders)) {
+    for (const item of moveFolderOptions) {
       map[item.folder.id] = item.pathLabel
     }
     return map
-  }, [folders])
+  }, [moveFolderOptions])
 
   const { syncStatus, refreshSyncStatus } = useSyncStatus(vaultPath, (errMsg) => {
     toast({
@@ -501,6 +476,7 @@ export default function App() {
   }, [handleVaultReloaded, refreshVaultLists])
 
   const selectNote = useCallback(async (id: string) => {
+    preloadEditor(viewModeRef.current)
     const selected = await selectNoteInternal(id)
     if (selected) setMainView('editor')
     return selected
@@ -804,6 +780,7 @@ export default function App() {
   }, [])
 
   const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string; inheritLocked?: boolean }) => {
+    preloadEditor(viewModeRef.current === 'preview' ? 'edit' : viewModeRef.current)
     if (!(await flushPendingSave())) return
     const current = selectionRef.current
     const folderId = options.folderId !== undefined ? options.folderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
@@ -3323,7 +3300,7 @@ export default function App() {
 
   const helpGuide = (
     <LazyPresence open={helpOpen}>
-      <Suspense fallback={null}>
+      <FeatureBoundary>
         <HelpGuideModal
           open={helpOpen}
           initialTab={helpTab}
@@ -3349,13 +3326,13 @@ export default function App() {
             toast({ kind: 'success', message: '已插入语法示例' })
           }}
         />
-      </Suspense>
+      </FeatureBoundary>
     </LazyPresence>
   )
 
   if (!appConfig.currentVaultPath) {
     return (
-      <Suspense fallback={<LaunchLoadingOverlay subtitle="正在加载欢迎页…" />}>
+      <FeatureBoundary fallback={<LaunchLoadingOverlay subtitle="正在加载欢迎页…" />}>
         <BootSplashReady ready={pluginsLoaded} isPreparing={isPageGuidePreparing} />
         <WelcomeScreen
           recentVaults={appConfig.recentVaults}
@@ -3376,7 +3353,7 @@ export default function App() {
           }}
         />
         {helpGuide}
-      </Suspense>
+      </FeatureBoundary>
     )
   }
 
@@ -3701,32 +3678,30 @@ export default function App() {
       </Popover>
 
       <LazyPresence open={searchOpen}>
-        <Suspense fallback={null}>
-          <QuickSearchModal
-            open={searchOpen}
-            onClose={() => setSearchOpen(false)}
-            folders={folders}
-            tags={tags}
-            onSelectTag={handleSelectTagFromEditor}
-            onSelectFolder={(id) => handleSelectNav({ type: 'folder', folderId: id })}
-            folderNameById={folderNameById}
-            commands={paletteCommands}
-            onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
-            onSelectNote={(id, newTab) => {
-              if (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts') {
-                setSelection({ type: 'tree' })
-              }
-              setFilterText('')
-              void (newTab ? selectNote(id) : selectNoteInCurrentTab(id)).then(() => {
-                handleFocusEditor()
-              })
-            }}
-          />
-        </Suspense>
+        <QuickSearchModal
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+          folders={folders}
+          tags={tags}
+          onSelectTag={handleSelectTagFromEditor}
+          onSelectFolder={(id) => handleSelectNav({ type: 'folder', folderId: id })}
+          folderNameById={folderNameById}
+          commands={paletteCommands}
+          onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
+          onSelectNote={(id, newTab) => {
+            if (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts') {
+              setSelection({ type: 'tree' })
+            }
+            setFilterText('')
+            void (newTab ? selectNote(id) : selectNoteInCurrentTab(id)).then(() => {
+              handleFocusEditor()
+            })
+          }}
+        />
       </LazyPresence>
 
       <LazyPresence open={templatesOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <TemplateModal
             open={templatesOpen}
             onClose={() => setTemplatesOpen(false)}
@@ -3734,20 +3709,20 @@ export default function App() {
             canInsertToCurrent={Boolean(activeNote && !activeNote.isDeleted)}
             onInsertTemplate={(tpl) => void handleInsertTemplateToCurrent(tpl)}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={tagManagerOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <TagManagerSheet open={tagManagerOpen} tags={tags} onClose={() => setTagManagerOpen(false)}
             onSelect={(id) => {
               setTagManagerOpen(false)
               handleSelectTagFromEditor(id)
             }} onRename={handleRenameTag} onDelete={handleDeleteTags} />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
       <LazyPresence open={shortcutsOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <ShortcutSheet
             open={shortcutsOpen}
             onClose={() => setShortcutsOpen(false)}
@@ -3764,12 +3739,12 @@ export default function App() {
                 : undefined
             }
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
       {helpGuide}
 
       <LazyPresence open={historyOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <VersionHistoryModal
             open={historyOpen}
             noteId={activeNote?.id ?? null}
@@ -3784,11 +3759,11 @@ export default function App() {
             }}
             onToast={handleToastCb}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={Boolean(conflictCopyId)}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <ConflictResolveSheet
             open={Boolean(conflictCopyId)}
             copyId={conflictCopyId}
@@ -3805,11 +3780,11 @@ export default function App() {
               toast({ kind: 'success', message: label })
             }}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={dailyHubOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <DailyHubModal
             open={dailyHubOpen}
             activeNoteId={activeNote?.id ?? null}
@@ -3823,11 +3798,11 @@ export default function App() {
             onOpenDailyNote={handleOpenDailyNoteCb}
             onToast={handleToastCb}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={visualCenterOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <VisualManagementModal
             open={visualCenterOpen}
             initialTab={visualCenterTab}
@@ -3871,11 +3846,11 @@ export default function App() {
             onStatsRefresh={refreshMetadata}
             onToast={handleToastCb}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={insightsOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <VaultInsightsModal
             open={insightsOpen}
             initialTab={insightsTab}
@@ -3892,65 +3867,56 @@ export default function App() {
             onSelectTag={(tagId) => handleSelectNav({ type: 'tag', tagId })}
             onToast={handleToastCb}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={settingsOpen}>
-        {(() => {
-          const LoadedSettingsModal = cachedSettingsModal
-          const settingsModalNode = (Comp: typeof SettingsModal | NonNullable<typeof cachedSettingsModal>) => (
-            <Comp
-              open={settingsOpen}
-              initialTab={settingsTab}
-              hasPendingUpdate={hasPendingUpdate}
-              toolActions={{
-                openManagement: () => handleOpenVisualCenter('storage'),
-                capture: plugins.some((plugin) => plugin.enabled && plugin.manifest.id === 'builtin.screenshot-pin')
-                  ? () => handleOpenPlugin('builtin.screenshot-pin') : undefined,
-                openCaptures: () => handleOpenPlugin('builtin.screenshot-pin:manager'),
-                openRecentPlugin: () => handleOpenPlugin('__last__'),
-                toggleWidget: handleToggleWidget,
-                openTasks: handleOpenTasks,
-                openInsights: handleOpenInsightsDefault,
-                openTemplates: handleOpenTemplates,
-                importFiles: handleImportAnyCb,
-                importFolder: handleImportFolderCb,
-                importZip: handleImportZipFolderCb,
-                openHelp: handleOpenHelp
-              }}
-              highlightSyncIssue={highlightSyncIssue}
-              expandSyncLogs={expandSyncLogs}
-              appConfig={appConfig}
-              syncStatus={syncStatus}
-              lockStatus={lockStatus}
-              onOpenLockModal={handleOpenLockModalCb}
-              onRelockSession={handleRelockSessionCb}
-              onClose={() => {
-                settingsOpenReqRef.current++
-                setSettingsOpen(false)
-                setHighlightSyncIssue(false)
-                setExpandSyncLogs(false)
-              }}
-              onAppConfigUpdated={setAppConfig}
-              onSyncNow={handleSyncNow}
-              onPauseSync={async () => {
-                await window.api.pauseSync()
-                toast({ kind: 'info', message: '同步已暂停' })
-              }}
-              onResumeSync={async () => {
-                await window.api.resumeSync()
-                toast({ kind: 'info', message: '同步已恢复' })
-              }}
-              onStatsRefresh={refreshMetadata}
-              onToast={handleToastCb}
-            />
-          )
-          return LoadedSettingsModal ? (
-            settingsModalNode(LoadedSettingsModal)
-          ) : (
-            <Suspense fallback={null}>{settingsModalNode(SettingsModal)}</Suspense>
-          )
-        })()}
+        <FeatureBoundary>
+          <SettingsModal
+            open={settingsOpen}
+            initialTab={settingsTab}
+            hasPendingUpdate={hasPendingUpdate}
+            toolActions={{
+              openManagement: () => handleOpenVisualCenter('storage'),
+              capture: plugins.some((plugin) => plugin.enabled && plugin.manifest.id === 'builtin.screenshot-pin')
+                ? () => handleOpenPlugin('builtin.screenshot-pin') : undefined,
+              openCaptures: () => handleOpenPlugin('builtin.screenshot-pin:manager'),
+              openRecentPlugin: () => handleOpenPlugin('__last__'),
+              toggleWidget: handleToggleWidget,
+              openTasks: handleOpenTasks,
+              openInsights: handleOpenInsightsDefault,
+              openTemplates: handleOpenTemplates,
+              importFiles: handleImportAnyCb,
+              importFolder: handleImportFolderCb,
+              importZip: handleImportZipFolderCb,
+              openHelp: handleOpenHelp
+            }}
+            highlightSyncIssue={highlightSyncIssue}
+            expandSyncLogs={expandSyncLogs}
+            appConfig={appConfig}
+            syncStatus={syncStatus}
+            lockStatus={lockStatus}
+            onOpenLockModal={handleOpenLockModalCb}
+            onRelockSession={handleRelockSessionCb}
+            onClose={() => {
+              setSettingsOpen(false)
+              setHighlightSyncIssue(false)
+              setExpandSyncLogs(false)
+            }}
+            onAppConfigUpdated={setAppConfig}
+            onSyncNow={handleSyncNow}
+            onPauseSync={async () => {
+              await window.api.pauseSync()
+              toast({ kind: 'info', message: '同步已暂停' })
+            }}
+            onResumeSync={async () => {
+              await window.api.resumeSync()
+              toast({ kind: 'info', message: '同步已恢复' })
+            }}
+            onStatsRefresh={refreshMetadata}
+            onToast={handleToastCb}
+          />
+        </FeatureBoundary>
       </LazyPresence>
 
       <ImportProgressCard

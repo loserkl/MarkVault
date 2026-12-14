@@ -12,7 +12,8 @@ import {
   findAutoTocBlockAtOffset,
   updateAutoTocInMarkdown
 } from '../src/renderer/src/utils/toc'
-import { collectProseMirrorHeadings, moveMarkdownSection } from '../src/renderer/src/utils/sectionMove'
+import { collectProseMirrorHeadings } from '../src/renderer/src/utils/proseMirrorSectionMove'
+import { moveMarkdownSection } from '../src/renderer/src/utils/sectionMove'
 import {
   markdownToTiptapHtml,
   serializeProseMirrorDocToMarkdown

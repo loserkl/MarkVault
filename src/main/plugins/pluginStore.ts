@@ -505,7 +505,11 @@ export class PluginStore {
 
   private cachedStateFile: PluginStateFile | null = null
   private cachedExternals: Map<string, StoredExternalPlugin> | null = null
-  private cachedPlugins: { defaultOrder: InstalledPluginRecord[]; ordered: InstalledPluginRecord[] } | null = null
+  private cachedPlugins: {
+    defaultOrder: InstalledPluginRecord[]
+    ordered: InstalledPluginRecord[]
+    byId: Map<string, InstalledPluginRecord>
+  } | null = null
 
   private readOpenCounts(): Map<string, number> {
     try {
@@ -826,7 +830,9 @@ export class PluginStore {
       })
 
     const defaultOrder = [...builtins, ...optionalBuiltins, ...externals]
-    const remaining = new Map(defaultOrder.map((entry) => [entry.manifest.id, entry]))
+    // Store references in the same cache so installs, toggles and removals invalidate all views together.
+    const byId = new Map(defaultOrder.map((entry) => [entry.manifest.id, entry]))
+    const remaining = new Map(byId)
     const ordered: InstalledPluginRecord[] = []
     for (const id of stateFile.order) {
       const entry = remaining.get(id)
@@ -835,7 +841,7 @@ export class PluginStore {
       remaining.delete(id)
     }
     ordered.push(...remaining.values())
-    this.cachedPlugins = { defaultOrder, ordered }
+    this.cachedPlugins = { defaultOrder, ordered, byId }
     return this.cachedPlugins
   }
 
@@ -869,16 +875,19 @@ export class PluginStore {
     return this.listPlugins()
   }
 
-  /** Fast O(1) check used by main-process guards (prewarm, web-tool subframe allowlist). */
+  /** Main-process launch checks must not clone the whole catalogue for each window. */
+  getPluginManifest(id: string): Readonly<PluginManifest> | undefined {
+    return this.getPluginLists().byId.get(id)?.manifest
+  }
+
   isPluginEnabled(id: string): boolean {
-    const rec = this.listPlugins().find((p) => p.manifest.id === id)
-    return Boolean(rec?.enabled)
+    return Boolean(this.getPluginLists().byId.get(id)?.enabled)
   }
 
   /** Origins of currently enabled online web-tool plugins allowed inside sandboxed subframes. */
   getAllowedWebToolOrigins(): Set<string> {
     const origins = new Set<string>()
-    for (const rec of this.listPlugins()) {
+    for (const rec of this.getPluginLists().ordered) {
       if (!rec.enabled || rec.manifest.kind !== 'web-tool' || !isHttpWebUrl(rec.manifest.webUrl)) {
         continue
       }
@@ -892,7 +901,7 @@ export class PluginStore {
   }
 
   getRepeatShortcutBehavior(id: string): PluginRepeatShortcutBehavior {
-    const rec = this.listPlugins().find((p) => p.manifest.id === id)
+    const rec = this.getPluginLists().byId.get(id)
     return rec?.repeatShortcutBehavior === 'minimize' ? 'minimize' : 'close'
   }
 
@@ -933,7 +942,8 @@ export class PluginStore {
   }
 
   listCustomCategories(): PluginCustomCategory[] {
-    return (this.readStateFile().customCategories ?? []).map((c) => ({ ...c }))
+    const state = this.cachedStateFile ?? this.readStateFile()
+    return (state.customCategories ?? []).map((c) => ({ ...c }))
   }
 
   createCustomCategory(rawName: string): {

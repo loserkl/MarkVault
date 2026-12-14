@@ -1,5 +1,6 @@
+import { FeatureBoundary } from '../ui/FeatureBoundary'
 import { FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlugins'
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type {
   InstalledPluginRecord,
@@ -25,12 +26,17 @@ import {
 } from '../ui'
 import { afterContentPaint, dismissBootSplash } from '../utils/bootSplash'
 import { isPageGuidePreparing } from '../ui/PageGuide'
+import {
+  consumePrefetchedPluginInitState,
+  preloadPluginChunk,
+  WORKBENCH_TOOL_LOADERS
+} from './pluginPreload'
 import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
 
 const ScreenshotPluginModal = lazy(() =>
   import('./ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
-const OcrTool = lazy(() => import('./workbench/OcrTool'))
+const OcrTool = lazy(WORKBENCH_TOOL_LOADERS['builtin.ocr-tool'])
 const JsonToolModal = lazy(() =>
   import('./JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
@@ -48,44 +54,44 @@ const WebToolPluginModal = lazy(() =>
 )
 
 const WORKBENCH_COMPONENTS = {
-  [FOLDER_SEARCH_PLUGIN_ID]: lazy(() => import('./workbench/FolderSearchTool')),
-  'builtin.api-client': lazy(() => import('./workbench/ApiClientTool')),
-  'builtin.clipboard-history': lazy(() => import('./workbench/ClipboardHistoryTool')),
+  [FOLDER_SEARCH_PLUGIN_ID]: lazy(WORKBENCH_TOOL_LOADERS[FOLDER_SEARCH_PLUGIN_ID]),
+  'builtin.api-client': lazy(WORKBENCH_TOOL_LOADERS['builtin.api-client']),
+  'builtin.clipboard-history': lazy(WORKBENCH_TOOL_LOADERS['builtin.clipboard-history']),
   'builtin.ocr-tool': OcrTool,
-  'builtin.qr-tool': lazy(() => import('./workbench/QrTool')),
-  'builtin.diagram-tool': lazy(() => import('./workbench/DiagramTool')),
-  'builtin.command-library': lazy(() => import('./workbench/CommandLibraryTool')),
+  'builtin.qr-tool': lazy(WORKBENCH_TOOL_LOADERS['builtin.qr-tool']),
+  'builtin.diagram-tool': lazy(WORKBENCH_TOOL_LOADERS['builtin.diagram-tool']),
+  'builtin.command-library': lazy(WORKBENCH_TOOL_LOADERS['builtin.command-library']),
   // Flattened directly (no nested Suspense) so PluginPaintedSignal fires ONLY after the real tool chunk paints
-  'builtin.sql-workbench': lazy(() => import('./workbench/SqlWorkbenchTool')),
-  'builtin.log-analyzer': lazy(() => import('./workbench/LogAnalyzerTool')),
-  'builtin.data-converter': lazy(() => import('./workbench/DataConverterTool')),
-  'builtin.data-compare': lazy(() => import('./workbench/DataCompareTool')),
-  'builtin.cron-tool': lazy(() => import('./workbench/CronTool')),
-  'builtin.document-diff': lazy(() => import('./workbench/DocumentDiffTool')),
-  'builtin.password-crypto': lazy(() => import('./workbench/PasswordCryptoTool')),
-  'builtin.color-studio': lazy(() => import('./workbench/ColorStudioTool')),
-  'builtin.text-studio': lazy(() => import('./workbench/TextStudioTool')),
-  'builtin.calc-converter': lazy(() => import('./workbench/CalcConverterTool')),
-  'builtin.code-gen': lazy(() => import('./workbench/CodeGenTool')),
-  'builtin.image-studio': lazy(() => import('./workbench/ImageStudioTool')),
-  'builtin.regex-lab': lazy(() => import('./workbench/RegexLabTool')),
-  'builtin.net-url-studio': lazy(() => import('./workbench/NetUrlStudioTool')),
-  'builtin.json-extract': lazy(() => import('./workbench/JsonExtractTool')),
-  'builtin.table-paste': lazy(() => import('./workbench/TablePasteTool')),
-  'builtin.image-stitch': lazy(() => import('./workbench/ImageStitchTool')),
-  'builtin.rich-paste': lazy(() => import('./workbench/RichPasteTool')),
-  'builtin.text-redact': lazy(() => import('./workbench/TextRedactTool')),
-  'builtin.scratch-note': lazy(() => import('./workbench/ScratchNoteTool')),
-  'builtin.text-count': lazy(() => import('./workbench/TextCountTool')),
-  'builtin.list-reconcile': lazy(() => import('./workbench/ListReconcileTool')),
-  'builtin.amount-tax': lazy(() => import('./workbench/AmountTaxTool')),
-  'builtin.file-hash': lazy(() => import('./workbench/FileHashTool')),
-  'builtin.pomodoro-focus': lazy(() => import('./workbench/PomodoroFocusTool')),
-  'builtin.chinese-typography': lazy(() => import('./workbench/ChineseTypographyTool')),
-  'builtin.link-extract': lazy(() => import('./workbench/MarkdownExtractTool')),
-  'builtin.task-filter': lazy(() => import('./workbench/MarkdownExtractTool')),
-  'builtin.jwt-inspector': lazy(() => import('./workbench/JwtInspectorTool')),
-  'builtin.uuid-mock': lazy(() => import('./workbench/UuidMockTool'))
+  'builtin.sql-workbench': lazy(WORKBENCH_TOOL_LOADERS['builtin.sql-workbench']),
+  'builtin.log-analyzer': lazy(WORKBENCH_TOOL_LOADERS['builtin.log-analyzer']),
+  'builtin.data-converter': lazy(WORKBENCH_TOOL_LOADERS['builtin.data-converter']),
+  'builtin.data-compare': lazy(WORKBENCH_TOOL_LOADERS['builtin.data-compare']),
+  'builtin.cron-tool': lazy(WORKBENCH_TOOL_LOADERS['builtin.cron-tool']),
+  'builtin.document-diff': lazy(WORKBENCH_TOOL_LOADERS['builtin.document-diff']),
+  'builtin.password-crypto': lazy(WORKBENCH_TOOL_LOADERS['builtin.password-crypto']),
+  'builtin.color-studio': lazy(WORKBENCH_TOOL_LOADERS['builtin.color-studio']),
+  'builtin.text-studio': lazy(WORKBENCH_TOOL_LOADERS['builtin.text-studio']),
+  'builtin.calc-converter': lazy(WORKBENCH_TOOL_LOADERS['builtin.calc-converter']),
+  'builtin.code-gen': lazy(WORKBENCH_TOOL_LOADERS['builtin.code-gen']),
+  'builtin.image-studio': lazy(WORKBENCH_TOOL_LOADERS['builtin.image-studio']),
+  'builtin.regex-lab': lazy(WORKBENCH_TOOL_LOADERS['builtin.regex-lab']),
+  'builtin.net-url-studio': lazy(WORKBENCH_TOOL_LOADERS['builtin.net-url-studio']),
+  'builtin.json-extract': lazy(WORKBENCH_TOOL_LOADERS['builtin.json-extract']),
+  'builtin.table-paste': lazy(WORKBENCH_TOOL_LOADERS['builtin.table-paste']),
+  'builtin.image-stitch': lazy(WORKBENCH_TOOL_LOADERS['builtin.image-stitch']),
+  'builtin.rich-paste': lazy(WORKBENCH_TOOL_LOADERS['builtin.rich-paste']),
+  'builtin.text-redact': lazy(WORKBENCH_TOOL_LOADERS['builtin.text-redact']),
+  'builtin.scratch-note': lazy(WORKBENCH_TOOL_LOADERS['builtin.scratch-note']),
+  'builtin.text-count': lazy(WORKBENCH_TOOL_LOADERS['builtin.text-count']),
+  'builtin.list-reconcile': lazy(WORKBENCH_TOOL_LOADERS['builtin.list-reconcile']),
+  'builtin.amount-tax': lazy(WORKBENCH_TOOL_LOADERS['builtin.amount-tax']),
+  'builtin.file-hash': lazy(WORKBENCH_TOOL_LOADERS['builtin.file-hash']),
+  'builtin.pomodoro-focus': lazy(WORKBENCH_TOOL_LOADERS['builtin.pomodoro-focus']),
+  'builtin.chinese-typography': lazy(WORKBENCH_TOOL_LOADERS['builtin.chinese-typography']),
+  'builtin.link-extract': lazy(WORKBENCH_TOOL_LOADERS['builtin.link-extract']),
+  'builtin.task-filter': lazy(WORKBENCH_TOOL_LOADERS['builtin.task-filter']),
+  'builtin.jwt-inspector': lazy(WORKBENCH_TOOL_LOADERS['builtin.jwt-inspector']),
+  'builtin.uuid-mock': lazy(WORKBENCH_TOOL_LOADERS['builtin.uuid-mock'])
 }
 
 function readInitialPluginId(): string {
@@ -104,8 +110,9 @@ const PluginPaintedSignal: React.FC<{
   const notified = useRef<typeof onReady | null>(null)
   useEffect(() => {
     if (!ready || notified.current === onReady) return
-    // Fast path for warm re-opens of already-mounted cached windows: 1 rAF (~8-16ms) instead of 3 rAFs (~50ms)
-    if (warmReveal && !isPageGuidePreparing()) {
+    // Standalone plugin windows never auto-start a blocking PageGuide: reveal in 1 rAF (~8-16ms)
+    // on both warm re-opens and cold launches once the real tool chunk has mounted.
+    if ((warmReveal || !isPageGuidePreparing()) && !isPageGuidePreparing()) {
       dismissBootSplash(0)
       const frame = requestAnimationFrame(() => {
         notified.current = onReady
@@ -210,7 +217,8 @@ export const StandalonePluginHost: React.FC = () => {
   // so Frame 0 already has complete header pills & Plugin Center data with zero post-reveal pop-in.
   useEffect(() => {
     let live = true
-    const request = (initRequest.current ??= window.api.getPluginWindowInitState())
+    const request = (initRequest.current ??=
+      consumePrefetchedPluginInitState() ?? window.api.getPluginWindowInitState())
     void request
       .then((init) => {
         if (!live) return
@@ -287,7 +295,7 @@ export const StandalonePluginHost: React.FC = () => {
   }, [])
 
   const handleSwitchPlugin = useCallback(
-    async (nextId: string) => {
+    async (nextId: string, nextRevealRevision?: number) => {
       if (nextId === 'builtin.screenshot-pin') {
         try {
           const res = await window.api.startInteractiveCapture({
@@ -303,15 +311,28 @@ export const StandalonePluginHost: React.FC = () => {
       }
       const normalized =
         !nextId || nextId === 'center' || nextId === 'plugin-center' ? '__plugin-center__' : nextId
-      if (normalized === activeIdRef.current) return
+      if (normalized === activeIdRef.current) {
+        if (typeof nextRevealRevision === 'number') {
+          receivedVisibility.current = true
+          setHasOpened(true)
+          setWindowVisible(true)
+          setRevealRevision(nextRevealRevision)
+          setRevealSeq((n) => n + 1)
+        }
+        return
+      }
       const seq = ++switchSeqRef.current
       const wasStandby = activeIdRef.current === '__warm-standby__'
       if (wasStandby) {
         if (normalized !== 'builtin.screenshot-pin:manager') {
           setEditPayload(null)
         }
+        receivedVisibility.current = true
         setHasOpened(true)
         setWindowVisible(true)
+        if (typeof nextRevealRevision === 'number') {
+          setRevealRevision(nextRevealRevision)
+        }
         setRevealSeq((n) => n + 1)
         setActiveId(normalized)
         return
@@ -332,8 +353,11 @@ export const StandalonePluginHost: React.FC = () => {
   )
 
   useEffect(() => {
-    const offSwitch = window.api.onPluginWindowSwitch((nextId) => {
-      void handleSwitchPlugin(nextId)
+    const offSwitch = window.api.onPluginWindowSwitch((nextId, nextRevealRevision) => {
+      void handleSwitchPlugin(nextId, nextRevealRevision)
+    })
+    const offPrewarmChunk = window.api.onPluginWindowPrewarmChunk?.((pluginId, kind) => {
+      preloadPluginChunk(pluginId, kind)
     })
     const offVisibility = window.api.onPluginWindowVisibility((visible, revision) => {
       receivedVisibility.current = true
@@ -369,6 +393,7 @@ export const StandalonePluginHost: React.FC = () => {
     })
     return () => {
       offSwitch()
+      offPrewarmChunk?.()
       offVisibility()
       offInitialText?.()
       offHandoff?.()
@@ -946,12 +971,12 @@ export const StandalonePluginHost: React.FC = () => {
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
       {pluginMounted && !loading && (!isPluginCenter || PluginCenterModal) && (
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <div key={activeId} className="fixed inset-0 flex flex-col bg-window">
             {renderActivePlugin()}
           </div>
           <PluginPaintedSignal ready={readyToReveal} warmReveal={revealRevision > 0} onReady={handleWindowReady} />
-        </Suspense>
+        </FeatureBoundary>
       )}
     </StandalonePluginContext.Provider>
   )

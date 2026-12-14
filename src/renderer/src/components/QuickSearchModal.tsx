@@ -2,7 +2,7 @@ import { PAGE_GUIDES } from '../data/pageGuides'
 import { isPageGuideTourOpen, PageGuide, popPageGuideScope, pushPageGuideScope } from '../ui/PageGuide'
 import { CloseButton, FilterChip } from '../ui'
 import { Button } from '../ui'
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Command, FilePlus2, FileText, Folder as FolderIcon, Lock, Search, Tag as TagIcon } from 'lucide-react'
 import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types'
@@ -12,7 +12,7 @@ import { getPref, rememberPrefItem } from '../utils/prefs'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { buildPaletteSearchFilter, matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { SearchEnterGuard } from '../utils/searchCommitGuard'
-import { renderMarkdownWithToc } from '../utils/markdown'
+import { FeatureBoundary } from '../ui/FeatureBoundary'
 import { scrollItemIntoView } from '../utils/scrollItemIntoView'
 import { isScrollingActive } from '../utils/spotlight'
 import { EmptyState, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
@@ -63,94 +63,14 @@ function wordPattern(query: string): RegExp | null {
   return new RegExp(`(${escaped.join('|')})`, 'gi')
 }
 
-function highlightTokens(text: string, query: string): React.ReactNode {
-  const pattern = wordPattern(query)
+function highlightTokens(text: string, pattern: RegExp | null): React.ReactNode {
   if (!pattern) return text
   return text.split(pattern).map((part, index) => index % 2 === 1 ?
     <mark key={index} className="mv-palette-mark">{part}</mark> : <React.Fragment key={index}>{part}</React.Fragment>)
 }
 
-function NotePreview({ note, query, folderName }: { note: Note; query: string; folderName?: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [katexVersion, setKatexVersion] = useState(0)
-  const compiled = useMemo(
-    () => renderMarkdownWithToc(note.contentMd.slice(0, 3000)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [note.contentMd, katexVersion]
-  )
-  const html = compiled.html
-  useEffect(() => {
-    if (!compiled.hasMath) return
-    let alive = true
-    void import('../utils/katexLoader')
-      .then(({ getLoadedKatex, loadKatex }) => {
-        if (getLoadedKatex()) return
-        return loadKatex().then(() => {
-          if (alive) setKatexVersion((v) => v + 1)
-        })
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [compiled.hasMath])
-  useLayoutEffect(() => {
-    const root = ref.current
-    if (!root) return
-    root.innerHTML = html
-    const pattern = wordPattern(query)
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    const nodes: Text[] = []
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text)
-    if (pattern) {
-      for (const node of nodes) {
-        const parts = node.data.split(pattern)
-        if (parts.length === 1) continue
-        const fragment = document.createDocumentFragment()
-        parts.forEach((part, index) => {
-          if (index % 2 === 0) fragment.append(document.createTextNode(part))
-          else {
-            const mark = document.createElement('mark')
-            mark.className = 'mv-palette-mark'
-            mark.textContent = part
-            fragment.append(mark)
-          }
-        })
-        node.replaceWith(fragment)
-      }
-    }
-    root.querySelectorAll<HTMLElement>('a, input, button').forEach((element) => {
-      element.tabIndex = -1
-      if (element instanceof HTMLInputElement || element instanceof HTMLButtonElement) element.disabled = true
-    })
-    const viewport = root.closest<HTMLElement>('.mv-palette-preview')
-    if (viewport) {
-      const first = root.querySelector('mark.mv-palette-mark')
-      if (first) scrollItemIntoView(viewport, first)
-      else viewport.scrollTop = 0
-    }
-  }, [html, query])
-  return (
-    <>
-      <h2 className="break-words text-headline font-bold">{note.title || '无标题笔记'}</h2>
-      <div className="mb-3 mt-2 flex flex-wrap items-center gap-1.5 text-caption text-tertiary">
-        {folderName && <><FolderIcon size={13}/><span>{folderName}</span>·</>}
-        <span>{formatRelativeTime(note.updatedAt)}</span>
-        {note.tags.map((tag) => <TagPill key={tag.id} tag={tag}/>)}
-      </div>
-      <div className="border-t border-separator pt-3">
-        {note.isLocked && note.lockedContentRedacted ? (
-          <div className="py-10 flex flex-col items-center justify-center gap-2 text-center text-secondary">
-            <Lock size={20} strokeWidth={1.75} className="text-accent" />
-            <p className="text-footnote">此笔记已加锁，打开后输入密码查看</p>
-          </div>
-        ) : (
-          <div ref={ref} className="markdown-preview mv-palette-preview-markdown" onClick={(event) => event.preventDefault()}/>
-        )}
-      </div>
-    </>
-  )
-}
+// The search field mounts synchronously. Only a real note preview needs Markdown/highlighting.
+const NotePreview = lazy(() => import('./QuickSearchPreview'))
 
 let cachedQuickSearchNotes: NoteSummary[] = []
 let cachedQuickSearchFetchedAt = 0
@@ -209,6 +129,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   })
   const showPreview = customRect ? customRect.width >= 600 : wide
   const parsed = useMemo(() => parsePaletteQuery(query), [query])
+  const pattern = useMemo(() => wordPattern(parsed.text), [parsed.text])
   const hasFilters = !!(parsed.tags.length || parsed.folder || parsed.flags.size)
   const noteSearch = !parsed.commandOnly && (filter === 'all' || filter === 'notes') && Boolean(parsed.text || hasFilters)
   const queryKey = `${query}\0${filter}\0${retry}`
@@ -349,19 +270,13 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       } else {
         // Optimistic synchronous title/summary match during 120ms debounce + IPC so note rows
         // never vanish/jump onto commands mid-typing and fast Enter selects the intended note.
-        const q = cmdQuery
-        const localHits = allNotes
-          .filter((note) => {
-            if (!matchNoteFilters(note, parsed, folders, new Set())) return false
-            if (!q) return true
-            return (
-              (note.title || '').toLocaleLowerCase().includes(q) ||
-              (note.summary || '').toLocaleLowerCase().includes(q)
-            )
-          })
-          .slice(0, 12)
-        for (const note of localHits) {
+        const taskIds = new Set<string>()
+        for (const note of allNotes) {
+          if (!matchNoteFilters(note, parsed, folders, taskIds)) continue
+          if (cmdQuery && !(note.title || '').toLocaleLowerCase().includes(cmdQuery) &&
+              !(note.summary || '').toLocaleLowerCase().includes(cmdQuery)) continue
           result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
+          if (result.length === 12) break
         }
       }
     }
@@ -613,8 +528,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                 onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
                 <span className="mv-palette-icon-badge">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={15} strokeWidth={1.75}/> : item.kind === 'tag' ? <TagIcon size={15} strokeWidth={1.75}/> : item.kind === 'create' ? <FilePlus2 size={15} strokeWidth={1.75}/> : item.result.note.isLocked ? <Lock size={14} strokeWidth={2}/> : <FileText size={15} strokeWidth={1.75}/>}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
-                  {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{item.result.note.isLocked ? '内容已锁定' : highlightTokens((item.result.snippet || item.result.note.summary).replace(/^\s*#{1,6}\s+/, ''), parsed.text)}</span>}
+                  <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, pattern) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
+                  {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{item.result.note.isLocked ? '内容已锁定' : highlightTokens((item.result.snippet || item.result.note.summary).replace(/^\s*#{1,6}\s+/, ''), pattern)}</span>}
                   {item.kind === 'note' && item.result.note.folderId && <span className="block truncate text-caption text-tertiary">{folderNameById[item.result.note.folderId]}</span>}
                 </span>
                 {item.kind === 'note' && <span className="shrink-0 text-caption tabular-nums text-tertiary">{formatRelativeTime(item.result.note.updatedAt)}</span>}
@@ -629,7 +544,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto overscroll-y-contain border-l border-separator bg-window p-4">
             {row?.kind === 'note' ? preview?.note ? (
               <div className={`transition-opacity duration-150 ${preview.key === row.result.note.id ? 'opacity-100' : 'opacity-55'}`}>
-                <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
+                <FeatureBoundary>
+                  <NotePreview note={preview.note} pattern={pattern} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
+                </FeatureBoundary>
               </div>
             ) : preview?.failed && preview.key === row.result.note.id ? (
               <p className="text-danger">预览加载失败</p>

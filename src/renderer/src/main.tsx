@@ -1,4 +1,5 @@
-import React, { Suspense } from 'react'
+import { FeatureBoundary } from './ui/FeatureBoundary'
+import React from 'react'
 import ReactDOM from 'react-dom/client'
 import './index.css'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -7,6 +8,7 @@ import { ToastProvider } from './ui/Toast'
 import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { bindAppearancePreferences } from './utils/prefs'
 import { normalizeThemeMode, usesDarkPalette } from '@shared/theme'
+import { prefetchPluginInitState, preloadPluginChunk } from './components/pluginPreload'
 
 bindAppearancePreferences()
 
@@ -129,7 +131,13 @@ function renderWindow(content: React.ReactNode): void {
 }
 
 if (isPluginMode) {
-  // 插件窗口显示前已有就绪信号，直接挂载已加载的组件以跳过 Suspense 的等待。
+  // 并行拉取宿主模块、initState IPC 与目标插件代码块，打破冷启动串行瀑布。
+  prefetchPluginInitState()
+  const initialPluginId = routeOptions.get('id')
+  const initialPluginKind = routeOptions.get('kind')
+  if (initialPluginId && initialPluginId !== '__warm-standby__') {
+    preloadPluginChunk(initialPluginId, initialPluginKind)
+  }
   void import('./components/StandalonePluginHost')
     .then(({ default: StandalonePluginHost }) => {
       renderWindow(
@@ -144,31 +152,31 @@ if (isPluginMode) {
 } else {
   renderWindow(
     isAlertMode ? (
-      <Suspense fallback={<div className="h-full w-full" />}>
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
         <FloatingAlertBanner />
-      </Suspense>
+      </FeatureBoundary>
     ) : isCaptureMode ? (
-      <Suspense fallback={<div className="h-full w-full" />}>
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
         <ScreenCaptureOverlay />
-      </Suspense>
+      </FeatureBoundary>
     ) : isPinMode ? (
-      <Suspense fallback={<div className="h-full w-full" />}>
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
         <PinnedScreenshotWindow />
-      </Suspense>
+      </FeatureBoundary>
     ) : isWidgetMode ? (
       <ToastProvider compact>
         <ConfirmProvider>
-          <Suspense fallback={<div className="h-full w-full" />}>
+          <FeatureBoundary fallback={<div className="h-full w-full" />}>
             <DesktopWidget />
-          </Suspense>
+          </FeatureBoundary>
         </ConfirmProvider>
       </ToastProvider>
     ) : (
       <ToastProvider>
         <ConfirmProvider>
-          <Suspense fallback={null}>
+          <FeatureBoundary>
             <MainApp />
-          </Suspense>
+          </FeatureBoundary>
         </ConfirmProvider>
       </ToastProvider>
     )

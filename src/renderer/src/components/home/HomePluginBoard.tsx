@@ -168,7 +168,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const gridRef = useRef<HTMLDivElement>(null)
   const searchToggleRef = useRef<HTMLButtonElement>(null)
   const showSkeleton = useDelayedLoading(loading)
-  const { schedulePrewarm, cancelPrewarm } = usePluginPrewarm(active)
+  const { schedulePrewarm, prewarmNow, cancelPrewarm } = usePluginPrewarm(active)
 
   useEffect(() => {
     const el = sectionRef.current
@@ -595,6 +595,11 @@ export const HomePluginBoard = memo(function HomePluginBoard({
             onPointerEnter={(event) => {
               if (event.pointerType === 'mouse') {
                 schedulePrewarm('__plugin-center__')
+              }
+            }}
+            onPointerDown={(event) => {
+              if (event.button === 0) {
+                prewarmNow('__plugin-center__')
               }
             }}
             onPointerLeave={cancelPrewarm}

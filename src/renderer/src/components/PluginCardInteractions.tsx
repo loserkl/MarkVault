@@ -1,5 +1,6 @@
+import { FeatureBoundary } from '../ui/FeatureBoundary'
 // 拖拽和右键共用相对位置操作，筛选结果只确定移动目标。
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import {
   ArrowDown,
   ArrowDownToLine,
@@ -70,9 +71,14 @@ export function usePluginPrewarm(active: boolean) {
     timer.current = window.setTimeout(() => {
       timer.current = undefined
       if (!isScrollingActive()) window.api.prewarmPluginWindow(id)
-    }, 150)
+    }, 80)
   }
-  return { schedulePrewarm, cancelPrewarm }
+  const prewarmNow = (id: string) => {
+    cancelPrewarm()
+    if (!active) return
+    window.api.prewarmPluginWindow(id)
+  }
+  return { schedulePrewarm, prewarmNow, cancelPrewarm }
 }
 
 function dropTargetAtPointer(id: string, event: DragEvent<HTMLElement>): DropTarget {
@@ -107,7 +113,7 @@ export function usePluginCardInteractions<T extends HTMLElement>({
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const dragSource = useRef<string | null>(null)
-  const { schedulePrewarm, cancelPrewarm } = usePluginPrewarm(active)
+  const { schedulePrewarm, prewarmNow, cancelPrewarm } = usePluginPrewarm(active)
 
   const closeMenu = () => setContext(null)
   const clearDrag = () => {
@@ -138,6 +144,9 @@ export function usePluginCardInteractions<T extends HTMLElement>({
       'aria-expanded': active && context?.id === id,
       onPointerEnter(event) {
         if (event.pointerType === 'mouse' && !dragSource.current) schedulePrewarm(id)
+      },
+      onPointerDown(event) {
+        if (event.button === 0 && !dragSource.current) prewarmNow(id)
       },
       onPointerLeave: cancelPrewarm,
       onContextMenu(event) {
@@ -324,10 +333,10 @@ export function usePluginCardInteractions<T extends HTMLElement>({
       </>}
     </PortalMenu>
     {shortcutPlugin && (
-      <Suspense fallback={null}>
+      <FeatureBoundary>
         <PluginShortcutDialog key={shortcutPlugin.manifest.id} plugin={shortcutPlugin.manifest}
           onClose={() => setShortcutPluginId(null)} />
-      </Suspense>
+      </FeatureBoundary>
     )}
   </>
 

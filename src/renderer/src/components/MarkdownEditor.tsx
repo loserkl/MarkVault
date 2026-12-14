@@ -1,10 +1,11 @@
+import { FeatureBoundary } from '../ui/FeatureBoundary'
 /**
  * Markdown 编辑器主容器：双模编辑（富文本/分屏源码）、标题元数据与右侧大纲/AI 检查器。
  * 作者：Xuesong Tang
  */
 import { isPageGuidePreparing } from '../ui/PageGuide'
 import { TagPill } from '../ui'
-import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Folder as FolderIcon,
   Plus,
@@ -105,11 +106,23 @@ import {
 } from '../utils/aiContext'
 
 // Lazy-load Tiptap / lowlight RichMarkdownEditor so WelcomeScreen, HomeDashboard & Split-only sessions skip ~750 KB JS!
-const RichMarkdownEditor = lazy(() =>
-  import('./editor/RichMarkdownEditor').then((m) => ({ default: m.RichMarkdownEditor }))
-)
-const SplitCodeEditor = lazy(() => import('./editor/SplitCodeEditor'))
-const PreviewPane = lazy(() => import('./editor/PreviewPane'))
+const loadRich = () => import('./editor/RichMarkdownEditor').then((m) => ({ default: m.RichMarkdownEditor }))
+const loadSplit = () => import('./editor/SplitCodeEditor')
+const loadPreview = () => import('./editor/PreviewPane')
+const RichMarkdownEditor = lazy(loadRich)
+const SplitCodeEditor = lazy(loadSplit)
+const PreviewPane = lazy(loadPreview)
+
+// Begin only the requested mode while the save barrier and note IPC are in flight.
+// A speculative failure must not cancel a save. React.lazy owns actual render errors.
+export function preloadEditor(mode: EditorViewMode): void {
+  if (mode === 'edit') void loadRich().catch(() => undefined)
+  else {
+    if (mode === 'split') void loadSplit().catch(() => undefined)
+    void loadPreview().catch(() => undefined)
+  }
+}
+
 const AiAssistantPanel = lazy(() => import('./AiAssistantPanel'))
 const TableBuilderModal = lazy(() =>
   import('./TableBuilderModal').then((m) => ({ default: m.TableBuilderModal }))
@@ -1633,7 +1646,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
-              <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
+              <FeatureBoundary fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
                 <AiAssistantPanel open={inspectorOpen && inspectorTab === 'ai'} note={note} isNoteLocked={isAiNoteLocked} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
                   pluginHandoff={pluginAiHandoff}
                   onClearPluginHandoff={onClearPluginAiHandoff}
@@ -1648,7 +1661,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onSelectNote={onSelectNote}
                   onAddTag={note ? (tagName) => void onAddTag(note.id, tagName) : undefined}
                   onToast={onToast} />
-              </Suspense>
+              </FeatureBoundary>
             ) : null} />
         )}
       </SatinDrawer>
@@ -2153,7 +2166,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             className={`flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >
-            <Suspense fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" delayMs={180} compact />}>
+            <FeatureBoundary fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" delayMs={180} compact />}>
               <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
               {viewMode === 'edit' && (
                 <RichMarkdownEditor
@@ -2229,7 +2242,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onHeadingsChange={handlePreviewHeadingsChange}
                 />
               )}
-            </Suspense>
+            </FeatureBoundary>
           </div>
         </div>
 
@@ -2254,7 +2267,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       />}
 
       <LazyPresence open={tableModalOpen}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <TableBuilderModal
             open={tableModalOpen}
             initialMarkdown={tableModal?.edit?.markdown}
@@ -2273,7 +2286,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
               }
             }}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
 
       <LazyPresence open={Boolean(snippetSession)}>

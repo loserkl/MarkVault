@@ -180,8 +180,9 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       frame = 0
       const { x, y, width, height } = viewport.getBoundingClientRect()
       if (width <= 0 || height <= 0) return
-      // 原生网页区域位于 DOM 上方，打开指引和菜单时让出该区域。
-      const uncovered = !document.body.querySelector('#mv-boot-splash, [data-page-guide], .mv-portal-menu, [aria-modal="true"]')
+      // 原生网页区域位于 DOM 上方，打开指引、菜单或弹窗时让出该区域。
+      // 独立窗口在首帧显屏前已隐藏且会在 win.show() 前移除 #mv-boot-splash，因此无需因 splash 推迟首帧显示网页。
+      const uncovered = !document.body.querySelector('[data-page-guide], .mv-portal-menu, [aria-modal="true"]')
       const layout = `${x},${y},${width},${height},${uncovered}`
       if (layout === previousLayout) return
       previousLayout = layout

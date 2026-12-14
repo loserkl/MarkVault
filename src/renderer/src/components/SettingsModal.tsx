@@ -1,3 +1,4 @@
+import { FeatureBoundary } from '../ui/FeatureBoundary'
 import { SETTINGS_GUIDES } from '../data/pageGuides'
 import {
   searchSettingsIndex,
@@ -7,7 +8,7 @@ import {
 import { PageGuide } from '../ui/PageGuide'
 import { CloseButton } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
-import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   GitBranch,
   Database,
@@ -2268,14 +2269,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {tab === 'editor' && <SettingsGroup title="编辑器偏好"><EditorPreferences /></SettingsGroup>}
               {tab === 'shortcuts' && (
-                <Suspense fallback={<p role="status" className="py-2 text-footnote text-tertiary">正在读取快捷键…</p>}>
+                <FeatureBoundary fallback={<p role="status" className="py-2 text-footnote text-tertiary">正在读取快捷键…</p>}>
                   <ShortcutList
                     searchable
                     globalShortcuts={globalShortcuts}
                     onGlobalShortcutsChange={setGlobalShortcuts}
                     onToast={onToast}
                   />
-                </Suspense>
+                </FeatureBoundary>
               )}
 
               {/* 3. Sync (Status first -> Remote Repo -> Auto Schedule -> Advanced -> Unified Bottom Bar) */}
@@ -2838,9 +2839,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {tab === 'storage' && (
                 <SettingsGroup title="内存管理">
-                  <Suspense fallback={<div className="p-4 text-footnote text-tertiary">正在加载内存管理…</div>}>
+                  <FeatureBoundary fallback={<div className="p-4 text-footnote text-tertiary">正在加载内存管理…</div>}>
                     <MemoryMonitorCard active={open && tab === 'storage'} onToast={onToast} />
-                  </Suspense>
+                  </FeatureBoundary>
                 </SettingsGroup>
               )}
 

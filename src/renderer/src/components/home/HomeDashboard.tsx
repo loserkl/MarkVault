@@ -1,9 +1,10 @@
+import { FeatureBoundary } from '../../ui/FeatureBoundary'
 /**
  * 首页工作台：顶部操作区 → 插件工作台置顶 → 最近编辑与今日提醒分栏 → 辅助操作与按需展开今日概览。
  * 作者：Xuesong Tang
  */
 import { isPageGuidePreparing } from '../../ui/PageGuide'
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -1740,7 +1741,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       </PortalMenu>
 
       <LazyPresence open={!!editing}>
-        <Suspense fallback={null}>
+        <FeatureBoundary>
           <ReminderEditorSheet
             open={!!editing}
             mode={editing && editing !== 'create' ? 'edit' : 'create'}
@@ -1763,7 +1764,7 @@ export const HomeDashboard = memo(function HomeDashboard({
               }
             }}
           />
-        </Suspense>
+        </FeatureBoundary>
       </LazyPresence>
     </main>
   )

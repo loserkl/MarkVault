@@ -114,9 +114,9 @@ import {
 import type { TocHeading } from '../../utils/markdownLight'
 import {
   collectProseMirrorHeadings,
-  createProseMirrorSectionMoveTransaction,
-  type SectionMoveDirection
-} from '../../utils/sectionMove'
+  createProseMirrorSectionMoveTransaction
+} from '../../utils/proseMirrorSectionMove'
+import type { SectionMoveDirection } from '../../utils/sectionMove'
 import { buildAutoTocMarkdown } from '../../utils/toc'
 import { usePresence } from '../../hooks/usePresence'
 import { registerEditorContentFlusher } from './nodeViewDraft'
