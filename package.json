@@ -1,6 +1,6 @@
 {
   "name": "markvault",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Cross-platform (macOS & Windows) local-first Markdown note app with SQLite Git sync",
   "main": "./out/main/bootstrap.js",
   "author": "Xuesong Tang",
