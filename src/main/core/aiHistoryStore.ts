@@ -118,48 +118,145 @@ export function toAiConversationSummary(conv: AiConversationRecord): AiConversat
   }
 }
 
-const HISTORY_CACHE = new Map<
-  string,
-  { mtimeMs: number; size: number; records: AiConversationRecord[] }
->()
-const MAX_CACHED_STORES = 6
+interface HistoryCacheEntry {
+  mtimeMs: number
+  size: number
+  approxBytes: number
+  records: AiConversationRecord[]
+}
 
-function getCachedOrReadConversations(storeDir: string): AiConversationRecord[] {
+const HISTORY_CACHE = new Map<string, HistoryCacheEntry>()
+export const DEFAULT_MAX_CACHED_AI_STORES = 6
+export const DEFAULT_MAX_AI_HISTORY_CACHE_BYTES = 16 * 1024 * 1024 // 16 MiB serialized UTF-8 estimate
+
+let maxCachedStores = DEFAULT_MAX_CACHED_AI_STORES
+let maxCacheApproxBytes = DEFAULT_MAX_AI_HISTORY_CACHE_BYTES
+let cachedApproxBytes = 0
+
+function deleteCacheEntry(filePath: string): boolean {
+  const prev = HISTORY_CACHE.get(filePath)
+  if (!prev) return false
+  HISTORY_CACHE.delete(filePath)
+  cachedApproxBytes = Math.max(0, cachedApproxBytes - prev.approxBytes)
+  return true
+}
+
+function touchCacheEntry(filePath: string, entry: HistoryCacheEntry): void {
+  HISTORY_CACHE.delete(filePath)
+  HISTORY_CACHE.set(filePath, entry)
+}
+
+function evictCacheToLimits(): void {
+  while (HISTORY_CACHE.size > maxCachedStores || cachedApproxBytes > maxCacheApproxBytes) {
+    const oldest = HISTORY_CACHE.keys().next().value
+    if (oldest === undefined) break
+    deleteCacheEntry(oldest)
+  }
+}
+
+function putCacheEntry(
+  filePath: string,
+  mtimeMs: number,
+  size: number,
+  records: AiConversationRecord[],
+  approxBytes = size
+): void {
+  // Always deduct any prior footprint for the same path before re-inserting at LRU tail.
+  deleteCacheEntry(filePath)
+  const safeBytes = Number.isFinite(approxBytes) && approxBytes > 0 ? Math.floor(approxBytes) : 0
+  // Stores larger than the total cache budget still read/write normally on disk; only caching is skipped.
+  if (maxCachedStores <= 0 || safeBytes > maxCacheApproxBytes) {
+    return
+  }
+  HISTORY_CACHE.set(filePath, { mtimeMs, size, approxBytes: safeBytes, records })
+  cachedApproxBytes += safeBytes
+  evictCacheToLimits()
+}
+
+export function getAiHistoryCacheStats(): {
+  entries: number
+  approxBytes: number
+  maxEntries: number
+  maxApproxBytes: number
+} {
+  return {
+    entries: HISTORY_CACHE.size,
+    approxBytes: cachedApproxBytes,
+    maxEntries: maxCachedStores,
+    maxApproxBytes: maxCacheApproxBytes
+  }
+}
+
+export function clearAiHistoryCache(): number {
+  const freedBytes = cachedApproxBytes
+  HISTORY_CACHE.clear()
+  cachedApproxBytes = 0
+  return freedBytes
+}
+
+export function configureAiHistoryCacheLimits(limits?: {
+  maxStores?: number
+  maxApproxBytes?: number
+}): void {
+  maxCachedStores =
+    limits?.maxStores !== undefined && Number.isFinite(limits.maxStores)
+      ? Math.max(0, Math.floor(limits.maxStores))
+      : DEFAULT_MAX_CACHED_AI_STORES
+  maxCacheApproxBytes =
+    limits?.maxApproxBytes !== undefined && Number.isFinite(limits.maxApproxBytes)
+      ? Math.max(0, Math.floor(limits.maxApproxBytes))
+      : DEFAULT_MAX_AI_HISTORY_CACHE_BYTES
+  evictCacheToLimits()
+}
+
+function isEnoentError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as NodeJS.ErrnoException).code === 'ENOENT')
+}
+
+function getCachedOrReadConversations(storeDir: string, throwOnReadError = false): AiConversationRecord[] {
   const filePath = getHistoryFilePath(storeDir)
   let stat: fs.Stats
   try {
     stat = fs.statSync(filePath)
-  } catch {
-    HISTORY_CACHE.delete(filePath)
+  } catch (err) {
+    deleteCacheEntry(filePath)
+    if (!isEnoentError(err) && throwOnReadError) {
+      throw err
+    }
     return []
   }
   const cached = HISTORY_CACHE.get(filePath)
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    touchCacheEntry(filePath, cached)
     return cached.records
   }
   try {
     const raw = fs.readFileSync(filePath, 'utf8')
-    const parsed = JSON.parse(raw) as { conversations?: unknown }
-    const records = Array.isArray(parsed?.conversations)
-      ? parsed.conversations
-          .map(sanitizeConversation)
-          .filter((c): c is AiConversationRecord => c !== null)
-      : []
-    HISTORY_CACHE.delete(filePath)
-    HISTORY_CACHE.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, records })
-    while (HISTORY_CACHE.size > MAX_CACHED_STORES) {
-      const oldest = HISTORY_CACHE.keys().next().value
-      if (oldest !== undefined) HISTORY_CACHE.delete(oldest)
-      else break
+    const parsed = JSON.parse(raw) as unknown
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      !Array.isArray((parsed as { conversations?: unknown }).conversations)
+    ) {
+      throw new SyntaxError('Invalid AI conversation history format')
     }
+    const records = (parsed as { conversations: unknown[] }).conversations
+      .map(sanitizeConversation)
+      .filter((c): c is AiConversationRecord => c !== null)
+    putCacheEntry(filePath, stat.mtimeMs, stat.size, records, stat.size)
     return records
-  } catch {
+  } catch (err) {
+    deleteCacheEntry(filePath)
+    if (throwOnReadError) {
+      throw err
+    }
     return []
   }
 }
 
-function readAllConversations(storeDir: string): AiConversationRecord[] {
-  return getCachedOrReadConversations(storeDir)
+function readAllConversations(storeDir: string, throwOnReadError = false): AiConversationRecord[] {
+  return getCachedOrReadConversations(storeDir, throwOnReadError)
 }
 
 function sortConversations(list: AiConversationRecord[]): AiConversationRecord[] {
@@ -174,25 +271,26 @@ function writeAllConversationsAtomic(storeDir: string, conversations: AiConversa
   const targetPath = getHistoryFilePath(storeDir)
   const bounded = sortConversations(conversations).slice(0, MAX_CONVERSATIONS)
   if (bounded.length === 0) {
-    HISTORY_CACHE.delete(targetPath)
     try {
       if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath)
     } catch {
       // ignore cleanup error
     }
+    deleteCacheEntry(targetPath)
     return
   }
 
+  const serialized = JSON.stringify({ version: 1, conversations: bounded })
+  const serializedBytes = Buffer.byteLength(serialized, 'utf8')
   const tmpPath = `${targetPath}.${crypto.randomUUID()}.tmp`
   try {
-    fs.writeFileSync(tmpPath, JSON.stringify({ version: 1, conversations: bounded }), 'utf8')
+    fs.writeFileSync(tmpPath, serialized, 'utf8')
     fs.renameSync(tmpPath, targetPath)
     try {
       const st = fs.statSync(targetPath)
-      HISTORY_CACHE.delete(targetPath)
-      HISTORY_CACHE.set(targetPath, { mtimeMs: st.mtimeMs, size: st.size, records: bounded })
+      putCacheEntry(targetPath, st.mtimeMs, st.size, bounded, serializedBytes)
     } catch {
-      HISTORY_CACHE.delete(targetPath)
+      deleteCacheEntry(targetPath)
     }
   } finally {
     try {
@@ -234,7 +332,7 @@ export function saveAiConversation(
 ): AiConversationSummary | null {
   const clean = sanitizeConversation(input)
   if (!clean || clean.messages.length === 0) return null
-  const existing = readAllConversations(storeDir)
+  const existing = readAllConversations(storeDir, true)
   const map = new Map(existing.map((c) => [c.id, c]))
   const prev = map.get(clean.id)
   const merged: AiConversationRecord = {
@@ -253,7 +351,7 @@ export function updateAiConversationMeta(
   id: string,
   patch: { title?: string; pinned?: boolean }
 ): AiConversationSummary | null {
-  const all = [...readAllConversations(storeDir)]
+  const all = [...readAllConversations(storeDir, true)]
   const idx = all.findIndex((c) => c.id === id)
   if (idx < 0) return null
   const prev = all[idx]
@@ -271,7 +369,7 @@ export function updateAiConversationMeta(
 }
 
 export function deleteAiConversation(storeDir: string, id: string): boolean {
-  const all = readAllConversations(storeDir)
+  const all = readAllConversations(storeDir, true)
   const next = all.filter((c) => c.id !== id)
   if (next.length === all.length) return false
   writeAllConversationsAtomic(storeDir, next)
@@ -279,11 +377,12 @@ export function deleteAiConversation(storeDir: string, id: string): boolean {
 }
 
 export function clearAiConversations(storeDir: string, noteId?: string | null): number {
-  const all = readAllConversations(storeDir)
   if (!noteId) {
+    const all = readAllConversations(storeDir, false)
     writeAllConversationsAtomic(storeDir, [])
     return all.length
   }
+  const all = readAllConversations(storeDir, true)
   const next = all.filter((c) => c.noteId !== noteId)
   const removed = all.length - next.length
   if (removed > 0) writeAllConversationsAtomic(storeDir, next)
