@@ -101,6 +101,7 @@ interface RawReminder {
   schedule_version?: number | null
   last_fired_occurrence?: number | null
   priority: number
+  sort_order?: number | null
   is_done: number
   done_at: number | null
   notified_at: number | null
@@ -931,8 +932,8 @@ export function mergeSqliteDatabases(params: {
           id, title, detail, note_id, mode, remind_at, repeat_rule,
           interval_minutes, interval_days, window_start_min, window_end_min, anchor_at,
           is_paused, snooze_until, snooze_for_occurrence, schedule_version, last_fired_occurrence,
-          priority, is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          priority, sort_order, is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       for (const id of allReminderIds) {
         const l = localReminders.get(id)
@@ -980,6 +981,7 @@ export function mergeSqliteDatabases(params: {
           chosen.schedule_version ?? 1,
           keepLocalDelivery ? (l!.last_fired_occurrence ?? null) : null,
           chosen.priority ?? 0,
+          chosen.sort_order ?? null,
           chosen.is_done ?? 0,
           chosen.done_at ?? null,
           chosen.notified_at ?? null,

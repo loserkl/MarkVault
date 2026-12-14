@@ -946,14 +946,14 @@ flowchart LR
       .prepare(
         `SELECT id, title, detail, note_id, mode, remind_at, repeat_rule, interval_minutes, interval_days,
                 window_start_min, window_end_min, anchor_at, is_paused, snooze_until, snooze_for_occurrence,
-                schedule_version, last_fired_occurrence, priority, is_done, done_at, is_deleted, updated_at
+                schedule_version, last_fired_occurrence, priority, sort_order, is_done, done_at, is_deleted, updated_at
          FROM reminders`
       )
       .all() as Array<Record<string, unknown>>) {
       const id = String(r.id)
       reminders.set(
         id,
-        `${r.title}|${r.detail}|${r.note_id ?? ''}|${r.mode ?? ''}|${r.remind_at ?? ''}|${r.repeat_rule}|${r.interval_minutes ?? ''}|${r.interval_days ?? ''}|${r.window_start_min ?? ''}|${r.window_end_min ?? ''}|${r.anchor_at ?? ''}|${r.is_paused ?? 0}|${r.snooze_until ?? ''}|${r.snooze_for_occurrence ?? ''}|${r.schedule_version ?? 1}|${r.last_fired_occurrence ?? ''}|${r.priority}|${r.is_done}|${r.done_at ?? ''}|${r.is_deleted}|${r.updated_at}`
+        `${r.title}|${r.detail}|${r.note_id ?? ''}|${r.mode ?? ''}|${r.remind_at ?? ''}|${r.repeat_rule}|${r.interval_minutes ?? ''}|${r.interval_days ?? ''}|${r.window_start_min ?? ''}|${r.window_end_min ?? ''}|${r.anchor_at ?? ''}|${r.is_paused ?? 0}|${r.snooze_until ?? ''}|${r.snooze_for_occurrence ?? ''}|${r.schedule_version ?? 1}|${r.last_fired_occurrence ?? ''}|${r.priority}|${r.sort_order ?? ''}|${r.is_done}|${r.done_at ?? ''}|${r.is_deleted}|${r.updated_at}`
       )
     }
 
@@ -4258,6 +4258,10 @@ flowchart LR
           : 1,
       lastFiredOccurrence: row.last_fired_occurrence ?? null,
       priority: row.priority === 1 ? 1 : 0,
+      sortOrder:
+        typeof row.sort_order === 'number' && Number.isFinite(row.sort_order)
+          ? row.sort_order
+          : null,
       isDone: row.is_done === 1,
       doneAt: row.done_at ?? null,
       notifiedAt: row.notified_at ?? null,
@@ -4302,6 +4306,8 @@ flowchart LR
        ORDER BY
          is_done ASC,
          is_paused ASC,
+         CASE WHEN sort_order IS NULL THEN 1 ELSE 0 END ASC,
+         sort_order ASC,
          CASE WHEN remind_at IS NULL THEN 1 ELSE 0 END ASC,
          remind_at ASC,
          priority DESC,
@@ -4811,6 +4817,47 @@ flowchart LR
     return this.setReminderDeleted(id, false)
   }
 
+  public reorderReminders(orderedIds: string[], nowMs = Date.now()): number {
+    const uniqueIds: string[] = []
+    const seen = new Set<string>()
+    for (const raw of orderedIds) {
+      if (typeof raw !== 'string') continue
+      const id = raw.trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      uniqueIds.push(id)
+    }
+    if (uniqueIds.length === 0) return 0
+
+    const now = Math.floor(nowMs)
+    const selectStmt = this.db.prepare(
+      `SELECT sort_order FROM reminders WHERE id = ? AND is_deleted = 0`
+    )
+    const updateStmt = this.db.prepare(
+      `UPDATE reminders
+       SET sort_order = ?, updated_at = ?, updated_by = ?
+       WHERE id = ? AND is_deleted = 0`
+    )
+    let changed = 0
+    this.db.transaction(() => {
+      for (let i = 0; i < uniqueIds.length; i++) {
+        const id = uniqueIds[i]
+        const existing = selectStmt.get(id) as { sort_order: number | null } | undefined
+        if (!existing) continue
+        const nextOrder = (i + 1) * 10
+        if (existing.sort_order !== nextOrder) {
+          const info = updateStmt.run(nextOrder, now, this.deviceName, id)
+          changed += info.changes
+        }
+      }
+    })()
+
+    if (changed > 0) {
+      this.bumpDataVersion()
+    }
+    return changed
+  }
+
   private setReminderDeleted(id: string, deleted: boolean): boolean {
     const now = Date.now()
     const info = this.prep(
@@ -5110,6 +5157,32 @@ flowchart LR
       note: updated,
       memo: { time, text: cleaned },
       createdNote: created
+    }
+  }
+
+  public reorderDailyMemos(
+    orderedDisplayIndices: number[],
+    dateKey?: string
+  ): { note: Note; memos: DailyMemoEntry[]; changed: boolean } | null {
+    const targetKey =
+      dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey) ? dateKey : formatLocalDateKey(Date.now())
+    const row = this.findDailyNoteRow(targetKey)
+    if (!row) return null
+    const rewritten = reorderDailyMemosInMarkdown(row.content_md || '', orderedDisplayIndices)
+    if (!rewritten.changed) {
+      const existing = this.getNote(row.id)
+      if (!existing) return null
+      return {
+        note: existing,
+        memos: parseDailyMemos(existing.contentMd),
+        changed: false
+      }
+    }
+    const updated = this.updateNote(row.id, { contentMd: rewritten.content })
+    return {
+      note: updated,
+      memos: parseDailyMemos(updated.contentMd),
+      changed: true
     }
   }
 
@@ -5641,6 +5714,7 @@ interface ReminderRow {
   schedule_version: number
   last_fired_occurrence: number | null
   priority: number
+  sort_order?: number | null
   is_done: number
   done_at: number | null
   notified_at: number | null
@@ -5712,23 +5786,38 @@ function insertMemoIntoDailyMarkdown(md: string, bulletLine: string): string {
   return lines.join('\n')
 }
 
-function parseDailyMemos(md: string): DailyMemoEntry[] {
+interface ParsedDailyMemoBlock {
+  time: string
+  text: string
+  start: number
+  end: number
+  rawLines: string[]
+}
+
+function parseDailyMemoBlocks(md: string): { rawLines: string[]; blocks: ParsedDailyMemoBlock[] } {
   const rawLines = md.split(/\r?\n/)
   const hasMemoHeading = rawLines.some((l) => /^##\s+闪念记录\s*$/.test(l.trim()))
-  const memos: DailyMemoEntry[] = []
-  let current: { time: string; lines: string[] } | undefined
+  const blocks: ParsedDailyMemoBlock[] = []
+  let current: { time: string; lines: string[]; start: number; end: number } | undefined
   let inMemoSection = !hasMemoHeading
   let fenceChar: '`' | '~' | null = null
   let fenceLen = 0
 
   const flush = () => {
     if (current) {
-      memos.push({ time: current.time, text: current.lines.join('\n') })
+      blocks.push({
+        time: current.time,
+        text: current.lines.join('\n'),
+        start: current.start,
+        end: current.end,
+        rawLines: rawLines.slice(current.start, current.end)
+      })
       current = undefined
     }
   }
 
-  for (const line of [...rawLines, '']) {
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i]
     const trimmed = line.trim()
     const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed)
     if (fenceMatch) {
@@ -5758,6 +5847,7 @@ function parseDailyMemos(md: string): DailyMemoEntry[] {
 
     if (current && line.startsWith('  ')) {
       current.lines.push(line.slice(2))
+      current.end = i + 1
       continue
     }
     flush()
@@ -5765,9 +5855,58 @@ function parseDailyMemos(md: string): DailyMemoEntry[] {
       ? /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/
       : /^[-*]\s+\*\*(\d{2}:\d{2})\*\*\s+(.+)$/
     const m = re.exec(trimmed)
-    current = m ? { time: m[1], lines: [m[2]] } : undefined
+    current = m ? { time: m[1], lines: [m[2]], start: i, end: i + 1 } : undefined
   }
-  return memos.reverse()
+  flush()
+  return { rawLines, blocks }
+}
+
+function parseDailyMemos(md: string): DailyMemoEntry[] {
+  return parseDailyMemoBlocks(md)
+    .blocks.reverse()
+    .map(({ time, text }) => ({ time, text }))
+}
+
+function reorderDailyMemosInMarkdown(
+  md: string,
+  orderedDisplayIndices: number[]
+): { content: string; changed: boolean } {
+  const { rawLines, blocks } = parseDailyMemoBlocks(md)
+  const n = blocks.length
+  if (n < 2 || orderedDisplayIndices.length !== n) {
+    return { content: md, changed: false }
+  }
+  const seen = new Set<number>()
+  let isIdentity = true
+  for (let i = 0; i < n; i++) {
+    const idx = orderedDisplayIndices[i]
+    if (!Number.isInteger(idx) || idx < 0 || idx >= n || seen.has(idx)) {
+      return { content: md, changed: false }
+    }
+    seen.add(idx)
+    if (idx !== i) isIdentity = false
+  }
+  if (isIdentity) {
+    return { content: md, changed: false }
+  }
+
+  const out: string[] = []
+  let cursor = 0
+  for (let r = 0; r < n; r++) {
+    for (let i = cursor; i < blocks[r].start; i++) {
+      out.push(rawLines[i])
+    }
+    const desiredDisplayIdx = orderedDisplayIndices[n - 1 - r]
+    const desiredRawIdx = n - 1 - desiredDisplayIdx
+    out.push(...blocks[desiredRawIdx].rawLines)
+    cursor = blocks[r].end
+  }
+  for (let i = cursor; i < rawLines.length; i++) {
+    out.push(rawLines[i])
+  }
+  const eol = md.includes('\r\n') ? '\r\n' : '\n'
+  const next = out.join(eol)
+  return { content: next, changed: next !== md }
 }
 
 async function safeFileSize(filePath: string): Promise<number> {

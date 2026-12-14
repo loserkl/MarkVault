@@ -1,10 +1,19 @@
-// 保存闪念后把焦点送回输入框，便于连续记录。
-import React, { useEffect, useRef } from 'react'
-import { Copy, CalendarDays, BellPlus, Sparkles } from 'lucide-react'
+// 保存闪念后把焦点送回输入框，便于连续记录；支持拖拽排序与一键移到最前。
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowUpToLine, Copy, CalendarDays, BellPlus, GripVertical, Sparkles } from 'lucide-react'
+import type { DailyMemoEntry } from '@shared/types'
 import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextArea } from '../../ui'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import type { WidgetController } from './useWidget'
 import type { ReminderDraft } from './WidgetTodos'
+import {
+  dropEdgeAtPointerY,
+  moveIndexToFront,
+  reorderArrayByIndex,
+  type WidgetDropEdge
+} from './widgetOrder'
+
+const MEMO_DRAG_MIME = 'application/x-markvault-widget-memo'
 
 export function WidgetMemos({
   controller,
@@ -22,9 +31,16 @@ export function WidgetMemos({
   setSaving: (saving: boolean) => void
 }) {
   const input = useRef<HTMLTextAreaElement>(null)
+  const listScrollRef = useRef<HTMLDivElement>(null)
   const refocusAfterSave = useRef(false)
   const savingRef = useRef(false)
   const compositionEndAtRef = useRef(0)
+  const dragIndexRef = useRef<number | null>(null)
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ index: number; edge: WidgetDropEdge } | null>(null)
+  const reorderChainRef = useRef<Promise<void>>(Promise.resolve())
+  const reorderInFlightRef = useRef(0)
+  const reorderAbortedRef = useRef(false)
   useEffect(() => {
     const frame = requestAnimationFrame(() => input.current?.focus())
     return () => cancelAnimationFrame(frame)
@@ -35,7 +51,61 @@ export function WidgetMemos({
       input.current?.focus()
     }
   }, [saving])
-  const { summary, vaultPath, reload, run, report, toast, openToday } = controller
+  const { summary, vaultPath, reload, applyOptimisticMemos, run, report, toast, openToday } = controller
+  const memos = summary?.memos ?? []
+  const memosRef = useRef<DailyMemoEntry[]>(memos)
+  memosRef.current = memos
+  const dateKey = summary?.dateKey
+
+  const clearDrag = useCallback(() => {
+    dragIndexRef.current = null
+    setDraggedIndex(null)
+    setDropTarget(null)
+  }, [])
+
+  const commitMemoOrder = useCallback(
+    (nextMemos: DailyMemoEntry[], orderedIndices: number[], scrollToTop = false) => {
+      memosRef.current = nextMemos
+      applyOptimisticMemos(() => nextMemos)
+      if (scrollToTop) {
+        window.requestAnimationFrame(() => {
+          listScrollRef.current
+            ?.querySelector<HTMLElement>('[data-memo-index="0"]')
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        })
+      }
+
+      reorderInFlightRef.current++
+      reorderChainRef.current = reorderChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            if (!reorderAbortedRef.current) {
+              await window.api.reorderDailyMemos(orderedIndices, dateKey, vaultPath ?? undefined)
+            }
+          } catch (error) {
+            reorderAbortedRef.current = true
+            report('调整闪念顺序', error)
+          } finally {
+            reorderInFlightRef.current--
+            if (reorderInFlightRef.current === 0) {
+              reorderAbortedRef.current = false
+              await reload(0)
+            }
+          }
+        })
+    },
+    [applyOptimisticMemos, dateKey, reload, report, vaultPath]
+  )
+
+  const handleMoveMemoToFront = useCallback(
+    (index: number) => {
+      const result = moveIndexToFront(memosRef.current, index)
+      if (result) commitMemoOrder(result.items, result.indices, true)
+    },
+    [commitMemoOrder]
+  )
+
   const save = async () => {
     if (!text.trim() || saving || savingRef.current) return
     savingRef.current = true
@@ -53,7 +123,7 @@ export function WidgetMemos({
       setSaving(false)
     }
   }
-  const memos = summary?.memos ?? []
+  const canDragMemos = memos.length >= 2 && !saving
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="shrink-0 px-3 pt-3 pb-2 border-b border-separator">
@@ -119,7 +189,7 @@ export function WidgetMemos({
           </div>
         </Card>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
+      <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <h3 className="text-footnote font-semibold text-secondary truncate">今天的闪念</h3>
@@ -142,45 +212,120 @@ export function WidgetMemos({
           <div className="space-y-1.5">
             {memos.map((memo, index) => (
                 <div
-                  key={`${memo.time}-${memos.length - index}`}
-                  className="group space-y-1 p-2.5 rounded-md border border-separator bg-window transition-colors hover:border-separator-strong"
+                  key={`${memo.time}-${index}-${memo.text.slice(0, 24)}`}
+                  data-memo-index={index}
+                  data-widget-drag-item={canDragMemos ? 'true' : undefined}
+                  data-widget-dragging={draggedIndex === index ? 'true' : undefined}
+                  data-widget-drop-edge={dropTarget?.index === index ? dropTarget.edge : undefined}
+                  draggable={canDragMemos}
+                  onDragStart={(event) => {
+                    if (!canDragMemos) {
+                      event.preventDefault()
+                      return
+                    }
+                    const pressedControl = document
+                      .elementFromPoint(event.clientX, event.clientY)
+                      ?.closest('[data-no-drag="true"], button, input, textarea')
+                    if (pressedControl && event.currentTarget.contains(pressedControl)) {
+                      event.preventDefault()
+                      return
+                    }
+                    event.dataTransfer.setData(MEMO_DRAG_MIME, String(index))
+                    event.dataTransfer.effectAllowed = 'move'
+                    dragIndexRef.current = index
+                    setDraggedIndex(index)
+                  }}
+                  onDragOver={(event) => {
+                    const sourceIdx = dragIndexRef.current
+                    if (!canDragMemos || sourceIdx === null || sourceIdx === index) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    event.dataTransfer.dropEffect = 'move'
+                    const edge = dropEdgeAtPointerY(event.currentTarget.getBoundingClientRect(), event.clientY)
+                    setDropTarget((prev) =>
+                      prev?.index === index && prev.edge === edge ? prev : { index, edge }
+                    )
+                  }}
+                  onDragLeave={(event) => {
+                    if (dragIndexRef.current === null || event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                    setDropTarget((prev) => (prev?.index === index ? null : prev))
+                  }}
+                  onDrop={(event) => {
+                    const sourceIdx = dragIndexRef.current
+                    if (!canDragMemos || sourceIdx === null || event.dataTransfer.getData(MEMO_DRAG_MIME) !== String(sourceIdx)) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    const edge = dropEdgeAtPointerY(event.currentTarget.getBoundingClientRect(), event.clientY)
+                    clearDrag()
+                    const result = reorderArrayByIndex(memosRef.current, sourceIdx, index, edge)
+                    if (result) commitMemoOrder(result.items, result.indices)
+                  }}
+                  onDragEnd={clearDrag}
+                  className="group relative space-y-1 p-2.5 rounded-md border border-separator bg-window transition-colors hover:border-separator-strong"
                 >
                   <div className="flex items-center justify-between gap-2 min-h-5">
-                    <span className="text-caption tabular-nums text-tertiary">{memo.time}</span>
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                      <IconButton
-                        size="xs"
-                        label="复制闪念"
-                        onClick={() =>
-                          void run(
-                            '复制闪念',
-                            async () => {
-                              const ok = await copyTextToClipboard(memo.text)
-                              if (!ok) throw new Error('复制失败')
-                            },
-                            '已复制'
-                          )
-                        }
-                      >
-                        <Icon as={Copy} size="sm" />
-                      </IconButton>
-                      <IconButton size="xs" label="在日记中打开" onClick={() => void openToday()}>
-                        <Icon as={CalendarDays} size="sm" />
-                      </IconButton>
-                      <IconButton
-                        size="xs"
-                        label="设为提醒"
-                        onClick={() => {
-                          const title = memo.text.split('\n', 1)[0]
-                          openDraft({
-                            title: title.slice(0, 80),
-                            detail: title !== memo.text || title.length > 80 ? memo.text : undefined,
-                            remindAt: Date.now() + 30 * 60_000
-                          })
-                        }}
-                      >
-                        <Icon as={BellPlus} size="sm" />
-                      </IconButton>
+                    <div className="flex items-center gap-1 min-w-0">
+                      {canDragMemos && (
+                        <span
+                          className="-ml-1 shrink-0 text-tertiary/40 group-hover:text-secondary transition-colors"
+                          aria-hidden="true"
+                          title="拖动调整顺序"
+                        >
+                          <GripVertical size={12} strokeWidth={1.75} />
+                        </span>
+                      )}
+                      <span className="text-caption tabular-nums text-tertiary">{memo.time}</span>
+                    </div>
+                    <div data-no-drag="true" className="flex shrink-0 items-center gap-0.5">
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                        <IconButton
+                          size="xs"
+                          label="复制闪念"
+                          onClick={() =>
+                            void run(
+                              '复制闪念',
+                              async () => {
+                                const ok = await copyTextToClipboard(memo.text)
+                                if (!ok) throw new Error('复制失败')
+                              },
+                              '已复制'
+                            )
+                          }
+                        >
+                          <Icon as={Copy} size="sm" />
+                        </IconButton>
+                        <IconButton size="xs" label="在日记中打开" onClick={() => void openToday()}>
+                          <Icon as={CalendarDays} size="sm" />
+                        </IconButton>
+                        <IconButton
+                          size="xs"
+                          label="设为提醒"
+                          onClick={() => {
+                            const title = memo.text.split('\n', 1)[0]
+                            openDraft({
+                              title: title.slice(0, 80),
+                              detail: title !== memo.text || title.length > 80 ? memo.text : undefined,
+                              remindAt: Date.now() + 30 * 60_000
+                            })
+                          }}
+                        >
+                          <Icon as={BellPlus} size="sm" />
+                        </IconButton>
+                      </div>
+                      {index > 0 && (
+                        <IconButton
+                          size="xs"
+                          label="移到最前"
+                          disabled={saving}
+                          className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            handleMoveMemoToFront(index)
+                          }}
+                        >
+                          <Icon as={ArrowUpToLine} size="sm" />
+                        </IconButton>
+                      )}
                     </div>
                   </div>
                   <p className="min-w-0 text-body whitespace-pre-wrap break-words">{memo.text}</p>

@@ -5844,6 +5844,13 @@ function registerIpcHandlers(): void {
     return ok
   })
 
+  handle('reminders:reorder', async (_e, orderedIds: string[], vaultPath?: string) => {
+    if (!Array.isArray(orderedIds)) return 0
+    const changed = await writeReminderOrDaily(vaultPath, (db) => db.reorderReminders(orderedIds))
+    if (changed > 0) notifyRemindersMutated(true)
+    return changed
+  })
+
   handle('daily:summary', (_e, dateKey?: string) => {
     if (!activeDb) return null
     return activeDb.getDailySummary(dateKey, lockSessionUnlocked)
@@ -5879,6 +5886,34 @@ function registerIpcHandlers(): void {
     sendToAllWindows('reminders:changed')
     return { ...res, note: redactNoteIfLocked(res.note)! }
   })
+
+  handle(
+    'daily:reorder-memos',
+    async (e, orderedDisplayIndices: number[], dateKey?: string, vaultPath?: string) => {
+      if (!Array.isArray(orderedDisplayIndices)) return null
+      if (mainWindow && !mainWindow.isDestroyed() && e.sender !== mainWindow.webContents) {
+        await requestRendererFlush(600).catch(() => undefined)
+      }
+      const res = await writeReminderOrDaily(vaultPath, (db) => {
+        const existingId = db.findDailyNoteId(dateKey)
+        if (existingId) {
+          assertNoteUnlocked(db, existingId)
+        }
+        return db.reorderDailyMemos(orderedDisplayIndices, dateKey)
+      })
+      if (!res) return null
+      if (res.changed) {
+        activeSync?.notifyLocalChange()
+        sendToAllWindows('vault:reloaded', {
+          changedNoteIds: [res.note.id],
+          foldersChanged: false,
+          localSource: true
+        })
+        sendToAllWindows('reminders:changed')
+      }
+      return { ...res, note: redactNoteIfLocked(res.note)! }
+    }
+  )
 
   handle('widget:get-data', (_e, options?: { noteTaskScope?: 'off' | 'today' | 'all'; excludeNoteIds?: string[] }) => {
     const db = activeDb

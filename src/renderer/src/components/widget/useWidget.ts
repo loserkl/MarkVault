@@ -1,8 +1,10 @@
 // 订阅主进程状态，使用请求版本号防止旧响应覆盖新状态。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
+  DailyMemoEntry,
   FocusTimerState,
   NotificationPreferences,
+  ReminderItem,
   WidgetData,
   WidgetNoteTaskScope,
   WidgetState
@@ -63,6 +65,37 @@ export function useWidget() {
     pendingRefresh.current = null
     pending.finish()
   }, [])
+
+  const applyOptimisticReminders = useCallback(
+    (updater: (previous: ReminderItem[]) => ReminderItem[]) => {
+      generation.current++
+      cancelRefresh()
+      setData((prev) => ({
+        ...prev,
+        reminders: updater(prev.reminders)
+      }))
+    },
+    [cancelRefresh]
+  )
+
+  const applyOptimisticMemos = useCallback(
+    (updater: (previous: DailyMemoEntry[]) => DailyMemoEntry[]) => {
+      generation.current++
+      cancelRefresh()
+      setData((prev) =>
+        prev.summary
+          ? {
+              ...prev,
+              summary: {
+                ...prev.summary,
+                memos: updater(prev.summary.memos)
+              }
+            }
+          : prev
+      )
+    },
+    [cancelRefresh]
+  )
 
   const readData = useCallback(async () => {
     if (!isOpen.current) return
@@ -319,6 +352,8 @@ export function useWidget() {
     compact,
     resizing,
     reload,
+    applyOptimisticReminders,
+    applyOptimisticMemos,
     report,
     run,
     setCompact,

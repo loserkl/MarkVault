@@ -478,6 +478,8 @@ export const api = {
   deleteReminder: (id: string, vaultPath?: string): Promise<boolean> => ipcRenderer.invoke('reminders:delete', id, vaultPath),
   restoreReminder: (id: string, vaultPath?: string): Promise<boolean> =>
     ipcRenderer.invoke('reminders:restore', id, vaultPath),
+  reorderReminders: (orderedIds: string[], vaultPath?: string): Promise<number> =>
+    ipcRenderer.invoke('reminders:reorder', orderedIds, vaultPath),
 
   getDailySummary: (dateKey?: string): Promise<DailySummary | null> =>
     ipcRenderer.invoke('daily:summary', dateKey),
@@ -489,6 +491,12 @@ export const api = {
     vaultPath?: string
   ): Promise<{ note: Note; memo: DailyMemoEntry; createdNote: boolean }> =>
     ipcRenderer.invoke('daily:append-memo', text, dateKey, vaultPath),
+  reorderDailyMemos: (
+    orderedDisplayIndices: number[],
+    dateKey?: string,
+    vaultPath?: string
+  ): Promise<{ note: Note; memos: DailyMemoEntry[]; changed: boolean } | null> =>
+    ipcRenderer.invoke('daily:reorder-memos', orderedDisplayIndices, dateKey, vaultPath),
 
   getWidgetData: (options?: WidgetDataOptions): Promise<WidgetData> =>
     ipcRenderer.invoke('widget:get-data', options),

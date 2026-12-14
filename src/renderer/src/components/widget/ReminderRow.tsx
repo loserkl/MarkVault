@@ -1,10 +1,11 @@
-// 单条待办与间隔提醒行：共享规则文案，支持本次完成、暂停恢复、稍后提醒与跳转关联笔记。
+// 单条待办与间隔提醒行：共享规则文案，支持拖拽排序、一键移到最前、本次完成、暂停恢复、稍后提醒与跳转关联笔记。
 import React from 'react'
-import { Pencil, Trash2, Link2, Repeat, Flag, Pause, Play } from 'lucide-react'
+import { ArrowUpToLine, GripVertical, Pencil, Trash2, Link2, Repeat, Flag, Pause, Play } from 'lucide-react'
 import type { ReminderItem } from '@shared/types'
 import { formatReminderRuleBadge } from '@shared/reminderSchedule'
 import { Button, Checkbox, Icon, IconButton } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
+import type { WidgetDropEdge } from './widgetOrder'
 
 interface ReminderRowProps {
   item: ReminderItem
@@ -12,6 +13,16 @@ interface ReminderRowProps {
   busy?: boolean
   selectionMode?: boolean
   selected?: boolean
+  canDrag?: boolean
+  isDragging?: boolean
+  dropEdge?: WidgetDropEdge | null
+  canMoveUp?: boolean
+  onMoveToFront?: (item: ReminderItem) => void
+  onDragStart?: (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => void
+  onDragOver?: (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => void
+  onDragLeave?: (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => void
+  onDrop?: (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => void
+  onDragEnd?: () => void
   onToggleSelect?: (item: ReminderItem, shiftKey: boolean) => void
   onContextMenu?: (item: ReminderItem, event: React.MouseEvent<HTMLDivElement>) => void
   onToggle: (item: ReminderItem) => void
@@ -27,6 +38,16 @@ export const ReminderRow = React.memo(function ReminderRow({
   busy,
   selectionMode = false,
   selected = false,
+  canDrag = false,
+  isDragging = false,
+  dropEdge = null,
+  canMoveUp = false,
+  onMoveToFront,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
   onToggleSelect,
   onContextMenu,
   onToggle,
@@ -54,11 +75,47 @@ export const ReminderRow = React.memo(function ReminderRow({
       item.noteId ||
       overdue
   )
+  const draggableEnabled = canDrag && !selectionMode && !busy
+  const showMoveUp = !selectionMode && canMoveUp && Boolean(onMoveToFront)
 
   return (
     <div
       data-reminder-id={item.id}
       data-selected={selectionMode && selected ? 'true' : undefined}
+      data-widget-drag-item={canDrag && !selectionMode ? 'true' : undefined}
+      data-widget-dragging={isDragging ? 'true' : undefined}
+      data-widget-drop-edge={dropEdge ?? undefined}
+      draggable={draggableEnabled}
+      onDragStart={
+        draggableEnabled && onDragStart
+          ? (event) => {
+              const pressedNoDrag = document
+                .elementFromPoint(event.clientX, event.clientY)
+                ?.closest('[data-no-drag="true"], input, textarea')
+              if (pressedNoDrag && event.currentTarget.contains(pressedNoDrag)) {
+                event.preventDefault()
+                return
+              }
+              onDragStart(item, event)
+            }
+          : undefined
+      }
+      onDragOver={
+        canDrag && !selectionMode && onDragOver
+          ? (event) => onDragOver(item, event)
+          : undefined
+      }
+      onDragLeave={
+        canDrag && !selectionMode && onDragLeave
+          ? (event) => onDragLeave(item, event)
+          : undefined
+      }
+      onDrop={
+        canDrag && !selectionMode && onDrop
+          ? (event) => onDrop(item, event)
+          : undefined
+      }
+      onDragEnd={onDragEnd}
       onContextMenu={
         onContextMenu
           ? (event) => {
@@ -74,7 +131,9 @@ export const ReminderRow = React.memo(function ReminderRow({
           onToggleSelect(item, event.shiftKey)
         }
       }}
-      className={`group relative mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 transition-colors ${
+      className={`group relative mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border py-2 transition-colors ${
+        canDrag && !selectionMode ? 'pl-1.5' : 'pl-2.5'
+      } ${showMoveUp ? 'pr-2' : 'pr-2.5'} ${
         selectionMode ? 'cursor-pointer select-none' : ''
       } ${
         selectionMode && selected
@@ -86,7 +145,17 @@ export const ReminderRow = React.memo(function ReminderRow({
               : 'border-separator bg-window hover:bg-subtle'
       }`}
     >
+      {canDrag && !selectionMode && (
+        <span
+          className="mt-1 -mr-1 shrink-0 text-tertiary/40 group-hover:text-secondary transition-colors"
+          aria-hidden="true"
+          title="拖动调整顺序"
+        >
+          <GripVertical size={12} strokeWidth={1.75} />
+        </span>
+      )}
       <div
+        data-no-drag="true"
         className="mt-0.5 shrink-0"
         onClick={(event) => {
           if (selectionMode) event.stopPropagation()
@@ -124,7 +193,7 @@ export const ReminderRow = React.memo(function ReminderRow({
             className={`mv-widget-reminder-title w-full min-h-[22px] !justify-start text-left text-primary ${
               item.isDone ? 'line-through text-tertiary' : ''
             }`}
-            title={`${item.title}（右键更多操作）`}
+            title={canDrag ? `${item.title}（拖动排序 · 右键更多操作）` : `${item.title}（右键更多操作）`}
             disabled={busy}
             onClick={(event) => {
               if (event.metaKey || event.ctrlKey || event.shiftKey) return
@@ -166,13 +235,13 @@ export const ReminderRow = React.memo(function ReminderRow({
             )}
             {item.priority === 1 && <Icon as={Flag} size="xs" className="text-warning" />}
             {item.noteId && (
-              <Button size="xs" variant="link" onClick={() => onOpenNote(item.noteId!)}>
+              <Button data-no-drag="true" size="xs" variant="link" onClick={() => onOpenNote(item.noteId!)}>
                 <Icon as={Link2} size="xs" />
                 关联笔记
               </Button>
             )}
             {overdue && (
-              <div className="inline-flex items-center gap-1">
+              <div data-no-drag="true" className="inline-flex items-center gap-1">
                 <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 5)}>
                   5分后
                 </Button>
@@ -184,8 +253,29 @@ export const ReminderRow = React.memo(function ReminderRow({
           </div>
         )}
       </div>
+      {showMoveUp && (
+        <div data-no-drag="true" className="shrink-0">
+          <IconButton
+            size="xs"
+            label="移到最前"
+            disabled={busy}
+            className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+            onClick={(event) => {
+              event.stopPropagation()
+              onMoveToFront?.(item)
+            }}
+          >
+            <Icon as={ArrowUpToLine} size="sm" />
+          </IconButton>
+        </div>
+      )}
       {!selectionMode && (
-        <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-window/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]">
+        <div
+          data-no-drag="true"
+          className={`absolute ${
+            showMoveUp ? 'right-9' : 'right-1.5'
+          } top-1.5 flex items-center gap-0.5 rounded-md bg-window/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]`}
+        >
           {!item.isDone && !overdue && !item.isPaused && (
             <Button
               size="xs"

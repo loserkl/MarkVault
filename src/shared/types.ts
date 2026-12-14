@@ -423,6 +423,7 @@ export interface ReminderItem {
   scheduleVersion: number
   lastFiredOccurrence: number | null
   priority: 0 | 1
+  sortOrder: number | null
   isDone: boolean
   doneAt: number | null
   notifiedAt: number | null

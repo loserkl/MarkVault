@@ -233,6 +233,21 @@ html[data-capture='true'], html[data-capture='true'] body, html[data-capture='tr
 }
 .mv-widget-reminder .mv-button { min-width: 0; }
 .mv-widget-reminder-title { overflow-wrap: anywhere; }
+[data-widget-drag-item='true'][draggable='true'] { cursor: grab; }
+[data-widget-dragging='true'] { cursor: grabbing !important; opacity: 0.45; }
+[data-widget-drop-edge]::before {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  inset-inline: 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--mv-fill-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mv-fill-accent) 20%, transparent);
+}
+[data-widget-drop-edge='top']::before { top: -3px; }
+[data-widget-drop-edge='bottom']::before { bottom: -3px; }
 .mv-widget-mini { border: 0; box-shadow: none; }
 html[data-widget='true'] .mv-toast-stack { bottom: 52px; right: 10px; max-width: calc(100vw - 20px); gap: 4px; }
 html[data-widget='true'] .mv-toast-stack > div { border-radius: var(--mv-radius-md); padding-block: 4px; }

@@ -86,6 +86,7 @@ function ensureV1BaselineColumns(db: Database.Database): void {
     addRemCol('snooze_for_occurrence', `snooze_for_occurrence INTEGER NULL`)
     addRemCol('schedule_version', `schedule_version INTEGER NOT NULL DEFAULT 1`)
     addRemCol('last_fired_occurrence', `last_fired_occurrence INTEGER NULL`)
+    addRemCol('sort_order', `sort_order INTEGER NULL`)
     if (addedMode) {
       db.exec(
         `UPDATE reminders SET mode = 'scheduled' WHERE remind_at IS NOT NULL AND mode = 'todo'`
@@ -242,6 +243,7 @@ CREATE TABLE IF NOT EXISTS reminders (
   schedule_version INTEGER NOT NULL DEFAULT 1,
   last_fired_occurrence INTEGER NULL,
   priority INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NULL,
   is_done INTEGER NOT NULL DEFAULT 0,
   done_at INTEGER NULL,
   notified_at INTEGER NULL,

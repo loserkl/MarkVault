@@ -1,6 +1,9 @@
 // 快速添加支持自然语言与「时间 / 每隔…」直达，列表按到期与周期状态分组。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpToLine,
   Bell,
   BellPlus,
   CalendarClock,
@@ -44,7 +47,16 @@ import {
 import { usePref } from '../../utils/prefs'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
+import {
+  dropEdgeAtPointerY,
+  moveItemStepById,
+  moveItemToFrontById,
+  reorderArrayById,
+  type WidgetDropEdge
+} from './widgetOrder'
 import type { WidgetController } from './useWidget'
+
+const REMINDER_DRAG_MIME = 'application/x-markvault-widget-reminder'
 
 export interface ReminderDraft {
   item?: ReminderItem
@@ -82,6 +94,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     prefs,
     vaultPath,
     reload,
+    applyOptimisticReminders,
     report,
     toast,
     run,
@@ -111,6 +124,13 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const lastSelectedIdRef = useRef<string | null>(null)
   const [batchBusy, setBatchBusy] = useState(false)
+  const listScrollRef = useRef<HTMLDivElement>(null)
+  const dragStateRef = useRef<{ id: string; groupLabel: string } | null>(null)
+  const [draggedId, setDraggedId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ id: string; edge: WidgetDropEdge } | null>(null)
+  const recentlyDraggedAtRef = useRef(0)
+  const reorderChainRef = useRef<Promise<void>>(Promise.resolve())
+  const reorderSeqRef = useRef(0)
   const [contextMenu, setContextMenu] = useState<{
     item: ReminderItem
     anchor: HTMLElement
@@ -185,7 +205,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             : prefs.defaultIntervalWindowEnd !== undefined
               ? prefs.defaultIntervalWindowEnd
               : DEFAULT_INTERVAL_WINDOW_END
-        await window.api.createReminder(
+        const created = await window.api.createReminder(
           {
             title: natural.cleanTitle || quick.trim(),
             mode: 'interval',
@@ -200,8 +220,15 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           vaultPath ?? undefined
         )
         toast({ kind: 'success', message: `已设提醒 · ${formatNaturalIntervalSummary(natural)}` })
+        setQuickDraft(emptyQuickReminder)
+        await reload()
+        window.requestAnimationFrame(() => {
+          listScrollRef.current
+            ?.querySelector<HTMLElement>(`[data-reminder-id="${CSS.escape(created.id)}"]`)
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        })
       } else {
-        await window.api.createReminder(
+        const created = await window.api.createReminder(
           {
             title: natural?.remindAt ? natural.cleanTitle || quick.trim() : quick.trim(),
             mode: suggestedTime !== null ? 'scheduled' : 'todo',
@@ -212,9 +239,14 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           vaultPath ?? undefined
         )
         toast({ kind: 'success', message: suggestedTime !== null ? '已添加提醒' : '已添加待办' })
+        setQuickDraft(emptyQuickReminder)
+        await reload()
+        window.requestAnimationFrame(() => {
+          listScrollRef.current
+            ?.querySelector<HTMLElement>(`[data-reminder-id="${CSS.escape(created.id)}"]`)
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        })
       }
-      setQuickDraft(emptyQuickReminder)
-      await reload()
       refocusAfterSave.current = true
     } catch (error) {
       report('添加提醒', error)
@@ -300,7 +332,13 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     [mutate, reload, toast, run, vaultPath]
   )
 
-  const edit = useCallback((item: ReminderItem) => openDraft({ item }), [openDraft])
+  const edit = useCallback(
+    (item: ReminderItem) => {
+      if (performance.now() - recentlyDraggedAtRef.current < 180) return
+      openDraft({ item })
+    },
+    [openDraft]
+  )
   const openNote = useCallback(
     (id: string) => void run('打开笔记', () => window.api.showMainWindow(id)),
     [run]
@@ -544,7 +582,150 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     })
   }, [])
 
-  const row = (item: ReminderItem) => (
+  const groupsRef = useRef(groups)
+  groupsRef.current = groups
+
+  const clearDrag = useCallback(() => {
+    dragStateRef.current = null
+    setDraggedId(null)
+    setDropTarget(null)
+  }, [])
+
+  useEffect(() => {
+    if (selectionMode) clearDrag()
+  }, [selectionMode, clearDrag])
+
+  const findItemGroup = useCallback((id: string) => {
+    for (const group of groupsRef.current) {
+      const index = group.items.findIndex((item) => item.id === id)
+      if (index >= 0) return { group, index }
+    }
+    return null
+  }, [])
+
+  const commitGroupOrder = useCallback(
+    (groupLabel: string, nextGroupItems: ReminderItem[], focusItemId?: string) => {
+      const nextGroups = groupsRef.current.map((group) =>
+        group.label === groupLabel ? { ...group, items: nextGroupItems } : group
+      )
+      groupsRef.current = nextGroups
+      const nextActive = nextGroups.flatMap((group) => group.items)
+      const orderedActiveIds = nextActive.map((item) => item.id)
+      const optimisticActive = nextActive.map((item, idx) => ({
+        ...item,
+        sortOrder: (idx + 1) * 10
+      }))
+      const activeIdSet = new Set(orderedActiveIds)
+      applyOptimisticReminders((previous) => [
+        ...optimisticActive,
+        ...previous.filter((item) => !activeIdSet.has(item.id))
+      ])
+
+      if (focusItemId) {
+        window.requestAnimationFrame(() => {
+          listScrollRef.current
+            ?.querySelector<HTMLElement>(`[data-reminder-id="${CSS.escape(focusItemId)}"]`)
+            ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        })
+      }
+
+      const seq = ++reorderSeqRef.current
+      reorderChainRef.current = reorderChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            await window.api.reorderReminders(orderedActiveIds, vaultPath ?? undefined)
+            if (seq === reorderSeqRef.current) {
+              await reload(0)
+            }
+          } catch (error) {
+            report('调整待办顺序', error)
+            await reload(0)
+          }
+        })
+    },
+    [applyOptimisticReminders, reload, report, vaultPath]
+  )
+
+  const handleMoveToFront = useCallback(
+    (item: ReminderItem) => {
+      const hit = findItemGroup(item.id)
+      if (!hit) return
+      const next = moveItemToFrontById(hit.group.items, item.id)
+      if (next) commitGroupOrder(hit.group.label, next, item.id)
+    },
+    [commitGroupOrder, findItemGroup]
+  )
+
+  const handleMoveStep = useCallback(
+    (item: ReminderItem, delta: -1 | 1) => {
+      const hit = findItemGroup(item.id)
+      if (!hit) return
+      const next = moveItemStepById(hit.group.items, item.id, delta)
+      if (next) commitGroupOrder(hit.group.label, next, item.id)
+    },
+    [commitGroupOrder, findItemGroup]
+  )
+
+  const handleRowDragStart = useCallback(
+    (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => {
+      const hit = findItemGroup(item.id)
+      if (!hit || hit.group.items.length < 2) {
+        event.preventDefault()
+        return
+      }
+      event.dataTransfer.setData(REMINDER_DRAG_MIME, item.id)
+      event.dataTransfer.effectAllowed = 'move'
+      dragStateRef.current = { id: item.id, groupLabel: hit.group.label }
+      setDraggedId(item.id)
+      setContextMenu(null)
+    },
+    [findItemGroup]
+  )
+
+  const handleRowDragOver = useCallback(
+    (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => {
+      const drag = dragStateRef.current
+      if (!drag || drag.id === item.id) return
+      const hit = findItemGroup(item.id)
+      if (!hit || hit.group.label !== drag.groupLabel) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect = 'move'
+      const edge = dropEdgeAtPointerY(event.currentTarget.getBoundingClientRect(), event.clientY)
+      setDropTarget((prev) => (prev?.id === item.id && prev.edge === edge ? prev : { id: item.id, edge }))
+    },
+    [findItemGroup]
+  )
+
+  const handleRowDragLeave = useCallback((item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => {
+    if (!dragStateRef.current || event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    setDropTarget((prev) => (prev?.id === item.id ? null : prev))
+  }, [])
+
+  const handleRowDrop = useCallback(
+    (item: ReminderItem, event: React.DragEvent<HTMLDivElement>) => {
+      const drag = dragStateRef.current
+      if (!drag || event.dataTransfer.getData(REMINDER_DRAG_MIME) !== drag.id) return
+      event.preventDefault()
+      event.stopPropagation()
+      const hit = findItemGroup(item.id)
+      const edge = dropEdgeAtPointerY(event.currentTarget.getBoundingClientRect(), event.clientY)
+      recentlyDraggedAtRef.current = performance.now()
+      clearDrag()
+      if (!hit || hit.group.label !== drag.groupLabel) return
+      const next = reorderArrayById(hit.group.items, drag.id, item.id, edge)
+      if (next) commitGroupOrder(hit.group.label, next)
+    },
+    [clearDrag, commitGroupOrder, findItemGroup]
+  )
+
+  const handleRowDragEnd = useCallback(() => {
+    recentlyDraggedAtRef.current = performance.now()
+    clearDrag()
+  }, [clearDrag])
+
+  const row = (item: ReminderItem, options?: { canDrag?: boolean; canMoveUp?: boolean }) => (
     <ReminderRow
       key={item.id}
       item={item}
@@ -556,6 +737,16 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       busy={busy.has(item.id) || batchBusy}
       selectionMode={selectionMode}
       selected={selectedIds.has(item.id)}
+      canDrag={options?.canDrag ?? false}
+      isDragging={draggedId === item.id}
+      dropEdge={dropTarget?.id === item.id ? dropTarget.edge : null}
+      canMoveUp={options?.canMoveUp ?? false}
+      onMoveToFront={handleMoveToFront}
+      onDragStart={handleRowDragStart}
+      onDragOver={handleRowDragOver}
+      onDragLeave={handleRowDragLeave}
+      onDrop={handleRowDrop}
+      onDragEnd={handleRowDragEnd}
       onToggleSelect={handleToggleSelect}
       onContextMenu={handleRowContextMenu}
       onToggle={toggle}
@@ -663,7 +854,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         </Card>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
+      <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
         {!pending && noteTasks.length === 0 && (
           <EmptyState
             compact
@@ -701,7 +892,12 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                   </Button>
                 )}
               </div>
-              {group.items.map(row)}
+              {group.items.map((item, itemIdx) =>
+                row(item, {
+                  canDrag: group.items.length >= 2,
+                  canMoveUp: itemIdx > 0
+                })
+              )}
             </section>
           ))
         })()}
@@ -805,13 +1001,13 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
               <Icon as={ChevronDown} size="xs" className={completedOpen ? '' : '-rotate-90'} />
               已完成（{completed.length}）
             </Button>
-            {completedOpen && completed.map(row)}
+            {completedOpen && completed.map((item) => row(item))}
             {completedOpen && historical.length > 0 && (
               <Button variant="link" onClick={() => setHistoryOpen((value) => !value)}>
                 {historyOpen ? '收起历史记录' : '查看全部历史记录'}
               </Button>
             )}
-            {completedOpen && historyOpen && historical.map(row)}
+            {completedOpen && historyOpen && historical.map((item) => row(item))}
           </section>
         )}
       </div>
@@ -897,6 +1093,8 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         {contextMenu && (() => {
           const item = contextMenu.item
           const isInterval = item.mode === 'interval'
+          const orderHit = !item.isDone ? findItemGroup(item.id) : null
+          const canReorderMenu = Boolean(orderHit && orderHit.group.items.length >= 2)
           return (
             <>
               <MenuItem
@@ -909,6 +1107,30 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                 label="编辑"
                 onSelect={() => edit(item)}
               />
+              {canReorderMenu && orderHit && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={<ArrowUpToLine size={14} strokeWidth={1.75} />}
+                    label="移到最前"
+                    disabled={orderHit.index === 0}
+                    onSelect={() => handleMoveToFront(item)}
+                  />
+                  <MenuItem
+                    icon={<ArrowUp size={14} strokeWidth={1.75} />}
+                    label="上移一位"
+                    disabled={orderHit.index === 0}
+                    onSelect={() => handleMoveStep(item, -1)}
+                  />
+                  <MenuItem
+                    icon={<ArrowDown size={14} strokeWidth={1.75} />}
+                    label="下移一位"
+                    disabled={orderHit.index >= orderHit.group.items.length - 1}
+                    onSelect={() => handleMoveStep(item, 1)}
+                  />
+                  <MenuSeparator />
+                </>
+              )}
               {!item.isDone && !item.isPaused && (
                 <>
                   <MenuItem
