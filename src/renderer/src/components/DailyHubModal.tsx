@@ -4,9 +4,15 @@ import {
   Bell,
   BellRing,
   CalendarDays,
+  Check,
+  CheckSquare,
   Clock,
   Flag,
+  Link2,
+  Pause,
+  Pencil,
   PictureInPicture2,
+  Play,
   Plus,
   Repeat,
   RotateCcw,
@@ -14,7 +20,17 @@ import {
 } from 'lucide-react'
 import type { DailySummary, ReminderItem, ReminderMode } from '@shared/types'
 import { formatReminderRuleBadge } from '@shared/reminderSchedule'
-import { Button, Checkbox, formatShortcut, IconButton, SegmentedControl, Sheet } from '../ui'
+import {
+  Button,
+  Checkbox,
+  formatShortcut,
+  IconButton,
+  MenuItem,
+  MenuSeparator,
+  PortalMenu,
+  SegmentedControl,
+  Sheet
+} from '../ui'
 import {
   formatFriendlyRemindTime,
   formatReminderCountdown,
@@ -56,6 +72,15 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   const [loaded, setLoaded] = useState(false)
   const [filter, setFilter] = useState<'pending' | 'done'>('pending')
   const [editingItem, setEditingItem] = useState<ReminderItem | null>(null)
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const lastSelectedIdRef = useRef<string | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{
+    item: ReminderItem
+    anchor: HTMLElement
+    point: { x: number; y: number }
+  } | null>(null)
   const [prefillTitle, setPrefillTitle] = useState(() =>
     open && defaultLinkNote && activeNoteId ? `跟进《${activeNoteTitle || '当前笔记'}》` : ''
   )
@@ -136,6 +161,104 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   const filtered = useMemo(() => {
     return reminders.filter((r) => (filter === 'done' ? r.isDone : !r.isDone))
   }, [reminders, filter])
+
+  const exitSelectMode = useCallback(() => {
+    setSelectMode(false)
+    setSelectedIds(new Set())
+    lastSelectedIdRef.current = null
+  }, [])
+
+  const enterSelectWith = useCallback((id?: string) => {
+    setSelectMode(true)
+    if (id) {
+      setSelectedIds(new Set([id]))
+      lastSelectedIdRef.current = id
+    } else {
+      setSelectedIds(new Set())
+      lastSelectedIdRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) {
+      exitSelectMode()
+      setContextMenu(null)
+    }
+  }, [exitSelectMode, open])
+
+  useEffect(() => {
+    if (!selectMode) return
+    const valid = new Set(filtered.map((r) => r.id))
+    setSelectedIds((prev) => {
+      let changed = false
+      const next = new Set<string>()
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id)
+        else changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [filtered, selectMode])
+
+  const toggleSelectItem = useCallback(
+    (item: ReminderItem, shiftKey: boolean) => {
+      setSelectMode(true)
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        if (shiftKey && lastSelectedIdRef.current) {
+          const fromIdx = filtered.findIndex((r) => r.id === lastSelectedIdRef.current)
+          const toIdx = filtered.findIndex((r) => r.id === item.id)
+          if (fromIdx >= 0 && toIdx >= 0) {
+            const [lo, hi] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx]
+            for (let i = lo; i <= hi; i++) next.add(filtered[i].id)
+            return next
+          }
+        }
+        if (next.has(item.id)) next.delete(item.id)
+        else next.add(item.id)
+        return next
+      })
+      lastSelectedIdRef.current = item.id
+    },
+    [filtered]
+  )
+
+  const handleBatchDelete = useCallback(async () => {
+    if (batchBusy || selectedIds.size === 0) return
+    const ids = [...selectedIds]
+    setBatchBusy(true)
+    try {
+      let deleted = 0
+      for (const id of ids) {
+        if (await window.api.deleteReminder(id)) deleted++
+      }
+      exitSelectMode()
+      await refresh()
+      if (deleted > 0) onToast(`已删除 ${deleted} 条待办`, 'info')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '批量删除失败', 'error')
+    } finally {
+      setBatchBusy(false)
+    }
+  }, [batchBusy, exitSelectMode, onToast, refresh, selectedIds])
+
+  const handleBatchComplete = useCallback(async () => {
+    if (batchBusy || selectedIds.size === 0) return
+    const ids = [...selectedIds]
+    setBatchBusy(true)
+    try {
+      for (const id of ids) {
+        await window.api.toggleReminderDone(id, filter !== 'done')
+      }
+      exitSelectMode()
+      await refresh()
+      onToast(filter === 'done' ? `已恢复 ${ids.length} 条待办` : `已完成 ${ids.length} 条待办`, 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '批量更新失败', 'error')
+    } finally {
+      setBatchBusy(false)
+    }
+  }, [batchBusy, exitSelectMode, filter, onToast, refresh, selectedIds])
 
   const switchToCreate = useCallback(() => {
     setEditingItem(null)
@@ -311,16 +434,27 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 { value: 'done', label: `已完成 (${doneCount})` }
               ]}
             />
-            {editingItem && (
-              <Button
-                variant="secondary"
-                size="xs"
-                icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
-                onClick={switchToCreate}
-              >
-                新建
-              </Button>
-            )}
+            <div className="flex items-center gap-1 shrink-0">
+              {filtered.length >= 2 && (
+                <Button
+                  variant={selectMode ? 'secondary' : 'plain'}
+                  size="xs"
+                  onClick={() => (selectMode ? exitSelectMode() : enterSelectWith())}
+                >
+                  {selectMode ? '取消多选' : '多选'}
+                </Button>
+              )}
+              {editingItem && !selectMode && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                  onClick={switchToCreate}
+                >
+                  新建
+                </Button>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2">
@@ -340,7 +474,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
             ) : (
               filtered.map((item) => {
                 const overdue = !item.isDone && item.remindAt !== null && item.remindAt <= now
-                const selected = !item.isDone && editingItem?.id === item.id
+                const selected = selectMode ? selectedIds.has(item.id) : !item.isDone && editingItem?.id === item.id
                 const countdown =
                   !item.isDone && item.remindAt !== null
                     ? formatReminderCountdown(item.remindAt, now)
@@ -348,28 +482,63 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 return (
                   <div
                     key={item.id}
+                    onContextMenu={(event) => {
+                      event.preventDefault()
+                      setContextMenu({
+                        item,
+                        anchor: event.currentTarget,
+                        point: { x: event.clientX, y: event.clientY }
+                      })
+                    }}
+                    onClick={(event) => {
+                      if (selectMode || event.metaKey || event.ctrlKey || event.shiftKey) {
+                        event.preventDefault()
+                        toggleSelectItem(item, event.shiftKey)
+                      }
+                    }}
                     className={`group relative px-3 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow] flex items-start gap-2.5 ${
+                      selectMode ? 'cursor-pointer select-none' : ''
+                    } ${
                       selected
-                        ? 'bg-elevated border border-accent ring-1 ring-accent/25 shadow-card'
+                        ? selectMode
+                          ? 'bg-accent-soft/50 border border-accent/60 shadow-card'
+                          : 'bg-elevated border border-accent ring-1 ring-accent/25 shadow-card'
                         : overdue
                           ? 'bg-elevated border border-danger/30 border-l-[3px] border-l-danger shadow-card'
                           : 'bg-elevated border border-separator hover:border-accent/40 shadow-card'
                     }`}
                   >
-                    <Checkbox
-                      aria-label={item.isDone ? '标为未完成' : '标为已完成'}
-                      checked={item.isDone}
-                      onChange={() => void window.api.toggleReminderDone(item.id)}
+                    <div
                       className="mt-0.5 shrink-0"
-                    />
+                      onClick={(event) => {
+                        if (selectMode) event.stopPropagation()
+                      }}
+                    >
+                      <Checkbox
+                        aria-label={
+                          selectMode
+                            ? `${selected ? '取消选择' : '选择'}提醒 ${item.title}`
+                            : item.isDone
+                              ? '标为未完成'
+                              : '标为已完成'
+                        }
+                        checked={selectMode ? selected : item.isDone}
+                        disabled={batchBusy}
+                        onChange={() => {
+                          if (selectMode) toggleSelectItem(item, false)
+                          else void window.api.toggleReminderDone(item.id)
+                        }}
+                      />
+                    </div>
 
                     <div
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (selectMode || event.metaKey || event.ctrlKey || event.shiftKey) return
                         if (!item.isDone) {
                           setEditingItem(item)
                         }
                       }}
-                      className={`min-w-0 flex-1 space-y-1 ${item.isDone ? '' : 'cursor-pointer'}`}
+                      className={`min-w-0 flex-1 space-y-1 ${selectMode || !item.isDone ? 'cursor-pointer' : ''}`}
                     >
                       <div className="flex items-start gap-1.5 pr-6">
                         {item.priority === 1 && !item.isDone && (
@@ -469,22 +638,65 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md bg-elevated/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
-                      <IconButton
-                        size="xs"
-                        danger
-                        type="button"
-                        label="删除提醒"
-                        onClick={() => void window.api.deleteReminder(item.id)}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </IconButton>
-                    </div>
+                    {!selectMode && (
+                      <div className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md bg-elevated/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                        <IconButton
+                          size="xs"
+                          danger
+                          type="button"
+                          label="删除提醒"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            void window.api.deleteReminder(item.id)
+                          }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </IconButton>
+                      </div>
+                    )}
                   </div>
                 )
               })
             )}
           </div>
+
+          {selectMode && (
+            <div className="shrink-0 px-3.5 py-2.5 border-t border-separator/80 bg-chrome/60 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Button
+                  variant="plain"
+                  size="xs"
+                  onClick={() => {
+                    const allSelected = filtered.length > 0 && filtered.every((r) => selectedIds.has(r.id))
+                    setSelectedIds(allSelected ? new Set() : new Set(filtered.map((r) => r.id)))
+                  }}
+                >
+                  {filtered.length > 0 && filtered.every((r) => selectedIds.has(r.id)) ? '全不选' : '全选'}
+                </Button>
+                <span className="text-caption text-secondary tabular-nums">已选 {selectedIds.size}</span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={batchBusy || selectedIds.size === 0}
+                  onClick={() => void handleBatchComplete()}
+                >
+                  {filter === 'done' ? '恢复' : '完成'}
+                </Button>
+                <Button
+                  variant="danger"
+                  size="xs"
+                  loading={batchBusy}
+                  disabled={selectedIds.size === 0}
+                  icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => void handleBatchDelete()}
+                >
+                  删除{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right Pane: Always-Ready Inline Create / Edit Panel (Zero Nested Popups) */}
@@ -569,6 +781,84 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </div>
         </div>
       </div>
+
+      <PortalMenu
+        open={Boolean(contextMenu)}
+        anchorEl={contextMenu?.anchor ?? null}
+        point={contextMenu?.point}
+        widthClass="w-44"
+        onClose={() => setContextMenu(null)}
+      >
+        {contextMenu && (() => {
+          const item = contextMenu.item
+          const isInterval = item.mode === 'interval'
+          return (
+            <>
+              <MenuItem
+                icon={item.isDone ? <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Check className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label={item.isDone ? '恢复未完成' : isInterval ? '本次完成' : '标为已完成'}
+                onSelect={() => void window.api.toggleReminderDone(item.id, !item.isDone)}
+              />
+              {!item.isDone && (
+                <MenuItem
+                  icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="编辑"
+                  onSelect={() => setEditingItem(item)}
+                />
+              )}
+              {!item.isDone && !item.isPaused && (
+                <>
+                  <MenuItem
+                    icon={<Clock className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    label="15 分钟后提醒"
+                    onSelect={() => {
+                      void window.api.snoozeReminder(item.id, 15)
+                      onToast('已延后 15 分钟提醒', 'info')
+                    }}
+                  />
+                  <MenuItem
+                    icon={<Clock className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    label="1 小时后提醒"
+                    onSelect={() => {
+                      void window.api.snoozeReminder(item.id, 60)
+                      onToast('已延后 1 小时提醒', 'info')
+                    }}
+                  />
+                </>
+              )}
+              {isInterval && !item.isDone && (
+                <MenuItem
+                  icon={item.isPaused ? <Play className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Pause className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label={item.isPaused ? '恢复间隔提醒' : '暂停间隔提醒'}
+                  onSelect={() => void window.api.setReminderPaused(item.id, !item.isPaused)}
+                />
+              )}
+              {item.noteId && (
+                <MenuItem
+                  icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="打开关联笔记"
+                  onSelect={() => {
+                    onOpenNote(item.noteId!)
+                    onClose()
+                  }}
+                />
+              )}
+              <MenuItem
+                icon={<CheckSquare className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="多选管理"
+                onSelect={() => enterSelectWith(item.id)}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="删除"
+                danger
+                onSelect={() => void window.api.deleteReminder(item.id)}
+              />
+            </>
+          )
+        })()}
+      </PortalMenu>
     </Sheet>
   )
 }

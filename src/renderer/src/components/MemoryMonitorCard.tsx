@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
-import { ChevronDown, RefreshCw } from 'lucide-react'
+import { ChevronDown, Power, RefreshCw } from 'lucide-react'
 import type { MemoryPolicy } from '@shared/types'
+import { useRunningWebTools } from '../hooks/useRunningWebTools'
 import { Button, DropdownSelect } from '../ui'
 import { formatBytes } from '../utils/format'
 
@@ -27,9 +28,11 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
   const [policyFailed, setPolicyFailed] = useState(false)
   const [savingPolicy, setSavingPolicy] = useState(false)
   const [cleaning, setCleaning] = useState(false)
+  const [closingWebTools, setClosingWebTools] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [reading, setReading] = useState(false)
   const [workingSetBytes, setWorkingSetBytes] = useState<number | null>(null)
+  const runningWebToolIds = useRunningWebTools(active)
 
   useEffect(() => {
     if (!active) {
@@ -69,6 +72,23 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
       onToast('缓存清理失败', 'error')
     } finally {
       setCleaning(false)
+    }
+  }
+
+  async function closeAllWebTools() {
+    setClosingWebTools(true)
+    try {
+      const closed = await window.api.destroyAllWebTools()
+      if (closed > 0) {
+        onToast(`已关闭 ${closed} 个在线 Web 并释放内存`, 'success')
+        if (detailsOpen) void readWorkingSet()
+      } else {
+        onToast('当前没有运行中的在线 Web', 'info')
+      }
+    } catch {
+      onToast('关闭在线 Web 失败', 'error')
+    } finally {
+      setClosingWebTools(false)
     }
   }
 
@@ -118,9 +138,22 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
           >
             {detailsOpen ? '收起内存读数' : '查看内存读数'}
           </Button>
-          <Button loading={cleaning} disabled={savingPolicy || reading} onClick={() => void cleanCaches()}>
-            清理缓存
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {runningWebToolIds.size > 0 && (
+              <Button
+                variant="danger"
+                loading={closingWebTools}
+                disabled={savingPolicy || reading || cleaning}
+                icon={<Power size={13} aria-hidden="true" />}
+                onClick={() => void closeAllWebTools()}
+              >
+                关闭在线 Web（{runningWebToolIds.size}）
+              </Button>
+            )}
+            <Button loading={cleaning} disabled={savingPolicy || reading || closingWebTools} onClick={() => void cleanCaches()}>
+              清理缓存
+            </Button>
+          </div>
         </div>
         <div id={detailsId} hidden={!detailsOpen} className="mt-2 rounded-md bg-subtle px-3 py-2">
           <div className="flex flex-wrap items-center justify-between gap-1.5">

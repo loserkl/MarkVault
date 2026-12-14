@@ -238,7 +238,7 @@ html[data-widget='true'] .mv-toast-stack { bottom: 52px; right: 10px; max-width:
 html[data-widget='true'] .mv-toast-stack > div { border-radius: var(--mv-radius-md); padding-block: 4px; }
 html[data-widget-compact='true'] .mv-toast-stack { inset: 2px 4px auto; max-width: none; }
 html[data-widget-compact='true'] .mv-toast-stack > :not(:last-child) { display: none; }
-html[data-widget-compact='true'] .mv-toast-stack > :last-child { width: 100%; min-height: 36px; }
+html[data-widget-compact='true'] .mv-toast-stack > :last-child { width: 100%; min-height: 30px; }
 html[data-widget-compact='true'] .mv-toast-stack > :last-child > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 body.mv-modal-resizing { user-select: none !important; }
 body.mv-modal-resizing iframe { pointer-events: none !important; }

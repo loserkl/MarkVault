@@ -233,6 +233,15 @@
   line-height: 1.3;
 }
 
+.mv-home-plugin-running-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--mv-fill-success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mv-fill-success) 20%, transparent);
+}
+
 .mv-home-plugin-pin {
   flex: none;
   color: var(--mv-text-tertiary);

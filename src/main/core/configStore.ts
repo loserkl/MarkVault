@@ -112,6 +112,7 @@ interface PersistedAppConfig {
     openAsHidden: boolean
   }
   memoryPolicy?: MemoryPolicy
+  webToolKeepAliveIds?: string[]
   historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
   privacyNetwork?: PrivacyNetworkConfig
@@ -240,6 +241,15 @@ export class ConfigStore {
           ...parsed,
           theme: normalizedTheme,
           historyRetention,
+          webToolKeepAliveIds: Array.isArray(parsed.webToolKeepAliveIds)
+            ? Array.from(
+                new Set(
+                  parsed.webToolKeepAliveIds.filter(
+                    (id): id is string => typeof id === 'string' && id.trim().length > 0
+                  )
+                )
+              )
+            : [],
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
           vaultGitConfigs: parsed.vaultGitConfigs || {}
         },
@@ -317,6 +327,29 @@ export class ConfigStore {
       this.save()
     }
     return valid
+  }
+
+  public getWebToolKeepAliveIds(): string[] {
+    return Array.isArray(this.data.webToolKeepAliveIds) ? [...this.data.webToolKeepAliveIds] : []
+  }
+
+  public isWebToolKeepAlive(pluginId: string): boolean {
+    if (!pluginId) return false
+    return Array.isArray(this.data.webToolKeepAliveIds) && this.data.webToolKeepAliveIds.includes(pluginId)
+  }
+
+  public setWebToolKeepAlive(pluginId: string, keepAlive: boolean): boolean {
+    const trimmed = pluginId.trim()
+    if (!trimmed) return false
+    const current = new Set(this.getWebToolKeepAliveIds())
+    const had = current.has(trimmed)
+    if (keepAlive) current.add(trimmed)
+    else current.delete(trimmed)
+    if (had !== keepAlive) {
+      this.data.webToolKeepAliveIds = [...current]
+      this.save()
+    }
+    return keepAlive
   }
 
   public getAppConfig(): AppConfig {

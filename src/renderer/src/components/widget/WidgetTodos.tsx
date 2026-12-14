@@ -1,6 +1,25 @@
 // 快速添加支持自然语言与「时间 / 每隔…」直达，列表按到期与周期状态分组。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, BellPlus, ChevronDown, EyeOff, FileText, Plus, X, CalendarClock, Repeat } from 'lucide-react'
+import {
+  Bell,
+  BellPlus,
+  CalendarClock,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  Clock,
+  EyeOff,
+  FileText,
+  Link2,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Repeat,
+  RotateCcw,
+  Trash2,
+  X
+} from 'lucide-react'
 import type { NoteTaskItem, ReminderItem, ReminderMode, ReminderRepeatRule } from '@shared/types'
 import { formatNaturalIntervalSummary, parseNaturalReminderInput } from '@shared/naturalTime'
 import {
@@ -9,7 +28,19 @@ import {
   DEFAULT_INTERVAL_WINDOW_END,
   DEFAULT_INTERVAL_WINDOW_START
 } from '@shared/reminderSchedule'
-import { Button, Card, Checkbox, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
+import {
+  Button,
+  Card,
+  Checkbox,
+  EmptyState,
+  FilterChip,
+  Icon,
+  IconButton,
+  MenuItem,
+  MenuSeparator,
+  PortalMenu,
+  TextField
+} from '../../ui'
 import { usePref } from '../../utils/prefs'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
@@ -76,6 +107,20 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   const [busy, setBusy] = useState(new Set<string>())
   const busyTaskRef = useRef(new Set<string>())
   const [busyTasks, setBusyTasks] = useState(new Set<string>())
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const lastSelectedIdRef = useRef<string | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{
+    item: ReminderItem
+    anchor: HTMLElement
+    point: { x: number; y: number }
+  } | null>(null)
+  const [noteTaskMenu, setNoteTaskMenu] = useState<{
+    task: NoteTaskItem
+    anchor: HTMLElement
+    point: { x: number; y: number }
+  } | null>(null)
   const natural = useMemo(
     () => (ignored || !quick.trim() ? null : parseNaturalReminderInput(quick, now)),
     [ignored, quick, now]
@@ -338,6 +383,167 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   const done = summary?.completedTodayCount ?? completed.length
   const total = done + groups[0].items.length + groups[1].items.length
   const progress = total ? Math.round((done / total) * 100) : 0
+
+  const visibleReminders = useMemo(() => {
+    const out: ReminderItem[] = []
+    for (const group of groups) out.push(...group.items)
+    if (completedOpen) {
+      out.push(...completed)
+      if (historyOpen) out.push(...historical)
+    }
+    return out
+  }, [groups, completed, historical, completedOpen, historyOpen])
+
+  useEffect(() => {
+    if (!selectionMode) return
+    const validIds = new Set(reminders.map((r) => r.id))
+    setSelectedIds((prev) => {
+      let changed = false
+      const next = new Set<string>()
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id)
+        else changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [reminders, selectionMode])
+
+  useEffect(() => {
+    if (!selectionMode) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSelectionMode(false)
+        setSelectedIds(new Set())
+        lastSelectedIdRef.current = null
+      } else if (!inInput && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+        event.preventDefault()
+        setSelectedIds(new Set(visibleReminders.map((r) => r.id)))
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectionMode, visibleReminders])
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false)
+    setSelectedIds(new Set())
+    lastSelectedIdRef.current = null
+  }, [])
+
+  const enterSelectionWith = useCallback((id?: string) => {
+    setSelectionMode(true)
+    if (id) {
+      setSelectedIds(new Set([id]))
+      lastSelectedIdRef.current = id
+    } else {
+      setSelectedIds(new Set())
+      lastSelectedIdRef.current = null
+    }
+  }, [])
+
+  const handleToggleSelect = useCallback(
+    (item: ReminderItem, shiftKey: boolean) => {
+      setSelectionMode(true)
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        if (shiftKey && lastSelectedIdRef.current) {
+          const fromIdx = visibleReminders.findIndex((r) => r.id === lastSelectedIdRef.current)
+          const toIdx = visibleReminders.findIndex((r) => r.id === item.id)
+          if (fromIdx >= 0 && toIdx >= 0) {
+            const [lo, hi] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx]
+            for (let i = lo; i <= hi; i++) next.add(visibleReminders[i].id)
+            return next
+          }
+        }
+        if (next.has(item.id)) next.delete(item.id)
+        else next.add(item.id)
+        return next
+      })
+      lastSelectedIdRef.current = item.id
+    },
+    [visibleReminders]
+  )
+
+  const selectedItems = useMemo(
+    () => reminders.filter((r) => selectedIds.has(r.id)),
+    [reminders, selectedIds]
+  )
+  const selectedActiveItems = useMemo(
+    () => selectedItems.filter((r) => !r.isDone),
+    [selectedItems]
+  )
+  const allVisibleSelected =
+    visibleReminders.length > 0 && visibleReminders.every((r) => selectedIds.has(r.id))
+
+  const handleBatchDelete = useCallback(async () => {
+    if (batchBusy || selectedItems.length === 0) return
+    const idsToDelete = selectedItems.map((r) => r.id)
+    setBatchBusy(true)
+    try {
+      const deletedIds: string[] = []
+      for (const id of idsToDelete) {
+        if (await window.api.deleteReminder(id, vaultPath ?? undefined)) {
+          deletedIds.push(id)
+        }
+      }
+      exitSelectionMode()
+      await reload()
+      if (deletedIds.length > 0) {
+        toast({
+          kind: 'info',
+          message: `已删除 ${deletedIds.length} 条待办`,
+          action: {
+            label: '撤销',
+            onClick: () =>
+              void run(
+                '恢复待办',
+                async () => {
+                  for (const id of deletedIds) {
+                    await window.api.restoreReminder(id, vaultPath ?? undefined)
+                  }
+                  await reload()
+                },
+                `已恢复 ${deletedIds.length} 条待办`
+              )
+          }
+        })
+      }
+    } catch (error) {
+      report('批量删除待办', error)
+    } finally {
+      setBatchBusy(false)
+    }
+  }, [batchBusy, exitSelectionMode, reload, report, run, selectedItems, toast, vaultPath])
+
+  const handleBatchComplete = useCallback(async () => {
+    if (batchBusy || selectedActiveItems.length === 0) return
+    setBatchBusy(true)
+    try {
+      for (const item of selectedActiveItems) {
+        await window.api.toggleReminderDone(item.id, true, vaultPath ?? undefined)
+      }
+      const count = selectedActiveItems.length
+      exitSelectionMode()
+      await reload()
+      toast({ kind: 'success', message: `已完成 ${count} 条待办` })
+    } catch (error) {
+      report('批量完成待办', error)
+    } finally {
+      setBatchBusy(false)
+    }
+  }, [batchBusy, exitSelectionMode, reload, report, selectedActiveItems, toast, vaultPath])
+
+  const handleRowContextMenu = useCallback((item: ReminderItem, event: React.MouseEvent<HTMLDivElement>) => {
+    setContextMenu({
+      item,
+      anchor: event.currentTarget,
+      point: { x: event.clientX, y: event.clientY }
+    })
+  }, [])
+
   const row = (item: ReminderItem) => (
     <ReminderRow
       key={item.id}
@@ -347,7 +553,11 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           ? Math.min(item.remindAt, now)
           : dayStartMs
       }
-      busy={busy.has(item.id)}
+      busy={busy.has(item.id) || batchBusy}
+      selectionMode={selectionMode}
+      selected={selectedIds.has(item.id)}
+      onToggleSelect={handleToggleSelect}
+      onContextMenu={handleRowContextMenu}
       onToggle={toggle}
       onTogglePause={togglePause}
       onEdit={edit}
@@ -472,16 +682,29 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             }
           />
         )}
-        {groups
-          .filter((group) => group.items.length)
-          .map((group) => (
+        {(() => {
+          const nonEmptyGroups = groups.filter((group) => group.items.length > 0)
+          return nonEmptyGroups.map((group, idx) => (
             <section key={group.label} className="space-y-1">
-              <h3 className="text-caption font-semibold text-tertiary px-1">
-                {group.label} · {group.items.length}
-              </h3>
+              <div className="flex items-center justify-between gap-2 px-1">
+                <h3 className="text-caption font-semibold text-tertiary">
+                  {group.label} · {group.items.length}
+                </h3>
+                {idx === 0 && !selectionMode && visibleReminders.length >= 2 && (
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    className="!h-5 !px-1.5 text-caption text-tertiary hover:text-primary"
+                    onClick={() => enterSelectionWith()}
+                  >
+                    多选
+                  </Button>
+                )}
+              </div>
               {group.items.map(row)}
             </section>
-          ))}
+          ))
+        })()}
         {noteTasks.length > 0 && (
           <section className="space-y-1">
             <Button
@@ -502,6 +725,14 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                   return (
                     <div
                       key={key}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        setNoteTaskMenu({
+                          task,
+                          anchor: event.currentTarget,
+                          point: { x: event.clientX, y: event.clientY }
+                        })
+                      }}
                       className="group flex items-start gap-2 rounded-md border border-separator bg-window px-2.5 py-2 transition-colors hover:border-separator-strong"
                     >
                       <Checkbox
@@ -585,8 +816,52 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         )}
       </div>
 
-      <footer className="shrink-0 border-t border-separator px-4 py-2.5">
-        {total > 0 ? (
+      <footer className="shrink-0 border-t border-separator px-3.5 py-2.5">
+        {selectionMode ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Button
+                variant="plain"
+                size="xs"
+                onClick={() =>
+                  setSelectedIds(
+                    allVisibleSelected ? new Set() : new Set(visibleReminders.map((r) => r.id))
+                  )
+                }
+              >
+                {allVisibleSelected ? '全不选' : '全选'}
+              </Button>
+              <span className="text-caption text-secondary tabular-nums truncate">
+                已选 {selectedItems.length}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <Button variant="plain" size="xs" disabled={batchBusy} onClick={exitSelectionMode}>
+                取消
+              </Button>
+              {selectedActiveItems.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={batchBusy}
+                  onClick={() => void handleBatchComplete()}
+                >
+                  完成
+                </Button>
+              )}
+              <Button
+                variant="danger"
+                size="xs"
+                loading={batchBusy}
+                disabled={selectedItems.length === 0}
+                icon={<Trash2 size={12} strokeWidth={1.75} />}
+                onClick={() => void handleBatchDelete()}
+              >
+                删除{selectedItems.length > 0 ? ` (${selectedItems.length})` : ''}
+              </Button>
+            </div>
+          </div>
+        ) : total > 0 ? (
           <>
             <div className="flex items-center justify-between text-footnote font-medium mb-1.5">
               <span>今日完成 {done}/{total}</span>
@@ -610,6 +885,130 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           </div>
         )}
       </footer>
+
+      {/* Reminder Right-Click Context Menu */}
+      <PortalMenu
+        open={Boolean(contextMenu)}
+        anchorEl={contextMenu?.anchor ?? null}
+        point={contextMenu?.point}
+        widthClass="w-44"
+        onClose={() => setContextMenu(null)}
+      >
+        {contextMenu && (() => {
+          const item = contextMenu.item
+          const isInterval = item.mode === 'interval'
+          return (
+            <>
+              <MenuItem
+                icon={item.isDone ? <RotateCcw size={14} strokeWidth={1.75} /> : <Check size={14} strokeWidth={1.75} />}
+                label={item.isDone ? '恢复未完成' : isInterval ? '本次完成' : '标为已完成'}
+                onSelect={() => toggle(item)}
+              />
+              <MenuItem
+                icon={<Pencil size={14} strokeWidth={1.75} />}
+                label="编辑"
+                onSelect={() => edit(item)}
+              />
+              {!item.isDone && !item.isPaused && (
+                <>
+                  <MenuItem
+                    icon={<Clock size={14} strokeWidth={1.75} />}
+                    label="15 分钟后提醒"
+                    onSelect={() => snooze(item, 15)}
+                  />
+                  <MenuItem
+                    icon={<Clock size={14} strokeWidth={1.75} />}
+                    label="1 小时后提醒"
+                    onSelect={() => snooze(item, 60)}
+                  />
+                </>
+              )}
+              {isInterval && !item.isDone && (
+                <MenuItem
+                  icon={item.isPaused ? <Play size={14} strokeWidth={1.75} /> : <Pause size={14} strokeWidth={1.75} />}
+                  label={item.isPaused ? '恢复间隔提醒' : '暂停间隔提醒'}
+                  onSelect={() => togglePause(item)}
+                />
+              )}
+              {item.noteId && (
+                <MenuItem
+                  icon={<Link2 size={14} strokeWidth={1.75} />}
+                  label="打开关联笔记"
+                  onSelect={() => openNote(item.noteId!)}
+                />
+              )}
+              <MenuItem
+                icon={<CheckSquare size={14} strokeWidth={1.75} />}
+                label="多选管理"
+                onSelect={() => enterSelectionWith(item.id)}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<Trash2 size={14} strokeWidth={1.75} />}
+                label="删除"
+                danger
+                onSelect={() => remove(item)}
+              />
+            </>
+          )
+        })()}
+      </PortalMenu>
+
+      {/* Note Task Right-Click Context Menu */}
+      <PortalMenu
+        open={Boolean(noteTaskMenu)}
+        anchorEl={noteTaskMenu?.anchor ?? null}
+        point={noteTaskMenu?.point}
+        widthClass="w-48"
+        onClose={() => setNoteTaskMenu(null)}
+      >
+        {noteTaskMenu && (() => {
+          const task = noteTaskMenu.task
+          const titleLabel = task.noteTitle || '未命名笔记'
+          return (
+            <>
+              <MenuItem
+                icon={<Check size={14} strokeWidth={1.75} />}
+                label="标记已完成"
+                onSelect={() => void toggleNoteTask(task)}
+              />
+              <MenuItem
+                icon={<FileText size={14} strokeWidth={1.75} />}
+                label="打开原笔记"
+                onSelect={() => openNote(task.noteId)}
+              />
+              <MenuItem
+                icon={<BellPlus size={14} strokeWidth={1.75} />}
+                label="设为定时提醒"
+                onSelect={() =>
+                  openDraft({
+                    title: task.text.slice(0, 80),
+                    detail: `来自笔记《${titleLabel}》`,
+                    noteId: task.noteId,
+                    remindAt: Date.now() + 30 * 60_000
+                  })
+                }
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<EyeOff size={14} strokeWidth={1.75} />}
+                label={`屏蔽《${titleLabel.slice(0, 10)}${titleLabel.length > 10 ? '…' : ''}》`}
+                onSelect={() => {
+                  muteTaskNote(task.noteId)
+                  toast({
+                    kind: 'info',
+                    message: `已隐藏《${titleLabel}》的待办`,
+                    action: {
+                      label: '撤销',
+                      onClick: () => unmuteTaskNote(task.noteId)
+                    }
+                  })
+                }}
+              />
+            </>
+          )
+        })()}
+      </PortalMenu>
     </div>
   )
 }

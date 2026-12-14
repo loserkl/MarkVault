@@ -1,4 +1,5 @@
 import TurndownService from 'turndown'
+import { parseOfficeHtmlToMarkdown } from './officeRichPaste'
 import { formatJsonPath, getJsonSourceRanges, type JsonPathSegment } from './jsonTool'
 import { parseDelimited } from './workbenchData'
 
@@ -781,6 +782,31 @@ export function htmlToCleanMarkdown(html: string, options: RichPasteOptions = {}
   const source = html.trim()
   if (!source) throw new Error('请粘贴富文本内容或 HTML 代码')
   if (source.length > EVERYDAY_TEXT_LIMIT * 2) throw new Error('粘贴内容过大，请分段转换')
+
+  // In renderer (Electron/browser) where native DOMParser is available, use our full Office/Excel/Word parser
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = parseOfficeHtmlToMarkdown(source, {
+      keepLinks: options.keepLinks,
+      keepImages: options.keepImages,
+      collapseBlankLines: options.collapseBlankLines,
+      stripFormatting: options.stripFormatting
+    })
+    if (parsed?.oversizedTable) {
+      throw new Error('表格超过 50,000 单元格上限，请分批转换')
+    }
+    if (parsed) {
+      // Restore inline base64 data URIs if any were extracted in the standalone text-conversion plugin
+      let md = parsed.markdown
+      for (const img of parsed.images) {
+        md = md.split(img.placeholder).join(`data:${img.mimeType};base64,${img.base64}`)
+      }
+      const lineCount = md ? md.split('\n').length : 0
+      return {
+        markdown: md,
+        status: `${lineCount} 行 · ${md.length} 字符`
+      }
+    }
+  }
 
   const keepLinks = options.keepLinks ?? true
   const keepImages = options.keepImages ?? true

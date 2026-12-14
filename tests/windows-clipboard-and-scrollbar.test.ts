@@ -312,9 +312,9 @@ describe('Windows clipboard reliability, Win32 lock avoidance, and hover-thicken
       indexCss.match(/\.mv-thin-scroll::-webkit-scrollbar-thumb:active\s*\{([^}]+)\}/)?.[1] ?? ''
 
     expect(thinThumb).toContain('background-color: var(--mv-scrollbar-thumb);')
-    expect(thinThumb).toContain('border: 4px solid transparent;')
+    expect(thinThumb).toContain('border: 5px solid transparent;')
     expect(thinThumb).toContain('background-clip: content-box;')
-    expect(thinHover).toContain('border-width: 3px;')
+    expect(thinHover).toContain('border-width: 4px;')
     expect(thinThumbHover).toContain('border-width: 2px;')
 
     const jsonScroller = indexCss.match(/\.mv-json-source-editor\s+\.cm-scroller\s*\{([^}]+)\}/)?.[1] ?? ''

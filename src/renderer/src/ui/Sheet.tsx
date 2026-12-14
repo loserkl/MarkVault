@@ -136,6 +136,8 @@ export interface SheetProps {
   minHeight?: number
   /** When inside mainWindow, show a 1-click pop-out button to detach this plugin into an independent window */
   popoutPluginId?: string
+  /** Optional custom tooltip / aria-label for the header close button */
+  closeLabel?: string
   onClose: () => void
   children: React.ReactNode
 }
@@ -169,6 +171,7 @@ export const Sheet: React.FC<SheetProps> = ({
   minWidth,
   minHeight,
   popoutPluginId,
+  closeLabel,
   onClose,
   children
 }) => {
@@ -438,7 +441,7 @@ export const Sheet: React.FC<SheetProps> = ({
                     <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
                 </IconButton>
-                <CloseButton size="xs" onClick={onClose} />
+                <CloseButton size="xs" label={closeLabel} onClick={onClose} />
               </div>
             </div>
           </div>
@@ -591,7 +594,7 @@ export const Sheet: React.FC<SheetProps> = ({
                     )}
                   </IconButton>
                 )}
-                <CloseButton size={size === 'workbench' ? 'xs' : 'sm'} onClick={onClose} />
+                <CloseButton size={size === 'workbench' ? 'xs' : 'sm'} label={closeLabel} onClick={onClose} />
               </div>
             </div>
           </div>

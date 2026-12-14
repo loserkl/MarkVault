@@ -41,18 +41,18 @@ export function WidgetMiniBar({
       : '尚未打开仓库'
   return (
     <div
-      className="mv-widget-mini titlebar-drag flex h-full items-center gap-2 px-2.5 rounded-xl bg-window"
+      className="mv-widget-mini titlebar-drag flex h-full items-center gap-1.5 px-2 rounded-xl bg-window"
       onDoubleClick={(event) => {
         if (!(event.target as Element).closest('button')) void setCompact(false)
       }}
     >
       <span
-        className={`h-2 w-2 rounded-full shrink-0 ${
+        className={`h-1.5 w-1.5 rounded-full shrink-0 ${
           focus.running || paused ? 'bg-accent' : due ? 'bg-danger' : hasVault && !failed ? 'bg-success' : 'bg-separator-strong'
         }`}
       />
       <span
-        className="min-w-0 flex-1 truncate text-footnote font-medium text-primary tabular-nums"
+        className="min-w-0 flex-1 truncate text-caption font-medium text-primary tabular-nums"
         title={`${label}（拖动可移动，双击展开）`}
       >
         {label}

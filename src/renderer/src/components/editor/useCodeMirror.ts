@@ -22,6 +22,16 @@ import type { Note } from '@shared/types'
 import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
 import { registerEditorContentFlusher } from './nodeViewDraft'
 import { detectTabularPaste } from '../../utils/smartTablePaste'
+import { looksLikeMarkdown } from './markdownBridge'
+import {
+  extractIdeClipboardLanguage,
+  hasRichClipboardStructure,
+  isIdeCodeClipboard,
+  isRawMarkdownSourceClipboard,
+  parseOfficeHtmlToMarkdown,
+  resolveOfficePasteImages,
+  shouldPreferImagePaste
+} from '../../utils/officeRichPaste'
 import {
   CODE_SELECTION_WRAP_PAIRS,
   formatMarkdownLink,
@@ -586,33 +596,47 @@ export function useCodeMirror(params: {
             return false
           },
           paste: (event) => {
-            const items = event.clipboardData?.items
-            if (!items) return false
+            const dt = event.clipboardData
+            if (!dt) return false
+            const html = dt.getData('text/html')
+            const text = dt.getData('text/plain')
+            const items = dt.items
             const imgFiles: File[] = []
-            for (const item of Array.from(items)) {
+            for (const item of Array.from(items || [])) {
               if (item.kind === 'file' && item.type.startsWith('image/')) {
                 const file = item.getAsFile()
                 if (file) imgFiles.push(file)
               }
             }
-            if (imgFiles.length > 0) {
+            if (shouldPreferImagePaste({ hasImageFiles: imgFiles.length > 0, html, plain: text })) {
               event.preventDefault()
               void handleInsertImageFiles(imgFiles)
               return true
             }
-            const text = event.clipboardData?.getData('text/plain')
             const view = viewRef.current
-            if (text && view) {
-              const pasteUrl = parseSinglePasteUrl(text)
-              if (pasteUrl) {
-                const { from, to } = view.state.selection.main
-                if (from !== to) {
+            const dtTypes = Array.from(dt.types || [])
+            const ideLanguage = extractIdeClipboardLanguage(dt)
+            const isIdeClipboard = Boolean(html && isIdeCodeClipboard({ html, types: dtTypes }))
+            const isRawMarkdown = isRawMarkdownSourceClipboard({
+              html,
+              plain: text,
+              types: dtTypes,
+              ideLanguage,
+              looksLikeMarkdown
+            })
+            let inFence = false
+            if (view) {
+              const { from, to } = view.state.selection.main
+              inFence = isDocPosInsideCodeFence(view.state.doc, from)
+              if (text) {
+                const pasteUrl = parseSinglePasteUrl(text)
+                if (pasteUrl && from !== to) {
                   const selected = view.state.sliceDoc(from, to)
                   if (
                     !selected.includes('\n') &&
                     selected.trim().length > 0 &&
                     !parseSinglePasteUrl(selected) &&
-                    !isDocPosInsideCodeFence(view.state.doc, from)
+                    !inFence
                   ) {
                     event.preventDefault()
                     const mdLink = formatMarkdownLink(selected, pasteUrl)
@@ -624,38 +648,80 @@ export function useCodeMirror(params: {
                   }
                 }
               }
-              const tabular = detectTabularPaste(text)
-              if (tabular && !isDocPosInsideCodeFence(view.state.doc, view.state.selection.main.from)) {
-                if (tabular.oversized) {
+
+              // Rich HTML from Word / Excel / WPS / Numbers / Google Docs / Feishu / Web -> clean Markdown
+              if (
+                html &&
+                !inFence &&
+                !isRawMarkdown &&
+                !isIdeClipboard &&
+                hasRichClipboardStructure(html)
+              ) {
+                const parsed = parseOfficeHtmlToMarkdown(html)
+                if (parsed?.oversizedTable) {
                   onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
                   return false
                 }
-                event.preventDefault()
-                const { from, to } = view.state.selection.main
-                view.dispatch({
-                  changes: { from, to, insert: text },
-                  selection: { anchor: from + text.length }
-                })
-                const coords = view.coordsAtPos(from) ?? view.coordsAtPos(from + text.length)
-                const x = coords ? Math.round(coords.left + 120) : Math.round(window.innerWidth / 2)
-                const y = coords
-                  ? Math.round(coords.top > 110 ? coords.top - 44 : coords.bottom + 8)
-                  : 100
-                setTablePasteBanner({
-                  from,
-                  to: from + text.length,
-                  rawText: text,
-                  rows: tabular.rows,
-                  cols: tabular.cols,
-                  hasHeader: true,
-                  x,
-                  y,
-                  docRef: view.state.doc
-                })
-                return true
+                if (parsed && parsed.markdown) {
+                  event.preventDefault()
+                  const insertMd = (md: string) => {
+                    const currentView = viewRef.current
+                    if (!currentView || currentView !== view) return
+                    const sel = currentView.state.selection.main
+                    currentView.dispatch({
+                      changes: { from: sel.from, to: sel.to, insert: md },
+                      selection: { anchor: sel.from + md.length }
+                    })
+                  }
+                  if (parsed.images.length > 0) {
+                    void resolveOfficePasteImages(parsed.markdown, parsed.images, (b64, name, mime) =>
+                      window.api.saveAttachmentBuffer(b64, name, mime)
+                    ).then(({ markdown: resolvedMd, savedCount }) => {
+                      if (resolvedMd) insertMd(resolvedMd)
+                      if (savedCount > 0) {
+                        onToastRef.current(`已导入 ${savedCount} 张文档内嵌图片`, 'success')
+                      }
+                    })
+                  } else {
+                    insertMd(parsed.markdown)
+                  }
+                  return true
+                }
+              }
+
+              if (text) {
+                const tabular = detectTabularPaste(text)
+                if (tabular && !inFence) {
+                  if (tabular.oversized) {
+                    onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
+                    return false
+                  }
+                  event.preventDefault()
+                  view.dispatch({
+                    changes: { from, to, insert: text },
+                    selection: { anchor: from + text.length }
+                  })
+                  const coords = view.coordsAtPos(from) ?? view.coordsAtPos(from + text.length)
+                  const x = coords ? Math.round(coords.left + 120) : Math.round(window.innerWidth / 2)
+                  const y = coords
+                    ? Math.round(coords.top > 110 ? coords.top - 44 : coords.bottom + 8)
+                    : 100
+                  setTablePasteBanner({
+                    from,
+                    to: from + text.length,
+                    rawText: text,
+                    rows: tabular.rows,
+                    cols: tabular.cols,
+                    hasHeader: true,
+                    x,
+                    y,
+                    docRef: view.state.doc
+                  })
+                  return true
+                }
               }
             }
-            if (text && getPref('pasteTypography')) {
+            if (text && !inFence && !(isIdeClipboard && !isRawMarkdown) && getPref('pasteTypography')) {
               const { content } = polishMarkdownTypography(text)
               if (content !== text) {
                 event.preventDefault()

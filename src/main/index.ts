@@ -572,6 +572,7 @@ const MAX_STANDALONE_PLUGIN_WINDOWS = 3
 const WARM_STANDBY_PLUGIN_ID = '__warm-standby__'
 const standalonePluginWindows = new Map<string, StandalonePluginWindowEntry>()
 let frequentStandalonePluginIds = new Set<string>()
+let lastBroadcastRunningWebToolsKey = ''
 let standalonePluginTransitioning = false
 let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let standalonePrewarmTimer: ReturnType<typeof setTimeout> | null = null
@@ -1131,6 +1132,40 @@ function clearWebToolIdleTimer(entry: StandalonePluginWindowEntry): void {
   }
 }
 
+function isWebToolPlugin(pluginId: string): boolean {
+  if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID || pluginId === '__plugin-center__') return false
+  return Boolean(
+    pluginStore?.listPlugins().some((p) => p.manifest.id === pluginId && p.manifest.kind === 'web-tool')
+  )
+}
+
+function isWebToolEntry(entry: StandalonePluginWindowEntry): boolean {
+  return Boolean(entry.webToolView) || isWebToolPlugin(entry.pluginId)
+}
+
+function isWebToolKeepAlive(pluginId: string): boolean {
+  return isWebToolPlugin(pluginId) && configStore.isWebToolKeepAlive(pluginId)
+}
+
+function getRunningWebToolPluginIds(): string[] {
+  const ids: string[] = []
+  for (const entry of standalonePluginWindows.values()) {
+    if (entry.win.isDestroyed() || !isWebToolEntry(entry)) continue
+    if (entry.webToolView || !entry.hidden) {
+      if (!ids.includes(entry.pluginId)) ids.push(entry.pluginId)
+    }
+  }
+  return ids
+}
+
+function publishRunningWebTools(): void {
+  const ids = getRunningWebToolPluginIds()
+  const key = ids.join('\n')
+  if (key === lastBroadcastRunningWebToolsKey) return
+  lastBroadcastRunningWebToolsKey = key
+  sendToAllWindows('web-tool:running-changed', ids)
+}
+
 function destroyEntryWebToolView(entry: StandalonePluginWindowEntry): boolean {
   clearWebToolIdleTimer(entry)
   if (!entry.webToolView) {
@@ -1138,6 +1173,7 @@ function destroyEntryWebToolView(entry: StandalonePluginWindowEntry): boolean {
   }
   entry.webToolView.destroy()
   entry.webToolView = undefined
+  publishRunningWebTools()
   return true
 }
 
@@ -1146,11 +1182,14 @@ function scheduleHiddenWebToolRelease(entry: StandalonePluginWindowEntry): void 
   if (!entry.webToolView) {
     return
   }
+  if (isWebToolKeepAlive(entry.pluginId)) {
+    return
+  }
   const policy = configStore.getMemoryPolicy()
   const delayMs = policy === 'eco' ? 5_000 : policy === 'performance' ? 90_000 : 25_000
   entry.webToolIdleTimer = setTimeout(() => {
     entry.webToolIdleTimer = null
-    if (entry.hidden) {
+    if (entry.hidden && !isWebToolKeepAlive(entry.pluginId)) {
       destroyEntryWebToolView(entry)
     }
   }, delayMs)
@@ -1158,12 +1197,12 @@ function scheduleHiddenWebToolRelease(entry: StandalonePluginWindowEntry): void 
 
 function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, delayMs: number): void {
   clearStandalonePluginIdleTimer(entry)
-  if (frequentStandalonePluginIds.has(entry.pluginId)) {
+  if (frequentStandalonePluginIds.has(entry.pluginId) || isWebToolKeepAlive(entry.pluginId)) {
     return
   }
   entry.idleDestroyTimer = setTimeout(() => {
     entry.idleDestroyTimer = null
-    if (entry.hidden) {
+    if (entry.hidden && !isWebToolKeepAlive(entry.pluginId)) {
       const wasStandby = entry.pluginId === WARM_STANDBY_PLUGIN_ID
       destroyStandalonePluginWindow(entry, { silent: true })
       if (!wasStandby) {
@@ -1335,6 +1374,14 @@ function hideStandalonePluginWindow(
   win.hide()
 }
 
+function closeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  if (isWebToolEntry(entry) && !isWebToolKeepAlive(entry.pluginId)) {
+    destroyStandalonePluginWindow(entry)
+    return
+  }
+  hideStandalonePluginWindow(entry)
+}
+
 function destroyStandalonePluginWindow(
   entry: StandalonePluginWindowEntry,
   options?: { silent?: boolean }
@@ -1359,6 +1406,7 @@ function destroyStandalonePluginWindow(
       standalonePluginWindows.delete(key)
     }
   }
+  publishRunningWebTools()
   const win = entry.win
   if (win.isDestroyed()) {
     return
@@ -1463,7 +1511,20 @@ function attachStandalonePluginInputShortcuts(
       // Let JsonToolModal handle Mod+W in renderer to close individual tabs before closing the window
       if (entry.pluginId === 'builtin.json-workbench') return
       event.preventDefault()
-      hideStandalonePluginWindow(entry)
+      if (isWebToolEntry(entry) && !isWebToolKeepAlive(entry.pluginId)) {
+        setImmediate(() => {
+          if (!entry.win.isDestroyed()) destroyStandalonePluginWindow(entry)
+        })
+      } else {
+        hideStandalonePluginWindow(entry)
+      }
+      return
+    }
+    if (input.shift && input.code === 'KeyW' && isWebToolEntry(entry)) {
+      event.preventDefault()
+      setImmediate(() => {
+        if (!entry.win.isDestroyed()) destroyStandalonePluginWindow(entry)
+      })
       return
     }
     if (input.shift) {
@@ -1479,7 +1540,7 @@ function attachStandalonePluginInputShortcuts(
           void screenshotService?.triggerGlobalCapture()
         } else if (nextId === entry.pluginId) {
           if (shouldHideStandalonePluginOnRepeatShortcut(entry)) {
-            hideStandalonePluginWindow(entry)
+            closeStandalonePluginWindow(entry)
           }
         } else {
           // Open the target plugin in its own independent window without affecting the current plugin
@@ -1628,7 +1689,7 @@ function createStandalonePluginEntry(
   win.on('close', (event) => {
     if (isQuitting) return
     event.preventDefault()
-    hideStandalonePluginWindow(entry)
+    closeStandalonePluginWindow(entry)
   })
   win.on('closed', () => {
     destroyEntryWebToolView(entry)
@@ -1651,6 +1712,7 @@ function createStandalonePluginEntry(
         standalonePluginWindows.delete(key)
       }
     }
+    publishRunningWebTools()
     screenshotService?.clearSubscribersForWebContents(wcId)
     clearClipboardSubscribersForWebContents(wcId)
   })
@@ -1767,7 +1829,7 @@ function resolveResidentFrequentPluginIds(
     return []
   }
   const openCounts = pluginStore?.getPluginUsage().openCounts ?? {}
-  const activelyUsed = rawPluginIds.filter((id) => (openCounts[id] ?? 0) > 0)
+  const activelyUsed = rawPluginIds.filter((id) => (openCounts[id] ?? 0) > 0 && !isWebToolPlugin(id))
   if (policy === 'balanced') {
     return activelyUsed.slice(0, 1)
   }
@@ -1798,7 +1860,7 @@ function prewarmPluginOnIntent(id: string): void {
     if (!standalonePluginWindows.has(id)) prewarmStandalonePluginStandby()
     return
   }
-  if (id === 'builtin.screenshot-pin' || !pluginStore.isPluginEnabled(id)) {
+  if (id === 'builtin.screenshot-pin' || isWebToolPlugin(id) || !pluginStore.isPluginEnabled(id)) {
     return
   }
   const existing = standalonePluginWindows.get(id)
@@ -1908,7 +1970,11 @@ function publishPluginCatalogChange(): void {
     if (plugin?.enabled && plugin.manifest.webUrl === entry.webToolView.url) continue
     entry.webToolView.destroy()
     entry.webToolView = undefined
+    if (entry.hidden) {
+      destroyStandalonePluginWindow(entry, { silent: true })
+    }
   }
+  publishRunningWebTools()
   buildAppMenu()
   sendToAllWindows('plugins:changed')
   publishPluginUsage()
@@ -1928,7 +1994,7 @@ function reserveStandalonePluginSlot(except?: StandalonePluginWindowEntry, recyc
   // Never evict actively open/visible plugin windows — each open plugin stays completely independent.
   // Only bound hidden non-frequent standby caches when recycling idle slots.
   const candidates = [...standalonePluginWindows.values()].filter(
-    (entry) => entry !== except && entry.hidden && !frequentStandalonePluginIds.has(entry.pluginId)
+    (entry) => entry !== except && entry.hidden && !frequentStandalonePluginIds.has(entry.pluginId) && !isWebToolKeepAlive(entry.pluginId)
   )
   if (candidates.length < MAX_STANDALONE_PLUGIN_WINDOWS) return true
   if (!recycle) return false
@@ -2096,7 +2162,7 @@ function toggleStandalonePluginWindow(
   }
   const existing = standalonePluginWindows.get(pluginId)
   if (existing && shouldHideStandalonePluginOnRepeatShortcut(existing)) {
-    hideStandalonePluginWindow(existing)
+    closeStandalonePluginWindow(existing)
     return true
   }
   return openStandalonePluginWindow(pluginId, options)
@@ -2568,8 +2634,8 @@ const WIDGET_MIN_WIDTH = 340
 const WIDGET_MIN_HEIGHT = 420
 const WIDGET_MAX_WIDTH = 480
 const WIDGET_MAX_HEIGHT = 760
-const WIDGET_COMPACT_WIDTH = 348
-const WIDGET_COMPACT_HEIGHT = 44
+const WIDGET_COMPACT_WIDTH = 308
+const WIDGET_COMPACT_HEIGHT = 36
 const WIDGET_RETAIN_AFTER_HIDE_MS = 90_000
 
 async function clearMemoryCaches(): Promise<void> {
@@ -7491,6 +7557,12 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('plugin-window:close', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry) return false
+    if (isWebToolEntry(entry) && !isWebToolKeepAlive(entry.pluginId)) {
+      setImmediate(() => {
+        if (!entry.win.isDestroyed()) destroyStandalonePluginWindow(entry)
+      })
+      return true
+    }
     hideStandalonePluginWindow(entry)
     return true
   })
@@ -7526,6 +7598,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         return
       }
       attachStandalonePluginInputShortcuts(entry, entry.webToolView.webContents)
+      publishRunningWebTools()
     }
     entry.webToolView.setLayout(bounds, visible === true)
   })
@@ -7538,6 +7611,48 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
     if (!view) return null
     return view.getPageInfo()
+  })
+  handle('web-tool:get-running', () => getRunningWebToolPluginIds())
+  handle('web-tool:get-keep-alive', (_e, pluginId: string) =>
+    typeof pluginId === 'string' ? configStore.isWebToolKeepAlive(pluginId) : false
+  )
+  handle('web-tool:set-keep-alive', (_e, pluginId: string, keepAlive: boolean) => {
+    if (typeof pluginId !== 'string' || !pluginId.trim()) return false
+    const next = configStore.setWebToolKeepAlive(pluginId, Boolean(keepAlive))
+    const entry = standalonePluginWindows.get(pluginId)
+    if (entry && isWebToolEntry(entry)) {
+      if (next) {
+        clearWebToolIdleTimer(entry)
+        clearStandalonePluginIdleTimer(entry)
+      } else if (entry.hidden) {
+        destroyStandalonePluginWindow(entry, { silent: true })
+      }
+    }
+    return next
+  })
+  handle('web-tool:destroy', (e, pluginId?: string) => {
+    const isExternalTarget = typeof pluginId === 'string' && pluginId.trim().length > 0
+    const entry = isExternalTarget
+      ? standalonePluginWindows.get(pluginId.trim())
+      : findStandalonePluginEntryBySender(e.sender)
+    if (!entry || !isWebToolEntry(entry)) return false
+    if (!isExternalTarget || entry.win.webContents.id === e.sender.id) {
+      setImmediate(() => {
+        if (!entry.win.isDestroyed()) destroyStandalonePluginWindow(entry, { silent: isExternalTarget })
+      })
+      return true
+    }
+    destroyStandalonePluginWindow(entry, { silent: true })
+    return true
+  })
+  handle('web-tool:destroy-all', () => {
+    let closed = 0
+    for (const entry of Array.from(standalonePluginWindows.values())) {
+      if (!isWebToolEntry(entry) || entry.win.isDestroyed()) continue
+      destroyStandalonePluginWindow(entry, { silent: true })
+      closed++
+    }
+    return closed
   })
   handle('plugin-window:get-init-state', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
@@ -8286,12 +8401,14 @@ app.whenReady().then(async () => {
         destroyed = true
       }
       for (const entry of Array.from(standalonePluginWindows.values())) {
-        if (entry.hidden && destroyEntryWebToolView(entry)) {
+        const keepWebAlive = keepFrequent && isWebToolKeepAlive(entry.pluginId)
+        if (entry.hidden && !keepWebAlive && destroyEntryWebToolView(entry)) {
           destroyed = true
         }
         if (
           entry.hidden &&
           !entry.win.isDestroyed() &&
+          !keepWebAlive &&
           (!keepFrequent || !frequentStandalonePluginIds.has(entry.pluginId))
         ) {
           destroyStandalonePluginWindow(entry, { silent: true })

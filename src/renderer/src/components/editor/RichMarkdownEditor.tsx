@@ -64,6 +64,16 @@ import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { TablePasteBanner } from './TablePasteBanner'
 import { convertTabularPasteToMarkdown, detectTabularPaste } from '../../utils/smartTablePaste'
 import {
+  extractIdeClipboardLanguage,
+  hasRichClipboardStructure,
+  isIdeCodeClipboard,
+  isInternalProseMirrorClipboard,
+  isRawMarkdownSourceClipboard,
+  parseOfficeHtmlToMarkdown,
+  resolveOfficePasteImages,
+  shouldPreferImagePaste
+} from '../../utils/officeRichPaste'
+import {
   parseSinglePasteUrl,
   RICH_AUTO_PAIRS,
   RICH_CLOSING_PAIR_CHARS,
@@ -855,8 +865,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const dt = event.clipboardData
           if (!dt) return false
 
+          const html = dt.getData('text/html')
+          const text = dt.getData('text/plain')
           const files = Array.from(dt.files).filter((f) => f.type.startsWith('image/'))
-          if (files.length > 0) {
+          if (shouldPreferImagePaste({ hasImageFiles: files.length > 0, html, plain: text })) {
             event.preventDefault()
             void uploadAndInsertImages(files, (relPath, alt) => {
               editorRef.current
@@ -872,8 +884,6 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             return true
           }
 
-          const html = dt.getData('text/html')
-          const text = dt.getData('text/plain')
           const inCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock'
           const { from: selFrom, to: selTo, empty: selEmpty } = view.state.selection
           const pasteUrl = !selEmpty && !inCodeBlock && text ? parseSinglePasteUrl(text) : null
@@ -885,8 +895,99 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               return true
             }
           }
-          const hasHtmlTable = Boolean(html && /<table[\s>]/i.test(html))
+
+          const dtTypes = Array.from(dt.types || [])
+          const ideLanguage = extractIdeClipboardLanguage(dt)
           const inTableCell = Boolean(editorRef.current?.isActive('table'))
+
+          // Raw Markdown source copied from VS Code / Antigravity / IntelliJ / GitHub Raw / Chat / Plain text:
+          // parse directly as rich Markdown blocks instead of trapping inside <pre> or pasting literal `#` syntax.
+          const hasMarkdownTable = /^\s*\|.*\|\s*$/m.test(text)
+          if (
+            !inCodeBlock &&
+            text &&
+            !(inTableCell && hasMarkdownTable) &&
+            !isInternalProseMirrorClipboard(html) &&
+            isRawMarkdownSourceClipboard({
+              html,
+              plain: text,
+              types: dtTypes,
+              ideLanguage,
+              looksLikeMarkdown
+            })
+          ) {
+            event.preventDefault()
+            const converted = markdownToTiptapHtml(text).trim()
+            const singlePara = !text.includes('\n') ? /^<p>([\s\S]*?)<\/p>$/.exec(converted) : null
+            editorRef.current?.commands.insertContent(singlePara ? singlePara[1] : converted)
+            return true
+          }
+
+          // Non-Markdown code pasted from VS Code / IntelliJ / IDEs: keep clean code instead of mangling styled spans
+          if (html && isIdeCodeClipboard({ html, types: dtTypes })) {
+            if (text) {
+              event.preventDefault()
+              if (inCodeBlock) {
+                view.dispatch(view.state.tr.insertText(text, selFrom, selTo))
+              } else {
+                const escHtml = (s: string) =>
+                  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                const safeLang =
+                  ideLanguage && /^[a-z0-9_+#.-]+$/i.test(ideLanguage) && ideLanguage !== 'plaintext'
+                    ? ` class="language-${ideLanguage}"`
+                    : ''
+                const codeHtml = text.includes('\n')
+                  ? `<pre><code${safeLang}>${escHtml(text.replace(/\r\n?/g, '\n'))}</code></pre>`
+                  : escHtml(text)
+                editorRef.current?.commands.insertContent(codeHtml)
+              }
+              return true
+            }
+          }
+
+          // Rich HTML from Word / Excel / WPS / Numbers / Google Docs / Feishu / Web
+          if (
+            html &&
+            !inCodeBlock &&
+            !isInternalProseMirrorClipboard(html) &&
+            hasRichClipboardStructure(html)
+          ) {
+            const parsed = parseOfficeHtmlToMarkdown(html, { inTableCell })
+            if (parsed?.oversizedTable) {
+              onToastRef.current(
+                '表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴',
+                'info'
+              )
+              return false
+            }
+            if (parsed && parsed.markdown) {
+              event.preventDefault()
+              const insertParsedMarkdown = (md: string) => {
+                const ed = editorRef.current
+                if (!ed || ed.isDestroyed) return
+                const converted = markdownToTiptapHtml(md).trim()
+                const singlePara = !md.includes('\n') ? /^<p>([\s\S]*?)<\/p>$/.exec(converted) : null
+                ed.commands.insertContent(singlePara ? singlePara[1] : converted)
+              }
+              if (parsed.images.length > 0) {
+                const startNoteId = loadedNoteIdRef.current
+                void resolveOfficePasteImages(parsed.markdown, parsed.images, (b64, name, mime) =>
+                  window.api.saveAttachmentBuffer(b64, name, mime)
+                ).then(({ markdown: resolvedMd, savedCount }) => {
+                  if (loadedNoteIdRef.current !== startNoteId) return
+                  if (resolvedMd) insertParsedMarkdown(resolvedMd)
+                  if (savedCount > 0) {
+                    onToastRef.current(`已导入 ${savedCount} 张文档内嵌图片`, 'success')
+                  }
+                })
+              } else {
+                insertParsedMarkdown(parsed.markdown)
+              }
+              return true
+            }
+          }
+
+          const hasHtmlTable = Boolean(html && /<table[\s>]/i.test(html))
           if (!hasHtmlTable && !inCodeBlock && !inTableCell && text) {
             const tabular = detectTabularPaste(text)
             if (tabular?.oversized) {

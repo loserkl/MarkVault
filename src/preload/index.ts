@@ -766,6 +766,19 @@ export const api = {
   reloadWebTool: (): Promise<void> => ipcRenderer.invoke('web-tool:reload'),
   getWebToolPageInfo: (): Promise<{ url: string; title: string } | null> =>
     ipcRenderer.invoke('web-tool:get-page-info'),
+  getRunningWebTools: (): Promise<string[]> => ipcRenderer.invoke('web-tool:get-running'),
+  onRunningWebToolsChanged: (callback: (pluginIds: string[]) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, pluginIds: string[]) => callback(pluginIds)
+    ipcRenderer.on('web-tool:running-changed', handler)
+    return () => ipcRenderer.removeListener('web-tool:running-changed', handler)
+  },
+  getWebToolKeepAlive: (pluginId: string): Promise<boolean> =>
+    ipcRenderer.invoke('web-tool:get-keep-alive', pluginId),
+  setWebToolKeepAlive: (pluginId: string, keepAlive: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('web-tool:set-keep-alive', pluginId, keepAlive),
+  destroyWebTool: (pluginId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('web-tool:destroy', pluginId),
+  destroyAllWebTools: (): Promise<number> => ipcRenderer.invoke('web-tool:destroy-all'),
   onWebToolState: (callback: (state: WebToolPageState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: WebToolPageState) => callback(state)
     ipcRenderer.on('web-tool:state', handler)

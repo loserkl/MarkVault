@@ -79,12 +79,12 @@
 }
 
 .mv-rail-scroll::-webkit-scrollbar {
-  width: 7px;
+  width: 9px;
 }
 
 .mv-rail-scroll::-webkit-scrollbar-thumb {
   background-color: transparent;
-  border: 2px solid transparent;
+  border: 3px solid transparent;
   background-clip: content-box;
   border-radius: 9999px;
 }

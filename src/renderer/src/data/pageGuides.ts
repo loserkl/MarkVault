@@ -382,7 +382,7 @@ export function getPluginPageGuide(id: string, title: string, manifest?: PluginM
   const introduction: PageGuideContent['items'] = description ? [['工具用途', description, '.mv-dialog-heading h3']] : []
   if (manifest?.kind === 'web-tool') {
     return guide(`plugin.${id}`, title, ...introduction,
-      ['打开网页', '在窗口中使用在线工具，也可重新加载或在浏览器中访问原网页。', '[data-guide-target="web-tool-navigation"]'],
+      ['打开网页', '默认点 × 立即释放内存；点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。', '[data-guide-target="web-tool-navigation"]'],
       ['切换工具', '使用顶部插件切换器打开其他工具，或将窗口置顶方便对照。', '.mv-plugin-switcher'])
   }
   return guide(`plugin.${id}`, title, ...introduction,

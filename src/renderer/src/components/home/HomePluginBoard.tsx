@@ -41,7 +41,8 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory, PluginMove } from '@shared/types'
-import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
+import { Button, Kbd, SearchField, Skeleton, useDelayedLoading, useToast } from '../../ui'
+import { useRunningWebTools } from '../../hooks/useRunningWebTools'
 import { usePref } from '../../utils/prefs'
 import { usePluginCardInteractions, usePluginPrewarm, type PluginCardActions } from '../PluginCardInteractions'
 import { PluginIcon } from '../PluginIcon'
@@ -131,6 +132,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const [page, setPage] = useState(0)
   const [columns, setColumns] = useState(4)
   const [focusPluginId, setFocusPluginId] = useState<string | null>(null)
+  const toast = useToast()
+  const runningWebToolIds = useRunningWebTools(active)
   const searchId = useId()
   const resultsId = useId()
   const sectionRef = useRef<HTMLElement>(null)
@@ -203,13 +206,26 @@ export const HomePluginBoard = memo(function HomePluginBoard({
     if (moved) setFocusPluginId(move.id)
     return moved
   }
+  const handleDestroyWebTool = async (id: string, name: string) => {
+    try {
+      const closed = await window.api?.destroyWebTool?.(id)
+      if (closed) {
+        toast({ kind: 'success', message: `已关闭「${name}」并释放内存` })
+      }
+    } catch {
+      toast({ kind: 'error', message: '关闭网页失败' })
+    }
+  }
+
   const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLButtonElement>({
     ...pluginActions,
     plugins: filtered,
     active: active && hasResults,
     canDrag: visiblePlugins.length > 1,
     onOpenPlugin,
-    onMovePlugin: movePlugin
+    onMovePlugin: movePlugin,
+    runningWebToolIds,
+    onDestroyWebTool: handleDestroyWebTool
   })
 
   useLayoutEffect(() => {
@@ -421,18 +437,23 @@ export const HomePluginBoard = memo(function HomePluginBoard({
             {visiblePlugins.map(({ manifest, pinned }) => {
               const Icon = icons[manifest.id]
               const displayName = manifest.shortName || manifest.name
+              const isWebRunning = manifest.kind === 'web-tool' && runningWebToolIds.has(manifest.id)
+              const actionHint = isWebRunning
+                ? '运行中 · 右键可彻底关闭释放内存'
+                : '拖动排序 · 右键固定或设快捷键'
               return (
                 <button
                   type="button"
                   key={manifest.id}
                   data-composite-row
+                  data-web-running={isWebRunning ? 'true' : undefined}
                   className="mv-home-plugin-card mv-keyboard-focus group"
                   {...cardProps(manifest.id)}
                   data-plugin-category={manifest.category}
                   title={
                     manifest.description
-                      ? `${manifest.name}\n${manifest.description}\n拖动排序 · 右键固定或设快捷键`
-                      : `${manifest.name}\n拖动排序 · 右键固定或设快捷键`
+                      ? `${manifest.name}\n${manifest.description}\n${actionHint}`
+                      : `${manifest.name}\n${actionHint}`
                   }
                   aria-label={`打开插件 ${manifest.name}`}
                   onClick={() => {
@@ -448,6 +469,13 @@ export const HomePluginBoard = memo(function HomePluginBoard({
                     )}
                   </span>
                   <span className="mv-home-plugin-name">{displayName}</span>
+                  {isWebRunning && (
+                    <span
+                      className="mv-home-plugin-running-dot"
+                      title="后台运行中（右键可彻底关闭释放内存）"
+                      aria-label="后台运行中"
+                    />
+                  )}
                   {pinned && (
                     <Pin size={11} strokeWidth={1.75} className="mv-home-plugin-pin" aria-hidden="true" />
                   )}

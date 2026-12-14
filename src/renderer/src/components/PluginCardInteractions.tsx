@@ -1,6 +1,6 @@
 // 拖拽和右键共用相对位置操作，筛选结果只确定移动目标。
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, ArrowUpToLine, Keyboard, Pin, PinOff, Power } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, ArrowUpToLine, Keyboard, Pin, PinOff, Power, XCircle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginMove } from '@shared/types'
 import { MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../ui'
 import { isScrollingActive } from '../utils/spotlight'
@@ -57,12 +57,15 @@ function dropTargetAtPointer(id: string, event: DragEvent<HTMLElement>): DropTar
 }
 
 export function usePluginCardInteractions<T extends HTMLElement>({
-  plugins, active, canDrag, onOpenPlugin, onMovePlugin, onTogglePinned, onToggleEnabled
+  plugins, active, canDrag, onOpenPlugin, onMovePlugin, onTogglePinned, onToggleEnabled,
+  runningWebToolIds, onDestroyWebTool
 }: PluginCardActions & {
   plugins: readonly InstalledPluginRecord[]
   active: boolean
   canDrag: boolean
   onOpenPlugin: (id: string) => void
+  runningWebToolIds?: ReadonlySet<string>
+  onDestroyWebTool?: (id: string, name: string) => void | Promise<void>
 }) {
   const [context, setContext] = useState<CardMenu | null>(null)
   const [shortcutPluginId, setShortcutPluginId] = useState<string | null>(null)
@@ -195,6 +198,20 @@ export function usePluginCardInteractions<T extends HTMLElement>({
         <MenuItem icon={<ArrowDownToLine size={14} />} label="移到末尾" disabled={!after}
           onSelect={moveTo(plugins.length - 1, 'after')} />
         <MenuSeparator />
+        {plugin.manifest.kind === 'web-tool' && runningWebToolIds?.has(plugin.manifest.id) && (
+          <MenuItem
+            danger
+            icon={<XCircle size={14} />}
+            label="彻底关闭网页（释放内存）"
+            onSelect={select(() => {
+              if (onDestroyWebTool) {
+                void onDestroyWebTool(plugin.manifest.id, plugin.manifest.name)
+              } else {
+                void window.api?.destroyWebTool?.(plugin.manifest.id)
+              }
+            })}
+          />
+        )}
         <MenuItem icon={<Power size={14} />} label={plugin.enabled ? '停用插件' : '启用插件'}
           onSelect={select(() => void onToggleEnabled(plugin.manifest.id, !plugin.enabled))} />
       </>}

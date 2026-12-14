@@ -1,6 +1,6 @@
 import { getPluginPageGuide } from '../data/pageGuides'
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowUpRight, BookmarkPlus, Check, Copy, FileInput, FilePlus2, Globe, Loader2, RotateCw, X } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, BookmarkPlus, Check, Copy, FileInput, FilePlus2, Globe, Loader2, Power, RotateCw, X, Zap } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { PluginHandoffPayload, WebToolPageState } from '@shared/workbenchTypes'
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
@@ -57,6 +57,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const [saveVersion, setSaveVersion] = useState('')
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [keepAlive, setKeepAlive] = useState(false)
   const viewportRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<number | null>(null)
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
@@ -68,6 +69,35 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }, [])
 
   useLayoutEffect(() => window.api.onWebToolState(setPageState), [])
+
+  useEffect(() => {
+    const id = displayPlugin?.id
+    if (!id) return
+    let active = true
+    void window.api?.getWebToolKeepAlive?.(id)
+      .then((value) => {
+        if (active) setKeepAlive(Boolean(value))
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [displayPlugin?.id])
+
+  useEffect(() => {
+    if (!open || !visible) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      const mod = (event.metaKey && !event.ctrlKey) || (event.ctrlKey && !event.metaKey)
+      if (mod && event.shiftKey && !event.altKey && event.code === 'KeyW') {
+        event.preventDefault()
+        event.stopPropagation()
+        void window.api?.destroyWebTool?.()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [open, visible])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
@@ -245,6 +275,24 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     })
   }
 
+  const toggleKeepAlive = async () => {
+    if (!displayPlugin?.id) return
+    try {
+      const next = await window.api.setWebToolKeepAlive(displayPlugin.id, !keepAlive)
+      setKeepAlive(next)
+      onToast?.(
+        next ? '已开启后台保活，点 × 仅隐藏' : '已关闭后台保活，点 × 立即释放内存',
+        'info'
+      )
+    } catch {
+      onToast?.('更新保活设置失败', 'error')
+    }
+  }
+
+  const destroyCurrentWebTool = () => {
+    void window.api?.destroyWebTool?.()
+  }
+
   return (
     <PluginSheet
       pluginId={displayPlugin.id}
@@ -255,6 +303,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
+      closeLabel={keepAlive ? '隐藏到后台（保活中）' : '关闭并释放内存'}
       headerExtra={
         <PluginQuickSwitcher
           plugins={plugins}
@@ -309,6 +358,29 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           >
             浏览器打开
           </Button>
+          <span className="h-3.5 w-px bg-separator/80 mx-0.5 shrink-0" aria-hidden="true" />
+          <IconButton
+            size="xs"
+            active={keepAlive}
+            label={keepAlive ? '后台保活：开（点 × 仅隐藏，下次秒开）' : '后台保活：关（点 × 立即释放内存）'}
+            aria-pressed={keepAlive}
+            data-web-tool-keep-alive={keepAlive ? 'on' : 'off'}
+            onClick={() => void toggleKeepAlive()}
+          >
+            <Zap className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+          {keepAlive && (
+            <IconButton
+              size="xs"
+              danger
+              label="彻底关闭并释放内存"
+              shortcut="Mod+Shift+W"
+              data-web-tool-force-close
+              onClick={destroyCurrentWebTool}
+            >
+              <Power className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
         </div>
 
         {actionDrawerOpen && dedicatedAction && (

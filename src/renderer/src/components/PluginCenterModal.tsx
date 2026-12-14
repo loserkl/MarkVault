@@ -40,6 +40,7 @@ import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { handleSpotlightPointerMove } from '../utils/spotlight'
+import { useRunningWebTools } from '../hooks/useRunningWebTools'
 import { usePluginCardInteractions, type PluginCardActions } from './PluginCardInteractions'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
@@ -284,10 +285,21 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       )
     })
   }, [plugins, installedSearch, installedFilter])
+  const runningWebToolIds = useRunningWebTools(open && (standaloneCtx?.visible ?? true))
+  const handleDestroyWebTool = async (id: string, name: string) => {
+    try {
+      const closed = await window.api?.destroyWebTool?.(id)
+      if (closed) onToast?.(`已关闭「${name}」并释放内存`, 'success')
+    } catch {
+      onToast?.('关闭网页失败', 'error')
+    }
+  }
   const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLDivElement>({
     plugins: filteredInstalled, active: open && tab === 'installed' && (standaloneCtx?.visible ?? true),
     canDrag: filteredInstalled.length > 1, onOpenPlugin: openPluginFromCenter,
-    onToggleEnabled, onTogglePinned, onMovePlugin
+    onToggleEnabled, onTogglePinned, onMovePlugin,
+    runningWebToolIds,
+    onDestroyWebTool: handleDestroyWebTool
   })
   const registryFetchSeqRef = useRef(0)
 
