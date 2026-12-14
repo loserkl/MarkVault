@@ -3,14 +3,21 @@ export type SqlEscapePreset =
   | 'sql-in-num'
   | 'where-in-str'
   | 'where-in-num'
+  | 'dedupe-lines'
+  | 'duplicates-only'
+  | 'where-like'
   | 'sql-values'
   | 'union-select'
   | 'comma-plain'
   | 'json-array'
+  | 'sql-template'
   | 'custom'
 
 export type SqlSplitMode = 'auto' | 'newline' | 'comma' | 'tab' | 'whitespace'
 export type SqlQuoteEscapeStyle = 'double' | 'backslash' | 'none'
+export type SqlSortMode = 'none' | 'asc' | 'desc'
+export type SqlFilterMode = 'none' | 'include' | 'exclude'
+export type SqlLikeMatchMode = 'contains' | 'prefix' | 'suffix'
 
 export interface SqlEscapeOptions {
   preset: SqlEscapePreset
@@ -21,6 +28,23 @@ export interface SqlEscapeOptions {
   trim: boolean
   ignoreEmpty: boolean
   dedupe: boolean
+  /** Ignore ASCII letter casing when deduplicating or extracting duplicate entries */
+  caseInsensitiveDedupe: boolean
+  /** Filter out non-numeric items (useful for numeric IN lists with stray headers/N/A) */
+  onlyNumeric: boolean
+  /** Non-destructive natural numeric-aware output sort */
+  sortMode: SqlSortMode
+  /** Include or exclude items matching filterKeyword (case-insensitive substring) */
+  filterMode: SqlFilterMode
+  filterKeyword: string
+  /** Generate NOT IN (...) instead of IN (...) in WHERE IN modes (joins batches with AND) */
+  negateIn: boolean
+  /** Wildcard pattern for OR LIKE preset */
+  likeMatchMode: SqlLikeMatchMode
+  /** In duplicates-only preset, append Tab + occurrence count (pastes as 2 columns in Excel) */
+  showDuplicateCount: boolean
+  /** Line template supporting {v} (SQL-escaped), {raw} (unescaped), {i} (1-based), {i0} (0-based) */
+  templatePattern: string
   stripOuterQuotes: boolean
   quoteEscapeStyle: SqlQuoteEscapeStyle
   columnName: string
@@ -42,6 +66,15 @@ export const DEFAULT_SQL_ESCAPE_OPTIONS: SqlEscapeOptions = {
   trim: true,
   ignoreEmpty: true,
   dedupe: true,
+  caseInsensitiveDedupe: false,
+  onlyNumeric: false,
+  sortMode: 'none',
+  filterMode: 'none',
+  filterKeyword: '',
+  negateIn: false,
+  likeMatchMode: 'contains',
+  showDuplicateCount: false,
+  templatePattern: "UPDATE orders SET status = 1 WHERE bill_no = '{v}';",
   stripOuterQuotes: true,
   quoteEscapeStyle: 'double',
   columnName: 'bill_no',
@@ -53,13 +86,27 @@ export const DEFAULT_SQL_ESCAPE_OPTIONS: SqlEscapeOptions = {
   customSuffix: ')'
 }
 
+export interface DuplicateEntry {
+  value: string
+  count: number
+}
+
 export interface SqlEscapeResult {
   items: string[]
   rawCount: number
   removedDuplicates: number
+  duplicateEntries: DuplicateEntry[]
+  invalidNumericCount: number
+  filteredOutCount: number
   detectedColumns: number
   batches: string[]
   output: string
+}
+
+const STRICT_NUMERIC_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/
+
+export function isValidSqlNumber(value: string): boolean {
+  return STRICT_NUMERIC_RE.test(value.trim())
 }
 
 export function escapeSqlSingleQuotes(value: string, style: SqlQuoteEscapeStyle): string {
@@ -191,10 +238,36 @@ function joinWithWrap(tokens: string[], separator: string, itemsPerLine: number)
   return lines.join(`${trailingSep}\n  `)
 }
 
-function formatSingleBatch(items: string[], opts: SqlEscapeOptions): string {
+function formatLikeLiteral(value: string, opts: SqlEscapeOptions): string {
+  const escaped = escapeSqlSingleQuotes(value, opts.quoteEscapeStyle)
+  if (opts.likeMatchMode === 'prefix') return `'${escaped}%'`
+  if (opts.likeMatchMode === 'suffix') return `'%${escaped}'`
+  return `'%${escaped}%'`
+}
+
+function formatSingleBatch(
+  items: string[],
+  opts: SqlEscapeOptions,
+  batchStartOffset: number,
+  duplicateCountMap: Map<string, number>
+): string {
   const col = opts.columnName.trim() || 'id'
+  const inOp = opts.negateIn ? 'NOT IN' : 'IN'
 
   switch (opts.preset) {
+    case 'dedupe-lines': {
+      return items.join('\n')
+    }
+    case 'duplicates-only': {
+      if (!opts.showDuplicateCount) return items.join('\n')
+      return items
+        .map((v) => {
+          const key = opts.caseInsensitiveDedupe ? v.toLowerCase() : v
+          const count = duplicateCountMap.get(key) ?? 2
+          return `${v}\t${count}`
+        })
+        .join('\n')
+    }
     case 'sql-in-str': {
       const quoted = items.map((v) => `'${escapeSqlSingleQuotes(v, opts.quoteEscapeStyle)}'`)
       const inner = joinWithWrap(quoted, ', ', opts.itemsPerLine)
@@ -213,13 +286,17 @@ function formatSingleBatch(items: string[], opts: SqlEscapeOptions): string {
       const inner = joinWithWrap(quoted, ', ', opts.itemsPerLine)
       const body =
         opts.itemsPerLine > 0 && items.length > opts.itemsPerLine ? `(\n  ${inner}\n)` : `(${inner})`
-      return `${col} IN ${body}`
+      return `${col} ${inOp} ${body}`
     }
     case 'where-in-num': {
       const inner = joinWithWrap(items, ', ', opts.itemsPerLine)
       const body =
         opts.itemsPerLine > 0 && items.length > opts.itemsPerLine ? `(\n  ${inner}\n)` : `(${inner})`
-      return `${col} IN ${body}`
+      return `${col} ${inOp} ${body}`
+    }
+    case 'where-like': {
+      const clauses = items.map((v) => `${col} LIKE ${formatLikeLiteral(v, opts)}`)
+      return clauses.length > 1 ? `(\n  ${clauses.join('\n  OR ')}\n)` : clauses[0]
     }
     case 'sql-values': {
       return items
@@ -239,6 +316,21 @@ function formatSingleBatch(items: string[], opts: SqlEscapeOptions): string {
     }
     case 'json-array': {
       return JSON.stringify(items, null, opts.itemsPerLine > 0 ? 2 : undefined)
+    }
+    case 'sql-template': {
+      const tpl = opts.templatePattern || '{v}'
+      return items
+        .map((v, idx) => {
+          const escaped = escapeSqlSingleQuotes(v, opts.quoteEscapeStyle)
+          const oneBased = String(batchStartOffset + idx + 1)
+          const zeroBased = String(batchStartOffset + idx)
+          return tpl
+            .replace(/\{v\}/g, () => escaped)
+            .replace(/\{raw\}/g, () => v)
+            .replace(/\{i\}/g, () => oneBased)
+            .replace(/\{i0\}/g, () => zeroBased)
+        })
+        .join('\n')
     }
     case 'custom': {
       const q = opts.customQuote
@@ -268,28 +360,85 @@ export function transformColumnToSql(raw: string, opts: SqlEscapeOptions): SqlEs
     cleaned = cleaned.filter((v) => v.length > 0)
   }
 
+  const beforeFilterCount = cleaned.length
+  const keyword = opts.filterKeyword.trim().toLowerCase()
+  if (opts.filterMode !== 'none' && keyword) {
+    cleaned = cleaned.filter((v) => {
+      const hit = v.toLowerCase().includes(keyword)
+      return opts.filterMode === 'include' ? hit : !hit
+    })
+  }
+  if (opts.onlyNumeric) {
+    cleaned = cleaned.filter((v) => isValidSqlNumber(v))
+  }
+  const filteredOutCount = beforeFilterCount - cleaned.length
+
   const rawCount = cleaned.length
-  let items = cleaned
+  const keyFn = (v: string) => (opts.caseInsensitiveDedupe ? v.toLowerCase() : v)
+
+  // Always compute occurrence stats in one O(N) pass so duplicates-only & status badges stay exact
+  const counts = new Map<string, { firstValue: string; count: number }>()
+  for (const v of cleaned) {
+    const key = keyFn(v)
+    const entry = counts.get(key)
+    if (entry) {
+      entry.count++
+    } else {
+      counts.set(key, { firstValue: v, count: 1 })
+    }
+  }
+
+  const duplicateEntries: DuplicateEntry[] = []
+  const duplicateCountMap = new Map<string, number>()
+  let totalDuplicateExtras = 0
+  for (const [key, entry] of counts.entries()) {
+    if (entry.count > 1) {
+      duplicateEntries.push({ value: entry.firstValue, count: entry.count })
+      duplicateCountMap.set(key, entry.count)
+      totalDuplicateExtras += entry.count - 1
+    }
+  }
+
+  let items: string[]
   let removedDuplicates = 0
 
-  if (opts.dedupe && cleaned.length > 1) {
+  if (opts.preset === 'duplicates-only') {
+    items = duplicateEntries.map((d) => d.value)
+    removedDuplicates = totalDuplicateExtras
+  } else if (opts.dedupe && cleaned.length > 1) {
     const seen = new Set<string>()
     items = []
     for (const v of cleaned) {
-      if (!seen.has(v)) {
-        seen.add(v)
+      const key = keyFn(v)
+      if (!seen.has(key)) {
+        seen.add(key)
         items.push(v)
       } else {
         removedDuplicates++
       }
     }
+  } else {
+    items = [...cleaned]
+  }
+
+  if (opts.sortMode !== 'none' && items.length > 1) {
+    const dir = opts.sortMode === 'desc' ? -1 : 1
+    items = [...items].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) * dir)
+  }
+
+  let invalidNumericCount = 0
+  for (const v of items) {
+    if (!isValidSqlNumber(v)) invalidNumericCount++
   }
 
   if (items.length === 0) {
     return {
       items: [],
-      rawCount: 0,
-      removedDuplicates: 0,
+      rawCount,
+      removedDuplicates,
+      duplicateEntries,
+      invalidNumericCount: 0,
+      filteredOutCount,
       detectedColumns,
       batches: [],
       output: ''
@@ -297,19 +446,27 @@ export function transformColumnToSql(raw: string, opts: SqlEscapeOptions): SqlEs
   }
 
   const chunkSize = opts.chunkSize > 0 ? Math.floor(opts.chunkSize) : 0
-  const chunks: string[][] = []
+  const chunks: Array<{ items: string[]; offset: number }> = []
   if (chunkSize > 0 && items.length > chunkSize) {
     for (let i = 0; i < items.length; i += chunkSize) {
-      chunks.push(items.slice(i, i + chunkSize))
+      chunks.push({ items: items.slice(i, i + chunkSize), offset: i })
     }
   } else {
-    chunks.push(items)
+    chunks.push({ items, offset: 0 })
   }
 
-  const batches = chunks.map((chunk) => formatSingleBatch(chunk, opts))
+  const batches = chunks.map((chunk) =>
+    formatSingleBatch(chunk.items, opts, chunk.offset, duplicateCountMap)
+  )
 
   let output: string
   if (opts.preset === 'where-in-str' || opts.preset === 'where-in-num') {
+    const joiner = opts.negateIn ? 'AND' : 'OR'
+    output =
+      batches.length > 1
+        ? `WHERE (\n  ${batches.join(`\n  ${joiner} `)}\n)`
+        : `WHERE ${batches[0]}`
+  } else if (opts.preset === 'where-like') {
     output =
       batches.length > 1
         ? `WHERE (\n  ${batches.join('\n  OR ')}\n)`
@@ -322,6 +479,9 @@ export function transformColumnToSql(raw: string, opts: SqlEscapeOptions): SqlEs
     items,
     rawCount,
     removedDuplicates,
+    duplicateEntries,
+    invalidNumericCount,
+    filteredOutCount,
     detectedColumns,
     batches,
     output
@@ -329,8 +489,9 @@ export function transformColumnToSql(raw: string, opts: SqlEscapeOptions): SqlEs
 }
 
 /**
- * Reverse parser: extracts values back to one-per-line text from SQL IN (...),
- * WHERE col IN (...), JSON array ["a","b"], or comma-separated text so it can be pasted straight into Excel.
+ * Reverse parser: extracts values back to one-per-line text from SQL IN / NOT IN (...),
+ * WHERE col LIKE '%a%' OR col LIKE '%b%', JSON array ["a","b"], or comma-separated text
+ * so it can be pasted straight into Excel.
  */
 export function reverseExtractSqlIn(raw: string): { items: string[]; text: string } {
   const trimmed = raw.trim()
@@ -349,7 +510,21 @@ export function reverseExtractSqlIn(raw: string): { items: string[]; text: strin
     }
   }
 
-  // 2. Extract SQL single-quoted tokens (handling '' and \' escapes!)
+  // 2. WHERE col LIKE '%a%' OR col LIKE '%b%' fast path
+  if (/\bLIKE\s+'/i.test(trimmed)) {
+    const likeItems: string[] = []
+    const likeRe = /\bLIKE\s+'((?:''|\\'|[^'])*)'/gi
+    let lm: RegExpExecArray | null
+    while ((lm = likeRe.exec(trimmed)) !== null) {
+      const unescaped = lm[1].replace(/''/g, "'").replace(/\\'/g, "'").replace(/\\\\/g, '\\')
+      likeItems.push(unescaped.replace(/^%+|%+$/g, ''))
+    }
+    if (likeItems.length > 0) {
+      return { items: likeItems, text: likeItems.join('\n') }
+    }
+  }
+
+  // 3. Extract SQL single-quoted tokens (handling '' and \' escapes!)
   const quotedItems: string[] = []
   const singleQuoteRe = /'((?:''|\\'|[^'])*)'/g
   let m: RegExpExecArray | null
@@ -360,10 +535,10 @@ export function reverseExtractSqlIn(raw: string): { items: string[]; text: strin
     return { items: quotedItems, text: quotedItems.join('\n') }
   }
 
-  // 3. Fallback: strip WHERE ... IN ( ... ) wrapper and split by comma/newline
+  // 4. Fallback: strip WHERE ... [NOT] IN ( ... ) wrapper and split by comma/newline
   const stripped = trimmed
     .replace(/^WHERE\s+/i, '')
-    .replace(/^[`"\w.]+\s+IN\s*/i, '')
+    .replace(/^[`"\w.]+\s+(?:NOT\s+)?IN\s*/i, '')
     .replace(/^\(+/, '')
     .replace(/\)+;?$/, '')
   const items = stripped

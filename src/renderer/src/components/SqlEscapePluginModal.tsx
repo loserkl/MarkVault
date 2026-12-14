@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useDeferredValue, useEffect, useMemo, u
 import {
   ArrowDownAZ,
   ArrowLeftRight,
+  ArrowLeftToLine,
   Check,
   ClipboardPaste,
   Copy,
@@ -27,7 +28,10 @@ import {
   transformColumnToSql,
   type SqlEscapeOptions,
   type SqlEscapePreset,
+  type SqlFilterMode,
+  type SqlLikeMatchMode,
   type SqlQuoteEscapeStyle,
+  type SqlSortMode,
   type SqlSplitMode
 } from '../utils/sqlEscapeTool'
 
@@ -58,15 +62,25 @@ O'Brien-003
 SO20261207005`
 
 const PRESETS: Array<{ id: SqlEscapePreset; label: string; hint: string }> = [
-  { id: 'sql-in-str', label: "SQL IN ('字符串')", hint: "('A', 'B', 'C')" },
-  { id: 'where-in-str', label: 'WHERE col IN', hint: "WHERE bill_no IN ('A', 'B')" },
-  { id: 'sql-in-num', label: 'SQL IN (数值)', hint: '(101, 102, 103)' },
-  { id: 'where-in-num', label: 'WHERE 数值 IN', hint: 'WHERE id IN (101, 102)' },
-  { id: 'sql-values', label: 'VALUES 列表', hint: "('A'), ('B')" },
-  { id: 'union-select', label: 'UNION SELECT', hint: "SELECT 'A' UNION ALL ..." },
+  { id: 'sql-in-str', label: "IN ('字符')", hint: "('A', 'B', 'C')" },
+  { id: 'where-in-str', label: 'WHERE IN', hint: "WHERE bill_no IN ('A', 'B')" },
+  { id: 'sql-in-num', label: 'IN (数值)', hint: '(101, 102, 103)' },
+  { id: 'where-in-num', label: 'WHERE 数值', hint: 'WHERE id IN (101, 102)' },
+  { id: 'dedupe-lines', label: '仅去重', hint: '清洗去重，每行一条，可直接贴回 Excel' },
+  { id: 'duplicates-only', label: '仅重复项', hint: '仅提取出现 2 次及以上的重复值' },
+  { id: 'where-like', label: 'OR LIKE', hint: "WHERE (col LIKE '%A%' OR col LIKE '%B%')" },
+  { id: 'sql-values', label: 'VALUES', hint: "('A'), ('B')" },
+  { id: 'union-select', label: 'UNION', hint: "SELECT 'A' UNION ALL ..." },
   { id: 'comma-plain', label: '逗号拼接', hint: 'A,B,C' },
-  { id: 'json-array', label: 'JSON 数组', hint: '["A", "B"]' },
+  { id: 'json-array', label: 'JSON', hint: '["A", "B"]' },
+  { id: 'sql-template', label: '模板', hint: '按行模板批量生成（支持 {v} / {raw} / {i}）' },
   { id: 'custom', label: '自定义', hint: '自定义引号与前后缀' }
+]
+
+const QUICK_TEMPLATES: Array<{ label: string; pattern: string }> = [
+  { label: 'UPDATE', pattern: "UPDATE orders SET status = 1 WHERE bill_no = '{v}';" },
+  { label: 'DELETE', pattern: "DELETE FROM orders WHERE bill_no = '{v}';" },
+  { label: '序号列表', pattern: '{i}. {raw}' }
 ]
 
 export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
@@ -303,24 +317,52 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     onToast?.(`已反解析提取 ${extracted.items.length} 条记录（每行一条，可直接贴回 Excel）`, 'success')
   }, [rawInput, result.output, onToast])
 
+  const handleApplyOutputToInput = useCallback(() => {
+    if (!result.output.trim()) return
+    setPrevInputUndo(rawInput)
+    if (options.preset === 'duplicates-only') {
+      setRawInput(result.items.join('\n'))
+      patchOptions({ preset: 'sql-in-str' })
+      onToast?.(`已将 ${result.items.length} 个重复项填回左侧`, 'success')
+    } else {
+      setRawInput(result.output)
+      onToast?.('已将转换结果填回左侧', 'info')
+    }
+  }, [rawInput, result.output, result.items, options.preset, patchOptions, onToast])
+
   const outputLang =
     options.preset === 'json-array'
       ? 'json'
-      : options.preset === 'comma-plain' || options.preset === 'custom'
+      : options.preset === 'comma-plain' ||
+          options.preset === 'custom' ||
+          options.preset === 'dedupe-lines' ||
+          options.preset === 'duplicates-only'
         ? 'text'
         : 'sql'
 
   const needsColumnName =
     options.preset === 'where-in-str' ||
     options.preset === 'where-in-num' ||
+    options.preset === 'where-like' ||
     options.preset === 'union-select'
+
+  const isWhereIn = options.preset === 'where-in-str' || options.preset === 'where-in-num'
+  const isNumericPreset = options.preset === 'sql-in-num' || options.preset === 'where-in-num'
 
   const usesQuotes =
     options.preset === 'sql-in-str' ||
     options.preset === 'where-in-str' ||
+    options.preset === 'where-like' ||
     options.preset === 'sql-values' ||
     options.preset === 'union-select' ||
+    options.preset === 'sql-template' ||
     options.preset === 'custom'
+
+  const hasActiveAdvanced =
+    options.caseInsensitiveDedupe ||
+    options.onlyNumeric ||
+    options.sortMode !== 'none' ||
+    (options.filterMode !== 'none' && options.filterKeyword.trim().length > 0)
 
   const effectiveColumnIndex =
     options.columnIndex >= result.detectedColumns ? 0 : options.columnIndex
@@ -365,30 +407,139 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Preset Selector Strip */}
-        <div className="mv-plugin-toolbar shrink-0 px-4 py-2.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-1 flex-wrap">
-              {PRESETS.map((p) => {
-                const active = options.preset === p.id
-                return (
-                  <Button variant="plain" size="sm"
-                    key={p.id}
-                    type="button"
-                    title={p.hint}
-                    onClick={() => patchOptions({ preset: p.id })}
-                    className={`h-7 px-2.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] ${
-                      active
-                        ? 'bg-ink hover:bg-ink-hover text-on-ink hover:text-on-ink shadow-card'
-                        : 'bg-window/80 dark:bg-elevated/70 border border-separator/70 text-secondary hover:text-primary hover:border-separator-strong'
-                    }`}
-                  >
-                    {p.label}
-                  </Button>
-                )
-              })}
-            </div>
+        <div className="mv-plugin-toolbar shrink-0 px-4 py-2.5 space-y-2">
+          <div className="flex items-center gap-1 flex-wrap">
+            {PRESETS.map((p) => {
+              const active = options.preset === p.id
+              return (
+                <Button variant="plain" size="sm"
+                  key={p.id}
+                  type="button"
+                  title={p.hint}
+                  onClick={() =>
+                    patchOptions(p.id === 'dedupe-lines' ? { preset: p.id, dedupe: true } : { preset: p.id })
+                  }
+                  className={`h-7 px-2 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] ${
+                    active
+                      ? 'bg-ink hover:bg-ink-hover text-on-ink hover:text-on-ink shadow-card'
+                      : 'bg-window/80 dark:bg-elevated/70 border border-separator/70 text-secondary hover:text-primary hover:border-separator-strong'
+                  }`}
+                >
+                  {p.label}
+                </Button>
+              )
+            })}
+          </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+          {/* Compact Tier 2: High-frequency inline controls + Advanced Options Popover */}
+          <div className="flex items-center gap-2.5 flex-wrap text-caption text-secondary">
+            {options.preset !== 'duplicates-only' ? (
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary">
+                <Checkbox
+                  checked={options.dedupe}
+                  onChange={(e) => patchOptions({ dedupe: e.target.checked })}
+                />
+                <span>去重</span>
+              </label>
+            ) : (
+              <label
+                title="以 Tab 分隔附带出现次数，贴回 Excel 自动拆成「值 / 次数」两列"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary"
+              >
+                <Checkbox
+                  checked={options.showDuplicateCount}
+                  onChange={(e) => patchOptions({ showDuplicateCount: e.target.checked })}
+                />
+                <span>附带次数</span>
+              </label>
+            )}
+
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary">
+              <Checkbox
+                checked={options.skipHeaderRow}
+                onChange={(e) => patchOptions({ skipHeaderRow: e.target.checked })}
+              />
+              <span>跳过表头</span>
+            </label>
+
+            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5">
+              <span className="text-tertiary">分批:</span>
+              <Select
+                controlSize="sm"
+                className="w-[104px]"
+                value={options.chunkSize}
+                onChange={(e) => patchOptions({ chunkSize: Number(e.target.value) })}
+              >
+                <option value={0}>不分批</option>
+                <option value={200}>每 200 条</option>
+                <option value={500}>每 500 条</option>
+                <option value={1000}>每 1000 条</option>
+              </Select>
+            </label>
+
+            {needsColumnName && (
+              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5">
+                <span className="text-tertiary">字段名:</span>
+                <input
+                  type="text"
+                  value={options.columnName}
+                  onChange={(e) => patchOptions({ columnName: e.target.value })}
+                  placeholder="bill_no"
+                  className="w-24 h-7 px-2 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+                />
+              </label>
+            )}
+
+            {isWhereIn && (
+              <label
+                title="生成 NOT IN 条件（多分批时自动使用 AND 连接）"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary"
+              >
+                <Checkbox
+                  checked={options.negateIn}
+                  onChange={(e) => patchOptions({ negateIn: e.target.checked })}
+                />
+                <span className={options.negateIn ? 'text-accent font-medium' : ''}>NOT IN</span>
+              </label>
+            )}
+
+            {options.preset === 'where-like' && (
+              <Select
+                controlSize="sm"
+                className="w-[98px]"
+                value={options.likeMatchMode}
+                onChange={(e) => patchOptions({ likeMatchMode: e.target.value as SqlLikeMatchMode })}
+              >
+                <option value="contains">包含 %v%</option>
+                <option value="prefix">前缀 v%</option>
+                <option value="suffix">后缀 %v</option>
+              </Select>
+            )}
+
+            <label
+              title={`粘贴 Excel 列后自动将生成结果写入剪贴板，直接 ${formatShortcut('Mod+V')} 使用`}
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary"
+            >
+              <Checkbox
+                checked={autoCopyOnPaste}
+                onChange={(e) => setAutoCopyOnPaste(e.target.checked)}
+              />
+              <span className={autoCopyOnPaste ? 'text-accent font-medium' : ''}>
+                粘贴即复制
+              </span>
+            </label>
+
+            <div className="ml-auto flex items-center gap-1.5 shrink-0">
+              <Button
+                ref={advancedBtnRef}
+                size="sm"
+                variant={advancedOpen || hasActiveAdvanced ? 'primary' : 'secondary'}
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => setAdvancedOpen((v) => !v)}
+              >
+                {hasActiveAdvanced ? '格式选项 · 已启用' : '格式选项'}
+              </Button>
+              <span className="h-4 w-px bg-separator/80 mx-0.5 shrink-0" aria-hidden="true" />
               <Button
                 variant="secondary"
                 size="sm"
@@ -431,89 +582,18 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 </IconButton>
               )}
             </div>
-          </div>
-
-          {/* Compact Tier 2: High-frequency inline controls + Advanced Options Popover */}
-          <div className="flex items-center gap-2.5 flex-wrap text-caption text-secondary">
-            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary">
-              <Checkbox
-                checked={options.dedupe}
-                onChange={(e) => patchOptions({ dedupe: e.target.checked })}
-              />
-              <span>去重</span>
-            </label>
-
-            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary">
-              <Checkbox
-                checked={options.skipHeaderRow}
-                onChange={(e) => patchOptions({ skipHeaderRow: e.target.checked })}
-              />
-              <span>跳过表头</span>
-            </label>
-
-            <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5">
-              <span className="text-tertiary">分批:</span>
-              <Select
-                controlSize="sm"
-                className="w-[104px]"
-                value={options.chunkSize}
-                onChange={(e) => patchOptions({ chunkSize: Number(e.target.value) })}
-              >
-                <option value={0}>不分批</option>
-                <option value={200}>每 200 条</option>
-                <option value={500}>每 500 条</option>
-                <option value={1000}>每 1000 条</option>
-              </Select>
-            </label>
-
-            {needsColumnName && (
-              <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5">
-                <span className="text-tertiary">字段名:</span>
-                <input
-                  type="text"
-                  value={options.columnName}
-                  onChange={(e) => patchOptions({ columnName: e.target.value })}
-                  placeholder="bill_no"
-                  className="w-28 h-7 px-2 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
-                />
-              </label>
-            )}
-
-            <label
-              title={`粘贴 Excel 列后自动将生成的 SQL 结果写入剪贴板，直接 ${formatShortcut('Mod+V')} 到数据库工具`}
-              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer hover:text-primary"
-            >
-              <Checkbox
-                checked={autoCopyOnPaste}
-                onChange={(e) => setAutoCopyOnPaste(e.target.checked)}
-              />
-              <span className={autoCopyOnPaste ? 'text-accent font-medium' : ''}>
-                粘贴即复制
-              </span>
-            </label>
-
-            <Button
-              ref={advancedBtnRef}
-              size="sm"
-              variant={advancedOpen ? 'primary' : 'secondary'}
-              icon={<SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => setAdvancedOpen((v) => !v)}
-              className="ml-auto"
-            >
-              格式选项
-            </Button>
 
             <Popover
               label="格式选项"
               open={advancedOpen}
               anchorEl={advancedBtnRef.current}
               align="right"
-              widthClass="w-72"
+              widthClass="w-80"
               onClose={() => setAdvancedOpen(false)}
             >
               <div className="p-3 space-y-2.5 text-caption text-secondary">
-                <div className="font-semibold text-primary">清洗与排版细节</div>
-                <div className="flex flex-col gap-2">
+                <div className="font-semibold text-primary">清洗与筛选</div>
+                <div className="grid grid-cols-2 gap-y-2 gap-x-2">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <Checkbox checked={options.trim} onChange={(e) => patchOptions({ trim: e.target.checked })} />
                     <span>去除首尾空格</span>
@@ -523,10 +603,59 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                       checked={options.stripOuterQuotes}
                       onChange={(e) => patchOptions({ stripOuterQuotes: e.target.checked })}
                     />
-                    <span>清理原有单/双引号</span>
+                    <span>清理原有引号</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <Checkbox
+                      checked={options.caseInsensitiveDedupe}
+                      onChange={(e) => patchOptions({ caseInsensitiveDedupe: e.target.checked })}
+                    />
+                    <span>忽略大小写去重</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <Checkbox
+                      checked={options.onlyNumeric}
+                      onChange={(e) => patchOptions({ onlyNumeric: e.target.checked })}
+                    />
+                    <span>仅保留有效数值</span>
                   </label>
                 </div>
-                <div className="grid grid-cols-2 gap-2 pt-1">
+
+                <div className="space-y-1.5 pt-1 border-t border-separator/70">
+                  <div className="text-tertiary">关键词筛选</div>
+                  <div className="flex items-center gap-1.5">
+                    <Select
+                      controlSize="sm"
+                      className="w-[84px] shrink-0"
+                      value={options.filterMode}
+                      onChange={(e) => patchOptions({ filterMode: e.target.value as SqlFilterMode })}
+                    >
+                      <option value="none">不筛选</option>
+                      <option value="include">仅包含</option>
+                      <option value="exclude">排除含</option>
+                    </Select>
+                    <input
+                      type="text"
+                      value={options.filterKeyword}
+                      disabled={options.filterMode === 'none'}
+                      onChange={(e) => patchOptions({ filterKeyword: e.target.value })}
+                      placeholder={options.filterMode === 'none' ? '选择模式后输入' : '输入关键词…'}
+                      className="flex-1 min-w-0 h-7 px-2 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 font-mono text-caption text-primary disabled:opacity-50 focus:outline-none focus:border-accent select-text"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-1 border-t border-separator/70">
+                  <Select
+                    label="输出排序"
+                    controlSize="sm"
+                    value={options.sortMode}
+                    onChange={(e) => patchOptions({ sortMode: e.target.value as SqlSortMode })}
+                  >
+                    <option value="none">保持原序</option>
+                    <option value="asc">自然升序</option>
+                    <option value="desc">自然降序</option>
+                  </Select>
                   <Select
                     label="分隔方式"
                     controlSize="sm"
@@ -549,22 +678,49 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     <option value={5}>每 5 条换行</option>
                     <option value={10}>每 10 条换行</option>
                   </Select>
+                  {usesQuotes && (
+                    <Select
+                      label="单引号转义"
+                      controlSize="sm"
+                      value={options.quoteEscapeStyle}
+                      onChange={(e) => patchOptions({ quoteEscapeStyle: e.target.value as SqlQuoteEscapeStyle })}
+                    >
+                      <option value="double">标准 SQL (&apos;&apos;)</option>
+                      <option value="backslash">MySQL (\&apos;)</option>
+                      <option value="none">不转义</option>
+                    </Select>
+                  )}
                 </div>
-                {usesQuotes && (
-                  <Select
-                    label="单引号转义"
-                    controlSize="sm"
-                    value={options.quoteEscapeStyle}
-                    onChange={(e) => patchOptions({ quoteEscapeStyle: e.target.value as SqlQuoteEscapeStyle })}
-                  >
-                    <option value="double">标准 SQL (&apos;&apos;)</option>
-                    <option value="backslash">MySQL (\&apos;)</option>
-                    <option value="none">不转义</option>
-                  </Select>
-                )}
               </div>
             </Popover>
           </div>
+
+          {/* Line Template Row */}
+          {options.preset === 'sql-template' && (
+            <div className="pt-1 flex items-center gap-2 flex-wrap text-caption">
+              <span className="text-tertiary shrink-0">模板:</span>
+              <input
+                type="text"
+                value={options.templatePattern}
+                onChange={(e) => patchOptions({ templatePattern: e.target.value })}
+                placeholder="UPDATE orders SET status = 1 WHERE bill_no = '{v}';"
+                className="flex-1 min-w-[240px] h-7 px-2 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+              />
+              <div className="flex items-center gap-1 shrink-0">
+                {QUICK_TEMPLATES.map((tpl) => (
+                  <Button
+                    key={tpl.label}
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => patchOptions({ templatePattern: tpl.pattern })}
+                  >
+                    {tpl.label}
+                  </Button>
+                ))}
+              </div>
+              <span className="text-tertiary shrink-0">{'{v} 转义 · {raw} 原值 · {i} 序号'}</span>
+            </div>
+          )}
 
           {/* Custom Format Row */}
           {options.preset === 'custom' && (
@@ -641,15 +797,15 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     <>
                       <IconButton
                         size="xs"
-                        label="按字母升序排列各行"
+                        label="按自然顺序升序排列各行"
                         onClick={() =>
                           applyInputTransform(
                             (s) =>
                               s
                                 .split(/\r?\n/)
-                                .sort((a, b) => a.localeCompare(b))
+                                .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
                                 .join('\n'),
-                            '升序排序'
+                            '自然升序排序'
                           )
                         }
                       >
@@ -796,12 +952,38 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               )}
 
               <div className="mv-plugin-statusbar h-8 shrink-0 px-3 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums overflow-hidden">
-                <span className="min-w-0 truncate">
-                  有效 {result.items.length.toLocaleString()} 条
-                  {result.removedDuplicates > 0
-                    ? `（原 ${result.rawCount.toLocaleString()} 条，已去重 ${result.removedDuplicates} 条）`
-                    : ''}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="min-w-0 truncate">
+                    {options.preset === 'duplicates-only'
+                      ? `重复值 ${result.items.length.toLocaleString()} 个（原 ${result.rawCount.toLocaleString()} 条，多余 ${result.removedDuplicates} 条）`
+                      : `有效 ${result.items.length.toLocaleString()} 条${
+                          result.removedDuplicates > 0
+                            ? `（原 ${result.rawCount.toLocaleString()} 条，已去重 ${result.removedDuplicates} 条）`
+                            : ''
+                        }`}
+                    {result.filteredOutCount > 0 ? ` · 已筛除 ${result.filteredOutCount} 条` : ''}
+                  </span>
+                  {result.duplicateEntries.length > 0 && options.preset !== 'duplicates-only' && (
+                    <Button
+                      variant="link"
+                      size="xs"
+                      className="h-5 px-1 shrink-0"
+                      onClick={() => patchOptions({ preset: 'duplicates-only' })}
+                    >
+                      看重复({result.duplicateEntries.length})
+                    </Button>
+                  )}
+                  {isNumericPreset && result.invalidNumericCount > 0 && !options.onlyNumeric && (
+                    <Button
+                      variant="danger"
+                      size="xs"
+                      className="h-5 px-1.5 shrink-0"
+                      onClick={() => patchOptions({ onlyNumeric: true })}
+                    >
+                      剔除 {result.invalidNumericCount} 条非数值
+                    </Button>
+                  )}
+                </div>
                 {result.detectedColumns > 1 && <span className="shrink-0 whitespace-nowrap">检测到 {result.detectedColumns} 列 TSV</span>}
               </div>
             </div>
@@ -857,6 +1039,14 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                   )}
                   <IconButton
                     size="xs"
+                    label="将结果填回左侧继续处理"
+                    disabled={!result.output}
+                    onClick={handleApplyOutputToInput}
+                  >
+                    <ArrowLeftToLine className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
                     active={wrapOutput}
                     label="切换结果自动换行"
                     onClick={() => setWrapOutput((v) => !v)}
@@ -879,9 +1069,13 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               ) : rawInput.trim() ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center px-6 space-y-2 text-tertiary">
                   <Sparkles className="w-6 h-6 opacity-55" strokeWidth={1.75} />
-                  <div className="text-footnote text-secondary">当前筛选条件下暂无有效输出</div>
+                  <div className="text-footnote text-secondary">
+                    {options.preset === 'duplicates-only' ? '未发现重复项' : '当前筛选条件下暂无有效输出'}
+                  </div>
                   <div className="text-caption text-tertiary">
-                    可检查“跳过表头”、分隔方式或选中的列是否为空
+                    {options.preset === 'duplicates-only'
+                      ? `已检查 ${result.rawCount} 条有效记录，全部唯一`
+                      : '可检查“跳过表头”、关键词筛选或选中的列是否为空'}
                   </div>
                 </div>
               ) : (
