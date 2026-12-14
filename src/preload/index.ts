@@ -1161,7 +1161,8 @@ export const api = {
   setUpdatePrefs: (patch: Partial<UpdatePreferences>): Promise<UpdatePreferences> =>
     ipcRenderer.invoke('app:set-update-prefs', patch),
   checkForUpdates: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('app:check-updates'),
-  installHotUpdate: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('app:install-hot-update'),
+  installHotUpdate: (options?: { forceRetry?: boolean }): Promise<AppUpdateStatus> =>
+    ipcRenderer.invoke('app:install-hot-update', options),
   restartToApplyUpdate: (): Promise<boolean> => ipcRenderer.invoke('app:restart-to-apply-update'),
   rollbackHotUpdate: (): Promise<boolean> => ipcRenderer.invoke('app:rollback-hot-update'),
   openUpdateDownload: (url?: string): Promise<boolean> =>

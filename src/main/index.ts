@@ -242,7 +242,8 @@ process.on('unhandledRejection', (reason) => {
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.markvault.app')
 }
-const gotSingleInstanceLock = app.requestSingleInstanceLock()
+const gotSingleInstanceLock =
+  process.env.MARKVAULT_SINGLE_INSTANCE_LOCKED === '1' || app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
 }
@@ -8276,7 +8277,9 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     return next
   })
   handle('app:check-updates', () => requireUpdateService().checkForUpdates())
-  handle('app:install-hot-update', () => requireUpdateService().downloadAndInstallHotUpdate())
+  handle('app:install-hot-update', (_e, options?: { forceRetry?: boolean }) =>
+    requireUpdateService().downloadAndInstallHotUpdate(options)
+  )
   handle('app:restart-to-apply-update', () => {
     relaunchOnQuit = true
     setImmediate(() => app.quit())

@@ -39,6 +39,19 @@ function injectBuiltinNodeModulesPath(): void {
 }
 
 function boot(): void {
+  // Acquire single-instance lock BEFORE resolveBootTarget() so secondary instances
+  // (e.g. Windows relaunch handoff or accidental double-click during startup) exit
+  // immediately without incrementing pendingAttempts and triggering a false rollback.
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.markvault.app')
+  }
+  const gotSingleInstanceLock = app.requestSingleInstanceLock()
+  if (!gotSingleInstanceLock) {
+    app.quit()
+    return
+  }
+  process.env.MARKVAULT_SINGLE_INSTANCE_LOCKED = '1'
+
   const builtinVersion = app.getVersion()
   const updatesDir = path.join(app.getPath('userData'), 'updates')
   process.env.MARKVAULT_BUILTIN_VERSION = builtinVersion

@@ -279,6 +279,8 @@ export class HotUpdateService {
         downloadPercent: undefined,
         fullDownloadUrl: undefined,
         releasePageUrl: undefined,
+        fullUpdateReason: undefined,
+        canRetryHotUpdate: undefined,
         error: undefined
       })
     }
@@ -380,6 +382,8 @@ export class HotUpdateService {
         bundleSizeBytes: undefined,
         fullDownloadUrl: undefined,
         releasePageUrl: undefined,
+        fullUpdateReason: undefined,
+        canRetryHotUpdate: undefined,
         error: undefined
       })
     }
@@ -404,6 +408,8 @@ export class HotUpdateService {
             releaseNotes: manifest.notes,
             publishedAt: manifest.publishedAt,
             releasePageUrl,
+            fullUpdateReason: undefined,
+            canRetryHotUpdate: undefined,
             lastCheckedAt: now,
             failedVersions: state.failedVersions,
             error: undefined
@@ -411,11 +417,11 @@ export class HotUpdateService {
         }
 
         const hotBundle = manifest.bundle
-        const canHotUpdate =
-          Boolean(hotBundle && hotBundle.url && manifest.runtimeAbi === this.runtimeAbi) &&
-          !state.failedVersions.includes(latestVer)
+        const hasHotBundle = Boolean(hotBundle && hotBundle.url)
+        const abiMatches = manifest.runtimeAbi === this.runtimeAbi
+        const previouslyFailed = state.failedVersions.includes(latestVer)
 
-        if (canHotUpdate && hotBundle) {
+        if (hasHotBundle && abiMatches && hotBundle) {
           const sigOk = verifyBundleSignature({
             version: latestVer,
             runtimeAbi: manifest.runtimeAbi,
@@ -430,12 +436,31 @@ export class HotUpdateService {
             return this.updateStatus({
               phase: 'error',
               latestVersion: latestVer,
+              fullUpdateReason: undefined,
+              canRetryHotUpdate: undefined,
               lastCheckedAt: now,
               error: '更新清单 Ed25519 签名校验未通过，已拒绝此更新'
             })
           }
 
           this.latestManifest = manifest
+          if (previouslyFailed) {
+            return this.updateStatus({
+              phase: 'available-full',
+              latestVersion: latestVer,
+              releaseNotes: manifest.notes,
+              publishedAt: manifest.publishedAt,
+              bundleSizeBytes: hotBundle.sizeBytes,
+              fullDownloadUrl: fullUrl || releasePageUrl,
+              releasePageUrl,
+              fullUpdateReason: 'previous-boot-failed',
+              canRetryHotUpdate: true,
+              lastCheckedAt: now,
+              failedVersions: state.failedVersions,
+              error: undefined
+            })
+          }
+
           return this.updateStatus({
             phase: 'available-hot',
             latestVersion: latestVer,
@@ -444,6 +469,8 @@ export class HotUpdateService {
             bundleSizeBytes: hotBundle.sizeBytes,
             fullDownloadUrl: fullUrl,
             releasePageUrl,
+            fullUpdateReason: undefined,
+            canRetryHotUpdate: undefined,
             lastCheckedAt: now,
             failedVersions: state.failedVersions,
             error: undefined
@@ -451,13 +478,17 @@ export class HotUpdateService {
         }
 
         this.latestManifest = manifest
+        const isRealAbiMismatch = manifest.runtimeAbi !== 'full-only' && !abiMatches
         return this.updateStatus({
           phase: 'available-full',
           latestVersion: latestVer,
           releaseNotes: manifest.notes,
           publishedAt: manifest.publishedAt,
+          bundleSizeBytes: undefined,
           fullDownloadUrl: fullUrl || releasePageUrl,
           releasePageUrl,
+          fullUpdateReason: isRealAbiMismatch ? 'abi-mismatch' : 'no-hot-bundle',
+          canRetryHotUpdate: false,
           lastCheckedAt: now,
           failedVersions: state.failedVersions,
           error: undefined
@@ -477,13 +508,22 @@ export class HotUpdateService {
     return this.inFlightCheck
   }
 
-  public async downloadAndInstallHotUpdate(): Promise<AppUpdateStatus> {
+  public async downloadAndInstallHotUpdate(options?: { forceRetry?: boolean }): Promise<AppUpdateStatus> {
     if (this.inFlightInstall) return this.inFlightInstall
+    const forceRetry = Boolean(options?.forceRetry)
 
     const run = async (): Promise<AppUpdateStatus> => {
-      if (!this.latestManifest || this.status.phase !== 'available-hot') {
+      const canUseCachedManifest =
+        Boolean(this.latestManifest?.bundle) &&
+        (this.status.phase === 'available-hot' ||
+          (forceRetry && this.status.phase === 'available-full' && Boolean(this.status.canRetryHotUpdate)))
+      if (!canUseCachedManifest) {
         const checked = await this.checkForUpdates()
-        if (checked.phase !== 'available-hot' || !this.latestManifest?.bundle) {
+        const canProceedAfterCheck =
+          Boolean(this.latestManifest?.bundle) &&
+          (checked.phase === 'available-hot' ||
+            (forceRetry && checked.phase === 'available-full' && Boolean(checked.canRetryHotUpdate)))
+        if (!canProceedAfterCheck) {
           return checked
         }
       }

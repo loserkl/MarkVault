@@ -37,6 +37,8 @@ export type AppUpdatePhase =
   | 'ready-to-restart'
   | 'error'
 
+export type FullUpdateReason = 'abi-mismatch' | 'previous-boot-failed' | 'no-hot-bundle'
+
 export interface AppUpdateStatus {
   phase: AppUpdatePhase
   currentVersion: string
@@ -54,6 +56,8 @@ export interface AppUpdateStatus {
   downloadPercent?: number
   fullDownloadUrl?: string
   releasePageUrl?: string
+  fullUpdateReason?: FullUpdateReason
+  canRetryHotUpdate?: boolean
   lastCheckedAt?: number
   error?: string
   failedVersions?: string[]

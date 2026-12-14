@@ -605,7 +605,80 @@ describe('HotUpdateService (Author HTTP Link Only)', () => {
     })
     const checkFull = await serviceWin.checkForUpdates()
     expect(checkFull.phase).toBe('available-full')
+    expect(checkFull.fullUpdateReason).toBe('abi-mismatch')
+    expect(checkFull.canRetryHotUpdate).toBe(false)
     expect(checkFull.fullDownloadUrl).toBe('https://cdn.example.com/MarkVault-0.3.0-setup-x64.exe')
+  })
+
+  it('distinguishes previous-boot-failed rollback from ABI mismatch, allows forceRetry hot update, and guards bootstrap single-instance lock order', async () => {
+    // 1. Verify bootstrap.ts acquires single-instance lock BEFORE resolveBootTarget() so secondary instances never bump pendingAttempts
+    const bootstrapSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/bootstrap.ts'), 'utf8')
+    const lockIdx = bootstrapSrc.indexOf('app.requestSingleInstanceLock()')
+    const resolveIdx = bootstrapSrc.indexOf('const target = resolveBootTarget(')
+    expect(lockIdx).toBeGreaterThan(0)
+    expect(resolveIdx).toBeGreaterThan(lockIdx)
+
+    // 2. Simulate a previously blacklisted version (e.g. from an earlier interrupted boot)
+    const updatesDir = makeTmpDir('mv-svc-retry-')
+    const keys = generateTestKeyPair()
+    const signed = makeSignedHotBundle({ version: '0.2.5', runtimeAbi: ABI, privateKeyPem: keys.privateKeyPem })
+    recordHotBootFailure(updatesDir, '0.2.5', '0.2.0', ABI)
+    expect(readHotUpdateState(updatesDir).failedVersions).toContain('0.2.5')
+
+    const manifest: AppUpdateManifest = {
+      schemaVersion: 1,
+      version: '0.2.5',
+      runtimeAbi: ABI,
+      publishedAt: '2026-12-15T02:00:00.000Z',
+      notes: '修复热更新重启锁竞争',
+      bundle: {
+        fileName: signed.fileName,
+        url: 'https://cdn.example.com/markvault-hot-0.2.5.zip',
+        sha256: signed.sha256,
+        sizeBytes: signed.sizeBytes,
+        signature: signed.signature
+      },
+      fullDownloads: {
+        releasePageUrl: 'https://gitee.com/losertangxuesong/mark-vault/releases'
+      }
+    }
+
+    const service = new HotUpdateService({
+      updatesDir,
+      currentVersion: '0.2.0',
+      builtinVersion: '0.2.0',
+      runningHotBundle: false,
+      runtimeAbi: ABI,
+      publicKeyPem: keys.publicKeyPem,
+      getFeedUrl: () => 'https://cdn.example.com/markvault-update.json',
+      getAutoCheckEnabled: () => false,
+      fetcher: {
+        async fetchBuffer(url) {
+          if (url === 'https://cdn.example.com/markvault-update.json') {
+            return Buffer.from(JSON.stringify(manifest), 'utf8')
+          }
+          if (url === 'https://cdn.example.com/markvault-hot-0.2.5.zip') {
+            return signed.zipBuffer
+          }
+          throw new Error(`Unexpected URL: ${url}`)
+        }
+      }
+    })
+
+    const checked = await service.checkForUpdates()
+    expect(checked.phase).toBe('available-full')
+    expect(checked.fullUpdateReason).toBe('previous-boot-failed')
+    expect(checked.canRetryHotUpdate).toBe(true)
+
+    // Without forceRetry, install respects the rollback guard
+    const blocked = await service.downloadAndInstallHotUpdate()
+    expect(blocked.phase).toBe('available-full')
+
+    // Explicit user retry clears failedVersions and installs the verified bundle
+    const retried = await service.downloadAndInstallHotUpdate({ forceRetry: true })
+    expect(retried.phase).toBe('ready-to-restart')
+    expect(readHotUpdateState(updatesDir).failedVersions).not.toContain('0.2.5')
+    expect(readHotUpdateState(updatesDir).activeVersion).toBe('0.2.5')
   })
 })
 

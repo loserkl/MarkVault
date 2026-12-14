@@ -899,7 +899,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       } else if (res.phase === 'available-hot' && res.latestVersion) {
         onToast(`发现新版本 v${res.latestVersion}，可一键热更新`, 'info')
       } else if (res.phase === 'available-full' && res.latestVersion) {
-        onToast(`发现新版本 v${res.latestVersion}（需下载新版安装包）`, 'info')
+        onToast(
+          res.fullUpdateReason === 'previous-boot-failed'
+            ? `发现新版本 v${res.latestVersion}（上次热更新已自动回退，可重试热更新）`
+            : `发现新版本 v${res.latestVersion}（需下载新版安装包）`,
+          'info'
+        )
       } else if (res.phase === 'error' && res.error) {
         onToast(`检查更新失败：${res.error}`, 'error')
       }
@@ -908,9 +913,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }
 
-  const handleOneClickHotUpdate = async () => {
+  const handleOneClickHotUpdate = async (forceRetry = false) => {
     try {
-      const res = await window.api.installHotUpdate()
+      const res = await window.api.installHotUpdate(forceRetry ? { forceRetry: true } : undefined)
       setUpdateStatus(res)
       if (res.phase === 'ready-to-restart') {
         onToast(`新版本 v${res.latestVersion || ''} 已安装就绪，正在重启生效…`, 'success')
@@ -3445,7 +3450,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     : updateStatus?.phase === 'available-hot'
                                       ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 签名热更新`
                                       : updateStatus?.phase === 'available-full'
-                                        ? `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
+                                        ? updateStatus.fullUpdateReason === 'previous-boot-failed'
+                                          ? `发现新版本 v${updateStatus.latestVersion || ''}（上次热更新已自动回退，可重试热更新）`
+                                          : `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
                                         : updateStatus?.phase === 'up-to-date'
                                           ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
                                           : updateStatus?.phase === 'error'
@@ -3581,26 +3588,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {updateStatus?.phase === 'available-full' && (
                       <div className="px-4 py-3.5 bg-warning-soft space-y-2.5">
                         <div className="text-body font-semibold text-primary">
-                          发现大版本更新 v{updateStatus.latestVersion}
+                          {updateStatus.fullUpdateReason === 'previous-boot-failed'
+                            ? `v${updateStatus.latestVersion} 上次热更新启动未完成`
+                            : updateStatus.fullUpdateReason === 'no-hot-bundle'
+                              ? `发现新版本 v${updateStatus.latestVersion}`
+                              : `发现大版本更新 v${updateStatus.latestVersion}`}
                         </div>
                         <p className="text-footnote text-secondary leading-relaxed">
-                          此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请使用新版安装包直接覆盖安装，笔记数据将自动保留。
+                          {updateStatus.fullUpdateReason === 'previous-boot-failed'
+                            ? '检测到该版本上次热更新后启动异常并已自动回退。你可以直接重试热更新，或前往下载完整安装包覆盖安装（笔记与快捷键均保留）。'
+                            : updateStatus.fullUpdateReason === 'no-hot-bundle'
+                              ? '该版本暂未提供增量热更新包，请使用新版安装包覆盖安装，笔记与快捷键将自动保留。'
+                              : '此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请使用新版安装包直接覆盖安装，笔记数据将自动保留。'}
                         </p>
                         {updateStatus.releaseNotes && (
                           <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2 max-h-36 overflow-y-auto mv-thin-scroll select-text">
                             {updateStatus.releaseNotes}
                           </div>
                         )}
-                        {(updateStatus.fullDownloadUrl || updateStatus.releasePageUrl) && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void window.api.openUpdateDownload()}
-                          >
-                            前往下载新版安装包
-                          </Button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {updateStatus.canRetryHotUpdate && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void handleOneClickHotUpdate(true)}
+                            >
+                              重试热更新并重启
+                            </Button>
+                          )}
+                          {(updateStatus.fullDownloadUrl || updateStatus.releasePageUrl) && (
+                            <Button
+                              variant={updateStatus.canRetryHotUpdate ? 'plain' : 'primary'}
+                              size="sm"
+                              icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void window.api.openUpdateDownload()}
+                            >
+                              {updateStatus.canRetryHotUpdate ? '查看发布页' : '前往下载新版安装包'}
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     )}
 
