@@ -233,6 +233,22 @@ html[data-capture='true'], html[data-capture='true'] body, html[data-capture='tr
 }
 .mv-widget-reminder .mv-button { min-width: 0; }
 .mv-widget-reminder-title { overflow-wrap: anywhere; }
+.mv-widget-move-top {
+  border-radius: var(--mv-radius-sm);
+  background: color-mix(in srgb, var(--mv-bg-subtle) 80%, transparent);
+  color: var(--mv-text-tertiary);
+}
+.group:hover .mv-widget-move-top,
+.group:focus-within .mv-widget-move-top {
+  background: transparent;
+  color: var(--mv-text-secondary);
+}
+.mv-widget-move-top:hover:not(:disabled),
+.group:hover .mv-widget-move-top:hover:not(:disabled),
+.group:focus-within .mv-widget-move-top:hover:not(:disabled) {
+  background: var(--mv-fill-accent-soft);
+  color: var(--mv-fill-accent);
+}
 [data-widget-drag-item='true'][draggable='true'] { cursor: grab; }
 [data-widget-dragging='true'] { cursor: grabbing !important; opacity: 0.45; }
 [data-widget-drop-edge]::before {
@@ -240,7 +256,7 @@ html[data-capture='true'], html[data-capture='true'] body, html[data-capture='tr
   position: absolute;
   z-index: 2;
   pointer-events: none;
-  inset-inline: 6px;
+  inset-inline: 8px;
   height: 2px;
   border-radius: 2px;
   background: var(--mv-fill-accent);

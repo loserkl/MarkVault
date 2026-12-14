@@ -132,7 +132,7 @@ export const ReminderRow = React.memo(function ReminderRow({
         }
       }}
       className={`group relative mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border py-2 transition-colors ${
-        canDrag && !selectionMode ? 'pl-1.5' : 'pl-2.5'
+        canDrag && !selectionMode ? 'pl-2' : 'pl-2.5'
       } ${showMoveUp ? 'pr-2' : 'pr-2.5'} ${
         selectionMode ? 'cursor-pointer select-none' : ''
       } ${
@@ -147,16 +147,16 @@ export const ReminderRow = React.memo(function ReminderRow({
     >
       {canDrag && !selectionMode && (
         <span
-          className="mt-1 -mr-1 shrink-0 text-tertiary/40 group-hover:text-secondary transition-colors"
+          className="flex h-6 w-3.5 -ml-0.5 -mr-0.5 shrink-0 items-center justify-center text-tertiary/30 group-hover:text-secondary transition-colors"
           aria-hidden="true"
           title="拖动调整顺序"
         >
-          <GripVertical size={12} strokeWidth={1.75} />
+          <GripVertical size={13} strokeWidth={1.75} />
         </span>
       )}
       <div
         data-no-drag="true"
-        className="mt-0.5 shrink-0"
+        className="flex h-6 shrink-0 items-center"
         onClick={(event) => {
           if (selectionMode) event.stopPropagation()
         }}
@@ -177,20 +177,20 @@ export const ReminderRow = React.memo(function ReminderRow({
           }}
         />
       </div>
-      <div className="min-w-0 flex-1">
+      <div className={`min-w-0 flex-1 ${showMoveUp ? 'pr-7' : ''}`}>
         {selectionMode ? (
           <div
-            className={`min-h-[22px] flex items-center text-left text-primary ${
+            className={`min-h-6 flex items-center text-left text-primary ${
               item.isDone ? 'line-through text-tertiary' : ''
             }`}
             title={item.title}
           >
-            <span className="min-w-0 line-clamp-2 break-words text-body font-medium">{item.title}</span>
+            <span className="min-w-0 line-clamp-2 break-words text-body font-medium leading-snug">{item.title}</span>
           </div>
         ) : (
           <Button
             variant="link"
-            className={`mv-widget-reminder-title w-full min-h-[22px] !justify-start text-left text-primary ${
+            className={`mv-widget-reminder-title w-full min-h-6 !justify-start text-left text-primary ${
               item.isDone ? 'line-through text-tertiary' : ''
             }`}
             title={canDrag ? `${item.title}（拖动排序 · 右键更多操作）` : `${item.title}（右键更多操作）`}
@@ -200,7 +200,7 @@ export const ReminderRow = React.memo(function ReminderRow({
               onEdit(item)
             }}
           >
-            <span className="min-w-0 line-clamp-2 break-words text-body font-medium">{item.title}</span>
+            <span className="min-w-0 line-clamp-2 break-words text-body font-medium leading-snug">{item.title}</span>
           </Button>
         )}
         {item.detail && (
@@ -253,57 +253,71 @@ export const ReminderRow = React.memo(function ReminderRow({
           </div>
         )}
       </div>
-      {showMoveUp && (
-        <div data-no-drag="true" className="shrink-0">
-          <IconButton
-            size="xs"
-            label="移到最前"
-            disabled={busy}
-            className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-            onClick={(event) => {
-              event.stopPropagation()
-              onMoveToFront?.(item)
-            }}
-          >
-            <Icon as={ArrowUpToLine} size="sm" />
-          </IconButton>
-        </div>
-      )}
       {!selectionMode && (
         <div
           data-no-drag="true"
-          className={`absolute ${
-            showMoveUp ? 'right-9' : 'right-1.5'
-          } top-1.5 flex items-center gap-0.5 rounded-md bg-window/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]`}
+          className={`absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md p-0.5 pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto transition-[background-color,box-shadow,opacity] duration-[var(--mv-dur-fast)] ${
+            showMoveUp
+              ? 'bg-transparent ring-1 ring-transparent group-hover:bg-window/95 group-hover:ring-separator/80 group-hover:shadow-xs group-focus-within:bg-window/95 group-focus-within:ring-separator/80 group-focus-within:shadow-xs'
+              : 'bg-window/95 ring-1 ring-separator/80 shadow-xs opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+          }`}
         >
-          {!item.isDone && !overdue && !item.isPaused && (
-            <Button
-              size="xs"
-              variant="plain"
-              className="px-1.5"
-              title="改为 15 分钟后提醒"
-              disabled={busy}
-              onClick={() => onSnooze(item, 15)}
-            >
-              15分后
-            </Button>
-          )}
-          {isInterval && !item.isDone && onTogglePause && (
-            <IconButton
-              size="xs"
-              label={item.isPaused ? '恢复间隔提醒' : '暂停间隔提醒'}
-              disabled={busy}
-              onClick={() => onTogglePause(item)}
-            >
-              <Icon as={item.isPaused ? Play : Pause} size="sm" />
+          <div
+            className={`flex items-center gap-0.5 transition-opacity duration-[var(--mv-dur-fast)] ${
+              showMoveUp
+                ? 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
+                : ''
+            }`}
+          >
+            {!item.isDone && !overdue && !item.isPaused && (
+              <Button
+                size="xs"
+                variant="plain"
+                className="px-1.5"
+                title="改为 15 分钟后提醒"
+                disabled={busy}
+                onClick={() => onSnooze(item, 15)}
+              >
+                15分后
+              </Button>
+            )}
+            {isInterval && !item.isDone && onTogglePause && (
+              <IconButton
+                size="xs"
+                label={item.isPaused ? '恢复间隔提醒' : '暂停间隔提醒'}
+                disabled={busy}
+                onClick={() => onTogglePause(item)}
+              >
+                <Icon as={item.isPaused ? Play : Pause} size="sm" />
+              </IconButton>
+            )}
+            <IconButton size="xs" label="编辑提醒" disabled={busy} onClick={() => onEdit(item)}>
+              <Icon as={Pencil} size="sm" />
             </IconButton>
+            <IconButton size="xs" label="删除提醒" danger disabled={busy} onClick={() => onDelete(item)}>
+              <Icon as={Trash2} size="sm" />
+            </IconButton>
+          </div>
+          {showMoveUp && (
+            <>
+              <span
+                className="h-3.5 w-px bg-separator/80 mx-0.5 opacity-0 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-100 group-focus-within:opacity-100"
+                aria-hidden="true"
+              />
+              <IconButton
+                size="xs"
+                label="移到最前"
+                disabled={busy}
+                className="mv-widget-move-top pointer-events-auto transition-colors"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onMoveToFront?.(item)
+                }}
+              >
+                <Icon as={ArrowUpToLine} size="sm" />
+              </IconButton>
+            </>
           )}
-          <IconButton size="xs" label="编辑提醒" disabled={busy} onClick={() => onEdit(item)}>
-            <Icon as={Pencil} size="sm" />
-          </IconButton>
-          <IconButton size="xs" label="删除提醒" danger disabled={busy} onClick={() => onDelete(item)}>
-            <Icon as={Trash2} size="sm" />
-          </IconButton>
         </div>
       )}
     </div>

@@ -263,18 +263,18 @@ export function WidgetMemos({
                   onDragEnd={clearDrag}
                   className="group relative space-y-1 p-2.5 rounded-md border border-separator bg-window transition-colors hover:border-separator-strong"
                 >
-                  <div className="flex items-center justify-between gap-2 min-h-5">
+                  <div className="flex items-center justify-between gap-2 h-6">
                     <div className="flex items-center gap-1 min-w-0">
                       {canDragMemos && (
                         <span
-                          className="-ml-1 shrink-0 text-tertiary/40 group-hover:text-secondary transition-colors"
+                          className="flex h-6 w-3.5 -ml-1 shrink-0 items-center justify-center text-tertiary/30 group-hover:text-secondary transition-colors"
                           aria-hidden="true"
                           title="拖动调整顺序"
                         >
-                          <GripVertical size={12} strokeWidth={1.75} />
+                          <GripVertical size={13} strokeWidth={1.75} />
                         </span>
                       )}
-                      <span className="text-caption tabular-nums text-tertiary">{memo.time}</span>
+                      <span className="text-caption tabular-nums text-tertiary leading-none">{memo.time}</span>
                     </div>
                     <div data-no-drag="true" className="flex shrink-0 items-center gap-0.5">
                       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
@@ -313,18 +313,24 @@ export function WidgetMemos({
                         </IconButton>
                       </div>
                       {index > 0 && (
-                        <IconButton
-                          size="xs"
-                          label="移到最前"
-                          disabled={saving}
-                          className="opacity-60 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            handleMoveMemoToFront(index)
-                          }}
-                        >
-                          <Icon as={ArrowUpToLine} size="sm" />
-                        </IconButton>
+                        <>
+                          <span
+                            className="h-3.5 w-px bg-separator/80 mx-0.5 opacity-0 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-100 group-focus-within:opacity-100"
+                            aria-hidden="true"
+                          />
+                          <IconButton
+                            size="xs"
+                            label="移到最前"
+                            disabled={saving}
+                            className="mv-widget-move-top transition-colors"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              handleMoveMemoToFront(index)
+                            }}
+                          >
+                            <Icon as={ArrowUpToLine} size="sm" />
+                          </IconButton>
+                        </>
                       )}
                     </div>
                   </div>
