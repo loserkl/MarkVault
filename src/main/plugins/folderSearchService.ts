@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -25,14 +25,21 @@ const CONTENT_SCAN_BUDGET_MS = 7_500
 const MAX_CONTENT_SCAN_FILES = 4_000
 const MAX_CONTENT_FILE_BYTES = 2 * 1024 * 1024
 const MAX_INDEX_OUTPUT = 4 * 1024 * 1024
-const INDEX_STAT_BATCH = 16
-const SCAN_CONCURRENCY = 32
+const INDEX_STAT_BATCH = process.platform === 'win32' ? 32 : 16
+const SCAN_CONCURRENCY = process.platform === 'win32' ? 64 : 32
 const FOLDER_SCAN_BUDGET_MS = 6_000
 const SYSTEM_SCAN_BUDGET_MS = 8_500
 const MAX_CACHE_ENTRIES = 800_000
 const MIN_CACHE_ENTRIES = 1_000
-const MAX_CACHED_SCOPES = 2
+const MAX_CACHED_SCOPES = 4
 const CACHE_TTL_MS = 180_000
+const WINDOWS_QUERY_CACHE_TTL_MS = 15_000
+const WINDOWS_QUERY_CACHE_MAX = 24
+const WINDOWS_WORKER_IDLE_MS = 45_000
+const WINDOWS_DRIVE_CACHE_TTL_MS = 60_000
+const LARGE_FOLDER_TIER1_ELAPSED_MS = 350
+const LARGE_FOLDER_TIER1_MIN_ENTRIES = 5_000
+const LARGE_FOLDER_TIER1_MIN_DEFERRED = 64
 const MAC_PACKAGE_SUFFIX =
   /\.(app|bundle|framework|pkg|plugin|prefpane|workflow|photoslibrary|musiclibrary|tvlibrary|kext|xpc|appex)$/i
 
@@ -76,8 +83,123 @@ const DEFERRED_DIR_NAMES = new Set([
   'Trash',
   'site-packages',
   '$Recycle.Bin',
-  'System Volume Information'
+  'System Volume Information',
+  '.vs',
+  '__MACOSX'
 ])
+
+const DEFERRED_DIR_NAMES_LOWER = new Set(Array.from(DEFERRED_DIR_NAMES, (n) => n.toLowerCase()))
+
+const WIN_DRIVE_ROOT_SKIP = new Set([
+  '$recycle.bin',
+  'system volume information',
+  '$windows.~bt',
+  '$windows.~ws',
+  '$winreagent',
+  'recovery',
+  'config.msi',
+  'msocache',
+  'perflogs',
+  'documents and settings',
+  'onedrivetemp',
+  'found.000',
+  'boot',
+  'efi'
+])
+
+const WIN_DRIVE_ROOT_TIER3 = new Set([
+  'windows',
+  'windows.old',
+  'program files',
+  'program files (x86)',
+  'programdata'
+])
+
+const WIN_WINDOWS_SUBDIR_SKIP = new Set([
+  'winsxs',
+  'servicing',
+  'installer',
+  'softwaredistribution',
+  'assembly',
+  'temp',
+  'logs',
+  'prefetch',
+  'csc',
+  'catroot',
+  'catroot2',
+  'system32\\driverstore',
+  'system32\\config',
+  'syswow64\\config'
+])
+
+const WIN_HOME_LEGACY_JUNCTIONS = new Set([
+  'application data',
+  'cookies',
+  'local settings',
+  'my documents',
+  'nethood',
+  'printhood',
+  'recent',
+  'sendto',
+  'start menu',
+  'templates'
+])
+
+function normalizeWinComparablePath(p: string): string {
+  return p.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+}
+
+/**
+ * Classifies Windows OS / NTFS system directories so whole-disk & folder fallback scans
+ * skip noisy/inaccessible OS internals (WinSxS, $Recycle.Bin, legacy NTFS junctions) and
+ * defer Program Files / Windows / AppData to Tier 3 without touching user project folders.
+ */
+export function classifyWindowsSystemDir(
+  fullPath: string,
+  name: string,
+  homeDir: string,
+  isSystemScope = true
+): 'skip' | 3 | 2 | null {
+  const norm = normalizeWinComparablePath(fullPath)
+  const lowerName = name.toLowerCase()
+
+  // Drive-root match: e.g. c:\windows, d:\$recycle.bin
+  const driveMatch = /^[a-z]:\\(.+)$/.exec(norm)
+  if (driveMatch) {
+    const rel = driveMatch[1]
+    if (!rel.includes('\\')) {
+      if (WIN_DRIVE_ROOT_SKIP.has(rel)) return 'skip'
+      if (isSystemScope && WIN_DRIVE_ROOT_TIER3.has(rel)) return 3
+    } else if (rel.startsWith('windows\\')) {
+      const winSub = rel.slice('windows\\'.length)
+      if (WIN_WINDOWS_SUBDIR_SKIP.has(winSub)) return 'skip'
+    }
+  }
+
+  // Legacy NTFS junctions directly under %USERPROFILE% and AppData\Local\Temp
+  const normHome = normalizeWinComparablePath(homeDir)
+  if (normHome && norm.startsWith(`${normHome}\\`)) {
+    const relHome = norm.slice(normHome.length + 1)
+    if (!relHome.includes('\\')) {
+      if (WIN_HOME_LEGACY_JUNCTIONS.has(relHome)) return 'skip'
+      if (isSystemScope && relHome === 'appdata') return 3
+    } else if (
+      relHome === 'appdata\\local\\temp' ||
+      relHome === 'appdata\\local\\application data' ||
+      relHome === 'appdata\\local\\history' ||
+      relHome === 'appdata\\local\\temporary internet files' ||
+      relHome === 'appdata\\local\\microsoft\\windows\\inetcache' ||
+      relHome === 'appdata\\local\\microsoft\\windows\\webcache'
+    ) {
+      return 'skip'
+    }
+  }
+
+  if (lowerName === '$recycle.bin' || lowerName === 'system volume information') {
+    return 'skip'
+  }
+  return null
+}
 
 const MAC_SKIP_ABS = new Set([
   '/dev',
@@ -126,7 +248,7 @@ interface PathResults {
   limited: boolean
 }
 
-interface CompactScopeIndex {
+export interface CompactScopeIndex {
   scopeKey: string
   roots: string[]
   names: string[]
@@ -150,6 +272,8 @@ const SYSTEM_SCOPE_KEY = '__MARKVAULT_SYSTEM__'
 const scopeCache = new Map<string, CompactScopeIndex>()
 const inFlightBuilds = new Map<string, InFlightBuild>()
 const scopeGenerations = new Map<string, number>()
+const windowsQueryCache = new Map<string, { res: PathResults; cachedAt: number }>()
+let cachedWindowsRoots: { roots: string[]; cachedAt: number } | null = null
 let systemIndexEmptyAt = 0
 let cacheSweepTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -163,7 +287,12 @@ function scheduleCacheSweep(): void {
         scopeCache.delete(key)
       }
     }
-    if (scopeCache.size > 0) scheduleCacheSweep()
+    for (const [key, entry] of windowsQueryCache) {
+      if (now - entry.cachedAt >= WINDOWS_QUERY_CACHE_TTL_MS) {
+        windowsQueryCache.delete(key)
+      }
+    }
+    if (scopeCache.size > 0 || windowsQueryCache.size > 0) scheduleCacheSweep()
   }, CACHE_TTL_MS)
   cacheSweepTimer.unref()
 }
@@ -176,7 +305,10 @@ export function clearFolderSearchCache(): number {
   scopeCache.clear()
   inFlightBuilds.clear()
   scopeGenerations.clear()
+  windowsQueryCache.clear()
+  cachedWindowsRoots = null
   systemIndexEmptyAt = 0
+  disposeWindowsSearchWorker()
   if (cacheSweepTimer) {
     clearTimeout(cacheSweepTimer)
     cacheSweepTimer = null
@@ -211,11 +343,303 @@ try {
 }
 `
 
-export function buildWindowsPathQuery(query: string): string {
+// 持久复用的 Windows Search PowerShell OLEDB Worker：避免每次按键重复冷启动 powershell.exe + CLR (~500-900ms)，空闲 45s 自动退出释放内存。
+const WINDOWS_PERSISTENT_WORKER_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$connection = [System.Data.OleDb.OleDbConnection]::new('Provider=Search.CollatorDSO.1;Extended Properties="Application=Windows";')
+$connection.Open()
+try {
+  while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line -or $line -eq '__EXIT__') { break }
+    $sep = $line.IndexOf('|')
+    if ($sep -le 0) { continue }
+    $reqId = $line.Substring(0, $sep)
+    $sqlB64 = $line.Substring($sep + 1)
+    try {
+      if ($connection.State -ne [System.Data.ConnectionState]::Open) { $connection.Open() }
+      $sql = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($sqlB64))
+      $command = $connection.CreateCommand()
+      $command.CommandText = $sql
+      $command.CommandTimeout = 4
+      $reader = $command.ExecuteReader()
+      try {
+        [Console]::Write("__MV_BEGIN__:$reqId" + [char]0)
+        while ($reader.Read()) {
+          if (!$reader.IsDBNull(0)) {
+            [Console]::Write($reader.GetString(0))
+            [Console]::Write([char]0)
+          }
+        }
+        [Console]::Write("__MV_END__:$reqId" + [char]0)
+        [Console]::Out.Flush()
+      } finally {
+        $reader.Dispose()
+        $command.Dispose()
+      }
+    } catch {
+      $msg = ($_.Exception.Message -replace '[\\r\\n\\0]+', ' ')
+      [Console]::Write("__MV_ERR__:$reqId:$msg" + [char]0)
+      [Console]::Out.Flush()
+    }
+  }
+} finally {
+  $connection.Dispose()
+}
+`
+
+interface PendingWinQuery {
+  id: string
+  sql: string
+  signal: AbortSignal
+  acceptCandidate?: (candidatePath: string) => boolean
+  paths: SearchCandidate[]
+  limited: boolean
+  started: boolean
+  resolve: (res: PathResults) => void
+  reject: (err: unknown) => void
+  cleanupAbort: () => void
+}
+
+let winWorkerProc: ChildProcessWithoutNullStreams | null = null
+let winWorkerIdleTimer: ReturnType<typeof setTimeout> | null = null
+let winWorkerPendingBuf = ''
+let winWorkerActive: PendingWinQuery | null = null
+const winWorkerQueue: PendingWinQuery[] = []
+let winWorkerSeq = 0
+let winWorkerUnavailableUntil = 0
+
+function clearWinWorkerIdleTimer(): void {
+  if (winWorkerIdleTimer) {
+    clearTimeout(winWorkerIdleTimer)
+    winWorkerIdleTimer = null
+  }
+}
+
+function scheduleWinWorkerIdleTimer(): void {
+  clearWinWorkerIdleTimer()
+  if (!winWorkerProc || winWorkerActive || winWorkerQueue.length > 0) return
+  winWorkerIdleTimer = setTimeout(() => {
+    winWorkerIdleTimer = null
+    disposeWindowsSearchWorker()
+  }, WINDOWS_WORKER_IDLE_MS)
+  winWorkerIdleTimer.unref()
+}
+
+export function disposeWindowsSearchWorker(): void {
+  clearWinWorkerIdleTimer()
+  const proc = winWorkerProc
+  winWorkerProc = null
+  winWorkerPendingBuf = ''
+  if (proc) {
+    try {
+      proc.stdin.end('__EXIT__\n')
+    } catch {
+      // ignore
+    }
+    try {
+      proc.kill()
+    } catch {
+      // ignore
+    }
+  }
+  const err = new Error('Windows Search 工作进程已重置')
+  if (winWorkerActive) {
+    const cur = winWorkerActive
+    winWorkerActive = null
+    cur.cleanupAbort()
+    cur.reject(cur.signal.aborted ? cur.signal.reason : err)
+  }
+  while (winWorkerQueue.length > 0) {
+    const queued = winWorkerQueue.shift()!
+    queued.cleanupAbort()
+    queued.reject(queued.signal.aborted ? queued.signal.reason : err)
+  }
+}
+
+function pumpWinWorkerQueue(): void {
+  if (winWorkerActive || winWorkerQueue.length === 0) {
+    scheduleWinWorkerIdleTimer()
+    return
+  }
+  const proc = ensureWindowsSearchWorker()
+  if (!proc) {
+    const err = new Error('Windows Search 暂不可用，可以选择目录搜索')
+    while (winWorkerQueue.length > 0) {
+      const q = winWorkerQueue.shift()!
+      q.cleanupAbort()
+      q.reject(q.signal.aborted ? q.signal.reason : err)
+    }
+    return
+  }
+  while (winWorkerQueue.length > 0) {
+    const next = winWorkerQueue.shift()!
+    if (next.signal.aborted) {
+      next.cleanupAbort()
+      next.reject(next.signal.reason)
+      continue
+    }
+    clearWinWorkerIdleTimer()
+    winWorkerActive = next
+    const payload = `${next.id}|${Buffer.from(next.sql, 'utf8').toString('base64')}\n`
+    try {
+      proc.stdin.write(payload)
+    } catch (writeErr) {
+      winWorkerActive = null
+      next.cleanupAbort()
+      next.reject(writeErr)
+      disposeWindowsSearchWorker()
+    }
+    return
+  }
+  scheduleWinWorkerIdleTimer()
+}
+
+function ensureWindowsSearchWorker(): ChildProcessWithoutNullStreams | null {
+  if (process.platform !== 'win32' || process.env.VITEST) return null
+  if (Date.now() < winWorkerUnavailableUntil) return null
+  if (winWorkerProc && !winWorkerProc.killed && winWorkerProc.exitCode === null) {
+    return winWorkerProc
+  }
+  try {
+    const powershell = path.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    )
+    const script = Buffer.from(WINDOWS_PERSISTENT_WORKER_SCRIPT, 'utf16le').toString('base64')
+    const child = spawn(
+      powershell,
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script],
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
+    )
+    winWorkerProc = child
+    winWorkerPendingBuf = ''
+
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (winWorkerProc !== child) return
+      winWorkerPendingBuf += chunk
+      let nul = winWorkerPendingBuf.indexOf('\0')
+      while (nul !== -1) {
+        const token = winWorkerPendingBuf.slice(0, nul)
+        winWorkerPendingBuf = winWorkerPendingBuf.slice(nul + 1)
+        const active = winWorkerActive
+        if (active) {
+          if (token === `__MV_BEGIN__:${active.id}`) {
+            active.started = true
+          } else if (token === `__MV_END__:${active.id}`) {
+            winWorkerActive = null
+            active.cleanupAbort()
+            if (active.signal.aborted) {
+              active.reject(active.signal.reason)
+            } else {
+              active.resolve({ paths: active.paths, limited: active.limited })
+            }
+            pumpWinWorkerQueue()
+          } else if (token.startsWith(`__MV_ERR__:${active.id}:`)) {
+            const msg = token.slice(`__MV_ERR__:${active.id}:`.length) || 'Windows Search 查询失败'
+            winWorkerActive = null
+            active.cleanupAbort()
+            active.reject(active.signal.aborted ? active.signal.reason : new Error(msg))
+            pumpWinWorkerQueue()
+          } else if (active.started && token.length > 0 && !active.signal.aborted) {
+            if (active.paths.length < MAX_INDEX_PATHS) {
+              if (!active.acceptCandidate || active.acceptCandidate(token)) {
+                active.paths.push({ path: token })
+              }
+            } else {
+              active.limited = true
+            }
+          }
+        }
+        nul = winWorkerPendingBuf.indexOf('\0')
+      }
+    })
+
+    const handleDown = () => {
+      if (winWorkerProc !== child) return
+      winWorkerProc = null
+      winWorkerPendingBuf = ''
+      clearWinWorkerIdleTimer()
+      if (winWorkerActive) {
+        const cur = winWorkerActive
+        winWorkerActive = null
+        cur.cleanupAbort()
+        cur.reject(cur.signal.aborted ? cur.signal.reason : new Error('Windows Search 暂不可用，可以选择目录搜索'))
+      }
+      if (winWorkerQueue.length > 0) {
+        winWorkerUnavailableUntil = Date.now() + 30_000
+        pumpWinWorkerQueue()
+      }
+    }
+    child.once('error', () => {
+      winWorkerUnavailableUntil = Date.now() + 30_000
+      handleDown()
+    })
+    child.once('close', handleDown)
+    child.stdin.on('error', () => undefined)
+    scheduleWinWorkerIdleTimer()
+    return child
+  } catch {
+    winWorkerUnavailableUntil = Date.now() + 30_000
+    return null
+  }
+}
+
+function queryWindowsSearchViaWorker(
+  sql: string,
+  signal: AbortSignal,
+  acceptCandidate?: (candidatePath: string) => boolean
+): Promise<PathResults> {
+  signal.throwIfAborted()
+  return new Promise<PathResults>((resolve, reject) => {
+    const id = `q${++winWorkerSeq}`
+    const onAbort = () => {
+      const idx = winWorkerQueue.indexOf(req)
+      if (idx >= 0) {
+        winWorkerQueue.splice(idx, 1)
+        req.cleanupAbort()
+        reject(signal.reason)
+        return
+      }
+      // If active, reject caller immediately; worker drains current fast query cleanly
+      if (winWorkerActive === req) {
+        req.cleanupAbort()
+        reject(signal.reason)
+      }
+    }
+    const req: PendingWinQuery = {
+      id,
+      sql,
+      signal,
+      acceptCandidate,
+      paths: [],
+      limited: false,
+      started: false,
+      resolve,
+      reject,
+      cleanupAbort: () => signal.removeEventListener('abort', onAbort)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    winWorkerQueue.push(req)
+    pumpWinWorkerQueue()
+  })
+}
+
+export function buildWindowsPathQuery(query: string, scopeDir?: string | null): string {
   const field = /[/\\]/.test(query) ? 'System.ItemPathDisplay' : 'System.FileName'
   const literal = query.replaceAll('/', '\\').replace(/[%_\[]/g, (char) => `[${char}]`).replaceAll("'", "''")
+  let scopeClause = ''
+  if (scopeDir && scopeDir.trim()) {
+    const cleanScope = scopeDir.trim().replaceAll('\\', '/').replace(/\/+$/, '').replaceAll("'", "''")
+    scopeClause = ` AND SCOPE='file:${cleanScope}'`
+  }
   return `SELECT TOP ${MAX_INDEX_PATHS + 1} System.ItemPathDisplay FROM SYSTEMINDEX ` +
-    `WHERE ${field} LIKE '%${literal}%' ORDER BY System.ItemNameDisplay`
+    `WHERE ${field} LIKE '%${literal}%'${scopeClause}`
 }
 
 function isAbsoluteSearchPath(value: unknown): value is string {
@@ -237,7 +661,7 @@ function foldPath(value: string): string {
   return portable.normalize('NFC').toLowerCase()
 }
 
-interface ParsedQuery {
+export interface ParsedQuery {
   raw: string
   folded: string
   matchPath: boolean
@@ -250,7 +674,7 @@ interface ParsedQuery {
   hasFilterOnly: boolean
 }
 
-function parseSearchQuery(rawQuery: string, category: FolderSearchCategory = 'all'): ParsedQuery {
+export function parseSearchQuery(rawQuery: string, category: FolderSearchCategory = 'all'): ParsedQuery {
   const adv: ParsedAdvancedSearchQuery = parseAdvancedSearchTokens(rawQuery)
   const textRaw = adv.text
   const folded = foldPath(textRaw).replace(/\/+$/, '')
@@ -401,7 +825,7 @@ function readIndexPaths(
   })
 }
 
-function searchIndex(parsed: ParsedQuery, signal: AbortSignal): Promise<PathResults> {
+function searchIndex(parsed: ParsedQuery, signal: AbortSignal, forceRefresh = false): Promise<PathResults> {
   const accept = (candidatePath: string) => scoreCandidate(candidatePath, parsed) >= 0
   if (process.platform === 'darwin') {
     const args = ['-0', '-literal']
@@ -423,8 +847,6 @@ function searchIndex(parsed: ParsedQuery, signal: AbortSignal): Promise<PathResu
     return readIndexPaths('/usr/bin/mdfind', args, signal, 'Spotlight 查询失败，可以选择目录搜索', undefined, accept)
   }
   if (process.platform === 'win32') {
-    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
     const winQuery = parsed.hasFilterOnly
       ? parsed.extensions[0]
         ? `.${parsed.extensions[0]}`
@@ -433,16 +855,64 @@ function searchIndex(parsed: ParsedQuery, signal: AbortSignal): Promise<PathResu
         ? parsed.raw
         : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.raw)
     if (!winQuery) return Promise.resolve({ paths: [], limited: false })
+    const sql = buildWindowsPathQuery(winQuery)
+    const cacheKey = `${sql}\0${parsed.folded}\0${parsed.category}\0${parsed.kindFilter ?? ''}\0${parsed.extensions.join(',')}\0${parsed.excludes.join(',')}`
+    if (!forceRefresh) {
+      const hit = windowsQueryCache.get(cacheKey)
+      if (hit && Date.now() - hit.cachedAt < WINDOWS_QUERY_CACHE_TTL_MS) {
+        return Promise.resolve({ paths: hit.res.paths.slice(), limited: hit.res.limited })
+      }
+    }
+
+    const rememberWinResult = (res: PathResults): PathResults => {
+      if (res.paths.length > 0) {
+        windowsQueryCache.delete(cacheKey)
+        windowsQueryCache.set(cacheKey, { res: { paths: res.paths.slice(), limited: res.limited }, cachedAt: Date.now() })
+        while (windowsQueryCache.size > WINDOWS_QUERY_CACHE_MAX) {
+          const oldest = windowsQueryCache.keys().next().value
+          if (oldest !== undefined) windowsQueryCache.delete(oldest)
+          else break
+        }
+        scheduleCacheSweep()
+      }
+      return res
+    }
+
+    // Use persistent OLEDB PowerShell worker in production Windows (eliminating 500-900ms CLR cold starts);
+    // keep direct spawn path in unit tests so mocked spawn assertions stay deterministic.
+    if (!process.env.VITEST && Date.now() >= winWorkerUnavailableUntil) {
+      return queryWindowsSearchViaWorker(sql, signal, accept)
+        .then(rememberWinResult)
+        .catch((err) => {
+          if (signal.aborted) throw err
+          const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+          const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
+          return readIndexPaths(
+            powershell,
+            ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script],
+            signal,
+            'Windows Search 暂不可用，可以选择目录搜索',
+            sql,
+            accept
+          ).then(rememberWinResult)
+        })
+    }
+
+    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
     return readIndexPaths(
       powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script], signal,
-      'Windows Search 暂不可用，可以选择目录搜索', buildWindowsPathQuery(winQuery), accept
-    )
+      'Windows Search 暂不可用，可以选择目录搜索', sql, accept
+    ).then(rememberWinResult)
   }
   throw new Error('当前系统可以通过选择目录搜索')
 }
 
 async function resolveSystemScanRoots(): Promise<string[]> {
   if (process.platform !== 'win32') return ['/']
+  if (cachedWindowsRoots && Date.now() - cachedWindowsRoots.cachedAt < WINDOWS_DRIVE_CACHE_TTL_MS) {
+    return cachedWindowsRoots.roots
+  }
   const candidates: string[] = []
   const home = homedir()
   const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZAB'
@@ -456,7 +926,9 @@ async function resolveSystemScanRoots(): Promise<string[]> {
   for (const r of checks) {
     if (r) candidates.push(r)
   }
-  return candidates.length > 0 ? candidates : [home]
+  const roots = candidates.length > 0 ? candidates : [home]
+  cachedWindowsRoots = { roots, cachedAt: Date.now() }
+  return roots
 }
 
 function joinChildPath(parentPath: string, name: string): string {
@@ -483,115 +955,319 @@ function materializePath(index: CompactScopeIndex, entryIdx: number): string {
   return ''
 }
 
-function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathResults {
-  const candidates: Array<SearchCandidate & { name: string; rank: number; depth: number }> = []
-  const { names, foldedNames, kinds, depths } = index
-  const total = names.length
-  const singleNameOnly = !parsed.hasFilterOnly && !parsed.matchPath && parsed.tokens.length <= 1
-  const longestToken = parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.folded)
+interface IndexedCandidate {
+  entryIdx: number
+  name: string
+  kind: PathKind
+  rank: number
+  depth: number
+  path: string | null
+}
 
-  // Quick lower-bound pass: skip roots (parents[i] < 0)
-  for (let i = 0; i < total; i++) {
-    if (index.parents[i] < 0) continue
-    const kind: PathKind = kinds[i] === 1 ? 'folder' : 'file'
-    if (parsed.kindFilter && kind !== parsed.kindFilter) continue
-    const fn = foldedNames[i]
-    if (parsed.extensions.length > 0) {
-      if (kind === 'folder') continue
-      if (!parsed.extensions.some((ext) => fn.endsWith(`.${ext}`))) continue
+export interface ComparableSearchCandidate {
+  rank: number
+  depth: number
+  name: string
+  path: string
+  orderIndex?: number
+}
+
+export function compareSearchCandidates(
+  a: ComparableSearchCandidate,
+  b: ComparableSearchCandidate
+): number {
+  return (
+    a.rank - b.rank ||
+    a.depth - b.depth ||
+    a.name.length - b.name.length ||
+    a.name.localeCompare(b.name) ||
+    a.path.localeCompare(b.path) ||
+    (a.orderIndex ?? 0) - (b.orderIndex ?? 0)
+  )
+}
+
+function ensureCandidatePath(index: CompactScopeIndex, item: IndexedCandidate): string {
+  if (item.path === null) {
+    item.path = materializePath(index, item.entryIdx)
+  }
+  return item.path
+}
+
+function compareIndexedCandidates(
+  a: IndexedCandidate,
+  b: IndexedCandidate,
+  index: CompactScopeIndex
+): number {
+  const dRank = a.rank - b.rank
+  if (dRank !== 0) return dRank
+  const dDepth = a.depth - b.depth
+  if (dDepth !== 0) return dDepth
+  const dLen = a.name.length - b.name.length
+  if (dLen !== 0) return dLen
+  const dName = a.name.localeCompare(b.name)
+  if (dName !== 0) return dName
+  const dPath = ensureCandidatePath(index, a).localeCompare(ensureCandidatePath(index, b))
+  if (dPath !== 0) return dPath
+  return a.entryIdx - b.entryIdx
+}
+
+// Max-heap ordered by compareIndexedCandidates so heap[0] is always the WORST item in the top-K shortlist.
+function heapSiftUp(heap: IndexedCandidate[], idx: number, index: CompactScopeIndex): void {
+  let i = idx
+  while (i > 0) {
+    const parent = (i - 1) >> 1
+    if (compareIndexedCandidates(heap[i], heap[parent], index) > 0) {
+      const tmp = heap[i]
+      heap[i] = heap[parent]
+      heap[parent] = tmp
+      i = parent
+    } else {
+      break
     }
-    if (parsed.category !== 'all' && !matchesSearchCategory({ path: names[i], kind }, parsed.category)) {
+  }
+}
+
+function heapSiftDown(heap: IndexedCandidate[], idx: number, index: CompactScopeIndex): void {
+  const len = heap.length
+  let i = idx
+  while (true) {
+    const left = (i << 1) + 1
+    if (left >= len) break
+    let largest = left
+    const right = left + 1
+    if (right < len && compareIndexedCandidates(heap[right], heap[left], index) > 0) {
+      largest = right
+    }
+    if (compareIndexedCandidates(heap[largest], heap[i], index) > 0) {
+      const tmp = heap[i]
+      heap[i] = heap[largest]
+      heap[largest] = tmp
+      i = largest
+    } else {
+      break
+    }
+  }
+}
+
+interface CompactQueryState {
+  index: CompactScopeIndex
+  parsed: ParsedQuery
+  singleNameOnly: boolean
+  longestToken: string
+  hasExcludes: boolean
+  hasExtensions: boolean
+  hasCategory: boolean
+  heap: IndexedCandidate[]
+  matchedCount: number
+}
+
+function createCompactQueryState(index: CompactScopeIndex, parsed: ParsedQuery): CompactQueryState {
+  return {
+    index,
+    parsed,
+    singleNameOnly: !parsed.hasFilterOnly && !parsed.matchPath && parsed.tokens.length <= 1,
+    longestToken: parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.folded),
+    hasExcludes: parsed.excludes.length > 0,
+    hasExtensions: parsed.extensions.length > 0,
+    hasCategory: parsed.category !== 'all',
+    heap: [],
+    matchedCount: 0
+  }
+}
+
+function considerCompactMatch(
+  state: CompactQueryState,
+  entryIdx: number,
+  name: string,
+  kind: PathKind,
+  rank: number,
+  depth: number,
+  materializedPath: string | null
+): void {
+  state.matchedCount++
+  const { heap, index } = state
+  if (heap.length < MAX_INDEX_PATHS) {
+    heap.push({ entryIdx, name, kind, rank, depth, path: materializedPath })
+    heapSiftUp(heap, heap.length - 1, index)
+    return
+  }
+
+  // Zero-allocation fast rejection against current worst candidate at heap[0].
+  const worst = heap[0]
+  const dRank = rank - worst.rank
+  if (dRank > 0) return
+  let resolvedPath = materializedPath
+  if (dRank === 0) {
+    const dDepth = depth - worst.depth
+    if (dDepth > 0) return
+    if (dDepth === 0) {
+      const dLen = name.length - worst.name.length
+      if (dLen > 0) return
+      if (dLen === 0) {
+        const dName = name.localeCompare(worst.name)
+        if (dName > 0) return
+        if (dName === 0) {
+          if (resolvedPath === null) resolvedPath = materializePath(index, entryIdx)
+          const worstPath = ensureCandidatePath(index, worst)
+          const dPath = resolvedPath.localeCompare(worstPath)
+          if (dPath > 0) return
+          if (dPath === 0 && entryIdx >= worst.entryIdx) return
+        }
+      }
+    }
+  }
+
+  // Incoming candidate is strictly better than worst: replace heap[0] in place and sift down.
+  worst.entryIdx = entryIdx
+  worst.name = name
+  worst.kind = kind
+  worst.rank = rank
+  worst.depth = depth
+  worst.path = resolvedPath
+  heapSiftDown(heap, 0, index)
+}
+
+function scanCompactIndexRange(state: CompactQueryState, start: number, end: number): void {
+  const { index, parsed, singleNameOnly, longestToken, hasExcludes, hasExtensions, hasCategory } = state
+  const { names, foldedNames, parents, kinds, depths } = index
+  const { kindFilter, extensions, excludes, category, folded, tokens, leafToken, hasFilterOnly, matchPath } = parsed
+
+  for (let i = start; i < end; i++) {
+    if (parents[i] < 0) continue
+    const kind: PathKind = kinds[i] === 1 ? 'folder' : 'file'
+    if (kindFilter && kind !== kindFilter) continue
+    const fn = foldedNames[i]
+    if (hasExtensions) {
+      if (kind === 'folder') continue
+      let extOk = false
+      for (let e = 0; e < extensions.length; e++) {
+        if (fn.endsWith(`.${extensions[e]}`)) {
+          extOk = true
+          break
+        }
+      }
+      if (!extOk) continue
+    }
+    const name = names[i]
+    if (hasCategory && !matchesSearchCategory({ path: name, kind }, category)) {
       continue
     }
 
-    if (parsed.hasFilterOnly) {
-      const fullPath = materializePath(index, i)
-      if (parsed.excludes.length > 0) {
+    if (hasFilterOnly) {
+      let fullPath: string | null = null
+      if (hasExcludes) {
+        fullPath = materializePath(index, i)
         const foldedFull = foldPath(fullPath)
-        if (parsed.excludes.some((ex) => foldedFull.includes(ex))) continue
+        if (excludes.some((ex) => foldedFull.includes(ex))) continue
       }
-      candidates.push({
-        path: fullPath,
-        name: names[i],
-        kind,
-        rank: 2,
-        depth: depths[i]
-      })
+      considerCompactMatch(state, i, name, kind, 2, depths[i], fullPath)
       continue
     }
 
     if (singleNameOnly) {
-      if (!fn.includes(parsed.folded)) continue
-      const fullPath = materializePath(index, i)
-      if (parsed.excludes.length > 0) {
+      if (!fn.includes(folded)) continue
+      let fullPath: string | null = null
+      if (hasExcludes) {
+        fullPath = materializePath(index, i)
         const foldedFull = foldPath(fullPath)
-        if (parsed.excludes.some((ex) => foldedFull.includes(ex))) continue
+        if (excludes.some((ex) => foldedFull.includes(ex))) continue
       }
-      const rank = fn === parsed.folded ? 0 : stripExtension(fn) === parsed.folded ? 0.5 : fn.startsWith(parsed.folded) ? 1 : 2
-      candidates.push({
-        path: fullPath,
-        name: names[i],
-        kind,
-        rank,
-        depth: depths[i]
-      })
+      const rank =
+        fn === folded
+          ? 0
+          : stripExtension(fn) === folded
+            ? 0.5
+            : fn.startsWith(folded)
+              ? 1
+              : 2
+      considerCompactMatch(state, i, name, kind, rank, depths[i], fullPath)
       continue
     }
 
-    if (parsed.matchPath) {
+    if (matchPath) {
       // Fast filter: basename must contain the trailing segment when present
-      if (parsed.leafToken && !fn.includes(parsed.leafToken)) continue
+      if (leafToken && !fn.includes(leafToken)) continue
       const fullPath = materializePath(index, i)
       const rank = scoreCandidate(fullPath, parsed, fn, kind)
       if (rank < 0) continue
-      candidates.push({
-        path: fullPath,
-        name: names[i],
-        kind,
-        rank,
-        depth: depths[i]
-      })
+      considerCompactMatch(state, i, name, kind, rank, depths[i], fullPath)
       continue
     }
 
     // Multi-keyword query: check basename first; if any token appears in basename, check full path
-    const matchesInName = parsed.tokens.every((t) => fn.includes(t))
+    const matchesInName = tokens.every((t) => fn.includes(t))
     if (matchesInName) {
-      const fullPath = materializePath(index, i)
-      if (parsed.excludes.length > 0) {
+      let fullPath: string | null = null
+      if (hasExcludes) {
+        fullPath = materializePath(index, i)
         const foldedFull = foldPath(fullPath)
-        if (parsed.excludes.some((ex) => foldedFull.includes(ex))) continue
+        if (excludes.some((ex) => foldedFull.includes(ex))) continue
       }
-      const rank = fn === parsed.folded ? 0 : fn.startsWith(parsed.folded) ? 1 : fn.includes(parsed.folded) ? 2 : 3
-      candidates.push({
-        path: fullPath,
-        name: names[i],
-        kind,
-        rank,
-        depth: depths[i]
-      })
-    } else if (fn.includes(longestToken) || parsed.tokens.some((t) => fn.includes(t))) {
+      const rank = fn === folded ? 0 : fn.startsWith(folded) ? 1 : fn.includes(folded) ? 2 : 3
+      considerCompactMatch(state, i, name, kind, rank, depths[i], fullPath)
+    } else if (fn.includes(longestToken) || tokens.some((t) => fn.includes(t))) {
       const fullPath = materializePath(index, i)
       const rank = scoreCandidate(fullPath, parsed, fn, kind)
       if (rank < 0) continue
-      candidates.push({
-        path: fullPath,
-        name: names[i],
-        kind,
-        rank,
-        depth: depths[i]
-      })
+      considerCompactMatch(state, i, name, kind, rank, depths[i], fullPath)
     }
   }
+}
 
-  candidates.sort(
-    (a, b) => a.rank - b.rank || a.depth - b.depth || a.name.length - b.name.length || a.name.localeCompare(b.name) || a.path.localeCompare(b.path)
-  )
-  const limited = !index.complete || candidates.length > MAX_INDEX_PATHS
-  return {
-    paths: candidates.slice(0, MAX_INDEX_PATHS),
-    limited
+function finalizeCompactQueryState(state: CompactQueryState): PathResults {
+  const { heap, index, matchedCount } = state
+  heap.sort((a, b) => compareIndexedCandidates(a, b, index))
+  const paths: Array<SearchCandidate & { name: string; rank: number; depth: number }> = new Array(heap.length)
+  for (let i = 0; i < heap.length; i++) {
+    const item = heap[i]
+    paths[i] = {
+      path: ensureCandidatePath(index, item),
+      name: item.name,
+      kind: item.kind,
+      rank: item.rank,
+      depth: item.depth
+    }
   }
+  return {
+    paths,
+    limited: !index.complete || matchedCount > MAX_INDEX_PATHS
+  }
+}
+
+export function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathResults {
+  const state = createCompactQueryState(index, parsed)
+  scanCompactIndexRange(state, 0, index.names.length)
+  return finalizeCompactQueryState(state)
+}
+
+const ASYNC_QUERY_SYNC_THRESHOLD = 25_000
+const ASYNC_QUERY_SLICE_ENTRIES = 4_096
+const ASYNC_QUERY_BUDGET_MS = 5
+
+async function queryCompactIndexCancellable(
+  index: CompactScopeIndex,
+  parsed: ParsedQuery,
+  signal: AbortSignal
+): Promise<PathResults> {
+  signal.throwIfAborted()
+  const total = index.names.length
+  if (total <= ASYNC_QUERY_SYNC_THRESHOLD) {
+    return queryCompactIndex(index, parsed)
+  }
+  const state = createCompactQueryState(index, parsed)
+  let cursor = 0
+  let sliceStart = performance.now()
+  while (cursor < total) {
+    const nextEnd = Math.min(total, cursor + ASYNC_QUERY_SLICE_ENTRIES)
+    scanCompactIndexRange(state, cursor, nextEnd)
+    cursor = nextEnd
+    if (cursor < total && performance.now() - sliceStart >= ASYNC_QUERY_BUDGET_MS) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      signal.throwIfAborted()
+      sliceStart = performance.now()
+    }
+  }
+  return finalizeCompactQueryState(state)
 }
 
 interface BuildIndexHandles {
@@ -616,6 +1292,7 @@ function startScopeIndexBuild(
   const tier1: number[] = []
   const tier2: number[] = []
   const tier3: number[] = []
+  const homeDir = homedir()
   const tier3Abs = isSystemScope && process.platform === 'darwin' ? getMacTier3Abs() : null
   const skipAbs = isSystemScope
     ? process.platform === 'darwin'
@@ -636,7 +1313,8 @@ function startScopeIndexBuild(
     tier1.push(idx)
   }
 
-  const deadline = performance.now() + budgetMs
+  const startedAt = performance.now()
+  const deadline = startedAt + budgetMs
   let complete = true
   let active1 = 0
   let active2 = 0
@@ -740,10 +1418,15 @@ function startScopeIndexBuild(
         currentTier = 1
         active1++
       } else if (active1 === 0) {
-        if (!tier1Resolved) {
-          tier1Resolved = true
-          // Snapshot pure Tier 1 so whole-system searches can return immediately while Tier 2/3 continue in background
-          if (!cancelled && isSystemScope && (head2 < tier2.length || head3 < tier3.length)) {
+        if (!tier1Resolved && !cancelled && (head2 < tier2.length || head3 < tier3.length)) {
+          const isLargeFolder =
+            !isSystemScope &&
+            performance.now() - startedAt >= LARGE_FOLDER_TIER1_ELAPSED_MS &&
+            (names.length >= LARGE_FOLDER_TIER1_MIN_ENTRIES ||
+              tier2.length + tier3.length >= LARGE_FOLDER_TIER1_MIN_DEFERRED)
+          if (isSystemScope || isLargeFolder) {
+            tier1Resolved = true
+            // Snapshot pure Tier 1 so whole-system & huge-folder searches return immediately while Tier 2/3 continue in background
             const t1Snap = snapshot(false)
             if (!isStale()) storeCachedScope(t1Snap)
             resolveTier1(t1Snap)
@@ -788,14 +1471,22 @@ function startScopeIndexBuild(
             if (kind === 'folder') {
               const full = joinChildPath(dirPath, name)
               if (skipAbs?.has(full)) continue
+              let winClass: 'skip' | 3 | 2 | null = null
+              if (process.platform === 'win32') {
+                winClass = classifyWindowsSystemDir(full, name, homeDir, isSystemScope)
+                if (winClass === 'skip') continue
+              }
               // Strict tier inheritance: descendants of Tier 2 / Tier 3 stay in their tier (never leak back into Tier 1!)
               let nextTier: 1 | 2 | 3 = currentTier
-              if (tier3Abs?.has(full)) {
+              if (tier3Abs?.has(full) || winClass === 3) {
                 nextTier = 3
               } else if (
                 nextTier < 2 &&
-                ((isSystemScope && process.platform === 'darwin' && MAC_TIER2_ABS.has(full)) ||
-                  DEFERRED_DIR_NAMES.has(name) ||
+                (winClass === 2 ||
+                  (isSystemScope && process.platform === 'darwin' && MAC_TIER2_ABS.has(full)) ||
+                  (process.platform === 'win32'
+                    ? DEFERRED_DIR_NAMES_LOWER.has(folded)
+                    : DEFERRED_DIR_NAMES.has(name)) ||
                   name.startsWith('.') ||
                   (process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(name)))
               ) {
@@ -926,9 +1617,36 @@ async function scanFolderScope(
   signal.throwIfAborted()
   const scopeKey = path.resolve(directory)
   const { cached, inFlight } = getOrStartScopeBuild(scopeKey, [scopeKey], false, forceRefresh)
-  const index = inFlight ? await awaitWithAbort(inFlight.fullPromise, signal) : cached!
+  if (!inFlight && cached) {
+    return queryCompactIndexCancellable(cached, parsed, signal)
+  }
+  const tier1Index = cached ?? (await awaitWithAbort(inFlight!.tier1Promise, signal))
   signal.throwIfAborted()
-  return queryCompactIndex(index, parsed)
+  const tier1Res = await queryCompactIndexCancellable(tier1Index, parsed, signal)
+  if (tier1Index.complete || tier1Res.paths.length > 0) {
+    return tier1Res
+  }
+  const fullIndex = await awaitWithAbort(inFlight!.fullPromise, signal)
+  signal.throwIfAborted()
+  return queryCompactIndexCancellable(fullIndex, parsed, signal)
+}
+
+/**
+ * Background pre-warmer invoked when the user opens File Search or selects/restores a directory,
+ * so the compact scope index (and persistent Windows Search OLEDB worker) is warm before first keystroke.
+ */
+export async function prewarmFolderSearchScope(directory: string | null): Promise<boolean> {
+  if (directory === null) {
+    if (process.platform === 'win32' && !process.env.VITEST) {
+      ensureWindowsSearchWorker()
+      return true
+    }
+    return false
+  }
+  if ((await getSearchPathKind(directory)) !== 'folder') return false
+  const scopeKey = path.resolve(directory)
+  getOrStartScopeBuild(scopeKey, [scopeKey], false, false)
+  return true
 }
 
 async function scanSystemFallback(
@@ -941,13 +1659,13 @@ async function scanSystemFallback(
   const { cached, inFlight } = getOrStartScopeBuild(SYSTEM_SCOPE_KEY, roots, true, forceRefresh)
 
   if (!inFlight && cached) {
-    return queryCompactIndex(cached, parsed)
+    return queryCompactIndexCancellable(cached, parsed, signal)
   }
 
   // Stage 1: return as soon as pure Tier 1 (all normal user/project dirs, unlimited depth) finishes if matches found!
   const tier1Index = cached ?? await awaitWithAbort(inFlight!.tier1Promise, signal)
   signal.throwIfAborted()
-  const tier1Res = queryCompactIndex(tier1Index, parsed)
+  const tier1Res = await queryCompactIndexCancellable(tier1Index, parsed, signal)
   if (tier1Res.paths.length > 0) {
     return tier1Res
   }
@@ -955,7 +1673,7 @@ async function scanSystemFallback(
   // Stage 2: no Tier 1 hit (e.g. searching hidden dotfiles, node_modules, .app bundles, /opt, Library) -> await full Tier 2+3!
   const fullIndex = await awaitWithAbort(inFlight!.fullPromise, signal)
   signal.throwIfAborted()
-  return queryCompactIndex(fullIndex, parsed)
+  return queryCompactIndexCancellable(fullIndex, parsed, signal)
 }
 
 function buildContentSnippet(lineText: string, terms: string[]): string {
@@ -1083,7 +1801,15 @@ async function searchDirectoryContents(
           continue
         }
         if (kind === 'folder') {
-          if (DEFERRED_DIR_NAMES.has(entry.name) || entry.name.startsWith('.')) continue
+          if (
+            (process.platform === 'win32'
+              ? DEFERRED_DIR_NAMES_LOWER.has(entry.name.toLowerCase()) ||
+                classifyWindowsSystemDir(full, entry.name, homedir(), false) === 'skip'
+              : DEFERRED_DIR_NAMES.has(entry.name)) ||
+            entry.name.startsWith('.')
+          ) {
+            continue
+          }
           if (process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(entry.name)) continue
           queue.push(full)
         } else {
@@ -1214,7 +1940,7 @@ export async function searchPaths(
     } else {
       let indexResult: PathResults | null = null
       try {
-        indexResult = await searchIndex(parsed, signal)
+        indexResult = await searchIndex(parsed, signal, forceRefresh)
       } catch (err) {
         if (signal.aborted) throw err
         indexResult = null
@@ -1235,7 +1961,8 @@ export async function searchPaths(
   }
 
   signal.throwIfAborted()
-  const unique = new Map<string, SearchCandidate & { name: string; rank: number; depth: number }>()
+  const unique = new Map<string, SearchCandidate & { name: string; rank: number; depth: number; orderIndex: number }>()
+  let orderIndex = 0
   for (const candidate of found.paths) {
     if (!isAbsoluteSearchPath(candidate.path)) continue
     const rank = scoreCandidate(candidate.path, parsed, undefined, candidate.kind)
@@ -1248,14 +1975,13 @@ export async function searchPaths(
         ...candidate,
         name,
         rank,
-        depth
+        depth,
+        orderIndex: orderIndex++
       })
     }
   }
 
-  const ranked = [...unique.values()].sort(
-    (a, b) => a.rank - b.rank || a.depth - b.depth || a.name.length - b.name.length || a.name.localeCompare(b.name) || a.path.localeCompare(b.path)
-  )
+  const ranked = [...unique.values()].sort(compareSearchCandidates)
 
   const needsStatSort = sortBy === 'mtime' || sortBy === 'size'
   const statCap = needsStatSort ? MAX_STAT_FOR_SORT : MAX_RESULTS + 1
