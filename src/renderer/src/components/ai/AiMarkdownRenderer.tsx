@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight } from 'lucide-react'
 import { splitReasoningAndAnswer } from '@shared/aiTextDiff'
-import { renderMarkdownWithToc } from '../../utils/markdown'
+import { renderMarkdownChunksWithToc } from '../../utils/markdown'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 
@@ -18,6 +18,47 @@ function isDarkThemeActive(): boolean {
   return typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
 }
 
+/**
+ * Memoized chunk container so completed top sections of a long AI response are never
+ * re-parsed, DOM-replaced, or re-decorated while the trailing paragraph streams.
+ */
+const AiMarkdownChunk = React.memo<{ html: string; canInsert: boolean }>(
+  ({ html, canInsert }) => {
+    const chunkRef = useRef<HTMLDivElement | null>(null)
+    useEffect(() => {
+      const el = chunkRef.current
+      if (!el) return
+      const headers = el.querySelectorAll<HTMLElement>('.code-card-header')
+      headers.forEach((header) => {
+        const existingInsert = header.querySelector<HTMLButtonElement>('.mv-ai-code-insert-btn')
+        if (!canInsert) {
+          existingInsert?.remove()
+          return
+        }
+        if (existingInsert) return
+        const copyBtn = header.querySelector<HTMLButtonElement>('.code-copy-btn')
+        if (!copyBtn) return
+        const encoded = copyBtn.getAttribute('data-copy-code') ?? ''
+        const lang = header.querySelector('.code-lang')?.textContent?.trim() ?? ''
+        const wrap = document.createElement('span')
+        wrap.className = 'mv-ai-code-actions'
+        const insertBtn = document.createElement('button')
+        insertBtn.type = 'button'
+        insertBtn.className = 'code-copy-btn mv-ai-code-insert-btn'
+        insertBtn.textContent = '插入'
+        insertBtn.setAttribute('data-insert-code', encoded)
+        insertBtn.setAttribute('data-insert-lang', lang)
+        copyBtn.parentNode?.insertBefore(wrap, copyBtn)
+        wrap.appendChild(insertBtn)
+        wrap.appendChild(copyBtn)
+      })
+    }, [html, canInsert])
+
+    return <div ref={chunkRef} dangerouslySetInnerHTML={{ __html: html }} />
+  }
+)
+AiMarkdownChunk.displayName = 'AiMarkdownChunk'
+
 export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
   ({ text, reasoning = '', streaming = false, canInsert = false, onInsertCode, onCopySuccess }) => {
     const containerRef = useRef<HTMLDivElement | null>(null)
@@ -29,6 +70,31 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
       [text, reasoning, streaming]
     )
 
+    // Throttle markdown re-compilation to ~80ms during active streaming to prevent O(N²) 30fps DOM thrash
+    const [throttledAnswer, setThrottledAnswer] = useState(() => parsed.answer)
+    const lastRenderAtRef = useRef(0)
+    useEffect(() => {
+      if (!streaming) {
+        lastRenderAtRef.current = performance.now()
+        setThrottledAnswer(parsed.answer)
+        return
+      }
+      const now = performance.now()
+      const elapsed = now - lastRenderAtRef.current
+      if (elapsed >= 80) {
+        lastRenderAtRef.current = now
+        setThrottledAnswer(parsed.answer)
+        return
+      }
+      const timer = window.setTimeout(() => {
+        lastRenderAtRef.current = performance.now()
+        setThrottledAnswer(parsed.answer)
+      }, 80 - elapsed)
+      return () => window.clearTimeout(timer)
+    }, [parsed.answer, streaming])
+
+    const effectiveAnswer = streaming ? throttledAnswer : parsed.answer
+
     // Auto-open thinking while actively reasoning with no answer yet; auto-collapse once answer arrives
     const effectiveThinkOpen =
       thinkExpanded !== null
@@ -37,11 +103,11 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
 
     const compiled = useMemo(() => {
       void katexTick
-      if (!parsed.answer.trim()) {
-        return { html: '', hasMermaid: false, hasMath: false }
+      if (!effectiveAnswer.trim()) {
+        return { chunks: [] as Array<{ key: string; html: string }>, hasMermaid: false, hasMath: false, versionKey: '' }
       }
-      return renderMarkdownWithToc(parsed.answer)
-    }, [parsed.answer, katexTick])
+      return renderMarkdownChunksWithToc(effectiveAnswer)
+    }, [effectiveAnswer, katexTick])
 
     // Lazy-load KaTeX when math expressions appear
     useEffect(() => {
@@ -67,37 +133,10 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
       return () => {
         controller.abort()
       }
-    }, [compiled.hasMermaid, compiled.html, streaming])
+    }, [compiled.hasMermaid, compiled.versionKey, streaming])
 
-    // Enhance code cards with an optional "插入" action button beside "复制"
-    useEffect(() => {
-      const el = containerRef.current
-      if (!el) return
-      const headers = el.querySelectorAll<HTMLElement>('.code-card-header')
-      headers.forEach((header) => {
-        const existingInsert = header.querySelector<HTMLButtonElement>('.mv-ai-code-insert-btn')
-        if (!canInsert || !onInsertCode) {
-          existingInsert?.remove()
-          return
-        }
-        if (existingInsert) return
-        const copyBtn = header.querySelector<HTMLButtonElement>('.code-copy-btn')
-        if (!copyBtn) return
-        const encoded = copyBtn.getAttribute('data-copy-code') ?? ''
-        const lang = header.querySelector('.code-lang')?.textContent?.trim() ?? ''
-        const wrap = document.createElement('span')
-        wrap.className = 'mv-ai-code-actions'
-        const insertBtn = document.createElement('button')
-        insertBtn.type = 'button'
-        insertBtn.className = 'code-copy-btn mv-ai-code-insert-btn'
-        insertBtn.textContent = '插入'
-        insertBtn.setAttribute('data-insert-code', encoded)
-        insertBtn.setAttribute('data-insert-lang', lang)
-        copyBtn.parentNode?.insertBefore(wrap, copyBtn)
-        wrap.appendChild(insertBtn)
-        wrap.appendChild(copyBtn)
-      })
-    }, [compiled.html, canInsert, onInsertCode])
+    const hasContent = compiled.chunks.length > 0
+    const showInsertButton = Boolean(canInsert && onInsertCode && !streaming)
 
     const handleContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement | null
@@ -197,13 +236,16 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
           </div>
         )}
 
-        {compiled.html ? (
+        {hasContent ? (
           <div
             ref={containerRef}
             onClick={handleContentClick}
             className="markdown-preview mv-ai-markdown text-body text-primary break-words"
-            dangerouslySetInnerHTML={{ __html: compiled.html }}
-          />
+          >
+            {compiled.chunks.map((chunk) => (
+              <AiMarkdownChunk key={chunk.key} html={chunk.html} canInsert={showInsertButton} />
+            ))}
+          </div>
         ) : streaming ? (
           !parsed.reasoning && (
             <div className="flex items-center gap-2 text-caption text-tertiary py-1">
@@ -213,7 +255,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
           )
         ) : null}
 
-        {streaming && compiled.html && (
+        {streaming && hasContent && (
           <span
             aria-hidden="true"
             className="inline-block w-1.5 h-3.5 align-middle rounded-xs bg-ink mv-pulse-dot"

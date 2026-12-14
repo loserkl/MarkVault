@@ -794,6 +794,16 @@ function escapeAttrValue(val: string): string {
   return val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+/** Fast 32-bit FNV-1a content hash so equal-length edits (e.g. inside Mermaid blocks) always change versionKey. */
+function hashStringFnv1a(str: string, seed = 0x811c9dc5): number {
+  let h = seed >>> 0
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return h >>> 0
+}
+
 /**
  * Incremental section-chunked compiler for long Markdown documents in Preview/Split panes.
  * Unchanged sections hit O(1) caches and return reference-identical HTML strings so React.memo
@@ -808,7 +818,7 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
       headings: single.headings,
       hasMermaid: single.hasMermaid,
       hasMath: single.hasMath,
-      versionKey: `single:${raw.length}:${single.html.length}`
+      versionKey: `single:${raw.length}:${hashStringFnv1a(raw).toString(36)}:${hashStringFnv1a(single.html).toString(36)}`
     }
   }
 
@@ -820,7 +830,7 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
       headings: single.headings,
       hasMermaid: single.hasMermaid,
       hasMath: single.hasMath,
-      versionKey: `single:${raw.length}:${single.html.length}`
+      versionKey: `single:${raw.length}:${hashStringFnv1a(raw).toString(36)}:${hashStringFnv1a(single.html).toString(36)}`
     }
   }
 
@@ -898,8 +908,7 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
       stampedChunkCache.set(stampedKey, finalHtml, finalHtml.length * 2)
     }
 
-    hashAcc ^= finalHtml.length + i * 31
-    hashAcc = Math.imul(hashAcc, 0x01000193)
+    hashAcc = hashStringFnv1a(finalHtml, hashAcc ^ (i * 31))
     outChunks.push({
       key: String(i),
       html: finalHtml,

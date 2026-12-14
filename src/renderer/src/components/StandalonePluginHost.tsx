@@ -90,11 +90,21 @@ function readInitialPluginId(): string {
 
 const PluginPaintedSignal: React.FC<{
   ready: boolean
+  warmReveal: boolean
   onReady: () => void
-}> = ({ ready, onReady }) => {
+}> = ({ ready, warmReveal, onReady }) => {
   const notified = useRef<typeof onReady | null>(null)
   useEffect(() => {
     if (!ready || notified.current === onReady) return
+    // Fast path for warm re-opens of already-mounted cached windows: 1 rAF (~8-16ms) instead of 3 rAFs (~50ms)
+    if (warmReveal && !isPageGuidePreparing()) {
+      dismissBootSplash(0)
+      const frame = requestAnimationFrame(() => {
+        notified.current = onReady
+        onReady()
+      })
+      return () => cancelAnimationFrame(frame)
+    }
     let paintedFrame = 0
     const cancel = afterContentPaint(isPageGuidePreparing, () => {
       dismissBootSplash(0)
@@ -107,7 +117,7 @@ const PluginPaintedSignal: React.FC<{
       cancel()
       cancelAnimationFrame(paintedFrame)
     }
-  }, [ready, onReady])
+  }, [ready, warmReveal, onReady])
   return null
 }
 
@@ -864,7 +874,7 @@ export const StandalonePluginHost: React.FC = () => {
           <div key={activeId} className="fixed inset-0 flex flex-col bg-window">
             {renderActivePlugin()}
           </div>
-          <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />
+          <PluginPaintedSignal ready={readyToReveal} warmReveal={revealRevision > 0} onReady={handleWindowReady} />
         </Suspense>
       )}
     </StandalonePluginContext.Provider>

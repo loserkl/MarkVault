@@ -420,16 +420,16 @@ function broadcastClipboardHistoryState(state: unknown): void {
 function captureFrontmostExternalPidMacSync(): number | null {
   if (process.platform !== 'darwin') return null
   const ownPid = process.pid
-  // Fast native path via /usr/bin/lsappinfo (~20ms vs ~180ms for osascript JXA)
+  // Fast native path via /usr/bin/lsappinfo (~15ms); avoid slow 220ms synchronous osascript stalls on hotkey press
   try {
     const frontAsn = execFileSync('/usr/bin/lsappinfo', ['front'], {
-      timeout: 120,
+      timeout: 65,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore']
     }).trim()
     if (frontAsn) {
       const info = execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'pid', frontAsn], {
-        timeout: 120,
+        timeout: 65,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore']
       })
@@ -444,22 +444,8 @@ function captureFrontmostExternalPidMacSync(): number | null {
       }
     }
   } catch {
-    // fall through to osascript fallback
-  }
-  const script = `ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; const pid = app ? Number(app.processIdentifier) : 0; pid && pid !== ${ownPid} ? String(pid) : '';`
-  try {
-    const stdout = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], {
-      timeout: 220,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore']
-    })
-    const pid = Number(stdout.trim())
-    if (Number.isInteger(pid) && pid > 0 && pid !== ownPid) {
-      lastExternalPidMac = pid
-      return pid
-    }
-  } catch {
-    // fallback to cached external pid
+    // Refresh asynchronously without stalling the main thread; caller falls back to cached lastExternalPidMac
+    void captureFrontmostExternalPidMac()
   }
   return null
 }
@@ -467,14 +453,32 @@ function captureFrontmostExternalPidMacSync(): number | null {
 function captureFrontmostExternalPidMac(): Promise<number | null> {
   if (process.platform !== 'darwin') return Promise.resolve(null)
   const ownPid = process.pid
-  const script = `ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; const pid = app ? Number(app.processIdentifier) : 0; pid && pid !== ${ownPid} ? String(pid) : '';`
   return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 500 }, (err, stdout) => {
-      if (err) return resolve(null)
-      const pid = Number(stdout.trim())
-      const valid = Number.isInteger(pid) && pid > 0 && pid !== ownPid ? pid : null
-      if (valid) lastExternalPidMac = valid
-      resolve(valid)
+    execFile('/usr/bin/lsappinfo', ['front'], { timeout: 200 }, (frontErr, frontOut) => {
+      const asn = !frontErr ? frontOut.trim() : ''
+      if (asn) {
+        execFile('/usr/bin/lsappinfo', ['info', '-only', 'pid', asn], { timeout: 200 }, (infoErr, infoOut) => {
+          if (!infoErr) {
+            const match = infoOut.match(/"pid"\s*=\s*(\d+)/)
+            if (match) {
+              const pid = Number(match[1])
+              const valid = Number.isInteger(pid) && pid > 0 && pid !== ownPid ? pid : null
+              if (valid) lastExternalPidMac = valid
+              return resolve(valid)
+            }
+          }
+          resolve(null)
+        })
+        return
+      }
+      const script = `ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; const pid = app ? Number(app.processIdentifier) : 0; pid && pid !== ${ownPid} ? String(pid) : '';`
+      execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 500 }, (err, stdout) => {
+        if (err) return resolve(null)
+        const pid = Number(stdout.trim())
+        const valid = Number.isInteger(pid) && pid > 0 && pid !== ownPid ? pid : null
+        if (valid) lastExternalPidMac = valid
+        resolve(valid)
+      })
     })
   })
 }
@@ -798,8 +802,15 @@ function resolveStandalonePluginLabel(pluginId: string): string {
 }
 
 const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
+const CLIPBOARD_HISTORY_MIN_SIZE = { width: 340, height: 380 }
 const STANDALONE_WORKBENCH_DEFAULT_SIZE = { width: 1120, height: 740 }
 const preferredPluginWindowSizes = new Map<string, { width: number; height: number }>()
+
+function getStandalonePluginMinSize(pluginId: string): { width: number; height: number } {
+  return pluginId === 'builtin.clipboard-history'
+    ? CLIPBOARD_HISTORY_MIN_SIZE
+    : STANDALONE_PLUGIN_MIN_SIZE
+}
 
 function computeStandalonePluginBounds(pluginId: string) {
   const cursor = screen.getCursorScreenPoint()
@@ -955,7 +966,12 @@ function showStandalonePluginWindowOnActiveSpace(
       currentBounds.width > workArea.width ||
       currentBounds.height > workArea.height
     ) {
-      const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(workArea, currentBounds, STANDALONE_PLUGIN_MIN_SIZE, 48)
+      const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(
+        workArea,
+        currentBounds,
+        getStandalonePluginMinSize(entry.pluginId),
+        48
+      )
       entry.win.setMinimumSize(minWidth, minHeight)
       entry.win.setBounds(bounds, false)
     }
@@ -1718,7 +1734,7 @@ function prewarmStandalonePluginStandby(): void {
     return
   }
   const entry = createStandalonePluginEntry(WARM_STANDBY_PLUGIN_ID, true, null)
-  scheduleStandalonePluginRecycling(entry, policy === 'performance' ? 180_000 : 600_000)
+  scheduleStandalonePluginRecycling(entry, policy === 'performance' ? 300_000 : 120_000)
 }
 
 function scheduleStandbyShellReplenish(delayMs = 1_800): void {
@@ -1748,8 +1764,7 @@ function resolveResidentFrequentPluginIds(
   if (policy === 'balanced') {
     return activelyUsed.slice(0, 1)
   }
-  const candidates = activelyUsed.length > 0 ? activelyUsed : [...rawPluginIds]
-  return candidates.slice(0, 2)
+  return activelyUsed.slice(0, 2)
 }
 
 function startStandalonePluginPrewarm(): void {
@@ -1767,7 +1782,7 @@ function startStandalonePluginPrewarm(): void {
 function prewarmPluginOnIntent(id: string): void {
   if (
     isQuitting ||
-    configStore.getMemoryPolicy() === 'eco' ||
+    configStore.getMemoryPolicy() !== 'performance' ||
     memoryManager?.getOsMemoryPressure() !== 'normal'
   ) {
     return
@@ -1852,7 +1867,12 @@ function refreshFrequentPluginWindows(rawPluginIds: readonly string[]): void {
       (entry) => entry.prewarming && Date.now() - entry.lastFocusedAt < 2_000
     )
     const id = pending ? undefined : missing.shift()
-    if (id && frequentStandalonePluginIds.has(id) && !standalonePluginWindows.has(id)) {
+    if (
+      id &&
+      frequentStandalonePluginIds.has(id) &&
+      !standalonePluginWindows.has(id) &&
+      reserveStandalonePluginSlot(undefined, false)
+    ) {
       try {
         createStandalonePluginEntry(id, false, null, true)
       } catch (error) {
@@ -4393,12 +4413,6 @@ function createWindow(): void {
       activeSync?.notifyWindowFocus()
     }
     memoryManager?.cancelBackgroundTrim()
-    if (!startupPluginPrewarmPending) {
-      prewarmStandalonePluginStandby()
-    }
-    if (pluginStore) {
-      refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
-    }
     globalShortcutManager?.refreshHighPriorityStatus()
   })
   mainWindow.on('blur', () => {
@@ -5084,30 +5098,43 @@ function registerIpcHandlers(): void {
     'clipboard:write-styled',
     async (_e, html: string, text: string, theme: PublishTheme = 'apple', title?: string) => {
       const db = activeDb
+      const preloadedDataUrls = new Map<string, string>()
+      if (db && html) {
+        const srcRe = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/gi
+        const refs = new Set<string>()
+        let m: RegExpExecArray | null
+        while ((m = srcRe.exec(html)) !== null) {
+          const rawSrc = (m[1] ?? m[2] ?? '').trim()
+          if (rawSrc && !/^https?:\/\//i.test(rawSrc) && !/^data:image\//i.test(rawSrc)) {
+            const rel = normalizeVaultAssetRef(rawSrc)
+            if (rel) refs.add(rel)
+          }
+        }
+        await Promise.all(
+          [...refs].map(async (relPath) => {
+            try {
+              const absPath = resolveVaultAssetPath(db.paths.root, relPath)
+              if (!absPath) return
+              const stat = await fs.promises.stat(absPath)
+              if (stat.size <= 20 * 1024 * 1024) {
+                const ext = path.extname(absPath).slice(1).toLowerCase()
+                const mime = mimeTypeFromExt(ext)
+                const buf = await fs.promises.readFile(absPath)
+                preloadedDataUrls.set(relPath, `data:${mime};base64,${buf.toString('base64')}`)
+              }
+            } catch {
+              // ignore broken/missing local asset
+            }
+          })
+        )
+      }
       const resolvePublishImg = (rawSrc: string): string | null => {
         const trimmed = rawSrc.trim()
         if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
           return trimmed
         }
         const relPath = normalizeVaultAssetRef(trimmed)
-        if (db && relPath) {
-          try {
-            const absPath = resolveVaultAssetPath(db.paths.root, relPath)
-            if (absPath && fs.existsSync(absPath)) {
-              const stat = fs.statSync(absPath)
-              if (stat.size <= 20 * 1024 * 1024) {
-                const ext = path.extname(absPath).slice(1).toLowerCase()
-                const mime = mimeTypeFromExt(ext)
-                const b64 = fs.readFileSync(absPath).toString('base64')
-                return `data:${mime};base64,${b64}`
-              }
-            }
-          } catch {
-            // Fall back to removing broken local reference
-          }
-          return null
-        }
-        return null
+        return relPath ? (preloadedDataUrls.get(relPath) ?? null) : null
       }
       const [{ sanitizeNoteHtml }, { buildStyledPublishHtml }] = await Promise.all([
         loadNoteHtml(),
@@ -5216,12 +5243,15 @@ function registerIpcHandlers(): void {
       filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return []
+    const files = await Promise.all(
+      res.filePaths.map(async (fp) => ({
+        name: path.basename(fp),
+        buf: await fs.promises.readFile(fp)
+      }))
+    )
     return runDbWrite(() => {
       const db = requireSameDb(initialDb)
-      const saved = res.filePaths.map((fp) => {
-        const buf = fs.readFileSync(fp)
-        return db.saveAttachmentBuffer(buf, path.basename(fp))
-      })
+      const saved = files.map(({ name, buf }) => db.saveAttachmentBuffer(buf, name))
       activeSync?.notifyLocalChange()
       return saved
     })
@@ -6861,7 +6891,8 @@ function registerIpcHandlers(): void {
     clipboardHistoryService?.recordImageDataUrl(dataUrl)
     return true
   })
-  handle('clipboard-history:get-state', () => {
+  handle('clipboard-history:get-state', async () => {
+    await clipboardHistoryService?.awaitPendingSync(120)
     return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
   })
   handle('clipboard-history:get-image', (_e, id: string) => {
@@ -7358,6 +7389,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     revealStandalonePluginWindowIfReady(entry)
     deliverStandalonePluginEdit(entry)
     deliverStandalonePluginInitialText(entry)
+    deliverStandalonePluginHandoff(entry)
   })
   ipcMain.on('plugin-window:load-error', (e, detail: string) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
@@ -7392,7 +7424,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       const prevAvail = getPluginNoteAvailability()
       const currentVault = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
       if (typeof vaultPath === 'string' && currentVault === vaultPath && typeof noteId === 'string' && noteId) {
-        const dbNote = activeDb!.getNote(noteId)
+        const dbNote = activeDb!.getNoteTargetMeta(noteId)
         if (dbNote && !dbNote.isDeleted) {
           pluginWriteback.setActiveTarget(
             {
@@ -7466,6 +7498,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     return screenshotService
   }
   handle('screenshot:get-state', () => requireScreenshot().getState())
+  handle('screenshot:get-config', () => requireScreenshot().getConfig())
   handle(
     'screenshot:update-config',
     (
@@ -8408,11 +8441,7 @@ app.whenReady().then(async () => {
     clampWindowToDisplay(mainWindow, { width: 960, height: 620 }, 16)
     for (const entry of standalonePluginWindows.values()) {
       if (!entry.hidden) {
-        const minSize =
-          entry.pluginId === 'builtin.clipboard-history'
-            ? { width: 340, height: 380 }
-            : STANDALONE_PLUGIN_MIN_SIZE
-        clampWindowToDisplay(entry.win, minSize, 48)
+        clampWindowToDisplay(entry.win, getStandalonePluginMinSize(entry.pluginId), 48)
       }
     }
     if (!widgetWindow || widgetWindow.isDestroyed()) return

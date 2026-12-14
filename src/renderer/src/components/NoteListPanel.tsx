@@ -479,6 +479,35 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
     const [keyboardFolderId, setKeyboardFolderId] = useState<string | null>(null)
     const [kbNav, setKbNav] = useState(false)
+    // Progressive rendering cap for large flat note lists (500-2000+ notes) to avoid multi-thousand DOM dumps
+    const [flatVisibleLimit, setFlatVisibleLimit] = useState(120)
+    useEffect(() => {
+      setFlatVisibleLimit(120)
+    }, [selection, filterText, effectiveQuickFilter, sortBy])
+    useEffect(() => {
+      const targetId = keyboardNoteId ?? selectedNoteId
+      if (!targetId || isTreeView) return
+      const idx = visibleIds.indexOf(targetId)
+      if (idx >= flatVisibleLimit - 12) {
+        setFlatVisibleLimit((prev) => Math.max(prev, idx + 80))
+      }
+    }, [keyboardNoteId, selectedNoteId, isTreeView, visibleIds, flatVisibleLimit])
+    const visibleGroupedNotes = useMemo(() => {
+      if (displayedNotes.length <= flatVisibleLimit) return groupedNotes
+      let remaining = flatVisibleLimit
+      const sliced: typeof groupedNotes = []
+      for (const group of groupedNotes) {
+        if (remaining <= 0) break
+        if (group.notes.length <= remaining) {
+          sliced.push(group)
+          remaining -= group.notes.length
+        } else {
+          sliced.push({ ...group, notes: group.notes.slice(0, remaining) })
+          remaining = 0
+        }
+      }
+      return sliced
+    }, [groupedNotes, displayedNotes.length, flatVisibleLimit])
     const setFolderCursor = (id: string) => {
       setKeyboardFolderId(id)
       setKeyboardNoteId(null)
@@ -1109,6 +1138,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               else if (event.clientY > bounds.bottom - 40) event.currentTarget.scrollTop += 12
             }}
             onKeyDown={handleListKeyDown}
+            onScroll={(e) => {
+              if (isTreeView || flatVisibleLimit >= displayedNotes.length) return
+              const el = e.currentTarget
+              if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+                setFlatVisibleLimit((prev) => Math.min(displayedNotes.length, prev + 120))
+              }
+            }}
             aria-busy={notesLoading}
             className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
           >
@@ -1250,7 +1286,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               />
             ) : (
               <div className="pt-0.5">
-                {groupedNotes.map(group => (
+                {visibleGroupedNotes.map(group => (
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
                     {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}
                     {group.notes.map(note => {

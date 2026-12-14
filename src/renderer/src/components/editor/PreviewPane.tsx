@@ -179,10 +179,11 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         setRendered(next)
         return
       }
+      const delayMs = note.contentMd.length > 12_000 ? 110 : 32
       const timer = setTimeout(() => {
         if (renderVersionRef.current !== version || noteIdRef.current !== next.noteId) return
         setRendered(next)
-      }, 24)
+      }, delayMs)
       return () => {
         clearTimeout(timer)
       }
@@ -600,7 +601,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           />
         ) : (
           <div className={`mv-document-content ${isSplit ? '' : 'mv-document-column'}`}>
-            <article key={note.id} className="markdown-preview">
+            <article key={note.id} className="markdown-preview" data-version-key={previewResult.versionKey}>
               {previewResult.chunks.map((chunk) => (
                 <PreviewChunk key={`${note.id}:${chunk.key}`} html={chunk.html} />
               ))}

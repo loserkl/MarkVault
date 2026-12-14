@@ -153,6 +153,7 @@ function NotePreview({ note, query, folderName }: { note: Note; query: string; f
 }
 
 let cachedQuickSearchNotes: NoteSummary[] = []
+let cachedQuickSearchFetchedAt = 0
 
 registerMemoryCache({
   id: 'quick-search-notes',
@@ -163,6 +164,7 @@ registerMemoryCache({
   }),
   trim: () => {
     cachedQuickSearchNotes = []
+    cachedQuickSearchFetchedAt = 0
   }
 })
 
@@ -182,6 +184,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const [search, setSearch] = useState<{ query: string; results: SearchResult[]; failed: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
+  const [visibleRowLimit, setVisibleRowLimit] = useState(60)
   const [preview, setPreview] = useState<{ key: string; note: Note | null; failed?: boolean } | null>(null)
   const [wide, setWide] = useState(() => window.innerWidth >= 900)
   const sequence = useRef(0)
@@ -245,22 +248,29 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
   useEffect(() => {
     if (!open) return
+    setVisibleRowLimit(60)
     let alive = true
-    void window.api.listNotes({}).then((notes) => {
-      if (alive) {
-        cachedQuickSearchNotes = notes
-        setAllNotes(notes)
-      }
-    }).catch(() => {
-      if (alive && cachedQuickSearchNotes.length === 0) setAllNotes([])
-    })
+    const now = Date.now()
+    if (cachedQuickSearchNotes.length === 0 || now - cachedQuickSearchFetchedAt > 1500) {
+      void window.api.listNotes({}).then((notes) => {
+        if (alive) {
+          cachedQuickSearchNotes = notes
+          cachedQuickSearchFetchedAt = Date.now()
+          setAllNotes(notes)
+        }
+      }).catch(() => {
+        if (alive && cachedQuickSearchNotes.length === 0) setAllNotes([])
+      })
+    } else if (allNotes !== cachedQuickSearchNotes) {
+      setAllNotes(cachedQuickSearchNotes)
+    }
     const resize = () => setWide(window.innerWidth >= 900)
     window.addEventListener('resize', resize)
     return () => {
       alive = false
       window.removeEventListener('resize', resize)
     }
-  }, [open])
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const request = ++sequence.current
@@ -430,6 +440,18 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       case 'folder': onSelectFolder(selected.folder.id); break
     }
   }
+  const executeRef = useRef(execute)
+  executeRef.current = execute
+  // Reset progressive render window whenever query/filter changes
+  useEffect(() => {
+    setVisibleRowLimit(60)
+  }, [queryKey])
+  // Auto-expand render window if keyboard navigation approaches current limit
+  useEffect(() => {
+    if (activeIndex + 10 >= visibleRowLimit && visibleRowLimit < rows.length) {
+      setVisibleRowLimit((prev) => Math.min(rows.length, prev + 60))
+    }
+  }, [activeIndex, visibleRowLimit, rows.length])
   // Complete any Enter pressed while a debounced/async search was in flight once that exact query settles
   useEffect(() => {
     if (!open || searching || currentSearch?.failed) return
@@ -437,9 +459,13 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     if (!armed) return
     const target = rows[Math.min(activeIndex, Math.max(0, rows.length - 1))]
     if (target) {
-      execute(target, armed.payload.newTab)
+      executeRef.current(target, armed.payload.newTab)
     }
-  })
+  }, [open, searching, currentSearch?.failed, queryKey, rows, activeIndex])
+  const visibleRows = useMemo(
+    () => (rows.length > visibleRowLimit ? rows.slice(0, visibleRowLimit) : rows),
+    [rows, visibleRowLimit]
+  )
   const clearInput = () => { enterGuardRef.current.cancel(); setQuery(''); setActiveIndex(0); inputRef.current?.focus() }
   const handleKey = (event: React.KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -567,13 +593,19 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         <div className="flex min-h-0 flex-1">
           <div
             ref={listRef}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              if (visibleRowLimit < rows.length && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
+                setVisibleRowLimit((prev) => Math.min(rows.length, prev + 60))
+              }
+            }}
             className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain px-2 py-2"
           >
             {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <Button variant="link" size="sm" onClick={() => setRetry((value) => value + 1)}>重试</Button></div>}
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
-            {rows.map((item, index) => <React.Fragment key={item.key}>
-              {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
+            {visibleRows.map((item, index) => <React.Fragment key={item.key}>
+              {index === 0 || visibleRows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
                 onPointerMove={(event) => {
                   if (event.pointerType !== 'touch' && index !== activeIndex && !isScrollingActive()) setActiveIndex(index)

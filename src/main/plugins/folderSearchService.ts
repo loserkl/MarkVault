@@ -124,11 +124,14 @@ interface InFlightBuild {
   tier1Promise: Promise<CompactScopeIndex>
   fullPromise: Promise<CompactScopeIndex>
   startedAt: number
+  generation: number
+  cancel: () => void
 }
 
 const SYSTEM_SCOPE_KEY = '__MARKVAULT_SYSTEM__'
 const scopeCache = new Map<string, CompactScopeIndex>()
 const inFlightBuilds = new Map<string, InFlightBuild>()
+const scopeGenerations = new Map<string, number>()
 let systemIndexEmptyAt = 0
 let cacheSweepTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -149,8 +152,12 @@ function scheduleCacheSweep(): void {
 
 export function clearFolderSearchCache(): number {
   const evicted = scopeCache.size
+  for (const build of inFlightBuilds.values()) {
+    build.cancel()
+  }
   scopeCache.clear()
   inFlightBuilds.clear()
+  scopeGenerations.clear()
   systemIndexEmptyAt = 0
   if (cacheSweepTimer) {
     clearTimeout(cacheSweepTimer)
@@ -473,13 +480,15 @@ function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathR
 interface BuildIndexHandles {
   tier1Promise: Promise<CompactScopeIndex>
   fullPromise: Promise<CompactScopeIndex>
+  cancel: () => void
 }
 
 function startScopeIndexBuild(
   scopeKey: string,
   roots: string[],
   isSystemScope: boolean,
-  budgetMs: number
+  budgetMs: number,
+  isStale: () => boolean = () => false
 ): BuildIndexHandles {
   const names: string[] = []
   const foldedNames: string[] = []
@@ -568,6 +577,7 @@ function startScopeIndexBuild(
   }
 
   let finished = false
+  let cancelled = false
   const finishFull = () => {
     if (finished) return
     finished = true
@@ -579,7 +589,7 @@ function startScopeIndexBuild(
       parents: Int32Array.from(parentList),
       kinds: Uint8Array.from(kindList),
       depths: Uint8Array.from(depthList),
-      complete,
+      complete: cancelled ? false : complete,
       builtAt: Date.now()
     }
     if (!tier1Resolved) {
@@ -589,10 +599,17 @@ function startScopeIndexBuild(
     resolveFull(finalIndex)
   }
 
+  const cancel = () => {
+    if (cancelled) return
+    cancelled = true
+    complete = false
+    finishFull()
+  }
+
   const pump = () => {
-    if (finished) return
+    if (finished || cancelled) return
     while (active1 + active2 + active3 < SCAN_CONCURRENCY) {
-      if (performance.now() >= deadline || names.length >= MAX_CACHE_ENTRIES) {
+      if (cancelled || performance.now() >= deadline || names.length >= MAX_CACHE_ENTRIES) {
         if (hasQueuedDirs()) complete = false
         break
       }
@@ -609,9 +626,9 @@ function startScopeIndexBuild(
         if (!tier1Resolved) {
           tier1Resolved = true
           // Snapshot pure Tier 1 so whole-system searches can return immediately while Tier 2/3 continue in background
-          if (isSystemScope && (head2 < tier2.length || head3 < tier3.length)) {
+          if (!cancelled && isSystemScope && (head2 < tier2.length || head3 < tier3.length)) {
             const t1Snap = snapshot(false)
-            storeCachedScope(t1Snap)
+            if (!isStale()) storeCachedScope(t1Snap)
             resolveTier1(t1Snap)
           }
         }
@@ -691,7 +708,7 @@ function startScopeIndexBuild(
   }
 
   pump()
-  return { tier1Promise, fullPromise }
+  return { tier1Promise, fullPromise, cancel }
 }
 
 function storeCachedScope(index: CompactScopeIndex): void {
@@ -732,7 +749,12 @@ function getOrStartScopeBuild(
 ): { cached?: CompactScopeIndex; inFlight?: InFlightBuild } {
   if (forceRefresh) {
     scopeCache.delete(scopeKey)
-    inFlightBuilds.delete(scopeKey)
+    const prev = inFlightBuilds.get(scopeKey)
+    if (prev) {
+      prev.cancel()
+      inFlightBuilds.delete(scopeKey)
+    }
+    scopeGenerations.set(scopeKey, (scopeGenerations.get(scopeKey) ?? 0) + 1)
   }
 
   const existing = inFlightBuilds.get(scopeKey)
@@ -748,11 +770,16 @@ function getOrStartScopeBuild(
     return { cached }
   }
 
+  const generation = (scopeGenerations.get(scopeKey) ?? 0) + 1
+  scopeGenerations.set(scopeKey, generation)
+  const isStale = () => scopeGenerations.get(scopeKey) !== generation
   const budgetMs = isSystemScope ? SYSTEM_SCAN_BUDGET_MS : FOLDER_SCAN_BUDGET_MS
-  const handles = startScopeIndexBuild(scopeKey, roots, isSystemScope, budgetMs)
+  const handles = startScopeIndexBuild(scopeKey, roots, isSystemScope, budgetMs, isStale)
   const fullPromise = handles.fullPromise
     .then((index) => {
-      storeCachedScope(index)
+      if (!isStale()) {
+        storeCachedScope(index)
+      }
       return index
     })
     .finally(() => {
@@ -764,7 +791,9 @@ function getOrStartScopeBuild(
   const build: InFlightBuild = {
     tier1Promise: handles.tier1Promise,
     fullPromise,
-    startedAt: Date.now()
+    startedAt: Date.now(),
+    generation,
+    cancel: handles.cancel
   }
   inFlightBuilds.set(scopeKey, build)
   return { inFlight: build }

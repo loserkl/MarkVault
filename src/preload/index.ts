@@ -78,6 +78,7 @@ import type {
   ReminderSnoozeResult,
   ReminderUpdatePatch,
   ScreenshotCaptureResult,
+  ScreenshotConfig,
   ScreenshotState,
   SearchResult,
   SyncFlushAckPayload,
@@ -846,6 +847,7 @@ export const api = {
 
   // Screenshot & Screen-Pin Floating Windows
   getScreenshotState: (): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:get-state'),
+  getScreenshotConfig: (): Promise<ScreenshotConfig> => ipcRenderer.invoke('screenshot:get-config'),
   updateScreenshotConfig: (patch: {
     capturePinShortcut?: string
     hideMainWindow?: boolean

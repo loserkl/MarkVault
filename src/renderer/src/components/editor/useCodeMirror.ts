@@ -231,6 +231,7 @@ export function useCodeMirror(params: {
     container: HTMLElement | null
     firstChild: ChildNode | null
     childCount: number
+    versionKey: string
     scrollHeight: number
     clientWidth: number
     items: Array<{ line: number; top: number }>
@@ -238,6 +239,7 @@ export function useCodeMirror(params: {
     container: null,
     firstChild: null,
     childCount: -1,
+    versionKey: '',
     scrollHeight: -1,
     clientWidth: -1,
     items: []
@@ -265,21 +267,25 @@ export function useCodeMirror(params: {
     const topBlock = view.lineBlockAtHeight(scroller.scrollTop)
     const topLine = view.state.doc.lineAt(topBlock.from).number - 1
 
-    const articleEl = previewEl.firstElementChild as HTMLElement | null
+    const articleEl =
+      previewEl.querySelector<HTMLElement>('article.markdown-preview') ??
+      (previewEl.firstElementChild as HTMLElement | null)
     const childCount = articleEl?.childElementCount ?? 0
+    const versionKey = articleEl?.dataset.versionKey ?? ''
     const scrollHeight = previewEl.scrollHeight
     const clientWidth = previewEl.clientWidth
     const cache = cachedSourceLineNodesRef.current
     const cacheStale =
       cache.container !== previewEl ||
-      cache.firstChild !== previewEl.firstChild ||
+      cache.firstChild !== articleEl ||
       cache.childCount !== childCount ||
+      cache.versionKey !== versionKey ||
       cache.scrollHeight !== scrollHeight ||
       cache.clientWidth !== clientWidth
     if (cacheStale) {
       const previewRectTop = previewEl.getBoundingClientRect().top
       const baseScrollTop = previewEl.scrollTop
-      const els = previewEl.querySelectorAll<HTMLElement>('[data-source-line]')
+      const els = (articleEl ?? previewEl).querySelectorAll<HTMLElement>('[data-source-line]')
       const items: Array<{ line: number; top: number }> = []
       for (let i = 0; i < els.length; i++) {
         const el = els[i]
@@ -291,8 +297,9 @@ export function useCodeMirror(params: {
       }
       cachedSourceLineNodesRef.current = {
         container: previewEl,
-        firstChild: previewEl.firstChild,
+        firstChild: articleEl,
         childCount,
+        versionKey,
         scrollHeight,
         clientWidth,
         items
@@ -734,6 +741,7 @@ export function useCodeMirror(params: {
         container: null,
         firstChild: null,
         childCount: -1,
+        versionKey: '',
         scrollHeight: -1,
         clientWidth: -1,
         items: []

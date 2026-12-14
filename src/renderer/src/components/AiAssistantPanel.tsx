@@ -88,6 +88,7 @@ export interface AiSelectionContext {
 export type AiSelectionTarget = AiReplacementTarget
 
 export interface AiAssistantPanelProps {
+  open?: boolean
   recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
   note: Note | null
   isNoteLocked?: boolean
@@ -336,6 +337,7 @@ function fromStoredMessages(list: AiStoredMessage[]): UiMessage[] {
 }
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
+  open = true,
   note,
   isNoteLocked = false,
   recipeRequest,
@@ -387,6 +389,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [editingUserDraft, setEditingUserDraft] = useState('')
 
   const isIncognitoNote = Boolean(isNoteLocked || note?.isLocked)
+  const isPanelVisible = open || wideModalOpen
 
   useEffect(() => {
     if (!note?.id && historyScope === 'note') {
@@ -408,11 +411,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [historyScope, historySearch, note?.id])
 
   useEffect(() => {
+    if (!isPanelVisible) return
     const timer = window.setTimeout(() => {
       void refreshConversations()
     }, historySearch ? 120 : 0)
     return () => window.clearTimeout(timer)
-  }, [refreshConversations, historySearch])
+  }, [isPanelVisible, refreshConversations, historySearch])
 
   useEffect(() => {
     if (!pluginHandoff || pluginHandoff.id === lastHandledPluginHandoffIdRef.current) return
@@ -538,17 +542,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const targetId = bufferedTargetId
       bufferedDelta = ''
       bufferedReasoning = ''
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === targetId
-            ? {
-                ...m,
-                content: chunk ? m.content + chunk : m.content,
-                reasoning: rChunk ? (m.reasoning || '') + rChunk : m.reasoning
-              }
-            : m
-        )
+      const updated = messagesRef.current.map((m) =>
+        m.id === targetId
+          ? {
+              ...m,
+              content: chunk ? m.content + chunk : m.content,
+              reasoning: rChunk ? (m.reasoning || '') + rChunk : m.reasoning
+            }
+          : m
       )
+      messagesRef.current = updated
+      setMessages(updated)
     }
 
     const unsubStream = window.api.onAiStreamEvent((ev: AiStreamEvent) => {
@@ -576,46 +580,44 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }
       } else if (ev.type === 'done') {
         flushDelta()
-        let snapshot: UiMessage[] = []
-        setMessages((prev) => {
-          const next = prev.map((m) =>
-            m.id === targetMsgId
-              ? {
-                  ...m,
-                  content: ev.fullText && !m.content ? ev.fullText : m.content,
-                  reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
-                  elapsedMs: ev.elapsedMs ?? m.elapsedMs,
-                  usage: ev.usage ?? m.usage,
-                  streaming: false
-                }
-              : m
-          )
-          snapshot = next.length > 60 ? next.slice(-60) : next
-          return snapshot
-        })
+        const next = messagesRef.current.map((m) =>
+          m.id === targetMsgId
+            ? {
+                ...m,
+                content: ev.fullText && !m.content ? ev.fullText : m.content,
+                reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
+                elapsedMs: ev.elapsedMs ?? m.elapsedMs,
+                usage: ev.usage ?? m.usage,
+                streaming: false
+              }
+            : m
+        )
+        const snapshot = next.length > 60 ? next.slice(-60) : next
+        messagesRef.current = snapshot
+        setMessages(snapshot)
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
-        window.setTimeout(() => {
-          if (snapshot.length > 0) void persistRef.current(snapshot)
-        }, 0)
+        if (snapshot.length > 0) {
+          void persistRef.current(snapshot)
+        }
       } else if (ev.type === 'error') {
         flushDelta()
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === targetMsgId
-              ? {
-                  ...m,
-                  content: m.content
-                    ? `${m.content}\n\n> ${ev.error || '生成已中断'}`
-                    : ev.error || '调用 AI 失败，请检查模型配置',
-                  elapsedMs: ev.elapsedMs ?? m.elapsedMs,
-                  streaming: false,
-                  error: !m.content
-                }
-              : m
-          )
+        const next = messagesRef.current.map((m) =>
+          m.id === targetMsgId
+            ? {
+                ...m,
+                content: m.content
+                  ? `${m.content}\n\n> ${ev.error || '生成已中断'}`
+                  : ev.error || '调用 AI 失败，请检查模型配置',
+                elapsedMs: ev.elapsedMs ?? m.elapsedMs,
+                streaming: false,
+                error: !m.content
+              }
+            : m
         )
+        messagesRef.current = next
+        setMessages(next)
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
@@ -712,8 +714,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [onToast]
   )
 
-  // Live pre-send disclosure preview (Source · Scope · Actual chars · Local/Remote model)
+  // Live pre-send disclosure preview (skip full-document cursor scan while drawer & studio modal are closed)
   const preSendPreview = useMemo(() => {
+    if (!isPanelVisible) return ''
     if (isNoteLocked) return '受保护笔记已锁定 · 暂不读取正文'
     const cursorCtx = getCursorContext?.() ?? null
     const resolved = resolveAiMaterial({
@@ -734,7 +737,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       })
     }
     return `未附加材料 · ${endpointBadge.label}`
-  }, [activeSelection, endpointBadge.label, getCursorContext, includeNoteContext, isNoteLocked, note?.contentMd, note?.title, noteScope])
+  }, [activeSelection, endpointBadge.label, getCursorContext, includeNoteContext, isNoteLocked, isPanelVisible, note?.contentMd, note?.title, noteScope])
 
   const sendPrompt = useCallback(
     async (
@@ -2210,4 +2213,4 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   )
 }
 
-export default AiAssistantPanel
+export default React.memo(AiAssistantPanel)

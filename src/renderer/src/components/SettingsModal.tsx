@@ -397,13 +397,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const loadGeneralTab = useCallback(
     (force = false) =>
       runDomainLoad('general', 'general', force, async (isCurrent) => {
-        const [al, shot] = await Promise.all([
+        const [al, shotCfg] = await Promise.all([
           window.api.getAutoLaunchSettings().catch(() => null),
-          window.api.getScreenshotState().catch(() => null)
+          window.api.getScreenshotConfig
+            ? window.api.getScreenshotConfig().catch(() => null)
+            : window.api.getScreenshotState().then((s) => s.config).catch(() => null)
         ])
         if (!isCurrent()) return
         if (al) setAutoLaunch(al)
-        if (shot) setKeepInTrayOnClose(Boolean(shot.config.keepInTrayOnClose))
+        if (shotCfg) setKeepInTrayOnClose(Boolean(shotCfg.keepInTrayOnClose))
       }),
     [runDomainLoad]
   )

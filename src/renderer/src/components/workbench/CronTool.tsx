@@ -147,7 +147,9 @@ export default function CronTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     if (baseTimeInput.trim()) return
-    const timer = window.setInterval(() => setClockTick(Date.now()), 30_000)
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setClockTick(Date.now())
+    }, 30_000)
     return () => window.clearInterval(timer)
   }, [baseTimeInput])
 

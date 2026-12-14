@@ -212,9 +212,18 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }, [isWindowVisible])
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000)
+    if (!isWindowVisible) return
+    setNowTick(Date.now())
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setNowTick(Date.now())
+    }, 30_000)
     return () => {
       window.clearInterval(timer)
+    }
+  }, [isWindowVisible])
+
+  useEffect(() => {
+    return () => {
       if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
     }
   }, [])
@@ -247,9 +256,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [viewStyle, autoCloseOnCopy, autoPasteOnCopy])
 
+  const lastShortcutSyncAtRef = useRef(0)
   useEffect(() => {
+    if (!isWindowVisible) return
     let live = true
-    const syncShortcutAndAccessibility = () => {
+    const syncShortcutAndAccessibility = (force = false) => {
+      const now = Date.now()
+      if (!force && now - lastShortcutSyncAtRef.current < 250) return
+      lastShortcutSyncAtRef.current = now
       void window.api
         .getGlobalShortcuts?.()
         .then((state) => {
@@ -264,16 +278,21 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         })
         .catch(() => undefined)
     }
-    syncShortcutAndAccessibility()
-    window.addEventListener('focus', syncShortcutAndAccessibility)
+    syncShortcutAndAccessibility(true)
+    const onFocus = () => syncShortcutAndAccessibility(false)
+    window.addEventListener('focus', onFocus)
     return () => {
       live = false
-      window.removeEventListener('focus', syncShortcutAndAccessibility)
+      window.removeEventListener('focus', onFocus)
     }
-  }, [revealSeq, isStandalone, autoCloseOnCopy, autoPasteOnCopy])
+  }, [isWindowVisible, revealSeq, isStandalone, autoCloseOnCopy, autoPasteOnCopy])
 
-  // Sync live with always-on main-process ClipboardHistoryService
+  const hasInitialSyncRef = useRef(false)
+  // Sync live with always-on main-process ClipboardHistoryService only while visible (zero hidden IPC churn),
+  // while still hydrating once on mount so prewarmed windows reach Frame-0 ready immediately.
   useEffect(() => {
+    if (!isWindowVisible && hasInitialSyncRef.current) return
+    hasInitialSyncRef.current = true
     let live = true
     let receivedUpdate = false
     const applyState = (state: { monitoring: boolean; items: BackgroundClipboardEntry[] }) => {
@@ -288,10 +307,12 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       })
       onContentReady?.()
     }
-    const off = window.api.onClipboardHistoryChanged((state) => {
-      receivedUpdate = true
-      applyState(state)
-    })
+    const off = isWindowVisible
+      ? window.api.onClipboardHistoryChanged((state) => {
+          receivedUpdate = true
+          applyState(state)
+        })
+      : undefined
     void window.api
       .getClipboardHistoryState()
       .then((state) => { if (!receivedUpdate) applyState(state) })
@@ -302,14 +323,54 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       })
     return () => {
       live = false
-      off()
+      off?.()
     }
-  }, [onContentReady])
+  }, [isWindowVisible, revealSeq, onContentReady])
 
-  const classified = useMemo(
-    () => items.map((item) => ({ item, smartKind: classifyItem(item) })),
-    [items]
-  )
+  const smartKindCacheRef = useRef<Map<string, SmartKind>>(new Map())
+  const classified = useMemo(() => {
+    const cache = smartKindCacheRef.current
+    const nextCache = new Map<string, SmartKind>()
+    const list = items.map((item) => {
+      const key = `${item.id}:${item.savedAt}:${item.value.length}`
+      let smartKind = cache.get(key)
+      if (!smartKind) {
+        smartKind = classifyItem(item)
+      }
+      nextCache.set(key, smartKind)
+      return { item, smartKind }
+    })
+    smartKindCacheRef.current = nextCache
+    return list
+  }, [items])
+
+  const filterChipDefs = useMemo(() => {
+    let pinned = 0
+    let text = 0
+    let image = 0
+    let url = 0
+    let color = 0
+    let json = 0
+    for (const { item, smartKind } of classified) {
+      if (item.pinned) pinned++
+      if (item.kind === 'text') text++
+      else image++
+      if (smartKind === 'url') url++
+      else if (smartKind === 'color') color++
+      else if (smartKind === 'json') json++
+    }
+    return (
+      [
+        ['all', '全部', items.length],
+        ['pinned', '置顶', pinned],
+        ['text', '文本', text],
+        ['image', '图片', image],
+        ['url', '链接', url],
+        ['color', '颜色', color],
+        ['json', 'JSON', json]
+      ] as const
+    ).filter(([mode, , cnt]) => mode === 'all' || mode === 'pinned' || mode === 'text' || mode === 'image' || cnt > 0)
+  }, [classified, items.length])
 
   const visible = useMemo(() => {
     const kw = query.trim().toLowerCase()
@@ -725,19 +786,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         onValueChange={setQuery}
       />
       <div className="flex items-center gap-1 flex-wrap">
-        {(
-          [
-            ['all', '全部', items.length],
-            ['pinned', '置顶', items.filter((i) => i.pinned).length],
-            ['text', '文本', items.filter((i) => i.kind === 'text').length],
-            ['image', '图片', items.filter((i) => i.kind === 'image').length],
-            ['url', '链接', classified.filter((c) => c.smartKind === 'url').length],
-            ['color', '颜色', classified.filter((c) => c.smartKind === 'color').length],
-            ['json', 'JSON', classified.filter((c) => c.smartKind === 'json').length]
-          ] as const
-        )
-          .filter(([mode, , cnt]) => mode === 'all' || mode === 'pinned' || mode === 'text' || mode === 'image' || cnt > 0)
-          .map(([mode, label, cnt]) => (
+        {filterChipDefs.map(([mode, label, cnt]) => (
             <FilterChip key={mode} active={filterMode === mode} count={cnt} onClick={() => setFilterMode(mode)}>
               {label}
             </FilterChip>

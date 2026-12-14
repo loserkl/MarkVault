@@ -118,19 +118,48 @@ export function toAiConversationSummary(conv: AiConversationRecord): AiConversat
   }
 }
 
-function readAllConversations(storeDir: string): AiConversationRecord[] {
+const HISTORY_CACHE = new Map<
+  string,
+  { mtimeMs: number; size: number; records: AiConversationRecord[] }
+>()
+const MAX_CACHED_STORES = 6
+
+function getCachedOrReadConversations(storeDir: string): AiConversationRecord[] {
   const filePath = getHistoryFilePath(storeDir)
-  if (!fs.existsSync(filePath)) return []
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(filePath)
+  } catch {
+    HISTORY_CACHE.delete(filePath)
+    return []
+  }
+  const cached = HISTORY_CACHE.get(filePath)
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.records
+  }
   try {
     const raw = fs.readFileSync(filePath, 'utf8')
     const parsed = JSON.parse(raw) as { conversations?: unknown }
-    if (!Array.isArray(parsed?.conversations)) return []
-    return parsed.conversations
-      .map(sanitizeConversation)
-      .filter((c): c is AiConversationRecord => c !== null)
+    const records = Array.isArray(parsed?.conversations)
+      ? parsed.conversations
+          .map(sanitizeConversation)
+          .filter((c): c is AiConversationRecord => c !== null)
+      : []
+    HISTORY_CACHE.delete(filePath)
+    HISTORY_CACHE.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, records })
+    while (HISTORY_CACHE.size > MAX_CACHED_STORES) {
+      const oldest = HISTORY_CACHE.keys().next().value
+      if (oldest !== undefined) HISTORY_CACHE.delete(oldest)
+      else break
+    }
+    return records
   } catch {
     return []
   }
+}
+
+function readAllConversations(storeDir: string): AiConversationRecord[] {
+  return getCachedOrReadConversations(storeDir)
 }
 
 function sortConversations(list: AiConversationRecord[]): AiConversationRecord[] {
@@ -145,6 +174,7 @@ function writeAllConversationsAtomic(storeDir: string, conversations: AiConversa
   const targetPath = getHistoryFilePath(storeDir)
   const bounded = sortConversations(conversations).slice(0, MAX_CONVERSATIONS)
   if (bounded.length === 0) {
+    HISTORY_CACHE.delete(targetPath)
     try {
       if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath)
     } catch {
@@ -157,6 +187,13 @@ function writeAllConversationsAtomic(storeDir: string, conversations: AiConversa
   try {
     fs.writeFileSync(tmpPath, JSON.stringify({ version: 1, conversations: bounded }), 'utf8')
     fs.renameSync(tmpPath, targetPath)
+    try {
+      const st = fs.statSync(targetPath)
+      HISTORY_CACHE.delete(targetPath)
+      HISTORY_CACHE.set(targetPath, { mtimeMs: st.mtimeMs, size: st.size, records: bounded })
+    } catch {
+      HISTORY_CACHE.delete(targetPath)
+    }
   } finally {
     try {
       if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath)
@@ -216,7 +253,7 @@ export function updateAiConversationMeta(
   id: string,
   patch: { title?: string; pinned?: boolean }
 ): AiConversationSummary | null {
-  const all = readAllConversations(storeDir)
+  const all = [...readAllConversations(storeDir)]
   const idx = all.findIndex((c) => c.id === id)
   if (idx < 0) return null
   const prev = all[idx]

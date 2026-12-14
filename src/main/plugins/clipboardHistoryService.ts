@@ -69,6 +69,10 @@ export class ClipboardHistoryService {
   private suppressFingerprints = new Set<string>()
   private suppressUntil = 0
   private saveTimer: NodeJS.Timeout | null = null
+  private pendingSyncPromise: Promise<BackgroundClipboardEntry | null> | null = null
+  private saveInFlight = false
+  private savePendingAgain = false
+  private diskBlobStatsCache: { count: number; bytes: number } | null = null
   private polling = false
   private stopped = false
 
@@ -171,23 +175,29 @@ export class ClipboardHistoryService {
     }
     let diskBlobCount = 0
     let diskBlobBytes = 0
-    try {
-      if (fs.existsSync(this.blobDir)) {
-        for (const name of fs.readdirSync(this.blobDir)) {
-          if (name.endsWith('.tmp')) continue
-          try {
-            const st = fs.statSync(path.join(this.blobDir, name))
-            if (st.isFile()) {
-              diskBlobCount += 1
-              diskBlobBytes += st.size
+    if (this.diskBlobStatsCache) {
+      diskBlobCount = this.diskBlobStatsCache.count
+      diskBlobBytes = this.diskBlobStatsCache.bytes
+    } else {
+      try {
+        if (fs.existsSync(this.blobDir)) {
+          for (const name of fs.readdirSync(this.blobDir)) {
+            if (name.endsWith('.tmp')) continue
+            try {
+              const st = fs.statSync(path.join(this.blobDir, name))
+              if (st.isFile()) {
+                diskBlobCount += 1
+                diskBlobBytes += st.size
+              }
+            } catch {
+              // ignore concurrent unlink
             }
-          } catch {
-            // ignore concurrent unlink
           }
         }
+      } catch {
+        // ignore disk read error
       }
-    } catch {
-      // ignore disk read error
+      this.diskBlobStatsCache = { count: diskBlobCount, bytes: diskBlobBytes }
     }
     return {
       itemCount: this.items.length,
@@ -392,9 +402,28 @@ export class ClipboardHistoryService {
     return true
   }
 
-  /** Lightweight incremental sync when opening Clipboard History (zero redundant image re-encoding). */
+  /** Lightweight incremental sync when opening Clipboard History (coalesces concurrent calls). */
   async syncNow(): Promise<BackgroundClipboardEntry | null> {
-    return this.pollOnce(false)
+    if (this.pendingSyncPromise) {
+      return this.pendingSyncPromise
+    }
+    const p = this.pollOnce(false).finally(() => {
+      if (this.pendingSyncPromise === p) {
+        this.pendingSyncPromise = null
+      }
+    })
+    this.pendingSyncPromise = p
+    return p
+  }
+
+  /** Wait briefly for an in-flight syncNow() so initial popup state never jumps after open. */
+  async awaitPendingSync(timeoutMs = 120): Promise<void> {
+    const p = this.pendingSyncPromise
+    if (!p) return
+    await Promise.race([
+      p.catch(() => null),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
+    ])
   }
 
   async captureNow(): Promise<BackgroundClipboardEntry | null> {
@@ -565,6 +594,7 @@ export class ClipboardHistoryService {
         return false
       }
       this.blobMeta.set(fingerprint, { ext, byteLength: verified.byteLength })
+      this.diskBlobStatsCache = null
       this.retentionCharsByFingerprint.set(
         fingerprint,
         Math.max(
@@ -625,6 +655,43 @@ export class ClipboardHistoryService {
             fs.unlinkSync(path.join(this.blobDir, name))
             this.blobMeta.delete(fp)
             this.retentionCharsByFingerprint.delete(fp)
+            this.diskBlobStatsCache = null
+          } catch {
+            // ignore unlink race
+          }
+        }
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+
+  private async pruneOrphanBlobsAsync(persistedOnly = false): Promise<void> {
+    try {
+      let names: string[]
+      try {
+        names = await fs.promises.readdir(this.blobDir)
+      } catch {
+        return
+      }
+      const protectedFingerprints = new Set<string>(this.lastPersistedImageFingerprints)
+      if (!persistedOnly) {
+        for (const item of this.items) {
+          if (item.kind === 'image') {
+            protectedFingerprints.add(item.fingerprint)
+          }
+        }
+      }
+      for (const name of names) {
+        if (name.endsWith('.tmp')) continue
+        const dotIdx = name.lastIndexOf('.')
+        const fp = dotIdx > 0 ? name.slice(0, dotIdx) : name
+        if (!protectedFingerprints.has(fp)) {
+          try {
+            await fs.promises.unlink(path.join(this.blobDir, name))
+            this.blobMeta.delete(fp)
+            this.retentionCharsByFingerprint.delete(fp)
+            this.diskBlobStatsCache = null
           } catch {
             // ignore unlink race
           }
@@ -1087,38 +1154,86 @@ export class ClipboardHistoryService {
     }
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
-      if (this.saveToDiskSync()) {
-        this.pruneOrphanBlobsSync()
-      }
+      if (this.stopped) return
+      void this.flushAsyncSave()
     }, 600)
+    this.saveTimer.unref?.()
+  }
+
+  private buildPersistedPayload(): { payload: PersistedClipboardFile; persisted: BackgroundClipboardEntry[] } {
+    const persisted: BackgroundClipboardEntry[] = []
+    let chars = 0
+    let unpinnedImages = 0
+    for (const item of this.items) {
+      const itemChars = this.getEntryRetentionChars(item)
+      if (item.kind === 'image' && !item.pinned) {
+        if (unpinnedImages >= MAX_PERSIST_UNPINNED_IMAGES) {
+          continue
+        }
+        if (chars + itemChars > MAX_PERSIST_CHARS) {
+          continue
+        }
+        unpinnedImages++
+      }
+      chars += itemChars
+      persisted.push(item)
+    }
+    return {
+      persisted,
+      payload: {
+        version: 1,
+        monitoring: this.monitoring,
+        items: persisted
+      }
+    }
+  }
+
+  private async flushAsyncSave(): Promise<void> {
+    if (this.saveInFlight) {
+      this.savePendingAgain = true
+      return
+    }
+    this.saveInFlight = true
+    try {
+      const ok = await this.saveToDiskAsync()
+      if (ok && !this.stopped) {
+        await this.pruneOrphanBlobsAsync()
+      }
+    } finally {
+      this.saveInFlight = false
+      if (this.savePendingAgain && !this.stopped && this.dirty) {
+        this.savePendingAgain = false
+        void this.flushAsyncSave()
+      }
+    }
+  }
+
+  private async saveToDiskAsync(): Promise<boolean> {
+    const tmp = `${this.filePath}.${process.pid}.${++this.tmpSeq}.tmp`
+    try {
+      const { payload, persisted } = this.buildPersistedPayload()
+      await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true })
+      await fs.promises.writeFile(tmp, JSON.stringify(payload), 'utf8')
+      await fs.promises.rename(tmp, this.filePath)
+      this.lastPersistedImageFingerprints = new Set(
+        persisted.filter((i) => i.kind === 'image').map((i) => i.fingerprint)
+      )
+      this.dirty = false
+      return true
+    } catch {
+      try {
+        await fs.promises.unlink(tmp)
+      } catch {
+        // ignore temp cleanup failure
+      }
+      return false
+    }
   }
 
   private saveToDiskSync(): boolean {
     const tmp = `${this.filePath}.${process.pid}.${++this.tmpSeq}.tmp`
     try {
-      // Persist all text items, all pinned items, and up to 10 most recent unpinned images within original-size char budget
-      const persisted: BackgroundClipboardEntry[] = []
-      let chars = 0
-      let unpinnedImages = 0
-      for (const item of this.items) {
-        const itemChars = this.getEntryRetentionChars(item)
-        if (item.kind === 'image' && !item.pinned) {
-          if (unpinnedImages >= MAX_PERSIST_UNPINNED_IMAGES) {
-            continue
-          }
-          if (chars + itemChars > MAX_PERSIST_CHARS) {
-            continue
-          }
-          unpinnedImages++
-        }
-        chars += itemChars
-        persisted.push(item)
-      }
-      const payload: PersistedClipboardFile = {
-        version: 1,
-        monitoring: this.monitoring,
-        items: persisted
-      }
+      const { payload, persisted } = this.buildPersistedPayload()
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true })
       fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8')
       fs.renameSync(tmp, this.filePath)

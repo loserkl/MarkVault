@@ -239,6 +239,12 @@ export class VaultDatabase {
   private closed = false
   private periodicBackupPending = false
   private pendingFtsRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingFtsDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private cleanShutdownSentinel: {
+    working?: { mtimeMs: number; size: number }
+    history?: { mtimeMs: number; size: number }
+    search?: { mtimeMs: number; size: number }
+  } | null = null
 
   private prep(sql: string): Database.Statement {
     const cached = this.stmtCache.get(sql)
@@ -299,6 +305,80 @@ export class VaultDatabase {
     this.openDatabases(Boolean(options?.deferStartupBackup))
   }
 
+  private getCleanShutdownPath(): string {
+    return path.join(this.paths.localDir, '.clean-shutdown.json')
+  }
+
+  private consumeCleanShutdownSentinel(): void {
+    this.cleanShutdownSentinel = null
+    const sentinelPath = this.getCleanShutdownPath()
+    if (!fs.existsSync(sentinelPath)) return
+    try {
+      const raw = fs.readFileSync(sentinelPath, 'utf8')
+      const parsed = JSON.parse(raw) as typeof this.cleanShutdownSentinel
+      if (parsed && typeof parsed === 'object') {
+        this.cleanShutdownSentinel = parsed
+      }
+    } catch {
+      this.cleanShutdownSentinel = null
+    } finally {
+      // Consume immediately so a crash/power-loss before clean close always triggers full quick_check on next launch
+      try {
+        fs.unlinkSync(sentinelPath)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private isVerifiedCleanDb(
+    filePath: string,
+    recorded?: { mtimeMs: number; size: number }
+  ): boolean {
+    if (!recorded || !Number.isFinite(recorded.mtimeMs) || !Number.isFinite(recorded.size)) {
+      return false
+    }
+    try {
+      const st = fs.statSync(filePath)
+      if (st.mtimeMs !== recorded.mtimeMs || st.size !== recorded.size) {
+        return false
+      }
+      // If a non-empty WAL exists, run full quick_check to ensure clean recovery
+      const walPath = `${filePath}-wal`
+      if (fs.existsSync(walPath) && fs.statSync(walPath).size > 0) {
+        return false
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private writeCleanShutdownSentinel(): void {
+    try {
+      const snap = (filePath: string): { mtimeMs: number; size: number } | undefined => {
+        try {
+          if (!fs.existsSync(filePath)) return undefined
+          const walPath = `${filePath}-wal`
+          if (fs.existsSync(walPath) && fs.statSync(walPath).size > 0) return undefined
+          const st = fs.statSync(filePath)
+          return { mtimeMs: st.mtimeMs, size: st.size }
+        } catch {
+          return undefined
+        }
+      }
+      const payload = {
+        working: snap(this.paths.workingDb),
+        history: snap(this.paths.historyDb),
+        search: snap(this.paths.searchDb)
+      }
+      fs.mkdirSync(this.paths.localDir, { recursive: true })
+      fs.writeFileSync(this.getCleanShutdownPath(), JSON.stringify(payload), 'utf8')
+    } catch {
+      // best effort
+    }
+  }
+
   private ensureVaultLayout(): void {
     this.assertSafeVaultLayout()
     fs.mkdirSync(this.paths.root, { recursive: true })
@@ -311,9 +391,14 @@ export class VaultDatabase {
       fs.writeFileSync(this.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
     }
 
-    // Self-healing guard: if working.sqlite exists but fails SQLite quick_check (e.g. sudden power loss),
-    // quarantine it safely (never delete!) and auto-recover from verified snapshot or rolling backups.
-    if (fs.existsSync(this.paths.workingDb)) {
+    this.consumeCleanShutdownSentinel()
+
+    // Self-healing guard: if working.sqlite exists and was not cleanly closed (or changed externally),
+    // run SQLite quick_check; if corrupted, quarantine safely (never delete!) and auto-recover.
+    if (
+      fs.existsSync(this.paths.workingDb) &&
+      !this.isVerifiedCleanDb(this.paths.workingDb, this.cleanShutdownSentinel?.working)
+    ) {
       const check = verifySqliteFile(this.paths.workingDb, false)
       if (!check.ok) {
         const quarantine = path.join(
@@ -412,7 +497,11 @@ export class VaultDatabase {
 
     // Dedicated local history DB for non-rebuildable note_versions and sync_logs (isolated from FTS cache self-heal)
     try {
-      if (fs.existsSync(this.paths.historyDb) && !verifySqliteFile(this.paths.historyDb, false).ok) {
+      if (
+        fs.existsSync(this.paths.historyDb) &&
+        !this.isVerifiedCleanDb(this.paths.historyDb, this.cleanShutdownSentinel?.history) &&
+        !verifySqliteFile(this.paths.historyDb, false).ok
+      ) {
         const stamp = Date.now()
         for (const suffix of ['', '-wal', '-shm']) {
           const p = this.paths.historyDb + suffix
@@ -441,7 +530,11 @@ export class VaultDatabase {
       this.historyDb.exec(HISTORY_DB_SCHEMA_SQL)
 
       // Self-heal search_fts.sqlite if ever corrupted (pure derived FTS index; never touches history.sqlite)
-      if (fs.existsSync(this.paths.searchDb) && !verifySqliteFile(this.paths.searchDb, false).ok) {
+      if (
+        fs.existsSync(this.paths.searchDb) &&
+        !this.isVerifiedCleanDb(this.paths.searchDb, this.cleanShutdownSentinel?.search) &&
+        !verifySqliteFile(this.paths.searchDb, false).ok
+      ) {
         for (const suffix of ['', '-wal', '-shm']) {
           const p = this.paths.searchDb + suffix
           if (fs.existsSync(p)) {
@@ -711,6 +804,15 @@ flowchart LR
 
   public close(): void {
     if (this.closed) return
+    if (this.pendingFtsDebounceTimer) {
+      clearTimeout(this.pendingFtsDebounceTimer)
+      this.pendingFtsDebounceTimer = null
+      try {
+        this.flushPendingFtsUpdates()
+      } catch {
+        // best effort flush before close
+      }
+    }
     this.closed = true
     if (this.pendingFtsRetryTimer) {
       clearTimeout(this.pendingFtsRetryTimer)
@@ -719,20 +821,24 @@ flowchart LR
     this.stmtCache.clear()
     this.searchStmtCache.clear()
     this.historyStmtCache.clear()
+    let allClosedCleanly = true
     try {
       this.db?.close()
     } catch {
-      // ignore
+      allClosedCleanly = false
     }
     try {
       this.searchDb?.close()
     } catch {
-      // ignore
+      allClosedCleanly = false
     }
     try {
       this.historyDb?.close()
     } catch {
-      // ignore
+      allClosedCleanly = false
+    }
+    if (allClosedCleanly) {
+      this.writeCleanShutdownSentinel()
     }
   }
 
@@ -1760,6 +1866,36 @@ flowchart LR
     return this.mapNote(row, this.getTagsForNote(id))
   }
 
+  /** Lightweight metadata-only lookup for plugin writeback tracking (zero content_md or tag join). */
+  public getNoteTargetMeta(id: string): {
+    id: string
+    title: string
+    revision: number
+    isDeleted: boolean
+    isLocked: boolean
+  } | null {
+    const row = this.prep(
+      `SELECT id, title, revision, is_deleted, deleted_at, is_locked FROM notes WHERE id = ?`
+    ).get(id) as
+      | {
+          id: string
+          title: string
+          revision: number
+          is_deleted: number
+          deleted_at: number | null
+          is_locked: number
+        }
+      | undefined
+    if (!row || (row.is_deleted === 1 && row.deleted_at === null)) return null
+    return {
+      id: row.id,
+      title: row.title,
+      revision: row.revision,
+      isDeleted: row.is_deleted === 1,
+      isLocked: row.is_locked === 1
+    }
+  }
+
   private findDuplicateImportedNote(
     title: string | undefined,
     contentMd: string | undefined,
@@ -2129,7 +2265,17 @@ flowchart LR
       ftsEntries.push({ noteId: linkedNoteId, updatedAt: now })
     }
     if (ftsEntries.length > 0) {
-      this.syncPendingFtsAfterCommit(ftsEntries)
+      // Debounce heavy FTS5 trigram rebuilds during rapid typing in large notes (>12KB);
+      // searchNoteIds() and close() always flush pending rows synchronously so search is never stale.
+      if (
+        contentMd.length > 12_000 &&
+        !lockChanged &&
+        updatedWikiLinkNoteIds.length === 0
+      ) {
+        this.scheduleDebouncedFtsFlush(1200)
+      } else {
+        this.syncPendingFtsAfterCommit(ftsEntries)
+      }
     }
 
     const updated: Note = {
@@ -3106,6 +3252,20 @@ flowchart LR
     this.pendingFtsRetryTimer.unref?.()
   }
 
+  private scheduleDebouncedFtsFlush(delayMs = 1200): void {
+    if (this.closed) return
+    if (this.pendingFtsDebounceTimer) {
+      clearTimeout(this.pendingFtsDebounceTimer)
+    }
+    this.pendingFtsDebounceTimer = setTimeout(() => {
+      this.pendingFtsDebounceTimer = null
+      if (!this.closed) {
+        this.flushPendingFtsUpdates()
+      }
+    }, delayMs)
+    this.pendingFtsDebounceTimer.unref?.()
+  }
+
   private syncPendingFtsAfterCommit(
     entries: Array<{
       noteId: string
@@ -3976,6 +4136,7 @@ flowchart LR
     if (mode === 'deep') {
       this.stmtCache.clear()
       this.searchStmtCache.clear()
+      this.historyStmtCache.clear()
     }
     return shrunk
   }
