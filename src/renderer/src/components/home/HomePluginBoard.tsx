@@ -42,6 +42,7 @@ import {
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory, PluginMove } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
+import { usePref } from '../../utils/prefs'
 import { usePluginCardInteractions, usePluginPrewarm, type PluginCardActions } from '../PluginCardInteractions'
 import { PluginIcon } from '../PluginIcon'
 import './HomePluginBoard.css'
@@ -126,7 +127,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
-  const [showAll, setShowAll] = useState(false)
+  const [showAll, setShowAll] = usePref('homePluginsExpanded')
   const [page, setPage] = useState(0)
   const [columns, setColumns] = useState(4)
   const [focusPluginId, setFocusPluginId] = useState<string | null>(null)
@@ -385,11 +386,14 @@ export const HomePluginBoard = memo(function HomePluginBoard({
               </button>
             ))}
           </div>
-          {!loading && (query.trim() || category !== 'all') && (
-            <output className="mv-home-plugin-count" aria-live="polite">
-              {filtered.length} 个工具
-            </output>
-          )}
+          {!loading &&
+            (query.trim() || category !== 'all' ? (
+              <output className="mv-home-plugin-count" aria-live="polite">
+                {filtered.length} 个工具
+              </output>
+            ) : (
+              <span className="mv-home-plugin-count hidden sm:inline">拖动排序 · 右键管理</span>
+            ))}
         </div>
       )}
 
@@ -425,7 +429,11 @@ export const HomePluginBoard = memo(function HomePluginBoard({
                   className="mv-home-plugin-card mv-keyboard-focus group"
                   {...cardProps(manifest.id)}
                   data-plugin-category={manifest.category}
-                  title={manifest.description ? `${manifest.name}\n${manifest.description}` : manifest.name}
+                  title={
+                    manifest.description
+                      ? `${manifest.name}\n${manifest.description}\n拖动排序 · 右键固定或设快捷键`
+                      : `${manifest.name}\n拖动排序 · 右键固定或设快捷键`
+                  }
                   aria-label={`打开插件 ${manifest.name}`}
                   onClick={() => {
                     closeMenu()

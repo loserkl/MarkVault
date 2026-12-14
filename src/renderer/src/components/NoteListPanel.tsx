@@ -708,7 +708,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           data-selected={isSelected || multiSelection.ids.has(note.id)}
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
           data-menu-open={ctxMenu?.note.id === note.id || undefined}
-          title={note.title || '无标题笔记'}
+          title={`${note.title || '无标题笔记'}${isTrashView ? '（右键恢复或删除）' : '（右键更多 · 可拖动）'}`}
           draggable={!isTrashView}
           onDragStart={(event) => startNoteDrag(event, note.id)}
           onClick={(event) => selectRow(event, note.id)}
@@ -1312,7 +1312,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                               setCtxMenu({ note, x: e.clientX, y: e.clientY })
                             }}
                             className="mv-sidebar-note mv-note-card relative cursor-pointer select-none"
-                            title={note.title || '无标题笔记'}
+                            title={`${note.title || '无标题笔记'}${isTrashView ? '（右键恢复或删除）' : '（右键更多 · 可拖动）'}`}
                           >
                             <div className="flex flex-1 items-center gap-1.5 min-w-0">
                               {note.isPinned && (

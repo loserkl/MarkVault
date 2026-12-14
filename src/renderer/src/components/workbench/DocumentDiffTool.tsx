@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { useStoredBool, useStoredChoice } from '../../utils/prefs'
 import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from 'diff'
 import {
   ArrowLeft,
@@ -185,10 +186,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const [pendingHandoff, setPendingHandoff] = useState<PluginHandoffPayload | null>(null)
   const [pendingFiles, setPendingFiles] = useState<[DocumentDiffHandoffFile, DocumentDiffHandoffFile] | null>(null)
   const [loadingHandoff, setLoadingHandoff] = useState(false)
-  const [inputsOpen, setInputsOpen] = useState(false)
+  const [inputsOpen, setInputsOpen] = useStoredBool('mv:docDiff:inputsOpen', false)
 
-  const [viewMode, setViewMode] = useState<'side-by-side' | 'unified'>('side-by-side')
-  const [collapseUnchanged, setCollapseUnchanged] = useState(true)
+  const [viewMode, setViewMode] = useStoredChoice('mv:docDiff:viewMode', ['side-by-side', 'unified'] as const, 'side-by-side')
+  const [collapseUnchanged, setCollapseUnchanged] = useStoredBool('mv:docDiff:collapseUnchanged', true)
   const [expandedGaps, setExpandedGaps] = useState<Set<number>>(() => new Set())
   const [ignoreWhitespace, setIgnoreWhitespace] = useState(false)
   const [ignoreCase, setIgnoreCase] = useState(false)

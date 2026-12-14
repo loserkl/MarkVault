@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { useStoredBool, useStoredChoice } from '../../utils/prefs'
 import {
   Bookmark,
   Braces,
@@ -376,10 +377,10 @@ const KvEditor: React.FC<{
 }
 
 export default function ApiClientTool(tool: WorkbenchToolProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [sidebarTab, setSidebarTab] = useState<'bookmarks' | 'history'>('history')
+  const [sidebarOpen, setSidebarOpen] = useStoredBool('mv:apiClient:sidebarOpen', true)
+  const [sidebarTab, setSidebarTab] = useStoredChoice('mv:apiClient:sidebarTab', ['bookmarks', 'history'] as const, 'history')
   const [sidebarQuery, setSidebarQuery] = useState('')
-  const [splitDir, setSplitDir] = useState<'horizontal' | 'vertical'>('horizontal')
+  const [splitDir, setSplitDir] = useStoredChoice('mv:apiClient:splitDir', ['horizontal', 'vertical'] as const, 'horizontal')
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null)
   const [renameTabText, setRenameTabText] = useState('')
   const resSearchInputRef = useRef<HTMLInputElement | null>(null)

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { useStoredBool } from '../../utils/prefs'
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -129,7 +130,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   const [sourceText, setSourceText] = useState('')
   useInitialToolText(tool.initialText, setSourceText)
   const [parsedLines, setParsedLines] = useState<LogLine[]>([])
-  const [sourceOpen, setSourceOpen] = useState(true)
+  const [sourceOpen, setSourceOpen] = useStoredBool('mv:logAnalyzer:sourceOpen', true)
   const consumedHandoffIdRef = useRef<string | null>(null)
 
   useEffect(() => {

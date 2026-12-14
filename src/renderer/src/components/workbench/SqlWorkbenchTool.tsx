@@ -1,5 +1,6 @@
 // 格式化、参数替换和批量生成共用 SQL 方言设置。
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useStoredBool } from '../../utils/prefs'
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -195,7 +196,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
     activeColumns: string[]
     excludedColumns: string[]
   } | null>(null)
-  const [showBatchMapping, setShowBatchMapping] = useState(false)
+  const [showBatchMapping, setShowBatchMapping] = useStoredBool('mv:sqlWorkbench:showBatchMapping', false)
 
   const [sampleOpen, setSampleOpen] = useState(false)
   const sampleBtnRef = useRef<HTMLButtonElement | null>(null)

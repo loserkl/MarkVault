@@ -10,6 +10,7 @@ import {
   DEFAULT_INTERVAL_WINDOW_START
 } from '@shared/reminderSchedule'
 import { Button, Card, Checkbox, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
+import { usePref } from '../../utils/prefs'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
 import type { WidgetController } from './useWidget'
@@ -68,9 +69,9 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     }
   }, [saving, inputRef])
   const setPickedTime = (value: number | null) => setQuickDraft((previous) => ({ ...previous, pickedTime: value }))
-  const [completedOpen, setCompletedOpen] = useState(false)
+  const [completedOpen, setCompletedOpen] = usePref('widgetCompletedOpen')
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [noteTasksOpen, setNoteTasksOpen] = useState(true)
+  const [noteTasksOpen, setNoteTasksOpen] = usePref('widgetNoteTasksOpen')
   const busyRef = useRef(new Set<string>())
   const [busy, setBusy] = useState(new Set<string>())
   const busyTaskRef = useRef(new Set<string>())

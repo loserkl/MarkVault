@@ -8,6 +8,7 @@ import {
   Sheet
 } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
+import { usePref } from '../utils/prefs'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -385,7 +386,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [historyScope, setHistoryScope] = useState<'note' | 'all'>(() => (note?.id ? 'note' : 'all'))
   const [historySearch, setHistorySearch] = useState('')
   const [wideModalOpen, setWideModalOpen] = useState(false)
-  const [wideSidebarOpen, setWideSidebarOpen] = useState(true)
+  const [wideSidebarOpen, setWideSidebarOpen] = usePref('aiWideSidebarOpen')
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null)
   const [editingUserDraft, setEditingUserDraft] = useState('')
 

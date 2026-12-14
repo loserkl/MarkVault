@@ -565,6 +565,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 key={item.id}
                 data-cmd-id={item.id}
                 data-composite-row
+                title="双击直接复制命令"
                 onClick={() => void selectCommand(item)}
                 onDoubleClick={() => void copyCommand(item)}
                 className={`group relative rounded-lg p-2 border cursor-pointer transition-colors duration-[var(--mv-dur-fast)] ${

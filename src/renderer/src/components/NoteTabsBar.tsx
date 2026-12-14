@@ -340,7 +340,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   setDragged(null)
                   setDropTarget(null)
                 }}
-                title={pinned ? `${t.title || '无标题笔记'}（右键查看更多标签操作）` : undefined}
+                title={pinned ? `${t.title || '无标题笔记'}（拖动排序 · 右键更多操作）` : undefined}
                 className="mv-note-tab group relative h-7 pl-2.5 pr-1 flex items-center gap-1 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
               >
                 {t.isLocked ? (
@@ -358,7 +358,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                 )}
                 {!pinned && (
                   <span
-                    title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}
+                    title={`${t.title || '无标题笔记'}（拖动排序 · 右键更多操作）`}
                     className="text-footnote truncate [font-weight:inherit]"
                   >
                     {t.title || '无标题笔记'}

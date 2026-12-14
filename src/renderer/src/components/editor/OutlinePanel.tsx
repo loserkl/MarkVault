@@ -364,7 +364,11 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     <button
                       type="button"
                       data-composite-row
-                      title={node.heading.text}
+                      title={
+                        sectionActionsEnabled
+                          ? `${node.heading.text}（右键章节操作）`
+                          : node.heading.text
+                      }
                       onClick={() => onJumpHeading(node.heading, node.index)}
                       className="mv-keyboard-focus rounded-sm flex-1 min-w-0 min-h-[26px] py-[3px] text-left flex items-center gap-1.5"
                     >

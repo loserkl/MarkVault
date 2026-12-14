@@ -19,6 +19,7 @@ import { Button, Checkbox, IconButton, PluginSheet, SegmentedControl, Standalone
 import { unicodeDecodeJson, unicodeEncodeJson } from '../utils/jsonTool'
 import { base64ToUtf8, utf8ToBase64 } from '../utils/pluginRuntime'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
+import { useStoredBool } from '../utils/prefs'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
 
@@ -288,7 +289,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   const [diffLeft, setDiffLeft] = useState('{\n  "env": "staging",\n  "timeout": 3000,\n  "retry": 2\n}')
   const [diffRight, setDiffRight] = useState('{\n  "env": "production",\n  "timeout": 5000,\n  "retry": 2,\n  "strict": true\n}')
   const [diffIgnoreWs, setDiffIgnoreWs] = useState(false)
-  const [diffInputsOpen, setDiffInputsOpen] = useState(true)
+  const [diffInputsOpen, setDiffInputsOpen] = useStoredBool('mv:devToolbox:diffInputsOpen', true)
   const deferredDiffLeft = useDeferredValue(diffLeft)
   const deferredDiffRight = useDeferredValue(diffRight)
 

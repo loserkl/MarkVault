@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useStoredBool, useStoredChoice } from '../../utils/prefs'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -119,7 +120,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   const [pendingHandoff, setPendingHandoff] = useState<PluginHandoffPayload | null>(null)
   const [pendingFiles, setPendingFiles] = useState<[DocumentDiffHandoffFile, DocumentDiffHandoffFile] | null>(null)
   const [loadingHandoff, setLoadingHandoff] = useState(false)
-  const [inputsOpen, setInputsOpen] = useState(true)
+  const [inputsOpen, setInputsOpen] = useStoredBool('mv:dataCompare:inputsOpen', true)
 
   const [keyColumn, setKeyColumn] = useState('id')
   const [useRowIndex, setUseRowIndex] = useState(false)
@@ -134,7 +135,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   const [kindFilter, setKindFilter] = useState<'all' | 'added' | 'removed' | 'changed' | 'same'>('all')
   const [fieldFilter, setFieldFilter] = useState<string>('')
   const [query, setQuery] = useState('')
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards')
+  const [viewMode, setViewMode] = useStoredChoice('mv:dataCompare:viewMode', ['cards', 'table'] as const, 'cards')
   const [exportFormat, setExportFormat] = useState<ExportFormat>('markdown')
   const [error, setError] = useState('')
   const [activePathSide, setActivePathSide] = useState<'old' | 'new' | null>(null)

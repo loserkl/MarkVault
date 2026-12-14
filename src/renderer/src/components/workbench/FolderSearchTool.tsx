@@ -1,4 +1,5 @@
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { useStoredChoice } from '../../utils/prefs'
 import {
   lazy,
   Suspense,
@@ -229,7 +230,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const [previousDirectory, setPreviousDirectory] = useState<string | null | undefined>(undefined)
   const [searchMode, setSearchMode] = useState<FolderSearchMode>('name')
   const [category, setCategory] = useState<FolderSearchCategory>('all')
-  const [sortBy, setSortBy] = useState<FolderSearchSort>('relevance')
+  const [sortBy, setSortBy] = useStoredChoice<FolderSearchSort>(
+    'mv:folderSearch:sortBy',
+    ['relevance', 'mtime', 'size', 'name'] as const,
+    'relevance'
+  )
   const [quickScopes, setQuickScopes] = useState<FolderSearchQuickScope[]>([{ id: 'system', label: '全系统', path: null }])
   const [searchHistory, setSearchHistory] = useState<string[]>(() => readStringListPref(HISTORY_STORAGE_KEY, MAX_HISTORY_ITEMS))
   const [recentDirs, setRecentDirs] = useState<string[]>(() => readStringListPref(RECENT_DIRS_STORAGE_KEY, MAX_RECENT_DIRS))

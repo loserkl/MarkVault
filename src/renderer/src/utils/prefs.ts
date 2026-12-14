@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 
 export const ACCENTS = ['ice', 'indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
 export const DENSITIES = ['comfortable', 'standard', 'compact'] as const
@@ -63,6 +63,16 @@ const readers = {
   widgetDefaultTab: choices(['tasks', 'memo', 'focus'] as const, 'tasks'),
   widgetNoteTaskScope: choices(WIDGET_NOTE_TASK_SCOPES, 'today'),
   widgetMutedTaskNoteIds: strings,
+  widgetNoteTasksOpen: defaultOn,
+  widgetCompletedOpen: enabled,
+  homePluginsExpanded: enabled,
+  homeNotesTab: choices(['recent', 'pinned'] as const, 'recent'),
+  homeSidebarOpen: enabled,
+  editorSidebarOpen: choices(['auto', 'open', 'closed'] as const, 'auto'),
+  aiWideSidebarOpen: defaultOn,
+  transformSplitMode: choices(['split', 'first', 'second'] as const, 'split'),
+  transformWrap: defaultOn,
+  transformOutputView: choices(['highlight', 'raw'] as const, 'highlight'),
   focusWorkMinutes: number(1, 180, 25),
   focusBreakMinutes: number(1, 60, 5),
   toastVerbosity: choices(['standard', 'quiet'] as const, 'standard')
@@ -134,6 +144,65 @@ export function usePref<K extends PrefKey>(key: K) {
 
 export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recentSlash', id: string, limit: number) {
   setPref(key, [id, ...getPref(key).filter((entry) => entry !== id)].slice(0, limit))
+}
+
+export function useStoredBool(storageKey: string, fallback: boolean) {
+  const [value, setValue] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (raw === '1') return true
+      if (raw === '0') return false
+    } catch {
+      // ignore storage errors
+    }
+    return fallback
+  })
+  const update = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setValue((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next
+        if (resolved !== prev) {
+          try {
+            localStorage.setItem(storageKey, resolved ? '1' : '0')
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return resolved
+      })
+    },
+    [storageKey]
+  )
+  return [value, update] as const
+}
+
+export function useStoredChoice<T extends string>(storageKey: string, allowed: readonly T[], fallback: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      if (raw && (allowed as readonly string[]).includes(raw)) return raw as T
+    } catch {
+      // ignore storage errors
+    }
+    return fallback
+  })
+  const update = useCallback(
+    (next: T | ((prev: T) => T)) => {
+      setValue((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next
+        if (resolved !== prev) {
+          try {
+            localStorage.setItem(storageKey, resolved)
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return resolved
+      })
+    },
+    [storageKey]
+  )
+  return [value, update] as const
 }
 
 /**

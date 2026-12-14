@@ -35,6 +35,7 @@ import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
 import { Button, Checkbox, formatShortcut, IconButton, PluginSheet, SegmentedControl, Select, StandalonePluginContext } from '../ui'
 import { executeSandboxedScriptPlugin, executeTransformPlugin } from '../utils/pluginRuntime'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
+import { usePref } from '../utils/prefs'
 import {
   generateOfficialCredentials,
   maskSecretPreview,
@@ -149,9 +150,9 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const [showErrorScreen, setShowErrorScreen] = useState(false)
   const [running, setRunning] = useState(false)
   const [elapsedMs, setElapsedMs] = useState<number | null>(null)
-  const [splitMode, setSplitMode] = useState<'split' | 'first' | 'second'>('split')
-  const [wrap, setWrap] = useState(true)
-  const [outputView, setOutputView] = useState<'highlight' | 'raw'>('highlight')
+  const [splitMode, setSplitMode] = usePref('transformSplitMode')
+  const [wrap, setWrap] = usePref('transformWrap')
+  const [outputView, setOutputView] = usePref('transformOutputView')
   const [copied, setCopied] = useState(false)
 
   // Per-extension focused state (only rendered for matching official extensions)

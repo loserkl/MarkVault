@@ -695,6 +695,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             <span className="hidden md:inline text-caption text-tertiary tabular-nums">
               已启用 <span className="font-semibold text-primary">{plugins.filter((p) => p.enabled).length}</span> / {plugins.length}
             </span>
+            {tab === 'installed' && (
+              <span className="hidden lg:inline text-caption text-tertiary">拖动排序 · 右键管理</span>
+            )}
           </div>
           <div className="flex items-center gap-1.5">
             <Button

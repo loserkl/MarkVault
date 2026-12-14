@@ -151,15 +151,33 @@ export default function App() {
   const startupView = useRef<'home' | 'editor'>(resolveInitialWorkspaceView(window.location.hash))
   const userNavigatedWorkspace = useRef(false)
   useLayoutEffect(() => setMainView(startupView.current), [setMainView])
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
-  const [homeSidebarOpen, setHomeSidebarOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    const saved = getPref('editorSidebarOpen')
+    if (saved === 'open') return window.innerWidth >= 860
+    if (saved === 'closed') return false
+    return window.innerWidth >= 860
+  })
+  const [homeSidebarOpen, setHomeSidebarOpen] = useState(
+    () => window.innerWidth >= 860 && getPref('homeSidebarOpen')
+  )
   const homeActive = mainView === 'home'
   const homeActiveRef = useRef(homeActive)
   homeActiveRef.current = homeActive
   const listVisible = homeActive ? homeSidebarOpen : sidebarOpen
   const toggleSidebar = useCallback(() => {
-    const setVisible = homeActive ? setHomeSidebarOpen : setSidebarOpen
-    setVisible((visible) => !visible)
+    if (homeActive) {
+      setHomeSidebarOpen((visible) => {
+        const next = !visible
+        setPref('homeSidebarOpen', next)
+        return next
+      })
+    } else {
+      setSidebarOpen((visible) => {
+        const next = !visible
+        setPref('editorSidebarOpen', next ? 'open' : 'closed')
+        return next
+      })
+    }
   }, [homeActive])
   const [defaultView] = usePref('defaultView')
   const [viewMode, setViewModeState] = useState<EditorViewMode>(defaultView)
@@ -521,6 +539,7 @@ export default function App() {
       setSelection(sel)
       setFilterText('')
       setSidebarOpen(true)
+      if (window.innerWidth >= 860) setPref('editorSidebarOpen', 'open')
       setFocusMode(false)
       setMainView('editor')
     },
@@ -690,8 +709,13 @@ export default function App() {
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 859px)')
     const onChange = (event: MediaQueryListEvent) => {
-      setSidebarOpen(!event.matches)
-      if (event.matches) setHomeSidebarOpen(false)
+      if (event.matches) {
+        setSidebarOpen(false)
+        setHomeSidebarOpen(false)
+      } else {
+        setSidebarOpen(getPref('editorSidebarOpen') !== 'closed')
+        setHomeSidebarOpen(getPref('homeSidebarOpen'))
+      }
     }
     narrow.addEventListener('change', onChange)
     return () => narrow.removeEventListener('change', onChange)

@@ -273,7 +273,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [homeZoom] = usePref('homeZoom')
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
-  const [notesTab, setNotesTab] = useState<'recent' | 'pinned'>('recent')
+  const [notesTab, setNotesTab] = usePref('homeNotesTab')
   const [overviewOpen, setOverviewOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('mv:home:overviewOpen') === '1'
@@ -798,6 +798,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         type="button"
                         data-composite-row
                         className="mv-home-list-row mv-keyboard-focus group"
+                        title={`${title}（右键更多操作）`}
                         aria-haspopup="menu"
                         onClick={() => onOpenNote(note.id)}
                         onContextMenu={(event) => {
