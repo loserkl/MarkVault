@@ -6,6 +6,8 @@ import {
   Calculator,
   Camera,
   CalendarClock,
+  Check,
+  CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -41,13 +43,19 @@ import {
   Workflow,
   type LucideIcon
 } from 'lucide-react'
-import type { InstalledPluginRecord, PluginCategory, PluginMove } from '@shared/types'
+import type {
+  InstalledPluginRecord,
+  PluginBatchAction,
+  PluginCategory,
+  PluginMove
+} from '@shared/types'
 import { PLUGIN_WORKBENCH_GUIDE } from '../../data/pageGuides'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading, useToast } from '../../ui'
 import { PageGuide } from '../../ui/PageGuide'
 import { usePluginCustomCategories } from '../../hooks/usePluginCustomCategories'
 import { useRunningWebTools } from '../../hooks/useRunningWebTools'
 import { usePref } from '../../utils/prefs'
+import { PluginBatchActionBar } from '../PluginBatchActionBar'
 import { PluginCategoryManagerDialog } from '../PluginCategoryManagerDialog'
 import {
   PLUGIN_DRAG_TYPE,
@@ -147,6 +155,10 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const [categoryManagerTargetId, setCategoryManagerTargetId] = useState<string | null>(null)
   const [categoryManagerFocusPluginId, setCategoryManagerFocusPluginId] = useState<string | null>(null)
   const [dropCategoryId, setDropCategoryId] = useState<string | null>(null)
+  const [batchMode, setBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
+  const lastClickedIdRef = useRef<string | null>(null)
   const toast = useToast()
   const { customCategories } = usePluginCustomCategories(active)
   const runningWebToolIds = useRunningWebTools(active)
@@ -236,6 +248,118 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const hasResults = !loading && visiblePlugins.length > 0
   const canOpenFromSearch = hasResults && (Boolean(query.trim()) || visiblePlugins.length === 1)
 
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const selectedPluginRecords = useMemo(
+    () => enabled.filter((p) => selectedIdSet.has(p.manifest.id)),
+    [enabled, selectedIdSet]
+  )
+  const allVisibleSelected =
+    visiblePlugins.length > 0 && visiblePlugins.every((p) => selectedIdSet.has(p.manifest.id))
+
+  useEffect(() => {
+    if (!active && batchMode) {
+      setBatchMode(false)
+      setSelectedIds([])
+      lastClickedIdRef.current = null
+    }
+  }, [active, batchMode])
+
+  useEffect(() => {
+    const enabledSet = new Set(enabled.map((p) => p.manifest.id))
+    setSelectedIds((prev) => {
+      const pruned = prev.filter((id) => enabledSet.has(id))
+      return pruned.length === prev.length ? prev : pruned
+    })
+  }, [enabled])
+
+  useEffect(() => {
+    if (!batchMode) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setBatchMode(false)
+        setSelectedIds([])
+        lastClickedIdRef.current = null
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [batchMode])
+
+  const exitBatchMode = () => {
+    setBatchMode(false)
+    setSelectedIds([])
+    lastClickedIdRef.current = null
+  }
+
+  const toggleSelectPlugin = (pluginId: string, shiftKey: boolean) => {
+    const orderedIds = visiblePlugins.map((p) => p.manifest.id)
+    if (shiftKey && lastClickedIdRef.current && orderedIds.includes(lastClickedIdRef.current)) {
+      const start = orderedIds.indexOf(lastClickedIdRef.current)
+      const end = orderedIds.indexOf(pluginId)
+      if (start >= 0 && end >= 0) {
+        const [lo, hi] = start < end ? [start, end] : [end, start]
+        const range = orderedIds.slice(lo, hi + 1)
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...range])))
+        lastClickedIdRef.current = pluginId
+        return
+      }
+    }
+    setSelectedIds((prev) =>
+      prev.includes(pluginId) ? prev.filter((id) => id !== pluginId) : [...prev, pluginId]
+    )
+    lastClickedIdRef.current = pluginId
+  }
+
+  const toggleSelectAllVisible = () => {
+    const visibleIds = visiblePlugins.map((p) => p.manifest.id)
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleIds)
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)))
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])))
+    }
+  }
+
+  const runBatchAction = async (action: PluginBatchAction) => {
+    if (selectedIds.length === 0 || batchBusy) return
+    setBatchBusy(true)
+    try {
+      const res = pluginActions.onBatchPluginAction
+        ? await pluginActions.onBatchPluginAction(selectedIds, action)
+        : await window.api.batchPluginAction(selectedIds, action)
+      if (!res) return
+      if (action.type === 'disable' || action.type === 'uninstall') {
+        setSelectedIds([])
+      }
+      if (res.affected === 0) {
+        toast({
+          kind: 'info',
+          message:
+            action.type === 'uninstall' ? '所选插件均为内置插件，无法卸载' : '所选插件无需变更'
+        })
+        return
+      }
+      const messageMap: Record<PluginBatchAction['type'], string> = {
+        pin: `已批量固定 ${res.affected} 个插件`,
+        unpin: `已批量取消固定 ${res.affected} 个插件`,
+        enable: `已批量启用 ${res.affected} 个插件`,
+        disable: `已批量停用 ${res.affected} 个插件`,
+        uninstall: `已批量卸载 ${res.affected} 个插件${res.skipped > 0 ? `（跳过 ${res.skipped} 个内置插件）` : ''}`,
+        'set-repeat-behavior':
+          action.type === 'set-repeat-behavior'
+            ? `已将 ${res.affected} 个插件设为二次按快捷键${action.behavior === 'minimize' ? '最小化窗口' : '关闭插件'}`
+            : '',
+        'add-category': `已将 ${res.affected} 个插件加入所选分类`,
+        'remove-category': `已将 ${res.affected} 个插件移出所选分类`
+      }
+      toast({ kind: 'success', message: messageMap[action.type] })
+    } catch (err) {
+      toast({ kind: 'error', message: err instanceof Error ? err.message : '批量操作失败' })
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
   const movePlugin = async (move: PluginMove) => {
     const moved = await pluginActions.onMovePlugin(move)
     if (moved) setFocusPluginId(move.id)
@@ -289,8 +413,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLButtonElement>({
     ...pluginActions,
     plugins: filtered,
-    active: active && hasResults,
-    canDrag: visiblePlugins.length > 1,
+    active: active && hasResults && !batchMode,
+    canDrag: !batchMode && visiblePlugins.length > 1,
     onOpenPlugin,
     onMovePlugin: movePlugin,
     customCategories,
@@ -425,6 +549,24 @@ export const HomePluginBoard = memo(function HomePluginBoard({
               找工具
             </Button>
           )}
+          {enabled.length > 0 && (
+            <Button
+              variant={batchMode ? 'primary' : 'plain'}
+              size="sm"
+              aria-label="批量管理插件"
+              aria-pressed={batchMode}
+              icon={<CheckSquare size={14} strokeWidth={1.75} />}
+              onClick={() => {
+                if (batchMode) exitBatchMode()
+                else {
+                  closeMenu()
+                  setBatchMode(true)
+                }
+              }}
+            >
+              <span>{batchMode ? `批量 (${selectedIds.length})` : '批量'}</span>
+            </Button>
+          )}
           <Button
             variant="plain"
             size="sm"
@@ -542,6 +684,22 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         </div>
       )}
 
+      {batchMode && enabled.length > 0 && (
+        <PluginBatchActionBar
+          className="mb-2.5"
+          selectedPlugins={selectedPluginRecords}
+          totalVisibleCount={visiblePlugins.length}
+          allVisibleSelected={allVisibleSelected}
+          customCategories={customCategories}
+          activeCustomCategory={activeCustomCategory}
+          busy={batchBusy}
+          onToggleSelectAll={toggleSelectAllVisible}
+          onBatchAction={runBatchAction}
+          onManageCategories={() => handleOpenCategoryManager()}
+          onExit={exitBatchMode}
+        />
+      )}
+
       {loading ? (
         showSkeleton ? (
           <div className="mv-home-plugin-grid" aria-busy="true">
@@ -567,15 +725,19 @@ export const HomePluginBoard = memo(function HomePluginBoard({
               const Icon = icons[manifest.id]
               const displayName = manifest.shortName || manifest.name
               const isWebRunning = manifest.kind === 'web-tool' && runningWebToolIds.has(manifest.id)
-              const actionHint = isWebRunning
-                ? '运行中 · 右键可彻底关闭释放内存'
-                : '拖动排序 · 右键固定或设快捷键'
+              const isSelected = batchMode && selectedIdSet.has(manifest.id)
+              const actionHint = batchMode
+                ? '点击勾选或取消勾选（支持 Shift 连选）'
+                : isWebRunning
+                  ? '运行中 · 右键可彻底关闭释放内存'
+                  : '拖动排序 · 右键固定或设快捷键 · Cmd/Ctrl+点击批量选择'
               return (
                 <button
                   type="button"
                   key={manifest.id}
                   data-composite-row
                   data-web-running={isWebRunning ? 'true' : undefined}
+                  data-batch-selected={isSelected ? 'true' : undefined}
                   className="mv-home-plugin-card mv-keyboard-focus group"
                   {...cardProps(manifest.id)}
                   data-plugin-category={manifest.category}
@@ -584,12 +746,23 @@ export const HomePluginBoard = memo(function HomePluginBoard({
                       ? `${manifest.name}\n${manifest.description}\n${actionHint}`
                       : `${manifest.name}\n${actionHint}`
                   }
-                  aria-label={`打开插件 ${manifest.name}`}
-                  onClick={() => {
+                  aria-label={batchMode ? `${isSelected ? '取消选择' : '选择'}插件 ${manifest.name}` : `打开插件 ${manifest.name}`}
+                  aria-pressed={batchMode ? isSelected : undefined}
+                  onClick={(event) => {
                     closeMenu()
+                    if (batchMode || event.metaKey || event.ctrlKey) {
+                      if (!batchMode) setBatchMode(true)
+                      toggleSelectPlugin(manifest.id, event.shiftKey)
+                      return
+                    }
                     onOpenPlugin(manifest.id)
                   }}
                 >
+                  {batchMode && (
+                    <span className="mv-home-plugin-batch-check" aria-hidden="true">
+                      {isSelected && <Check size={11} strokeWidth={2} />}
+                    </span>
+                  )}
                   <span className="mv-home-plugin-icon" data-category={manifest.category} aria-hidden="true">
                     {Icon ? (
                       <Icon size={16} strokeWidth={1.75} />

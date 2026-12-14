@@ -3,6 +3,8 @@ import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Check,
+  CheckSquare,
+  ChevronDown,
   Download,
   FileCode2,
   FolderOpen,
@@ -20,6 +22,7 @@ import {
 import type {
   InstalledPluginRecord,
   LocalHtmlTargetResolution,
+  PluginBatchAction,
   PluginCustomCategory,
   PluginIconName,
   PluginManifest,
@@ -30,6 +33,7 @@ import type {
 import { formatLocalHtmlDisplayPath, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 import {
   Button,
+  Checkbox,
   EmptyState,
   FilterChip,
   formatShortcut,
@@ -47,6 +51,7 @@ import { registerMemoryCache } from '../utils/cacheRegistry'
 import { handleSpotlightPointerMove } from '../utils/spotlight'
 import { usePluginCustomCategories } from '../hooks/usePluginCustomCategories'
 import { useRunningWebTools } from '../hooks/useRunningWebTools'
+import { PluginBatchActionBar } from './PluginBatchActionBar'
 import { PluginCategoryManagerDialog } from './PluginCategoryManagerDialog'
 import { usePluginCardInteractions, type PluginCardActions } from './PluginCardInteractions'
 import { PluginIcon } from './PluginIcon'
@@ -217,6 +222,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   onInstallManifest,
   onResolveOfficialUpdate,
   onUninstallPlugin,
+  onBatchPluginAction,
   onExportPlugin,
   onOpenPluginsDir,
   onToast
@@ -229,6 +235,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [categoryManagerOpen, setCategoryManagerOpen] = useState(false)
   const [categoryManagerPluginId, setCategoryManagerPluginId] = useState<string | null>(null)
   const [categoryManagerCatId, setCategoryManagerCatId] = useState<string | null>(null)
+  const [batchMode, setBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [urlInstallerOpen, setUrlInstallerOpen] = useState(false)
+  const lastClickedIdRef = useRef<string | null>(null)
   const installedSearchRef = useRef<HTMLInputElement>(null)
   const standaloneCtx = useContext(StandalonePluginContext)
   const { customCategories } = usePluginCustomCategories(
@@ -331,6 +342,144 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       )
     })
   }, [plugins, installedSearch, installedFilter])
+  const activeInstalledCustomCategory = useMemo(() => {
+    if (!installedFilter.startsWith('custom:')) return null
+    const catId = installedFilter.slice('custom:'.length)
+    return customCategories.find((c) => c.id === catId) ?? null
+  }, [installedFilter, customCategories])
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const selectedPluginRecords = useMemo(
+    () => plugins.filter((p) => selectedIdSet.has(p.manifest.id)),
+    [plugins, selectedIdSet]
+  )
+  const allVisibleSelected =
+    filteredInstalled.length > 0 &&
+    filteredInstalled.every((p) => selectedIdSet.has(p.manifest.id))
+
+  useEffect(() => {
+    if (!open || tab !== 'installed') {
+      setBatchMode(false)
+      setSelectedIds([])
+      lastClickedIdRef.current = null
+    }
+  }, [open, tab])
+
+  useEffect(() => {
+    const installedSet = new Set(plugins.map((p) => p.manifest.id))
+    setSelectedIds((prev) => {
+      const pruned = prev.filter((id) => installedSet.has(id))
+      return pruned.length === prev.length ? prev : pruned
+    })
+  }, [plugins])
+
+  useEffect(() => {
+    if (!batchMode) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && !editingWebEntry) {
+        event.preventDefault()
+        event.stopPropagation()
+        setBatchMode(false)
+        setSelectedIds([])
+        lastClickedIdRef.current = null
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [batchMode, editingWebEntry])
+
+  // Auto-focus primary search input when opening Plugin Center or switching to Market/Installed tab
+  useEffect(() => {
+    if (!open || !(standaloneCtx?.visible ?? true)) return
+    if (tab === 'catalog') {
+      const raf = requestAnimationFrame(() => {
+        catalogSearchRef.current?.focus({ preventScroll: true })
+      })
+      return () => cancelAnimationFrame(raf)
+    }
+    if (tab === 'installed' && !editingWebEntry && !batchMode) {
+      const raf = requestAnimationFrame(() => {
+        installedSearchRef.current?.focus({ preventScroll: true })
+      })
+      return () => cancelAnimationFrame(raf)
+    }
+    return undefined
+  }, [open, standaloneCtx?.visible, standaloneCtx?.revealSeq, tab])
+
+  const exitBatchMode = () => {
+    setBatchMode(false)
+    setSelectedIds([])
+    lastClickedIdRef.current = null
+  }
+
+  const toggleSelectPlugin = (pluginId: string, shiftKey: boolean) => {
+    const orderedIds = filteredInstalled.map((p) => p.manifest.id)
+    if (shiftKey && lastClickedIdRef.current && orderedIds.includes(lastClickedIdRef.current)) {
+      const start = orderedIds.indexOf(lastClickedIdRef.current)
+      const end = orderedIds.indexOf(pluginId)
+      if (start >= 0 && end >= 0) {
+        const [lo, hi] = start < end ? [start, end] : [end, start]
+        const range = orderedIds.slice(lo, hi + 1)
+        setSelectedIds((prev) => Array.from(new Set([...prev, ...range])))
+        lastClickedIdRef.current = pluginId
+        return
+      }
+    }
+    setSelectedIds((prev) =>
+      prev.includes(pluginId) ? prev.filter((id) => id !== pluginId) : [...prev, pluginId]
+    )
+    lastClickedIdRef.current = pluginId
+  }
+
+  const toggleSelectAllVisible = () => {
+    const visibleIds = filteredInstalled.map((p) => p.manifest.id)
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleIds)
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)))
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])))
+    }
+  }
+
+  const runBatchAction = async (action: PluginBatchAction) => {
+    if (selectedIds.length === 0 || batchBusy) return
+    setBatchBusy(true)
+    try {
+      const res = onBatchPluginAction
+        ? await onBatchPluginAction(selectedIds, action)
+        : await window.api.batchPluginAction(selectedIds, action)
+      if (!res) return
+      if (action.type === 'uninstall') {
+        setSelectedIds([])
+      }
+      if (res.affected === 0) {
+        onToast?.(
+          action.type === 'uninstall' ? '所选插件均为内置插件，无法卸载' : '所选插件无需变更',
+          'info'
+        )
+        return
+      }
+      const messageMap: Record<PluginBatchAction['type'], string> = {
+        pin: `已批量固定 ${res.affected} 个插件`,
+        unpin: `已批量取消固定 ${res.affected} 个插件`,
+        enable: `已批量启用 ${res.affected} 个插件`,
+        disable: `已批量停用 ${res.affected} 个插件`,
+        uninstall: `已批量卸载 ${res.affected} 个插件${res.skipped > 0 ? `（跳过 ${res.skipped} 个内置插件）` : ''}`,
+        'set-repeat-behavior':
+          action.type === 'set-repeat-behavior'
+            ? `已将 ${res.affected} 个插件设为二次按快捷键${action.behavior === 'minimize' ? '最小化窗口' : '关闭插件'}`
+            : '',
+        'add-category': `已将 ${res.affected} 个插件加入所选分类`,
+        'remove-category': `已将 ${res.affected} 个插件移出所选分类`
+      }
+      onToast?.(messageMap[action.type], 'success')
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : '批量操作失败', 'error')
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
   const runningWebToolIds = useRunningWebTools(open && (standaloneCtx?.visible ?? true))
   const handleDestroyWebTool = async (id: string, name: string) => {
     try {
@@ -341,10 +490,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     }
   }
   const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLDivElement>({
-    plugins: filteredInstalled, active: open && tab === 'installed' && (standaloneCtx?.visible ?? true),
-    canDrag: filteredInstalled.length > 1, onOpenPlugin: openPluginFromCenter,
+    plugins: filteredInstalled, active: open && tab === 'installed' && (standaloneCtx?.visible ?? true) && !batchMode,
+    canDrag: !batchMode && filteredInstalled.length > 1, onOpenPlugin: openPluginFromCenter,
     onToggleEnabled, onTogglePinned, onMovePlugin,
-    onSetRepeatShortcutBehavior, onSetPluginCustomCategories,
+    onSetRepeatShortcutBehavior, onSetPluginCustomCategories, onUninstallPlugin,
     customCategories,
     onManageCategories: (pluginId) => {
       setCategoryManagerPluginId(pluginId ?? null)
@@ -976,16 +1125,56 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   {customCategories.length > 0 ? '管理分类' : '自定义分类'}
                 </Button>
               </div>
-              <div className="w-full max-w-[240px]">
-                <SearchField
-                  ref={installedSearchRef}
-                  controlSize="sm"
-                  value={installedSearch}
-                  onValueChange={setInstalledSearch}
-                  placeholder="搜索插件…"
-                />
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="w-[210px] sm:w-[230px]">
+                  <SearchField
+                    ref={installedSearchRef}
+                    data-initial-focus={tab === 'installed' ? '' : undefined}
+                    controlSize="sm"
+                    value={installedSearch}
+                    onValueChange={setInstalledSearch}
+                    placeholder="搜索插件…"
+                  />
+                </div>
+                <Button
+                  size="xs"
+                  variant={batchMode ? 'primary' : 'secondary'}
+                  icon={<CheckSquare className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => {
+                    if (batchMode) exitBatchMode()
+                    else {
+                      closeMenu()
+                      setEditingWebEntry(null)
+                      setBatchMode(true)
+                    }
+                  }}
+                >
+                  {batchMode ? `批量 (${selectedIds.length})` : '批量管理'}
+                </Button>
               </div>
             </div>
+
+            {batchMode && (
+              <div className="shrink-0 px-5 py-2 border-b border-separator/70 bg-window">
+                <PluginBatchActionBar
+                  selectedPlugins={selectedPluginRecords}
+                  totalVisibleCount={filteredInstalled.length}
+                  allVisibleSelected={allVisibleSelected}
+                  customCategories={customCategories}
+                  activeCustomCategory={activeInstalledCustomCategory}
+                  showEnableAction
+                  busy={batchBusy}
+                  onToggleSelectAll={toggleSelectAllVisible}
+                  onBatchAction={runBatchAction}
+                  onManageCategories={() => {
+                    setCategoryManagerPluginId(null)
+                    setCategoryManagerCatId(activeInstalledCustomCategory?.id ?? null)
+                    setCategoryManagerOpen(true)
+                  }}
+                  onExit={exitBatchMode}
+                />
+              </div>
+            )}
 
             <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
               {filteredInstalled.length === 0 ? (
@@ -1026,23 +1215,51 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     const { manifest } = record
                     const badge = getKindBadge(manifest, record.builtin)
                     const openCount = Object.hasOwn(openCounts, manifest.id) ? openCounts[manifest.id] : 0
+                    const isBatchSelected = batchMode && selectedIdSet.has(manifest.id)
                     return (
                       <div
                         key={manifest.id}
                         {...cardProps(manifest.id)}
                         tabIndex={-1}
                         data-plugin-category={manifest.category}
-                        onClick={() => {
+                        data-batch-selected={isBatchSelected ? 'true' : undefined}
+                        onClick={(event) => {
                           closeMenu()
+                          if (batchMode || event.metaKey || event.ctrlKey) {
+                            if (!batchMode) {
+                              setEditingWebEntry(null)
+                              setBatchMode(true)
+                            }
+                            toggleSelectPlugin(manifest.id, event.shiftKey)
+                            return
+                          }
                           if (record.enabled) {
                             openPluginFromCenter(manifest.id)
                           }
                         }}
                         className={`group mv-plugin-card overflow-hidden p-3.5 flex flex-col justify-between gap-2.5 ${
-                          record.enabled ? 'cursor-pointer mv-spotlight-card' : 'mv-plugin-card-disabled'
+                          isBatchSelected
+                            ? 'cursor-pointer border-accent bg-accent-soft/40'
+                            : batchMode
+                              ? 'cursor-pointer'
+                              : record.enabled
+                                ? 'cursor-pointer mv-spotlight-card'
+                                : 'mv-plugin-card-disabled'
                         }`}
                       >
                         <div className="flex items-start gap-3 min-w-0">
+                          {batchMode && (
+                            <span
+                              className="pt-2 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Checkbox
+                                checked={isBatchSelected}
+                                aria-label={`选择插件 ${manifest.name}`}
+                                onChange={() => toggleSelectPlugin(manifest.id, false)}
+                              />
+                            </span>
+                          )}
                           <div
                             data-plugin-category={manifest.category}
                             className={`mv-plugin-badge w-10 h-10 ${record.enabled ? '' : 'opacity-60'}`}
@@ -1315,136 +1532,173 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           onSelectCategory={(catId) => setInstalledFilter(`custom:${catId}`)}
         />
 
-        {/* Tab 2: Online Plugin Market + Direct URL Install + Remote Registry Subscriptions */}
+        {/* Tab 2: Online Plugin Market — Search First, URL/Registry Install Collapsible */}
         {tab === 'catalog' && (
           <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
-            {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
-            <div className="p-3.5 rounded-xl border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
-                  <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
-                  <span>链接安装（支持 .mvplugin.json 与 Boop .js 脚本）</span>
-                </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Button variant="link" size="xs"
-                    type="button"
-                    onClick={() => {
-                      setCreateMode('web-tool')
-                      setTab('create')
-                    }}
-                  >
-                    + 接入任意在线 Web 工具网址
-                  </Button>
-                  <span className="text-tertiary text-caption" aria-hidden="true">·</span>
-                  <Button variant="link" size="xs"
-                    type="button"
-                    onClick={() => {
-                      setCreateMode('local-html')
-                      setTab('create')
-                    }}
-                  >
-                    + 接入本地 HTML 文件
-                  </Button>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={directUrl}
-                  onChange={(e) => setDirectUrl(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                    if (e.key === 'Enter') void handleInstallDirectUrl()
-                  }}
-                  placeholder="插件链接 (.json / .js)"
-                  className="flex-1 min-w-0 h-7 px-2.5 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+            {/* Primary Hero Search Row (default auto-focused cursor) */}
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex-1 min-w-[240px]" data-catalog-primary-search>
+                <SearchField
+                  ref={catalogSearchRef}
+                  data-initial-focus={tab === 'catalog' ? '' : undefined}
+                  controlSize="md"
+                  value={catalogSearch}
+                  onValueChange={setCatalogSearch}
+                  placeholder="搜索插件名称、功能或关键词…"
                 />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!directUrl.trim() || installingUrl}
-                  icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => void handleInstallDirectUrl()}
-                >
-                  {installingUrl ? '拉取安装中…' : 'URL 安装'}
-                </Button>
               </div>
-
-              {/* Remote Registry Subscriptions */}
-              <div className="pt-2 border-t border-separator/50 flex items-center gap-2 flex-wrap">
-                <span className="text-caption font-medium text-tertiary shrink-0">订阅线上插件源:</span>
-                <input
-                  type="text"
-                  value={registryName}
-                  onChange={(e) => setRegistryName(e.target.value)}
-                  placeholder="源名称"
-                  className="w-28 h-7 px-2 rounded-md bg-window border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent select-text"
+              <Button
+                variant={urlInstallerOpen ? 'primary' : 'secondary'}
+                size="sm"
+                type="button"
+                data-guide-target="catalog-url-toggle"
+                aria-expanded={urlInstallerOpen}
+                icon={<Globe className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => setUrlInstallerOpen((v) => !v)}
+              >
+                <span>链接安装 / 订阅源{registries.length > 0 ? ` (${registries.length})` : ''}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-[var(--mv-dur-fast)] ${
+                    urlInstallerOpen ? 'rotate-180' : ''
+                  }`}
+                  strokeWidth={1.75}
                 />
-                <input
-                  type="text"
-                  value={registryUrl}
-                  onChange={(e) => setRegistryUrl(e.target.value)}
-                  placeholder="插件源地址"
-                  className="flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
-                />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!registryUrl.trim() || loadingRegistries}
-                  onClick={() => void handleAddRegistry()}
-                >
-                  添加源
-                </Button>
-                {registries.length > 0 && (
-                  <IconButton
-                    label="刷新已订阅的线上插件源"
-                    onClick={() => void loadAllRegistries(registries, true)}
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${loadingRegistries ? 'animate-spin' : ''}`}
-                      strokeWidth={1.75}
-                    />
-                  </IconButton>
-                )}
-              </div>
-
-              {registries.length > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {registries.map((reg) => (
-                    <span
-                      key={reg.id}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-caption text-secondary"
-                    >
-                      <Globe className="w-3 h-3 shrink-0 text-accent" strokeWidth={1.75} />
-                      <span className="max-w-[160px] truncate">{reg.name}</span>
-                      <IconButton
-                        size="xs"
-                        danger
-                        type="button"
-                        label="移除此插件源"
-                        className="w-4 h-4 -mr-0.5"
-                        onClick={async () => {
-                          try {
-                            const next = await window.api.removePluginRegistry(reg.id)
-                            setRegistries(next)
-                            await loadAllRegistries(next, true)
-                          } catch (err) {
-                            onToast?.(
-                              `移除插件源失败：${err instanceof Error ? err.message : String(err)}`,
-                              'error'
-                            )
-                          }
-                        }}
-                      >
-                        <X className="w-3 h-3" strokeWidth={2} />
-                      </IconButton>
-                    </span>
-                  ))}
-                </div>
-              )}
+              </Button>
             </div>
 
-            {/* Filter & Search Row */}
+            {/* Collapsible Direct URL Installer & Remote Registry Subscriptions */}
+            {urlInstallerOpen && (
+              <div className="p-3.5 rounded-xl border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
+                    <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
+                    <span>链接安装（支持 .mvplugin.json 与 Boop .js 脚本）</span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                      variant="link"
+                      size="xs"
+                      type="button"
+                      onClick={() => {
+                        setCreateMode('web-tool')
+                        setTab('create')
+                      }}
+                    >
+                      + 接入在线 Web 工具
+                    </Button>
+                    <span className="text-tertiary text-caption" aria-hidden="true">·</span>
+                    <Button
+                      variant="link"
+                      size="xs"
+                      type="button"
+                      onClick={() => {
+                        setCreateMode('local-html')
+                        setTab('create')
+                      }}
+                    >
+                      + 接入本地 HTML 文件
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={directUrl}
+                    onChange={(e) => setDirectUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                      if (e.key === 'Enter') void handleInstallDirectUrl()
+                    }}
+                    placeholder="插件链接 (.json / .js)"
+                    className="flex-1 min-w-0 h-7 px-2.5 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  />
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!directUrl.trim() || installingUrl}
+                    icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void handleInstallDirectUrl()}
+                  >
+                    {installingUrl ? '拉取安装中…' : 'URL 安装'}
+                  </Button>
+                </div>
+
+                {/* Remote Registry Subscriptions */}
+                <div className="pt-2 border-t border-separator/50 flex items-center gap-2 flex-wrap">
+                  <span className="text-caption font-medium text-tertiary shrink-0">订阅线上插件源:</span>
+                  <input
+                    type="text"
+                    value={registryName}
+                    onChange={(e) => setRegistryName(e.target.value)}
+                    placeholder="源名称"
+                    className="w-28 h-7 px-2 rounded-md bg-window border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent select-text"
+                  />
+                  <input
+                    type="text"
+                    value={registryUrl}
+                    onChange={(e) => setRegistryUrl(e.target.value)}
+                    placeholder="插件源地址"
+                    className="flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!registryUrl.trim() || loadingRegistries}
+                    onClick={() => void handleAddRegistry()}
+                  >
+                    添加源
+                  </Button>
+                  {registries.length > 0 && (
+                    <IconButton
+                      label="刷新已订阅的线上插件源"
+                      onClick={() => void loadAllRegistries(registries, true)}
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${loadingRegistries ? 'animate-spin' : ''}`}
+                        strokeWidth={1.75}
+                      />
+                    </IconButton>
+                  )}
+                </div>
+
+                {registries.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {registries.map((reg) => (
+                      <span
+                        key={reg.id}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-caption text-secondary"
+                      >
+                        <Globe className="w-3 h-3 shrink-0 text-accent" strokeWidth={1.75} />
+                        <span className="max-w-[160px] truncate">{reg.name}</span>
+                        <IconButton
+                          size="xs"
+                          danger
+                          type="button"
+                          label="移除此插件源"
+                          className="w-4 h-4 -mr-0.5"
+                          onClick={async () => {
+                            try {
+                              const next = await window.api.removePluginRegistry(reg.id)
+                              setRegistries(next)
+                              await loadAllRegistries(next, true)
+                            } catch (err) {
+                              onToast?.(
+                                `移除插件源失败：${err instanceof Error ? err.message : String(err)}`,
+                                'error'
+                              )
+                            }
+                          }}
+                        >
+                          <X className="w-3 h-3" strokeWidth={2} />
+                        </IconButton>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Category Filter & Quick-Add Row */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1 flex-wrap">
                 {(
@@ -1470,14 +1724,30 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 ))}
               </div>
 
-              <div className="w-full max-w-[240px]">
-                <SearchField
-                  ref={catalogSearchRef}
-                  controlSize="sm"
-                  value={catalogSearch}
-                  onValueChange={setCatalogSearch}
-                  placeholder="搜索插件…"
-                />
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <Button
+                  variant="link"
+                  size="xs"
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('web-tool')
+                    setTab('create')
+                  }}
+                >
+                  + 在线 Web
+                </Button>
+                <span className="text-tertiary text-caption" aria-hidden="true">·</span>
+                <Button
+                  variant="link"
+                  size="xs"
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('local-html')
+                    setTab('create')
+                  }}
+                >
+                  + 本地 HTML
+                </Button>
               </div>
             </div>
 

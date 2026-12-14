@@ -5,7 +5,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildWindowsPathQuery, clearFolderSearchCache, getSearchPathKind, searchPaths } from '../src/main/plugins/folderSearchService'
+import {
+  buildWindowsPathQuery,
+  classifyWindowsSystemDir,
+  clearFolderSearchCache,
+  getSearchPathKind,
+  prewarmFolderSearchScope,
+  searchPaths
+} from '../src/main/plugins/folderSearchService'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -99,11 +106,41 @@ describe('本地文件与文件夹搜索', () => {
     expect(spawn).not.toHaveBeenCalled()
   })
 
-  it('Windows Search 查询文件名和路径，按字面处理通配符', () => {
-    expect(buildWindowsPathQuery("O'Brien_[资料]%")).toContain(
-      "FROM SYSTEMINDEX WHERE System.FileName LIKE '%O''Brien[_][[]资料][%]%'"
-    )
+  it('Windows Search 查询文件名和路径，按字面处理通配符且不强制全表 ORDER BY', () => {
+    const q1 = buildWindowsPathQuery("O'Brien_[资料]%")
+    expect(q1).toContain("FROM SYSTEMINDEX WHERE System.FileName LIKE '%O''Brien[_][[]资料][%]%'")
+    expect(q1).not.toContain('ORDER BY')
     expect(buildWindowsPathQuery('工作资料/设计')).toContain("WHERE System.ItemPathDisplay LIKE '%工作资料\\设计%'")
+    expect(buildWindowsPathQuery('报告', 'C:\\Users\\Alice\\Documents\\')).toContain(
+      "AND SCOPE='file:C:/Users/Alice/Documents'"
+    )
+  })
+
+  it('Windows 目录分类准确跳过系统噪声与遗留联接点，并将系统目录降级到 Tier 3', () => {
+    const home = 'C:\\Users\\Alice'
+    expect(classifyWindowsSystemDir('C:\\$Recycle.Bin', '$Recycle.Bin', home, true)).toBe('skip')
+    expect(classifyWindowsSystemDir('D:\\System Volume Information', 'System Volume Information', home, true)).toBe('skip')
+    expect(classifyWindowsSystemDir('C:\\Windows\\WinSxS', 'WinSxS', home, true)).toBe('skip')
+    expect(classifyWindowsSystemDir('C:\\Windows\\System32\\DriverStore', 'DriverStore', home, true)).toBe('skip')
+    expect(classifyWindowsSystemDir('C:\\Users\\Alice\\Application Data', 'Application Data', home, true)).toBe('skip')
+    expect(classifyWindowsSystemDir('C:\\Users\\Alice\\AppData\\Local\\Temp', 'Temp', home, true)).toBe('skip')
+
+    expect(classifyWindowsSystemDir('C:\\Windows', 'Windows', home, true)).toBe(3)
+    expect(classifyWindowsSystemDir('C:\\Program Files', 'Program Files', home, true)).toBe(3)
+    expect(classifyWindowsSystemDir('C:\\ProgramData', 'ProgramData', home, true)).toBe(3)
+    expect(classifyWindowsSystemDir('C:\\Users\\Alice\\AppData', 'AppData', home, true)).toBe(3)
+
+    // User project folders stay Tier 1 (null)
+    expect(classifyWindowsSystemDir('C:\\Users\\Alice\\Documents', 'Documents', home, true)).toBeNull()
+    expect(classifyWindowsSystemDir('D:\\Projects\\MarkVault', 'MarkVault', home, true)).toBeNull()
+  })
+
+  it('支持后台预热有效目录并忽略不存在的路径', async () => {
+    await fs.writeFile(path.join(root, 'warmup-demo.txt'), 'ok')
+    expect(await prewarmFolderSearchScope(root)).toBe(true)
+    expect(await prewarmFolderSearchScope(path.join(root, 'does-not-exist'))).toBe(false)
+    const res = await searchPaths('warmup-demo', root, new AbortController().signal)
+    expect(res.items).toHaveLength(1)
   })
 
   it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('区分索引结果类型，跳过失效路径并限制索引输出', async () => {

@@ -40,6 +40,7 @@ import {
   RotateCcw,
   ScanText,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
@@ -85,7 +86,8 @@ import {
   SearchField,
   SegmentedControl,
   Select,
-  StandalonePluginContext
+  StandalonePluginContext,
+  Switch
 } from '../../ui'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { formatRelativeTime } from '../../utils/format'
@@ -100,8 +102,51 @@ const OCR_PLUGIN_ID = 'builtin.ocr-tool'
 const HISTORY_STORAGE_KEY = 'mv:folderSearchHistory'
 const RECENT_DIRS_STORAGE_KEY = 'mv:folderSearchRecentDirs'
 const PINNED_DIRS_STORAGE_KEY = 'mv:folderSearchPinnedDirs'
+const LAST_DIR_STORAGE_KEY = 'mv:folderSearch:lastDir'
+const REMEMBER_LAST_DIR_STORAGE_KEY = 'mv:folderSearch:rememberLastDir'
+const SHOW_FILE_SIZE_STORAGE_KEY = 'mv:folderSearch:showFileSize'
 const MAX_HISTORY_ITEMS = 8
 const MAX_RECENT_DIRS = 5
+
+function readBoolPref(key: string, defaultValue: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw === null) return defaultValue
+    return raw !== '0' && raw !== 'false'
+  } catch {
+    return defaultValue
+  }
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    localStorage.setItem(key, value ? '1' : '0')
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readStoredLastDir(): string | null {
+  try {
+    if (!readBoolPref(REMEMBER_LAST_DIR_STORAGE_KEY, true)) return null
+    const raw = localStorage.getItem(LAST_DIR_STORAGE_KEY)
+    return raw && raw.trim() ? raw.trim() : null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredLastDir(dirPath: string | null): void {
+  try {
+    if (dirPath && dirPath.trim()) {
+      localStorage.setItem(LAST_DIR_STORAGE_KEY, dirPath.trim())
+    } else {
+      localStorage.removeItem(LAST_DIR_STORAGE_KEY)
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const CATEGORY_OPTIONS: Array<{ value: FolderSearchCategory; label: string }> = [
   { value: 'all', label: '全部类型' },
@@ -226,8 +271,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const isMac = tool.isMac ?? (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform))
 
   const [query, setQuery] = useState('')
-  const [directory, setDirectory] = useState<string | null>(null)
+  const [rememberLastDir, setRememberLastDir] = useState<boolean>(() =>
+    readBoolPref(REMEMBER_LAST_DIR_STORAGE_KEY, true)
+  )
+  const [showFileSize, setShowFileSize] = useState<boolean>(() =>
+    readBoolPref(SHOW_FILE_SIZE_STORAGE_KEY, true)
+  )
+  const [directory, setDirectory] = useState<string | null>(() => readStoredLastDir())
   const [previousDirectory, setPreviousDirectory] = useState<string | null | undefined>(undefined)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [searchMode, setSearchMode] = useState<FolderSearchMode>('name')
   const [category, setCategory] = useState<FolderSearchCategory>('all')
   const [sortBy, setSortBy] = useStoredChoice<FolderSearchSort>(
@@ -282,6 +334,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
+  const settingsBtnRef = useRef<HTMLButtonElement>(null)
+  const verifiedRestoredDirRef = useRef<string | null>(null)
   const resultRef = useRef(result)
   resultRef.current = result
   const composingRef = useRef(composing)
@@ -364,6 +418,44 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       alive = false
     }
   }, [visible])
+
+  // Verify remembered directory still exists and pre-warm search scope / Windows worker in background
+  useEffect(() => {
+    if (!visible) return
+    if (!directory) {
+      void window.api.prewarmFolderSearchScope?.(null).catch(() => undefined)
+      return
+    }
+    let alive = true
+    const targetDir = directory
+    if (verifiedRestoredDirRef.current === targetDir) {
+      void window.api.prewarmFolderSearchScope?.(targetDir).catch(() => undefined)
+      return
+    }
+    void window.api
+      .checkWorkbenchPathsExist?.([targetDir])
+      .then((checks) => {
+        if (!alive) return
+        const first = checks?.[0]
+        if (first && (!first.exists || first.kind !== 'folder')) {
+          verifiedRestoredDirRef.current = null
+          writeStoredLastDir(null)
+          setDirectory(null)
+          setResultQueryKey('')
+          return
+        }
+        verifiedRestoredDirRef.current = targetDir
+        void window.api.prewarmFolderSearchScope?.(targetDir).catch(() => undefined)
+      })
+      .catch(() => {
+        if (alive) {
+          void window.api.prewarmFolderSearchScope?.(targetDir).catch(() => undefined)
+        }
+      })
+    return () => {
+      alive = false
+    }
+  }, [directory, visible])
 
   useEffect(() => {
     const el = containerRef.current
@@ -497,6 +589,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (!visible) {
       resetSearch()
       setShortcutOpen(false)
+      setSettingsOpen(false)
       return
     }
     return registerMemoryCache({
@@ -620,15 +713,20 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       if (previewOpen) closePreview(false)
       setResultsEvicted(false)
       setResultQueryKey('')
+      verifiedRestoredDirRef.current = nextDir
       setDirectory(nextDir)
+      if (rememberLastDir) {
+        writeStoredLastDir(nextDir)
+      }
       if (nextDir) {
         recordRecentDir(nextDir)
       } else if (searchMode === 'content') {
         setSearchMode('name')
       }
+      void window.api.prewarmFolderSearchScope?.(nextDir).catch(() => undefined)
       inputRef.current?.focus({ preventScroll: true })
     },
-    [closePreview, directory, previewOpen, recordRecentDir, searchMode]
+    [closePreview, directory, previewOpen, recordRecentDir, rememberLastDir, searchMode]
   )
 
   const chooseDirectory = async () => {
@@ -1125,6 +1223,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           >
             {multiSelect ? `多选 (${selectedEntries.length})` : '多选'}
           </Button>
+          <IconButton
+            ref={settingsBtnRef}
+            size="xs"
+            label="搜索显示与记忆设置"
+            active={settingsOpen}
+            onClick={() => setSettingsOpen((prev) => !prev)}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.75} />
+          </IconButton>
           {plugin && (
             <IconButton size="xs" label="设置文件搜索快捷键" onClick={() => setShortcutOpen(true)}>
               <Keyboard size={15} strokeWidth={1.75} />
@@ -1368,7 +1475,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                         {highlightMatchText(item.name, parsedAdv.highlightTerms)}
                       </span>
                       <span className="flex shrink-0 items-center gap-2 text-caption tabular-nums text-tertiary">
-                        {typeof item.sizeBytes === 'number' && <span>{formatByteCount(item.sizeBytes)}</span>}
+                        {showFileSize && typeof item.sizeBytes === 'number' && (
+                          <span>{formatByteCount(item.sizeBytes)}</span>
+                        )}
                         {typeof item.mtimeMs === 'number' && <span>{formatRelativeTime(item.mtimeMs)}</span>}
                       </span>
                     </span>
@@ -2068,6 +2177,49 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             />
           </>
         )}
+      </PortalMenu>
+
+      <PortalMenu
+        open={settingsOpen}
+        anchorEl={settingsBtnRef.current}
+        align="right"
+        widthClass="w-64"
+        dialogLabel="文件搜索设置"
+        onClose={() => setSettingsOpen(false)}
+      >
+        <div className="p-2 space-y-2.5">
+          <div className="text-caption font-semibold text-tertiary px-0.5">显示与行为</div>
+          <div className="flex items-center justify-between gap-3 px-0.5">
+            <div className="min-w-0">
+              <div className="text-footnote font-medium text-primary">显示文件大小</div>
+              <div className="text-caption text-tertiary">在搜索结果行右侧显示体积</div>
+            </div>
+            <Switch
+              checked={showFileSize}
+              ariaLabel="显示文件大小"
+              onChange={(next) => {
+                setShowFileSize(next)
+                writeBoolPref(SHOW_FILE_SIZE_STORAGE_KEY, next)
+              }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3 px-0.5">
+            <div className="min-w-0">
+              <div className="text-footnote font-medium text-primary">记忆上次文件夹</div>
+              <div className="text-caption text-tertiary">下次打开自动恢复上次搜索目录</div>
+            </div>
+            <Switch
+              checked={rememberLastDir}
+              ariaLabel="记忆上次文件夹"
+              onChange={(next) => {
+                setRememberLastDir(next)
+                writeBoolPref(REMEMBER_LAST_DIR_STORAGE_KEY, next)
+                if (next) writeStoredLastDir(directory)
+                else writeStoredLastDir(null)
+              }}
+            />
+          </div>
+        </div>
       </PortalMenu>
 
       {shortcutOpen && plugin && (

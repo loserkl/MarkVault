@@ -444,6 +444,7 @@ export class ClipboardHistoryService {
         this.lastQuickImageSignature = ''
         this.lastTextSnapshot = ''
         this.lastClipboardEmpty = false
+        this.promoteUsedItem(id)
         return true
       })
     }
@@ -462,8 +463,32 @@ export class ClipboardHistoryService {
       this.lastFingerprint = fp
       this.lastQuickImageSignature = ''
       this.lastClipboardEmpty = false
+      this.promoteUsedItem(id)
       return true
     })
+  }
+
+  /**
+   * Moves an unpinned entry to the top of the unpinned list (immediately after pinned items)
+   * whenever the user copies or pastes it, so recently used entries stay right at hand.
+   */
+  private promoteUsedItem(id: string): void {
+    const idx = this.items.findIndex((i) => i.id === id)
+    if (idx < 0) return
+    const target = this.items[idx]
+    if (target.pinned) return
+    let maxUnpinnedSavedAt = 0
+    for (const item of this.items) {
+      if (!item.pinned && item.savedAt > maxUnpinnedSavedAt) {
+        maxUnpinnedSavedAt = item.savedAt
+      }
+    }
+    const nextSavedAt = Math.max(Date.now(), maxUnpinnedSavedAt + 1)
+    const next = [...this.items]
+    next[idx] = { ...target, savedAt: nextSavedAt }
+    this.items = this.sortAndTrim(next)
+    this.scheduleSave()
+    this.onChanged(this.getState())
   }
 
   /** Lightweight incremental sync when opening Clipboard History (coalesces concurrent calls). */

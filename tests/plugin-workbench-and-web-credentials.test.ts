@@ -231,4 +231,131 @@ describe('Workbench 6-col layout, guide, Plugin Center Home button & wiring regr
     expect(modalSrc).toContain('data-web-tool-credentials')
     expect(modalSrc).toContain('data-web-tool-credential-prompt')
   })
+
+  it('supports atomic batch plugin actions (pin, enable/disable, repeat behavior, custom categories, safe uninstall)', () => {
+    const dir = makeTempDir('mv-batch-')
+    const store = new PluginStore(dir)
+    const { category: work } = store.createCustomCategory('工作高频')
+
+    // Install two external web-tool plugins alongside built-ins
+    store.installManifest({
+      id: 'custom.erp-a',
+      name: 'ERP A',
+      version: '1.0.0',
+      author: 'test',
+      description: 'ERP A',
+      icon: 'sparkles',
+      category: 'developer',
+      kind: 'web-tool',
+      webUrl: 'https://erp-a.example.com'
+    })
+    store.installManifest({
+      id: 'custom.erp-b',
+      name: 'ERP B',
+      version: '1.0.0',
+      author: 'test',
+      description: 'ERP B',
+      icon: 'sparkles',
+      category: 'developer',
+      kind: 'web-tool',
+      webUrl: 'https://erp-b.example.com'
+    })
+
+    const targets = ['builtin.json-workbench', 'custom.erp-a', 'custom.erp-b']
+
+    const unpinRes = store.batchPluginAction(targets, { type: 'unpin' })
+    expect(unpinRes.affected).toBe(3)
+    expect(unpinRes.plugins.filter((p) => targets.includes(p.manifest.id)).every((p) => !p.pinned)).toBe(true)
+
+    const pinRes = store.batchPluginAction(targets, { type: 'pin' })
+    expect(pinRes.affected).toBe(3)
+
+    const behaviorRes = store.batchPluginAction(targets, {
+      type: 'set-repeat-behavior',
+      behavior: 'minimize'
+    })
+    expect(behaviorRes.affected).toBe(3)
+    expect(store.getRepeatShortcutBehavior('custom.erp-a')).toBe('minimize')
+
+    const addCatRes = store.batchPluginAction(targets, {
+      type: 'add-category',
+      categoryId: work.id
+    })
+    expect(addCatRes.affected).toBe(3)
+    expect(
+      store.listPlugins().find((p) => p.manifest.id === 'custom.erp-b')?.customCategories
+    ).toEqual([work.id])
+
+    const removeCatRes = store.batchPluginAction(['custom.erp-b'], {
+      type: 'remove-category',
+      categoryId: work.id
+    })
+    expect(removeCatRes.affected).toBe(1)
+    expect(
+      store.listPlugins().find((p) => p.manifest.id === 'custom.erp-b')?.customCategories
+    ).toEqual([])
+
+    const disableRes = store.batchPluginAction(['custom.erp-a', 'custom.erp-b'], { type: 'disable' })
+    expect(disableRes.affected).toBe(2)
+    expect(store.isPluginEnabled('custom.erp-a')).toBe(false)
+
+    const enableRes = store.batchPluginAction(['custom.erp-a'], { type: 'enable' })
+    expect(enableRes.affected).toBe(1)
+    expect(store.isPluginEnabled('custom.erp-a')).toBe(true)
+
+    // Batch uninstall must remove external plugins while safely skipping core built-ins
+    const uninstallRes = store.batchPluginAction(targets, { type: 'uninstall' })
+    expect(uninstallRes.affected).toBe(2)
+    expect(uninstallRes.skipped).toBe(1)
+    expect(uninstallRes.uninstalledIds?.sort()).toEqual(['custom.erp-a', 'custom.erp-b'])
+
+    const reloaded = new PluginStore(dir).listPlugins()
+    expect(reloaded.some((p) => p.manifest.id === 'builtin.json-workbench')).toBe(true)
+    expect(reloaded.some((p) => p.manifest.id === 'custom.erp-a')).toBe(false)
+    expect(reloaded.some((p) => p.manifest.id === 'custom.erp-b')).toBe(false)
+  })
+
+  it('wires workbench uninstall, batch selection in workbench & center, primary auto-focused market search, and folder search prefs', () => {
+    const interactions = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/PluginCardInteractions.tsx'),
+      'utf8'
+    )
+    expect(interactions).toContain('!plugin.builtin && onUninstallPlugin')
+    expect(interactions).toContain('label="卸载插件"')
+
+    const appSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/src/App.tsx'), 'utf8')
+    expect(appSrc).toContain('onUninstallPlugin: handleUninstallPlugin')
+    expect(appSrc).toContain('onBatchPluginAction: handleBatchPluginAction')
+
+    const boardSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/home/HomePluginBoard.tsx'),
+      'utf8'
+    )
+    expect(boardSrc).toContain('PluginBatchActionBar')
+    expect(boardSrc).toContain('aria-label="批量管理插件"')
+
+    const centerSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/PluginCenterModal.tsx'),
+      'utf8'
+    )
+    expect(centerSrc).toContain('PluginBatchActionBar')
+    expect(centerSrc).toContain('批量管理')
+    expect(centerSrc).toContain('catalogSearchRef.current?.focus')
+    // Primary market search must appear ABOVE the collapsible URL installer toggle
+    const primarySearchIdx = centerSrc.indexOf('data-catalog-primary-search')
+    const urlToggleIdx = centerSrc.indexOf('data-guide-target="catalog-url-toggle"')
+    expect(primarySearchIdx).toBeGreaterThan(-1)
+    expect(urlToggleIdx).toBeGreaterThan(primarySearchIdx)
+
+    const folderSearchSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/workbench/FolderSearchTool.tsx'),
+      'utf8'
+    )
+    expect(folderSearchSrc).toContain('mv:folderSearch:lastDir')
+    expect(folderSearchSrc).toContain('mv:folderSearch:rememberLastDir')
+    expect(folderSearchSrc).toContain('mv:folderSearch:showFileSize')
+    expect(folderSearchSrc).toContain('显示文件大小')
+    expect(folderSearchSrc).toContain('记忆上次文件夹')
+    expect(folderSearchSrc).toContain('prewarmFolderSearchScope')
+  })
 })

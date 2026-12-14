@@ -48,6 +48,8 @@ import type {
   Note,
   NoteLockStatus,
   NoteSummary,
+  PluginBatchAction,
+  PluginBatchActionResult,
   PluginMove,
   PluginRepeatShortcutBehavior
 } from '@shared/types'
@@ -1767,18 +1769,77 @@ export default function App() {
     [toast]
   )
 
+  const cleanupUninstalledPluginStorage = (pluginId: string) => {
+    try {
+      localStorage.removeItem(`mv:pluginDraft:${pluginId}`)
+      localStorage.removeItem(`mv:pluginMax:${pluginId}`)
+      localStorage.removeItem(`mv:sheetSize:plugin:${pluginId}`)
+      if (localStorage.getItem('mv:lastToolPluginId') === pluginId) {
+        localStorage.removeItem('mv:lastToolPluginId')
+      }
+    } catch {
+      // ignore storage cleanup errors
+    }
+  }
+
+  const handleUninstallPlugin = useCallback(
+    async (pluginId: string) => {
+      const target = pluginsRef.current.find((p) => p.manifest.id === pluginId)
+      const ok = await confirm({
+        title: `卸载插件「${target?.manifest.name ?? pluginId}」？`,
+        message: '卸载后将从本地插件目录移除该插件包（不会影响已有笔记内容）。',
+        confirmText: '卸载',
+        destructive: true
+      })
+      if (!ok) return
+      try {
+        const next = await window.api.uninstallPlugin(pluginId)
+        setPlugins(next)
+        cleanupUninstalledPluginStorage(pluginId)
+        toast({ kind: 'success', message: `已卸载插件「${target?.manifest.name ?? pluginId}」` })
+      } catch (err) {
+        toast({ kind: 'error', message: err instanceof Error ? err.message : '卸载插件失败' })
+      }
+    },
+    [confirm, toast]
+  )
+
+  const handleBatchPluginAction = useCallback(
+    async (
+      pluginIds: string[],
+      action: PluginBatchAction
+    ): Promise<PluginBatchActionResult | null> => {
+      try {
+        const res = await window.api.batchPluginAction(pluginIds, action)
+        setPlugins(res.plugins)
+        for (const id of res.uninstalledIds ?? []) {
+          cleanupUninstalledPluginStorage(id)
+        }
+        return res
+      } catch (err) {
+        toast({ kind: 'error', message: err instanceof Error ? err.message : '批量操作失败' })
+        return null
+      }
+    },
+    [toast]
+  )
+
   const pluginActions = useMemo(() => ({
     onMovePlugin: handleMovePlugin,
     onTogglePinned: handleTogglePluginPinned,
     onToggleEnabled: handleTogglePluginEnabled,
     onSetRepeatShortcutBehavior: handleSetRepeatShortcutBehavior,
-    onSetPluginCustomCategories: handleSetPluginCustomCategories
+    onSetPluginCustomCategories: handleSetPluginCustomCategories,
+    onUninstallPlugin: handleUninstallPlugin,
+    onBatchPluginAction: handleBatchPluginAction
   }), [
     handleMovePlugin,
     handleTogglePluginPinned,
     handleTogglePluginEnabled,
     handleSetRepeatShortcutBehavior,
-    handleSetPluginCustomCategories
+    handleSetPluginCustomCategories,
+    handleUninstallPlugin,
+    handleBatchPluginAction
   ])
 
   const handleInstallPluginFromFile = useCallback(async () => {

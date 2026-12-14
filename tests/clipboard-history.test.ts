@@ -320,6 +320,69 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     expect(svc.trimForMemoryPressure('deep')).toBeGreaterThanOrEqual(1200)
     svc.stop()
   })
+
+  it('promotes a copied/pasted unpinned entry to the very front right below pinned items', async () => {
+    const dir = makeTempDir()
+    const updates: string[][] = []
+    const svc = new ClipboardHistoryService(dir, (state) => {
+      updates.push(state.items.map((i) => i.value))
+    })
+
+    // Capture 4 text entries: oldest -> newest
+    mockClipboardState.text = 'pinned-alpha'
+    const pinnedItem = await svc.captureNow()
+    mockClipboardState.text = 'old-beta'
+    const oldItem = await svc.captureNow()
+    mockClipboardState.text = 'mid-gamma'
+    await svc.captureNow()
+    mockClipboardState.text = 'new-delta'
+    await svc.captureNow()
+
+    // Pin pinned-alpha so it stays first
+    svc.togglePin(pinnedItem!.id)
+    expect(svc.getState().items.map((i) => i.value)).toEqual([
+      'pinned-alpha',
+      'new-delta',
+      'mid-gamma',
+      'old-beta'
+    ])
+
+    // Copy/paste old-beta -> moves to #1 right below pinned items and broadcasts update
+    const ok = await svc.copyItem(oldItem!.id)
+    expect(ok).toBe(true)
+    expect(svc.getState().items.map((i) => i.value)).toEqual([
+      'pinned-alpha',
+      'old-beta',
+      'new-delta',
+      'mid-gamma'
+    ])
+    expect(updates[updates.length - 1]).toEqual([
+      'pinned-alpha',
+      'old-beta',
+      'new-delta',
+      'mid-gamma'
+    ])
+
+    // Copying a pinned item keeps pinned items at top without disturbing unpinned order
+    expect(await svc.copyItem(pinnedItem!.id)).toBe(true)
+    expect(svc.getState().items.map((i) => i.value)).toEqual([
+      'pinned-alpha',
+      'old-beta',
+      'new-delta',
+      'mid-gamma'
+    ])
+
+    // Persists promoted order across restart
+    svc.stop()
+    const svc2 = new ClipboardHistoryService(dir, () => {})
+    expect(svc2.getState().items.map((i) => i.value)).toEqual([
+      'pinned-alpha',
+      'old-beta',
+      'new-delta',
+      'mid-gamma'
+    ])
+    svc2.stop()
+  })
 })
 
 describe('Standalone plugin independence invariants', () => {

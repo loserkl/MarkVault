@@ -23,8 +23,8 @@ export const PLUGIN_WORKBENCH_GUIDE: PageGuideContent = guide(
     ['[data-guide-target="home-plugin-categories"]', '.mv-home-plugins']
   ],
   [
-    '拖动排序与右键管理',
-    '按住卡片拖动调整展示顺序；右键任意卡片可固定置顶、移入自定义分类、置顶移位或停用插件。',
+    '拖动排序、右键与批量管理',
+    '按住卡片拖动调整顺序；右键任意卡片可固定置顶、归类、停用或卸载扩展插件；点击顶部「批量」或按住 ⌘/Ctrl 点击卡片可多选批量操作。',
     ['.mv-home-plugin-card[data-plugin-id]', '.mv-home-plugins']
   ],
   [
@@ -231,11 +231,11 @@ export const WIDGET_GUIDES = {
 
 export const PLUGIN_CENTER_GUIDES = {
   installed: guide('plugin-center.installed', '已安装插件',
-    ['拖动排序与右键管理', '直接拖动卡片调整顺序；右键可设置全局快捷键、固定到快捷区、移位或停用插件。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="搜索插件"]']],
+    ['拖动排序、右键与批量管理', '直接拖动卡片调整顺序；右键可设快捷键、卸载或停用；点击「批量管理」或 Cmd/Ctrl+点击可多选批量操作。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="搜索插件"]']],
     ['本地包导入', '支持导入本地插件包、Boop 脚本或本地 .html 网页文件，也可打开插件目录查看或备份扩展脚本。', '[data-guide-target="local-plugin-install"]']),
   catalog: guide('plugin-center.catalog', '插件市场',
-    ['查找工具', '按开发、数据、文本、效率或在线工具筛选市场内容。', '[placeholder*="搜索插件"]'],
-    ['安装插件', '查看功能与说明后安装，也支持通过地址安装或添加插件源。', '[placeholder*="插件链接"]']),
+    ['优先搜索与筛选', '进入插件市场默认聚焦顶部搜索框，输入关键词即可即时查找，也可按分类快速筛选。', '[placeholder*="搜索插件"]'],
+    ['安装与扩展来源', '点击卡片即可一键安装；需要通过 URL 安装或订阅插件源时，展开「链接安装 / 订阅源」即可。', ['[data-guide-target="catalog-url-toggle"]', '[placeholder*="搜索插件"]']]),
   create: guide('plugin-center.create', '新建与接入插件',
     ['选择类型', '按页面表单创建文本转换插件，或接入在线 Web 工具网址与本地 HTML 文件。', '[data-guide-target="plugin-create-types"]'],
     ['配置并预览', '填写名称、配置和必要参数，检查预览后安装到插件中心。', '[data-guide-target="plugin-create-form"]'])

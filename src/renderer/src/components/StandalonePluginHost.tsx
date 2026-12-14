@@ -3,6 +3,8 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type {
   InstalledPluginRecord,
+  PluginBatchAction,
+  PluginBatchActionResult,
   PluginCustomCategory,
   PluginManifest,
   PluginMove,
@@ -616,6 +618,35 @@ export const StandalonePluginHost: React.FC = () => {
     [confirm, showToast]
   )
 
+  const handleBatchPluginAction = useCallback(
+    async (
+      pluginIds: string[],
+      action: PluginBatchAction
+    ): Promise<PluginBatchActionResult | null> => {
+      try {
+        const res = await window.api.batchPluginAction(pluginIds, action)
+        setPlugins(res.plugins)
+        for (const id of res.uninstalledIds ?? []) {
+          try {
+            localStorage.removeItem(`mv:pluginDraft:${id}`)
+            localStorage.removeItem(`mv:pluginMax:${id}`)
+            localStorage.removeItem(`mv:sheetSize:plugin:${id}`)
+            if (localStorage.getItem('mv:lastToolPluginId') === id) {
+              localStorage.removeItem('mv:lastToolPluginId')
+            }
+          } catch {
+            // ignore storage cleanup errors
+          }
+        }
+        return res
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '批量操作失败', 'error')
+        return null
+      }
+    },
+    [showToast]
+  )
+
   const handleExportPlugin = useCallback(
     async (pluginId: string) => {
       try {
@@ -711,6 +742,7 @@ export const StandalonePluginHost: React.FC = () => {
           onInstallManifest={handleInstallManifest}
           onResolveOfficialUpdate={handleResolveOfficialUpdate}
           onUninstallPlugin={handleUninstallPlugin}
+          onBatchPluginAction={handleBatchPluginAction}
           onExportPlugin={handleExportPlugin}
           onOpenPluginsDir={handleOpenPluginsDir}
           onToast={showToast}

@@ -193,6 +193,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const listContainerRef = useRef<HTMLDivElement>(null)
   const copyFlashTimerRef = useRef<number | null>(null)
   const pastingRef = useRef(false)
+  const pendingRevealSelectFirstRef = useRef(false)
   const fullImagesRef = useRef(fullImages)
   fullImagesRef.current = fullImages
   const fullImageFetchSeqRef = useRef(0)
@@ -243,12 +244,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   useLayoutEffect(() => {
     if (revealSeq === 0) return
     pastingRef.current = false
+    pendingRevealSelectFirstRef.current = true
     setSettingsOpen(false)
     setViewMenuOpen(false)
     setQuery('')
     setFilterMode('all')
     setNowTick(Date.now())
     setCopiedId(null)
+    if (listContainerRef.current) {
+      listContainerRef.current.scrollTop = 0
+    }
     if (items[0]) {
       setChosenId(items[0].id)
       setDraft(items[0].kind === 'text' ? items[0].value : '')
@@ -311,8 +316,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       if (!live) return
       setMonitoring(state.monitoring)
       setItems(state.items)
+      const selectFirst = pendingRevealSelectFirstRef.current
+      pendingRevealSelectFirstRef.current = false
       setChosenId((prev) => {
-        if (prev && state.items.some((i) => i.id === prev)) return prev
+        if (!selectFirst && prev && state.items.some((i) => i.id === prev)) return prev
         const first = state.items[0] ?? null
         if (first?.kind === 'text') setDraft(first.value)
         return first?.id ?? null
