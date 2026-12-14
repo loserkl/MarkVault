@@ -184,8 +184,10 @@ function copyTreeWritable(srcDir, dstDir) {
     } else if (entry.isDirectory()) {
       copyTreeWritable(srcPath, dstPath)
     } else {
+      const stat = fs.statSync(srcPath)
       fs.copyFileSync(srcPath, dstPath)
       fs.chmodSync(dstPath, 0o644)
+      fs.utimesSync(dstPath, stat.atime, stat.mtime)
     }
   }
 }
@@ -360,18 +362,593 @@ function generateSyntheticPng(width, height, rgbaSeed = [66, 133, 244, 255], tag
 }
 
 /**
- * Extract normalized `assets/...` references from raw Markdown content.
+ * Extract normalized `assets/...` references and their occurrence counts from raw Markdown content.
  */
-function extractMarkdownAssetRefs(contentMd) {
-  const refs = new Set()
+function extractMarkdownAssetRefCounts(contentMd) {
+  const counts = {}
   const text = String(contentMd || '')
   const re = /(?:vault-asset:\/\/vault\/)?(assets\/[^\s)"'<>`]+)/g
   let m
   while ((m = re.exec(text)) !== null) {
     const clean = m[1].replace(/[),.;]+$/, '')
-    if (clean) refs.add(clean)
+    if (clean) counts[clean] = (counts[clean] || 0) + 1
+  }
+  const sorted = {}
+  for (const k of Object.keys(counts).sort()) {
+    sorted[k] = counts[k]
+  }
+  return sorted
+}
+
+function extractMarkdownAssetRefs(contentMd) {
+  return Object.keys(extractMarkdownAssetRefCounts(contentMd))
+}
+
+/**
+ * Mirror of src/main/core/pathUtils.ts `extractSummaryAndWordCount` for deterministic
+ * expected wordCount checks from read-only master bodies.
+ */
+function computeExpectedWordCount(md) {
+  const plain = String(md ?? '')
+    .replace(/<!--\s*mv:table-layout:[^\n]*?-->/g, '')
+    .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/[*_~>|-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const cjkMatches = plain.match(/[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g)
+  const cjkCount = cjkMatches ? cjkMatches.length : 0
+  const nonCjk = plain.replace(/[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g, ' ').trim()
+  const latinWords = nonCjk ? nonCjk.split(/\s+/).filter(Boolean).length : 0
+  return cjkCount + latinWords
+}
+
+/**
+ * Read raw note fields directly from a (typically frozen read-only) vault working.sqlite
+ * for independent expected-body calculation. Raw content is NEVER emitted in reports.
+ */
+function readRawNoteFromVault(vaultDir, noteId) {
+  const dbPath = path.join(vaultDir, '.local', 'working.sqlite')
+  if (!fs.existsSync(dbPath)) return null
+  const db = new Database(dbPath, { readonly: true, fileMustExist: true })
+  try {
+    const row = db
+      .prepare(`SELECT id, title, content_md, revision, word_count, is_pinned, is_favorite FROM notes WHERE id = ?`)
+      .get(noteId)
+    if (!row) return null
+    return {
+      id: row.id,
+      title: row.title,
+      contentMd: String(row.content_md ?? ''),
+      revision: Number(row.revision),
+      wordCount: Number(row.word_count),
+      isPinned: Number(row.is_pinned),
+      isFavorite: Number(row.is_favorite)
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * Collect all unique normalized `assets/...` references from active (non-deleted) notes in a snapshot.
+ */
+function collectActiveNoteAssetRefs(snapshot) {
+  const refs = new Set()
+  for (const note of Object.values(snapshot?.workingDb?.notes || {})) {
+    if (!note.isDeleted) {
+      for (const r of note.assetRefs || []) refs.add(r)
+    }
   }
   return Array.from(refs).sort()
+}
+
+/**
+ * Validate real API Workbench localStorage keys (Group C1):
+ * - mv:api:envs:v1 (EnvProfile[] with rows: KvRow[{ id, key, value, enabled }])
+ * - mv:api:bookmarks:v1 (SavedApiRequest[])
+ * - mv:api:history:v1 (HistoryApiItem[])
+ * Explicitly rejects missing keys or legacy `variables` schema.
+ */
+function validateApiWorkbenchLocalStorage(localStorageMap) {
+  const ls = localStorageMap && typeof localStorageMap === 'object' ? localStorageMap : {}
+  const fail = (key, reason) => ({
+    ok: false,
+    missingOrInvalidKey: key,
+    reason,
+    counts: { envs: 0, bookmarks: 0, history: 0 }
+  })
+
+  // 1. mv:api:envs:v1
+  const rawEnvs = ls['mv:api:envs:v1']
+  if (typeof rawEnvs !== 'string' || !rawEnvs.trim()) {
+    return fail('mv:api:envs:v1', 'missing or empty mv:api:envs:v1')
+  }
+  let envs
+  try {
+    envs = JSON.parse(rawEnvs)
+  } catch {
+    return fail('mv:api:envs:v1', 'mv:api:envs:v1 is not valid JSON')
+  }
+  if (!Array.isArray(envs) || envs.length === 0) {
+    return fail('mv:api:envs:v1', 'mv:api:envs:v1 must be a non-empty array')
+  }
+  let hasEnabledNonEmptyRow = false
+  for (const env of envs) {
+    if (!env || typeof env !== 'object' || Array.isArray(env)) {
+      return fail('mv:api:envs:v1', 'env profile entry must be an object')
+    }
+    if (Object.prototype.hasOwnProperty.call(env, 'variables')) {
+      return fail('mv:api:envs:v1', 'legacy `variables` field is invalid; ApiClientTool expects `rows`')
+    }
+    if (typeof env.id !== 'string' || !env.id.trim() || typeof env.name !== 'string' || !env.name.trim()) {
+      return fail('mv:api:envs:v1', 'env profile requires non-empty string id and name')
+    }
+    if (!Array.isArray(env.rows) || env.rows.length === 0) {
+      return fail('mv:api:envs:v1', 'env profile requires non-empty `rows` array')
+    }
+    for (const row of env.rows) {
+      if (
+        !row ||
+        typeof row !== 'object' ||
+        typeof row.id !== 'string' ||
+        !row.id.trim() ||
+        typeof row.key !== 'string' ||
+        typeof row.value !== 'string' ||
+        typeof row.enabled !== 'boolean'
+      ) {
+        return fail('mv:api:envs:v1', 'each env row must have { id: string, key: string, value: string, enabled: boolean }')
+      }
+      if (row.enabled && row.key.trim()) hasEnabledNonEmptyRow = true
+    }
+  }
+  if (!hasEnabledNonEmptyRow) {
+    return fail('mv:api:envs:v1', 'at least one enabled env row with non-empty key is required')
+  }
+
+  // 2. mv:api:bookmarks:v1
+  const rawBookmarks = ls['mv:api:bookmarks:v1']
+  if (typeof rawBookmarks !== 'string' || !rawBookmarks.trim()) {
+    return fail('mv:api:bookmarks:v1', 'missing or empty mv:api:bookmarks:v1')
+  }
+  let bookmarks
+  try {
+    bookmarks = JSON.parse(rawBookmarks)
+  } catch {
+    return fail('mv:api:bookmarks:v1', 'mv:api:bookmarks:v1 is not valid JSON')
+  }
+  if (!Array.isArray(bookmarks) || bookmarks.length === 0) {
+    return fail('mv:api:bookmarks:v1', 'mv:api:bookmarks:v1 must be a non-empty array')
+  }
+  for (const bm of bookmarks) {
+    if (
+      !bm ||
+      typeof bm !== 'object' ||
+      typeof bm.id !== 'string' ||
+      !bm.id.trim() ||
+      typeof bm.name !== 'string' ||
+      !bm.name.trim() ||
+      typeof bm.method !== 'string' ||
+      !bm.method.trim() ||
+      typeof bm.url !== 'string' ||
+      !bm.url.trim() ||
+      !Array.isArray(bm.params) ||
+      !Array.isArray(bm.headers) ||
+      typeof bm.updatedAt !== 'number'
+    ) {
+      return fail('mv:api:bookmarks:v1', 'bookmark item missing required SavedApiRequest fields')
+    }
+  }
+
+  // 3. mv:api:history:v1
+  const rawHistory = ls['mv:api:history:v1']
+  if (typeof rawHistory !== 'string' || !rawHistory.trim()) {
+    return fail('mv:api:history:v1', 'missing or empty mv:api:history:v1')
+  }
+  let history
+  try {
+    history = JSON.parse(rawHistory)
+  } catch {
+    return fail('mv:api:history:v1', 'mv:api:history:v1 is not valid JSON')
+  }
+  if (!Array.isArray(history) || history.length === 0) {
+    return fail('mv:api:history:v1', 'mv:api:history:v1 must be a non-empty array')
+  }
+  for (const item of history) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof item.id !== 'string' ||
+      !item.id.trim() ||
+      typeof item.name !== 'string' ||
+      !item.name.trim() ||
+      typeof item.method !== 'string' ||
+      !item.method.trim() ||
+      typeof item.url !== 'string' ||
+      !item.url.trim() ||
+      !Array.isArray(item.params) ||
+      !Array.isArray(item.headers) ||
+      typeof item.status !== 'number' ||
+      typeof item.elapsedMs !== 'number' ||
+      typeof item.updatedAt !== 'number'
+    ) {
+      return fail('mv:api:history:v1', 'history item missing required HistoryApiItem fields')
+    }
+  }
+
+  return {
+    ok: true,
+    missingOrInvalidKey: null,
+    reason: null,
+    counts: {
+      envs: envs.length,
+      bookmarks: bookmarks.length,
+      history: history.length
+    }
+  }
+}
+
+/**
+ * Recursively walk a built `out/` directory, normalize relative paths to POSIX `/`,
+ * sort lexicographically, hash every file (main, chunks, worker, preload, renderer),
+ * and compute an overall manifest SHA-256 plus per-section digests (Group C3).
+ */
+function computeBuildManifest(outDir) {
+  const canonicalOut = resolveCanonicalPath(outDir)
+  if (!fs.existsSync(canonicalOut) || !fs.statSync(canonicalOut).isDirectory()) {
+    throw new Error(`Build output directory missing or not a directory: ${canonicalOut}`)
+  }
+  const relPaths = []
+  const walk = (dir) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.name === '.DS_Store') continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full)
+      } else if (entry.isFile()) {
+        const rel = path.relative(canonicalOut, full).split(path.sep).join('/')
+        relPaths.push(rel)
+      }
+    }
+  }
+  walk(canonicalOut)
+  relPaths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+
+  const files = {}
+  const mainLines = []
+  const preloadLines = []
+  const rendererLines = []
+  const allLines = []
+  for (const rel of relPaths) {
+    const full = path.join(canonicalOut, ...rel.split('/'))
+    const digest = sha256Bytes(fs.readFileSync(full))
+    files[rel] = digest
+    const line = `${rel}\0${digest}`
+    allLines.push(line)
+    if (rel.startsWith('main/')) mainLines.push(line)
+    else if (rel.startsWith('preload/')) preloadLines.push(line)
+    else if (rel.startsWith('renderer/')) rendererLines.push(line)
+  }
+
+  return {
+    fileCount: relPaths.length,
+    mainFileCount: mainLines.length,
+    preloadFileCount: preloadLines.length,
+    rendererFileCount: rendererLines.length,
+    manifestSha256: sha256Text(allLines.join('\n')),
+    mainManifestSha256: sha256Text(mainLines.join('\n')),
+    preloadManifestSha256: sha256Text(preloadLines.join('\n')),
+    rendererManifestSha256: sha256Text(rendererLines.join('\n')),
+    files
+  }
+}
+
+const PUBLIC_REPORT_FORBIDDEN_KEY_RE =
+  /(?:secret|token|apikey|password|cipher|plaintext|contentMd|bodyText|rawPath|fullPath|userDataDir|vaultDir|tempRoot|remoteGitDir|baseUrl|systemPrompt|cookieValue)/i
+const PUBLIC_REPORT_SAFE_KEY_RE =
+  /(?:Digest|Sha256|Count|Counts|Bytes|Length|Ok|Readable|Present|Verified|Intact|Preserved|Exists|Passed|Excluded|Captured|Untouched|Pending|Loaded|Ids|Id|Version|Revision|Status|Phase|Build|Field|Category|Reason)$/
+const ABS_PATH_VALUE_RE =
+  /(?:^|[\s"'=(])(?:\/(?:Users|private\/var|var\/folders|tmp|Applications|home|root|etc|Volumes)\/|[A-Za-z]:\\)/
+
+/**
+ * Strip raw paths, bodies, config values, and secrets/ciphertexts from public report payloads (Group C4).
+ */
+function sanitizePublicReport(value, keyName = '') {
+  if (value === null || value === undefined) return value
+  if (typeof value === 'boolean' || typeof value === 'number') return value
+  if (typeof value === 'string') {
+    if (value.includes('MOCK_SAFE_STORAGE:') || ABS_PATH_VALUE_RE.test(value)) {
+      return `[redacted:sha256=${shortHash(sha256Text(value))}]`
+    }
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizePublicReport(item, keyName))
+  }
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (PUBLIC_REPORT_FORBIDDEN_KEY_RE.test(k) && !PUBLIC_REPORT_SAFE_KEY_RE.test(k)) {
+        out[k] = typeof v === 'string' ? `[redacted:sha256=${shortHash(sha256Text(v))}]` : '[redacted]'
+        continue
+      }
+      out[k] = sanitizePublicReport(v, k)
+    }
+    return out
+  }
+  return String(value)
+}
+
+function assertExclusiveCompatReportTarget(reportDir, targetFilePath) {
+  if (typeof reportDir !== 'string' || !reportDir.trim()) {
+    throw new Error('[ISOLATION VIOLATION] reportDir must be a non-empty path')
+  }
+  if (typeof targetFilePath !== 'string' || !targetFilePath.trim()) {
+    throw new Error('[ISOLATION VIOLATION] targetFilePath must be a non-empty path')
+  }
+  const resolvedCandidate = path.isAbsolute(targetFilePath)
+    ? path.resolve(targetFilePath)
+    : path.resolve(reportDir, targetFilePath)
+  const canonicalTarget = assertInsideRoot(reportDir, resolvedCandidate, 'reportJsonPath')
+  if (fs.existsSync(canonicalTarget)) {
+    const e = new Error(
+      `Refusing to overwrite existing compatibility report (EEXIST): ${path.basename(canonicalTarget)}`
+    )
+    e.code = 'EEXIST'
+    throw e
+  }
+  return canonicalTarget
+}
+
+/**
+ * Write a public compatibility report strictly inside a dedicated report directory using
+ * exclusive creation (`wx`), refusing path traversal, outside paths, escaping symlinks,
+ * and existing files so historical reports can never be overwritten (Group C4).
+ */
+function writeExclusiveCompatReport(reportDir, targetFilePath, reportObj) {
+  const canonicalTarget = assertExclusiveCompatReportTarget(reportDir, targetFilePath)
+  fs.mkdirSync(path.dirname(canonicalTarget), { recursive: true })
+  // Re-validate canonical path after parent mkdir to defend against symlink components
+  const verifiedTarget = assertInsideRoot(reportDir, canonicalTarget, 'reportJsonPath')
+  const sanitized = sanitizePublicReport(reportObj)
+  const serialized = `${JSON.stringify(sanitized, null, 2)}\n`
+  try {
+    fs.writeFileSync(verifiedTarget, serialized, { encoding: 'utf8', flag: 'wx' })
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      const e = new Error(`Refusing to overwrite existing compatibility report (EEXIST): ${path.basename(verifiedTarget)}`)
+      e.code = 'EEXIST'
+      throw e
+    }
+    throw err
+  }
+  return verifiedTarget
+}
+
+/**
+ * Unified parent-side phase output validator (Group A2 + Group C1/C2).
+ * Rejects missing outputs, failed/mismatched renderer assets, clipboard readback/hash mismatches,
+ * missing web session partition cookies, missing/invalid API workbench keys, screenshot/AI/secret
+ * readback mismatches, and missing or non-zero external network audits.
+ */
+function validatePhaseResult(phase, buildLabel, output, expectations = {}) {
+  const fail = (field, id, reason) => {
+    const err = new Error(
+      `[PHASE VALIDATION FAILED] phase=${phase} build=${buildLabel} id=${id} field=${field}: ${reason}`
+    )
+    err.phaseFailure = { phase, build: buildLabel, id, field, reason }
+    throw err
+  }
+
+  if (!output || typeof output !== 'object' || Array.isArray(output)) {
+    fail('phaseOutput', phase, 'phase output is missing or invalid')
+  }
+
+  // Strict network audit verification on EVERY phase (missing audit cannot default to 0)
+  const netAudit = output.networkAudit
+  if (
+    !netAudit ||
+    typeof netAudit !== 'object' ||
+    netAudit.present !== true ||
+    typeof netAudit.mainExternalBlocks !== 'number' ||
+    typeof netAudit.sessionExternalBlocks !== 'number' ||
+    typeof netAudit.auditEntryCount !== 'number'
+  ) {
+    fail('networkAudit', phase, 'missing or malformed networkAudit in phase output')
+  }
+  const externalTotal =
+    netAudit.mainExternalBlocks + netAudit.sessionExternalBlocks + netAudit.auditEntryCount
+  if (externalTotal > 0) {
+    fail(
+      'networkExternal',
+      phase,
+      `unexpected external network activity detected (mainBlocks=${netAudit.mainExternalBlocks}, sessionBlocks=${netAudit.sessionExternalBlocks}, auditEntries=${netAudit.auditEntryCount})`
+    )
+  }
+
+  // Strict renderer asset decode & path set verification
+  if (Array.isArray(expectations.expectedAssetRelPaths)) {
+    const expectedPaths = Array.from(new Set(expectations.expectedAssetRelPaths)).sort()
+    if (!Array.isArray(output.assetChecks)) {
+      fail('assetPaths', phase, 'assetChecks array missing from phase output')
+    }
+    const actualPaths = Array.from(
+      new Set(output.assetChecks.map((c) => (c && typeof c.relPath === 'string' ? c.relPath : '')))
+    ).sort()
+    if (stableJson(actualPaths) !== stableJson(expectedPaths)) {
+      fail(
+        'assetPaths',
+        phase,
+        `expected asset paths count=${expectedPaths.length} (${expectedPaths.join(',')}), got count=${actualPaths.length} (${actualPaths.join(',')})`
+      )
+    }
+    for (const check of output.assetChecks) {
+      if (!check || check.ok !== true || !(Number(check.w) > 0) || !(Number(check.h) > 0)) {
+        fail(
+          'assetLoad',
+          check?.relPath || 'unknown-asset',
+          `renderer failed to decode vault-asset image (ok=${String(check?.ok)}, w=${String(check?.w)}, h=${String(check?.h)})`
+        )
+      }
+    }
+    if (output.allAssetsLoadedInRenderer !== true) {
+      fail('assetLoad', phase, 'allAssetsLoadedInRenderer is not true')
+    }
+  }
+
+  // Strict clipboard history image readback & byte SHA-256 verification
+  if (expectations.expectedClipboardImageId) {
+    if (output.clipboardImageReadbackOk !== true) {
+      fail(
+        'clipboardImageReadback',
+        expectations.expectedClipboardImageId,
+        'clipboard history image readback failed'
+      )
+    }
+    if (output.clipboardImageId !== expectations.expectedClipboardImageId) {
+      fail(
+        'clipboardImageId',
+        expectations.expectedClipboardImageId,
+        `expected clipboard image ID ${expectations.expectedClipboardImageId}, got ${String(output.clipboardImageId)}`
+      )
+    }
+    if (
+      expectations.expectedClipboardImageSha256 &&
+      output.clipboardImageSha256 !== expectations.expectedClipboardImageSha256
+    ) {
+      fail(
+        'clipboardImageSha256',
+        expectations.expectedClipboardImageId,
+        `clipboard image bytes SHA-256 mismatch (expected=${shortHash(expectations.expectedClipboardImageSha256)}, actual=${shortHash(output.clipboardImageSha256)})`
+      )
+    }
+  }
+
+  // Strict persist:markvault-web-tools partition cookie verification
+  if (expectations.expectedWebToolPartitionCookie !== undefined) {
+    const actualCookie = output.rendererUiState?.webToolPartitionCookie ?? null
+    if (actualCookie !== expectations.expectedWebToolPartitionCookie) {
+      fail(
+        'webToolPartitionCookie',
+        'persist:markvault-web-tools',
+        `expected partition cookie ${String(expectations.expectedWebToolPartitionCookie)}, got ${String(actualCookie)}`
+      )
+    }
+  }
+
+  // Strict full-body readback checks when requested (e.g. v0.2.3 verifying Note A before writing B)
+  if (expectations.expectedNoteFullChecks && typeof expectations.expectedNoteFullChecks === 'object') {
+    for (const [noteId, exp] of Object.entries(expectations.expectedNoteFullChecks)) {
+      const actual = output.noteFullChecks?.[noteId]
+      if (!actual) {
+        fail('noteFullReadback', noteId, 'missing full-body readback check in phase output')
+      }
+      if (actual.contentSha256 !== exp.contentSha256) {
+        fail(
+          'noteFullReadbackSha256',
+          noteId,
+          `full-body SHA-256 mismatch (expected=${shortHash(exp.contentSha256)}, actual=${shortHash(actual.contentSha256)})`
+        )
+      }
+      if (exp.contentByteLength !== undefined && actual.contentByteLength !== exp.contentByteLength) {
+        fail(
+          'noteFullReadbackBytes',
+          noteId,
+          `full-body byte length mismatch (expected=${exp.contentByteLength}, actual=${actual.contentByteLength})`
+        )
+      }
+    }
+  }
+
+  // Real API Workbench localStorage keys validation (Group C1)
+  if (expectations.requireApiWorkbenchStorage) {
+    const apiCheck = validateApiWorkbenchLocalStorage(output.rendererUiState?.localStorage)
+    if (!apiCheck.ok) {
+      fail(
+        'apiWorkbenchStorage',
+        apiCheck.missingOrInvalidKey || 'mv:api',
+        apiCheck.reason || 'invalid API workbench localStorage payload'
+      )
+    }
+  }
+
+  // Real ApiClientTool app readback check (Group C1)
+  if (expectations.requireApiWorkbenchAppReadback) {
+    const rb = output.apiWorkbenchReadback
+    if (!rb || rb.ok !== true) {
+      fail(
+        'apiWorkbenchAppReadback',
+        'builtin.api-client',
+        `ApiClientTool failed to read back seeded envs/bookmarks/history (envLoaded=${String(rb?.envLoaded)}, resolvedUrlOk=${String(rb?.resolvedUrlOk)}, historyLoaded=${String(rb?.historyLoaded)}, bookmarkLoaded=${String(rb?.bookmarkLoaded)})`
+      )
+    }
+  }
+
+  // Screenshot config & session history lifecycle checks (Group C2)
+  if (expectations.expectedScreenshotConfig && typeof expectations.expectedScreenshotConfig === 'object') {
+    const actualSc = output.screenshotReadback?.config
+    if (!actualSc || typeof actualSc !== 'object') {
+      fail('screenshotConfig', 'screenshot-config.json', 'missing screenshot config readback in phase output')
+    }
+    for (const [k, expVal] of Object.entries(expectations.expectedScreenshotConfig)) {
+      if (actualSc[k] !== expVal) {
+        fail(
+          `screenshotConfig.${k}`,
+          'screenshot-config.json',
+          `expected screenshotConfig.${k}=${String(expVal)}, got ${String(actualSc[k])}`
+        )
+      }
+    }
+  }
+  if (expectations.expectedScreenshotHistoryCount !== undefined) {
+    const actualCount = output.screenshotReadback?.historyCount
+    if (actualCount !== expectations.expectedScreenshotHistoryCount) {
+      fail(
+        'screenshotHistoryLifecycle',
+        'screenshot-history',
+        `expected session screenshot history count ${expectations.expectedScreenshotHistoryCount}, got ${String(actualCount)}`
+      )
+    }
+  }
+
+  // Mock safeStorage synthetic credential readback check (Group C2, never emits plaintext/ciphertext)
+  if (expectations.expectedMockSecretDigest) {
+    const sec = output.mockSecretReadback
+    if (!sec || sec.hasApiKey !== true || sec.mockReadable !== true) {
+      fail(
+        'mockSecretReadback',
+        sec?.profileId || 'ai-profile',
+        `synthetic mock credential readback failed (hasApiKey=${String(sec?.hasApiKey)}, mockReadable=${String(sec?.mockReadable)})`
+      )
+    }
+    if (sec.decryptedDigest !== expectations.expectedMockSecretDigest) {
+      fail(
+        'mockSecretReadbackDigest',
+        sec.profileId || 'ai-profile',
+        `synthetic mock credential digest mismatch (expected=${shortHash(expectations.expectedMockSecretDigest)}, actual=${shortHash(sec.decryptedDigest)})`
+      )
+    }
+  }
+
+  // Vault AI conversations readback check (Group C2)
+  if (Array.isArray(expectations.expectedVaultAiConversationIds)) {
+    const actualIds = Array.isArray(output.vaultAiConversationIds)
+      ? [...output.vaultAiConversationIds].sort()
+      : null
+    const expectedIds = [...expectations.expectedVaultAiConversationIds].sort()
+    if (!actualIds || stableJson(actualIds) !== stableJson(expectedIds)) {
+      fail(
+        'vaultAiConversations',
+        'vault-ai-conversations',
+        `expected vault AI conversation IDs [${expectedIds.join(',')}], got ${actualIds ? `[${actualIds.join(',')}]` : 'missing'}`
+      )
+    }
+  }
 }
 
 function safeTableExists(db, tableName) {
@@ -422,7 +999,8 @@ function readMainSqliteBusinessState(dbPath, vaultDir, includeDiskAssetReadback)
         const contentMd = String(r.content_md ?? '')
         const recomputedSha = sha256Text(contentMd)
         const recomputedTitleBodySha = sha256Text(`${r.title}\n${contentMd}`)
-        const assetRefs = extractMarkdownAssetRefs(contentMd)
+        const assetRefCounts = extractMarkdownAssetRefCounts(contentMd)
+        const assetRefs = Object.keys(assetRefCounts)
         const missingAssetRefs = includeDiskAssetReadback
           ? assetRefs.filter((rel) => !fs.existsSync(path.join(vaultDir, rel)))
           : []
@@ -446,6 +1024,7 @@ function readMainSqliteBusinessState(dbPath, vaultDir, includeDiskAssetReadback)
           isPurgedTombstone: Number(r.is_deleted) === 1 && r.deleted_at === null,
           updatedBy: r.updated_by ?? '',
           assetRefs,
+          assetRefCounts,
           missingAssetRefs
         }
       }
@@ -635,13 +1214,26 @@ function readMainSqliteBusinessState(dbPath, vaultDir, includeDiskAssetReadback)
 
 function readHistoryState(historyDbPath) {
   if (!fs.existsSync(historyDbPath)) {
-    return { exists: false, quickCheckOk: false, noteVersions: {}, syncLogs: {}, noteVersionCount: 0, syncLogCount: 0 }
+    return {
+      exists: false,
+      quickCheckOk: false,
+      noteVersions: {},
+      noteVersionsById: {},
+      syncLogs: {},
+      syncLogsById: {},
+      noteVersionCount: 0,
+      syncLogCount: 0,
+      duplicateNoteVersionCount: 0,
+      duplicateSyncLogCount: 0
+    }
   }
   const db = new Database(historyDbPath, { readonly: true, fileMustExist: true })
   try {
     const quickCheck = db.pragma('quick_check').map((r) => Object.values(r)[0])
     const noteVersions = {}
+    const noteVersionsById = {}
     let noteVersionCount = 0
+    let duplicateNoteVersionCount = 0
     if (safeTableExists(db, 'note_versions')) {
       const rows = db
         .prepare(
@@ -651,21 +1243,36 @@ function readHistoryState(historyDbPath) {
         .all()
       noteVersionCount = rows.length
       for (const r of rows) {
-        const key = `${r.note_id}::${r.created_at}::${r.reason}::${sha256Text(r.content_md).slice(0, 12)}`
+        const contentSha256 = sha256Text(r.content_md)
+        const idKey = String(r.id)
+        noteVersionsById[idKey] = {
+          id: Number(r.id),
+          noteId: r.note_id,
+          title: r.title,
+          contentSha256,
+          wordCount: Number(r.word_count),
+          reason: r.reason,
+          createdAt: Number(r.created_at)
+        }
+        const key = `${r.note_id}::${r.created_at}::${r.reason}::${contentSha256.slice(0, 12)}`
+        const prevOcc = noteVersions[key]?.occurrences ?? 0
+        if (prevOcc > 0) duplicateNoteVersionCount++
         noteVersions[key] = {
           noteId: r.note_id,
           title: r.title,
-          contentSha256: sha256Text(r.content_md),
+          contentSha256,
           wordCount: Number(r.word_count),
           reason: r.reason,
           createdAt: Number(r.created_at),
-          occurrences: (noteVersions[key]?.occurrences ?? 0) + 1
+          occurrences: prevOcc + 1
         }
       }
     }
 
     const syncLogs = {}
+    const syncLogsById = {}
     let syncLogCount = 0
+    let duplicateSyncLogCount = 0
     if (safeTableExists(db, 'sync_logs')) {
       const rows = db
         .prepare(
@@ -675,15 +1282,28 @@ function readHistoryState(historyDbPath) {
         .all()
       syncLogCount = rows.length
       for (const r of rows) {
-        const key = `${r.synced_at}::${r.status}::${r.commit_hash ?? ''}::${sha256Text(r.message).slice(0, 12)}`
+        const messageSha256 = sha256Text(r.message)
+        const idKey = String(r.id)
+        syncLogsById[idKey] = {
+          id: Number(r.id),
+          status: r.status,
+          commitHash: r.commit_hash ?? null,
+          changedNotes: Number(r.changed_notes),
+          conflictCount: Number(r.conflict_count),
+          messageSha256,
+          syncedAt: Number(r.synced_at)
+        }
+        const key = `${r.synced_at}::${r.status}::${r.commit_hash ?? ''}::${messageSha256.slice(0, 12)}`
+        const prevOcc = syncLogs[key]?.occurrences ?? 0
+        if (prevOcc > 0) duplicateSyncLogCount++
         syncLogs[key] = {
           status: r.status,
           commitHash: r.commit_hash ?? null,
           changedNotes: Number(r.changed_notes),
           conflictCount: Number(r.conflict_count),
-          messageSha256: sha256Text(r.message),
+          messageSha256,
           syncedAt: Number(r.synced_at),
-          occurrences: (syncLogs[key]?.occurrences ?? 0) + 1
+          occurrences: prevOcc + 1
         }
       }
     }
@@ -692,9 +1312,13 @@ function readHistoryState(historyDbPath) {
       exists: true,
       quickCheckOk: quickCheck.length > 0 && quickCheck.every((v) => v === 'ok'),
       noteVersions,
+      noteVersionsById,
       syncLogs,
+      syncLogsById,
       noteVersionCount,
-      syncLogCount
+      syncLogCount,
+      duplicateNoteVersionCount,
+      duplicateSyncLogCount
     }
   } finally {
     db.close()
@@ -752,6 +1376,57 @@ function normalizePathForCompare(val, vaultDir, remoteGitDir) {
   return val
 }
 
+/**
+ * Summarize a synthetic encrypted credential without ever emitting plaintext or raw ciphertext.
+ * Verifies round-trip readability using the synthetic MOCK_SAFE_STORAGE codec (never touches OS Keychain).
+ */
+function summarizeSyntheticSecret(encryptedBase64, encryptedWithOs) {
+  const hasEncrypted = typeof encryptedBase64 === 'string' && encryptedBase64.length > 0
+  let mockReadable = false
+  let decryptedDigest = null
+  if (hasEncrypted) {
+    try {
+      const decoded = Buffer.from(encryptedBase64, 'base64').toString('utf8')
+      if (decoded.startsWith('MOCK_SAFE_STORAGE:')) {
+        const plain = decoded.slice('MOCK_SAFE_STORAGE:'.length)
+        mockReadable = plain.length > 0
+        decryptedDigest = sha256Text(plain)
+      }
+    } catch {
+      mockReadable = false
+    }
+  }
+  return {
+    hasEncrypted,
+    encryptedWithOs: Boolean(encryptedWithOs),
+    cipherDigest: hasEncrypted ? sha256Text(encryptedBase64) : null,
+    mockReadable,
+    decryptedDigest
+  }
+}
+
+function readAiConversationsFile(filePath) {
+  const conversations = {}
+  if (!fs.existsSync(filePath)) return conversations
+  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  const list = Array.isArray(parsed.conversations)
+    ? parsed.conversations
+    : Array.isArray(parsed)
+      ? parsed
+      : []
+  for (const c of list) {
+    conversations[c.id] = {
+      id: c.id,
+      title: c.title,
+      noteId: c.noteId ?? null,
+      pinned: Boolean(c.pinned),
+      messageCount: Array.isArray(c.messages) ? c.messages.length : 0,
+      messagesSha256: sha256Text(JSON.stringify(c.messages || []))
+    }
+  }
+  return conversations
+}
+
 function readUserDataState(userDataDir, vaultDir, remoteGitDir) {
   const result = {
     config: null,
@@ -759,23 +1434,28 @@ function readUserDataState(userDataDir, vaultDir, remoteGitDir) {
     plugins: null,
     clipboardHistory: null,
     jsonWorkbenchDraft: { exists: false, sha256: null, byteLength: 0 },
-    screenshotConfig: null
+    screenshotConfig: null,
+    vaultlessAiConversations: {}
   }
 
-  // 1. markvault-config.json (sanitized, secrets represented only by presence/digest)
+  // 1. markvault-config.json (sanitized, secrets represented only by presence/readback digest)
   const cfgPath = path.join(userDataDir, 'markvault-config.json')
   if (fs.existsSync(cfgPath)) {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
     const gitConfigs = {}
     for (const [k, v] of Object.entries(raw.vaultGitConfigs || {})) {
       const normKey = normalizePathForCompare(k, vaultDir, remoteGitDir)
+      const tokenSummary = summarizeSyntheticSecret(v?.encryptedToken, v?.tokenEncryptedWithOs)
       gitConfigs[normKey] = {
         remoteUrl: normalizePathForCompare(v?.remoteUrl ?? '', vaultDir, remoteGitDir),
         branch: v?.branch ?? 'main',
         authType: v?.authType ?? 'https_token',
         username: v?.username ?? '',
-        hasEncryptedToken: Boolean(v?.encryptedToken),
-        tokenEncryptedWithOs: Boolean(v?.tokenEncryptedWithOs),
+        hasEncryptedToken: tokenSummary.hasEncrypted,
+        tokenEncryptedWithOs: tokenSummary.encryptedWithOs,
+        tokenCipherDigest: tokenSummary.cipherDigest,
+        tokenMockReadable: tokenSummary.mockReadable,
+        tokenDecryptedDigest: tokenSummary.decryptedDigest,
         autoSyncEnabled: Boolean(v?.autoSyncEnabled),
         syncIntervalMinutes: v?.syncIntervalMinutes,
         debounceSeconds: v?.debounceSeconds,
@@ -784,17 +1464,26 @@ function readUserDataState(userDataDir, vaultDir, remoteGitDir) {
       }
     }
     const aiProfiles = Array.isArray(raw.aiProfiles)
-      ? raw.aiProfiles.map((p) => ({
-          id: p.id,
-          name: p.name,
-          provider: p.provider,
-          baseUrl: p.baseUrl,
-          model: p.model,
-          hasEncryptedApiKey: Boolean(p.encryptedApiKey),
-          keyEncryptedWithOs: Boolean(p.keyEncryptedWithOs),
-          temperature: p.temperature
-        }))
+      ? raw.aiProfiles.map((p) => {
+          const sec = summarizeSyntheticSecret(p.encryptedApiKey, p.keyEncryptedWithOs)
+          return {
+            id: p.id,
+            name: p.name,
+            provider: p.provider,
+            baseUrl: p.baseUrl,
+            model: p.model,
+            hasEncryptedApiKey: sec.hasEncrypted,
+            keyEncryptedWithOs: sec.encryptedWithOs,
+            apiKeyCipherDigest: sec.cipherDigest,
+            apiKeyMockReadable: sec.mockReadable,
+            apiKeyDecryptedDigest: sec.decryptedDigest,
+            temperature: p.temperature
+          }
+        })
       : []
+    const legacyAiSec = raw.aiConfig
+      ? summarizeSyntheticSecret(raw.aiConfig.encryptedApiKey, raw.aiConfig.keyEncryptedWithOs)
+      : null
     result.config = {
       currentVaultPath: normalizePathForCompare(raw.currentVaultPath, vaultDir, remoteGitDir),
       recentVaults: Array.isArray(raw.recentVaults)
@@ -809,6 +1498,17 @@ function readUserDataState(userDataDir, vaultDir, remoteGitDir) {
       updatePrefs: raw.updatePrefs ?? null,
       activeAiProfileId: raw.activeAiProfileId ?? null,
       aiProfiles,
+      ...(legacyAiSec
+        ? {
+            legacyAiConfigSecret: {
+              hasEncryptedApiKey: legacyAiSec.hasEncrypted,
+              keyEncryptedWithOs: legacyAiSec.encryptedWithOs,
+              apiKeyCipherDigest: legacyAiSec.cipherDigest,
+              apiKeyMockReadable: legacyAiSec.mockReadable,
+              apiKeyDecryptedDigest: legacyAiSec.decryptedDigest
+            }
+          }
+        : {}),
       vaultGitConfigs: gitConfigs
     }
   }
@@ -927,7 +1627,63 @@ function readUserDataState(userDataDir, vaultDir, remoteGitDir) {
     result.screenshotConfig = JSON.parse(fs.readFileSync(shotCfgPath, 'utf8'))
   }
 
+  // 7. Vaultless AI conversations (userData/ai-conversations.json, distinct from vault/.local/ai-conversations.json)
+  const vaultlessAiPath = path.join(userDataDir, 'ai-conversations.json')
+  result.vaultlessAiConversations = readAiConversationsFile(vaultlessAiPath)
+
   return result
+}
+
+function canonicalDbBusinessPayload(dbState) {
+  if (!dbState) return null
+  const stripDiskFields = (attachments) => {
+    const out = {}
+    for (const [id, att] of Object.entries(attachments || {})) {
+      out[id] = {
+        id: att.id,
+        relPath: att.relPath,
+        originalName: att.originalName,
+        storedSha256: att.storedSha256,
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        isDeleted: att.isDeleted
+      }
+    }
+    return out
+  }
+  const stripNoteDiskFields = (notes) => {
+    const out = {}
+    for (const [id, n] of Object.entries(notes || {})) {
+      out[id] = {
+        id: n.id,
+        folderId: n.folderId,
+        title: n.title,
+        contentSha256: n.contentSha256,
+        contentByteLength: n.contentByteLength,
+        revision: n.revision,
+        wordCount: n.wordCount,
+        isPinned: n.isPinned,
+        isFavorite: n.isFavorite,
+        isLocked: n.isLocked,
+        isConflictCopy: n.isConflictCopy,
+        conflictSourceId: n.conflictSourceId,
+        isDeleted: n.isDeleted,
+        deletedAt: n.deletedAt,
+        isPurgedTombstone: n.isPurgedTombstone
+      }
+    }
+    return out
+  }
+  return {
+    notes: stripNoteDiskFields(dbState.notes),
+    folders: dbState.folders,
+    tags: dbState.tags,
+    noteTags: dbState.noteTags,
+    attachments: stripDiskFields(dbState.attachments),
+    noteAttachments: dbState.noteAttachments,
+    reminders: dbState.reminders,
+    appMeta: dbState.appMeta
+  }
 }
 
 function readLocalArtifactsState(vaultDir) {
@@ -935,21 +1691,35 @@ function readLocalArtifactsState(vaultDir) {
   const backupsDir = path.join(localDir, 'backups')
 
   const backups = []
+  const backupsByName = {}
   if (fs.existsSync(backupsDir)) {
     for (const name of fs.readdirSync(backupsDir).sort()) {
       if (!name.endsWith('.sqlite')) continue
       const full = path.join(backupsDir, name)
       const stat = fs.statSync(full)
       let ok = false
+      let businessDigest = null
+      let fileSha256 = null
       try {
-        const bdb = new Database(full, { readonly: true, fileMustExist: true })
-        const res = bdb.pragma('quick_check').map((r) => Object.values(r)[0])
-        ok = res.length > 0 && res.every((v) => v === 'ok')
-        bdb.close()
+        fileSha256 = sha256Bytes(fs.readFileSync(full))
+        const parsedState = readMainSqliteBusinessState(full, vaultDir, false)
+        ok = Boolean(parsedState && parsedState.quickCheckOk)
+        businessDigest = parsedState
+          ? sha256Text(stableJson(canonicalDbBusinessPayload(parsedState)))
+          : null
       } catch {
         ok = false
       }
-      backups.push({ fileName: name, sizeBytes: stat.size, quickCheckOk: ok })
+      const entry = {
+        fileName: name,
+        sizeBytes: stat.size,
+        mtimeMs: Math.round(stat.mtimeMs),
+        quickCheckOk: ok,
+        fileSha256,
+        businessDigest
+      }
+      backups.push(entry)
+      backupsByName[name] = entry
     }
   }
 
@@ -968,22 +1738,7 @@ function readLocalArtifactsState(vaultDir) {
     }
   }
 
-  const aiConversations = {}
-  const aiPath = path.join(localDir, 'ai-conversations.json')
-  if (fs.existsSync(aiPath)) {
-    const parsed = JSON.parse(fs.readFileSync(aiPath, 'utf8'))
-    const list = Array.isArray(parsed.conversations) ? parsed.conversations : Array.isArray(parsed) ? parsed : []
-    for (const c of list) {
-      aiConversations[c.id] = {
-        id: c.id,
-        title: c.title,
-        noteId: c.noteId ?? null,
-        pinned: Boolean(c.pinned),
-        messageCount: Array.isArray(c.messages) ? c.messages.length : 0,
-        messagesSha256: sha256Text(JSON.stringify(c.messages || []))
-      }
-    }
-  }
+  const aiConversations = readAiConversationsFile(path.join(localDir, 'ai-conversations.json'))
 
   // Runtime volatile files (WAL/SHM/locks) for Control Group explanation
   const volatileFiles = {}
@@ -998,6 +1753,7 @@ function readLocalArtifactsState(vaultDir) {
 
   return {
     backups,
+    backupsByName,
     recoveryDrafts,
     aiConversations,
     volatileFiles
@@ -1016,6 +1772,22 @@ function captureCompatSnapshot(bundle, options = {}) {
 
   const workingDb = readMainSqliteBusinessState(workingDbPath, vaultDir, true)
   const snapshotDb = readMainSqliteBusinessState(snapshotDbPath, vaultDir, false)
+  if (workingDb) {
+    const dataVersion = Number.parseInt(workingDb.volatileMeta.data_version || '1', 10)
+    const lastSnapshotVersion = Number.parseInt(workingDb.volatileMeta.last_snapshot_version || '0', 10)
+    const snapshotExists = Boolean(snapshotDb)
+    const workingBusinessDigest = sha256Text(stableJson(canonicalDbBusinessPayload(workingDb)))
+    const snapshotBusinessDigest = snapshotDb
+      ? sha256Text(stableJson(canonicalDbBusinessPayload(snapshotDb)))
+      : null
+    workingDb.syncState = {
+      dataVersion,
+      lastSnapshotVersion,
+      snapshotExists,
+      hasUnsnapshottedChanges: !snapshotExists || dataVersion > lastSnapshotVersion,
+      workingDiffersFromSnapshot: !snapshotExists || workingBusinessDigest !== snapshotBusinessDigest
+    }
+  }
   const historyDb = readHistoryState(historyDbPath)
   const searchDb = readSearchDbState(searchDbPath)
   const localArtifacts = readLocalArtifactsState(vaultDir)
@@ -1053,14 +1825,33 @@ function stableJson(val) {
 }
 
 function summarizeVal(field, val) {
-  if (typeof val === 'string' && /^[0-9a-f]{64}$/i.test(val)) {
-    return shortHash(val)
+  if (val === null || val === undefined || typeof val === 'boolean' || typeof val === 'number') {
+    return val
   }
-  if (field && field.toLowerCase().includes('sha256') && typeof val === 'string') {
-    return shortHash(val)
+  if (typeof val === 'string') {
+    if (/^[0-9a-f]{64}$/i.test(val)) {
+      return shortHash(val)
+    }
+    const lowerField = String(field || '').toLowerCase()
+    if (lowerField.includes('sha256') || lowerField.includes('digest')) {
+      return shortHash(val)
+    }
+    if (
+      val.length > 48 ||
+      /(?:value|cookie|secret|token|key|body|content|prompt|url|path|config|shortcut|plugin)/i.test(lowerField) ||
+      ABS_PATH_VALUE_RE.test(val)
+    ) {
+      return `sha256:${shortHash(sha256Text(val))}(len=${val.length})`
+    }
+    return val
   }
-  if (Array.isArray(val)) return `[len=${val.length}:${val.slice(0, 4).join(',')}]`
-  return val
+  if (Array.isArray(val)) {
+    return `array(len=${val.length},digest=${shortHash(sha256Text(stableJson(val)))})`
+  }
+  if (typeof val === 'object') {
+    return `object(keys=${Object.keys(val).sort().length},digest=${shortHash(sha256Text(stableJson(val)))})`
+  }
+  return String(val)
 }
 
 /**
@@ -1069,17 +1860,28 @@ function summarizeVal(field, val) {
  * Never trusts counts or stored hashes alone.
  */
 function compareCompatSnapshots(before, after, declaredChanges = {}) {
-  const allowModifiedNoteIds = new Set(declaredChanges.allowModifiedNoteIds || [])
+  const expectedNoteUpdates = declaredChanges.expectedNoteUpdates || {}
   const allowAddedNoteIds = new Set(declaredChanges.allowAddedNoteIds || [])
-  const allowAddedAttachmentIds = new Set(declaredChanges.allowAddedAttachmentIds || [])
-  const allowAddedNoteAttachmentKeys = new Set(declaredChanges.allowAddedNoteAttachmentKeys || [])
-  const allowAdditionalNoteVersions = Boolean(declaredChanges.allowAdditionalNoteVersions)
+  const expectedAddedAttachments = declaredChanges.expectedAddedAttachments || {}
+  const expectedAddedNoteAttachments = new Set(declaredChanges.expectedAddedNoteAttachments || [])
+  const expectedAddedNoteVersions = declaredChanges.expectedAddedNoteVersions || null
   const allowAdditionalSyncLogs = Boolean(declaredChanges.allowAdditionalSyncLogs)
   const allowConfigFieldChanges = new Set(declaredChanges.allowConfigFieldChanges || [])
   const allowLocalStorageKeyChanges = new Set(declaredChanges.allowLocalStorageKeyChanges || [])
   const compareSnapshotDb = declaredChanges.compareSnapshotDb !== false
   const compareUserData = declaredChanges.compareUserData !== false && Boolean(before.userData && after.userData)
   const compareRendererUi = Boolean(before.rendererUiState && after.rendererUiState)
+
+  if (
+    declaredChanges.allowModifiedNoteIds ||
+    declaredChanges.allowAddedAttachmentIds ||
+    declaredChanges.allowAddedNoteAttachmentKeys ||
+    declaredChanges.allowAdditionalNoteVersions
+  ) {
+    throw new Error(
+      'Blanket diff allowlists (allowModifiedNoteIds/allowAddedAttachmentIds/allowAddedNoteAttachmentKeys/allowAdditionalNoteVersions) are forbidden; use exact expectedNoteUpdates, expectedAddedAttachments, expectedAddedNoteAttachments, and expectedAddedNoteVersions.'
+    )
+  }
 
   const unexpectedDiffs = []
   const expectedDiffs = []
@@ -1206,30 +2008,87 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
   }
 
   if (before.workingDb && after.workingDb) {
-    // 1. Notes (by ID, recomputed contentSha256 + all business fields)
-    compareEntityMap(
-      'notes',
-      before.workingDb.notes,
-      after.workingDb.notes,
-      [
-        'folderId',
-        'title',
-        'contentSha256',
-        'contentByteLength',
-        'revision',
-        'wordCount',
-        'isPinned',
-        'isFavorite',
-        'isLocked',
-        'isConflictCopy',
-        'conflictSourceId',
-        'isDeleted',
-        'deletedAt',
-        'isPurgedTombstone',
-        'assetRefs'
-      ],
-      { allowModifiedIds: allowModifiedNoteIds, allowAddedIds: allowAddedNoteIds }
-    )
+    // 1. Notes (by ID, strict field-level expected values; zero blanket note allowlists)
+    const noteFields = [
+      'folderId',
+      'title',
+      'contentSha256',
+      'contentByteLength',
+      'revision',
+      'wordCount',
+      'isPinned',
+      'isFavorite',
+      'isLocked',
+      'isConflictCopy',
+      'conflictSourceId',
+      'isDeleted',
+      'deletedAt',
+      'isPurgedTombstone',
+      'assetRefs',
+      'assetRefCounts'
+    ]
+    const allNoteIds = Array.from(
+      new Set([
+        ...Object.keys(before.workingDb.notes || {}),
+        ...Object.keys(after.workingDb.notes || {}),
+        ...Object.keys(expectedNoteUpdates)
+      ])
+    ).sort()
+    for (const id of allNoteIds) {
+      const b = before.workingDb.notes?.[id]
+      const a = after.workingDb.notes?.[id]
+      const expUpdate = expectedNoteUpdates[id]
+      if (b && !a) {
+        addDiff(unexpectedDiffs, 'notes', id, '__presence', 'present', 'missing', 'note disappeared')
+        continue
+      }
+      if (!b && a) {
+        const list = allowAddedNoteIds.has(id) ? expectedDiffs : unexpectedDiffs
+        addDiff(
+          list,
+          'notes',
+          id,
+          '__presence',
+          'missing',
+          'present',
+          allowAddedNoteIds.has(id) ? 'declared added note' : 'unexpected added note'
+        )
+        continue
+      }
+      if (!b && !a && expUpdate) {
+        addDiff(unexpectedDiffs, 'notes', id, '__presence', 'expected', 'missing', 'expected modified note missing')
+        continue
+      }
+      for (const field of noteFields) {
+        const hasExpectedField = Boolean(expUpdate && Object.prototype.hasOwnProperty.call(expUpdate, field))
+        if (hasExpectedField) {
+          const expectedVal = expUpdate[field]
+          if (stableJson(a[field]) !== stableJson(expectedVal)) {
+            addDiff(
+              unexpectedDiffs,
+              'notes',
+              id,
+              field,
+              expectedVal,
+              a[field],
+              `expected ${field} did not match actual value after write`
+            )
+          } else if (stableJson(b[field]) !== stableJson(a[field])) {
+            addDiff(expectedDiffs, 'notes', id, field, b[field], a[field], 'matched exact expected note update')
+          }
+        } else if (stableJson(b[field]) !== stableJson(a[field])) {
+          addDiff(
+            unexpectedDiffs,
+            'notes',
+            id,
+            field,
+            b[field],
+            a[field],
+            'unexpected notes field mutation'
+          )
+        }
+      }
+    }
 
     // Explicit purged tombstone non-resurrection check
     for (const [id, bNote] of Object.entries(before.workingDb.notes)) {
@@ -1261,21 +2120,113 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
     compareEntityMap('tags', before.workingDb.tags, after.workingDb.tags, ['name', 'color', 'isDeleted'])
     compareEntityMap('noteTags', before.workingDb.noteTags, after.workingDb.noteTags, ['isDeleted'])
 
-    // 4. Attachments (with recomputed disk bytes SHA-256) & Note-Attachment relations
-    compareEntityMap(
-      'attachments',
-      before.workingDb.attachments,
-      after.workingDb.attachments,
-      ['relPath', 'originalName', 'storedSha256', 'diskSha256', 'diskReadable', 'sizeBytes', 'mimeType', 'isDeleted'],
-      { allowAddedIds: allowAddedAttachmentIds }
-    )
-    compareEntityMap(
-      'noteAttachments',
-      before.workingDb.noteAttachments,
-      after.workingDb.noteAttachments,
-      ['isDeleted'],
-      { allowAddedIds: allowAddedNoteAttachmentKeys }
-    )
+    // 4. Attachments (existing immutable + expected additions MUST exist and match exact bytes/metadata)
+    const allAttIds = Array.from(
+      new Set([
+        ...Object.keys(before.workingDb.attachments || {}),
+        ...Object.keys(after.workingDb.attachments || {}),
+        ...Object.keys(expectedAddedAttachments)
+      ])
+    ).sort()
+    const attFields = [
+      'relPath',
+      'originalName',
+      'storedSha256',
+      'diskSha256',
+      'diskReadable',
+      'sizeBytes',
+      'mimeType',
+      'isDeleted'
+    ]
+    for (const id of allAttIds) {
+      const b = before.workingDb.attachments?.[id]
+      const a = after.workingDb.attachments?.[id]
+      const expAdd = expectedAddedAttachments[id]
+      if (b && !a) {
+        addDiff(unexpectedDiffs, 'attachments', id, '__presence', 'present', 'missing', 'attachment disappeared')
+        continue
+      }
+      if (!b && expAdd) {
+        if (!a) {
+          addDiff(unexpectedDiffs, 'attachments', id, '__presence', 'expected-added', 'missing', 'expected new attachment missing')
+          continue
+        }
+        const checks = [
+          ['relPath', expAdd.relPath, a.relPath],
+          ['storedSha256', expAdd.sha256, a.storedSha256],
+          ['diskSha256', expAdd.sha256, a.diskSha256],
+          ['diskReadable', true, a.diskReadable],
+          ['sizeBytes', expAdd.sizeBytes, a.sizeBytes],
+          ['diskSizeBytes', expAdd.sizeBytes, a.diskSizeBytes],
+          ['mimeType', expAdd.mimeType, a.mimeType],
+          ['originalName', expAdd.originalName, a.originalName],
+          ['isDeleted', 0, a.isDeleted]
+        ]
+        let allMatched = true
+        for (const [f, expVal, actVal] of checks) {
+          if (expVal !== undefined && stableJson(actVal) !== stableJson(expVal)) {
+            allMatched = false
+            addDiff(
+              unexpectedDiffs,
+              'attachments',
+              id,
+              f,
+              expVal,
+              actVal,
+              `expected new attachment ${f} mismatch`
+            )
+          }
+        }
+        if (allMatched) {
+          addDiff(expectedDiffs, 'attachments', id, '__presence', 'missing', 'present', 'matched exact expected added attachment')
+        }
+        continue
+      }
+      if (!b && a) {
+        addDiff(unexpectedDiffs, 'attachments', id, '__presence', 'missing', 'present', 'unexpected added attachment')
+        continue
+      }
+      for (const field of attFields) {
+        if (stableJson(b[field]) !== stableJson(a[field])) {
+          addDiff(unexpectedDiffs, 'attachments', id, field, b[field], a[field], 'unexpected attachments field mutation')
+        }
+      }
+    }
+
+    // Note-Attachment links (existing immutable + EVERY expected added link MUST exist with isDeleted=0)
+    const allNaKeys = Array.from(
+      new Set([
+        ...Object.keys(before.workingDb.noteAttachments || {}),
+        ...Object.keys(after.workingDb.noteAttachments || {}),
+        ...Array.from(expectedAddedNoteAttachments)
+      ])
+    ).sort()
+    for (const key of allNaKeys) {
+      const b = before.workingDb.noteAttachments?.[key]
+      const a = after.workingDb.noteAttachments?.[key]
+      const isExpectedAdd = expectedAddedNoteAttachments.has(key)
+      if (b && !a) {
+        addDiff(unexpectedDiffs, 'noteAttachments', key, '__presence', 'present', 'missing', 'note_attachments link disappeared')
+        continue
+      }
+      if (!b && isExpectedAdd) {
+        if (!a) {
+          addDiff(unexpectedDiffs, 'noteAttachments', key, '__presence', 'expected-added', 'missing', 'required new note_attachments relation missing')
+        } else if (a.isDeleted !== 0) {
+          addDiff(unexpectedDiffs, 'noteAttachments', key, 'isDeleted', 0, a.isDeleted, 'required new note_attachments relation marked deleted')
+        } else {
+          addDiff(expectedDiffs, 'noteAttachments', key, '__presence', 'missing', 'present', 'matched required new note_attachments relation')
+        }
+        continue
+      }
+      if (!b && a) {
+        addDiff(unexpectedDiffs, 'noteAttachments', key, '__presence', 'missing', 'present', 'unexpected added note_attachments relation')
+        continue
+      }
+      if (b.isDeleted !== a.isDeleted) {
+        addDiff(unexpectedDiffs, 'noteAttachments', key, 'isDeleted', b.isDeleted, a.isDeleted, 'unexpected note_attachments isDeleted change')
+      }
+    }
 
     // 5. Reminders (note link, interval, paused, unexpired snooze, next trigger)
     compareEntityMap('reminders', before.workingDb.reminders, after.workingDb.reminders, [
@@ -1321,7 +2272,7 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
       }
     }
 
-    // Record volatile metadata deltas (data_version / last_snapshot_version)
+    // Record volatile metadata deltas & enforce pending-snapshot syncState invariant (B7)
     if (stableJson(before.workingDb.volatileMeta) !== stableJson(after.workingDb.volatileMeta)) {
       runtimeDeltas.push({
         category: 'workingDb.volatileMeta',
@@ -1329,92 +2280,281 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
         after: after.workingDb.volatileMeta
       })
     }
+    const allowSnapshotVersionAdvance = Boolean(declaredChanges.allowSnapshotVersionAdvance)
+    const bSync = before.workingDb.syncState
+    const aSync = after.workingDb.syncState
+    if (bSync && aSync) {
+      if (!allowSnapshotVersionAdvance && bSync.lastSnapshotVersion !== aSync.lastSnapshotVersion) {
+        addDiff(
+          unexpectedDiffs,
+          'workingDb.syncState',
+          'last_snapshot_version',
+          'lastSnapshotVersion',
+          bSync.lastSnapshotVersion,
+          aSync.lastSnapshotVersion,
+          'last_snapshot_version changed unexpectedly without snapshot creation'
+        )
+      }
+      if (!allowSnapshotVersionAdvance && bSync.hasUnsnapshottedChanges && !aSync.hasUnsnapshottedChanges) {
+        addDiff(
+          unexpectedDiffs,
+          'workingDb.syncState',
+          'hasUnsnapshottedChanges',
+          'hasUnsnapshottedChanges',
+          true,
+          false,
+          'pending snapshot flag was cleared without snapshotting working changes'
+        )
+      }
+      if (aSync.workingDiffersFromSnapshot && !aSync.hasUnsnapshottedChanges) {
+        addDiff(
+          unexpectedDiffs,
+          'workingDb.syncState',
+          'pendingSnapshotInvariant',
+          'hasUnsnapshottedChanges',
+          true,
+          false,
+          'working DB differs from data/notes.sqlite yet data_version <= last_snapshot_version (non-forced snapshot would skip unsynchronized notes)'
+        )
+      }
+    }
   }
 
-  // 7. Snapshot DB (data/notes.sqlite)
+  // 7. Full Snapshot DB (data/notes.sqlite) comparison across ALL tables & metadata (B6)
   if (compareSnapshotDb && before.snapshotDb) {
     if (!after.snapshotDb) {
       addDiff(unexpectedDiffs, 'snapshotDb', 'data/notes.sqlite', '__presence', 'present', 'missing', 'snapshot DB disappeared')
     } else {
+      if (!after.snapshotDb.quickCheckOk) {
+        addDiff(unexpectedDiffs, 'snapshotDb', 'data/notes.sqlite', 'quickCheckOk', true, false, 'snapshot DB failed quick_check')
+      }
+      compareEntityMap('snapshotDb.notes', before.snapshotDb.notes, after.snapshotDb.notes, [
+        'folderId',
+        'title',
+        'contentSha256',
+        'contentByteLength',
+        'revision',
+        'wordCount',
+        'isPinned',
+        'isFavorite',
+        'isLocked',
+        'isConflictCopy',
+        'conflictSourceId',
+        'isDeleted',
+        'deletedAt',
+        'isPurgedTombstone',
+        'assetRefs'
+      ])
+      compareEntityMap('snapshotDb.folders', before.snapshotDb.folders, after.snapshotDb.folders, [
+        'name',
+        'parentId',
+        'sortOrder',
+        'isDeleted'
+      ])
+      compareEntityMap('snapshotDb.tags', before.snapshotDb.tags, after.snapshotDb.tags, [
+        'name',
+        'color',
+        'isDeleted'
+      ])
+      compareEntityMap('snapshotDb.noteTags', before.snapshotDb.noteTags, after.snapshotDb.noteTags, [
+        'isDeleted'
+      ])
       compareEntityMap(
-        'snapshotDb.notes',
-        before.snapshotDb.notes,
-        after.snapshotDb.notes,
-        ['title', 'contentSha256', 'isDeleted', 'deletedAt', 'isPurgedTombstone']
+        'snapshotDb.attachments',
+        before.snapshotDb.attachments,
+        after.snapshotDb.attachments,
+        ['relPath', 'originalName', 'storedSha256', 'mimeType', 'sizeBytes', 'isDeleted']
       )
+      compareEntityMap(
+        'snapshotDb.noteAttachments',
+        before.snapshotDb.noteAttachments,
+        after.snapshotDb.noteAttachments,
+        ['isDeleted']
+      )
+      compareEntityMap('snapshotDb.reminders', before.snapshotDb.reminders, after.snapshotDb.reminders, [
+        'title',
+        'detail',
+        'noteId',
+        'mode',
+        'remindAt',
+        'repeatRule',
+        'intervalMinutes',
+        'intervalDays',
+        'windowStartMin',
+        'windowEndMin',
+        'anchorAt',
+        'isPaused',
+        'snoozeUntil',
+        'snoozeForOccurrence',
+        'scheduleVersion',
+        'lastFiredOccurrence',
+        'priority',
+        'isDone',
+        'doneAt',
+        'notifiedAt',
+        'isDeleted',
+        'effectiveNextTrigger'
+      ])
+      const snapMetaKeys = Array.from(
+        new Set([...Object.keys(before.snapshotDb.appMeta || {}), ...Object.keys(after.snapshotDb.appMeta || {})])
+      ).sort()
+      for (const k of snapMetaKeys) {
+        if (before.snapshotDb.appMeta[k] !== after.snapshotDb.appMeta[k]) {
+          addDiff(
+            unexpectedDiffs,
+            'snapshotDb.appMeta',
+            k,
+            'value',
+            before.snapshotDb.appMeta[k],
+            after.snapshotDb.appMeta[k],
+            'unexpected snapshot app_meta change'
+          )
+        }
+      }
     }
   }
 
-  // 8. History DB (.local/history.sqlite) — zero missing or duplicated entries
+  // 8. Full History DB (.local/history.sqlite) — exact per-row fields + missing & duplicate checks (B8, B9)
   if (before.historyDb?.exists) {
     if (!after.historyDb?.exists) {
       addDiff(unexpectedDiffs, 'historyDb', 'history.sqlite', '__presence', 'present', 'missing', 'history.sqlite missing')
     } else {
-      for (const [k, bVer] of Object.entries(before.historyDb.noteVersions)) {
-        const aVer = after.historyDb.noteVersions[k]
+      const bVersById = before.historyDb.noteVersionsById || {}
+      const aVersById = after.historyDb.noteVersionsById || {}
+      const versionFields = ['noteId', 'title', 'contentSha256', 'wordCount', 'reason', 'createdAt']
+
+      for (const [id, bVer] of Object.entries(bVersById)) {
+        const aVer = aVersById[id]
         if (!aVer) {
-          addDiff(unexpectedDiffs, 'history.noteVersions', bVer.noteId, k, bVer.contentSha256, 'missing', 'note version lost')
-        } else if (aVer.occurrences !== bVer.occurrences || aVer.contentSha256 !== bVer.contentSha256) {
+          addDiff(unexpectedDiffs, 'history.noteVersions', bVer.noteId, `id:${id}`, bVer.contentSha256, 'missing', 'existing note_versions row lost')
+          continue
+        }
+        for (const field of versionFields) {
+          if (stableJson(bVer[field]) !== stableJson(aVer[field])) {
+            addDiff(
+              unexpectedDiffs,
+              'history.noteVersions',
+              bVer.noteId,
+              field,
+              bVer[field],
+              aVer[field],
+              `existing note_versions row id=${id} mutated (${field})`
+            )
+          }
+        }
+      }
+
+      const addedVersionsByNote = {}
+      const allowedVerNoteIds = new Set(expectedAddedNoteVersions?.allowedNoteIds || [])
+      const maxVerPerNote = expectedAddedNoteVersions?.maxAddedPerNote ?? 1
+      const allowedVerReasons = expectedAddedNoteVersions?.allowedReasons
+        ? new Set(expectedAddedNoteVersions.allowedReasons)
+        : new Set(['自动快照'])
+      const expectedVerShaMap = expectedAddedNoteVersions?.expectedContentSha256ByNoteId || null
+
+      for (const [id, aVer] of Object.entries(aVersById)) {
+        if (bVersById[id]) continue
+        const nid = aVer.noteId
+        addedVersionsByNote[nid] = (addedVersionsByNote[nid] || 0) + 1
+        const noteAllowed = Boolean(expectedAddedNoteVersions && allowedVerNoteIds.has(nid))
+        const countOk = addedVersionsByNote[nid] <= maxVerPerNote
+        const reasonOk = allowedVerReasons.has(aVer.reason)
+        const shaOk =
+          !expectedVerShaMap ||
+          !expectedVerShaMap[nid] ||
+          expectedVerShaMap[nid].includes(aVer.contentSha256)
+        if (noteAllowed && countOk && reasonOk && shaOk) {
+          addDiff(
+            expectedDiffs,
+            'history.noteVersions',
+            nid,
+            `id:${id}`,
+            'missing',
+            aVer.contentSha256,
+            'matched declared edit auto-version'
+          )
+        } else {
+          const reasons = []
+          if (!noteAllowed) reasons.push('noteId not allowed')
+          if (!countOk) reasons.push(`exceeds maxAddedPerNote(${maxVerPerNote})`)
+          if (!reasonOk) reasons.push(`unexpected reason "${aVer.reason}"`)
+          if (!shaOk) reasons.push('contentSha256 does not match expected body')
           addDiff(
             unexpectedDiffs,
             'history.noteVersions',
-            bVer.noteId,
-            k,
-            { occ: bVer.occurrences, sha: shortHash(bVer.contentSha256) },
-            { occ: aVer.occurrences, sha: shortHash(aVer.contentSha256) },
-            'note version duplicated or altered'
-          )
-        }
-      }
-      for (const [k, aVer] of Object.entries(after.historyDb.noteVersions)) {
-        if (!before.historyDb.noteVersions[k]) {
-          const list = allowAdditionalNoteVersions ? expectedDiffs : unexpectedDiffs
-          addDiff(
-            list,
-            'history.noteVersions',
-            aVer.noteId,
-            k,
+            nid,
+            `id:${id}`,
             'missing',
             aVer.contentSha256,
-            allowAdditionalNoteVersions ? 'declared edit auto-version' : 'unexpected extra note version'
+            `unexpected extra note version (${reasons.join('; ')})`
           )
         }
       }
 
-      for (const [k, bLog] of Object.entries(before.historyDb.syncLogs)) {
-        const aLog = after.historyDb.syncLogs[k]
+      if ((after.historyDb.duplicateNoteVersionCount ?? 0) > (before.historyDb.duplicateNoteVersionCount ?? 0)) {
+        addDiff(
+          unexpectedDiffs,
+          'history.noteVersions',
+          'duplicates',
+          'duplicateNoteVersionCount',
+          before.historyDb.duplicateNoteVersionCount ?? 0,
+          after.historyDb.duplicateNoteVersionCount ?? 0,
+          'duplicate note_versions rows introduced'
+        )
+      }
+
+      const bLogsById = before.historyDb.syncLogsById || {}
+      const aLogsById = after.historyDb.syncLogsById || {}
+      const syncLogFields = ['status', 'commitHash', 'changedNotes', 'conflictCount', 'messageSha256', 'syncedAt']
+      for (const [id, bLog] of Object.entries(bLogsById)) {
+        const aLog = aLogsById[id]
         if (!aLog) {
-          addDiff(unexpectedDiffs, 'history.syncLogs', k, 'presence', 'present', 'missing', 'sync log lost')
-        } else if (aLog.occurrences !== bLog.occurrences) {
-          addDiff(
-            unexpectedDiffs,
-            'history.syncLogs',
-            k,
-            'occurrences',
-            bLog.occurrences,
-            aLog.occurrences,
-            'sync log duplicated'
-          )
+          addDiff(unexpectedDiffs, 'history.syncLogs', `id:${id}`, '__presence', 'present', 'missing', 'existing sync_logs row lost')
+          continue
+        }
+        for (const field of syncLogFields) {
+          if (stableJson(bLog[field]) !== stableJson(aLog[field])) {
+            addDiff(
+              unexpectedDiffs,
+              'history.syncLogs',
+              `id:${id}`,
+              field,
+              bLog[field],
+              aLog[field],
+              `existing sync_logs row id=${id} mutated (${field})`
+            )
+          }
         }
       }
-      for (const [k] of Object.entries(after.historyDb.syncLogs)) {
-        if (!before.historyDb.syncLogs[k]) {
+      for (const [id] of Object.entries(aLogsById)) {
+        if (!bLogsById[id]) {
           const list = allowAdditionalSyncLogs ? expectedDiffs : unexpectedDiffs
           addDiff(
             list,
             'history.syncLogs',
-            k,
-            'presence',
+            `id:${id}`,
+            '__presence',
             'missing',
             'present',
             allowAdditionalSyncLogs ? 'declared additional sync log' : 'unexpected extra sync log'
           )
         }
       }
+      if ((after.historyDb.duplicateSyncLogCount ?? 0) > (before.historyDb.duplicateSyncLogCount ?? 0)) {
+        addDiff(
+          unexpectedDiffs,
+          'history.syncLogs',
+          'duplicates',
+          'duplicateSyncLogCount',
+          before.historyDb.duplicateSyncLogCount ?? 0,
+          after.historyDb.duplicateSyncLogCount ?? 0,
+          'duplicate sync_logs rows introduced'
+        )
+      }
     }
   }
 
-  // 9. Local vault artifacts: recovery drafts, AI conversations, backups
+  // 9. Local vault artifacts: recovery drafts, AI conversations, backups (B4, B5 + legal 12-backup rotation)
   compareEntityMap(
     'local.recoveryDrafts',
     before.localArtifacts.recoveryDrafts,
@@ -1428,22 +2568,87 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
     ['title', 'noteId', 'pinned', 'messageCount', 'messagesSha256']
   )
 
-  if (
-    stableJson(before.localArtifacts.backups.map((b) => b.fileName)) !==
-    stableJson(after.localArtifacts.backups.map((b) => b.fileName))
-  ) {
-    runtimeDeltas.push({
-      category: 'local.backups',
-      beforeCount: before.localArtifacts.backups.length,
-      afterCount: after.localArtifacts.backups.length,
-      added: after.localArtifacts.backups
-        .map((b) => b.fileName)
-        .filter((n) => !before.localArtifacts.backups.some((x) => x.fileName === n))
-    })
-  }
-  for (const b of after.localArtifacts.backups) {
-    if (!b.quickCheckOk) {
-      addDiff(unexpectedDiffs, 'local.backups', b.fileName, 'quickCheckOk', true, false, 'backup sqlite failed quick_check')
+  {
+    const bBackups = before.localArtifacts.backupsByName || {}
+    const aBackups = after.localArtifacts.backupsByName || {}
+    const bList = before.localArtifacts.backups || []
+    const aList = after.localArtifacts.backups || []
+    const allowNewBackups = Boolean(declaredChanges.allowNewBackups)
+    const keepCount =
+      typeof declaredChanges.backupRotationKeepCount === 'number'
+        ? declaredChanges.backupRotationKeepCount
+        : 0
+
+    const addedBackupNames = Object.keys(aBackups).filter((n) => !bBackups[n]).sort()
+    const legallyEvictedNames = new Set()
+    if (allowNewBackups && keepCount > 0 && addedBackupNames.length > 0) {
+      const totalBeforePrune = bList.length + addedBackupNames.length
+      if (totalBeforePrune > keepCount && aList.length === keepCount) {
+        const evictCount = totalBeforePrune - keepCount
+        const oldestFirst = [...bList].sort((x, y) =>
+          x.mtimeMs !== y.mtimeMs ? x.mtimeMs - y.mtimeMs : x.fileName.localeCompare(y.fileName)
+        )
+        for (const item of oldestFirst.slice(0, evictCount)) {
+          legallyEvictedNames.add(item.fileName)
+        }
+      }
+    }
+
+    for (const [name, bEntry] of Object.entries(bBackups)) {
+      const aEntry = aBackups[name]
+      if (!aEntry) {
+        if (legallyEvictedNames.has(name)) {
+          runtimeDeltas.push({
+            category: 'local.backups.rotated',
+            fileName: name,
+            reason: `oldest backup legally pruned to keep ${keepCount}`
+          })
+        } else {
+          addDiff(
+            unexpectedDiffs,
+            'local.backups',
+            name,
+            '__presence',
+            'present',
+            'missing',
+            'existing local backup disappeared outside legal rotation'
+          )
+        }
+        continue
+      }
+      if (!aEntry.quickCheckOk) {
+        addDiff(unexpectedDiffs, 'local.backups', name, 'quickCheckOk', true, false, 'backup sqlite failed quick_check')
+      }
+      if (bEntry.businessDigest !== aEntry.businessDigest || bEntry.fileSha256 !== aEntry.fileSha256) {
+        addDiff(
+          unexpectedDiffs,
+          'local.backups',
+          name,
+          'contentDigest',
+          { business: shortHash(bEntry.businessDigest), file: shortHash(bEntry.fileSha256) },
+          { business: shortHash(aEntry.businessDigest), file: shortHash(aEntry.fileSha256) },
+          'existing backup content changed'
+        )
+      }
+    }
+
+    for (const name of addedBackupNames) {
+      const aEntry = aBackups[name]
+      if (!aEntry.quickCheckOk) {
+        addDiff(unexpectedDiffs, 'local.backups', name, 'quickCheckOk', true, false, 'new backup sqlite failed quick_check')
+      } else if (allowNewBackups) {
+        runtimeDeltas.push({ category: 'local.backups.added', fileName: name, sizeBytes: aEntry.sizeBytes })
+      } else {
+        addDiff(
+          unexpectedDiffs,
+          'local.backups',
+          name,
+          '__presence',
+          'missing',
+          'present',
+          'unexpected new local backup created'
+        )
+      }
     }
   }
 
@@ -1474,7 +2679,12 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
     for (const key of Array.from(new Set([...Object.keys(bCfg), ...Object.keys(aCfg)])).sort()) {
       if (stableJson(bCfg[key]) !== stableJson(aCfg[key])) {
         if (allowConfigFieldChanges.has(key)) {
-          runtimeDeltas.push({ category: 'userData.config', field: key, before: bCfg[key], after: aCfg[key] })
+          runtimeDeltas.push({
+            category: 'userData.config',
+            field: key,
+            beforeDigest: shortHash(sha256Text(stableJson(bCfg[key]))),
+            afterDigest: shortHash(sha256Text(stableJson(aCfg[key])))
+          })
         } else {
           addDiff(unexpectedDiffs, 'userData.config', 'markvault-config.json', key, bCfg[key], aCfg[key], 'unexpected app config change')
         }
@@ -1542,6 +2752,33 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
         'unexpected JSON workbench draft change'
       )
     }
+
+    // Screenshot preferences (B10)
+    if (before.userData.screenshotConfig || after.userData.screenshotConfig) {
+      const bSc = before.userData.screenshotConfig || {}
+      const aSc = after.userData.screenshotConfig || {}
+      for (const field of Array.from(new Set([...Object.keys(bSc), ...Object.keys(aSc)])).sort()) {
+        if (stableJson(bSc[field]) !== stableJson(aSc[field])) {
+          addDiff(
+            unexpectedDiffs,
+            'userData.screenshotConfig',
+            'screenshot-config.json',
+            field,
+            bSc[field],
+            aSc[field],
+            'unexpected screenshot preference change'
+          )
+        }
+      }
+    }
+
+    // Vaultless AI conversations in userData/ai-conversations.json (B11)
+    compareEntityMap(
+      'userData.vaultlessAiConversations',
+      before.userData.vaultlessAiConversations || {},
+      after.userData.vaultlessAiConversations || {},
+      ['title', 'noteId', 'pinned', 'messageCount', 'messagesSha256']
+    )
   }
 
   // 11. Renderer localStorage / web session partition checks (when captured)
@@ -1551,7 +2788,12 @@ function compareCompatSnapshots(before, after, declaredChanges = {}) {
     for (const key of Array.from(new Set([...Object.keys(bLs), ...Object.keys(aLs)])).sort()) {
       if (bLs[key] !== aLs[key]) {
         if (allowLocalStorageKeyChanges.has(key)) {
-          runtimeDeltas.push({ category: 'renderer.localStorage', key, before: bLs[key], after: aLs[key] })
+          runtimeDeltas.push({
+            category: 'renderer.localStorage',
+            key,
+            beforeDigest: shortHash(sha256Text(String(bLs[key] ?? ''))),
+            afterDigest: shortHash(sha256Text(String(aLs[key] ?? '')))
+          })
         } else {
           addDiff(unexpectedDiffs, 'renderer.localStorage', key, 'value', bLs[key], aLs[key], 'unexpected localStorage preference change')
         }
@@ -1616,6 +2858,16 @@ module.exports = {
   cloneFixtureBundle,
   generateSyntheticPng,
   extractMarkdownAssetRefs,
+  extractMarkdownAssetRefCounts,
+  computeExpectedWordCount,
+  readRawNoteFromVault,
+  collectActiveNoteAssetRefs,
+  validateApiWorkbenchLocalStorage,
+  computeBuildManifest,
+  sanitizePublicReport,
+  assertExclusiveCompatReportTarget,
+  writeExclusiveCompatReport,
+  validatePhaseResult,
   captureCompatSnapshot,
   compareCompatSnapshots
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -120,6 +121,31 @@ interface CompatAuditLib {
     remoteGitDir: string | null
   }
   generateSyntheticPng: (width: number, height: number, rgbaSeed?: number[], tagByte?: number) => Buffer
+  computeExpectedWordCount?: (md: string) => number
+  readRawNoteFromVault?: (
+    vaultDir: string,
+    noteId: string
+  ) => { id: string; title: string; contentMd: string; revision: number; wordCount: number } | null
+  validatePhaseResult?: (
+    phase: string,
+    buildLabel: string,
+    output: unknown,
+    expectations?: Record<string, unknown>
+  ) => void
+  computeBuildManifest?: (outDir: string) => {
+    fileCount: number
+    manifestSha256: string
+    files: Record<string, string>
+  }
+  writeExclusiveCompatReport?: (
+    reportDir: string,
+    targetFilePath: string,
+    reportObj: Record<string, unknown>
+  ) => string
+  validateApiWorkbenchLocalStorage?: (ls: Record<string, string | null>) => {
+    ok: boolean
+    errors: string[]
+  }
   captureCompatSnapshot: (bundle: {
     vaultDir: string
     userDataDir?: string
@@ -858,7 +884,7 @@ describe('Step 0 · Compatibility Baseline & Comparator Self-Check', () => {
       }
 
       const after = auditLib.captureCompatSnapshot(bundle)
-      const diff = auditLib.compareCompatSnapshots(baseline, after, {})
+      const diff = auditLib.compareCompatSnapshots(baseline, after, { allowNewBackups: true })
       expect(diff.ok).toBe(true)
     })
 
@@ -886,10 +912,983 @@ describe('Step 0 · Compatibility Baseline & Comparator Self-Check', () => {
       }
 
       const after = auditLib.captureCompatSnapshot(bundle)
-      const diff = auditLib.compareCompatSnapshots(baseline, after, {})
+      const diff = auditLib.compareCompatSnapshots(baseline, after, { allowNewBackups: true })
       expect(diff.ok).toBe(true)
       expect(after.historyDb.noteVersionCount).toBe(baseline.historyDb.noteVersionCount)
       expect(after.historyDb.syncLogCount).toBe(baseline.historyDb.syncLogCount)
+    })
+  })
+
+  describe('4. Rework Group A: Strict Rollback Expectations & Phase Output Validation', () => {
+    it('rejects truncated body, unpinning, extra revision bump, missing note_attachments, swapped PNG, and unauthorized note_versions while passing exact append', () => {
+      const root = makeTempRoot('mv-compat-rework-a1-')
+      const { bundle, ids } = buildSyntheticVaultFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      const masterRawA = auditLib.readRawNoteFromVault?.(bundle.vaultDir, ids.noteAId)
+      expect(masterRawA).toBeTruthy()
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+
+      const newPng = auditLib.generateSyntheticPng(16, 16, [255, 160, 0, 255], 77)
+      const expectedNewPngSha = auditLib.sha256Bytes(newPng)
+      const markerA = '[CANDIDATE_ROLLBACK_MARKER_A_2026]'
+
+      const buildDeclaredForAppend = (attId: string, attRelPath: string) => {
+        const expectedBody = `${masterRawA!.contentMd}\n\n${markerA}\n\n![新增回退测试图片](${attRelPath})\n`
+        return {
+          expectedBody,
+          declared: {
+            expectedNoteUpdates: {
+              [ids.noteAId]: {
+                contentSha256: auditLib.sha256Text(expectedBody),
+                contentByteLength: Buffer.byteLength(expectedBody, 'utf8'),
+                revision: masterRawA!.revision + 1,
+                wordCount: auditLib.computeExpectedWordCount!(expectedBody),
+                assetRefs: [ids.attARelPath, attRelPath].sort(),
+                assetRefCounts: { [ids.attARelPath]: 1, [attRelPath]: 1 }
+              }
+            },
+            expectedAddedAttachments: {
+              [attId]: {
+                relPath: attRelPath,
+                sha256: expectedNewPngSha,
+                sizeBytes: newPng.length,
+                mimeType: 'image/png',
+                originalName: 'rollback-new.png'
+              }
+            },
+            expectedAddedNoteAttachments: [`${ids.noteAId}::${attId}`],
+            expectedAddedNoteVersions: {
+              allowedNoteIds: [ids.noteAId],
+              maxAddedPerNote: 1,
+              expectedContentSha256ByNoteId: {
+                [ids.noteAId]: [auditLib.sha256Text(expectedBody)]
+              }
+            }
+          }
+        }
+      }
+
+      const applyValidAppend = (cloneVaultDir: string) => {
+        const db = new VaultDatabase(cloneVaultDir, 'Candidate', { deferStartupBackup: true })
+        try {
+          const att = db.saveAttachmentBuffer(newPng, 'rollback-new.png', 'image/png')
+          const cur = db.getNote(ids.noteAId)!
+          const nextBody = `${cur.contentMd}\n\n${markerA}\n\n![新增回退测试图片](${att.relPath})\n`
+          db.updateNote(ids.noteAId, { contentMd: nextBody })
+          return { attId: att.id, attRelPath: att.relPath }
+        } finally {
+          db.close()
+        }
+      }
+
+      // Case 0: Valid exact append passes
+      const cloneOk = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-ok'),
+        rootDir: root
+      })
+      const okAdded = applyValidAppend(cloneOk.vaultDir)
+      const { declared: okDeclared } = buildDeclaredForAppend(okAdded.attId, okAdded.attRelPath)
+      const okDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneOk),
+        okDeclared
+      )
+      expect(okDiff.ok).toBe(true)
+
+      // Case 1: Truncate original body (keeping old img + marker + new img) MUST fail
+      const cloneTrunc = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-trunc'),
+        rootDir: root
+      })
+      const truncAdded = applyValidAppend(cloneTrunc.vaultDir)
+      const { declared: truncDeclared } = buildDeclaredForAppend(truncAdded.attId, truncAdded.attRelPath)
+      {
+        const db = new VaultDatabase(cloneTrunc.vaultDir, 'Candidate', { deferStartupBackup: true })
+        try {
+          const truncated = `![图A](${ids.attARelPath})\n\n${markerA}\n\n![新增回退测试图片](${truncAdded.attRelPath})\n`
+          db.updateNote(ids.noteAId, { contentMd: truncated })
+        } finally {
+          db.close()
+        }
+      }
+      const truncDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneTrunc),
+        truncDeclared
+      )
+      expect(truncDiff.ok).toBe(false)
+      expect(
+        truncDiff.unexpectedDiffs.some((d) => d.category === 'notes' && d.id === ids.noteAId && d.field === 'contentSha256')
+      ).toBe(true)
+
+      // Case 2: Standalone unpin (isPinned 1 -> 0) with valid body MUST fail
+      const cloneUnpin = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-unpin'),
+        rootDir: root
+      })
+      const unpinAdded = applyValidAppend(cloneUnpin.vaultDir)
+      const { declared: unpinDeclared } = buildDeclaredForAppend(unpinAdded.attId, unpinAdded.attRelPath)
+      {
+        const conn = new Database(path.join(cloneUnpin.vaultDir, '.local', 'working.sqlite'))
+        conn.prepare(`UPDATE notes SET is_pinned = 0 WHERE id = ?`).run(ids.noteAId)
+        conn.close()
+      }
+      const unpinDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneUnpin),
+        unpinDeclared
+      )
+      expect(unpinDiff.ok).toBe(false)
+      expect(
+        unpinDiff.unexpectedDiffs.some((d) => d.category === 'notes' && d.id === ids.noteAId && d.field === 'isPinned')
+      ).toBe(true)
+
+      // Case 3: Extra revision bump (revision = master + 2) with valid body MUST fail
+      const cloneRev = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-extra-rev'),
+        rootDir: root
+      })
+      const revAdded = applyValidAppend(cloneRev.vaultDir)
+      const { declared: revDeclared } = buildDeclaredForAppend(revAdded.attId, revAdded.attRelPath)
+      {
+        const conn = new Database(path.join(cloneRev.vaultDir, '.local', 'working.sqlite'))
+        conn.prepare(`UPDATE notes SET revision = revision + 1 WHERE id = ?`).run(ids.noteAId)
+        conn.close()
+      }
+      const revDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneRev),
+        revDeclared
+      )
+      expect(revDiff.ok).toBe(false)
+      expect(
+        revDiff.unexpectedDiffs.some((d) => d.category === 'notes' && d.id === ids.noteAId && d.field === 'revision')
+      ).toBe(true)
+
+      // Case 4: Missing note_attachments link for new PNG MUST fail
+      const cloneNoLink = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-missing-link'),
+        rootDir: root
+      })
+      const noLinkAdded = applyValidAppend(cloneNoLink.vaultDir)
+      const { declared: noLinkDeclared } = buildDeclaredForAppend(noLinkAdded.attId, noLinkAdded.attRelPath)
+      {
+        const conn = new Database(path.join(cloneNoLink.vaultDir, '.local', 'working.sqlite'))
+        conn
+          .prepare(`DELETE FROM note_attachments WHERE note_id = ? AND attachment_id = ?`)
+          .run(ids.noteAId, noLinkAdded.attId)
+        conn.close()
+      }
+      const noLinkDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneNoLink),
+        noLinkDeclared
+      )
+      expect(noLinkDiff.ok).toBe(false)
+      expect(
+        noLinkDiff.unexpectedDiffs.some(
+          (d) => d.category === 'noteAttachments' && d.id === `${ids.noteAId}::${noLinkAdded.attId}`
+        )
+      ).toBe(true)
+
+      // Case 5: Replaced PNG bytes (different valid PNG saved under same attachment ID) MUST fail
+      const cloneSwapPng = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-swap-png'),
+        rootDir: root
+      })
+      const swapPngAdded = applyValidAppend(cloneSwapPng.vaultDir)
+      const { declared: swapPngDeclared } = buildDeclaredForAppend(swapPngAdded.attId, swapPngAdded.attRelPath)
+      {
+        const otherPng = auditLib.generateSyntheticPng(16, 16, [5, 5, 5, 255], 99)
+        const otherSha = auditLib.sha256Bytes(otherPng)
+        fs.writeFileSync(path.join(cloneSwapPng.vaultDir, swapPngAdded.attRelPath), otherPng)
+        const conn = new Database(path.join(cloneSwapPng.vaultDir, '.local', 'working.sqlite'))
+        conn
+          .prepare(`UPDATE attachments SET sha256 = ?, size_bytes = ? WHERE id = ?`)
+          .run(otherSha, otherPng.length, swapPngAdded.attId)
+        conn.close()
+      }
+      const swapPngDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneSwapPng),
+        swapPngDeclared
+      )
+      expect(swapPngDiff.ok).toBe(false)
+      expect(
+        swapPngDiff.unexpectedDiffs.some(
+          (d) => d.category === 'attachments' && d.id === swapPngAdded.attId
+        )
+      ).toBe(true)
+
+      // Case 6: Unauthorized note_versions row added to unrelated noteB MUST fail
+      const cloneExtraVer = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'a1-extra-version'),
+        rootDir: root
+      })
+      const extraVerAdded = applyValidAppend(cloneExtraVer.vaultDir)
+      const { declared: extraVerDeclared } = buildDeclaredForAppend(
+        extraVerAdded.attId,
+        extraVerAdded.attRelPath
+      )
+      {
+        const hConn = new Database(path.join(cloneExtraVer.vaultDir, '.local', 'history.sqlite'))
+        hConn
+          .prepare(
+            `INSERT INTO note_versions (note_id, title, content_md, word_count, reason, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          )
+          .run(ids.noteBId, '未授权版本', '意外历史', 4, '自动快照', Date.now())
+        hConn.close()
+      }
+      const extraVerDiff = auditLib.compareCompatSnapshots(
+        baseline,
+        auditLib.captureCompatSnapshot(cloneExtraVer),
+        extraVerDeclared
+      )
+      expect(extraVerDiff.ok).toBe(false)
+      expect(
+        extraVerDiff.unexpectedDiffs.some(
+          (d) => d.category === 'history.noteVersions' && d.id === ids.noteBId
+        )
+      ).toBe(true)
+    })
+
+    it('rejects missing phase output, renderer asset failure, clipboard byte mismatch, missing partition cookie, and missing/nonzero network audit', () => {
+      expect(typeof auditLib.validatePhaseResult).toBe('function')
+      const validate = auditLib.validatePhaseResult!
+      const validOut = {
+        assetChecks: [
+          { relPath: 'assets/2026/12/a.png', ok: true, w: 16, h: 16 },
+          { relPath: 'assets/2026/12/b.png', ok: true, w: 16, h: 16 }
+        ],
+        allAssetsLoadedInRenderer: true,
+        clipboardImageReadbackOk: true,
+        clipboardImageId: 'clip-1',
+        clipboardImageSha256: 'abc123',
+        rendererUiState: {
+          localStorage: {},
+          webToolPartitionCookie: 'persisted-ok-2026'
+        },
+        networkAudit: {
+          present: true,
+          mainExternalBlocks: 0,
+          sessionExternalBlocks: 0,
+          auditEntryCount: 0
+        }
+      }
+      const baseExpect = {
+        expectedAssetRelPaths: ['assets/2026/12/a.png', 'assets/2026/12/b.png'],
+        expectedClipboardImageId: 'clip-1',
+        expectedClipboardImageSha256: 'abc123',
+        expectedWebToolPartitionCookie: 'persisted-ok-2026'
+      }
+
+      // Valid output passes
+      expect(() => validate('noop_inspect', 'candidate', validOut, baseExpect)).not.toThrow()
+      // Missing phase output fails
+      expect(() => validate('noop_inspect', 'candidate', null, baseExpect)).toThrow(/phaseOutput/i)
+      // Failed asset decode fails
+      expect(() =>
+        validate(
+          'noop_inspect',
+          'candidate',
+          {
+            ...validOut,
+            allAssetsLoadedInRenderer: false,
+            assetChecks: [
+              { relPath: 'assets/2026/12/a.png', ok: false, w: 0, h: 0 },
+              { relPath: 'assets/2026/12/b.png', ok: true, w: 16, h: 16 }
+            ]
+          },
+          baseExpect
+        )
+      ).toThrow(/assetLoad/i)
+      // Missing asset in assetChecks fails even if allAssetsLoadedInRenderer=true
+      expect(() =>
+        validate(
+          'noop_inspect',
+          'candidate',
+          {
+            ...validOut,
+            assetChecks: [{ relPath: 'assets/2026/12/a.png', ok: true, w: 16, h: 16 }]
+          },
+          baseExpect
+        )
+      ).toThrow(/assetPaths/i)
+      // Clipboard readback false or SHA-256 mismatch fails
+      expect(() =>
+        validate(
+          'noop_inspect',
+          'v0.2.3',
+          { ...validOut, clipboardImageReadbackOk: false },
+          baseExpect
+        )
+      ).toThrow(/clipboardImage/i)
+      expect(() =>
+        validate(
+          'noop_inspect',
+          'v0.2.3',
+          { ...validOut, clipboardImageSha256: 'wrong-sha' },
+          baseExpect
+        )
+      ).toThrow(/clipboardImageSha256/i)
+      // Web partition cookie missing fails
+      expect(() =>
+        validate(
+          'noop_inspect',
+          'candidate',
+          { ...validOut, rendererUiState: { localStorage: {}, webToolPartitionCookie: null } },
+          baseExpect
+        )
+      ).toThrow(/webToolPartitionCookie/i)
+      // Missing networkAudit cannot default to 0
+      expect(() =>
+        validate('seed_v023', 'v0.2.3', { ...validOut, networkAudit: undefined }, {})
+      ).toThrow(/networkAudit/i)
+      // Simulated session external network event fails
+      expect(() =>
+        validate(
+          'noop_inspect',
+          'candidate',
+          {
+            ...validOut,
+            networkAudit: { present: true, mainExternalBlocks: 0, sessionExternalBlocks: 1, auditEntryCount: 0 }
+          },
+          baseExpect
+        )
+      ).toThrow(/networkExternal/i)
+    })
+  })
+
+  describe('5. Rework Group B: 12 Independent Storage Comparator Anomalies (B1-B12) & Backup Rotation', () => {
+    function buildGroupBBaseFixture(rootDir: string) {
+      const built = buildSyntheticVaultFixture(rootDir)
+      const { vaultDir, userDataDir } = built.bundle
+
+      // Ensure 1 local backup exists in master
+      const db = new VaultDatabase(vaultDir, 'CompatUnitHost', { deferStartupBackup: true })
+      let backupFileName = ''
+      try {
+        const b = db.createLocalBackup('manual')
+        backupFileName = b.fileName
+      } finally {
+        db.close()
+      }
+
+      // Seed screenshot-config.json (B10), vaultless userData/ai-conversations.json (B11),
+      // and synthetic mock-encrypted AI profile in markvault-config.json (B12)
+      fs.writeFileSync(
+        path.join(userDataDir, 'screenshot-config.json'),
+        JSON.stringify(
+          { capturePinShortcut: 'Alt+Shift+A', hideMainWindow: true, keepInTrayOnClose: true },
+          null,
+          2
+        )
+      )
+      fs.writeFileSync(
+        path.join(userDataDir, 'ai-conversations.json'),
+        JSON.stringify(
+          {
+            version: 1,
+            conversations: [
+              {
+                id: 'vaultless-ai-conv-1',
+                title: '无仓库 AI 合成会话',
+                noteId: null,
+                noteTitle: null,
+                pinned: false,
+                model: 'mock-model-v1',
+                createdAt: 1760000000000,
+                updatedAt: 1760000001000,
+                messages: [
+                  { id: 'vm1', role: 'user', content: '无仓库合成问题', createdAt: 1760000000000 },
+                  { id: 'vm2', role: 'assistant', content: '无仓库合成回复', createdAt: 1760000001000 }
+                ]
+              }
+            ]
+          },
+          null,
+          2
+        )
+      )
+      const cfgPath = path.join(userDataDir, 'markvault-config.json')
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+      const mockCipherA = Buffer.from('MOCK_SAFE_STORAGE:mock-secret-alpha-001', 'utf8').toString('base64')
+      cfg.activeAiProfileId = 'profile-b12'
+      cfg.aiProfiles = [
+        {
+          id: 'profile-b12',
+          name: 'Mock Profile B12',
+          provider: 'openai',
+          baseUrl: 'http://127.0.0.1:1/v1',
+          model: 'mock-model-v1',
+          encryptedApiKey: mockCipherA,
+          keyEncryptedWithOs: true,
+          temperature: 0.2,
+          systemPrompt: '合成系统提示词'
+        }
+      ]
+      fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2))
+
+      return { ...built, backupFileName }
+    }
+
+    function runB1toB3Setup(rootDir: string) {
+      const { bundle, ids } = buildGroupBBaseFixture(rootDir)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      const masterRawA = auditLib.readRawNoteFromVault!(bundle.vaultDir, ids.noteAId)!
+      auditLib.setTreeReadOnly(path.join(rootDir, 'master'), true)
+
+      const newPng = auditLib.generateSyntheticPng(16, 16, [255, 160, 0, 255], 77)
+      const newPngSha = auditLib.sha256Bytes(newPng)
+      const markerA = '[CANDIDATE_ROLLBACK_MARKER_A_2026]'
+
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(rootDir, 'clone'),
+        rootDir
+      })
+      const db = new VaultDatabase(clone.vaultDir, 'Candidate', { deferStartupBackup: true })
+      let attId = ''
+      let attRelPath = ''
+      try {
+        const att = db.saveAttachmentBuffer(newPng, 'rollback-new.png', 'image/png')
+        attId = att.id
+        attRelPath = att.relPath
+        const cur = db.getNote(ids.noteAId)!
+        db.updateNote(ids.noteAId, {
+          contentMd: `${cur.contentMd}\n\n${markerA}\n\n![新增回退测试图片](${att.relPath})\n`
+        })
+      } finally {
+        db.close()
+      }
+      const expectedBody = `${masterRawA.contentMd}\n\n${markerA}\n\n![新增回退测试图片](${attRelPath})\n`
+      const declared = {
+        expectedNoteUpdates: {
+          [ids.noteAId]: {
+            contentSha256: auditLib.sha256Text(expectedBody),
+            contentByteLength: Buffer.byteLength(expectedBody, 'utf8'),
+            revision: masterRawA.revision + 1,
+            wordCount: auditLib.computeExpectedWordCount!(expectedBody),
+            assetRefs: [ids.attARelPath, attRelPath].sort(),
+            assetRefCounts: { [ids.attARelPath]: 1, [attRelPath]: 1 }
+          }
+        },
+        expectedAddedAttachments: {
+          [attId]: {
+            relPath: attRelPath,
+            sha256: newPngSha,
+            sizeBytes: newPng.length,
+            mimeType: 'image/png',
+            originalName: 'rollback-new.png'
+          }
+        },
+        expectedAddedNoteAttachments: [`${ids.noteAId}::${attId}`],
+        expectedAddedNoteVersions: {
+          allowedNoteIds: [ids.noteAId],
+          maxAddedPerNote: 1,
+          expectedContentSha256ByNoteId: { [ids.noteAId]: [auditLib.sha256Text(expectedBody)] }
+        }
+      }
+      return { baseline, clone, ids, attId, attRelPath, markerA, declared }
+    }
+
+    it('B01: detects truncated original text on append even when DB recalculates hash', () => {
+      const root = makeTempRoot('mv-compat-b01-')
+      const { baseline, clone, ids, attRelPath, markerA, declared } = runB1toB3Setup(root)
+      const db = new VaultDatabase(clone.vaultDir, 'Candidate', { deferStartupBackup: true })
+      try {
+        db.updateNote(ids.noteAId, {
+          contentMd: `![图A](${ids.attARelPath})\n\n${markerA}\n\n![新增回退测试图片](${attRelPath})\n`
+        })
+      } finally {
+        db.close()
+      }
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), declared)
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'notes' && d.id === ids.noteAId && d.field === 'contentSha256')).toBe(true)
+    })
+
+    it('B02: detects missing note_attachments link for newly appended image', () => {
+      const root = makeTempRoot('mv-compat-b02-')
+      const { baseline, clone, ids, attId, declared } = runB1toB3Setup(root)
+      const conn = new Database(path.join(clone.vaultDir, '.local', 'working.sqlite'))
+      conn.prepare(`DELETE FROM note_attachments WHERE note_id = ? AND attachment_id = ?`).run(ids.noteAId, attId)
+      conn.close()
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), declared)
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'noteAttachments' && d.id === `${ids.noteAId}::${attId}`)).toBe(true)
+    })
+
+    it('B03: detects unexpected unpinning (is_pinned=0) during valid append', () => {
+      const root = makeTempRoot('mv-compat-b03-')
+      const { baseline, clone, ids, declared } = runB1toB3Setup(root)
+      const conn = new Database(path.join(clone.vaultDir, '.local', 'working.sqlite'))
+      conn.prepare(`UPDATE notes SET is_pinned = 0 WHERE id = ?`).run(ids.noteAId)
+      conn.close()
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), declared)
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'notes' && d.id === ids.noteAId && d.field === 'isPinned')).toBe(true)
+    })
+
+    it('B04: detects disappearance of the sole existing local backup', () => {
+      const root = makeTempRoot('mv-compat-b04-')
+      const { bundle, backupFileName } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      fs.unlinkSync(path.join(clone.vaultDir, '.local', 'backups', backupFileName))
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'local.backups' && d.id === backupFileName)).toBe(true)
+    })
+
+    it('B05: detects same-name backup replaced by valid SQLite DB missing reminders', () => {
+      const root = makeTempRoot('mv-compat-b05-')
+      const { bundle, backupFileName } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const bConn = new Database(path.join(clone.vaultDir, '.local', 'backups', backupFileName))
+      bConn.exec(`DELETE FROM reminders`)
+      bConn.close()
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'local.backups' && d.id === backupFileName)).toBe(true)
+    })
+
+    it('B06: detects reminders cleared in data/notes.sqlite while working.sqlite stays intact', () => {
+      const root = makeTempRoot('mv-compat-b06-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const sConn = new Database(path.join(clone.vaultDir, 'data', 'notes.sqlite'))
+      sConn.exec(`DELETE FROM reminders`)
+      sConn.close()
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'snapshotDb.reminders')).toBe(true)
+    })
+
+    it('B07: detects last_snapshot_version forced equal to data_version while working-only note remains unsnapshotted', () => {
+      const root = makeTempRoot('mv-compat-b07-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const wConn = new Database(path.join(clone.vaultDir, '.local', 'working.sqlite'))
+      const dv = (wConn.prepare(`SELECT value FROM app_meta WHERE key = 'data_version'`).get() as { value: string }).value
+      wConn.prepare(`UPDATE app_meta SET value = ? WHERE key = 'last_snapshot_version'`).run(dv)
+      wConn.close()
+
+      const checkDb = new VaultDatabase(clone.vaultDir, 'CompatUnitHost', { deferStartupBackup: true })
+      expect(checkDb.hasUnsnapshottedChanges()).toBe(false)
+      expect(checkDb.createSnapshot(false).created).toBe(false)
+      checkDb.close()
+
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(res.unexpectedDiffs.some((d) => d.category === 'workingDb.syncState')).toBe(true)
+    })
+
+    it('B08: detects title mutation on an existing note_versions row', () => {
+      const root = makeTempRoot('mv-compat-b08-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const hConn = new Database(path.join(clone.vaultDir, '.local', 'history.sqlite'))
+      const firstVer = hConn.prepare(`SELECT id FROM note_versions ORDER BY id ASC LIMIT 1`).get() as { id: number }
+      hConn.prepare(`UPDATE note_versions SET title = '被篡改的历史标题' WHERE id = ?`).run(firstVer.id)
+      hConn.close()
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(
+        res.unexpectedDiffs.some(
+          (d) => d.category === 'history.noteVersions' && d.field === 'title'
+        )
+      ).toBe(true)
+    })
+
+    it('B09: detects conflict_count mutation on an existing sync_logs row', () => {
+      const root = makeTempRoot('mv-compat-b09-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const hConn = new Database(path.join(clone.vaultDir, '.local', 'history.sqlite'))
+      const firstLog = hConn.prepare(`SELECT id FROM sync_logs ORDER BY id ASC LIMIT 1`).get() as { id: number }
+      hConn.prepare(`UPDATE sync_logs SET conflict_count = 9 WHERE id = ?`).run(firstLog.id)
+      hConn.close()
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(
+        res.unexpectedDiffs.some(
+          (d) => d.category === 'history.syncLogs' && d.field === 'conflictCount'
+        )
+      ).toBe(true)
+    })
+
+    it('B10: detects flipped hideMainWindow in screenshot-config.json', () => {
+      const root = makeTempRoot('mv-compat-b10-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const scPath = path.join(clone.userDataDir, 'screenshot-config.json')
+      const sc = JSON.parse(fs.readFileSync(scPath, 'utf8'))
+      sc.hideMainWindow = !sc.hideMainWindow
+      fs.writeFileSync(scPath, JSON.stringify(sc, null, 2))
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(
+        res.unexpectedDiffs.some(
+          (d) => d.category === 'userData.screenshotConfig' && d.field === 'hideMainWindow'
+        )
+      ).toBe(true)
+    })
+
+    it('B11: detects cleared synthetic conversation in vaultless userData/ai-conversations.json', () => {
+      const root = makeTempRoot('mv-compat-b11-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      fs.writeFileSync(
+        path.join(clone.userDataDir, 'ai-conversations.json'),
+        JSON.stringify({ version: 1, conversations: [] }, null, 2)
+      )
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(
+        res.unexpectedDiffs.some(
+          (d) =>
+            d.category === 'userData.vaultlessAiConversations' && d.id === 'vaultless-ai-conv-1'
+        )
+      ).toBe(true)
+    })
+
+    it('B12: detects non-empty mock ciphertext A replaced by different non-empty mock ciphertext B', () => {
+      const root = makeTempRoot('mv-compat-b12-')
+      const { bundle } = buildGroupBBaseFixture(root)
+      const baseline = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+      const clone = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'clone'),
+        rootDir: root
+      })
+      const cfgPath = path.join(clone.userDataDir, 'markvault-config.json')
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'))
+      cfg.aiProfiles[0].encryptedApiKey = Buffer.from(
+        'MOCK_SAFE_STORAGE:mock-secret-DIFFERENT-999',
+        'utf8'
+      ).toString('base64')
+      fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2))
+      const res = auditLib.compareCompatSnapshots(baseline, auditLib.captureCompatSnapshot(clone), {})
+      expect(res.ok).toBe(false)
+      expect(
+        res.unexpectedDiffs.some(
+          (d) => d.category === 'userData.config' && d.field === 'aiProfiles'
+        )
+      ).toBe(true)
+    })
+
+    it('allows legal backup additions and 12-backup rolling rotation while rejecting illegal deletion', () => {
+      // Subcase 0: Legal backup addition (1 -> 2 backups) passes when allowNewBackups=true and fails when not declared
+      const rootAdd = makeTempRoot('mv-compat-rework-b-addbackup-')
+      const { bundle: addBundle } = buildGroupBBaseFixture(rootAdd)
+      const before1 = auditLib.captureCompatSnapshot(addBundle)
+      auditLib.setTreeReadOnly(path.join(rootAdd, 'master'), true)
+      const cloneAdd = auditLib.cloneFixtureBundle({
+        sourceBundle: addBundle,
+        targetBundleDir: path.join(rootAdd, 'add-1'),
+        rootDir: rootAdd
+      })
+      const dbAdd = new VaultDatabase(cloneAdd.vaultDir, 'CompatUnitHost', { deferStartupBackup: true })
+      try {
+        dbAdd.createLocalBackup('manual')
+        expect(dbAdd.listLocalBackups()).toHaveLength(2)
+      } finally {
+        dbAdd.close()
+      }
+      const addSnap = auditLib.captureCompatSnapshot(cloneAdd)
+      expect(auditLib.compareCompatSnapshots(before1, addSnap, { allowNewBackups: true }).ok).toBe(true)
+      expect(auditLib.compareCompatSnapshots(before1, addSnap, {}).ok).toBe(false)
+
+      const root = makeTempRoot('mv-compat-rework-b-rotation-')
+      const { bundle } = buildGroupBBaseFixture(root)
+
+      // Seed 12 distinct timestamped backups on master (1 already exists; create 11 more)
+      const db = new VaultDatabase(bundle.vaultDir, 'CompatUnitHost', { deferStartupBackup: true })
+      const baseTime = Date.now() - 24 * 3_600_000
+      try {
+        const existing = db.listLocalBackups()
+        fs.utimesSync(existing[0].fullPath, new Date(baseTime), new Date(baseTime))
+        for (let i = 1; i < 12; i++) {
+          const b = db.createLocalBackup('manual')
+          const ts = new Date(baseTime + i * 60_000)
+          fs.utimesSync(b.fullPath, ts, ts)
+        }
+        expect(db.listLocalBackups()).toHaveLength(12)
+      } finally {
+        db.close()
+      }
+
+      const before12 = auditLib.captureCompatSnapshot(bundle)
+      auditLib.setTreeReadOnly(path.join(root, 'master'), true)
+
+      // Subcase 1: Legal 13th backup prunes ONLY the oldest backup -> passes with backupRotationPolicy
+      const cloneRotate = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'legal-rotate'),
+        rootDir: root
+      })
+      const dbRot = new VaultDatabase(cloneRotate.vaultDir, 'CompatUnitHost', { deferStartupBackup: true })
+      try {
+        dbRot.createLocalBackup('manual')
+        expect(dbRot.listLocalBackups()).toHaveLength(12)
+      } finally {
+        dbRot.close()
+      }
+      const rotPass = auditLib.compareCompatSnapshots(before12, auditLib.captureCompatSnapshot(cloneRotate), {
+        allowNewBackups: true,
+        backupRotationKeepCount: 12
+      })
+      expect(rotPass.ok).toBe(true)
+
+      // Subcase 2: Deleting a NEWER (non-oldest) backup MUST STILL FAIL even when rotation policy is enabled!
+      const cloneBadDel = auditLib.cloneFixtureBundle({
+        sourceBundle: bundle,
+        targetBundleDir: path.join(root, 'illegal-del'),
+        rootDir: root
+      })
+      const backupsDir = path.join(cloneBadDel.vaultDir, '.local', 'backups')
+      const sortedByMtime = fs
+        .readdirSync(backupsDir)
+        .filter((f) => f.endsWith('.sqlite'))
+        .map((f) => ({ f, mtime: fs.statSync(path.join(backupsDir, f)).mtimeMs }))
+        .sort((a, b) => b.mtime - a.mtime)
+      fs.unlinkSync(path.join(backupsDir, sortedByMtime[0].f))
+      const badDelRes = auditLib.compareCompatSnapshots(before12, auditLib.captureCompatSnapshot(cloneBadDel), {
+        allowNewBackups: true,
+        backupRotationKeepCount: 12
+      })
+      expect(badDelRes.ok).toBe(false)
+      expect(
+        badDelRes.unexpectedDiffs.some((d) => d.category === 'local.backups' && d.id === sortedByMtime[0].f)
+      ).toBe(true)
+    })
+  })
+
+  describe('6. Rework Group C: Real API Storage Keys, Full out/ Manifest Hash, Safe Exclusive Report Output', () => {
+    it('C1: validates real mv:api:envs:v1 (rows), mv:api:bookmarks:v1, mv:api:history:v1 keys and fails when any real key is removed', () => {
+      expect(typeof auditLib.validateApiWorkbenchLocalStorage).toBe('function')
+      const validateApi = auditLib.validateApiWorkbenchLocalStorage!
+      const validLs: Record<string, string | null> = {
+        'mv:api:envs:v1': JSON.stringify([
+          {
+            id: 'env-synth',
+            name: 'SyntheticCompatEnv',
+            rows: [
+              { id: 'r1', key: 'baseUrl', value: 'http://127.0.0.1:1', enabled: true },
+              { id: 'r2', key: 'mockHeader', value: 'synth-val', enabled: true }
+            ]
+          }
+        ]),
+        'mv:api:bookmarks:v1': JSON.stringify([
+          {
+            id: 'bm-synth-1',
+            name: '合成收藏请求',
+            method: 'GET',
+            url: '{{baseUrl}}/health',
+            params: [],
+            headers: [],
+            authKind: 'none',
+            authToken: '',
+            authUser: '',
+            authPass: '',
+            authKeyName: 'X-API-Key',
+            authKeyIn: 'header',
+            bodyKind: 'none',
+            body: '',
+            formRows: [],
+            updatedAt: 1760000000000
+          }
+        ]),
+        'mv:api:history:v1': JSON.stringify([
+          {
+            id: 'hist-synth-1',
+            name: '合成历史请求',
+            method: 'GET',
+            url: '{{baseUrl}}/ping',
+            params: [],
+            headers: [],
+            authKind: 'none',
+            authToken: '',
+            authUser: '',
+            authPass: '',
+            authKeyName: 'X-API-Key',
+            authKeyIn: 'header',
+            bodyKind: 'none',
+            body: '',
+            formRows: [],
+            status: 200,
+            elapsedMs: 12,
+            updatedAt: 1760000000000
+          }
+        ])
+      }
+      expect(validateApi(validLs).ok).toBe(true)
+
+      // Removing mv:api:envs:v1, mv:api:bookmarks:v1, or mv:api:history:v1 MUST fail!
+      expect(validateApi({ ...validLs, 'mv:api:envs:v1': null }).ok).toBe(false)
+      expect(validateApi({ ...validLs, 'mv:api:bookmarks:v1': null }).ok).toBe(false)
+      expect(validateApi({ ...validLs, 'mv:api:history:v1': null }).ok).toBe(false)
+
+      // Legacy wrong shape using `variables` instead of `rows` MUST fail!
+      expect(
+        validateApi({
+          ...validLs,
+          'mv:api:envs:v1': JSON.stringify([{ id: 'e', name: 'Bad', variables: [{ key: 'a', value: 'b' }] }])
+        }).ok
+      ).toBe(false)
+    })
+
+    it('C3: detects renderer-only changes across full out/ manifest even when main and preload entries are identical', () => {
+      expect(typeof auditLib.computeBuildManifest).toBe('function')
+      const computeManifest = auditLib.computeBuildManifest!
+      const root = makeTempRoot('mv-compat-rework-c3-')
+      const outA = path.join(root, 'out-a')
+      const outB = path.join(root, 'out-b')
+
+      for (const dir of [outA, outB]) {
+        fs.mkdirSync(path.join(dir, 'main', 'chunks'), { recursive: true })
+        fs.mkdirSync(path.join(dir, 'preload'), { recursive: true })
+        fs.mkdirSync(path.join(dir, 'renderer', 'assets'), { recursive: true })
+        fs.writeFileSync(path.join(dir, 'main', 'index.js'), 'MAIN_IDENTICAL_BYTES')
+        fs.writeFileSync(path.join(dir, 'main', 'syncWorker.js'), 'WORKER_IDENTICAL_BYTES')
+        fs.writeFileSync(path.join(dir, 'preload', 'index.js'), 'PRELOAD_IDENTICAL_BYTES')
+        fs.writeFileSync(path.join(dir, 'renderer', 'index.html'), '<html><body>v1</body></html>')
+        fs.writeFileSync(path.join(dir, 'renderer', 'assets', 'app.js'), 'console.log("v1")')
+      }
+
+      const mA = computeManifest(outA)
+      const mB = computeManifest(outB)
+      expect(mA.fileCount).toBe(5)
+      expect(mA.manifestSha256).toBe(mB.manifestSha256)
+
+      // Modify ONLY a renderer file while keeping main/index.js and preload/index.js identical
+      fs.writeFileSync(path.join(outB, 'renderer', 'assets', 'app.js'), 'console.log("v2-step1-fix")')
+      const mBChanged = computeManifest(outB)
+      expect(mBChanged.files['main/index.js']).toBe(mA.files['main/index.js'])
+      expect(mBChanged.files['preload/index.js']).toBe(mA.files['preload/index.js'])
+      expect(mBChanged.manifestSha256).not.toBe(mA.manifestSha256)
+    })
+
+    it('C4: enforces dedicated report directory, exclusive creation (anti-overwrite), and rejects path traversal', () => {
+      expect(typeof auditLib.writeExclusiveCompatReport).toBe('function')
+      const writeReport = auditLib.writeExclusiveCompatReport!
+      const root = makeTempRoot('mv-compat-rework-c4-')
+      const reportDir = path.join(root, 'qa-reports')
+      const target = path.join(reportDir, 'run-001.json')
+
+      // 1. Fresh file inside dedicated directory succeeds
+      const writtenPath = writeReport(reportDir, target, { status: 'ok', counts: { notes: 1 } })
+      expect(fs.existsSync(writtenPath)).toBe(true)
+      const origBytes = fs.readFileSync(writtenPath, 'utf8')
+
+      // 2. Existing file MUST be refused (no overwrite!) and original content stays untouched
+      expect(() => writeReport(reportDir, target, { status: 'overwrite-attempt' })).toThrow(/already exists|EEXIST/i)
+      expect(fs.readFileSync(writtenPath, 'utf8')).toBe(origBytes)
+
+      // 3. Path traversal / outside dedicated directory MUST be refused
+      expect(() =>
+        writeReport(reportDir, path.join(reportDir, '..', 'escape.json'), { status: 'escape' })
+      ).toThrow(/ISOLATION VIOLATION|outside/i)
+      expect(() =>
+        writeReport(reportDir, path.join(os.tmpdir(), `outside-${Date.now()}.json`), { status: 'outside' })
+      ).toThrow(/ISOLATION VIOLATION|outside/i)
+
+      // 4. Public report sanitization strips raw paths, bodies, config values, and secrets/ciphertexts
+      const sanitizedTarget = path.join(reportDir, 'run-002-sanitized.json')
+      writeReport(reportDir, sanitizedTarget, {
+        status: 'ok',
+        syntheticId: 'note-synth-1',
+        counts: { notes: 5 },
+        rawPath: '/Users/alice/Documents/real-vault',
+        apiKey: 'mock-sk-never-emit',
+        contentMd: 'secret body text',
+        nested: {
+          note: 'MOCK_SAFE_STORAGE:secret-value',
+          absPath: '/var/folders/xx/markvault-compat-step0-123/vault'
+        }
+      })
+      const rawOut = fs.readFileSync(sanitizedTarget, 'utf8')
+      expect(rawOut).toContain('note-synth-1')
+      expect(rawOut).not.toContain('/Users/alice')
+      expect(rawOut).not.toContain('mock-sk-never-emit')
+      expect(rawOut).not.toContain('secret body text')
+      expect(rawOut).not.toContain('MOCK_SAFE_STORAGE:')
+      expect(rawOut).not.toContain('/var/folders/xx/')
+
+      // 5. CLI entrypoint rejects existing report file and outside paths immediately (no overwrite)
+      const cliScript = path.resolve(__dirname, '../scripts/test-compat-baseline.cjs')
+      const cliOverwrite = spawnSync(
+        process.execPath,
+        [cliScript, `--report-dir=${reportDir}`, `--report-json=${target}`, '--skip-vitest'],
+        { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+      )
+      expect(cliOverwrite.status).not.toBe(0)
+      expect(fs.readFileSync(target, 'utf8')).toBe(origBytes)
+
+      const cliEscape = spawnSync(
+        process.execPath,
+        [cliScript, `--report-dir=${reportDir}`, `--report-json=${path.join(reportDir, '..', 'escape-cli.json')}`, '--skip-vitest'],
+        { encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+      )
+      expect(cliEscape.status).not.toBe(0)
+      expect(fs.existsSync(path.join(reportDir, '..', 'escape-cli.json'))).toBe(false)
     })
   })
 })
