@@ -814,11 +814,24 @@ export interface PluginManifest {
   steps?: PluginTransformStep[]
   /** Sandboxed JS/Boop transform code for kind === 'script' (runs in zero-privilege Worker) */
   scriptCode?: string
-  /** HTTP or HTTPS address for kind === 'web-tool'. */
+  /** HTTP/HTTPS URL or local HTML file URL (file://...) for kind === 'web-tool'. */
   webUrl?: string
   /** Original remote URL when installed from online source */
   sourceUrl?: string
 }
+
+export type LocalHtmlTargetResolution =
+  | {
+      ok: true
+      filePath: string
+      fileUrl: string
+      displayPath: string
+      suggestedName: string
+    }
+  | {
+      ok: false
+      error: string
+    }
 
 export interface PluginRegistrySource {
   id: string

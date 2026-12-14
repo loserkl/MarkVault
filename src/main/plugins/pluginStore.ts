@@ -3,7 +3,9 @@ import fs from 'fs'
 import path from 'path'
 import { networkGuard } from '../core/networkGuard'
 import { MARKVAULT_AUTHOR } from '../../shared/appInfo'
+import { isHttpWebUrl, isLocalHtmlExtension, isLocalHtmlFileUrl } from '../../shared/localHtmlUrl'
 import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
+import { normalizeLocalHtmlFileUrl, resolveLocalHtmlTargetInput } from './localHtmlProtocol'
 import {
   compareSemver,
   normalizeScriptForHash,
@@ -195,12 +197,19 @@ export function normalizeRemotePluginUrl(inputUrl: string): string {
   return trimmed
 }
 
-function assertSafeWebUrl(rawUrl: string): string {
-  const parsed = URL.parse(rawUrl.trim())
-  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
-    throw new Error('请输入有效的 HTTP 或 HTTPS 工具网址')
+function assertSafeWebUrl(rawUrl: string, allowLocalFile = true): string {
+  const trimmed = rawUrl.trim()
+  if (isHttpWebUrl(trimmed)) {
+    return new URL(trimmed).href
   }
-  return parsed.href
+  if (allowLocalFile && isLocalHtmlFileUrl(trimmed)) {
+    return normalizeLocalHtmlFileUrl(trimmed)
+  }
+  throw new Error(
+    allowLocalFile
+      ? '请输入有效的 HTTP 或 HTTPS 工具网址，或本地 HTML 文件地址'
+      : '请输入有效的 HTTP 或 HTTPS 工具网址'
+  )
 }
 
 /**
@@ -285,7 +294,10 @@ export function parseBoopOrJsScriptToManifest(
   })
 }
 
-export function validateExternalManifest(raw: unknown): PluginManifest {
+export function validateExternalManifest(
+  raw: unknown,
+  options?: { allowLocalFileWebUrl?: boolean }
+): PluginManifest {
   if (!raw || typeof raw !== 'object') {
     throw new Error('插件文件必须是 JSON 对象')
   }
@@ -387,9 +399,14 @@ export function validateExternalManifest(raw: unknown): PluginManifest {
   }
 
   // kind === 'web-tool'
-  const webUrl = typeof obj.webUrl === 'string' ? assertSafeWebUrl(obj.webUrl) : ''
+  const allowLocalFile = options?.allowLocalFileWebUrl !== false
+  const webUrl = typeof obj.webUrl === 'string' ? assertSafeWebUrl(obj.webUrl, allowLocalFile) : ''
   if (!webUrl) {
-    throw new Error('在线工具插件必须提供有效的 webUrl')
+    throw new Error(
+      allowLocalFile
+        ? '网页工具插件必须提供有效的 webUrl（HTTP/HTTPS 或本地 HTML）'
+        : '在线工具插件必须提供有效的 webUrl'
+    )
   }
   return { ...base, webUrl }
 }
@@ -753,13 +770,15 @@ export class PluginStore {
     return Boolean(rec?.enabled)
   }
 
-  /** Origins of currently enabled web-tool plugins allowed inside sandboxed subframes. */
+  /** Origins of currently enabled online web-tool plugins allowed inside sandboxed subframes. */
   getAllowedWebToolOrigins(): Set<string> {
     const origins = new Set<string>()
     for (const rec of this.listPlugins()) {
-      if (!rec.enabled || rec.manifest.kind !== 'web-tool' || !rec.manifest.webUrl) continue
+      if (!rec.enabled || rec.manifest.kind !== 'web-tool' || !isHttpWebUrl(rec.manifest.webUrl)) {
+        continue
+      }
       try {
-        origins.add(new URL(rec.manifest.webUrl).origin)
+        origins.add(new URL(rec.manifest.webUrl!).origin)
       } catch {
         // ignore invalid url
       }
@@ -878,6 +897,37 @@ export class PluginStore {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } {
+    // Support direct installation of local HTML files (.html / .htm) without loading the entire HTML into the manifest
+    if (isLocalHtmlExtension(filePath)) {
+      const resolved = resolveLocalHtmlTargetInput(filePath)
+      if (!resolved.ok) {
+        throw new Error(resolved.error)
+      }
+      const existing = Array.from(this.ensureExternalsCache().values()).find(
+        (entry) => entry.manifest.kind === 'web-tool' && entry.manifest.webUrl === resolved.fileUrl
+      )
+      const slug =
+        resolved.suggestedName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || `html-${Date.now().toString(36)}`
+      const id =
+        existing?.manifest.id ?? `local-html.${slug.slice(0, 40)}-${Date.now().toString(36).slice(-4)}`
+      return this.installManifest({
+        id,
+        name: existing?.manifest.name || resolved.suggestedName.slice(0, 48),
+        shortName: existing?.manifest.shortName || resolved.suggestedName.slice(0, 6),
+        version: existing?.manifest.version || '1.0.0',
+        author: existing?.manifest.author || '我的本地网页',
+        description: existing?.manifest.description || `本地 HTML 文件：${resolved.displayPath}`,
+        icon: existing?.manifest.icon || 'code',
+        category: existing?.manifest.category || 'developer',
+        kind: 'web-tool',
+        compatibility: 'web-app',
+        webUrl: resolved.fileUrl
+      })
+    }
+
     const stat = fs.statSync(filePath)
     if (stat.size > 256 * 1024) {
       throw new Error('插件文件过大（最大支持 256 KB）')
@@ -894,7 +944,7 @@ export class PluginStore {
     try {
       parsed = JSON.parse(text)
     } catch {
-      throw new Error('插件文件不是有效的 JSON（如需导入 JS / Boop 脚本，请使用 .js 后缀文件）')
+      throw new Error('插件文件不是有效的 JSON（如需导入 JS / Boop 脚本或本地网页，请使用 .js / .html 后缀文件）')
     }
     const manifestRaw =
       parsed && typeof parsed === 'object' && 'manifest' in (parsed as Record<string, unknown>)
@@ -919,7 +969,12 @@ export class PluginStore {
           'manifest' in parsed && parsed.manifest && typeof parsed.manifest === 'object'
             ? (parsed.manifest as Record<string, unknown>)
             : parsed
-        return this.installManifest({ ...manifestRaw, sourceUrl: normalized })
+        // Remote URLs must NEVER install file:// local HTML plugins
+        const validated = validateExternalManifest(
+          { ...manifestRaw, sourceUrl: normalized },
+          { allowLocalFileWebUrl: false }
+        )
+        return this.installManifest(validated)
       } catch (err) {
         if (!/\.js(\?|$)/i.test(normalized)) {
           throw err instanceof Error ? err : new Error('远程 JSON 插件格式无效')
@@ -989,10 +1044,13 @@ export class PluginStore {
     for (const item of rawList) {
       try {
         plugins.push(
-          validateExternalManifest({
-            ...(item as Record<string, unknown>),
-            sourceUrl: normalized
-          })
+          validateExternalManifest(
+            {
+              ...(item as Record<string, unknown>),
+              sourceUrl: normalized
+            },
+            { allowLocalFileWebUrl: false }
+          )
         )
       } catch {
         // Skip invalid entry in third-party registry gracefully

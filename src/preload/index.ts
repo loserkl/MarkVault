@@ -45,6 +45,7 @@ import type {
   ImportResult,
   InstalledPluginRecord,
   LocalBackupInfo,
+  LocalHtmlTargetResolution,
   MemoryPolicy,
   MemoryReleaseMode,
   MemoryReleaseObservationRecord,
@@ -706,6 +707,10 @@ export const api = {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } | null> => ipcRenderer.invoke('plugins:install-dialog'),
+  pickLocalHtmlFile: (defaultPath?: string): Promise<LocalHtmlTargetResolution | null> =>
+    ipcRenderer.invoke('plugins:pick-local-html-file', defaultPath),
+  resolveLocalHtmlTarget: (rawInput: string): Promise<LocalHtmlTargetResolution> =>
+    ipcRenderer.invoke('plugins:resolve-local-html-target', rawInput),
   installPluginManifest: (
     manifest: PluginManifest
   ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
@@ -773,6 +778,9 @@ export const api = {
   setWebToolLayout: (bounds: Electron.Rectangle | null, visible: boolean): void =>
     ipcRenderer.send('web-tool:layout', bounds, visible),
   reloadWebTool: (): Promise<void> => ipcRenderer.invoke('web-tool:reload'),
+  goBackWebTool: (): Promise<boolean> => ipcRenderer.invoke('web-tool:go-back'),
+  openWebToolExternal: (): Promise<boolean> => ipcRenderer.invoke('web-tool:open-external'),
+  revealWebToolLocalFile: (): Promise<boolean> => ipcRenderer.invoke('web-tool:reveal-local-file'),
   getWebToolPageInfo: (): Promise<{ url: string; title: string } | null> =>
     ipcRenderer.invoke('web-tool:get-page-info'),
   getRunningWebTools: (): Promise<string[]> => ipcRenderer.invoke('web-tool:get-running'),

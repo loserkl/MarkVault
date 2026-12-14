@@ -1,15 +1,24 @@
-// 网站在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头。
-import { session, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
+// 网站与本地 HTML 在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头与目录隔离边界。
+import { session, shell, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
+import fs from 'fs'
+import path from 'path'
+import { isHttpWebUrl, isLocalHtmlFileUrl } from '../../shared/localHtmlUrl'
 import type { WebToolPageState } from '../../shared/workbenchTypes'
 import { networkGuard } from '../core/networkGuard'
+import {
+  fileUrlToLocalPathAndParts,
+  LOCAL_WEB_PARTITION,
+  LOCAL_WEB_SCHEME,
+  LocalHtmlFileError,
+  localHtmlScopeRegistry
+} from './localHtmlProtocol'
 
 const WEB_TOOL_PARTITION = 'persist:markvault-web-tools'
 let webToolSession: Electron.Session | undefined
+let localHtmlSession: Electron.Session | undefined
 
 function isWebsiteUrl(raw: string): boolean {
-  const url = URL.parse(raw)
-  return Boolean(url && (url.protocol === 'http:' || url.protocol === 'https:') &&
-    !url.username && !url.password)
+  return isHttpWebUrl(raw)
 }
 
 function getWebToolSession(): Electron.Session {
@@ -23,58 +32,156 @@ function getWebToolSession(): Electron.Session {
   return webToolSession
 }
 
+function getLocalHtmlSession(): Electron.Session {
+  if (!localHtmlSession) {
+    localHtmlSession = session.fromPartition(LOCAL_WEB_PARTITION)
+    localHtmlSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write')
+    localHtmlSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'))
+    localHtmlSession.protocol.handle(LOCAL_WEB_SCHEME, (request) =>
+      localHtmlScopeRegistry.handleProtocolRequest(request)
+    )
+    // Outbound CDN / API requests inside local HTML are still audited & blocked in Strict Offline Mode,
+    // while local files served via mv-local-web:// remain 100% available offline.
+    networkGuard.installSessionGuard(localHtmlSession, 'web-tool')
+  }
+  return localHtmlSession
+}
+
+function isAllowedLocalSubframeUrl(rawUrl: string, scopeId: string | null): boolean {
+  if (!rawUrl) return false
+  if (scopeId && localHtmlScopeRegistry.isScopeUrl(rawUrl, scopeId)) return true
+  const parsed = URL.parse(rawUrl)
+  if (!parsed) return false
+  return (
+    parsed.protocol === 'http:' ||
+    parsed.protocol === 'https:' ||
+    parsed.protocol === 'about:' ||
+    parsed.protocol === 'blob:' ||
+    parsed.protocol === 'data:'
+  )
+}
+
 export class WebToolView {
-  private readonly view = new WebContentsView({
-    webPreferences: {
-      session: getWebToolSession(),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
+  readonly isLocalHtml: boolean
+  private readonly view: WebContentsView
   private state: WebToolPageState = { status: 'loading' }
   private showPage = false
   private loadSequence = 0
   private destroyed = false
+  private localScopeId: string | null = null
+  private localStartUrl: string | null = null
+  private currentInternalUrl: string | null = null
 
   constructor(private readonly owner: BrowserWindow, readonly url: string) {
+    this.isLocalHtml = isLocalHtmlFileUrl(url)
+    this.view = new WebContentsView({
+      webPreferences: {
+        session: this.isLocalHtml ? getLocalHtmlSession() : getWebToolSession(),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    })
     this.view.setVisible(false)
     owner.contentView.addChildView(this.view)
 
     const contents = this.webContents!
     contents.on('will-frame-navigate', (event) => {
-      if (event.isMainFrame && !isWebsiteUrl(event.url)) event.preventDefault()
+      if (event.isMainFrame) {
+        if (!this.isAllowedMainFrameUrl(event.url)) {
+          event.preventDefault()
+          if (this.isLocalHtml && isWebsiteUrl(event.url)) {
+            void shell.openExternal(event.url).catch(() => undefined)
+          }
+        }
+        return
+      }
+      if (this.isLocalHtml && !isAllowedLocalSubframeUrl(event.url, this.localScopeId)) {
+        event.preventDefault()
+      }
     })
     contents.on('will-redirect', (event) => {
-      if (!event.isMainFrame || isWebsiteUrl(event.url)) return
+      if (!event.isMainFrame || this.isAllowedMainFrameUrl(event.url)) return
       event.preventDefault()
-      this.updateState({ status: 'error', message: '网站跳转到了不支持的地址' })
+      if (this.isLocalHtml && isWebsiteUrl(event.url)) {
+        void shell.openExternal(event.url).catch(() => undefined)
+        return
+      }
+      this.updateState({
+        status: 'error',
+        message: this.isLocalHtml ? '本地页面跳转到了不支持的地址' : '网站跳转到了不支持的地址'
+      })
     })
-    contents.setWindowOpenHandler(({ url, postBody }) => {
-      if (isWebsiteUrl(url) && !postBody) {
+    contents.setWindowOpenHandler(({ url: targetUrl, postBody }) => {
+      if (this.isLocalHtml) {
+        if (this.localScopeId && localHtmlScopeRegistry.isScopeUrl(targetUrl, this.localScopeId) && !postBody) {
+          setImmediate(() => {
+            if (this.hasLiveWebContents()) this.loadLocalInternalUrl(targetUrl)
+          })
+        } else if (isWebsiteUrl(targetUrl)) {
+          void shell.openExternal(targetUrl).catch(() => undefined)
+        }
+        return { action: 'deny' }
+      }
+      if (isWebsiteUrl(targetUrl) && !postBody) {
         setImmediate(() => {
-          if (!contents.isDestroyed()) this.load(url)
+          if (this.hasLiveWebContents()) this.loadWebsite(targetUrl)
         })
       }
       return { action: 'deny' }
     })
-    contents.on('did-navigate', (_event, url) => {
-      if (isWebsiteUrl(url)) this.updateState({ ...this.state, url, title: contents.getTitle() || this.state.title })
-    })
-    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame && isWebsiteUrl(url)) this.updateState({ ...this.state, url, title: contents.getTitle() || this.state.title })
-    })
-    contents.on('page-title-updated', (_event, title) => {
-      if (title?.trim()) this.updateState({ ...this.state, title: title.trim() })
-    })
-    contents.on('dom-ready', () => {
-      if (this.state.status === 'loading' && isWebsiteUrl(contents.getURL())) {
-        this.updateState({ status: 'ready', url: contents.getURL(), title: contents.getTitle() || this.state.title })
+    contents.on('did-navigate', (_event, navUrl) => {
+      const publicUrl = this.toPublicUrl(navUrl)
+      if (publicUrl) {
+        if (this.isLocalHtml) this.currentInternalUrl = navUrl
+        this.updateState({
+          ...this.state,
+          url: publicUrl,
+          title: contents.getTitle() || this.state.title,
+          canGoBack: this.canGoBack()
+        })
       }
     })
-    contents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+    contents.on('did-navigate-in-page', (_event, navUrl, isMainFrame) => {
+      if (!isMainFrame) return
+      const publicUrl = this.toPublicUrl(navUrl)
+      if (publicUrl) {
+        if (this.isLocalHtml) this.currentInternalUrl = navUrl
+        this.updateState({
+          ...this.state,
+          url: publicUrl,
+          title: contents.getTitle() || this.state.title,
+          canGoBack: this.canGoBack()
+        })
+      }
+    })
+    contents.on('page-title-updated', (_event, title) => {
+      if (title?.trim()) {
+        this.updateState({ ...this.state, title: title.trim(), canGoBack: this.canGoBack() })
+      }
+    })
+    contents.on('dom-ready', () => {
+      const liveUrl = contents.getURL()
+      const publicUrl = this.toPublicUrl(liveUrl)
+      if (this.state.status === 'loading' && publicUrl) {
+        if (this.isLocalHtml) this.currentInternalUrl = liveUrl
+        this.updateState({
+          status: 'ready',
+          url: publicUrl,
+          title: contents.getTitle() || this.state.title,
+          canGoBack: this.canGoBack()
+        })
+      }
+    })
+    contents.on('did-fail-load', (_event, code, description, failedUrl, mainFrame) => {
       if (mainFrame && code !== -3) {
-        this.updateState({ status: 'error', message: description, url: isWebsiteUrl(url) ? url : this.url })
+        const publicUrl = this.toPublicUrl(failedUrl) ?? this.url
+        this.updateState({
+          status: 'error',
+          message: this.isLocalHtml ? `无法加载本地 HTML 页面（${description}）` : description,
+          url: publicUrl,
+          canGoBack: this.canGoBack()
+        })
       }
     })
     contents.on('render-process-gone', () => {
@@ -90,6 +197,42 @@ export class WebToolView {
   private hasLiveWebContents(): boolean {
     const wc = this.webContents
     return !this.destroyed && Boolean(wc) && !wc!.isDestroyed()
+  }
+
+  private canGoBack(): boolean {
+    if (!this.hasLiveWebContents()) return false
+    const wc = this.webContents!
+    try {
+      return wc.navigationHistory?.canGoBack() ?? false
+    } catch {
+      return false
+    }
+  }
+
+  goBack(): boolean {
+    if (!this.canGoBack()) return false
+    const wc = this.webContents!
+    try {
+      wc.navigationHistory.goBack()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private isAllowedMainFrameUrl(rawUrl: string): boolean {
+    if (this.isLocalHtml) {
+      return Boolean(this.localScopeId && localHtmlScopeRegistry.isScopeUrl(rawUrl, this.localScopeId))
+    }
+    return isWebsiteUrl(rawUrl)
+  }
+
+  private toPublicUrl(rawUrl: string): string | undefined {
+    if (this.isLocalHtml) {
+      if (!this.localScopeId) return undefined
+      return localHtmlScopeRegistry.toFileUrl(rawUrl, this.localScopeId) ?? undefined
+    }
+    return isWebsiteUrl(rawUrl) ? rawUrl : undefined
   }
 
   setLayout(bounds: Rectangle | null, visible: boolean): void {
@@ -110,7 +253,11 @@ export class WebToolView {
   }
 
   reload(): void {
-    this.load(this.state.url ?? this.url)
+    if (this.isLocalHtml) {
+      this.reloadLocalHtml()
+      return
+    }
+    this.loadWebsite(this.state.url ?? this.url)
   }
 
   getPageInfo(): { url: string; title: string } {
@@ -120,13 +267,139 @@ export class WebToolView {
     const wc = this.webContents!
     const liveUrl = wc.getURL()
     const liveTitle = wc.getTitle()
+    const publicUrl = this.toPublicUrl(liveUrl)
     return {
-      url: isWebsiteUrl(liveUrl) ? liveUrl : (this.state.url ?? this.url),
+      url: publicUrl ?? this.state.url ?? this.url,
       title: liveTitle?.trim() || this.state.title || ''
     }
   }
 
-  private load(url: string): void {
+  getCurrentLocalFilePath(): string | null {
+    if (!this.isLocalHtml) return null
+    if (this.hasLiveWebContents() && this.localScopeId) {
+      const fromLive = localHtmlScopeRegistry.toLocalFilePath(this.webContents!.getURL(), this.localScopeId)
+      if (fromLive) return fromLive
+    }
+    if (this.currentInternalUrl && this.localScopeId) {
+      const fromLast = localHtmlScopeRegistry.toLocalFilePath(this.currentInternalUrl, this.localScopeId)
+      if (fromLast) return fromLast
+    }
+    try {
+      return fileUrlToLocalPathAndParts(this.url).filePath
+    } catch {
+      return null
+    }
+  }
+
+  async openExternal(): Promise<boolean> {
+    if (this.isLocalHtml) {
+      const localPath = this.getCurrentLocalFilePath()
+      if (!localPath || !fs.existsSync(localPath)) return false
+      const err = await shell.openPath(localPath)
+      return !err
+    }
+    const { url } = this.getPageInfo()
+    if (!isWebsiteUrl(url)) return false
+    await shell.openExternal(url)
+    return true
+  }
+
+  async revealLocalFile(): Promise<boolean> {
+    if (!this.isLocalHtml) return false
+    const localPath = this.getCurrentLocalFilePath()
+    if (!localPath) return false
+    if (fs.existsSync(localPath)) {
+      shell.showItemInFolder(localPath)
+      return true
+    }
+    const parentDir = path.dirname(localPath)
+    if (parentDir && fs.existsSync(parentDir)) {
+      const err = await shell.openPath(parentDir)
+      return !err
+    }
+    return false
+  }
+
+  private ensureLocalScopeRegistered(): boolean {
+    if (this.localScopeId && this.localStartUrl) {
+      return true
+    }
+    try {
+      const registered = localHtmlScopeRegistry.register(this.url)
+      this.localScopeId = registered.scope.scopeId
+      this.localStartUrl = registered.startUrl
+      return true
+    } catch (error) {
+      const message =
+        error instanceof LocalHtmlFileError
+          ? error.message
+          : '找不到本地 HTML 文件，可能已被移动或删除'
+      this.updateState({ status: 'error', message, url: this.url, canGoBack: this.canGoBack() })
+      return false
+    }
+  }
+
+  private releaseLocalScope(): void {
+    if (!this.localScopeId) return
+    localHtmlScopeRegistry.unregister(this.localScopeId)
+    this.localScopeId = null
+    this.localStartUrl = null
+    this.currentInternalUrl = null
+  }
+
+  private reloadLocalHtml(): void {
+    if (!this.hasLiveWebContents()) return
+    if (!this.ensureLocalScopeRegistered() || !this.localStartUrl) return
+    const target = this.currentInternalUrl ?? this.localStartUrl
+    const check = localHtmlScopeRegistry.resolveRequestToLocalPath(target)
+    if (check.ok) {
+      this.loadLocalInternalUrl(target, true)
+      return
+    }
+    // Current sub-page vanished; fall back to entry file if it still exists
+    if (target !== this.localStartUrl) {
+      const entryCheck = localHtmlScopeRegistry.resolveRequestToLocalPath(this.localStartUrl)
+      if (entryCheck.ok) {
+        this.loadLocalInternalUrl(this.localStartUrl, false)
+        return
+      }
+    }
+    this.releaseLocalScope()
+    this.updateState({
+      status: 'error',
+      message: '找不到本地 HTML 文件，可能已被移动或删除',
+      url: this.url,
+      canGoBack: this.canGoBack()
+    })
+  }
+
+  private loadLocalInternalUrl(internalUrl: string, forceReload = false): void {
+    if (!this.hasLiveWebContents() || !this.localScopeId) return
+    const sequence = ++this.loadSequence
+    const wasReady = this.state.status === 'ready'
+    const publicUrl = localHtmlScopeRegistry.toFileUrl(internalUrl, this.localScopeId) ?? this.url
+    this.currentInternalUrl = internalUrl
+    this.updateState({ status: 'loading', url: publicUrl, canGoBack: this.canGoBack() })
+    const wc = this.webContents
+    if (!wc || wc.isDestroyed()) return
+    if (forceReload && wasReady && wc.getURL() === internalUrl) {
+      wc.reloadIgnoringCache()
+      return
+    }
+    void wc.loadURL(internalUrl).catch((error) => {
+      if (this.hasLiveWebContents() && sequence === this.loadSequence && this.state.status === 'loading' &&
+        error?.code !== 'ERR_ABORTED') {
+        this.updateState({
+          status: 'error',
+          message: '无法加载本地 HTML 文件，请检查文件是否存在且可读',
+          url: publicUrl,
+          canGoBack: this.canGoBack()
+        })
+      }
+    })
+  }
+
+  private loadWebsite(url: string): void {
     if (!this.hasLiveWebContents()) return
     const sequence = ++this.loadSequence
     if (networkGuard.isStrictOfflineMode()) {
@@ -140,17 +413,23 @@ export class WebToolView {
       this.updateState({
         status: 'error',
         message: '当前已开启「严格离线模式」，已拦截访问外部网页（可在 设置 → 关于与隐私 中关闭）',
-        url
+        url,
+        canGoBack: this.canGoBack()
       })
       return
     }
-    this.updateState({ status: 'loading', url })
+    this.updateState({ status: 'loading', url, canGoBack: this.canGoBack() })
     const wc = this.webContents
     if (!wc || wc.isDestroyed()) return
     void wc.loadURL(url).catch((error) => {
       if (this.hasLiveWebContents() && sequence === this.loadSequence && this.state.status === 'loading' &&
         error?.code !== 'ERR_ABORTED') {
-        this.updateState({ status: 'error', message: '请检查网络连接或网址', url })
+        this.updateState({
+          status: 'error',
+          message: '请检查网络连接或网址',
+          url,
+          canGoBack: this.canGoBack()
+        })
       }
     })
   }
@@ -158,6 +437,7 @@ export class WebToolView {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    this.releaseLocalScope()
     if (!this.owner.isDestroyed()) {
       try {
         this.owner.contentView.removeChildView(this.view)

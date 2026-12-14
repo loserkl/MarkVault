@@ -137,6 +137,7 @@ import {
   writeSystemClipboardText
 } from './plugins/clipboardWrite'
 import { OcrSessionStore } from './plugins/ocrSessionStore'
+import { LOCAL_WEB_SCHEME, resolveLocalHtmlTargetInput } from './plugins/localHtmlProtocol'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
 import { PluginWritebackCoordinator } from './core/pluginWriteback'
@@ -253,6 +254,16 @@ protocol.registerSchemesAsPrivileged([
   },
   {
     scheme: 'capture-frame',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  },
+  {
+    scheme: LOCAL_WEB_SCHEME,
     privileges: {
       standard: true,
       secure: true,
@@ -6435,10 +6446,11 @@ function registerIpcHandlers(): void {
       BrowserWindow.fromWebContents(e.sender) ??
       (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined)
     const dialogOpts: Electron.OpenDialogOptions = {
-      title: '安装本地插件 (.mvplugin.json 或 Boop .js 脚本)',
+      title: '安装本地插件 (.mvplugin.json、Boop .js 脚本或本地 .html 文件)',
       properties: ['openFile'],
       filters: [
-        { name: 'MarkVault 插件 / Boop 脚本', extensions: ['json', 'js', 'mjs'] },
+        { name: 'MarkVault 插件 / 脚本 / 本地 HTML', extensions: ['json', 'js', 'mjs', 'html', 'htm'] },
+        { name: '本地 HTML 网页', extensions: ['html', 'htm'] },
         { name: '所有文件', extensions: ['*'] }
       ]
     }
@@ -6450,6 +6462,40 @@ function registerIpcHandlers(): void {
     publishPluginCatalogChange()
     return installed
   })
+  handle('plugins:pick-local-html-file', async (e, defaultPath?: string) => {
+    const parentWin =
+      BrowserWindow.fromWebContents(e.sender) ??
+      (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined)
+    let resolvedDefaultPath: string | undefined
+    if (typeof defaultPath === 'string' && defaultPath.trim()) {
+      const candidate = resolveLocalHtmlTargetInput(defaultPath)
+      if (candidate.ok) {
+        resolvedDefaultPath = candidate.filePath
+      } else {
+        const cleanDir = path.dirname(defaultPath.trim().replace(/^["']|["']$/g, ''))
+        if (cleanDir && fs.existsSync(cleanDir)) {
+          resolvedDefaultPath = cleanDir
+        }
+      }
+    }
+    const dialogOpts: Electron.OpenDialogOptions = {
+      title: '选择本地 HTML 网页文件',
+      ...(resolvedDefaultPath ? { defaultPath: resolvedDefaultPath } : {}),
+      properties: ['openFile'],
+      filters: [
+        { name: '本地 HTML 网页 (*.html, *.htm)', extensions: ['html', 'htm'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    }
+    const res = parentWin
+      ? await dialog.showOpenDialog(parentWin, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
+    if (res.canceled || res.filePaths.length === 0) return null
+    return resolveLocalHtmlTargetInput(res.filePaths[0])
+  })
+  handle('plugins:resolve-local-html-target', (_e, rawInput: string) =>
+    resolveLocalHtmlTargetInput(typeof rawInput === 'string' ? rawInput : '')
+  )
   handle('plugins:install-manifest', (_e, manifest: PluginManifest) => {
     const installed = pluginStore.installManifest(manifest)
     publishPluginCatalogChange()
@@ -7651,6 +7697,20 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
     if (!view) throw new Error('网页视图不可用，请重新打开插件')
     view.reload()
+  })
+  handle('web-tool:go-back', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    return view ? view.goBack() : false
+  })
+  handle('web-tool:open-external', async (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return false
+    return view.openExternal()
+  })
+  handle('web-tool:reveal-local-file', async (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return false
+    return view.revealLocalFile()
   })
   handle('web-tool:get-page-info', (e) => {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView

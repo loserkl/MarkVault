@@ -1,4 +1,5 @@
 import type { PluginManifest } from '@shared/types'
+import { isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 
 export type PageGuideTarget = string | readonly string[]
 
@@ -206,12 +207,12 @@ export const WIDGET_GUIDES = {
 export const PLUGIN_CENTER_GUIDES = {
   installed: guide('plugin-center.installed', '已安装插件',
     ['拖动排序与右键管理', '直接拖动卡片调整顺序；右键可设置全局快捷键、固定到快捷区、移位或停用插件。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="搜索插件"]']],
-    ['本地包导入', '支持导入本地插件包，也可打开插件目录查看或备份扩展脚本。', '[data-guide-target="local-plugin-install"]']),
+    ['本地包导入', '支持导入本地插件包、Boop 脚本或本地 .html 网页文件，也可打开插件目录查看或备份扩展脚本。', '[data-guide-target="local-plugin-install"]']),
   catalog: guide('plugin-center.catalog', '插件市场',
     ['查找工具', '按开发、数据、文本、效率或在线工具筛选市场内容。', '[placeholder*="搜索插件"]'],
     ['安装插件', '查看功能与说明后安装，也支持通过地址安装或添加插件源。', '[placeholder*="插件链接"]']),
   create: guide('plugin-center.create', '新建与接入插件',
-    ['选择类型', '按页面表单创建文本转换、脚本或在线工具插件。', '[data-guide-target="plugin-create-types"]'],
+    ['选择类型', '按页面表单创建文本转换插件，或接入在线 Web 工具网址与本地 HTML 文件。', '[data-guide-target="plugin-create-types"]'],
     ['配置并预览', '填写名称、配置和必要参数，检查预览后安装到插件中心。', '[data-guide-target="plugin-create-form"]'])
 }
 
@@ -381,8 +382,12 @@ export function getPluginPageGuide(id: string, title: string, manifest?: PluginM
   const description = manifest?.description?.trim()
   const introduction: PageGuideContent['items'] = description ? [['工具用途', description, '.mv-dialog-heading h3']] : []
   if (manifest?.kind === 'web-tool') {
+    const isLocalHtml = isLocalHtmlFileUrl(manifest.webUrl)
     return guide(`plugin.${id}`, title, ...introduction,
-      ['打开网页', '默认点 × 立即释放内存；点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。', '[data-guide-target="web-tool-navigation"]'],
+      ['打开网页', isLocalHtml
+        ? '直接加载本机 HTML 与同目录资源，离线照常可用；默认点 × 立即释放内存，点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。'
+        : '默认点 × 立即释放内存；点击闪电图标可开启后台保活，按 ⌘⇧W 随时彻底关闭。',
+      '[data-guide-target="web-tool-navigation"]'],
       ['切换工具', '使用顶部插件切换器打开其他工具，或将窗口置顶方便对照。', '.mv-plugin-switcher'])
   }
   return guide(`plugin.${id}`, title, ...introduction,

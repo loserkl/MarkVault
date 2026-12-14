@@ -1,8 +1,26 @@
 import { getPluginPageGuide } from '../data/pageGuides'
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowUpRight, BookmarkPlus, Check, Copy, FileInput, FilePlus2, Globe, Loader2, Power, RotateCw, X, Zap } from 'lucide-react'
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowUpRight,
+  BookmarkPlus,
+  Check,
+  Copy,
+  FileCode2,
+  FileInput,
+  FilePlus2,
+  FolderOpen,
+  Globe,
+  Loader2,
+  Power,
+  RotateCw,
+  X,
+  Zap
+} from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { PluginHandoffPayload, WebToolPageState } from '@shared/workbenchTypes'
+import { formatLocalHtmlDisplayPath, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
 import { getWebToolActionMeta } from '@shared/webToolActions'
 import { Button, IconButton, PluginSheet, StandalonePluginContext } from '../ui'
@@ -143,11 +161,13 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }, [loadPage, pageState])
 
   if (!displayPlugin || !displayPlugin.webUrl) return null
+  const isLocalHtml = isLocalHtmlFileUrl(displayPlugin.webUrl)
   const address = pageState.url ?? displayPlugin.webUrl
+  const displayAddress = isLocalHtml ? formatLocalHtmlDisplayPath(address) : address
   const isDevDocs = displayPlugin.id === 'web.devdocs'
   const dedicatedAction = getWebToolActionMeta(displayPlugin.id)
-  const isHomepage = isSameAsHomepageUrl(saveUrl || address, displayPlugin.webUrl)
-  const saveActionLabel = isDevDocs ? '保存本条文档到…' : '保存本页链接到…'
+  const isHomepage = !isLocalHtml && isSameAsHomepageUrl(saveUrl || address, displayPlugin.webUrl)
+  const saveActionLabel = isDevDocs ? '保存本条文档到…' : isLocalHtml ? '保存路径到笔记…' : '保存本页链接到…'
   const targetNoteLabel = activeNoteTitle ? `插入《${activeNoteTitle}》` : '插入笔记'
 
   const openDedicatedDrawer = async () => {
@@ -256,7 +276,24 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       setPageState({ status: 'error', message: '网页视图不可用，请重新打开插件' })
     )
   }
-  const openExternal = () => {
+  const goBack = () => {
+    void window.api?.goBackWebTool?.().catch(() => undefined)
+  }
+  const openExternal = async () => {
+    if (window.api?.openWebToolExternal) {
+      try {
+        const opened = await window.api.openWebToolExternal()
+        if (!opened && isLocalHtml) {
+          onToast?.('找不到本地 HTML 文件，无法在外部打开', 'error')
+        }
+        return
+      } catch {
+        if (isLocalHtml) {
+          onToast?.('外部打开本地 HTML 文件失败', 'error')
+          return
+        }
+      }
+    }
     try {
       const parsed = new URL(address)
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
@@ -266,8 +303,18 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       // ignore invalid url
     }
   }
+  const handleRevealLocalFile = async () => {
+    try {
+      const ok = await window.api?.revealWebToolLocalFile?.()
+      if (!ok) {
+        onToast?.('找不到该本地文件或其所在目录', 'error')
+      }
+    } catch {
+      onToast?.('定位本地文件失败', 'error')
+    }
+  }
   const copyUrl = () => {
-    void copyTextToClipboard(address).then((ok) => {
+    void copyTextToClipboard(displayAddress).then((ok) => {
       if (!ok) return
       setCopiedUrl(true)
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
@@ -299,7 +346,13 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       pageGuide={getPluginPageGuide(displayPlugin.id, displayPlugin.name, displayPlugin)}
       open={open}
       title={displayPlugin.name}
-      icon={<Globe className="w-4 h-4 text-accent" strokeWidth={2} />}
+      icon={
+        isLocalHtml ? (
+          <FileCode2 className="w-4 h-4 text-accent" strokeWidth={2} />
+        ) : (
+          <Globe className="w-4 h-4 text-accent" strokeWidth={2} />
+        )
+      }
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
@@ -316,22 +369,36 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     >
       <div className="relative flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         <div data-guide-target="web-tool-navigation" className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/50 dark:bg-sidebar/40 flex items-center gap-1.5">
-          <IconButton size="xs" label="重新加载网页" onClick={reload}>
+          {pageState.canGoBack && (
+            <IconButton size="xs" label="返回上一页" onClick={goBack}>
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
+          <IconButton size="xs" label={isLocalHtml ? '重新加载本地 HTML' : '重新加载网页'} onClick={reload}>
             <RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           <div className="flex-1 min-w-0 h-6 px-2.5 rounded-md border border-separator/70 bg-window flex items-center gap-1.5 text-caption font-mono text-secondary">
-            <Globe className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-            <span className="truncate select-text" title={address}>
-              {address}
+            {isLocalHtml ? (
+              <FileCode2 className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+            ) : (
+              <Globe className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
+            )}
+            <span className="truncate select-text" title={displayAddress}>
+              {displayAddress}
             </span>
           </div>
-          <IconButton size="xs" label="复制网址" onClick={copyUrl}>
+          <IconButton size="xs" label={isLocalHtml ? '复制本地文件路径' : '复制网址'} onClick={copyUrl}>
             {copiedUrl ? (
               <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
             ) : (
               <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
             )}
           </IconButton>
+          {isLocalHtml && (
+            <IconButton size="xs" label="在文件夹中显示本地 HTML" onClick={() => void handleRevealLocalFile()}>
+              <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
           {dedicatedAction && (
             <Button
               size="xs"
@@ -354,7 +421,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             size="xs"
             variant="secondary"
             icon={<ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />}
-            onClick={openExternal}
+            onClick={() => void openExternal()}
           >
             浏览器打开
           </Button>
@@ -407,7 +474,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           <div className="shrink-0 border-b border-separator bg-list/70 dark:bg-sidebar/60 px-3 py-2.5 space-y-2 text-caption">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-primary">
-                {isDevDocs ? '保存文档条目到笔记' : '保存网页链接到笔记'}
+                {isDevDocs ? '保存文档条目到笔记' : isLocalHtml ? '保存本地 HTML 引用到笔记' : '保存网页链接到笔记'}
               </span>
               <IconButton size="xs" label="关闭保存面板" onClick={() => setSaveOpen(false)}>
                 <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -503,15 +570,35 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           {pageState.status === 'loading' && (
             <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-footnote text-secondary">
               <Loader2 className="w-4 h-4 shrink-0 animate-spin text-accent" strokeWidth={2} />
-              <span>{slow ? '网页响应较慢，可尝试重新加载或在浏览器中打开' : '正在加载 ' + displayPlugin.name + '…'}</span>
+              <span>
+                {slow
+                  ? isLocalHtml
+                    ? '本地页面加载较慢，可尝试重新加载或在浏览器中打开'
+                    : '网页响应较慢，可尝试重新加载或在浏览器中打开'
+                  : (isLocalHtml ? '正在加载本地 HTML：' : '正在加载 ') + displayPlugin.name + '…'}
+              </span>
             </div>
           )}
           {pageState.status === 'error' && (
             <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
               <AlertCircle className="w-5 h-5 text-warning" strokeWidth={1.75} />
-              <p className="text-body font-medium text-primary">网页加载失败</p>
-              <p className="text-caption text-secondary">{pageState.message}</p>
-              <Button size="sm" variant="secondary" onClick={reload}>重试</Button>
+              <p className="text-body font-medium text-primary">
+                {isLocalHtml ? '本地 HTML 加载失败' : '网页加载失败'}
+              </p>
+              <p className="text-caption text-secondary max-w-md break-all">{pageState.message}</p>
+              <div className="flex items-center gap-2 pt-1">
+                <Button size="sm" variant="secondary" onClick={reload}>重试</Button>
+                {isLocalHtml && (
+                  <Button
+                    size="sm"
+                    variant="plain"
+                    icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void handleRevealLocalFile()}
+                  >
+                    定位文件目录
+                  </Button>
+                )}
+              </div>
             </div>
           )}
         </div>

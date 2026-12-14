@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   Download,
+  FileCode2,
   FolderOpen,
   Globe,
   Pencil,
@@ -17,12 +18,14 @@ import {
 } from 'lucide-react'
 import type {
   InstalledPluginRecord,
+  LocalHtmlTargetResolution,
   PluginIconName,
   PluginManifest,
   PluginRegistrySource,
   PluginTransformStep,
   PluginUsageSnapshot
 } from '@shared/types'
+import { formatLocalHtmlDisplayPath, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 import {
   Button,
   EmptyState,
@@ -49,7 +52,7 @@ import { SplitPane } from './workbench/SplitPane'
 type CenterTab = 'installed' | 'catalog' | 'create'
 type InstalledFilter = 'all' | 'pinned' | 'developer' | 'data' | 'text' | 'format' | 'external'
 type CatalogFilter = 'all' | 'developer' | 'data' | 'text' | 'format' | 'web' | 'remote'
-type CreateMode = 'transform' | 'web-tool'
+type CreateMode = 'transform' | 'web-tool' | 'local-html'
 
 interface PluginCenterModalProps extends PluginCardActions {
   open: boolean
@@ -77,7 +80,11 @@ export function renderPluginIcon(icon: PluginIconName, className = 'w-4 h-4'): R
 function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cls: string } {
   if (builtin) return { label: '核心内置', cls: 'bg-subtle text-secondary' }
   if (rec.kind === 'builtin-ui') return { label: '官方工具', cls: 'bg-subtle text-secondary' }
-  if (rec.kind === 'web-tool') return { label: '在线 Web 插件', cls: 'bg-warning-soft text-warning' }
+  if (rec.kind === 'web-tool') {
+    return isLocalHtmlFileUrl(rec.webUrl)
+      ? { label: '本地 HTML', cls: 'bg-accent-soft text-accent' }
+      : { label: '在线 Web 插件', cls: 'bg-warning-soft text-warning' }
+  }
   if (rec.kind === 'script') {
     return {
       label: 'Boop / JS 沙箱',
@@ -248,6 +255,8 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [debouncedStepsText, setDebouncedStepsText] = useState(DEFAULT_CUSTOM_STEPS)
   const [debouncedSample, setDebouncedSample] = useState("SO2026001\nSO2026002\nO'Brien-003")
   const [customWebUrl, setCustomWebUrl] = useState('')
+  const [customLocalHtmlPath, setCustomLocalHtmlPath] = useState('')
+  const [localHtmlDragging, setLocalHtmlDragging] = useState(false)
   const [editingWebEntry, setEditingWebEntry] = useState<{
     id: string
     name: string
@@ -255,6 +264,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     webUrl: string
     origName: string
     origUrl: string
+    isLocalHtml: boolean
   } | null>(null)
   const [savingWebEntry, setSavingWebEntry] = useState(false)
   const catalogSearchRef = useRef<HTMLInputElement>(null)
@@ -507,7 +517,118 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     }
   }
 
+  const applyLocalHtmlResolution = (
+    res: LocalHtmlTargetResolution | null,
+    target: 'create' | 'edit'
+  ) => {
+    if (!res) return
+    if (!res.ok) {
+      onToast?.(res.error, 'error')
+      return
+    }
+    if (target === 'create') {
+      setCustomLocalHtmlPath(res.displayPath)
+      if (!customName.trim()) {
+        setCustomName(res.suggestedName)
+      }
+      if (!customShortName.trim()) {
+        setCustomShortName(res.suggestedName.slice(0, 6))
+      }
+      return
+    }
+    setEditingWebEntry((prev) => (prev ? { ...prev, webUrl: res.displayPath } : null))
+  }
+
+  const handlePickLocalHtmlFile = async (target: 'create' | 'edit') => {
+    try {
+      const defaultPath = target === 'edit' ? editingWebEntry?.webUrl : customLocalHtmlPath
+      const res = await window.api?.pickLocalHtmlFile?.(defaultPath)
+      applyLocalHtmlResolution(res ?? null, target)
+    } catch (err) {
+      onToast?.(
+        `选择本地 HTML 文件失败：${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+    }
+  }
+
+  const handleDropLocalHtml = async (
+    event: React.DragEvent<HTMLElement>,
+    target: 'create' | 'edit'
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setLocalHtmlDragging(false)
+    const file = event.dataTransfer.files?.[0]
+    if (!file) return
+    const droppedPath = window.api?.getPathForFile?.(file) || ''
+    if (!droppedPath) {
+      onToast?.('无法读取拖入的文件路径，请点击「选择文件」', 'error')
+      return
+    }
+    try {
+      const res = await window.api?.resolveLocalHtmlTarget?.(droppedPath)
+      applyLocalHtmlResolution(res ?? null, target)
+    } catch (err) {
+      onToast?.(
+        `读取拖入文件失败：${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+    }
+  }
+
   const handleInstallCustom = async (openAfter = true) => {
+    let manifest: PluginManifest
+    if (createMode === 'local-html') {
+      const rawPath = customLocalHtmlPath.trim()
+      if (!rawPath) {
+        onToast?.('请先选择或输入本地 HTML 文件路径', 'error')
+        return
+      }
+      setBusyId('custom-create')
+      try {
+        const resolved = await window.api?.resolveLocalHtmlTarget?.(rawPath)
+        if (!resolved || !resolved.ok) {
+          onToast?.(resolved?.error || '无法识别该本地 HTML 文件路径', 'error')
+          return
+        }
+        const finalName = customName.trim() || resolved.suggestedName
+        const slug =
+          finalName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') || `html-${Date.now().toString(36)}`
+        const id = `local-html.${slug.slice(0, 40)}-${Date.now().toString(36).slice(-4)}`
+        manifest = {
+          id,
+          name: finalName.slice(0, 48),
+          shortName: customShortName.trim() || finalName.slice(0, 6),
+          version: '1.0.0',
+          author: '我的本地网页',
+          description: customDesc.trim() || `本地 HTML 文件：${resolved.displayPath}`,
+          icon: 'code',
+          category: 'developer',
+          kind: 'web-tool',
+          compatibility: 'web-app',
+          webUrl: resolved.fileUrl
+        }
+        const installed = await onInstallManifest(manifest)
+        if (installed === false) return
+        setCustomName('')
+        setCustomShortName('')
+        setCustomDesc('')
+        setCustomLocalHtmlPath('')
+        if (openAfter) {
+          openPluginFromCenter(manifest.id)
+        } else {
+          setTab('installed')
+        }
+      } finally {
+        setBusyId(null)
+      }
+      return
+    }
+
     const name = customName.trim()
     if (!name) {
       onToast?.('请先填写插件名称', 'error')
@@ -521,9 +642,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         .replace(/^-|-$/g, '') || `tool-${Date.now().toString(36)}`
     const id = `custom.${slug}-${Date.now().toString(36).slice(-4)}`
 
-    let manifest: PluginManifest
     if (createMode === 'web-tool') {
       const rawUrl = customWebUrl.trim()
+      if (/^file:/i.test(rawUrl) || /^(?:\/|~[\\/]|[a-zA-Z]:[\\/])/.test(rawUrl)) {
+        onToast?.('检测到本地文件路径，请切换到「接入本地 HTML 文件」接入', 'info')
+        return
+      }
       const candidate = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(rawUrl)
         ? `http://${rawUrl}`
         : rawUrl
@@ -611,28 +735,43 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       return
     }
     const rawUrl = editingWebEntry.webUrl.trim()
-    const candidate = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(rawUrl)
-      ? `http://${rawUrl}`
-      : rawUrl
-    let parsedUrl: URL
-    try {
-      parsedUrl = new URL(candidate)
-    } catch {
-      onToast?.('请输入完整的 https:// 或 http:// 在线工具地址', 'error')
-      return
-    }
-    if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') || !parsedUrl.hostname) {
-      onToast?.('仅支持 http:// 或 https:// 协议的有效网址', 'error')
-      return
-    }
-    const nextUrl = parsedUrl.toString()
-    const nextShortName = editingWebEntry.shortName.trim() || nextName.slice(0, 6)
-    const nextDesc =
-      manifest.description && manifest.description.startsWith('内嵌在线工具：')
-        ? `内嵌在线工具：${nextUrl}`
-        : manifest.description || `内嵌在线工具：${nextUrl}`
     setSavingWebEntry(true)
     try {
+      let nextUrl = ''
+      let nextDesc = manifest.description
+      if (editingWebEntry.isLocalHtml) {
+        const resolved = await window.api?.resolveLocalHtmlTarget?.(rawUrl)
+        if (!resolved || !resolved.ok) {
+          onToast?.(resolved?.error || '请输入有效的本地 HTML 文件路径', 'error')
+          return
+        }
+        nextUrl = resolved.fileUrl
+        nextDesc =
+          manifest.description && manifest.description.startsWith('本地 HTML 文件：')
+            ? `本地 HTML 文件：${resolved.displayPath}`
+            : manifest.description || `本地 HTML 文件：${resolved.displayPath}`
+      } else {
+        const candidate = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(rawUrl)
+          ? `http://${rawUrl}`
+          : rawUrl
+        let parsedUrl: URL
+        try {
+          parsedUrl = new URL(candidate)
+        } catch {
+          onToast?.('请输入完整的 https:// 或 http:// 在线工具地址', 'error')
+          return
+        }
+        if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') || !parsedUrl.hostname) {
+          onToast?.('仅支持 http:// 或 https:// 协议的有效网址', 'error')
+          return
+        }
+        nextUrl = parsedUrl.toString()
+        nextDesc =
+          manifest.description && manifest.description.startsWith('内嵌在线工具：')
+            ? `内嵌在线工具：${nextUrl}`
+            : manifest.description || `内嵌在线工具：${nextUrl}`
+      }
+      const nextShortName = editingWebEntry.shortName.trim() || nextName.slice(0, 6)
       const updated = await onInstallManifest({
         ...manifest,
         name: nextName,
@@ -642,7 +781,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       })
       if (updated !== false) {
         setEditingWebEntry(null)
-        onToast?.(`已保存网页入口「${nextName}」（原有 ID、排序与启停状态已保留）`, 'success')
+        onToast?.(
+          editingWebEntry.isLocalHtml
+            ? `已保存本地 HTML 入口「${nextName}」（原有 ID、排序与启停状态已保留）`
+            : `已保存网页入口「${nextName}」（原有 ID、排序与启停状态已保留）`,
+          'success'
+        )
       }
     } finally {
       setSavingWebEntry(false)
@@ -904,9 +1048,13 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                                 {manifest.kind === 'web-tool' && (
                                   <IconButton
                                     size="xs"
-                                    label="查看 / 编辑网页入口"
+                                    label={isLocalHtmlFileUrl(manifest.webUrl) ? '查看 / 编辑本地 HTML 入口' : '查看 / 编辑网页入口'}
                                     active={editingWebEntry?.id === manifest.id}
-                                    onClick={() =>
+                                    onClick={() => {
+                                      const localHtml = isLocalHtmlFileUrl(manifest.webUrl)
+                                      const displayAddr = localHtml
+                                        ? formatLocalHtmlDisplayPath(manifest.webUrl || '')
+                                        : manifest.webUrl || ''
                                       setEditingWebEntry((prev) =>
                                         prev?.id === manifest.id
                                           ? null
@@ -914,12 +1062,13 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                                               id: manifest.id,
                                               name: manifest.name,
                                               shortName: manifest.shortName || '',
-                                              webUrl: manifest.webUrl || '',
+                                              webUrl: displayAddr,
                                               origName: manifest.name,
-                                              origUrl: manifest.webUrl || ''
+                                              origUrl: displayAddr,
+                                              isLocalHtml: localHtml
                                             }
                                       )
-                                    }
+                                    }}
                                   >
                                     <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
                                   </IconButton>
@@ -957,7 +1106,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             className="mt-1 pt-2.5 border-t border-separator/70 space-y-2 text-caption"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-primary">查看 / 编辑网页入口</span>
+                              <span className="font-semibold text-primary">
+                                {editingWebEntry.isLocalHtml ? '查看 / 编辑本地 HTML 入口' : '查看 / 编辑网页入口'}
+                              </span>
                               <span className="font-mono text-tertiary truncate">ID: {manifest.id}</span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -986,16 +1137,31 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             </div>
                             <label className="flex flex-col gap-1">
                               <span className="text-secondary truncate" title={editingWebEntry.origUrl}>
-                                入口地址（原：{editingWebEntry.origUrl}）
+                                {editingWebEntry.isLocalHtml
+                                  ? `本地 HTML 路径（原：${editingWebEntry.origUrl}）`
+                                  : `入口地址（原：${editingWebEntry.origUrl}）`}
                               </span>
-                              <input
-                                type="text"
-                                value={editingWebEntry.webUrl}
-                                onChange={(e) =>
-                                  setEditingWebEntry((prev) => (prev ? { ...prev, webUrl: e.target.value } : null))
-                                }
-                                className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent select-text"
-                              />
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={editingWebEntry.webUrl}
+                                  onChange={(e) =>
+                                    setEditingWebEntry((prev) => (prev ? { ...prev, webUrl: e.target.value } : null))
+                                  }
+                                  className="flex-1 min-w-0 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent select-text"
+                                />
+                                {editingWebEntry.isLocalHtml && (
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    type="button"
+                                    icon={<FolderOpen className="w-3 h-3" strokeWidth={1.75} />}
+                                    onClick={() => void handlePickLocalHtmlFile('edit')}
+                                  >
+                                    选择文件
+                                  </Button>
+                                )}
+                              </div>
                             </label>
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                               <span className="text-tertiary">
@@ -1077,15 +1243,27 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
                   <span>链接安装（支持 .mvplugin.json 与 Boop .js 脚本）</span>
                 </div>
-                <Button variant="link" size="xs"
-                  type="button"
-                  onClick={() => {
-                    setCreateMode('web-tool')
-                    setTab('create')
-                  }}
-                >
-                  + 接入任意在线 Web 工具网址
-                </Button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button variant="link" size="xs"
+                    type="button"
+                    onClick={() => {
+                      setCreateMode('web-tool')
+                      setTab('create')
+                    }}
+                  >
+                    + 接入任意在线 Web 工具网址
+                  </Button>
+                  <span className="text-tertiary text-caption" aria-hidden="true">·</span>
+                  <Button variant="link" size="xs"
+                    type="button"
+                    onClick={() => {
+                      setCreateMode('local-html')
+                      setTab('create')
+                    }}
+                  >
+                    + 接入本地 HTML 文件
+                  </Button>
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -1376,13 +1554,128 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 >
                   接入在线 Web 工具网址
                 </Button>
+                <Button
+                  variant={createMode === 'local-html' ? 'primary' : 'secondary'}
+                  size="sm"
+                  type="button"
+                  icon={<FileCode2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => setCreateMode('local-html')}
+                  className={`h-7 px-3 text-caption ${
+                    createMode === 'local-html' ? '' : 'bg-window text-secondary hover:text-primary'
+                  }`}
+                >
+                  接入本地 HTML 文件
+                </Button>
               </div>
               <span className="min-w-0 truncate text-caption text-tertiary">
                 创建后自动保存并固定到快捷区
               </span>
             </div>
 
-            {createMode === 'web-tool' ? (
+            {createMode === 'local-html' ? (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'copy'
+                  if (!localHtmlDragging) setLocalHtmlDragging(true)
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setLocalHtmlDragging(false)
+                  }
+                }}
+                onDrop={(e) => void handleDropLocalHtml(e, 'create')}
+                className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4"
+              >
+                <p className="text-caption text-secondary leading-relaxed">
+                  将本机 HTML 工具、离线文档、交互式报表或静态单页封装为插件，在应用内独立访问（离线可用，自动支持同目录 CSS / JS / 图片与子页面）
+                </p>
+                <div
+                  className={`rounded-xl border p-3.5 space-y-2 transition-colors duration-[var(--mv-dur-fast)] ${
+                    localHtmlDragging
+                      ? 'border-accent bg-accent-soft/40'
+                      : 'border-separator/80 bg-list/40 dark:bg-sidebar/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-caption font-medium text-secondary">
+                      本地 HTML 文件路径（.html / .htm，或含 index.html 的文件夹） *
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      type="button"
+                      icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => void handlePickLocalHtmlFile('create')}
+                    >
+                      选择 HTML 文件…
+                    </Button>
+                  </div>
+                  <input
+                    type="text"
+                    data-guide-target="plugin-create-form"
+                    value={customLocalHtmlPath}
+                    onChange={(e) => setCustomLocalHtmlPath(e.target.value)}
+                    placeholder={isMac ? '/Users/you/tools/dashboard/index.html' : 'C:\\Tools\\dashboard\\index.html'}
+                    className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent font-mono text-footnote text-primary focus:outline-none select-text"
+                  />
+                  <p className="text-caption text-tertiary">
+                    可直接拖拽 .html 文件或静态网页文件夹到此区域，也可粘贴绝对路径或 file:// 地址；仅允许访问该文件所在目录及子目录，与在线网页会话隔离。
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-caption text-secondary">插件名称（留空自动取页面标题）</span>
+                    <input
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="如：本地数据看板"
+                      className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-caption text-secondary">快捷简称</span>
+                    <input
+                      type="text"
+                      value={customShortName}
+                      onChange={(e) => setCustomShortName(e.target.value)}
+                      placeholder="如：数据看板"
+                      className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    />
+                  </label>
+                </div>
+                <label className="block space-y-1">
+                  <span className="text-caption text-secondary">简短描述</span>
+                  <input
+                    type="text"
+                    value={customDesc}
+                    onChange={(e) => setCustomDesc(e.target.value)}
+                    placeholder="简短描述"
+                    className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                  />
+                </label>
+                <div className="flex items-center gap-2 pt-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busyId === 'custom-create'}
+                    icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                    onClick={() => void handleInstallCustom(true)}
+                  >
+                    安装并立即打开
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busyId === 'custom-create'}
+                    onClick={() => void handleInstallCustom(false)}
+                  >
+                    仅安装
+                  </Button>
+                </div>
+              </div>
+            ) : createMode === 'web-tool' ? (
               <div className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4">
                 <p className="text-caption text-secondary leading-relaxed">
                   将常用网页封装为插件，在应用内直接打开

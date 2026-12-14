@@ -1,3 +1,5 @@
+import { extractSuggestedNameFromPath, isLocalHtmlFileUrl } from './localHtmlUrl'
+
 export type JsonSubtreeExtractResult =
   | {
       ok: true
@@ -97,6 +99,10 @@ export function formatJsonNodeExampleMarkdown(params: {
 function normalizeUrlForHomepageCheck(raw: string): string | null {
   try {
     const parsed = new URL(raw.trim())
+    if (parsed.protocol === 'file:') {
+      if (!isLocalHtmlFileUrl(parsed.href)) return null
+      return `file://${parsed.pathname}${parsed.search}${parsed.hash}`
+    }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
     return `${parsed.origin.toLowerCase()}${pathname}${parsed.search}${parsed.hash}`
@@ -119,6 +125,16 @@ export function formatWebDocLinkMarkdown(params: {
   isHomepageSource?: boolean
 }): { ok: true; markdown: string; normalizedUrl: string } | { ok: false; error: string } {
   const rawUrl = params.url.trim()
+  if (isLocalHtmlFileUrl(rawUrl)) {
+    const normalizedUrl = new URL(rawUrl).toString()
+    const fallbackTitle = extractSuggestedNameFromPath(normalizedUrl)
+    const safeTitle = (params.title.trim() || fallbackTitle).replace(/\[/g, '\\[').replace(/\]/g, '\\]')
+    return {
+      ok: true,
+      normalizedUrl,
+      markdown: `[${safeTitle}](${normalizedUrl})`
+    }
+  }
   let parsed: URL
   try {
     parsed = new URL(rawUrl)
