@@ -497,7 +497,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
           className={workbenchFlushEditorClass}
           value={batchText}
           onChange={(e) => setBatchText(e.target.value)}
-          placeholder="粘贴 JSON 数组 / CSV / TSV，或拖入 .xlsx / .csv 文件…"
+          placeholder="粘贴表格 / JSON 或拖入文件…"
           spellCheck={false}
         />
       </div>
@@ -648,7 +648,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
           className={workbenchFlushEditorClass}
           value={sql}
           onChange={(e) => setSql(e.target.value)}
-          placeholder="粘贴或输入 SQL 语句，支持拖拽 .sql 文件…"
+          placeholder="粘贴或输入 SQL…"
           spellCheck={false}
         />
       </div>

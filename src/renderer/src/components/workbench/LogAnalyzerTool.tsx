@@ -657,7 +657,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
             className="h-36 w-full resize-none bg-[var(--mv-code-card-bg)] px-3.5 py-2.5 text-footnote font-mono leading-relaxed text-primary focus:outline-none select-text mv-thin-scroll"
             value={sourceText}
             onChange={(e) => setSourceText(e.target.value)}
-            placeholder="粘贴日志文本（支持纯文本 / Java 堆栈 / JSONL），或直接拖入最大 200 MiB 的 .log 文件…"
+            placeholder="粘贴日志或拖入 .log 文件…"
             spellCheck={false}
           />
           <div className="px-3 py-1.5 border-t border-separator/60 bg-list/40 flex flex-wrap items-center justify-between gap-2">

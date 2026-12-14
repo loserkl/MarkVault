@@ -246,7 +246,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
             <TextField
               value={rawUrl}
               onChange={(e) => handleRawUrlChange(e.target.value)}
-              placeholder="粘贴任意带参 URL（含 http:// 或 https://）…"
+              placeholder="粘贴 URL…"
               error={urlError ? '未识别为完整 URL，请包含协议（如 https://）' : undefined}
               className="font-mono"
             />
@@ -462,7 +462,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                 controlSize="sm"
                 value={lookupQuery}
                 onValueChange={setLookupQuery}
-                placeholder="检索状态码或端口，如 502、429、CORS、3306、Redis、Nacos…"
+                placeholder="搜状态码或端口，如 502、3306…"
               />
             </div>
             <div className="flex flex-wrap items-center gap-1">

@@ -1,8 +1,8 @@
 // 快速添加支持自然语言与「时间 / 每隔…」直达，列表按到期与周期状态分组。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, BellPlus, ChevronDown, FileText, Plus, X, CalendarClock, Repeat } from 'lucide-react'
+import { Bell, BellPlus, ChevronDown, EyeOff, FileText, Plus, X, CalendarClock, Repeat } from 'lucide-react'
 import type { NoteTaskItem, ReminderItem, ReminderMode, ReminderRepeatRule } from '@shared/types'
-import { parseNaturalReminderInput } from '@shared/naturalTime'
+import { formatNaturalIntervalSummary, parseNaturalReminderInput } from '@shared/naturalTime'
 import {
   DEFAULT_INTERVAL_DAYS,
   DEFAULT_INTERVAL_MINUTES,
@@ -42,9 +42,25 @@ interface Props {
 }
 
 export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQuickDraft, saving, setSaving }: Props) {
-  const { reminders, noteTasks, now, summary, prefs, vaultPath, reload, report, toast, run } = controller
+  const {
+    reminders,
+    noteTasks,
+    now,
+    summary,
+    prefs,
+    vaultPath,
+    reload,
+    report,
+    toast,
+    run,
+    noteTaskScope,
+    muteTaskNote,
+    unmuteTaskNote
+  } = controller
   const { text: quick, ignoreNatural: ignored, pickedTime } = quickDraft
   const refocusAfterSave = useRef(false)
+  const savingRef = useRef(false)
+  const compositionEndAtRef = useRef(0)
   useEffect(() => {
     if (!saving && refocusAfterSave.current) {
       refocusAfterSave.current = false
@@ -102,31 +118,42 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   }
 
   const save = async () => {
-    if (!quick.trim() || saving) return
+    if (!quick.trim() || saving || savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     try {
       if (isNaturalInterval && natural?.intervalMinutes) {
+        const useExplicitWindow = natural.windowStartMin !== undefined && natural.windowEndMin !== undefined
+        const explicitStartNoWindow = Boolean(natural.startLabel) && !useExplicitWindow
+        const winStart = useExplicitWindow
+          ? natural.windowStartMin ?? null
+          : explicitStartNoWindow
+            ? null
+            : prefs.defaultIntervalWindowStart !== undefined
+              ? prefs.defaultIntervalWindowStart
+              : DEFAULT_INTERVAL_WINDOW_START
+        const winEnd = useExplicitWindow
+          ? natural.windowEndMin ?? null
+          : explicitStartNoWindow
+            ? null
+            : prefs.defaultIntervalWindowEnd !== undefined
+              ? prefs.defaultIntervalWindowEnd
+              : DEFAULT_INTERVAL_WINDOW_END
         await window.api.createReminder(
           {
             title: natural.cleanTitle || quick.trim(),
             mode: 'interval',
             remindAt: natural.remindAt,
-            anchorAt: natural.remindAt,
+            anchorAt: natural.anchorAt ?? natural.remindAt,
             intervalMinutes: natural.intervalMinutes,
-            intervalDays: prefs.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
-            windowStartMin:
-              prefs.defaultIntervalWindowStart !== undefined
-                ? prefs.defaultIntervalWindowStart
-                : DEFAULT_INTERVAL_WINDOW_START,
-            windowEndMin:
-              prefs.defaultIntervalWindowEnd !== undefined
-                ? prefs.defaultIntervalWindowEnd
-                : DEFAULT_INTERVAL_WINDOW_END,
+            intervalDays: natural.intervalDays ?? prefs.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
+            windowStartMin: winStart,
+            windowEndMin: winEnd,
             priority: 0
           },
           vaultPath ?? undefined
         )
-        toast({ kind: 'success', message: `已创建间隔提醒（每隔 ${natural.intervalMinutes} 分钟）` })
+        toast({ kind: 'success', message: `已设提醒 · ${formatNaturalIntervalSummary(natural)}` })
       } else {
         await window.api.createReminder(
           {
@@ -146,6 +173,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     } catch (error) {
       report('添加提醒', error)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -336,7 +364,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             <TextField
               ref={inputRef}
               aria-label="快速添加待办"
-              placeholder="输入待办，如：明早9点开会 / 每隔45分钟喝水"
+              placeholder="添加待办，如：明早9点开会"
               className="min-w-0 flex-1"
               value={quick}
               disabled={saving}
@@ -344,8 +372,19 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                 const text = event.target.value
                 setQuickDraft((previous) => ({ ...previous, text, ignoreNatural: false }))
               }}
+              onCompositionEnd={() => {
+                compositionEndAtRef.current = performance.now()
+              }}
               onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return
+                if (
+                  event.repeat ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229 ||
+                  performance.now() - compositionEndAtRef.current < 90 ||
+                  event.key !== 'Enter'
+                ) {
+                  return
+                }
                 event.preventDefault()
                 event.metaKey || event.ctrlKey ? openTimeEditor() : void save()
               }}
@@ -396,8 +435,8 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                 icon={<Icon as={isNaturalInterval ? Repeat : CalendarClock} size="xs" />}
                 onClick={isNaturalInterval ? openIntervalEditor : openTimeEditor}
               >
-                {isNaturalInterval
-                  ? `每隔 ${natural?.intervalMinutes} 分钟提醒`
+                {isNaturalInterval && natural
+                  ? formatNaturalIntervalSummary(natural)
                   : formatFriendlyRemindTime(suggestedTime!, now)}
               </Button>
               <IconButton
@@ -419,7 +458,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             compact
             icon={<Icon as={Bell} size="lg" />}
             title="暂无待办"
-            description="输入标题直接添加，或在主笔记中写 - [ ] 自动同步至此"
+            description="输入内容回车添加，支持如「5分钟后每小时喝水」"
             actions={
               <Button
                 variant="primary"
@@ -451,13 +490,14 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
               onClick={() => setNoteTasksOpen((value) => !value)}
             >
               <Icon as={ChevronDown} size="xs" className={noteTasksOpen ? '' : '-rotate-90'} />
-              笔记中的待办（{noteTasks.length}）
+              {noteTaskScope === 'today' ? '今日日记待办' : '笔记中的待办'}（{noteTasks.length}）
             </Button>
             {noteTasksOpen && (
               <div className="space-y-1">
                 {noteTasks.map((task) => {
                   const key = `${task.noteId}:${task.lineIndex}`
                   const isBusy = busyTasks.has(key)
+                  const titleLabel = task.noteTitle || '未命名笔记'
                   return (
                     <div
                       key={key}
@@ -479,24 +519,42 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                           icon={<Icon as={FileText} size="xs" />}
                           onClick={() => openNote(task.noteId)}
                         >
-                          <span className="truncate">{task.noteTitle || '未命名笔记'}</span>
+                          <span className="truncate">{titleLabel}</span>
                         </Button>
                       </div>
-                      <IconButton
-                        size="xs"
-                        label="设为定时提醒"
-                        className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-                        onClick={() =>
-                          openDraft({
-                            title: task.text.slice(0, 80),
-                            detail: `来自笔记《${task.noteTitle || '未命名笔记'}》`,
-                            noteId: task.noteId,
-                            remindAt: Date.now() + 30 * 60_000
-                          })
-                        }
-                      >
-                        <Icon as={BellPlus} size="sm" />
-                      </IconButton>
+                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                        <IconButton
+                          size="xs"
+                          label="设为定时提醒"
+                          onClick={() =>
+                            openDraft({
+                              title: task.text.slice(0, 80),
+                              detail: `来自笔记《${titleLabel}》`,
+                              noteId: task.noteId,
+                              remindAt: Date.now() + 30 * 60_000
+                            })
+                          }
+                        >
+                          <Icon as={BellPlus} size="sm" />
+                        </IconButton>
+                        <IconButton
+                          size="xs"
+                          label={`屏蔽《${titleLabel}》的待办`}
+                          onClick={() => {
+                            muteTaskNote(task.noteId)
+                            toast({
+                              kind: 'info',
+                              message: `已隐藏《${titleLabel}》的待办`,
+                              action: {
+                                label: '撤销',
+                                onClick: () => unmuteTaskNote(task.noteId)
+                              }
+                            })
+                          }}
+                        >
+                          <Icon as={EyeOff} size="sm" />
+                        </IconButton>
+                      </div>
                     </div>
                   )
                 })}

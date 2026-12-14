@@ -265,7 +265,7 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
               className={workbenchFlushEditorClass}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="粘贴需要整理排版的中文文章、周报、公众号草稿或 Markdown 笔记……"
+              placeholder="粘贴待排版文本…"
               spellCheck={false}
             />
           </div>

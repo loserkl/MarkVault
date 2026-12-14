@@ -22,6 +22,7 @@ import {
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { normalizeScriptForHash, OFFICIAL_BATCH1_UPGRADED_MANIFESTS } from '@shared/officialPluginUpgrades'
+import { isUnmodifiedBatch1OfficialExtension, runOfficialBatch1Fast } from '@shared/officialBatch1FastRunner'
 import {
   generateUuidBatch,
   getCanonicalOfficialExtId,
@@ -95,6 +96,14 @@ function isOfficialPasswordExtension(plugin: PluginManifest | null): boolean {
 const OFFICIAL_CATALOG_BY_ID = new Map<string, PluginManifest>(
   OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m] as const)
 )
+
+function countTextLines(text: string): number {
+  if (!text) return 0
+  let count = 1
+  let idx = -1
+  while ((idx = text.indexOf('\n', idx + 1)) !== -1) count++
+  return count
+}
 
 function isUnmodifiedWaveBExtension(plugin: PluginManifest | null): boolean {
   if (!plugin || !isWaveBOfficialExtId(plugin.id)) return false
@@ -171,6 +180,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const copyTimerRef = useRef<number | null>(null)
   const errorDelayTimerRef = useRef<number | null>(null)
   const immediateRunRef = useRef(true)
+  const pastePendingRef = useRef(false)
   const runSeqRef = useRef(0)
   const inputVersionRef = useRef(1)
   const resultVersionRef = useRef(0)
@@ -191,7 +201,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     const cur = draftStateRef.current
     if (!cur) return
     try {
-      if (cur.text.length <= 256 * 1024) {
+      if (cur.text.length <= 128 * 1024) {
         localStorage.setItem(`mv:pluginDraft:${cur.pluginId}`, cur.text)
       }
     } catch {
@@ -246,14 +256,24 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     }
   }, [open, plugin, initialText, flushDraft])
 
-  // True 400ms debounced draft save: cleanup only cancels pending timer (no synchronous write on every keystroke)
+  // Debounced draft save via idle callback so large pastes never hitch the main thread
   useEffect(() => {
     if (!open || !plugin) return
     if (draftStateRef.current?.pluginId !== plugin.id) return
     draftStateRef.current = { pluginId: plugin.id, text: input }
-    const timer = window.setTimeout(flushDraft, 400)
+    let idleId: number | null = null
+    const timer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(() => flushDraft(), { timeout: 1000 })
+      } else {
+        flushDraft()
+      }
+    }, 450)
     return () => {
       window.clearTimeout(timer)
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId)
+      }
     }
   }, [open, plugin, input, flushDraft])
 
@@ -293,7 +313,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         errorDelayTimerRef.current = window.setTimeout(() => {
           errorDelayTimerRef.current = null
           setShowErrorScreen(true)
-        }, 360)
+        }, 180)
       }
     },
     []
@@ -390,6 +410,16 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         radixLegacy1024
           ? `#mode:legacy1024\n${text}`
           : text
+      if (isUnmodifiedBatch1OfficialExtension(targetPlugin)) {
+        const fastRes = runOfficialBatch1Fast(targetPlugin.id, effectiveInput)
+        if (fastRes) {
+          if (seq !== runSeqRef.current) return
+          setElapsedMs(Math.round(performance.now() - started))
+          applyExecResult(targetPlugin.id, version, fastRes, immediateError)
+          setRunning(false)
+          return
+        }
+      }
       if (targetPlugin.kind === 'script' && targetPlugin.scriptCode) {
         const controller = new AbortController()
         abortRef.current = controller
@@ -445,7 +475,11 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     const version = inputVersion
     const immediate = immediateRunRef.current || !input.trim()
     immediateRunRef.current = false
-    const delay = immediate ? 0 : plugin.kind === 'script' ? 280 : 180
+    const isFastNative =
+      plugin.kind !== 'script' ||
+      isUnmodifiedWaveBExtension(plugin) ||
+      isUnmodifiedBatch1OfficialExtension(plugin)
+    const delay = immediate ? 0 : isFastNative ? 45 : 100
     const timer = window.setTimeout(() => {
       void runPlugin(plugin, input, version, immediate)
     }, delay)
@@ -478,6 +512,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       waveBResult.views[0]
     )
   }, [waveBResult, waveBViewId])
+
+  const inputLineCount = useMemo(() => countTextLines(input), [input])
 
   const resolvedOutputText = useMemo(() => {
     if (isOfficialPassword) {
@@ -612,7 +648,6 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       setCopied(true)
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1300)
-      onToast?.('已复制插件转换结果', 'success')
     } catch {
       onToast?.('复制失败', 'error')
     }
@@ -1124,9 +1159,13 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 <textarea
                   ref={inputTextareaRef}
                   value={input}
-                  onChange={(e) => updateInput(e.target.value, false)}
+                  onChange={(e) => {
+                    const fromPaste = pastePendingRef.current
+                    pastePendingRef.current = false
+                    updateInput(e.target.value, fromPaste)
+                  }}
                   onPaste={() => {
-                    immediateRunRef.current = true
+                    pastePendingRef.current = true
                   }}
                   spellCheck={false}
                   placeholder={
@@ -1411,7 +1450,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           <div className="h-8 shrink-0 px-3.5 border-t border-separator/70 bg-window flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums overflow-hidden">
             <div className="flex items-center gap-2 min-w-0 overflow-hidden">
               <span className="shrink-0 whitespace-nowrap">
-                输入 {input.length.toLocaleString()} 字符 · {input ? input.split('\n').length : 0} 行
+                输入 {input.length.toLocaleString()} 字符 · {inputLineCount} 行
               </span>
               {!derived.isStale && effectiveExecForState.ok && (
                 <>

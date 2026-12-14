@@ -22,7 +22,7 @@ interface WorkerRunResponse {
 }
 
 const MAX_OUTPUT_CHARS = 2 * 1024 * 1024 // 2M chars hard cap to prevent OOM IPC clones
-const DEFAULT_IDLE_TERMINATE_MS = 30_000
+const DEFAULT_IDLE_TERMINATE_MS = 60_000
 
 /**
  * Self-contained inline worker executed in a dedicated Node worker_threads V8 isolate.
@@ -36,6 +36,66 @@ const vm = require('vm');
 
 if (!parentPort) {
   process.exit(1);
+}
+
+// Cache compiled vm.Script bytecode (LRU 16) while still executing every run inside
+// a brand-new zero-privilege vm.createContext sandbox.
+const COMPILED_SCRIPT_CACHE = new Map();
+const MAX_COMPILED_SCRIPTS = 16;
+
+function getCompiledScript(codeStr) {
+  let cached = COMPILED_SCRIPT_CACHE.get(codeStr);
+  if (cached) {
+    COMPILED_SCRIPT_CACHE.delete(codeStr);
+    COMPILED_SCRIPT_CACHE.set(codeStr, cached);
+    return cached;
+  }
+  const wrapped =
+    '"use strict";\\n' +
+    'const __mv_Str = String;\\n' +
+    'const __mv_input = __mv_Str(__mv_raw_input);\\n' +
+    'let __mv_info = "";\\n' +
+    'let __mv_err = "";\\n' +
+    'let __mv_meta = "";\\n' +
+    'const __mv_state = {\\n' +
+    '  text: __mv_input,\\n' +
+    '  fullText: __mv_input,\\n' +
+    '  selection: __mv_input,\\n' +
+    '  isSelection: false,\\n' +
+    '  insert(str) { this.text = __mv_Str(str ?? ""); },\\n' +
+    '  postInfo(msg) { __mv_info = __mv_Str(msg ?? "").slice(0, 500); },\\n' +
+    '  postError(msg) { __mv_err = __mv_Str(msg ?? "").slice(0, 1000); },\\n' +
+    '  postMeta(payload) {\\n' +
+    '    try {\\n' +
+    '      const s = typeof payload === "string" ? payload : JSON.stringify(payload);\\n' +
+    '      if (typeof s === "string" && s.length <= 524288) __mv_meta = s;\\n' +
+    '    } catch { /* ignore invalid meta */ }\\n' +
+    '  }\\n' +
+    '};\\n' +
+    codeStr +
+    '\\nlet __mv_out = "";\\n' +
+    'if (typeof main === "function") {\\n' +
+    '  const __mv_r = main(__mv_state);\\n' +
+    '  __mv_out = __mv_r !== undefined ? __mv_Str(__mv_r) : __mv_Str(__mv_state.text ?? "");\\n' +
+    '} else if (typeof transform === "function") {\\n' +
+    '  const __mv_r = transform(__mv_input, __mv_state);\\n' +
+    '  __mv_out = __mv_r !== undefined ? __mv_Str(__mv_r) : __mv_Str(__mv_state.text ?? "");\\n' +
+    '} else {\\n' +
+    '  throw new Error("脚本未导出 main(state) 或 transform(input) 函数");\\n' +
+    '}\\n' +
+    'const __mv_o = __mv_Str(__mv_out);\\n' +
+    'const __mv_i = __mv_Str(__mv_info);\\n' +
+    'const __mv_e = __mv_Str(__mv_err);\\n' +
+    'const __mv_m = __mv_Str(__mv_meta);\\n' +
+    '__mv_o.length + ":" + __mv_o + ":" + __mv_i.length + ":" + __mv_i + ":" + __mv_e.length + ":" + __mv_e + ":" + __mv_m.length + ":" + __mv_m;';
+
+  cached = new vm.Script(wrapped);
+  COMPILED_SCRIPT_CACHE.set(codeStr, cached);
+  if (COMPILED_SCRIPT_CACHE.size > MAX_COMPILED_SCRIPTS) {
+    const oldestKey = COMPILED_SCRIPT_CACHE.keys().next().value;
+    if (oldestKey !== undefined) COMPILED_SCRIPT_CACHE.delete(oldestKey);
+  }
+  return cached;
 }
 
 parentPort.on('message', (req) => {
@@ -52,50 +112,8 @@ parentPort.on('message', (req) => {
       microtaskMode: 'afterEvaluate'
     });
 
-    // Capture primitive String constructor before guest code runs and encode result via length-prefixed
-    // string concatenation (immune to guest overriding JSON.stringify / Object.prototype.toJSON and
-    // keeps all string coercion strictly inside vm.runInContext's timeout budget).
-    // Also avoid top-level \`input\`/\`state\` lexical declarations so user scripts can declare them freely.
-    const wrapped =
-      '"use strict";\\n' +
-      'const __mv_Str = String;\\n' +
-      'const __mv_input = __mv_Str(__mv_raw_input);\\n' +
-      'let __mv_info = "";\\n' +
-      'let __mv_err = "";\\n' +
-      'let __mv_meta = "";\\n' +
-      'const __mv_state = {\\n' +
-      '  text: __mv_input,\\n' +
-      '  fullText: __mv_input,\\n' +
-      '  selection: __mv_input,\\n' +
-      '  isSelection: false,\\n' +
-      '  insert(str) { this.text = __mv_Str(str ?? ""); },\\n' +
-      '  postInfo(msg) { __mv_info = __mv_Str(msg ?? "").slice(0, 500); },\\n' +
-      '  postError(msg) { __mv_err = __mv_Str(msg ?? "").slice(0, 1000); },\\n' +
-      '  postMeta(payload) {\\n' +
-      '    try {\\n' +
-      '      const s = typeof payload === "string" ? payload : JSON.stringify(payload);\\n' +
-      '      if (typeof s === "string" && s.length <= 524288) __mv_meta = s;\\n' +
-      '    } catch { /* ignore invalid meta */ }\\n' +
-      '  }\\n' +
-      '};\\n' +
-      String(code ?? '') +
-      '\\nlet __mv_out = "";\\n' +
-      'if (typeof main === "function") {\\n' +
-      '  const __mv_r = main(__mv_state);\\n' +
-      '  __mv_out = __mv_r !== undefined ? __mv_Str(__mv_r) : __mv_Str(__mv_state.text ?? "");\\n' +
-      '} else if (typeof transform === "function") {\\n' +
-      '  const __mv_r = transform(__mv_input, __mv_state);\\n' +
-      '  __mv_out = __mv_r !== undefined ? __mv_Str(__mv_r) : __mv_Str(__mv_state.text ?? "");\\n' +
-      '} else {\\n' +
-      '  throw new Error("脚本未导出 main(state) 或 transform(input) 函数");\\n' +
-      '}\\n' +
-      'const __mv_o = __mv_Str(__mv_out);\\n' +
-      'const __mv_i = __mv_Str(__mv_info);\\n' +
-      'const __mv_e = __mv_Str(__mv_err);\\n' +
-      'const __mv_m = __mv_Str(__mv_meta);\\n' +
-      '__mv_o.length + ":" + __mv_o + ":" + __mv_i.length + ":" + __mv_i + ":" + __mv_e.length + ":" + __mv_e + ":" + __mv_m.length + ":" + __mv_m;';
-
-    const encoded = vm.runInContext(wrapped, sandbox, {
+    const compiled = getCompiledScript(String(code ?? ''));
+    const encoded = compiled.runInContext(sandbox, {
       timeout: Math.max(50, Math.min(10000, Number(timeoutMs) || 2000)),
       breakOnSigint: true
     });

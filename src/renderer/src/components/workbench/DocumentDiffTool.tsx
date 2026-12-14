@@ -818,7 +818,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     setOldText(e.target.value)
                     setHasUserDraft(true)
                   }}
-                  placeholder="粘贴原文档文本，或拖入 .docx / .md / .txt 文件…"
+                  placeholder="粘贴原文本或拖入文档…"
                   spellCheck={false}
                 />
               </div>
@@ -869,7 +869,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     setNewText(e.target.value)
                     setHasUserDraft(true)
                   }}
-                  placeholder="粘贴新文档文本，或拖入 .docx / .md / .txt 文件…"
+                  placeholder="粘贴新文本或拖入文档…"
                   spellCheck={false}
                 />
               </div>

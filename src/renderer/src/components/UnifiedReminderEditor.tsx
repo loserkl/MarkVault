@@ -18,7 +18,7 @@ import type {
   ReminderMode,
   ReminderRepeatRule
 } from '@shared/types'
-import { parseNaturalReminderInput } from '@shared/naturalTime'
+import { formatNaturalIntervalSummary, parseNaturalReminderInput } from '@shared/naturalTime'
 import {
   clampIntervalMinutes,
   computeNextIntervalOccurrence,
@@ -611,6 +611,10 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
     let finalRemindAt = reminderMode === 'todo' ? null : effectiveRemindAt
     let finalRepeat: ReminderRepeatRule = reminderMode === 'scheduled' ? repeatRule : 'none'
     let finalIntervalMins = reminderMode === 'interval' ? parsedIntervalMinutes : null
+    let finalIntervalDays = intervalDays
+    let finalWinStart = resolvedWindow.startMin
+    let finalWinEnd = resolvedWindow.endMin
+    let finalAnchorAt = finalRemindAt
 
     // If user typed a natural-language phrase in todo mode without suppressing it, apply cleanly
     if (!editingItem && finalMode === 'todo' && !naturalSuppressedRef.current) {
@@ -619,8 +623,19 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
         finalTitle = parsed.cleanTitle
         finalMode = parsed.mode
         finalRemindAt = parsed.remindAt
+        finalAnchorAt = parsed.anchorAt ?? parsed.remindAt
         finalRepeat = parsed.mode === 'scheduled' ? parsed.repeatRule : 'none'
         finalIntervalMins = parsed.mode === 'interval' ? parsed.intervalMinutes : null
+        if (parsed.mode === 'interval') {
+          if (parsed.intervalDays) finalIntervalDays = parsed.intervalDays
+          if (parsed.windowStartMin !== undefined && parsed.windowEndMin !== undefined) {
+            finalWinStart = parsed.windowStartMin
+            finalWinEnd = parsed.windowEndMin
+          } else if (parsed.startLabel) {
+            finalWinStart = null
+            finalWinEnd = null
+          }
+        }
       }
     }
 
@@ -631,10 +646,10 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
       remindAt: finalMode === 'todo' ? null : finalRemindAt,
       repeatRule: finalMode === 'scheduled' && finalRemindAt ? finalRepeat : 'none',
       intervalMinutes: finalMode === 'interval' ? finalIntervalMins : null,
-      intervalDays: finalMode === 'interval' ? intervalDays : 'daily',
-      windowStartMin: finalMode === 'interval' ? resolvedWindow.startMin : null,
-      windowEndMin: finalMode === 'interval' ? resolvedWindow.endMin : null,
-      anchorAt: finalMode === 'interval' ? finalRemindAt : null,
+      intervalDays: finalMode === 'interval' ? finalIntervalDays : 'daily',
+      windowStartMin: finalMode === 'interval' ? finalWinStart : null,
+      windowEndMin: finalMode === 'interval' ? finalWinEnd : null,
+      anchorAt: finalMode === 'interval' ? finalAnchorAt : null,
       priority,
       noteId: editingItem ? editingItem.noteId : linkNote && activeNoteId ? activeNoteId : null
     })
@@ -738,7 +753,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
               <Sparkles size={13} strokeWidth={1.75} className="shrink-0" />
               <span className="truncate">
                 {naturalHint.mode === 'interval'
-                  ? `识别到间隔提醒：每隔 ${naturalHint.intervalMinutes} 分钟`
+                  ? `识别到间隔：${formatNaturalIntervalSummary(naturalHint)}`
                   : `识别到时间：${naturalHint.remindAt ? `${formatDateDisplay(naturalHint.remindAt, nowTick)} ${formatClockFromDate(new Date(naturalHint.remindAt))}` : ''}`}
               </span>
             </span>
@@ -751,7 +766,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
       <SegmentedControl
         fullWidth
         size="md"
-        aria-label="提醒模式"
+        label="提醒模式"
         value={reminderMode}
         options={[
           { value: 'todo', label: '仅待办' },
@@ -777,7 +792,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
             <TextArea
               rows={5}
               aria-label="备注（可选）"
-              placeholder="补充待办细节、步骤或参考信息（可选）…"
+              placeholder="添加备注（选填）…"
               disabled={saving}
               value={detail}
               onChange={(e) => {

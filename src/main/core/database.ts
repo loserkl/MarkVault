@@ -5017,14 +5017,40 @@ flowchart LR
   }
 
   private findDailyNoteRow(dateKey: string): NoteRow | undefined {
+    const standardTitle = formatDailyNoteTitle(dateKey)
+    // Prefer notes explicitly inside the 日常日记 folder or tagged 日记 so unrelated docs like
+    // "2026-12-14 上线记录" never hijack today's diary or pollute Widget memos.
+    const taggedOrFolderRow = this.db
+      .prepare(
+        `SELECT n.* FROM notes n
+         LEFT JOIN folders f ON f.id = n.folder_id AND f.is_deleted = 0
+         WHERE n.is_deleted = 0
+           AND (n.title = ? OR n.title = ? OR n.title LIKE ?)
+           AND (
+             f.name = '日常日记'
+             OR EXISTS (
+               SELECT 1 FROM note_tags nt
+               JOIN tags t ON t.id = nt.tag_id AND t.is_deleted = 0
+               WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.name = '日记'
+             )
+           )
+         ORDER BY
+           CASE WHEN n.title = ? OR n.title = ? THEN 0 ELSE 1 END ASC,
+           n.updated_at DESC
+         LIMIT 1`
+      )
+      .get(dateKey, standardTitle, `${dateKey} %`, standardTitle, dateKey) as NoteRow | undefined
+    if (taggedOrFolderRow) return taggedOrFolderRow
+
+    // Fallback: match exact daily note title even if the user moved it out of 日常日记
     return this.db
       .prepare(
         `SELECT * FROM notes
-         WHERE is_deleted = 0 AND (title = ? OR title LIKE ?)
+         WHERE is_deleted = 0 AND (title = ? OR title = ?)
          ORDER BY updated_at DESC
          LIMIT 1`
       )
-      .get(dateKey, `${dateKey} %`) as NoteRow | undefined
+      .get(standardTitle, dateKey) as NoteRow | undefined
   }
 
   public openOrCreateDailyNote(dateKey?: string): { note: Note; created: boolean } {
@@ -5267,38 +5293,46 @@ flowchart LR
     }
   }
 
-  public listNoteTasks(options?: { includeDone?: boolean; limit?: number }): NoteTaskItem[] {
+  public listNoteTasks(options?: {
+    includeDone?: boolean
+    limit?: number
+    scope?: 'all' | 'today-daily'
+    excludeNoteIds?: string[]
+  }): NoteTaskItem[] {
     const includeDone = options?.includeDone ?? false
     const limit = Math.max(1, Math.min(500, options?.limit ?? 300))
+    const scope = options?.scope ?? 'all'
+    const excludedIds = new Set(
+      (options?.excludeNoteIds ?? []).filter((id): id is string => typeof id === 'string' && id.length > 0)
+    )
 
-    const sql = includeDone
-      ? `SELECT id, title, folder_id, content_md, updated_at FROM notes
-         WHERE is_deleted = 0 AND is_locked = 0
-           AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%- [x] %' OR content_md LIKE '%- [X] %' OR content_md LIKE '%* [ ] %' OR content_md LIKE '%* [x] %')
-         ORDER BY updated_at DESC LIMIT 200`
-      : `SELECT id, title, folder_id, content_md, updated_at FROM notes
-         WHERE is_deleted = 0 AND is_locked = 0
-           AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%* [ ] %')
-         ORDER BY updated_at DESC LIMIT 200`
-
-    // Stream row-by-row via iterate() and stop immediately once `limit` tasks are collected
-    const tasks: NoteTaskItem[] = []
-    for (const row of this.prep(sql).iterate() as Iterable<{
-      id: string
-      title: string
-      folder_id: string | null
-      content_md: string
-      updated_at: number
-    }>) {
+    const collectFromNote = (
+      row: { id: string; title: string; folder_id: string | null; content_md: string; updated_at: number },
+      tasks: NoteTaskItem[]
+    ): boolean => {
+      if (excludedIds.has(row.id)) return false
       const lines = (row.content_md || '').split('\n')
-      let inFence = false
+      let fenceChar: '`' | '~' | null = null
+      let fenceLen = 0
       for (let i = 0; i < lines.length; i++) {
         const trimmed = lines[i].trim()
-        if (/^(`{3,}|~{3,})/.test(trimmed)) {
-          inFence = !inFence
-          continue
+        const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed)
+        if (fenceMatch) {
+          const ch = fenceMatch[1][0] as '`' | '~'
+          const len = fenceMatch[1].length
+          const rest = fenceMatch[2].trim()
+          if (fenceChar === null) {
+            fenceChar = ch
+            fenceLen = len
+            continue
+          }
+          if (ch === fenceChar && len >= fenceLen && rest === '') {
+            fenceChar = null
+            fenceLen = 0
+            continue
+          }
         }
-        if (inFence) continue
+        if (fenceChar !== null) continue
         const m = /^[-*]\s+\[([ xX])\]\s+(.+)$/.exec(trimmed)
         if (!m) continue
         const checked = m[1].toLowerCase() === 'x'
@@ -5312,8 +5346,57 @@ flowchart LR
           checked,
           updatedAt: row.updated_at
         })
-        if (tasks.length >= limit) return tasks
+        if (tasks.length >= limit) return true
       }
+      return false
+    }
+
+    const tasks: NoteTaskItem[] = []
+
+    if (scope === 'today-daily') {
+      const todayRow = this.findDailyNoteRow(formatLocalDateKey(Date.now()))
+      if (!todayRow || todayRow.is_locked) return []
+      collectFromNote(todayRow, tasks)
+      return tasks
+    }
+
+    // Automatically exclude custom templates (我的模板 / #模板) and seeded welcome guide note
+    // so instructional/template checkboxes never leak into active todo lists.
+    const sql = includeDone
+      ? `SELECT n.id, n.title, n.folder_id, n.content_md, n.updated_at FROM notes n
+         LEFT JOIN folders f ON f.id = n.folder_id AND f.is_deleted = 0
+         WHERE n.is_deleted = 0 AND n.is_locked = 0
+           AND COALESCE(f.name, '') != '我的模板'
+           AND NOT (n.title = '欢迎使用 MarkVault' AND COALESCE(f.name, '') = '快速开始')
+           AND NOT EXISTS (
+             SELECT 1 FROM note_tags nt
+             JOIN tags t ON t.id = nt.tag_id AND t.is_deleted = 0
+             WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.name = '模板'
+           )
+           AND (n.content_md LIKE '%- [ ] %' OR n.content_md LIKE '%- [x] %' OR n.content_md LIKE '%- [X] %' OR n.content_md LIKE '%* [ ] %' OR n.content_md LIKE '%* [x] %')
+         ORDER BY n.updated_at DESC LIMIT 200`
+      : `SELECT n.id, n.title, n.folder_id, n.content_md, n.updated_at FROM notes n
+         LEFT JOIN folders f ON f.id = n.folder_id AND f.is_deleted = 0
+         WHERE n.is_deleted = 0 AND n.is_locked = 0
+           AND COALESCE(f.name, '') != '我的模板'
+           AND NOT (n.title = '欢迎使用 MarkVault' AND COALESCE(f.name, '') = '快速开始')
+           AND NOT EXISTS (
+             SELECT 1 FROM note_tags nt
+             JOIN tags t ON t.id = nt.tag_id AND t.is_deleted = 0
+             WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.name = '模板'
+           )
+           AND (n.content_md LIKE '%- [ ] %' OR n.content_md LIKE '%* [ ] %')
+         ORDER BY n.updated_at DESC LIMIT 200`
+
+    // Stream row-by-row via iterate() and stop immediately once `limit` tasks are collected
+    for (const row of this.prep(sql).iterate() as Iterable<{
+      id: string
+      title: string
+      folder_id: string | null
+      content_md: string
+      updated_at: number
+    }>) {
+      if (collectFromNote(row, tasks)) return tasks
     }
     return tasks
   }
@@ -5630,15 +5713,58 @@ function insertMemoIntoDailyMarkdown(md: string, bulletLine: string): string {
 }
 
 function parseDailyMemos(md: string): DailyMemoEntry[] {
+  const rawLines = md.split(/\r?\n/)
+  const hasMemoHeading = rawLines.some((l) => /^##\s+闪念记录\s*$/.test(l.trim()))
   const memos: DailyMemoEntry[] = []
   let current: { time: string; lines: string[] } | undefined
-  for (const line of [...md.split(/\r?\n/), '']) {
+  let inMemoSection = !hasMemoHeading
+  let fenceChar: '`' | '~' | null = null
+  let fenceLen = 0
+
+  const flush = () => {
+    if (current) {
+      memos.push({ time: current.time, text: current.lines.join('\n') })
+      current = undefined
+    }
+  }
+
+  for (const line of [...rawLines, '']) {
+    const trimmed = line.trim()
+    const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed)
+    if (fenceMatch) {
+      const ch = fenceMatch[1][0] as '`' | '~'
+      const len = fenceMatch[1].length
+      const rest = fenceMatch[2].trim()
+      if (fenceChar === null) {
+        flush()
+        fenceChar = ch
+        fenceLen = len
+        continue
+      }
+      if (ch === fenceChar && len >= fenceLen && rest === '') {
+        fenceChar = null
+        fenceLen = 0
+        continue
+      }
+    }
+    if (fenceChar !== null) continue
+
+    if (hasMemoHeading && /^##\s+/.test(trimmed)) {
+      flush()
+      inMemoSection = /^##\s+闪念记录\s*$/.test(trimmed)
+      continue
+    }
+    if (!inMemoSection) continue
+
     if (current && line.startsWith('  ')) {
       current.lines.push(line.slice(2))
       continue
     }
-    if (current) memos.push({ time: current.time, text: current.lines.join('\n') })
-    const m = /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/.exec(line.trim())
+    flush()
+    const re = hasMemoHeading
+      ? /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/
+      : /^[-*]\s+\*\*(\d{2}:\d{2})\*\*\s+(.+)$/
+    const m = re.exec(trimmed)
     current = m ? { time: m[1], lines: [m[2]] } : undefined
   }
   return memos.reverse()

@@ -813,7 +813,7 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
       {pluginId === 'web.youdao-translate' && (
         <div className="space-y-2">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <textarea rows={3} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="原文（自动带入笔记选区或手动粘贴）…" className="p-2 rounded-md border border-separator bg-window text-primary resize-none focus:outline-none focus:border-accent" />
+            <textarea rows={3} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="输入或粘贴原文…" className="p-2 rounded-md border border-separator bg-window text-primary resize-none focus:outline-none focus:border-accent" />
             <textarea rows={3} value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="粘贴译文…" className="p-2 rounded-md border border-separator bg-window text-primary resize-none focus:outline-none focus:border-accent" />
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -978,7 +978,7 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
             </Select>
             <input type="text" value={urlInput} onChange={(e) => setUrlInput(e.target.value)} placeholder="小节链接（将写在代码块外）…" className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent" />
           </div>
-          <textarea rows={2} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴速查命令片段（仅保存，绝不执行）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
+          <textarea rows={2} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴命令片段…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
         </div>
       )}
 
@@ -1025,8 +1025,8 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
       {pluginId === 'web.unicode-lookup' && (
         <div className="space-y-2">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input type="text" value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴待检查字符（支持空格、不换行空格、组合字符）…" className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent" />
-            <input type="text" value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="补充查到的字符官方名称（可选）…" className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent" />
+            <input type="text" value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴待查字符…" className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent" />
+            <input type="text" value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="字符名称（选填）" className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent" />
           </div>
           <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
             <Checkbox checked={flagA} onChange={(e) => setFlagA(e.target.checked)} />
@@ -1051,7 +1051,7 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
             <input type="text" value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="图标名称，如 folder-open" className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent" />
             <input type="text" value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="设计用途，如 打开文件夹" className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent" />
           </div>
-          <textarea rows={2} value={textC} onChange={(e) => setTextC(e.target.value)} placeholder="粘贴 SVG 源码（可选，以代码块保存）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
+          <textarea rows={2} value={textC} onChange={(e) => setTextC(e.target.value)} placeholder="粘贴 SVG 源码（选填）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
           <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => primaryFileRef.current?.click()}>
             {primaryFile ? `预览文件：${primaryFile.displayName}` : '选择本地预览文件（可选）'}
           </Button>
@@ -1061,7 +1061,7 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
       {pluginId === 'web.cyberchef' && (
         <div className="space-y-2">
           <textarea rows={2} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="操作步骤与参数，如 To Base64 (Standard)…" className="w-full p-2 rounded-md border border-separator bg-window text-primary resize-none focus:outline-none focus:border-accent" />
-          <textarea rows={2} value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="选定结果摘要（可选，留空则仅保存步骤）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
+          <textarea rows={2} value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="结果摘要（选填）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
           <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
             <Checkbox checked={flagB} onChange={(e) => setFlagB(e.target.checked)} />
             <span>附带分享链接（默认仅附站点首页，避免携带原始输入）</span>
@@ -1155,14 +1155,14 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
 
       {pluginId === 'web.sqlime' && (
         <div className="space-y-2">
-          <textarea rows={2} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴 SQLite 查询语句（宿主不执行查询）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
+          <textarea rows={2} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴 SQL 查询语句…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
           <textarea rows={2} value={textB} onChange={(e) => setTextB(e.target.value)} placeholder="可选：表结构 DDL…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
           <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
             <Checkbox checked={flagA} onChange={(e) => setFlagA(e.target.checked)} />
             <span>附带查询结果表</span>
           </label>
           {flagA && (
-            <textarea rows={2} value={textC} onChange={(e) => setTextC(e.target.value)} placeholder="粘贴结果行（制表符、逗号或竖线分隔）…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
+            <textarea rows={2} value={textC} onChange={(e) => setTextC(e.target.value)} placeholder="粘贴结果行…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
           )}
         </div>
       )}
@@ -1174,7 +1174,7 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
             <option value="csv">CSV 代码块</option>
             <option value="latex">LaTeX 源码块</option>
           </Select>
-          <textarea rows={3} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴 TableConvert 转换后的表格输出…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
+          <textarea rows={3} value={textA} onChange={(e) => setTextA(e.target.value)} placeholder="粘贴转换后的表格…" className="w-full p-2 rounded-md border border-separator bg-window font-mono text-primary resize-none focus:outline-none focus:border-accent" />
         </div>
       )}
 
@@ -1199,7 +1199,7 @@ export const WebToolActionDrawer: React.FC<WebToolActionDrawerProps> = ({
         <div className="space-y-2">
           <input ref={primaryFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pickFile('primary', e)} />
           <div className="flex flex-wrap items-center gap-2">
-            <input type="text" value={textC} onChange={(e) => setTextC(e.target.value)} placeholder="确认的分享作品链接（留空则仅保存离线样例）…" className="flex-1 min-w-[180px] h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent" />
+            <input type="text" value={textC} onChange={(e) => setTextC(e.target.value)} placeholder="分享链接（选填）…" className="flex-1 min-w-[180px] h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent" />
             <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => primaryFileRef.current?.click()}>
               {primaryFile ? `预览图：${primaryFile.displayName}` : '选择预览图（可选）'}
             </Button>

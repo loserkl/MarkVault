@@ -2974,7 +2974,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         label="档案名称"
                         value={aiProfileName}
                         onChange={(e) => setAiProfileName(e.target.value)}
-                        placeholder="例如：DeepSeek 写作 / 本地 Ollama / Claude 深度分析"
+                        placeholder="例如：DeepSeek / 本地 Ollama"
                       />
                       <div data-guide-target="ai-provider-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {AI_PROVIDER_PRESETS.map((preset) => {
@@ -3085,7 +3085,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               label: m.id,
                               hint: m.ownedBy
                             }))}
-                            placeholder="点击从自动获取的列表中选择模型…"
+                            placeholder="选择模型…"
                             menuWidthClass="w-80"
                             onChange={(val) => {
                               setAiCfg({ ...aiCfg, model: val })
@@ -3313,7 +3313,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         rows={3}
                         value={aiCfg.systemPrompt}
                         onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
-                        placeholder="设定 AI 写作助手的语言风格与回答准则…"
+                        placeholder="自定义 AI 回答风格（选填）…"
                         className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
                       />
                     </div>
@@ -3631,7 +3631,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             void handleSaveCustomFeed(customFeedInput, true)
                           }
                         }}
-                        placeholder="粘贴作者提供的 http:// 或 https:// 更新链接"
+                        placeholder="粘贴更新链接 (https://…)"
                       />
                       <div className="flex items-center justify-end gap-2">
                         {updatePrefs.customFeedUrl && (

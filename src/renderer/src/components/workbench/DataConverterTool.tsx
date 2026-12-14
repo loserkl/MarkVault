@@ -190,40 +190,46 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
     }
   }
 
+  const pasteImmediateRef = useRef(false)
   useEffect(() => {
     if (!autoConvert || sourceText.length > 100_000) return
+    const delay = pasteImmediateRef.current ? 0 : 80
+    pasteImmediateRef.current = false
     const timer = window.setTimeout(() => {
       void runConvert()
-    }, 180)
+    }, delay)
     return () => window.clearTimeout(timer)
   }, [sourceText, sourceFormat, targetFormat, autoConvert, jsonIndent, sortKeys, flatten, csvDelimiter, xmlRoot, xmlItem])
 
-  const previewTable = useMemo<{ headers: string[]; rows: DataRow[]; totalRows: number } | null>(() => {
+  const normalizedRows = useMemo<DataRow[] | null>(() => {
     if (parsedPreview === null) return null
     try {
       const raw = asDataRows(unwrapTabularRecords(parsedPreview))
-      const rows = flatten ? flattenDataRows(raw) : raw
-      const headers = rowHeaders(rows)
-      if (!rows.length || !headers.length) return null
-      return { headers, rows: rows.slice(0, 300), totalRows: rows.length }
+      return raw.length > 0 ? (flatten ? flattenDataRows(raw) : raw) : null
     } catch {
       return null
     }
   }, [parsedPreview, flatten])
 
+  const previewTable = useMemo<{ headers: string[]; rows: DataRow[]; totalRows: number } | null>(() => {
+    if (!normalizedRows) return null
+    const headers = rowHeaders(normalizedRows)
+    if (!headers.length) return null
+    return { headers, rows: normalizedRows.slice(0, 300), totalRows: normalizedRows.length }
+  }, [normalizedRows])
+
   const conversionDiff = useMemo(() => {
     if (parsedPreview === null) return { issues: [], summary: '请先执行转换后核对差异' }
+    if (!normalizedRows) return { issues: [], summary: '当前数据结构非表格行数组，无需行列差异核对' }
     try {
-      const raw = asDataRows(unwrapTabularRecords(parsedPreview))
-      const rows = flatten ? flattenDataRows(raw) : raw
       return inspectDataConversionDiff({
-        sourceRows: rows as Array<Record<string, unknown>>,
+        sourceRows: normalizedRows as Array<Record<string, unknown>>,
         targetFormat
       })
     } catch {
       return { issues: [], summary: '当前数据结构非表格行数组，无需行列差异核对' }
     }
-  }, [parsedPreview, flatten, targetFormat])
+  }, [parsedPreview, normalizedRows, targetFormat])
 
   const handleFile = async (file: File, sheetIdx = 0) => {
     setError('')
@@ -338,12 +344,13 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           setFileInfo('')
         }}
         onPaste={(e) => {
+          pasteImmediateRef.current = true
           const pasted = e.clipboardData.getData('text')
           if (!sourceText.trim() && pasted.trim()) {
             setSourceFormat(detectDataFormat(pasted))
           }
         }}
-        placeholder="粘贴 JSON / YAML / XML / CSV / TSV / Markdown 表格，或拖入 .xlsx 文件…"
+        placeholder="粘贴数据或拖入 .xlsx 文件…"
         spellCheck={false}
       />
     </div>

@@ -1755,7 +1755,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                 className="flex-1 min-w-0 h-8 px-3 bg-transparent font-mono text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
                 aria-label="请求地址"
                 maxLength={8192}
-                placeholder="https://api.example.com/path（支持 {{baseUrl}} 变量与直接粘贴 cURL）"
+                placeholder="输入 URL 或粘贴 cURL"
                 value={activeTab.url}
                 onChange={(e) => patchTab({ url: e.target.value, error: '' })}
                 onPaste={(e) => {

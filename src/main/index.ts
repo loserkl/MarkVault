@@ -5814,12 +5814,23 @@ function registerIpcHandlers(): void {
     return { ...res, note: redactNoteIfLocked(res.note)! }
   })
 
-  handle('widget:get-data', () => {
+  handle('widget:get-data', (_e, options?: { noteTaskScope?: 'off' | 'today' | 'all'; excludeNoteIds?: string[] }) => {
     const db = activeDb
+    const scope = options?.noteTaskScope ?? 'today'
+    const excludeNoteIds = Array.isArray(options?.excludeNoteIds) ? options.excludeNoteIds : undefined
+    const noteTasks =
+      !db || scope === 'off'
+        ? []
+        : db.listNoteTasks({
+            includeDone: false,
+            limit: 30,
+            scope: scope === 'all' ? 'all' : 'today-daily',
+            excludeNoteIds
+          })
     return {
       vaultPath: db?.paths.root ?? null,
       reminders: db?.listReminders({ includeDone: true }) ?? [],
-      noteTasks: db?.listNoteTasks({ includeDone: false, limit: 30 }) ?? [],
+      noteTasks,
       summary: db?.getDailySummary(undefined, lockSessionUnlocked) ?? null
     }
   })

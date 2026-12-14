@@ -198,7 +198,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
                 controlSize="sm"
                 value={pattern}
                 onChange={(e) => setPattern(e.target.value)}
-                placeholder="输入正则表达式（无需首尾 /）"
+                placeholder="输入正则表达式"
                 className="font-mono"
               />
             </div>
@@ -333,7 +333,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
               value={sampleText}
               onChange={(e) => setSampleText(e.target.value)}
               spellCheck={false}
-              placeholder="粘贴需要验证匹配的文本或日志…"
+              placeholder="粘贴待匹配文本…"
               className={`${workbenchFlushEditorClass} max-h-[45%] border-b border-separator/70`}
             />
             <PaneHeader

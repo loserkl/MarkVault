@@ -491,6 +491,13 @@ export interface DailySummary {
   completedTodayCount: number
 }
 
+export type WidgetNoteTaskScope = 'off' | 'today' | 'all'
+
+export interface WidgetDataOptions {
+  noteTaskScope?: WidgetNoteTaskScope
+  excludeNoteIds?: string[]
+}
+
 export interface WidgetData {
   vaultPath: string | null
   reminders: ReminderItem[]

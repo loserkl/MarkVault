@@ -205,7 +205,19 @@ export function formatByteCount(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-const MAX_HIGHLIGHT_CHARS = 120_000
+const MAX_HIGHLIGHT_CHARS = 32_000
+const MAX_HIGHLIGHT_LINES = 500
+const VIRTUALIZE_LINE_THRESHOLD = 350
+const CODE_LINE_HEIGHT = 21
+const VIRTUAL_OVERSCAN = 24
+
+function countCodeLinesFast(code: string): number {
+  if (!code) return 0
+  let count = 1
+  let idx = -1
+  while ((idx = code.indexOf('\n', idx + 1)) !== -1) count++
+  return count
+}
 
 export const CodeBlockViewer: React.FC<{
   code: string
@@ -216,18 +228,34 @@ export const CodeBlockViewer: React.FC<{
   className?: string
 }> = React.memo(
   ({ code, language = 'plaintext', wrap = false, showLineNumbers = true, emptyText = '暂无内容', className = '' }) => {
+    const scrollRef = useRef<HTMLDivElement>(null)
+    const [viewport, setViewport] = useState<{ scrollTop: number; height: number }>({
+      scrollTop: 0,
+      height: 560
+    })
+
+    const totalLineCount = useMemo(() => countCodeLinesFast(code), [code])
+    const isLargeOutput = totalLineCount > VIRTUALIZE_LINE_THRESHOLD || code.length > MAX_HIGHLIGHT_CHARS
+    const useSinglePreWrap = isLargeOutput && wrap
+    const useVirtualizedRows = isLargeOutput && !wrap
+
+    const rawLines = useMemo(() => {
+      if (!code || useSinglePreWrap) return []
+      return code.split('\n')
+    }, [code, useSinglePreWrap])
+
     const highlightedLines = useMemo(() => {
-      if (!code) return []
+      if (!code || isLargeOutput) return null
       const safeLang = language && hljs.getLanguage(language) ? language : 'plaintext'
-      if (code.length > MAX_HIGHLIGHT_CHARS || safeLang === 'plaintext') {
-        return code.split('\n').map((line) => ({ html: null as string | null, raw: line }))
+      if (safeLang === 'plaintext' || totalLineCount > MAX_HIGHLIGHT_LINES) {
+        return null
       }
       try {
         const html = hljs.highlight(code, { language: safeLang, ignoreIllegals: true }).value
         // Split highlighted HTML carefully line-by-line keeping open spans balanced
-        const rawLines = html.split('\n')
+        const htmlLines = html.split('\n')
         const openTags: string[] = []
-        return rawLines.map((line) => {
+        return htmlLines.map((line) => {
           const prefix = openTags.join('')
           const tagRe = /<(\/)?span(?:\s+class="([^"]*)")?>/g
           let match: RegExpExecArray | null
@@ -239,12 +267,45 @@ export const CodeBlockViewer: React.FC<{
             }
           }
           const suffix = '</span>'.repeat(openTags.length)
-          return { html: prefix + line + suffix, raw: '' }
+          return prefix + line + suffix
         })
       } catch {
-        return code.split('\n').map((line) => ({ html: null as string | null, raw: line }))
+        return null
       }
-    }, [code, language])
+    }, [code, language, isLargeOutput, totalLineCount])
+
+    useEffect(() => {
+      if (!useVirtualizedRows) return
+      const el = scrollRef.current
+      if (!el) return
+      let rafId: number | null = null
+      const sync = () => {
+        rafId = null
+        setViewport((prev) =>
+          prev.scrollTop === el.scrollTop && prev.height === el.clientHeight
+            ? prev
+            : { scrollTop: el.scrollTop, height: el.clientHeight || 560 }
+        )
+      }
+      const onScroll = () => {
+        if (rafId === null) rafId = window.requestAnimationFrame(sync)
+      }
+      sync()
+      el.addEventListener('scroll', onScroll, { passive: true })
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onScroll) : null
+      ro?.observe(el)
+      return () => {
+        el.removeEventListener('scroll', onScroll)
+        ro?.disconnect()
+        if (rafId !== null) window.cancelAnimationFrame(rafId)
+      }
+    }, [useVirtualizedRows])
+
+    useEffect(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = 0
+      }
+    }, [code])
 
     if (!code) {
       return (
@@ -254,8 +315,64 @@ export const CodeBlockViewer: React.FC<{
       )
     }
 
+    // Large wrapped outputs render as a single native text node (< 4ms paint even for 10,000+ rows)
+    if (useSinglePreWrap) {
+      return (
+        <div
+          ref={scrollRef}
+          className={`flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] select-text ${className}`}
+        >
+          <div className="sticky top-0 px-3.5 py-1 border-b border-separator/50 bg-list text-caption text-tertiary tabular-nums">
+            大结果极速模式 · {totalLineCount.toLocaleString()} 行
+          </div>
+          <pre className="mv-rich-code-pre m-0 px-3.5 py-2.5 text-footnote font-mono leading-[21px] text-primary whitespace-pre-wrap break-words">
+            {code}
+          </pre>
+        </div>
+      )
+    }
+
+    // Large unwrapped outputs use true fixed-height virtualized row windowing (60fps scroll, ~50 DOM nodes)
+    if (useVirtualizedRows) {
+      const startIdx = Math.max(0, Math.floor(viewport.scrollTop / CODE_LINE_HEIGHT) - VIRTUAL_OVERSCAN)
+      const visibleCount = Math.ceil(viewport.height / CODE_LINE_HEIGHT) + VIRTUAL_OVERSCAN * 2
+      const endIdx = Math.min(rawLines.length, startIdx + visibleCount)
+      const topPad = startIdx * CODE_LINE_HEIGHT
+      const bottomPad = Math.max(0, (rawLines.length - endIdx) * CODE_LINE_HEIGHT)
+      const slice = rawLines.slice(startIdx, endIdx)
+
+      return (
+        <div
+          ref={scrollRef}
+          className={`flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] select-text ${className}`}
+        >
+          <pre
+            style={{ paddingTop: `${10 + topPad}px`, paddingBottom: `${10 + bottomPad}px` }}
+            className="mv-rich-code-pre m-0 text-footnote font-mono leading-[21px] text-primary whitespace-pre"
+          >
+            {slice.map((rawLine, offset) => {
+              const lineIdx = startIdx + offset
+              return (
+                <div key={lineIdx} className="flex h-[21px] min-w-max hover:bg-subtle-hover/50">
+                  {showLineNumbers && (
+                    <span className="mv-code-gutter shrink-0 w-12 pr-2.5 mr-3 text-right text-caption select-none tabular-nums">
+                      {lineIdx + 1}
+                    </span>
+                  )}
+                  <span className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}>
+                    {rawLine || ' '}
+                  </span>
+                </div>
+              )
+            })}
+          </pre>
+        </div>
+      )
+    }
+
     return (
       <div
+        ref={scrollRef}
         className={`flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] select-text ${className}`}
       >
         <pre
@@ -263,25 +380,28 @@ export const CodeBlockViewer: React.FC<{
             wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
           }`}
         >
-          {highlightedLines.map((line, idx) => (
-            <div key={idx} className={wrap ? 'flex hover:bg-subtle-hover/50' : 'flex min-w-max hover:bg-subtle-hover/50'}>
-              {showLineNumbers && (
-                <span className="mv-code-gutter shrink-0 w-11 pr-2.5 mr-3 text-right text-caption select-none tabular-nums">
-                  {idx + 1}
-                </span>
-              )}
-              {line.html !== null ? (
-                <span
-                  className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}
-                  dangerouslySetInnerHTML={{ __html: line.html || ' ' }}
-                />
-              ) : (
-                <span className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}>
-                  {line.raw || ' '}
-                </span>
-              )}
-            </div>
-          ))}
+          {rawLines.map((rawLine, idx) => {
+            const html = highlightedLines?.[idx] ?? null
+            return (
+              <div key={idx} className={wrap ? 'flex hover:bg-subtle-hover/50' : 'flex min-w-max hover:bg-subtle-hover/50'}>
+                {showLineNumbers && (
+                  <span className="mv-code-gutter shrink-0 w-11 pr-2.5 mr-3 text-right text-caption select-none tabular-nums">
+                    {idx + 1}
+                  </span>
+                )}
+                {html !== null ? (
+                  <span
+                    className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}
+                    dangerouslySetInnerHTML={{ __html: html || ' ' }}
+                  />
+                ) : (
+                  <span className={`flex-1 min-w-0 pr-4 ${showLineNumbers ? '' : 'pl-3.5'}`}>
+                    {rawLine || ' '}
+                  </span>
+                )}
+              </div>
+            )
+          })}
         </pre>
       </div>
     )

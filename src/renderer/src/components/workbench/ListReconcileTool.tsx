@@ -243,7 +243,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
                   value={left}
                   onChange={(e) => setLeft(e.target.value)}
                   spellCheck={false}
-                  placeholder="每行一项（支持直接从 Excel 单列粘贴）…"
+                  placeholder="每行一项，支持粘贴 Excel 列"
                   className={workbenchFlushEditorClass}
                 />
               </div>
@@ -276,7 +276,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
                   value={right}
                   onChange={(e) => setRight(e.target.value)}
                   spellCheck={false}
-                  placeholder="每行一项（支持直接从 Excel 单列粘贴）…"
+                  placeholder="每行一项，支持粘贴 Excel 列"
                   className={workbenchFlushEditorClass}
                 />
               </div>

@@ -446,7 +446,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
               <TextField
                 value={currentTask}
                 onChange={(e) => setCurrentTask(e.target.value)}
-                placeholder="写下此刻要专注的一件事（例如：完成接口联调与文档整理）"
+                placeholder="此刻要专注做什么…"
                 className="w-full"
               />
               {vaultNotes.length > 0 && (

@@ -441,7 +441,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
               })
             }
           }}
-          placeholder="输入 Mermaid 语法，实时渲染右侧画布…"
+          placeholder="输入 Mermaid 代码…"
           spellCheck={false}
         />
       </div>

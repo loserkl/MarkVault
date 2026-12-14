@@ -574,7 +574,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
           {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
-          <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { enterGuardRef.current.cancel(); setQuery(event.target.value); setActiveIndex(0) }}/>
+          <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜笔记或命令，#标签 /目录" value={query} onChange={(event) => { enterGuardRef.current.cancel(); setQuery(event.target.value); setActiveIndex(0) }}/>
           <div className="hidden max-w-[38%] shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
           {query && (
             <>

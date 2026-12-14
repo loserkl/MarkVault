@@ -336,7 +336,7 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="粘贴任意多行文本、字段名、日志或列表，点击上方工具一键清洗…"
+              placeholder="粘贴待处理文本…"
               className={workbenchFlushEditorClass}
             />
           </div>

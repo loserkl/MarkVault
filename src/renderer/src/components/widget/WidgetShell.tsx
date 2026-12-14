@@ -62,6 +62,7 @@ export function WidgetShell() {
   const [savingQuick, setSavingQuick] = useState(false)
   const [savingMemo, setSavingMemo] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
+  const savingDraftRef = useRef(false)
   const [draft, setDraft] = useState<ReminderDraft | null>(null)
   const quickInput = useRef<HTMLInputElement>(null)
   const pendingQuickFocus = useRef(false)
@@ -127,6 +128,8 @@ export function WidgetShell() {
     }
   }), [claimWidgetAction, quickAddFromMini, chooseTab, togglePinned, draft, compact, setCompact])
   const saveDraft = async (payload: ReminderDraftSavePayload) => {
+    if (savingDraftRef.current) return
+    savingDraftRef.current = true
     setSavingDraft(true)
     try {
       if (draft?.item) await window.api.updateReminder(draft.item.id, payload, vaultPath ?? undefined)
@@ -146,6 +149,7 @@ export function WidgetShell() {
       await reload()
       toast({ kind: 'success', message: draft?.item ? '提醒已更新' : '已添加提醒' })
     } finally {
+      savingDraftRef.current = false
       setSavingDraft(false)
     }
   }

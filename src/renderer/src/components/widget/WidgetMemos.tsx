@@ -23,6 +23,8 @@ export function WidgetMemos({
 }) {
   const input = useRef<HTMLTextAreaElement>(null)
   const refocusAfterSave = useRef(false)
+  const savingRef = useRef(false)
+  const compositionEndAtRef = useRef(0)
   useEffect(() => {
     const frame = requestAnimationFrame(() => input.current?.focus())
     return () => cancelAnimationFrame(frame)
@@ -35,7 +37,8 @@ export function WidgetMemos({
   }, [saving])
   const { summary, vaultPath, reload, run, report, toast, openToday } = controller
   const save = async () => {
-    if (!text.trim() || saving) return
+    if (!text.trim() || saving || savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     try {
       await window.api.appendDailyMemo(text.trim(), undefined, vaultPath ?? undefined)
@@ -46,6 +49,7 @@ export function WidgetMemos({
     } catch (error) {
       report('保存闪念', error)
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -63,8 +67,20 @@ export function WidgetMemos({
             value={text}
             disabled={saving}
             onChange={(event) => setText(event.target.value)}
+            onCompositionEnd={() => {
+              compositionEndAtRef.current = performance.now()
+            }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter' || event.shiftKey) return
+              if (
+                event.repeat ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                performance.now() - compositionEndAtRef.current < 90 ||
+                event.key !== 'Enter' ||
+                event.shiftKey
+              ) {
+                return
+              }
               event.preventDefault()
               void save()
             }}

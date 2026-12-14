@@ -1030,7 +1030,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   className={workbenchFlushEditorClass}
                   value={oldText}
                   onChange={(e) => setOldText(e.target.value)}
-                  placeholder="粘贴原 JSON / CSV / TSV 或导入 Excel…"
+                  placeholder="粘贴旧数据或导入文件…"
                   spellCheck={false}
                 />
               </div>
@@ -1067,7 +1067,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                   className={workbenchFlushEditorClass}
                   value={newText}
                   onChange={(e) => setNewText(e.target.value)}
-                  placeholder="粘贴新 JSON / CSV / TSV 或导入 Excel…"
+                  placeholder="粘贴新数据或导入文件…"
                   spellCheck={false}
                 />
               </div>

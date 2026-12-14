@@ -7,6 +7,7 @@ export const LINE_HEIGHTS = ['1.45', '1.6', '1.75', '1.9', '2.1'] as const
 export const PARA_SPACINGS = ['compact', 'standard', 'loose'] as const
 export const CONTENT_ZOOM = { min: 70, max: 160, step: 10, normal: 100 } as const
 export const INSPECTOR_TABS = ['outline', 'links', 'info', 'ai'] as const
+export const WIDGET_NOTE_TASK_SCOPES = ['off', 'today', 'all'] as const
 
 const choices = <T extends string>(values: readonly T[], fallback: T) =>
   (raw: string | null): T => values.find((value) => value === raw) ?? fallback
@@ -60,6 +61,8 @@ const readers = {
   typewriterMode: enabled,
   paragraphFocus: enabled,
   widgetDefaultTab: choices(['tasks', 'memo', 'focus'] as const, 'tasks'),
+  widgetNoteTaskScope: choices(WIDGET_NOTE_TASK_SCOPES, 'today'),
+  widgetMutedTaskNoteIds: strings,
   focusWorkMinutes: number(1, 180, 25),
   focusBreakMinutes: number(1, 60, 5),
   toastVerbosity: choices(['standard', 'quiet'] as const, 'standard')

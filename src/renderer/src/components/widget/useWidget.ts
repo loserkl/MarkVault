@@ -4,9 +4,11 @@ import type {
   FocusTimerState,
   NotificationPreferences,
   WidgetData,
+  WidgetNoteTaskScope,
   WidgetState
 } from '@shared/types'
 import { useToast } from '../../ui'
+import { usePref } from '../../utils/prefs'
 import { useVisibilityInterval } from '../../hooks/useVisibilityInterval'
 
 export type WidgetTab = 'tasks' | 'memo' | 'focus'
@@ -22,6 +24,12 @@ export const initialFocus: FocusTimerState = {
 
 export function useWidget() {
   const toast = useToast()
+  const [noteTaskScope, setNoteTaskScope] = usePref('widgetNoteTaskScope')
+  const [mutedTaskNoteIds, setMutedTaskNoteIds] = usePref('widgetMutedTaskNoteIds')
+  const noteTaskScopeRef = useRef<WidgetNoteTaskScope>(noteTaskScope)
+  noteTaskScopeRef.current = noteTaskScope
+  const mutedTaskNoteIdsRef = useRef<string[]>(mutedTaskNoteIds)
+  mutedTaskNoteIdsRef.current = mutedTaskNoteIds
   const [state, setState] = useState<WidgetState | null>(null)
   const [focus, setFocus] = useState(initialFocus)
   const [prefs, setPrefs] = useState<NotificationPreferences>({
@@ -60,7 +68,10 @@ export function useWidget() {
     if (!isOpen.current) return
     const sequence = ++generation.current
     try {
-      const next = await window.api.getWidgetData()
+      const next = await window.api.getWidgetData({
+        noteTaskScope: noteTaskScopeRef.current,
+        excludeNoteIds: mutedTaskNoteIdsRef.current
+      })
       if (sequence !== generation.current) return
       setData(next)
       setNow(Date.now())
@@ -167,6 +178,29 @@ export function useWidget() {
       stopLock()
     }
   }, [cancelRefresh, open, reload])
+
+  useEffect(() => {
+    if (!open) return
+    void reload(0)
+  }, [open, noteTaskScope, mutedTaskNoteIds, reload])
+
+  const muteTaskNote = useCallback(
+    (noteId: string) => {
+      setMutedTaskNoteIds((prev) => (prev.includes(noteId) ? prev : [...prev, noteId]))
+    },
+    [setMutedTaskNoteIds]
+  )
+
+  const unmuteTaskNote = useCallback(
+    (noteId: string) => {
+      setMutedTaskNoteIds((prev) => prev.filter((id) => id !== noteId))
+    },
+    [setMutedTaskNoteIds]
+  )
+
+  const clearMutedTaskNotes = useCallback(() => {
+    setMutedTaskNoteIds([])
+  }, [setMutedTaskNoteIds])
 
   const { vaultPath, reminders, noteTasks, summary } = data
   const hasVault = vaultPath !== null
@@ -295,7 +329,13 @@ export function useWidget() {
     updatePrefs,
     updateWidget,
     openToday,
-    toast
+    toast,
+    noteTaskScope,
+    setNoteTaskScope,
+    mutedTaskNoteIds,
+    muteTaskNote,
+    unmuteTaskNote,
+    clearMutedTaskNotes
   }
 }
 export type WidgetController = ReturnType<typeof useWidget>

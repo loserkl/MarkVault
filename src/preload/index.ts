@@ -92,6 +92,7 @@ import type {
   VaultReloadPayload,
   VaultStats,
   WidgetData,
+  WidgetDataOptions,
   WidgetState,
   WikiLinkPreview
 } from '../shared/types'
@@ -489,7 +490,8 @@ export const api = {
   ): Promise<{ note: Note; memo: DailyMemoEntry; createdNote: boolean }> =>
     ipcRenderer.invoke('daily:append-memo', text, dateKey, vaultPath),
 
-  getWidgetData: (): Promise<WidgetData> => ipcRenderer.invoke('widget:get-data'),
+  getWidgetData: (options?: WidgetDataOptions): Promise<WidgetData> =>
+    ipcRenderer.invoke('widget:get-data', options),
   getWidgetState: (): Promise<WidgetState> => ipcRenderer.invoke('widget:get-state'),
   updateWidgetPreferences: (patch: { shortcut?: string; autoHide?: boolean }): Promise<WidgetState> => ipcRenderer.invoke('widget:update-settings', patch),
   openWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:open'),

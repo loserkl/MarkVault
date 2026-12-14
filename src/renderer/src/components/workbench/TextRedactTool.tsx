@@ -203,7 +203,7 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
                 controlSize="sm"
                 value={customTerms}
                 onChange={(e) => setCustomTerms(e.target.value)}
-                placeholder="可选：逗号分隔的公司名、人名或项目代号（至少 2 字）"
+                placeholder="自定义敏感词，逗号分隔"
                 className="flex-1 max-w-md"
               />
             </div>
@@ -246,7 +246,7 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
                 setActiveHitInfo('')
               }}
               spellCheck={false}
-              placeholder="粘贴包含手机号、邮箱、证件号或日志密钥的文本…"
+              placeholder="粘贴待脱敏文本…"
               className={workbenchFlushEditorClass}
             />
           </div>

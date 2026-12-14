@@ -2,10 +2,10 @@
 import { SHORTCUTS } from '../../data/shortcuts'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpToLine, BellRing, ExternalLink, Keyboard, Settings2 } from 'lucide-react'
-import { Button, Card, DropdownSelect, Icon, Kbd, Switch, TextField, formatShortcut } from '../../ui'
+import { Button, Card, DropdownSelect, Icon, Kbd, SegmentedControl, Switch, TextField, formatShortcut } from '../../ui'
 import { usePref } from '../../utils/prefs'
 import { keyboardEventToAccelerator } from '../../utils/hotkeyAccelerator'
-import type { NotificationPreferences } from '@shared/types'
+import type { WidgetNoteTaskScope } from '@shared/types'
 import type { WidgetController } from './useWidget'
 
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
@@ -17,7 +17,7 @@ export function WidgetSettings({
   controller: WidgetController
   onClose: () => void
 }) {
-  const { state, prefs, updatePrefs, updateWidget, run } = controller
+  const { state, prefs, updatePrefs, updateWidget, run, noteTaskScope, setNoteTaskScope, mutedTaskNoteIds, clearMutedTaskNotes, toast } = controller
   const [defaultTab, setDefaultTab] = usePref('widgetDefaultTab')
   const [shortcut, setShortcut] = useState(state?.shortcut ?? 'Alt+Shift+Space')
   const [recording, setRecording] = useState(false)
@@ -105,6 +105,45 @@ export function WidgetSettings({
               完整通知与间隔默认值 →
             </Button>
           </div>
+        </Card>
+        <Card title="笔记中的待办" className="mv-widget-capture space-y-2.5">
+          <div className="space-y-1.5">
+            <div className="text-body font-medium">同步范围</div>
+            <SegmentedControl<WidgetNoteTaskScope>
+              fullWidth
+              size="sm"
+              label="笔记待办同步范围"
+              value={noteTaskScope}
+              onChange={setNoteTaskScope}
+              options={[
+                { value: 'off', label: '关闭' },
+                { value: 'today', label: '仅今日日记' },
+                { value: 'all', label: '全部笔记' }
+              ]}
+            />
+            <p className="text-caption text-tertiary">
+              {noteTaskScope === 'off'
+                ? '仅显示你主动创建的待办与提醒'
+                : noteTaskScope === 'today'
+                  ? '仅同步今日日记中的未完成任务（推荐）'
+                  : '同步全库笔记任务（已自动排除模板与欢迎笔记）'}
+            </p>
+          </div>
+          {mutedTaskNoteIds.length > 0 && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-separator text-caption">
+              <span className="text-secondary">已屏蔽 {mutedTaskNoteIds.length} 篇笔记的待办</span>
+              <Button
+                variant="plain"
+                size="xs"
+                onClick={() => {
+                  clearMutedTaskNotes()
+                  toast({ kind: 'info', message: '已恢复所有被屏蔽的笔记待办' })
+                }}
+              >
+                恢复全部
+              </Button>
+            </div>
+          )}
         </Card>
         <Card title="窗口与快捷键" className="mv-widget-capture space-y-3">
           <div className="flex items-center justify-between gap-2">

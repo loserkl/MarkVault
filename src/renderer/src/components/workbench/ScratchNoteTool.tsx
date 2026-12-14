@@ -725,7 +725,7 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
               onChange={(e) => {
                 if (activePad?.loaded) updateActiveContent(e.target.value)
               }}
-              placeholder="想到什么记什么，直接保存在主笔记库「随手记」目录，支持 Markdown 待办，无需再手动抄写到主软件…"
+              placeholder="随手记点什么…"
               className={workbenchFlushProseEditorClass}
             />
           </div>

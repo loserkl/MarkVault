@@ -2043,7 +2043,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 : activeSelection
                   ? '对选中段落输入指令…'
                   : note && includeNoteContext
-                    ? '围绕当前笔记提问或输入指令…'
+                    ? '输入问题或指令…'
                     : '输入问题或写作需求…'
             }
             className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[132px] mv-thin-scroll select-text disabled:opacity-50"

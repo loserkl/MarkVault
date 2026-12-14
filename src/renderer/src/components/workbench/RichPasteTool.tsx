@@ -269,7 +269,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
                 setDismissedError('')
               }}
               spellCheck={false}
-              placeholder="从浏览器网页、Word、飞书/钉钉复制内容后，点击这里按 Cmd/Ctrl+V 粘贴…"
+              placeholder="在此粘贴网页、Word 或飞书内容…"
               className={workbenchFlushEditorClass}
             />
           </div>

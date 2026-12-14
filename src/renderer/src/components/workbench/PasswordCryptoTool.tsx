@@ -423,7 +423,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                   setAesPassphrase(e.target.value)
                   setAesResult(null)
                 }}
-                placeholder="输入加解密口令（本地 PBKDF2 派生）"
+                placeholder="输入口令"
               />
             </div>
             <Button
@@ -482,7 +482,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                     setAesInput(e.target.value)
                     setAesResult(null)
                   }}
-                  placeholder="粘贴需要加密的配置/密钥原文，或粘贴 MV1:... 密文用于解密"
+                  placeholder="输入原文或 MV1:... 密文"
                   className={workbenchFlushEditorClass}
                 />
               </div>
@@ -534,7 +534,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                         ? '••••••••••••••••（明文已收起，点击上方「显示明文」查看）'
                         : aesResult.value
                   }
-                  placeholder="点击上方加密或解密后显示本次结果（修改输入或口令会自动失效旧结果）"
+                  placeholder="结果将显示在这里"
                   className={workbenchFlushEditorClass}
                 />
               </div>
@@ -607,7 +607,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 <textarea
                   value={hashInput}
                   onChange={(e) => setHashInput(e.target.value)}
-                  placeholder="输入任意文本实时计算多算法摘要…"
+                  placeholder="输入待计算文本…"
                   className={workbenchFlushEditorClass}
                 />
               </div>

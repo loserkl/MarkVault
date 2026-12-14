@@ -257,7 +257,7 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
               }}
               onKeyDown={(e) => handleCodeEditorKeyDown(e, source, setSource)}
               spellCheck={false}
-              placeholder="粘贴任意 JSON 对象或数组，将自动发现可点击提取的路径…"
+              placeholder="粘贴 JSON…"
               className={`${workbenchFlushEditorClass} flex-[3] border-b border-separator/70`}
             />
             <PaneHeader

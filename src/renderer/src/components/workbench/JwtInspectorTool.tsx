@@ -209,7 +209,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
               setSecret(e.target.value)
               invalidateVerify()
             }}
-            placeholder="输入 HS256 密钥（本地离线验签，不会上传网络）"
+            placeholder="输入 HS256 密钥"
             className="w-72 max-w-full"
           />
           <Button
@@ -343,7 +343,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
                 setToken(e.target.value)
                 invalidateVerify()
               }}
-              placeholder="粘贴 JWT 令牌（例如：Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...）"
+              placeholder="粘贴 JWT 令牌…"
               spellCheck={false}
             />
             {!decoded.ok && token.trim() && (

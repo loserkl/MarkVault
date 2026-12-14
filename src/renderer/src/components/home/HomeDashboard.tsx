@@ -37,7 +37,7 @@ import type {
   Tag,
   VaultInsights
 } from '@shared/types'
-import { parseNaturalReminderInput } from '@shared/naturalTime'
+import { formatNaturalIntervalSummary, parseNaturalReminderInput } from '@shared/naturalTime'
 import {
   DEFAULT_INTERVAL_DAYS,
   DEFAULT_INTERVAL_WINDOW_END,
@@ -190,7 +190,8 @@ const QuickReminderForm = memo(function QuickReminderForm({
       setText('')
     }
   }, [resetTick, draftRef])
-  const remindTime = useMemo(() => parseNaturalReminderInput(text, nowMs).remindAt, [text, nowMs])
+  const parsedNatural = useMemo(() => parseNaturalReminderInput(text, nowMs), [text, nowMs])
+  const remindTime = parsedNatural.remindAt
   const submit = async () => {
     const trimmed = text.trim()
     if (!trimmed || busy) return
@@ -207,7 +208,7 @@ const QuickReminderForm = memo(function QuickReminderForm({
           className="min-w-0 flex-1 bg-transparent py-1.5 text-body text-primary placeholder:text-tertiary outline-none select-text"
           aria-label="快速添加提醒"
           aria-describedby={remindTime !== null ? 'mv-home-reminder-time' : undefined}
-          placeholder="如：明早 9 点开周会…"
+          placeholder="添加提醒，如：明早9点开会"
           value={text}
           onChange={(event) => {
             const next = event.target.value
@@ -221,7 +222,11 @@ const QuickReminderForm = memo(function QuickReminderForm({
       </form>
       {remindTime !== null && (
         <p id="mv-home-reminder-time" className="mb-2 inline-flex items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-caption font-medium text-accent">
-          <span>将在 {formatFriendlyRemindTime(remindTime, nowMs)} 提醒</span>
+          <span>
+            {parsedNatural.mode === 'interval'
+              ? formatNaturalIntervalSummary(parsedNatural)
+              : `将在 ${formatFriendlyRemindTime(remindTime, nowMs)} 提醒`}
+          </span>
         </p>
       )}
     </>
@@ -482,21 +487,29 @@ export const HomeDashboard = memo(function HomeDashboard({
       const parsed = parseNaturalReminderInput(input)
       if (parsed.mode === 'interval' && parsed.intervalMinutes) {
         const prefs = await window.api.getNotificationPrefs().catch(() => null)
+        const useExplicitWindow = parsed.windowStartMin !== undefined && parsed.windowEndMin !== undefined
+        const explicitStartNoWindow = Boolean(parsed.startLabel) && !useExplicitWindow
         await window.api.createReminder({
           title: parsed.cleanTitle,
           mode: 'interval',
           remindAt: parsed.remindAt,
-          anchorAt: parsed.remindAt,
+          anchorAt: parsed.anchorAt ?? parsed.remindAt,
           intervalMinutes: parsed.intervalMinutes,
-          intervalDays: prefs?.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
-          windowStartMin:
-            prefs?.defaultIntervalWindowStart !== undefined
-              ? prefs.defaultIntervalWindowStart
-              : DEFAULT_INTERVAL_WINDOW_START,
-          windowEndMin:
-            prefs?.defaultIntervalWindowEnd !== undefined
-              ? prefs.defaultIntervalWindowEnd
-              : DEFAULT_INTERVAL_WINDOW_END
+          intervalDays: parsed.intervalDays ?? prefs?.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
+          windowStartMin: useExplicitWindow
+            ? parsed.windowStartMin ?? null
+            : explicitStartNoWindow
+              ? null
+              : prefs?.defaultIntervalWindowStart !== undefined
+                ? prefs.defaultIntervalWindowStart
+                : DEFAULT_INTERVAL_WINDOW_START,
+          windowEndMin: useExplicitWindow
+            ? parsed.windowEndMin ?? null
+            : explicitStartNoWindow
+              ? null
+              : prefs?.defaultIntervalWindowEnd !== undefined
+                ? prefs.defaultIntervalWindowEnd
+                : DEFAULT_INTERVAL_WINDOW_END
         })
       } else {
         await window.api.createReminder({

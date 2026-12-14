@@ -1147,8 +1147,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             maxLength={PATH_SEARCH_QUERY_LIMIT}
             placeholder={
               searchMode === 'content'
-                ? '在当前目录内检索文件内容（支持 *.sql / ext:ts / -dist）'
-                : '文件名、路径或语法（如 合同 *.pdf / ext:sql / -node_modules）'
+                ? '搜当前目录文件内容…'
+                : '搜文件名或路径，支持 *.pdf / -排除'
             }
             value={query}
             onValueChange={changeQuery}
