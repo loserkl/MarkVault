@@ -256,9 +256,9 @@ export function WidgetShell() {
           <header className="titlebar-drag h-[46px] shrink-0 flex items-center gap-2 px-3 border-b border-separator bg-chrome">
             <div className="min-w-0 flex-1">
               <h1 className="text-body font-semibold truncate">桌面小工具</h1>
-              <p className="text-caption text-tertiary truncate">
+              <p className="text-caption text-tertiary truncate" title={vaultName ? `当前仓库：${vaultName}` : undefined}>
                 {date}
-                {vaultName ? ` · 同步主库「${vaultName}」` : ''}
+                {vaultName ? ` · ${vaultName}` : ''}
               </p>
             </div>
             <div className="titlebar-no-drag flex items-center gap-0.5 shrink-0">

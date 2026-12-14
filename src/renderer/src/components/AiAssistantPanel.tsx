@@ -8,15 +8,19 @@ import {
   Sheet
 } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
-import { usePref } from '../utils/prefs'
+import { usePref, useStoredBool } from '../utils/prefs'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowUp,
+  AtSign,
+  BellPlus,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardList,
   Copy,
   CornerDownLeft,
   Feather,
@@ -36,12 +40,16 @@ import {
   RefreshCw,
   Replace,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   SpellCheck2,
   Square,
   Table2,
+  Tag,
+  Tags,
   Trash2,
   Wand2,
+  Workflow,
   X
 } from 'lucide-react'
 import type {
@@ -51,10 +59,21 @@ import type {
   AiStoredMessage,
   AiStreamEvent,
   AiTokenUsage,
-  Note
+  Note,
+  NoteSummary
 } from '@shared/types'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 import { assembleAiRequestMessages, buildPluginHandoffAiMaterial } from '@shared/aiPromptAssembly'
+import {
+  buildVaultKnowledgeMaterial,
+  DEFAULT_CUSTOM_AI_PROMPT_TEMPLATES,
+  extractAiChecklistTasks,
+  extractAiSuggestedTags,
+  extractVaultRagKeywords,
+  type CustomAiPrompt,
+  type VaultRefNote
+} from '@shared/aiOutputActions'
+import { parseNaturalReminderInput } from '@shared/naturalTime'
 import { deriveConversationTitle } from '@shared/aiTextDiff'
 import {
   formatAiEndpointBadge,
@@ -109,6 +128,8 @@ export interface AiAssistantPanelProps {
     range: AiSelectionTarget
   ) => AiReplaceOutcome
   onCreateNoteFromAi: (title: string, markdown: string) => Promise<void>
+  onSelectNote?: (noteId: string) => void
+  onAddTag?: (tagName: string) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -138,6 +159,7 @@ interface UiMessage {
   selectionTarget?: AiSelectionTarget
   selectionText?: string
   usedMaterial?: UsedMaterialRecord
+  citedNotes?: Array<{ id: string; title: string; source: 'manual' | 'rag' }>
   applied?: boolean
   replaceConflict?: string | null
   sourceNoteId?: string | null
@@ -202,12 +224,43 @@ const SELECTION_REFINEMENTS: Array<{ id: string; label: string; instruction: str
 ]
 
 interface QuickPromptRecipe {
-  id: Exclude<AiTaskKind, 'chat' | 'selection'>
+  id: Exclude<AiTaskKind, 'chat' | 'selection' | 'custom'>
   label: string
   subtitle: string
   icon: React.FC<{ className?: string; strokeWidth?: number }>
   requiresNote: boolean
   buildPrompt: (noteTitle: string) => string
+}
+
+const CUSTOM_PROMPTS_STORAGE_KEY = 'mv:aiCustomPrompts'
+
+function readCustomAiPrompts(): CustomAiPrompt[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PROMPTS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter(
+        (item): item is CustomAiPrompt =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as CustomAiPrompt).id === 'string' &&
+          typeof (item as CustomAiPrompt).label === 'string' &&
+          typeof (item as CustomAiPrompt).instruction === 'string'
+      )
+      .slice(0, 20)
+  } catch {
+    return []
+  }
+}
+
+function writeCustomAiPrompts(list: readonly CustomAiPrompt[]): void {
+  try {
+    localStorage.setItem(CUSTOM_PROMPTS_STORAGE_KEY, JSON.stringify(list.slice(0, 20)))
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 const QUICK_RECIPES: QuickPromptRecipe[] = [
@@ -261,7 +314,7 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'tasks',
     label: '提取待办',
-    subtitle: '抽取可执行 Markdown 清单',
+    subtitle: '提取可执行任务清单',
     icon: ListChecks,
     requiresNote: true,
     buildPrompt: (title) =>
@@ -284,6 +337,42 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
     requiresNote: true,
     buildPrompt: (title) =>
       `请将《${title}》中零散的信息整理为结构清晰的 Markdown 文档：提炼主题小节，并将适合对比或归类的信息整理为 Markdown 表格与要点清单。`
+  },
+  {
+    id: 'mermaid',
+    label: '画流程图',
+    subtitle: '生成可渲染的 Mermaid 图表',
+    icon: Workflow,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请根据《${title}》的引用内容提炼核心流程或架构关系，输出可直接渲染的标准 \`\`\`mermaid 代码块（优先使用 flowchart TD 或 sequenceDiagram），并在图下附 2~3 条简明说明。`
+  },
+  {
+    id: 'title-tags',
+    label: '起标题/标签',
+    subtitle: '推荐标题并一键给笔记打标',
+    icon: Tags,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请阅读《${title}》的引用内容：1）给出 3 个清晰精准的候选标题；2）给出 3~5 个最贴合的标签，单独一行按「推荐标签：#标签1 #标签2 #标签3」格式输出，方便一键应用。`
+  },
+  {
+    id: 'review',
+    label: '方案评审',
+    subtitle: '排查边界风险与遗漏项',
+    icon: ShieldCheck,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请作为资深评审专家审阅《${title}》的引用内容，从：1）边界条件与异常分支；2）潜在风险或隐患；3）遗漏项；4）具体可执行的改进建议 四个维度输出简洁评审意见。`
+  },
+  {
+    id: 'meeting',
+    label: '会议纪要',
+    subtitle: '提炼结论与可执行待办项',
+    icon: ClipboardList,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请将《${title}》的引用内容整理为结构化会议纪要，包含「背景与议题」「已确认结论」「待办事项（使用 - [ ] 事项 + 时间/负责人 格式，方便一键转提醒）」。`
   }
 ]
 
@@ -354,6 +443,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onAppendToNote,
   onReplaceSelection,
   onCreateNoteFromAi,
+  onSelectNote,
+  onAddTag,
   onToast
 }) => {
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
@@ -390,6 +481,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null)
   const [editingUserDraft, setEditingUserDraft] = useState('')
 
+  // Vault RAG + manual multi-note @references + custom prompts + 1-click message actions
+  const [vaultRagEnabled, setVaultRagEnabled] = useStoredBool('mv:ai:vaultRag', false)
+  const [referencedNotes, setReferencedNotes] = useState<Array<{ id: string; title: string; contentMd: string }>>([])
+  const [refPickerOpen, setRefPickerOpen] = useState(false)
+  const [refQuery, setRefQuery] = useState('')
+  const [refCandidates, setRefCandidates] = useState<NoteSummary[]>([])
+  const [customPrompts, setCustomPrompts] = useState<CustomAiPrompt[]>(() => readCustomAiPrompts())
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customLabelDraft, setCustomLabelDraft] = useState('')
+  const [customInstrDraft, setCustomInstrDraft] = useState('')
+  const [convertedReminderIds, setConvertedReminderIds] = useState<Set<string>>(() => new Set())
+  const [appliedTagMsgIds, setAppliedTagMsgIds] = useState<Set<string>>(() => new Set())
+  const [creatingRemindersForId, setCreatingRemindersForId] = useState<string | null>(null)
+
   const isIncognitoNote = Boolean(isNoteLocked || note?.isLocked)
   const isPanelVisible = open || wideModalOpen
 
@@ -398,6 +503,89 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       setHistoryScope('all')
     }
   }, [note?.id, historyScope])
+
+  useEffect(() => {
+    if (!refPickerOpen) return
+    let active = true
+    const load = async () => {
+      try {
+        const q = refQuery.trim()
+        if (q && window.api?.searchNotes) {
+          const hits = await window.api.searchNotes(q)
+          if (!active) return
+          setRefCandidates(
+            hits
+              .map((h) => h.note)
+              .filter((n) => !n.isLocked && !n.isDeleted && n.id !== note?.id)
+              .slice(0, 12)
+          )
+        } else if (window.api?.listNotes) {
+          const list = await window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', limit: 20 })
+          if (!active) return
+          setRefCandidates(list.filter((n) => !n.isLocked && !n.isDeleted && n.id !== note?.id).slice(0, 12))
+        }
+      } catch {
+        if (active) setRefCandidates([])
+      }
+    }
+    const timer = window.setTimeout(() => void load(), refQuery.trim() ? 120 : 0)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [refPickerOpen, refQuery, note?.id])
+
+  const handleToggleRefNote = useCallback(
+    async (summary: NoteSummary) => {
+      if (referencedNotes.some((r) => r.id === summary.id)) {
+        setReferencedNotes((prev) => prev.filter((r) => r.id !== summary.id))
+        return
+      }
+      if (referencedNotes.length >= 5) {
+        onToast('单次最多同时引用 5 篇笔记', 'info')
+        return
+      }
+      try {
+        const full = await window.api.getNote(summary.id)
+        if (!full || full.isLocked || full.isDeleted) {
+          onToast('无法读取受保护或已删除的笔记', 'info')
+          return
+        }
+        setReferencedNotes((prev) =>
+          prev.some((r) => r.id === full.id)
+            ? prev
+            : [...prev, { id: full.id, title: full.title || '无标题笔记', contentMd: full.contentMd || '' }]
+        )
+      } catch {
+        onToast('读取引用笔记失败', 'error')
+      }
+    },
+    [onToast, referencedNotes]
+  )
+
+  const handleSaveCustomPrompt = useCallback(() => {
+    const label = customLabelDraft.trim()
+    const instruction = customInstrDraft.trim()
+    if (!label || !instruction) return
+    const next: CustomAiPrompt[] = [
+      { id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label: label.slice(0, 20), instruction },
+      ...customPrompts
+    ].slice(0, 20)
+    setCustomPrompts(next)
+    writeCustomAiPrompts(next)
+    setCustomLabelDraft('')
+    setCustomInstrDraft('')
+    onToast(`已保存指令「${label.slice(0, 20)}」`, 'success')
+  }, [customInstrDraft, customLabelDraft, customPrompts, onToast])
+
+  const handleDeleteCustomPrompt = useCallback(
+    (id: string) => {
+      const next = customPrompts.filter((p) => p.id !== id)
+      setCustomPrompts(next)
+      writeCustomAiPrompts(next)
+    },
+    [customPrompts]
+  )
 
   const refreshConversations = useCallback(async () => {
     if (!window.api?.listAiConversations) return
@@ -730,16 +918,25 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       cursorContext: cursorCtx,
       scopeChoice: activeSelection ? 'auto' : noteScope
     })
+    const extras: string[] = []
+    if (referencedNotes.length > 0) extras.push(`引用 ${referencedNotes.length} 篇`)
+    if (vaultRagEnabled) extras.push('自动检索知识库')
+    const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
     if (resolved.status === 'ready') {
-      return formatPreSendDisclosure({
+      const base = formatPreSendDisclosure({
         sourceLabel: resolved.sourceLabel,
         scopeLabel: resolved.scopeLabel,
         charCount: resolved.charCount,
         endpointLabel: endpointBadge.label
       })
+      if (!extraSuffix) return base
+      const badgeSuffix = ` · ${endpointBadge.label}`
+      return base.endsWith(badgeSuffix)
+        ? `${base.slice(0, -badgeSuffix.length)}${extraSuffix}${badgeSuffix}`
+        : `${base}${extraSuffix}`
     }
-    return `未附加材料 · ${endpointBadge.label}`
-  }, [activeSelection, endpointBadge.label, getCursorContext, includeNoteContext, isNoteLocked, isPanelVisible, note?.contentMd, note?.title, noteScope])
+    return `未附加材料${extraSuffix} · ${endpointBadge.label}`
+  }, [activeSelection, endpointBadge.label, getCursorContext, includeNoteContext, isNoteLocked, isPanelVisible, note?.contentMd, note?.title, noteScope, referencedNotes.length, vaultRagEnabled])
 
   const sendPrompt = useCallback(
     async (
@@ -824,9 +1021,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           })
 
       if (materialRes.status === 'no-material') {
-        setMaterialNotice(materialRes.reason)
-        onToast(materialRes.reason, 'info')
-        return
+        if (referencedNotes.length === 0 && !vaultRagEnabled) {
+          setMaterialNotice(materialRes.reason)
+          onToast(materialRes.reason, 'info')
+          return
+        }
       }
 
       if (materialRes.status === 'over-limit') {
@@ -836,6 +1035,86 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           taskKind,
           info: materialRes
         })
+        return
+      }
+
+      // Assemble optional Vault RAG + manually referenced notes (strictly skipping locked/deleted notes)
+      const collectedVaultRefs: VaultRefNote[] = []
+      if (!options?.materialOverride) {
+        const seenIds = new Set<string>()
+        if (note?.id && includeNoteContext && !isNoteLocked) seenIds.add(note.id)
+        for (const manualRef of referencedNotes) {
+          if (seenIds.has(manualRef.id)) continue
+          seenIds.add(manualRef.id)
+          collectedVaultRefs.push({ ...manualRef, source: 'manual' })
+        }
+        if (vaultRagEnabled && window.api?.searchNotes && window.api?.getNote) {
+          const keywords = extractVaultRagKeywords(trimmed)
+          if (keywords) {
+            try {
+              const hits = await window.api.searchNotes(keywords)
+              const topHits = hits
+                .map((h) => h.note)
+                .filter((n) => !n.isLocked && !n.isDeleted && !seenIds.has(n.id))
+                .slice(0, 3)
+              for (const hit of topHits) {
+                try {
+                  const full = await window.api.getNote(hit.id)
+                  if (full && !full.isLocked && !full.isDeleted && full.contentMd.trim()) {
+                    seenIds.add(full.id)
+                    collectedVaultRefs.push({
+                      id: full.id,
+                      title: full.title || '无标题笔记',
+                      contentMd: full.contentMd,
+                      source: 'rag'
+                    })
+                  }
+                } catch {
+                  // ignore individual note read failure
+                }
+              }
+            } catch {
+              // ignore search failure
+            }
+          }
+        }
+      }
+
+      const baseReady =
+        materialRes.status === 'ready'
+          ? materialRes
+          : {
+              sourceLabel: '知识库引用',
+              scopeLabel: '跨笔记参考',
+              text: '',
+              charCount: 0,
+              truncatedNote: undefined as string | undefined
+            }
+      const vaultMat = buildVaultKnowledgeMaterial(collectedVaultRefs)
+      const combinedText = [baseReady.text, vaultMat.text].filter((s) => s.trim().length > 0).join('\n\n---\n\n')
+      const combinedSourceLabel =
+        collectedVaultRefs.length > 0
+          ? baseReady.text
+            ? `${baseReady.sourceLabel} + ${collectedVaultRefs.length} 篇引用笔记`
+            : `知识库 ${collectedVaultRefs.length} 篇笔记`
+          : baseReady.sourceLabel
+      const combinedScopeLabel =
+        collectedVaultRefs.length > 0
+          ? baseReady.text
+            ? `${baseReady.scopeLabel} · 含跨笔记引用`
+            : collectedVaultRefs.some((r) => r.source === 'rag')
+              ? '自动检索相关笔记'
+              : '手动引用笔记'
+          : baseReady.scopeLabel
+      const combinedTruncatedNote = [baseReady.truncatedNote, vaultMat.truncatedNote].filter(Boolean).join('；') || undefined
+      const citedNotes =
+        collectedVaultRefs.length > 0
+          ? collectedVaultRefs.map((r) => ({ id: r.id, title: r.title, source: r.source }))
+          : undefined
+
+      if (materialRes.status === 'no-material' && !combinedText) {
+        setMaterialNotice(materialRes.reason)
+        onToast(materialRes.reason, 'info')
         return
       }
 
@@ -862,12 +1141,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             .map((m) => ({ role: m.role, content: m.content }))
 
       const assembledPayload = assembleAiRequestMessages({
-        material: materialRes.text
+        material: combinedText
           ? {
-              sourceLabel: materialRes.sourceLabel,
-              scopeLabel: materialRes.scopeLabel,
-              text: materialRes.text,
-              truncatedNote: materialRes.truncatedNote
+              sourceLabel: combinedSourceLabel,
+              scopeLabel: combinedScopeLabel,
+              text: combinedText,
+              truncatedNote: combinedTruncatedNote
             }
           : null,
         history: historyForModel,
@@ -875,13 +1154,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       })
 
       const usedMaterial: UsedMaterialRecord = {
-        sourceLabel: options?.materialOverride?.displaySourceLabel ?? materialRes.sourceLabel,
-        scopeLabel: materialRes.scopeLabel,
-        charCount: materialRes.charCount,
+        sourceLabel: options?.materialOverride?.displaySourceLabel ?? combinedSourceLabel,
+        scopeLabel: combinedScopeLabel,
+        charCount: combinedText.length,
         endpointLabel: endpointBadge.label,
-        excerpt: materialRes.text,
+        excerpt: combinedText,
         historyCount: historyForModel.length,
-        truncatedNote: materialRes.truncatedNote
+        truncatedNote: combinedTruncatedNote
       }
 
       isNearBottomRef.current = true
@@ -908,6 +1187,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           selectionTarget: effectiveSelection?.target,
           selectionText: effectiveSelection?.text,
           usedMaterial,
+          citedNotes,
           sourceNoteId: note?.id ?? null,
           createdAt: now
         }
@@ -950,7 +1230,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       note,
       noteScope,
       onOpenSettings,
-      onToast
+      onToast,
+      referencedNotes,
+      vaultRagEnabled
     ]
   )
 
@@ -1238,6 +1520,82 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     )
   }
 
+  const handleConvertTasksToReminders = async (msgId: string, tasks: readonly string[]) => {
+    if (!tasks.length || creatingRemindersForId || convertedReminderIds.has(msgId)) return
+    setCreatingRemindersForId(msgId)
+    let created = 0
+    try {
+      const baseNow = Date.now()
+      for (const rawTask of tasks) {
+        const parsed = parseNaturalReminderInput(rawTask, baseNow)
+        const title = (parsed.cleanTitle || rawTask).trim().slice(0, 120)
+        if (!title) continue
+        if (parsed.mode === 'interval' && parsed.intervalMinutes) {
+          await window.api.createReminder({
+            title,
+            mode: 'interval',
+            noteId: note?.id ?? null,
+            intervalMinutes: parsed.intervalMinutes,
+            anchorAt: parsed.anchorAt ?? null,
+            intervalDays: parsed.intervalDays,
+            windowStartMin: parsed.windowStartMin ?? null,
+            windowEndMin: parsed.windowEndMin ?? null
+          })
+        } else if (parsed.mode === 'scheduled' && parsed.remindAt) {
+          await window.api.createReminder({
+            title,
+            mode: 'scheduled',
+            noteId: note?.id ?? null,
+            remindAt: parsed.remindAt,
+            repeatRule: parsed.repeatRule
+          })
+        } else {
+          await window.api.createReminder({
+            title,
+            mode: 'todo',
+            noteId: note?.id ?? null
+          })
+        }
+        created++
+      }
+      if (created > 0) {
+        setConvertedReminderIds((prev) => new Set(prev).add(msgId))
+        onToast(`已转为 ${created} 条待办提醒`, 'success')
+      }
+    } catch {
+      onToast(created > 0 ? `已创建 ${created} 条提醒，部分条目失败` : '创建提醒失败', 'error')
+    } finally {
+      setCreatingRemindersForId(null)
+    }
+  }
+
+  const handleApplySuggestedTags = (msgId: string, tags: readonly string[]) => {
+    if (!onAddTag || !canInsert || !tags.length || appliedTagMsgIds.has(msgId)) return
+    const existing = new Set((note?.tags ?? []).map((t) => t.name.toLowerCase()))
+    const toAdd = tags.filter((tag) => !existing.has(tag.toLowerCase()))
+    if (toAdd.length === 0) {
+      setAppliedTagMsgIds((prev) => new Set(prev).add(msgId))
+      onToast('推荐标签均已存在', 'info')
+      return
+    }
+    for (const tag of toAdd) {
+      onAddTag(tag)
+    }
+    setAppliedTagMsgIds((prev) => new Set(prev).add(msgId))
+    onToast(`已添加 ${toAdd.length} 个标签`, 'success')
+  }
+
+  const handleRunCustomPrompt = (prompt: CustomAiPrompt) => {
+    if (isNoteLocked) {
+      onToast('当前笔记已锁定，请先解锁后再操作', 'info')
+      return
+    }
+    void sendPrompt(prompt.instruction, {
+      promptLabel: prompt.label,
+      taskKind: 'custom'
+    })
+  }
+
   const canInsert = Boolean(note && !note.isDeleted && !isNoteLocked)
   const noteBodyLength = note?.contentMd.length || 0
   const isContextTruncated =
@@ -1281,10 +1639,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           )}
         </div>
       ) : (
-        note && (
-          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/60 space-y-1.5 shrink-0">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex min-w-0 items-center gap-1.5 flex-wrap">
+        <div className="px-3.5 py-2 border-b border-separator/70 bg-window/60 space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex min-w-0 items-center gap-1.5 flex-wrap">
+              {note && (
                 <FilterChip
                   type="button"
                   active={includeNoteContext}
@@ -1301,48 +1659,136 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       includeNoteContext ? 'bg-success' : 'bg-tertiary/60'
                     }`}
                   />
-                  <span className="max-w-[168px] truncate">
-                    {includeNoteContext
-                      ? `《${note.title || '无标题笔记'}》`
-                      : '自由对话'}
+                  <span className="max-w-[140px] truncate">
+                    {includeNoteContext ? `《${note.title || '无标题笔记'}》` : '自由对话'}
                   </span>
                 </FilterChip>
+              )}
 
-                {note.isLocked && (
-                  <span
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption"
-                    title="受保护笔记的 AI 对话仅在本次内存保留，不会写入本地历史"
-                  >
-                    <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                    <span>无痕</span>
-                  </span>
-                )}
-              </div>
+              <FilterChip
+                type="button"
+                active={vaultRagEnabled}
+                onClick={() => setVaultRagEnabled((v) => !v)}
+                title="提问时自动从全库检索最相关的非锁定笔记作为参考"
+              >
+                <BookOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                <span>知识库</span>
+              </FilterChip>
 
-              {includeNoteContext && (
-                <SegmentedControl<'section' | 'full'>
-                  size="sm"
-                  value={noteScope}
-                  onChange={(v) => {
-                    setNoteScope(v)
-                    setPendingOverLimit(null)
-                  }}
-                  options={[
-                    { value: 'section', label: '当前节' },
-                    { value: 'full', label: '全文' }
-                  ]}
-                />
+              <FilterChip
+                type="button"
+                active={refPickerOpen || referencedNotes.length > 0}
+                onClick={() => setRefPickerOpen((v) => !v)}
+                title="手动引用多篇笔记作为参考上下文"
+              >
+                <AtSign className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                <span>{referencedNotes.length > 0 ? `引用 (${referencedNotes.length})` : '引用笔记'}</span>
+              </FilterChip>
+
+              {note?.isLocked && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption"
+                  title="受保护笔记的 AI 对话仅在本次内存保留，不会写入本地历史"
+                >
+                  <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>无痕</span>
+                </span>
               )}
             </div>
-            {isContextTruncated && (
-              <div className="text-caption text-warning flex items-center justify-between gap-2">
-                <span>
-                  全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），总结/提炼时可按节或分段处理
-                </span>
-              </div>
+
+            {note && includeNoteContext && (
+              <SegmentedControl<'section' | 'full'>
+                size="sm"
+                value={noteScope}
+                onChange={(v) => {
+                  setNoteScope(v)
+                  setPendingOverLimit(null)
+                }}
+                options={[
+                  { value: 'section', label: '当前节' },
+                  { value: 'full', label: '全文' }
+                ]}
+              />
             )}
           </div>
-        )
+
+          {/* Attached multi-note reference pills */}
+          {referencedNotes.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1">
+              {referencedNotes.map((refNote) => (
+                <span
+                  key={refNote.id}
+                  className="inline-flex items-center gap-1 max-w-[190px] rounded-md border border-accent/30 bg-accent-soft/60 px-1.5 py-0.5 text-caption text-primary"
+                >
+                  <button
+                    type="button"
+                    className="truncate hover:underline text-left"
+                    title={`打开《${refNote.title}》`}
+                    onClick={() => onSelectNote?.(refNote.id)}
+                  >
+                    @{refNote.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`移除引用《${refNote.title}》`}
+                    className="text-tertiary hover:text-primary shrink-0"
+                    onClick={() => setReferencedNotes((prev) => prev.filter((r) => r.id !== refNote.id))}
+                  >
+                    <X className="w-3 h-3" strokeWidth={2} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Inline multi-note picker */}
+          {refPickerOpen && (
+            <div className="rounded-lg border border-separator bg-window p-2 space-y-1.5 shadow-xs">
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={refQuery}
+                  onChange={(e) => setRefQuery(e.target.value)}
+                  placeholder="搜笔记标题或内容…"
+                  className="flex-1 min-w-0 h-7 px-2 rounded-md border border-separator bg-list/50 text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent"
+                />
+                <IconButton size="xs" label="关闭引用选择器" onClick={() => setRefPickerOpen(false)}>
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+              <div className="max-h-36 overflow-y-auto mv-thin-scroll space-y-0.5">
+                {refCandidates.length === 0 ? (
+                  <div className="py-2 text-center text-caption text-tertiary">暂无可引用的非锁定笔记</div>
+                ) : (
+                  refCandidates.map((item) => {
+                    const selected = referencedNotes.some((r) => r.id === item.id)
+                    return (
+                      <Button
+                        key={item.id}
+                        type="button"
+                        size="xs"
+                        variant={selected ? 'secondary' : 'plain'}
+                        onClick={() => void handleToggleRefNote(item)}
+                        className={`w-full justify-between ${selected ? 'text-accent' : ''}`}
+                      >
+                        <span className="truncate">{item.title || '无标题笔记'}</span>
+                        {selected && <Check className="w-3 h-3 shrink-0" strokeWidth={2} />}
+                      </Button>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {isContextTruncated && (
+            <div className="text-caption text-warning flex items-center justify-between gap-2">
+              <span>
+                全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），总结/提炼时可按节或分段处理
+              </span>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Staged External Plugin Material Card */}
@@ -1592,6 +2038,102 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   )
                 })}
               </div>
+
+              {/* Reusable Custom AI Prompts */}
+              <div className="pt-1 space-y-2">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-caption font-medium text-tertiary">我的自定义指令</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="plain"
+                    icon={<Plus className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => setCustomOpen((v) => !v)}
+                  >
+                    {customOpen ? '收起' : '新建指令'}
+                  </Button>
+                </div>
+
+                {customOpen && (
+                  <div className="p-2.5 rounded-xl bg-window border border-separator space-y-2">
+                    <div className="flex flex-wrap items-center gap-1 text-caption text-tertiary">
+                      <span>模板：</span>
+                      {DEFAULT_CUSTOM_AI_PROMPT_TEMPLATES.map((tpl) => (
+                        <Button
+                          key={tpl.label}
+                          type="button"
+                          size="xs"
+                          variant="plain"
+                          onClick={() => {
+                            setCustomLabelDraft(tpl.label)
+                            setCustomInstrDraft(tpl.instruction)
+                          }}
+                        >
+                          {tpl.label}
+                        </Button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={customLabelDraft}
+                      onChange={(e) => setCustomLabelDraft(e.target.value)}
+                      placeholder="指令名称"
+                      maxLength={20}
+                      className="w-full h-7 px-2 rounded-md border border-separator bg-list/50 text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent"
+                    />
+                    <textarea
+                      rows={2}
+                      value={customInstrDraft}
+                      onChange={(e) => setCustomInstrDraft(e.target.value)}
+                      placeholder="输入常用指令内容…"
+                      className="w-full px-2 py-1.5 rounded-md border border-separator bg-list/50 text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent resize-none"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <Button size="xs" variant="plain" type="button" onClick={() => setCustomOpen(false)}>
+                        取消
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        type="button"
+                        disabled={!customLabelDraft.trim() || !customInstrDraft.trim()}
+                        onClick={handleSaveCustomPrompt}
+                      >
+                        保存指令
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {customPrompts.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {customPrompts.map((cp) => (
+                      <span
+                        key={cp.id}
+                        className="inline-flex items-center rounded-full border border-separator bg-window pl-2.5 pr-1 py-0.5 text-caption text-primary hover:border-accent/50"
+                      >
+                        <button
+                          type="button"
+                          disabled={isNoteLocked}
+                          onClick={() => handleRunCustomPrompt(cp)}
+                          title={cp.instruction}
+                          className="truncate max-w-[140px] hover:text-accent disabled:opacity-50"
+                        >
+                          {cp.label}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`删除指令「${cp.label}」`}
+                          onClick={() => handleDeleteCustomPrompt(cp.id)}
+                          className="ml-1 p-0.5 text-tertiary hover:text-danger"
+                        >
+                          <X className="w-3 h-3" strokeWidth={2} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <div className="p-4 rounded-xl mv-satin-card space-y-2.5 text-footnote text-secondary">
@@ -1727,6 +2269,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </button>
                   )}
                 </div>
+
+                {msg.citedNotes && msg.citedNotes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 text-caption">
+                    <span className="text-tertiary">参考：</span>
+                    {msg.citedNotes.map((c) => (
+                      <FilterChip
+                        key={c.id}
+                        type="button"
+                        onClick={() => onSelectNote?.(c.id)}
+                        className="max-w-[180px]"
+                        title={`${c.source === 'rag' ? '知识库检索' : '手动引用'} · 点击打开《${c.title}》`}
+                      >
+                        <BookOpen className="w-2.5 h-2.5 shrink-0 text-accent" strokeWidth={2} />
+                        <span className="truncate">{c.title}</span>
+                      </FilterChip>
+                    ))}
+                  </div>
+                )}
 
                 {msg.usedMaterial && matOpen && (
                   <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
@@ -1914,6 +2474,60 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         <span>追加文末</span>
                       </Button>
                     )}
+                    {(() => {
+                      const aiTasks = extractAiChecklistTasks(msg.content)
+                      const aiTags = extractAiSuggestedTags(msg.content)
+                      const tasksDone = convertedReminderIds.has(msg.id)
+                      const tagsDone = appliedTagMsgIds.has(msg.id)
+                      return (
+                        <>
+                          {aiTasks.length > 0 && (
+                            <Button
+                              variant={tasksDone ? 'plain' : 'secondary'}
+                              size="xs"
+                              type="button"
+                              disabled={tasksDone || creatingRemindersForId === msg.id}
+                              onClick={() => void handleConvertTasksToReminders(msg.id, aiTasks)}
+                              title="自动解析时间并批量写入提醒与桌面小工具"
+                            >
+                              {tasksDone ? (
+                                <>
+                                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                                  <span className="text-success">已转提醒</span>
+                                </>
+                              ) : (
+                                <>
+                                  <BellPlus className="w-3 h-3" strokeWidth={1.75} />
+                                  <span>转为提醒 ({aiTasks.length})</span>
+                                </>
+                              )}
+                            </Button>
+                          )}
+                          {canInsert && onAddTag && aiTags.length > 0 && (
+                            <Button
+                              variant={tagsDone ? 'plain' : 'secondary'}
+                              size="xs"
+                              type="button"
+                              disabled={tagsDone}
+                              onClick={() => handleApplySuggestedTags(msg.id, aiTags)}
+                              title={`一键为当前笔记添加标签：${aiTags.join('、')}`}
+                            >
+                              {tagsDone ? (
+                                <>
+                                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                                  <span className="text-success">已加标签</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Tag className="w-3 h-3" strokeWidth={1.75} />
+                                  <span>应用标签 ({aiTags.length})</span>
+                                </>
+                              )}
+                            </Button>
+                          )}
+                        </>
+                      )
+                    })()}
                     <Button
                       variant="plain"
                       size="xs"
@@ -1981,6 +2595,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       <div className={isWide ? 'max-w-3xl mx-auto space-y-2' : 'space-y-2'}>
         {messages.length > 0 && !streamingReqId && !isNoteLocked && (
           <div className="flex items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {customPrompts.map((cp) => (
+              <FilterChip
+                key={cp.id}
+                type="button"
+                onClick={() => handleRunCustomPrompt(cp)}
+                className="shrink-0"
+                title={cp.instruction}
+              >
+                <Sparkles className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+                <span>{cp.label}</span>
+              </FilterChip>
+            ))}
             {QUICK_RECIPES.map((recipe) => {
               const Icon = recipe.icon
               return (

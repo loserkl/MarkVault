@@ -10,6 +10,11 @@ export type AiTaskKind =
   | 'tasks'
   | 'proofread'
   | 'structure'
+  | 'mermaid'
+  | 'title-tags'
+  | 'review'
+  | 'meeting'
+  | 'custom'
   | 'selection'
 
 export type AiScopeChoice = 'auto' | 'full' | 'section' | 'cursor-before' | 'segment'
@@ -227,7 +232,11 @@ export function resolveAiMaterial(params: {
     params.taskKind === 'continue' ||
     params.taskKind === 'polish' ||
     params.taskKind === 'proofread' ||
-    params.taskKind === 'structure'
+    params.taskKind === 'structure' ||
+    params.taskKind === 'mermaid' ||
+    params.taskKind === 'title-tags' ||
+    params.taskKind === 'review' ||
+    params.taskKind === 'meeting'
 
   const rawBody = (params.noteContentMd ?? '').replace(/\r\n?/g, '\n')
   const trimmedBody = rawBody.trim()

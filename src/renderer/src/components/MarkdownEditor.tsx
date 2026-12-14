@@ -1645,6 +1645,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onAppendToNote={handleAppendMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi}
                   onCreateNoteFromAi={handleCreateNoteFromAiCb}
+                  onSelectNote={onSelectNote}
+                  onAddTag={note ? (tagName) => void onAddTag(note.id, tagName) : undefined}
                   onToast={onToast} />
               </Suspense>
             ) : null} />

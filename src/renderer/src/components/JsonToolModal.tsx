@@ -37,6 +37,7 @@ import { formatJsonNodeExampleMarkdown } from '@shared/pluginCandidateHelpers'
 import { Button, formatShortcut, hasOpenPortalMenu, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet, StandalonePluginContext } from '../ui'
 import { isConfirmDialogOpen } from '../hooks/useHotkeys'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
+import { sendWorkbenchTextToAi } from './workbench/WorkbenchLayout'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { JsonSourceEditor, type JsonSourceEditorHandle } from './JsonSourceEditor'
 import {
@@ -1751,6 +1752,28 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                 <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
               )}
             </IconButton>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!rawText.trim()}
+              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() =>
+                void sendWorkbenchTextToAi({
+                  sourcePluginId: 'builtin.json-workbench',
+                  sourceLabel: `JSON · ${activeTab.title || '草稿'}`,
+                  taskPreset: 'json-explain',
+                  instruction:
+                    '请解读下方 JSON 的数据结构与业务含义，以简洁表格说明核心字段用途，并指出可能的异常或缺失项。',
+                  itemLabel: activeTab.title || 'JSON 内容',
+                  text: rawText,
+                  onToast
+                })
+              }
+              title="将当前 JSON 送入 AI 助手分析结构或排查问题"
+            >
+              AI 解读
+            </Button>
 
 
             {hasActiveNote && onInsertToNote && (

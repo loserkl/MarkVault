@@ -6925,7 +6925,19 @@ function registerIpcHandlers(): void {
     }
   )
   handle('plugin-window:send-to-ai', (e, payload: PluginToAiHandoffPayload) => {
-    requireWorkbench(e.sender, ['builtin.ocr-tool', 'builtin.document-diff'])
+    const isMainSender = Boolean(mainWindow && !mainWindow.isDestroyed() && e.sender === mainWindow.webContents)
+    if (!isMainSender) {
+      requireWorkbench(e.sender, [
+        'builtin.ocr-tool',
+        'builtin.document-diff',
+        'builtin.sql-workbench',
+        'builtin.log-analyzer',
+        'builtin.api-client',
+        'builtin.data-compare',
+        'builtin.json-workbench',
+        'builtin.folder-search'
+      ])
+    }
     if (
       !payload ||
       !Array.isArray(payload.items) ||
@@ -6936,7 +6948,19 @@ function registerIpcHandlers(): void {
     }
     // Strictly sanitize: only explicit selected text items cross to AI (never images or file paths).
     // For OCR handoffs, source filenames stay in localSourceDetail for local UI display only.
-    const taskPreset = payload.taskPreset === 'diff-summary' ? 'diff-summary' : 'ocr-to-tasks'
+    const allowedPresets = new Set<PluginToAiHandoffPayload['taskPreset']>([
+      'ocr-to-tasks',
+      'diff-summary',
+      'sql-analyze',
+      'log-diagnose',
+      'api-analyze',
+      'data-compare-summary',
+      'json-explain',
+      'file-analyze'
+    ])
+    const taskPreset: PluginToAiHandoffPayload['taskPreset'] = allowedPresets.has(payload.taskPreset)
+      ? payload.taskPreset
+      : 'ocr-to-tasks'
     const rawLocalDetail =
       typeof payload.localSourceDetail === 'string' ? payload.localSourceDetail.trim() : ''
     const localSourceDetail = rawLocalDetail ? path.basename(rawLocalDetail).slice(0, 160) : undefined

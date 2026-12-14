@@ -371,7 +371,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase()
     const officialItems = [...OPTIONAL_WORKBENCH_CATALOG, ...OFFICIAL_PLUGIN_CATALOG].map((manifest) => ({
-      sourceName: manifest.author,
+      sourceName: '',
       manifest,
       isRemote: false
     }))
@@ -753,7 +753,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   controlSize="sm"
                   value={installedSearch}
                   onValueChange={setInstalledSearch}
-                  placeholder="筛选已安装插件…"
+                  placeholder="搜索插件…"
                 />
               </div>
             </div>
@@ -1084,7 +1084,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter') void handleInstallDirectUrl()
                   }}
-                  placeholder="粘贴 .json 或 .js 插件链接…"
+                  placeholder="插件链接 (.json / .js)"
                   className="flex-1 min-w-0 h-7 px-2.5 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <Button
@@ -1105,14 +1105,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   type="text"
                   value={registryName}
                   onChange={(e) => setRegistryName(e.target.value)}
-                  placeholder="源名称（可选）"
+                  placeholder="源名称"
                   className="w-28 h-7 px-2 rounded-md bg-window border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent select-text"
                 />
                 <input
                   type="text"
                   value={registryUrl}
                   onChange={(e) => setRegistryUrl(e.target.value)}
-                  placeholder="输入 registry.json 插件源地址…"
+                  placeholder="插件源地址"
                   className="flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
                 />
                 <Button
@@ -1204,7 +1204,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   controlSize="sm"
                   value={catalogSearch}
                   onValueChange={setCatalogSearch}
-                  placeholder="搜索插件名称或功能…"
+                  placeholder="搜索插件…"
                 />
               </div>
             </div>
@@ -1231,7 +1231,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               />
             ) : (
             <div className="mv-sheet-grid-2 gap-3">
-              {filteredCatalog.map(({ manifest: item, sourceName }) => {
+              {filteredCatalog.map(({ manifest: item }) => {
                 const installedRecord = installedById.get(item.id)
                 const installing = busyId === item.id
                 const badge = getKindBadge(item, false)
@@ -1267,7 +1267,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
                     <div className="flex items-center justify-between gap-2 pt-1">
                       <span className="text-caption text-tertiary truncate">
-                        v{item.version} · {sourceName}
+                        v{item.version}
                       </span>
 
                       {installedRecord ? (
@@ -1414,7 +1414,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     type="text"
                     value={customDesc}
                     onChange={(e) => setCustomDesc(e.target.value)}
-                    placeholder="说明用途，方便搜索"
+                    placeholder="简短描述"
                     className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                   />
                 </label>
@@ -1503,7 +1503,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                           type="text"
                           value={customDesc}
                           onChange={(e) => setCustomDesc(e.target.value)}
-                          placeholder="简短描述此插件的转换用途"
+                          placeholder="简短描述"
                           className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                         />
                       </label>

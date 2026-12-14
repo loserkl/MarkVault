@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ClipboardPaste, Copy, FilePlus2, FileText, RotateCcw, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import type { PluginHandoffPayload, PluginInvocationContext, PluginNoteInsertOptions } from '@shared/workbenchTypes'
+import type {
+  PluginHandoffPayload,
+  PluginInvocationContext,
+  PluginNoteInsertOptions,
+  PluginToAiTaskPreset
+} from '@shared/workbenchTypes'
 import hljs from '@shared/hljsCore'
 import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
 import { copyTextToClipboard, readTextFromClipboard } from '../../utils/clipboardWrite'
@@ -870,4 +875,52 @@ export function useUndoableClear(
     ) : null
 
   return { clearWithUndo, restoreCleared, canUndoClear: undoSnapshot !== null, undoButton }
+}
+
+/**
+ * Sends sanitized text material from a workbench plugin to the main AI Assistant panel
+ * with explicit user confirmation before model transmission.
+ */
+export async function sendWorkbenchTextToAi(params: {
+  sourcePluginId: string
+  sourceLabel: string
+  localSourceDetail?: string
+  taskPreset: PluginToAiTaskPreset
+  instruction: string
+  itemLabel: string
+  text: string
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
+}): Promise<boolean> {
+  const trimmed = params.text.trim()
+  if (!trimmed) {
+    params.onToast?.('当前没有可发送给 AI 的内容', 'info')
+    return false
+  }
+  if (!window.api?.sendPluginMaterialToAi) {
+    params.onToast?.('当前环境暂不支持发送到 AI 助手', 'error')
+    return false
+  }
+  try {
+    await window.api.sendPluginMaterialToAi({
+      id: `wb-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sourcePluginId: params.sourcePluginId,
+      sourceLabel: params.sourceLabel,
+      ...(params.localSourceDetail ? { localSourceDetail: params.localSourceDetail } : {}),
+      taskPreset: params.taskPreset,
+      instruction: params.instruction,
+      items: [
+        {
+          id: 'wb-item-1',
+          label: params.itemLabel,
+          text: trimmed.slice(0, 11_500)
+        }
+      ],
+      createdAt: Date.now()
+    })
+    params.onToast?.('已送入 AI 助手，确认后即可发送', 'success')
+    return true
+  } catch (err) {
+    params.onToast?.(err instanceof Error ? err.message : '发送到 AI 失败', 'error')
+    return false
+  }
 }

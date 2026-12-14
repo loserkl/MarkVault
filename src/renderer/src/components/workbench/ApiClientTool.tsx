@@ -58,6 +58,7 @@ import {
   formatByteCount,
   formatWorkbenchError,
   PaneHeader,
+  sendWorkbenchTextToAi,
   TextResultActions,
   WorkbenchErrorBanner,
   WorkbenchLayout,
@@ -1840,6 +1841,35 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       }
       actions={
         <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!prettyOutput.trim()}
+            icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => {
+              let safePath = activeTab.url.trim()
+              try {
+                const u = new URL(safePath)
+                safePath = `${u.origin}${u.pathname}`
+              } catch {
+                safePath = safePath.split('?')[0] || 'API 接口'
+              }
+              const resp = activeTab.response
+              const statusLine = resp ? `HTTP ${resp.status} (${resp.elapsedMs}ms)` : ''
+              void sendWorkbenchTextToAi({
+                sourcePluginId: tool.pluginId,
+                sourceLabel: `${activeTab.method} 接口响应`,
+                taskPreset: 'api-analyze',
+                instruction:
+                  '请解读下方接口响应的数据结构或错误原因，提炼关键字段说明与排错建议（如有异常状态请指出可能原因）。',
+                itemLabel: `${activeTab.method} ${safePath}`,
+                text: [statusLine, prettyOutput].filter(Boolean).join('\n\n'),
+                onToast: tool.onToast
+              })
+            }}
+          >
+            AI 解读
+          </Button>
           <Button
             size="sm"
             variant="secondary"

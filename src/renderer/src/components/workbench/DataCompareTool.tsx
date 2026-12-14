@@ -49,6 +49,7 @@ import {
   formatWorkbenchError,
   PaneHeader,
   PasteClipboardButton,
+  sendWorkbenchTextToAi,
   TextResultActions,
   WorkbenchErrorBanner,
   WorkbenchLayout,
@@ -704,6 +705,26 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       }
       actions={
         <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!exportPayload.trim()}
+            icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() =>
+              void sendWorkbenchTextToAi({
+                sourcePluginId: tool.pluginId,
+                sourceLabel: `${oldSource.name} vs ${newSource.name}`,
+                taskPreset: 'data-compare-summary',
+                instruction:
+                  '请总结下方两份数据的关键变更特征（新增、删除、修改高频字段与异常值），给出需重点复核的核对结论。',
+                itemLabel: '数据比对差异报告',
+                text: exportPayload,
+                onToast: tool.onToast
+              })
+            }
+          >
+            AI 总结
+          </Button>
           <Select
             controlSize="sm"
             className="w-36"

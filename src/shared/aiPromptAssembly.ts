@@ -41,12 +41,31 @@ export function buildPluginHandoffAiMaterial(payload: PluginToAiHandoffPayload):
     }
   }
 
-  const requestSourceLabel = payload.sourceLabel.trim() || '文档对比差异'
+  if (payload.taskPreset === 'diff-summary') {
+    const requestSourceLabel = payload.sourceLabel.trim() || '文档对比差异'
+    return {
+      requestSourceLabel,
+      requestScopeLabel: `已勾选 ${count} 处差异（含来源文档名与所选差异块）`,
+      localDisplaySourceLabel: localDetail ? `${requestSourceLabel}（${localDetail}）` : requestSourceLabel,
+      preSendDisclosure: `将发送来源标题「${requestSourceLabel}」及下方已勾选的 ${count} 处差异块（不含未选段落与本地路径）`,
+      text
+    }
+  }
+
+  const presetLabelMap: Record<string, string> = {
+    'sql-analyze': 'SQL 语句',
+    'log-diagnose': '日志异常片段',
+    'api-analyze': '接口请求与响应',
+    'data-compare-summary': '数据比对差异',
+    'json-explain': 'JSON 结构',
+    'file-analyze': '文件文本片段'
+  }
+  const requestSourceLabel = payload.sourceLabel.trim() || presetLabelMap[payload.taskPreset] || '插件材料'
   return {
     requestSourceLabel,
-    requestScopeLabel: `已勾选 ${count} 处差异（含来源文档名与所选差异块）`,
+    requestScopeLabel: `已选 ${count} 段内容`,
     localDisplaySourceLabel: localDetail ? `${requestSourceLabel}（${localDetail}）` : requestSourceLabel,
-    preSendDisclosure: `将发送来源标题「${requestSourceLabel}」及下方已勾选的 ${count} 处差异块（不含未选段落与本地路径）`,
+    preSendDisclosure: `仅发送下方确认的 ${count} 段文本内容（不含本地绝对路径与敏感凭证）`,
     text
   }
 }

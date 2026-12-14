@@ -44,6 +44,7 @@ import {
   formatByteCount,
   formatWorkbenchError,
   PasteClipboardButton,
+  sendWorkbenchTextToAi,
   TextResultActions,
   WorkbenchErrorBanner,
   WorkbenchLayout,
@@ -611,6 +612,26 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
       }
       actions={
         <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!exportText.trim()}
+            icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() =>
+              void sendWorkbenchTextToAi({
+                sourcePluginId: tool.pluginId,
+                sourceLabel: '日志分析筛选结果',
+                taskPreset: 'log-diagnose',
+                instruction:
+                  '请诊断下方日志中的异常根因与关键报错链路，列出可能原因并给出具体排查步骤和修复建议。',
+                itemLabel: `筛选日志（${filtered.rows.length} 行）`,
+                text: exportText,
+                onToast: tool.onToast
+              })
+            }
+          >
+            AI 诊断
+          </Button>
           <Button
             size="sm"
             variant="secondary"

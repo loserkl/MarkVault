@@ -25,7 +25,6 @@ import {
   File,
   FileCode2,
   FileDiff,
-  FileSearch,
   FileSpreadsheet,
   FileText,
   Folder,
@@ -41,6 +40,7 @@ import {
   RotateCcw,
   ScanText,
   Search,
+  Sparkles,
   Terminal,
   Trash2,
   Wrench,
@@ -90,7 +90,7 @@ import {
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { formatRelativeTime } from '../../utils/format'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
-import { formatByteCount, type WorkbenchToolProps } from './WorkbenchLayout'
+import { formatByteCount, sendWorkbenchTextToAi, type WorkbenchToolProps } from './WorkbenchLayout'
 
 const PluginShortcutDialog = lazy(() => import('../PluginShortcutDialog'))
 const DOC_DIFF_PLUGIN_ID = 'builtin.document-diff'
@@ -104,9 +104,9 @@ const MAX_HISTORY_ITEMS = 8
 const MAX_RECENT_DIRS = 5
 
 const CATEGORY_OPTIONS: Array<{ value: FolderSearchCategory; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'file', label: '文件' },
-  { value: 'folder', label: '文件夹' },
+  { value: 'all', label: '全部类型' },
+  { value: 'file', label: '仅文件' },
+  { value: 'folder', label: '仅文件夹' },
   { value: 'doc', label: '文档' },
   { value: 'data', label: '数据表' },
   { value: 'image', label: '图片' },
@@ -385,7 +385,14 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     const trimmed = rawText.trim()
     if (trimmed.length < 2) return
     setSearchHistory((prev) => {
-      const next = [trimmed, ...prev.filter((q) => q !== trimmed)].slice(0, MAX_HISTORY_ITEMS)
+      const lowered = trimmed.toLowerCase()
+      const filtered = prev.filter((q, idx) => {
+        const ql = q.toLowerCase()
+        if (ql === lowered) return false
+        if (idx === 0 && (lowered.startsWith(ql) || ql.startsWith(lowered))) return false
+        return true
+      })
+      const next = [trimmed, ...filtered].slice(0, MAX_HISTORY_ITEMS)
       writeStringListPref(HISTORY_STORAGE_KEY, next)
       return next
     })
@@ -1107,16 +1114,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       onFind={() => inputRef.current?.focus({ preventScroll: true })}
       headerExtra={
         <div className="flex items-center gap-1.5">
-          <SegmentedControl<FolderSearchMode>
-            size="sm"
-            label="搜索模式"
-            value={searchMode}
-            onChange={(next) => void handleModeChange(next)}
-            options={[
-              { value: 'name', label: '文件名' },
-              { value: 'content', label: '搜内容' }
-            ]}
-          />
           <Button
             size="xs"
             variant={multiSelect ? 'primary' : 'secondary'}
@@ -1137,36 +1134,56 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       }
     >
       <div ref={containerRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Clean 2-Row Search Header: Primary Search Bar + Single Unified Scope/Filter Rail */}
         <div className="mv-plugin-toolbar shrink-0 space-y-2 px-4 py-2.5">
-          <SearchField
-            ref={inputRef}
-            data-initial-focus
-            aria-label="搜索文件和文件夹"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-controls={listId}
-            aria-expanded={items.length > 0}
-            aria-activedescendant={selected ? `${listId}-${activeIndex}` : undefined}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={PATH_SEARCH_QUERY_LIMIT}
-            placeholder={
-              searchMode === 'content'
-                ? '搜当前目录文件内容…'
-                : '搜文件名或路径，支持 *.pdf / -排除'
-            }
-            value={query}
-            onValueChange={changeQuery}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={(event) => {
-              setComposing(false)
-              changeQuery(event.currentTarget.value)
-            }}
-            onKeyDown={handleQueryKey}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchField
+              ref={inputRef}
+              data-initial-focus
+              className="flex-1 min-w-[200px]"
+              aria-label="搜索文件和文件夹"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls={listId}
+              aria-expanded={items.length > 0}
+              aria-activedescendant={selected ? `${listId}-${activeIndex}` : undefined}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={PATH_SEARCH_QUERY_LIMIT}
+              placeholder={searchMode === 'content' ? '搜目录内文本内容…' : '搜文件名或路径…'}
+              value={query}
+              onValueChange={changeQuery}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={(event) => {
+                setComposing(false)
+                changeQuery(event.currentTarget.value)
+              }}
+              onKeyDown={handleQueryKey}
+            />
+            <SegmentedControl<FolderSearchMode>
+              size="sm"
+              label="搜索模式"
+              value={searchMode}
+              onChange={(next) => void handleModeChange(next)}
+              options={[
+                { value: 'name', label: '文件名' },
+                { value: 'content', label: '搜内容' }
+              ]}
+            />
+            <Button
+              data-guide-target="folder-search-scope"
+              variant="secondary"
+              size="sm"
+              disabled={choosing}
+              icon={<FolderOpen size={13} strokeWidth={1.75} />}
+              onClick={() => void chooseDirectory()}
+            >
+              选目录
+            </Button>
+          </div>
 
-          {/* Quick Scope Chips & Custom Directory Bar */}
-          <div className="flex items-center gap-1.5 min-w-0">
+          {/* Single Unified Scope + Type + Sort Bar */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {quickScopes.map((scope) => {
                 const active = directory === scope.path
@@ -1176,7 +1193,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                     key={scope.id}
                     active={active}
                     disabled={disabledInContent}
-                    title={disabledInContent ? '搜内容模式需要指定目录' : scope.path ?? '全系统（索引 + 并行扫描）'}
+                    title={disabledInContent ? '搜内容模式需先指定目录' : scope.path ?? '全系统（索引 + 并行扫描）'}
                     onClick={() => applyDirectoryScope(scope.path, true)}
                   >
                     {scope.label}
@@ -1185,14 +1202,14 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               })}
               {directory && !quickScopePaths.has(directory) && (
                 <span
-                  className="inline-flex h-6 max-w-[200px] shrink-0 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 text-caption font-medium text-accent"
+                  className="inline-flex h-6 max-w-[190px] shrink-0 items-center gap-1 rounded-full border border-accent/40 bg-accent-soft px-2 text-caption font-medium text-accent"
                   title={directory}
                 >
-                  <FolderOpen size={12} strokeWidth={1.75} className="shrink-0" />
+                  <FolderOpen size={11} strokeWidth={1.75} className="shrink-0" />
                   <span className="truncate">{shortDirLabel(directory)}</span>
                   <IconButton
                     size="xs"
-                    label={pinnedDirs.includes(directory) ? '取消固定常用目录' : '固定为常用目录'}
+                    label={pinnedDirs.includes(directory) ? '取消固定目录' : '固定常用目录'}
                     active={pinnedDirs.includes(directory)}
                     onClick={() => togglePinDir(directory)}
                   >
@@ -1200,76 +1217,47 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   </IconButton>
                   <IconButton
                     size="xs"
-                    label="清除当前目录范围"
+                    label="清除目录范围"
                     onClick={() => applyDirectoryScope(null, false)}
                   >
                     <X size={11} strokeWidth={2} />
                   </IconButton>
                 </span>
               )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
               {previousDirectory !== undefined && (
                 <Button
                   size="xs"
                   variant="plain"
                   icon={<RotateCcw size={12} strokeWidth={1.75} />}
                   onClick={() => applyDirectoryScope(previousDirectory, false)}
-                  title={previousDirectory ? `恢复到 ${previousDirectory}` : '恢复全系统搜索'}
+                  title={previousDirectory ? `恢复到 ${previousDirectory}` : '恢复全系统'}
                 >
                   恢复
                 </Button>
               )}
-              <IconButton
-                size="xs"
-                label="刷新目录索引"
-                disabled={queryPending || !query.trim()}
-                onClick={() => {
-                  setActionError('')
-                  setError('')
-                  setRefreshSeq((n) => n + 1)
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 pl-2 border-l border-separator/70">
+              <Select
+                controlSize="sm"
+                ariaLabel="按文件类型筛选"
+                className="w-[106px]"
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value as FolderSearchCategory)
+                  setResultQueryKey('')
                 }}
               >
-                <RefreshCw size={14} strokeWidth={1.75} className={queryPending && refreshSeq > 0 ? 'animate-spin' : ''} />
-              </IconButton>
-              <Button
-                data-guide-target="folder-search-scope"
-                variant="secondary"
-                size="xs"
-                disabled={choosing}
-                onClick={() => void chooseDirectory()}
-              >
-                选择目录
-              </Button>
-            </div>
-          </div>
-
-          {/* Type Filter Chips + Sort Dropdown */}
-          <div className="flex items-center justify-between gap-2">
-            <div
-              className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              role="group"
-              aria-label="按文件类型筛选"
-            >
-              {CATEGORY_OPTIONS.filter((opt) => !(searchMode === 'content' && opt.value === 'folder')).map((opt) => (
-                <FilterChip
-                  key={opt.value}
-                  active={category === opt.value}
-                  onClick={() => {
-                    setCategory(opt.value)
-                    setResultQueryKey('')
-                  }}
-                >
-                  {opt.label}
-                </FilterChip>
-              ))}
-            </div>
-            <div className="shrink-0">
+                {CATEGORY_OPTIONS.filter((opt) => !(searchMode === 'content' && opt.value === 'folder')).map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
               <Select
                 controlSize="sm"
                 ariaLabel="结果排序方式"
-                className="w-[96px]"
+                className="w-[106px]"
                 value={sortBy}
                 onChange={(e) => {
                   setSortBy(e.target.value as FolderSearchSort)
@@ -1282,6 +1270,20 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   </option>
                 ))}
               </Select>
+              {query.trim() && (
+                <IconButton
+                  size="xs"
+                  label="刷新结果"
+                  disabled={queryPending}
+                  onClick={() => {
+                    setActionError('')
+                    setError('')
+                    setRefreshSeq((n) => n + 1)
+                  }}
+                >
+                  <RefreshCw size={13} strokeWidth={1.75} className={queryPending && refreshSeq > 0 ? 'animate-spin' : ''} />
+                </IconButton>
+              )}
             </div>
           </div>
 
@@ -1325,7 +1327,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   aria-label={`${isFile ? '文件' : '文件夹'} ${item.path}`}
                   aria-selected={multiSelect ? checked : index === activeIndex}
                   tabIndex={index === activeIndex ? 0 : -1}
-                  className={`mv-keyboard-focus flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${
+                  className={`mv-keyboard-focus group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left ${
                     index === activeIndex
                       ? 'bg-accent-soft'
                       : checked
@@ -1386,6 +1388,20 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                       </span>
                     )}
                   </span>
+                  {!multiSelect && getSearchPreviewKind(item) && (
+                    <IconButton
+                      size="xs"
+                      label="快速预览 (空格)"
+                      className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setActiveIndex(index)
+                        void openPreview(item)
+                      }}
+                    >
+                      <Eye size={13} strokeWidth={1.75} />
+                    </IconButton>
+                  )}
                 </div>
               )
             })}
@@ -1494,6 +1510,27 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                         )}
                         <Button
                           size="xs"
+                          variant="secondary"
+                          icon={<Sparkles size={12} strokeWidth={1.75} />}
+                          disabled={!previewData.text.trim()}
+                          onClick={() =>
+                            void sendWorkbenchTextToAi({
+                              sourcePluginId: tool.pluginId,
+                              sourceLabel: `文件片段 · ${previewEntry.name}`,
+                              localSourceDetail: previewEntry.name,
+                              taskPreset: 'file-analyze',
+                              instruction:
+                                '请总结下方文件内容的核心要点、关键逻辑或潜在问题，给出简明结论。',
+                              itemLabel: previewEntry.name,
+                              text: previewData.text,
+                              onToast: tool.onToast
+                            })
+                          }
+                        >
+                          问 AI
+                        </Button>
+                        <Button
+                          size="xs"
                           variant="plain"
                           icon={<Terminal size={12} strokeWidth={1.75} />}
                           onClick={() => void openInTerminal(previewEntry)}
@@ -1571,36 +1608,10 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   </div>
                 </>
               ) : (
-                <div className="w-full max-w-2xl mx-auto space-y-4">
-                  {/* Syntax Quick Insert */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-caption font-medium text-tertiary">
-                      <FileSearch size={13} strokeWidth={1.75} />
-                      <span>快捷搜索语法</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {SYNTAX_HINTS.map((hint) => (
-                        <Button
-                          key={hint.label}
-                          size="xs"
-                          variant="secondary"
-                          title={hint.tip}
-                          className="font-mono"
-                          onClick={() => {
-                            const next = query.trim() ? `${query.trim()} ${hint.label}` : hint.label
-                            changeQuery(next)
-                            inputRef.current?.focus({ preventScroll: true })
-                          }}
-                        >
-                          {hint.label}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-
+                <div className="w-full max-w-2xl mx-auto px-1 py-2 space-y-5">
                   {/* Recent Search History */}
                   {searchHistory.length > 0 && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between text-caption font-medium text-tertiary">
                         <span className="inline-flex items-center gap-1.5">
                           <Clock size={13} strokeWidth={1.75} />
@@ -1639,16 +1650,16 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
                   {/* Pinned & Recent Directories */}
                   {savedDirs.length > 0 && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <div className="flex items-center gap-1.5 text-caption font-medium text-tertiary">
                         <FolderOpen size={13} strokeWidth={1.75} />
-                        <span>常用与最近目录</span>
+                        <span>常用目录</span>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {savedDirs.map(({ path: dirPath, pinned }) => (
                           <div
                             key={dirPath}
-                            className="flex items-center justify-between gap-1.5 rounded-lg border border-separator/70 bg-window hover:bg-subtle/60 px-2.5 py-1.5"
+                            className="flex items-center justify-between gap-2 rounded-lg border border-separator/70 bg-list/40 hover:bg-subtle/70 px-3 py-2 transition-colors"
                           >
                             <button
                               type="button"
@@ -1656,7 +1667,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                               title={dirPath}
                               onClick={() => applyDirectoryScope(dirPath, true)}
                             >
-                              <div className="truncate text-caption font-medium text-primary">
+                              <div className="truncate text-footnote font-medium text-primary">
                                 {shortDirLabel(dirPath)}
                               </div>
                               <div className="truncate text-caption text-tertiary">{dirPath}</div>
@@ -1675,11 +1686,27 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                     </div>
                   )}
 
-                  {searchHistory.length === 0 && savedDirs.length === 0 && (
-                    <p className="text-caption text-tertiary pt-4">
-                      输入文件名或关键词快速检索，支持 <code className="font-mono">*.sql</code>、<code className="font-mono">ext:md</code>、<code className="font-mono">-node_modules</code>；选定目录后可切换「搜内容」检索正文。
-                    </p>
-                  )}
+                  {/* Subtle Inline Syntax Strip */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-separator/60 text-caption text-tertiary">
+                    <span className="shrink-0 mr-0.5">快捷语法</span>
+                    {SYNTAX_HINTS.map((hint) => (
+                      <Button
+                        key={hint.label}
+                        type="button"
+                        size="xs"
+                        variant="plain"
+                        title={hint.tip}
+                        className="font-mono"
+                        onClick={() => {
+                          const next = query.trim() ? `${query.trim()} ${hint.label}` : hint.label
+                          changeQuery(next)
+                          inputRef.current?.focus({ preventScroll: true })
+                        }}
+                      >
+                        {hint.label}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1799,24 +1826,26 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         {/* Equal-height Bottom Action Bar */}
         <div className="mv-plugin-statusbar flex min-h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 px-3.5 py-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-caption text-secondary tabular-nums" aria-live="polite">
-            <span className="min-w-[64px]">
-              {queryPending
-                ? '搜索中…'
-                : result
-                  ? `${items.length} 项${result.mode === 'content' && result.scannedFiles ? `（扫 ${result.scannedFiles} 文件）` : ''}${result.limited ? ' · 部分结果' : ''}`
-                  : ''}
-            </span>
+            {(queryPending || result) && (
+              <span className="min-w-[56px]">
+                {queryPending
+                  ? '搜索中…'
+                  : result
+                    ? `${items.length} 项${result.mode === 'content' && result.scannedFiles ? `（扫 ${result.scannedFiles} 文件）` : ''}${result.limited ? ' · 部分结果' : ''}`
+                    : ''}
+              </span>
+            )}
             {multiSelect ? (
               <span>
                 已选 {selectedEntries.length} 项 · 空格勾选 · Esc 退出
               </span>
+            ) : selected ? (
+              <span>
+                ↑↓ 选择 · Enter {actionMeta.enterHint}
+                {getSearchPreviewKind(selected) ? ' · 空格预览' : ''} · 右键更多
+              </span>
             ) : (
-              selected && (
-                <span>
-                  ↑ ↓ 选择 · Enter {actionMeta.enterHint}
-                  {getSearchPreviewKind(selected) ? ' · 空格预览' : ''}
-                </span>
-              )
+              <span className="text-tertiary">选定目录后可切换「搜内容」检索正文</span>
             )}
           </div>
 
@@ -1876,17 +1905,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   </Button>
                 )}
               </>
-            ) : (
+            ) : selected ? (
               <>
                 {!isNarrow && (
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={!selected || resultStale}
+                    disabled={resultStale}
                     icon={<Copy size={14} strokeWidth={1.75} />}
-                    onClick={() => {
-                      if (selected) void copyText(selected.path, '路径')
-                    }}
+                    onClick={() => void copyText(selected.path, '路径')}
                   >
                     复制路径
                   </Button>
@@ -1895,10 +1922,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={!selected || resultStale}
-                    onClick={() => {
-                      if (selected) void runOpenAction(selected, 'reveal')
-                    }}
+                    disabled={resultStale}
+                    onClick={() => void runOpenAction(selected, 'reveal')}
                   >
                     定位
                   </Button>
@@ -1906,9 +1931,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={!selected || resultStale}
+                  disabled={resultStale}
                   onClick={() => {
-                    if (!selected) return
                     const mode: FolderSearchOpenMode = actionMeta.canOpenFile || actionMeta.isNormalFolder ? 'open' : 'reveal'
                     void runOpenAction(selected, mode)
                   }}
@@ -1919,20 +1943,19 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   ref={moreBtnRef}
                   size="sm"
                   variant="secondary"
-                  disabled={!selected || resultStale}
+                  disabled={resultStale}
                   aria-label="更多文件操作"
                   icon={<MoreHorizontal size={14} strokeWidth={1.75} />}
-                  onClick={() => {
-                    if (!selected) return
+                  onClick={() =>
                     setMenuState((prev) =>
                       prev?.entry.path === selected.path ? null : { entry: selected, anchorEl: moreBtnRef.current, anchorPoint: null }
                     )
-                  }}
+                  }
                 >
                   更多
                 </Button>
               </>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

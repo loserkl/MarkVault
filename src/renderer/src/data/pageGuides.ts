@@ -205,11 +205,11 @@ export const WIDGET_GUIDES = {
 
 export const PLUGIN_CENTER_GUIDES = {
   installed: guide('plugin-center.installed', '已安装插件',
-    ['拖动排序与右键管理', '直接拖动卡片调整顺序；右键可设置全局快捷键、固定到快捷区、移位或停用插件。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="筛选已安装插件"]']],
+    ['拖动排序与右键管理', '直接拖动卡片调整顺序；右键可设置全局快捷键、固定到快捷区、移位或停用插件。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="搜索插件"]']],
     ['本地包导入', '支持导入本地插件包，也可打开插件目录查看或备份扩展脚本。', '[data-guide-target="local-plugin-install"]']),
   catalog: guide('plugin-center.catalog', '插件市场',
-    ['查找工具', '按开发、数据、文本、效率或在线工具筛选市场内容。', '[placeholder*="搜索插件名称或功能"]'],
-    ['安装插件', '查看功能与说明后安装，也支持通过地址安装或添加插件源。', '[placeholder*="粘贴 .json 或 .js 插件链接"]']),
+    ['查找工具', '按开发、数据、文本、效率或在线工具筛选市场内容。', '[placeholder*="搜索插件"]'],
+    ['安装插件', '查看功能与说明后安装，也支持通过地址安装或添加插件源。', '[placeholder*="插件链接"]']),
   create: guide('plugin-center.create', '新建与接入插件',
     ['选择类型', '按页面表单创建文本转换、脚本或在线工具插件。', '[data-guide-target="plugin-create-types"]'],
     ['配置并预览', '填写名称、配置和必要参数，检查预览后安装到插件中心。', '[data-guide-target="plugin-create-form"]'])

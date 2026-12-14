@@ -52,6 +52,7 @@ import {
   downloadLocalFile,
   formatWorkbenchError,
   PaneHeader,
+  sendWorkbenchTextToAi,
   TextResultActions,
   WorkbenchErrorBanner,
   WorkbenchLayout,
@@ -843,6 +844,26 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
       }
       actions={
         <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!(output || sql).trim()}
+            icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() =>
+              void sendWorkbenchTextToAi({
+                sourcePluginId: tool.pluginId,
+                sourceLabel: `SQL 工作台 (${dialect.toUpperCase()})`,
+                taskPreset: 'sql-analyze',
+                instruction:
+                  '请分析下方 SQL 的执行逻辑、索引使用与潜在性能或边界风险，给出优化后的 SQL 与简明说明。',
+                itemLabel: mode === 'batch' ? '批量生成 SQL' : 'SQL 语句',
+                text: (output || sql).trim(),
+                onToast: tool.onToast
+              })
+            }
+          >
+            AI 优化
+          </Button>
           <Button
             size="sm"
             variant="secondary"

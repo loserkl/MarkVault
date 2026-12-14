@@ -1656,7 +1656,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onFocus={() => {
                   if (settingsSearch.trim()) setSearchDropdownOpen(true)
                 }}
-                placeholder="搜索设置（字号、打字机…）"
+                placeholder="搜索设置"
                 aria-label="搜索设置"
                 aria-expanded={searchDropdownOpen && settingsSearch.trim().length > 0}
                 aria-controls="mv-settings-search-results"
@@ -2974,7 +2974,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         label="档案名称"
                         value={aiProfileName}
                         onChange={(e) => setAiProfileName(e.target.value)}
-                        placeholder="例如：DeepSeek / 本地 Ollama"
+                        placeholder="配置名称"
                       />
                       <div data-guide-target="ai-provider-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                         {AI_PROVIDER_PRESETS.map((preset) => {
@@ -3313,7 +3313,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         rows={3}
                         value={aiCfg.systemPrompt}
                         onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
-                        placeholder="自定义 AI 回答风格（选填）…"
+                        placeholder="自定义回答风格…"
                         className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
                       />
                     </div>
@@ -3631,7 +3631,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             void handleSaveCustomFeed(customFeedInput, true)
                           }
                         }}
-                        placeholder="粘贴更新链接 (https://…)"
+                        placeholder="更新链接"
                       />
                       <div className="flex items-center justify-end gap-2">
                         {updatePrefs.customFeedUrl && (

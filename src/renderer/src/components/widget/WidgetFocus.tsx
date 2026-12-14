@@ -175,7 +175,7 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
       )}
       <TextField
         aria-label="专注主题"
-        placeholder="专注主题（选填）"
+        placeholder="专注主题"
         maxLength={60}
         value={topic}
         onChange={(event) => setTopic(event.target.value)}
