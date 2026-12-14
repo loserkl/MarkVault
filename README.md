@@ -99,10 +99,10 @@ MyNoteVault/
 
 ### Windows（Windows 10 / 11）
 
-| 处理器架构 | 安装版（推荐，支持菜单与桌面快捷方式） | 便携版（免安装，双击即用） |
+| 处理器架构 | 安装版（推荐，ZIP 快速解压 + 桌面快捷方式） | 绿色免安装版（解压一次永久秒开） |
 | --- | --- | --- |
-| **x64（绝大多数 Intel / AMD 电脑）** | `MarkVault-<版本>-setup-x64.exe` | `MarkVault-<版本>-portable-x64.exe` |
-| **ARM64（Surface Pro X 等 ARM 电脑）** | `MarkVault-<版本>-setup-arm64.exe` | `MarkVault-<版本>-portable-arm64.exe` |
+| **x64（绝大多数 Intel / AMD 电脑）** | `MarkVault-<版本>-setup-x64.exe` | `MarkVault-<版本>-win-x64.zip` |
+| **ARM64（Surface Pro X 等 ARM 电脑）** | `MarkVault-<版本>-setup-arm64.exe` | `MarkVault-<版本>-win-arm64.zip` |
 
 > **安装注意**：
 > - 开源个人构建包暂未购买商业 EV 代码签名证书，首次运行若弹出 Windows SmartScreen「Windows 已保护你的电脑」，点击 **「更多信息」→「仍要运行」** 即可。
@@ -248,11 +248,11 @@ npm run build
 # 打包 macOS (.dmg + .zip, arm64 & x64)
 npm run build:mac
 
-# 打包 Windows 安装包与便携版 (x64 & arm64)
+# 打包 Windows 安装包与绿色免安装版 (x64 & arm64)
 npm run build:win
 
 # 仅打包单个 Windows 架构示例
-npx electron-builder --publish never --win nsis portable --x64
+npx electron-builder --publish never --win nsis zip --x64
 
 # 构建、Ed25519 签名并发布 ~4 MB 热更新包至 Gitee Releases（维护者使用）
 GITEE_TOKEN=<你的Gitee私人令牌> npm run release:hot -- --version 0.2.1 --notes "更新说明" --publish

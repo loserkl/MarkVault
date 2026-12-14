@@ -53,6 +53,7 @@ win:
       to: bin/markvault-ocr.ps1
   icon: build/icon.png
   executableName: MarkVault
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
   files:
     - 'out/**'
     - 'package.json'
@@ -71,7 +72,7 @@ win:
       arch:
         - x64
         - arm64
-    - target: portable
+    - target: zip
       arch:
         - x64
         - arm64
@@ -79,12 +80,13 @@ nsis:
   artifactName: ${productName}-${version}-setup-${arch}.${ext}
   include: build/installer.nsh
   buildUniversalInstaller: false
+  # MarkVault uses its own ~4 MB Ed25519 hot updater rather than NSIS blockmap diffs;
+  # disabling differentialPackage enables ZIP Deflate payload (3-5x faster extraction than 7z LZMA).
+  differentialPackage: false
+  useZip: true
   shortcutName: MarkVault
   uninstallDisplayName: MarkVault
   createDesktopShortcut: always
   oneClick: false
   allowToChangeInstallationDirectory: true
-portable:
-  artifactName: ${productName}-${version}-portable-${arch}.${ext}
-  buildUniversalInstaller: false
 npmRebuild: false

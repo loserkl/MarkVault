@@ -10,8 +10,10 @@
   Push $R0
   Push $R1
   Push $R2
+  Push $R3
 
   StrCpy $R1 0
+  StrCpy $R3 0
 
   mv_check_loop:
     ; Match strictly by MarkVault.exe image name for current user (immune to Chinese $INSTDIR and never matches setup.exe)
@@ -21,6 +23,7 @@
       Goto mv_app_stopped
     ${EndIf}
 
+    StrCpy $R3 1
     IntOp $R1 $R1 + 1
     DetailPrint "$(appClosing)"
 
@@ -28,7 +31,7 @@
       ; First pass: try graceful close so renderer can flush pending edits cleanly
       nsExec::Exec `"$SYSDIR\cmd.exe" /C taskkill /IM "${APP_EXECUTABLE_FILENAME}" /FI "USERNAME eq %USERNAME%"`
       Pop $R2
-      Sleep 700
+      Sleep 350
     ${EndIf}
 
     ; Re-check; if still alive (e.g. resident in system tray), force-close process tree
@@ -37,7 +40,7 @@
     ${If} $R0 == 0
       nsExec::Exec `"$SYSDIR\cmd.exe" /C taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}" /FI "USERNAME eq %USERNAME%"`
       Pop $R2
-      Sleep 900
+      Sleep 450
     ${EndIf}
 
     ; Final check for this iteration
@@ -48,7 +51,7 @@
     ${EndIf}
 
     ${If} $R1 < 3
-      Sleep 800
+      Sleep 400
       Goto mv_check_loop
     ${EndIf}
 
@@ -66,8 +69,12 @@
     ${If} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
       SetFileAttributes "$INSTDIR\${UNINSTALL_FILENAME}" NORMAL
     ${EndIf}
-    Sleep 300
+    ; Only wait for OS handle release if we actually terminated a running MarkVault.exe
+    ${If} $R3 == 1
+      Sleep 250
+    ${EndIf}
 
+  Pop $R3
   Pop $R2
   Pop $R1
   Pop $R0

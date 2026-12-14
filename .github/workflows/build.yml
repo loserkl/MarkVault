@@ -40,7 +40,7 @@ jobs:
       - name: Build installer (${{ matrix.platform }})
         run: ${{ matrix.cmd }}
 
-      - name: Smoke test Windows install, upgrade and portable launch
+      - name: Smoke test Windows install, upgrade and green zip launch
         if: matrix.platform == 'win'
         shell: pwsh
         run: |
@@ -61,10 +61,10 @@ jobs:
 
           $version = node -p "require('./package.json').version"
           foreach ($arch in @('x64', 'arm64')) {
-            foreach ($target in @('setup', 'portable')) {
-              $artifact = "dist/MarkVault-$version-$target-$arch.exe"
-              if (!(Test-Path $artifact -PathType Leaf)) { throw "Missing $artifact" }
-            }
+            $setupArtifact = "dist/MarkVault-$version-setup-$arch.exe"
+            $zipArtifact = "dist/MarkVault-$version-win-$arch.zip"
+            if (!(Test-Path $setupArtifact -PathType Leaf)) { throw "Missing $setupArtifact" }
+            if (!(Test-Path $zipArtifact -PathType Leaf)) { throw "Missing $zipArtifact" }
             $appDir = if ($arch -eq 'x64') { 'win-unpacked' } else { 'win-arm64-unpacked' }
             $machine = if ($arch -eq 'x64') { 0x8664 } else { 0xaa64 }
             Assert-PeMachine "dist/$appDir/MarkVault.exe" $machine
@@ -72,9 +72,10 @@ jobs:
           }
           $probeRoot = Join-Path $env:RUNNER_TEMP ("MarkVault 测试 " + [guid]::NewGuid().ToString('N'))
           $installDir = Join-Path $probeRoot 'installed app'
+          $zipExtractDir = Join-Path $probeRoot 'green zip'
           $uninstaller = Join-Path $installDir 'Uninstall MarkVault.exe'
           $setup = (Resolve-Path "dist/MarkVault-$version-setup-x64.exe").Path
-          $portable = (Resolve-Path "dist/MarkVault-$version-portable-x64.exe").Path
+          $winZip = (Resolve-Path "dist/MarkVault-$version-win-x64.zip").Path
           $profileDir = Join-Path $env:APPDATA 'MarkVault'
           $profileMarker = Join-Path $profileDir ("upgrade-test-" + [guid]::NewGuid().ToString('N'))
           $checkScript = Join-Path $probeRoot 'check-runtime.cjs'
@@ -134,7 +135,8 @@ jobs:
             Invoke-Nsis $setup @('/S', "/D=$installDir")
             if ((Get-Content -LiteralPath $profileMarker) -ne 'existing settings') { throw 'Upgrade changed existing app data' }
             Test-PackagedRuntime $installed
-            Test-PackagedRuntime $portable
+            Expand-Archive -LiteralPath $winZip -DestinationPath $zipExtractDir -Force
+            Test-PackagedRuntime (Join-Path $zipExtractDir 'MarkVault.exe')
             Remove-TestInstall
             if (Test-Path -LiteralPath $installed) { throw 'Application was not uninstalled' }
             if (!(Test-Path -LiteralPath $profileMarker)) { throw 'Uninstaller removed existing app data' }
