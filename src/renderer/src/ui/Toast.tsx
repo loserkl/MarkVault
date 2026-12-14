@@ -4,8 +4,15 @@ import { createPortal } from 'react-dom'
 import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react'
 import { CloseButton } from './ControlButtons'
 import { Button } from './Button'
+import { getPref } from '../utils/prefs'
+import {
+  resolveToastDurationMs,
+  shouldSuppressToast,
+  type ToastKind
+} from './toastPolicy'
 
-export type ToastKind = 'info' | 'success' | 'warning' | 'error'
+export type { ToastKind }
+export { resolveToastDurationMs, shouldSuppressToast }
 export type ToastPlacement = 'bottom-right' | 'top-center'
 
 export interface ToastAction {
@@ -39,13 +46,15 @@ const kinds = {
 function Toast({
   item,
   dismiss,
-  placement
+  placement,
+  compact
 }: {
   item: ToastItem
   dismiss: (id: number) => void
   placement: ToastPlacement
+  compact: boolean
 }) {
-  const duration = item.durationMs ?? (item.action ? 6000 : 4000)
+  const duration = resolveToastDurationMs(item, compact)
   const remaining = useRef(duration)
   const started = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -94,10 +103,12 @@ function Toast({
         } as React.CSSProperties
       }
       className={`mv-toast-card titlebar-no-drag relative overflow-hidden pointer-events-auto ${
-        placement === 'top-center' ? 'max-w-[min(28rem,calc(100vw-2rem))]' : 'max-w-lg'
-      } py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
+        placement === 'top-center' ? 'max-w-[min(24rem,calc(100vw-2rem))]' : 'max-w-md'
+      } ${
+        compact ? 'py-1 pl-2.5 pr-1 text-caption' : 'py-1.5 pl-3 pr-1.5 text-footnote'
+      } rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
-      <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${color}`} />
+      <Icon size={compact ? 14 : 15} strokeWidth={1.75} className={`shrink-0 ${color}`} />
       <span className="break-words min-w-0" title={item.message}>{item.message}</span>
       {item.action && (
         <Button size="xs" variant="plain" onClick={() => {
@@ -138,15 +149,29 @@ export const ToastProvider: React.FC<{
     }, 180))
   }, [])
   const showToast = useCallback<ShowToastFn>((input) => {
-    const item = { ...(typeof input === 'string' ? { message: input } : input), id: ++idRef.current, createdAt: Date.now() }
-    if (compact && !item.action && item.kind === 'success') item.durationMs ??= 2200
+    const raw = typeof input === 'string' ? { message: input } : input
+    const verbosity = typeof localStorage !== 'undefined' ? getPref('toastVerbosity') : 'standard'
+    if (shouldSuppressToast(raw, verbosity)) return
+    const item: ToastItem = { ...raw, id: ++idRef.current, createdAt: Date.now() }
+    const isOrdinary = !item.action && (item.kind ?? 'info') !== 'error' && item.kind !== 'warning'
     setItems((previous) => {
-      if (!item.action && previous.some((existing) => existing.message === item.message && item.createdAt - existing.createdAt < 2000)) return previous
-      const next = [...previous.filter((existing) => !existing.closing && (!compact || item.action || existing.action || existing.kind === 'error')), item]
-      while (next.length > 3) {
-        const ordinary = next.findIndex((existing) => !existing.action)
-        if (ordinary < 0) break
-        next.splice(ordinary, 1)
+      if (!item.action && previous.some((existing) => !existing.closing && existing.message === item.message && item.createdAt - existing.createdAt < 2500)) {
+        return previous
+      }
+      // Replace any previous ordinary non-action success/info toast so rapid operations never pile up
+      const kept = previous.filter((existing) => {
+        if (existing.closing) return false
+        const existingOrdinary = !existing.action && (existing.kind ?? 'info') !== 'error' && existing.kind !== 'warning'
+        if (isOrdinary && existingOrdinary) return false
+        if (compact && existingOrdinary && !item.action && item.kind !== 'error') return false
+        return true
+      })
+      const next = [...kept, item]
+      const maxVisible = compact ? 2 : 2
+      while (next.length > maxVisible) {
+        const ordinary = next.findIndex((existing) => !existing.action && existing.kind !== 'error')
+        if (ordinary >= 0) next.splice(ordinary, 1)
+        else next.shift()
       }
       return next
     })
@@ -154,8 +179,8 @@ export const ToastProvider: React.FC<{
 
   const stackPositionClass =
     placement === 'top-center'
-      ? 'top-[52px] left-1/2 -translate-x-1/2 items-center gap-1.5'
-      : 'bottom-10 right-4 items-end gap-2'
+      ? 'top-[7px] left-1/2 -translate-x-1/2 items-center gap-1.5'
+      : 'bottom-10 right-4 items-end gap-1.5'
 
   return (
     <ToastContext.Provider value={showToast}>
@@ -165,7 +190,7 @@ export const ToastProvider: React.FC<{
           data-placement={placement}
           className={`mv-toast-stack fixed ${stackPositionClass} z-toast pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col`}
         >
-          {items.map((item) => <Toast key={item.id} item={item} dismiss={dismiss} placement={placement} />)}
+          {items.map((item) => <Toast key={item.id} item={item} dismiss={dismiss} placement={placement} compact={compact} />)}
         </div>,
         document.body
       )}

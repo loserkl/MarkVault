@@ -1619,17 +1619,16 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                   ) : (
                     <span className="truncate">{t.name}</span>
                   )}
-                  <button
-                    type="button"
-                    aria-label="关闭请求标签"
+                  <IconButton
+                    size="xs"
+                    label="关闭请求标签"
                     onClick={(e) => {
                       e.stopPropagation()
                       closeTab(t.id)
                     }}
-                    className="text-tertiary hover:text-primary"
                   >
                     <X className="w-3 h-3" strokeWidth={2} />
-                  </button>
+                  </IconButton>
                 </div>
               )
             })}

@@ -216,7 +216,9 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                 key={label}
                 data-composite-row
                 onClick={() => void copyValue(val, label)}
-                className="flex items-center justify-between gap-2 rounded-lg border border-separator/60 bg-window/70 hover:border-accent/60 px-2.5 py-2 cursor-pointer transition-colors"
+                className={`flex items-center justify-between gap-2 rounded-lg border border-separator/60 bg-window/70 hover:border-accent/60 px-2.5 py-2 cursor-pointer transition-colors ${
+                  label === 'CSS 变量' ? 'sm:col-span-2' : ''
+                }`}
               >
                 <div className="min-w-0">
                   <div className="text-caption text-tertiary">{label}</div>
@@ -427,10 +429,11 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                         key={`${h.label}-${idx}`}
                         type="button"
                         data-composite-row="true"
+                        aria-label={`复制${h.label}色值 ${c}`}
                         title={`点击复制 ${c}`}
                         onClick={() => void copyValue(c, `${h.label}-${idx}`)}
                         style={{ backgroundColor: c }}
-                        className="h-4 w-4 rounded-full border border-separator-strong cursor-pointer"
+                        className="h-5 w-5 rounded-full border border-separator-strong cursor-pointer transition-transform hover:scale-110"
                       />
                     ))}
                   </div>

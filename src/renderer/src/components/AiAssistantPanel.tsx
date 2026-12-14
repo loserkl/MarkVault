@@ -1997,13 +1997,25 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         )}
 
-        {/* Pre-send disclosure strip: Source · Scope · Actual Chars · Local/Remote Model */}
+        {/* Pre-send disclosure strip: Source · Scope · Actual Chars · Local/Remote Model (model badge never clipped) */}
         <div
           data-testid={isWide ? undefined : 'ai-presend-disclosure'}
-          className="px-1 text-caption text-tertiary truncate tabular-nums"
+          className="px-1 flex items-center justify-between gap-1.5 text-caption text-tertiary tabular-nums"
           title={preSendPreview}
         >
-          发送范围：{preSendPreview}
+          <span className="min-w-0 truncate">
+            {preSendPreview.endsWith(` · ${endpointBadge.label}`)
+              ? preSendPreview.slice(0, -(` · ${endpointBadge.label}`).length)
+              : preSendPreview}
+          </span>
+          {preSendPreview.endsWith(` · ${endpointBadge.label}`) && (
+            <span
+              className="max-w-[56%] shrink-0 truncate whitespace-nowrap rounded-sm bg-subtle px-1.5 py-0 text-secondary"
+              title={endpointBadge.label}
+            >
+              {endpointBadge.label}
+            </span>
+          )}
         </div>
 
         <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">

@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchPreviewResult, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -107,15 +107,25 @@ export const api = {
     ipcRenderer.invoke('workbench:ocr-cache-verify', key),
   ocrSessionCacheDelete: (keys: string[]): Promise<void> =>
     ipcRenderer.invoke('workbench:ocr-cache-delete', keys),
-  searchWorkbenchPaths: (query: string, directory: string | null, forceRefresh?: boolean): Promise<PathSearchResult> =>
-    ipcRenderer.invoke('workbench:folder-search', query, directory, forceRefresh),
+  searchWorkbenchPaths: (
+    query: string,
+    directory: string | null,
+    optionsOrForce?: FolderSearchOptions | boolean
+  ): Promise<PathSearchResult> =>
+    ipcRenderer.invoke('workbench:folder-search', query, directory, optionsOrForce),
+  getFolderSearchQuickScopes: (): Promise<FolderSearchQuickScope[]> =>
+    ipcRenderer.invoke('workbench:folder-search-quick-scopes'),
+  openWorkbenchSearchTerminal: (entryPath: string): Promise<boolean> =>
+    ipcRenderer.invoke('workbench:folder-search-open-terminal', entryPath),
+  readWorkbenchSearchTextFile: (filePath: string): Promise<{ name: string; content: string }> =>
+    ipcRenderer.invoke('workbench:folder-search-read-text', filePath),
   chooseFolderSearchDirectory: (): Promise<string | null> => ipcRenderer.invoke('workbench:folder-search-choose-directory'),
   openWorkbenchSearchResult: (entryPath: string, mode?: FolderSearchOpenMode): Promise<void> =>
     ipcRenderer.invoke('workbench:folder-search-open', entryPath, mode),
   checkWorkbenchPathsExist: (paths: string[]): Promise<PathExistenceCheck[]> =>
     ipcRenderer.invoke('workbench:folder-search-check-paths', paths),
-  previewWorkbenchSearchResult: (entryPath: string): Promise<FolderSearchPreviewResult> =>
-    ipcRenderer.invoke('workbench:folder-search-preview', entryPath),
+  previewWorkbenchSearchResult: (entryPath: string, focusLine?: number): Promise<FolderSearchPreviewResult> =>
+    ipcRenderer.invoke('workbench:folder-search-preview', entryPath, focusLine),
   insertWorkbenchSearchAttachment: (
     filePath: string,
     requestId?: string

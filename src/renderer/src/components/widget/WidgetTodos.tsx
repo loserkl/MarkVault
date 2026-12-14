@@ -362,26 +362,26 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             </Button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 mt-2">
-            <FilterChip disabled={saving} onClick={openTimeEditor}>
+          <div className="flex items-center gap-1 mt-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <FilterChip className="shrink-0" disabled={saving} onClick={openTimeEditor}>
               <CalendarClock size={12} strokeWidth={1.75} className="inline mr-1" />
               时间
             </FilterChip>
-            <FilterChip disabled={saving} onClick={openIntervalEditor}>
+            <FilterChip className="shrink-0" disabled={saving} onClick={openIntervalEditor}>
               <Repeat size={12} strokeWidth={1.75} className="inline mr-1" />
               每隔…
             </FilterChip>
-            <span className="h-3.5 w-px bg-separator mx-0.5" aria-hidden="true" />
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('15m')}>
+            <span className="h-3.5 w-px shrink-0 bg-separator mx-0.5" aria-hidden="true" />
+            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('15m')}>
               15分后
             </FilterChip>
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('30m')}>
+            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('30m')}>
               30分后
             </FilterChip>
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('1h')}>
+            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('1h')}>
               1小时后
             </FilterChip>
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>
+            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>
               明早9点
             </FilterChip>
           </div>

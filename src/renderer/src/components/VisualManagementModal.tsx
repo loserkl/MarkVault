@@ -438,7 +438,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
         />
       }
     >
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-list/60 p-4 sm:p-5 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-list/60 p-4 sm:p-5 pb-6 space-y-4">
         {tab === 'memory' && (
           <div className="mv-card overflow-hidden">
             <MemoryMonitorCard active={open} onToast={onToast} />
@@ -524,7 +524,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                       />
                     ))}
                   </div>
-                  <div className="grid mv-sheet-grid-5 gap-2">
+                  <div className="grid mv-sheet-grid-4 gap-2">
                     {storageSegments.map((seg) => (
                       <div
                         key={seg.id}

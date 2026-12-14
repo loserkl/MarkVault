@@ -113,7 +113,7 @@ export function extractSummaryAndWordCount(md: string): { summary: string; wordC
     .replace(/`[^`]*`/g, ' ') // Strip inline code
     .replace(/!\[[^\]]*\]\([^)]+\)/g, '') // Strip images
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // Keep link label
-    .replace(/^#{1,6}\s+/gm, '') // Strip heading hashes
+    .replace(/^\s*#{1,6}\s+/gm, '') // Strip heading hashes (even when indented)
     .replace(/[*_~>|-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

@@ -130,6 +130,19 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   useInitialToolText(tool.initialText, setSourceText)
   const [parsedLines, setParsedLines] = useState<LogLine[]>([])
   const [sourceOpen, setSourceOpen] = useState(true)
+  const consumedHandoffIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const handoff = tool.handoff
+    if (!handoff || handoff.kind !== 'text-transfer') return
+    if (handoff.id === consumedHandoffIdRef.current) return
+    consumedHandoffIdRef.current = handoff.id
+    tool.onConsumeHandoff?.(handoff.id)
+    setStreamFile(null)
+    setStreamResult(null)
+    setSourceText(handoff.text)
+    setSourceOpen(false)
+  }, [tool.handoff, tool.onConsumeHandoff])
 
   // Large file streaming mode
   const [streamFile, setStreamFile] = useState<File | null>(null)

@@ -645,16 +645,19 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                 variant="secondary"
                 icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => {
+                  const nextOldSrc: DataSourceCardState = { name: '示例旧表', sheetIndex: 0, rowCount: 3 }
+                  const nextNewSrc: DataSourceCardState = { name: '示例新表', sheetIndex: 0, rowCount: 3 }
                   setOldFormat('json')
                   setNewFormat('json')
                   setOldText(SAMPLE_OLD)
                   setNewText(SAMPLE_NEW)
-                  setOldSource({ name: '示例旧表', sheetIndex: 0, rowCount: 3 })
-                  setNewSource({ name: '示例新表', sheetIndex: 0, rowCount: 3 })
+                  setOldSource(nextOldSrc)
+                  setNewSource(nextNewSrc)
                   setHasUserDraft(false)
                   setKeyColumn('id')
                   setUseRowIndex(false)
                   setDuplicates([])
+                  void executeCompare(SAMPLE_OLD, 'json', nextOldSrc, SAMPLE_NEW, 'json', nextNewSrc)
                 }}
               >
                 示例
@@ -998,10 +1001,10 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
             first={
               <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
                 <PaneHeader
-                  title="原数据（旧）"
+                  title="旧数据"
                   actions={
                     <div className="flex items-center gap-1">
-                      <Select controlSize="sm" className="w-[74px]" value={oldFormat} onChange={(e) => setOldFormat(e.target.value as DataFormat)}>
+                      <Select controlSize="sm" className="w-[84px]" value={oldFormat} onChange={(e) => setOldFormat(e.target.value as DataFormat)}>
                         <option value="json">JSON</option>
                         <option value="csv">CSV</option>
                         <option value="tsv">TSV</option>
@@ -1035,10 +1038,10 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
             second={
               <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
                 <PaneHeader
-                  title="新数据（新）"
+                  title="新数据"
                   actions={
                     <div className="flex items-center gap-1">
-                      <Select controlSize="sm" className="w-[74px]" value={newFormat} onChange={(e) => setNewFormat(e.target.value as DataFormat)}>
+                      <Select controlSize="sm" className="w-[84px]" value={newFormat} onChange={(e) => setNewFormat(e.target.value as DataFormat)}>
                         <option value="json">JSON</option>
                         <option value="csv">CSV</option>
                         <option value="tsv">TSV</option>

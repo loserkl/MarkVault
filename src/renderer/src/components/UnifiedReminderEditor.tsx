@@ -788,7 +788,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
           </div>
 
           <div className="rounded-lg border border-separator/80 bg-subtle/30 px-3 py-2.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
               <div className="flex items-center gap-2 min-w-0">
                 <Flag size={14} strokeWidth={1.75} className={priority === 1 ? 'text-warning shrink-0' : 'text-tertiary shrink-0'} />
                 <div className="min-w-0">
@@ -805,7 +805,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
                   setDirty(true)
                 }}
               />
-            </div>
+            </label>
 
             {!editingItem && activeNoteId && (
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-separator/60">
@@ -901,13 +901,13 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
             <span className="text-footnote font-medium text-primary">
               {reminderMode === 'interval' ? '首次提醒' : '提醒时间'}
             </span>
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="plain"
               onClick={() => setMorePresetsOpen((v) => !v)}
-              className="text-caption text-tertiary hover:text-primary transition-colors"
             >
               {morePresetsOpen ? '收起快捷' : '更多快捷'}
-            </button>
+            </Button>
           </div>
 
           {/* Primary 4 Quick Presets */}

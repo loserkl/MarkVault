@@ -133,7 +133,7 @@ if (isPluginMode) {
   void import('./components/StandalonePluginHost')
     .then(({ default: StandalonePluginHost }) => {
       renderWindow(
-        <ToastProvider placement="top-center">
+        <ToastProvider compact placement="top-center">
           <ConfirmProvider>
             <StandalonePluginHost />
           </ConfirmProvider>

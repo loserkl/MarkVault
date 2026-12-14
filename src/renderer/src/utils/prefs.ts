@@ -61,7 +61,8 @@ const readers = {
   paragraphFocus: enabled,
   widgetDefaultTab: choices(['tasks', 'memo', 'focus'] as const, 'tasks'),
   focusWorkMinutes: number(1, 180, 25),
-  focusBreakMinutes: number(1, 60, 5)
+  focusBreakMinutes: number(1, 60, 5),
+  toastVerbosity: choices(['standard', 'quiet'] as const, 'standard')
 }
 
 type PrefKey = keyof typeof readers | `goal:${string}` | `goalReached:${string}`

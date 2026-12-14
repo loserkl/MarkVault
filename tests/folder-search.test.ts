@@ -37,13 +37,13 @@ describe('本地文件与文件夹搜索', () => {
     const signal = new AbortController().signal
     const mixed = await searchPaths('设计稿', root, signal)
     expect(mixed.items).toHaveLength(3)
-    expect(mixed.items[0]).toEqual({ name: '设计稿', path: folder, kind: 'folder' })
-    expect(mixed.items).toContainEqual({ name: '设计稿.PDF', path: document, kind: 'file' })
-    expect(mixed.items).toContainEqual({ name: '设计稿.sql', path: script, kind: 'file' })
+    expect(mixed.items[0]).toMatchObject({ name: '设计稿', path: folder, kind: 'folder' })
+    expect(mixed.items).toContainEqual(expect.objectContaining({ name: '设计稿.PDF', path: document, kind: 'file' }))
+    expect(mixed.items).toContainEqual(expect.objectContaining({ name: '设计稿.sql', path: script, kind: 'file' }))
     expect((await searchPaths('工作资料/设计稿.sql', root, signal)).items.map((item) => item.path)).toEqual([script])
     expect((await searchPaths('设计稿.pdf', root, signal)).items.map((item) => item.path)).toEqual([document])
     expect((await searchPaths('makefile', root, signal)).items.map((item) => item.path)).toEqual([extensionless])
-    expect(await searchPaths('正文关键词', root, signal)).toEqual({ items: [], limited: false })
+    expect(await searchPaths('正文关键词', root, signal)).toMatchObject({ items: [], limited: false })
     expect(spawn).not.toHaveBeenCalled()
   })
 
@@ -83,7 +83,7 @@ describe('本地文件与文件夹搜索', () => {
     const signal = new AbortController().signal
     const file = path.join(root, '文件.txt')
     await fs.writeFile(file, '')
-    expect(await searchPaths(' ', null, signal)).toEqual({ items: [], limited: false })
+    expect(await searchPaths(' ', null, signal)).toMatchObject({ items: [], limited: false })
     expect((await searchPaths(root, null, signal)).items[0]).toMatchObject({ path: root, kind: 'folder' })
     expect((await searchPaths(file, null, signal)).items[0]).toMatchObject({ path: file, kind: 'file' })
     expect(await getSearchPathKind('文件.txt')).toBeNull()
@@ -127,8 +127,11 @@ describe('本地文件与文件夹搜索', () => {
     const paths = [folder, file, ...Array.from({ length: 300 }, () => missing)]
     child.stdout.end(paths.join('\0') + '\0')
 
-    expect(await request).toEqual({
-      items: [{ name: '报告', path: folder, kind: 'folder' }, { name: '报告.txt', path: file, kind: 'file' }],
+    expect(await request).toMatchObject({
+      items: [
+        expect.objectContaining({ name: '报告', path: folder, kind: 'folder' }),
+        expect.objectContaining({ name: '报告.txt', path: file, kind: 'file' })
+      ],
       limited: true
     })
     expect(child.kill).toHaveBeenCalledOnce()
@@ -182,7 +185,7 @@ describe('本地文件与文件夹搜索', () => {
     child.stdout.end([...noise, deepMatch].join('\0') + '\0')
 
     const res = await request
-    expect(res.items).toEqual([{ name: 'config.json', path: deepMatch, kind: 'file' }])
+    expect(res.items).toEqual([expect.objectContaining({ name: 'config.json', path: deepMatch, kind: 'file' })])
     expect(child.kill).not.toHaveBeenCalled()
   })
 })

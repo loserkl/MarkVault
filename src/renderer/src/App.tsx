@@ -963,7 +963,7 @@ export default function App() {
 
   const showUndo = useCallback((label: string, operation: () => Promise<void>) => {
     const entry = undoStack.current.push({ label, undo: operation, expiresAt: Date.now() + 120_000 })
-    toast({ kind: 'info', message: label, durationMs: 6000, action: { label: '撤销', onClick: () => void undoStack.current.undo(entry).catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}，请重试` })) } })
+    toast({ kind: 'info', message: label, durationMs: 5000, action: { label: '撤销', onClick: () => void undoStack.current.undo(entry).catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}，请重试` })) } })
   }, [toast])
   const captureWorkspace = () => ({ tabs: openTabsRef.current.slice(), pinned: getPref('pinnedTabs'), history: { stack: navHistoryRef.current.stack.slice(), index: navHistoryRef.current.index }, activeId: activeNoteRef.current?.id, selection: selectionRef.current })
   const visibleOrder = () => Array.from(document.querySelectorAll<HTMLElement>('.mv-library-list [data-note-id]')).map((row) => row.dataset.noteId!).filter(Boolean)
@@ -2118,7 +2118,7 @@ export default function App() {
         category: '笔记与编辑',
         label: '打开模板配方库',
         description: '预览、使用内置模板新建或插入到当前笔记',
-        keywords: 'template 模板 会议 周报 OKR 复盘',
+        keywords: 'template 模板 模板配方库 新建模板 会议 周报 OKR 复盘',
         shortcut: formatShortcut(shortcut('templates'), mac),
         icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleOpenTemplates
@@ -2199,7 +2199,7 @@ export default function App() {
         category: '仓库与设置',
         label: '打开操作指引',
         description: '查找插件、保存结果、导入文档及使用桌面小工具',
-        keywords: 'help guide manual 帮助 指南 操作指引 快速上手',
+        keywords: 'help guide manual 使用指南 帮助 文档 指南 操作指引 快速上手',
         icon: <BookOpen size={15} strokeWidth={1.75} />,
         run: handleOpenHelp
       },
@@ -2238,7 +2238,7 @@ export default function App() {
         category: '仓库与设置',
         label: '管理标签',
         description: '调整标签名称、颜色和未使用标签',
-        keywords: 'tags 标签 颜色 分类',
+        keywords: 'tags 标签 标签管理 管理标签 颜色 分类',
         icon: <Tags size={15} />,
         run: openTagManager
       },

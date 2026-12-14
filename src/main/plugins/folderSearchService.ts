@@ -1,11 +1,29 @@
 import { spawn } from 'node:child_process'
-import { readdir, stat } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { PATH_SEARCH_QUERY_LIMIT, type PathSearchMatch, type PathSearchResult } from '../../shared/workbenchTypes'
+import {
+  isPreviewTextPath,
+  matchesSearchCategory,
+  parseAdvancedSearchTokens,
+  type ParsedAdvancedSearchQuery
+} from '../../shared/folderSearchActions'
+import {
+  PATH_SEARCH_QUERY_LIMIT,
+  type FolderSearchCategory,
+  type FolderSearchOptions,
+  type FolderSearchSort,
+  type PathSearchMatch,
+  type PathSearchResult
+} from '../../shared/workbenchTypes'
 
 const MAX_RESULTS = 60
-const MAX_INDEX_PATHS = 240
+const MAX_INDEX_PATHS = 280
+const MAX_STAT_FOR_SORT = 160
+const CONTENT_SCAN_CONCURRENCY = 16
+const CONTENT_SCAN_BUDGET_MS = 7_500
+const MAX_CONTENT_SCAN_FILES = 4_000
+const MAX_CONTENT_FILE_BYTES = 2 * 1024 * 1024
 const MAX_INDEX_OUTPUT = 4 * 1024 * 1024
 const INDEX_STAT_BATCH = 16
 const SCAN_CONCURRENCY = 32
@@ -225,15 +243,57 @@ interface ParsedQuery {
   matchPath: boolean
   tokens: string[]
   leafToken: string
+  extensions: string[]
+  excludes: string[]
+  kindFilter: 'file' | 'folder' | null
+  category: FolderSearchCategory
+  hasFilterOnly: boolean
 }
 
-function parseSearchQuery(rawQuery: string): ParsedQuery {
-  const folded = foldPath(rawQuery).replace(/\/+$/, '')
-  const matchPath = folded.includes('/') || path.isAbsolute(rawQuery)
+function parseSearchQuery(rawQuery: string, category: FolderSearchCategory = 'all'): ParsedQuery {
+  const adv: ParsedAdvancedSearchQuery = parseAdvancedSearchTokens(rawQuery)
+  const textRaw = adv.text
+  const folded = foldPath(textRaw).replace(/\/+$/, '')
+  const matchPath = folded.includes('/') || path.isAbsolute(textRaw)
   const tokens = folded.split(/\s+/).filter(Boolean)
   const leafSegment = matchPath ? folded.slice(folded.lastIndexOf('/') + 1) : folded
   const leafToken = leafSegment || tokens[tokens.length - 1] || folded
-  return { raw: rawQuery, folded, matchPath, tokens, leafToken }
+  const hasFilterOnly =
+    tokens.length === 0 && (adv.extensions.length > 0 || adv.kindFilter !== null || adv.excludes.length > 0)
+  return {
+    raw: textRaw,
+    folded,
+    matchPath,
+    tokens,
+    leafToken,
+    extensions: adv.extensions,
+    excludes: adv.excludes,
+    kindFilter: adv.kindFilter,
+    category,
+    hasFilterOnly
+  }
+}
+
+function matchesParsedConstraints(
+  candidatePath: string,
+  foldedName: string,
+  kind: PathKind | undefined,
+  parsed: ParsedQuery
+): boolean {
+  if (parsed.kindFilter && kind && kind !== parsed.kindFilter) return false
+  if (parsed.extensions.length > 0) {
+    if (kind === 'folder') return false
+    const matchedExt = parsed.extensions.some((ext) => foldedName.endsWith(`.${ext}`))
+    if (!matchedExt) return false
+  }
+  if (parsed.category !== 'all' && kind) {
+    if (!matchesSearchCategory({ path: candidatePath, kind }, parsed.category)) return false
+  }
+  if (parsed.excludes.length > 0) {
+    const foldedFull = foldPath(candidatePath)
+    if (parsed.excludes.some((ex) => foldedFull.includes(ex))) return false
+  }
+  return true
 }
 
 function stripExtension(foldedName: string): string {
@@ -241,9 +301,19 @@ function stripExtension(foldedName: string): string {
   return dot > 0 ? foldedName.slice(0, dot) : foldedName
 }
 
-function scoreCandidate(candidatePath: string, parsed: ParsedQuery, cachedFoldedName?: string): number {
+function scoreCandidate(
+  candidatePath: string,
+  parsed: ParsedQuery,
+  cachedFoldedName?: string,
+  kind?: PathKind
+): number {
   const basename = path.basename(candidatePath) || candidatePath
   const foldedName = cachedFoldedName ?? foldPath(basename)
+  if (!matchesParsedConstraints(candidatePath, foldedName, kind, parsed)) return -1
+
+  if (parsed.hasFilterOnly) {
+    return 2
+  }
 
   if (!parsed.matchPath && parsed.tokens.length <= 1) {
     if (foldedName === parsed.folded) return 0
@@ -337,20 +407,32 @@ function searchIndex(parsed: ParsedQuery, signal: AbortSignal): Promise<PathResu
     const args = ['-0', '-literal']
     // 查路径或多词时先用末段/最长词查索引，再按完整路径或全部关键词筛选。
     const query = parsed.raw
-    const leaf = parsed.matchPath
-      ? path.posix.basename(query.replace(/\/+$/, ''))
-      : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.folded)
+    const leaf = parsed.hasFilterOnly
+      ? parsed.extensions[0]
+        ? `.${parsed.extensions[0]}`
+        : ''
+      : parsed.matchPath
+        ? path.posix.basename(query.replace(/\/+$/, ''))
+        : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.folded)
+    if (!leaf && parsed.hasFilterOnly) {
+      return Promise.resolve({ paths: [], limited: false })
+    }
     const pattern = (leaf || query).replace(/["*?\\\[\]]/g, '*')
-    if (path.posix.isAbsolute(query)) args.push('-onlyin', path.posix.dirname(query.replace(/\/+$/, '')))
+    if (query && path.posix.isAbsolute(query)) args.push('-onlyin', path.posix.dirname(query.replace(/\/+$/, '')))
     args.push(`kMDItemFSName == "*${pattern}*"c`)
     return readIndexPaths('/usr/bin/mdfind', args, signal, 'Spotlight 查询失败，可以选择目录搜索', undefined, accept)
   }
   if (process.platform === 'win32') {
     const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
-    const winQuery = parsed.matchPath || parsed.tokens.length <= 1
-      ? parsed.raw
-      : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.raw)
+    const winQuery = parsed.hasFilterOnly
+      ? parsed.extensions[0]
+        ? `.${parsed.extensions[0]}`
+        : ''
+      : parsed.matchPath || parsed.tokens.length <= 1
+        ? parsed.raw
+        : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.raw)
+    if (!winQuery) return Promise.resolve({ paths: [], limited: false })
     return readIndexPaths(
       powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script], signal,
       'Windows Search 暂不可用，可以选择目录搜索', buildWindowsPathQuery(winQuery), accept
@@ -405,21 +487,51 @@ function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathR
   const candidates: Array<SearchCandidate & { name: string; rank: number; depth: number }> = []
   const { names, foldedNames, kinds, depths } = index
   const total = names.length
-  const singleNameOnly = !parsed.matchPath && parsed.tokens.length <= 1
+  const singleNameOnly = !parsed.hasFilterOnly && !parsed.matchPath && parsed.tokens.length <= 1
   const longestToken = parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.folded)
 
   // Quick lower-bound pass: skip roots (parents[i] < 0)
   for (let i = 0; i < total; i++) {
     if (index.parents[i] < 0) continue
+    const kind: PathKind = kinds[i] === 1 ? 'folder' : 'file'
+    if (parsed.kindFilter && kind !== parsed.kindFilter) continue
     const fn = foldedNames[i]
+    if (parsed.extensions.length > 0) {
+      if (kind === 'folder') continue
+      if (!parsed.extensions.some((ext) => fn.endsWith(`.${ext}`))) continue
+    }
+    if (parsed.category !== 'all' && !matchesSearchCategory({ path: names[i], kind }, parsed.category)) {
+      continue
+    }
+
+    if (parsed.hasFilterOnly) {
+      const fullPath = materializePath(index, i)
+      if (parsed.excludes.length > 0) {
+        const foldedFull = foldPath(fullPath)
+        if (parsed.excludes.some((ex) => foldedFull.includes(ex))) continue
+      }
+      candidates.push({
+        path: fullPath,
+        name: names[i],
+        kind,
+        rank: 2,
+        depth: depths[i]
+      })
+      continue
+    }
 
     if (singleNameOnly) {
       if (!fn.includes(parsed.folded)) continue
+      const fullPath = materializePath(index, i)
+      if (parsed.excludes.length > 0) {
+        const foldedFull = foldPath(fullPath)
+        if (parsed.excludes.some((ex) => foldedFull.includes(ex))) continue
+      }
       const rank = fn === parsed.folded ? 0 : stripExtension(fn) === parsed.folded ? 0.5 : fn.startsWith(parsed.folded) ? 1 : 2
       candidates.push({
-        path: materializePath(index, i),
+        path: fullPath,
         name: names[i],
-        kind: kinds[i] === 1 ? 'folder' : 'file',
+        kind,
         rank,
         depth: depths[i]
       })
@@ -430,12 +542,12 @@ function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathR
       // Fast filter: basename must contain the trailing segment when present
       if (parsed.leafToken && !fn.includes(parsed.leafToken)) continue
       const fullPath = materializePath(index, i)
-      const rank = scoreCandidate(fullPath, parsed, fn)
+      const rank = scoreCandidate(fullPath, parsed, fn, kind)
       if (rank < 0) continue
       candidates.push({
         path: fullPath,
         name: names[i],
-        kind: kinds[i] === 1 ? 'folder' : 'file',
+        kind,
         rank,
         depth: depths[i]
       })
@@ -445,22 +557,27 @@ function queryCompactIndex(index: CompactScopeIndex, parsed: ParsedQuery): PathR
     // Multi-keyword query: check basename first; if any token appears in basename, check full path
     const matchesInName = parsed.tokens.every((t) => fn.includes(t))
     if (matchesInName) {
+      const fullPath = materializePath(index, i)
+      if (parsed.excludes.length > 0) {
+        const foldedFull = foldPath(fullPath)
+        if (parsed.excludes.some((ex) => foldedFull.includes(ex))) continue
+      }
       const rank = fn === parsed.folded ? 0 : fn.startsWith(parsed.folded) ? 1 : fn.includes(parsed.folded) ? 2 : 3
       candidates.push({
-        path: materializePath(index, i),
+        path: fullPath,
         name: names[i],
-        kind: kinds[i] === 1 ? 'folder' : 'file',
+        kind,
         rank,
         depth: depths[i]
       })
     } else if (fn.includes(longestToken) || parsed.tokens.some((t) => fn.includes(t))) {
       const fullPath = materializePath(index, i)
-      const rank = scoreCandidate(fullPath, parsed, fn)
+      const rank = scoreCandidate(fullPath, parsed, fn, kind)
       if (rank < 0) continue
       candidates.push({
         path: fullPath,
         name: names[i],
-        kind: kinds[i] === 1 ? 'folder' : 'file',
+        kind,
         rank,
         depth: depths[i]
       })
@@ -841,30 +958,245 @@ async function scanSystemFallback(
   return queryCompactIndex(fullIndex, parsed)
 }
 
+function buildContentSnippet(lineText: string, terms: string[]): string {
+  const compact = lineText.replace(/\r$/, '').replace(/\t/g, '  ')
+  const trimmed = compact.trim()
+  if (trimmed.length <= 160) return trimmed
+  const lower = trimmed.toLowerCase()
+  let hitIdx = -1
+  for (const term of terms) {
+    const idx = lower.indexOf(term)
+    if (idx >= 0 && (hitIdx < 0 || idx < hitIdx)) hitIdx = idx
+  }
+  const start = Math.max(0, (hitIdx >= 0 ? hitIdx : 0) - 48)
+  const end = Math.min(trimmed.length, start + 156)
+  const prefix = start > 0 ? '…' : ''
+  const suffix = end < trimmed.length ? '…' : ''
+  return `${prefix}${trimmed.slice(start, end)}${suffix}`
+}
+
+async function inspectTextFileMatch(
+  filePath: string,
+  terms: string[],
+  signal: AbortSignal
+): Promise<{ sizeBytes: number; mtimeMs: number; matchLine: number; matchSnippet: string } | null> {
+  if (signal.aborted) return null
+  const st = await stat(filePath).catch(() => null)
+  if (!st || !st.isFile() || st.size === 0 || st.size > MAX_CONTENT_FILE_BYTES) return null
+  const fh = await open(filePath, 'r').catch(() => null)
+  if (!fh) return null
+  try {
+    const buf = Buffer.allocUnsafe(st.size)
+    const { bytesRead } = await fh.read(buf, 0, st.size, 0)
+    if (signal.aborted || bytesRead === 0) return null
+    const sampleLen = Math.min(bytesRead, 512)
+    for (let i = 0; i < sampleLen; i++) {
+      if (buf[i] === 0) return null // Binary file
+    }
+    const text = buf.subarray(0, bytesRead).toString('utf8')
+    const lower = text.toLowerCase()
+    for (const term of terms) {
+      if (!lower.includes(term)) return null
+    }
+    const lines = text.split('\n')
+    let fallbackLine = -1
+    for (let idx = 0; idx < lines.length; idx++) {
+      const lowLine = lines[idx].toLowerCase()
+      if (terms.every((t) => lowLine.includes(t))) {
+        return {
+          sizeBytes: st.size,
+          mtimeMs: Math.round(st.mtimeMs),
+          matchLine: idx + 1,
+          matchSnippet: buildContentSnippet(lines[idx], terms)
+        }
+      }
+      if (fallbackLine < 0 && terms.some((t) => lowLine.includes(t))) {
+        fallbackLine = idx
+      }
+    }
+    const chosen = fallbackLine >= 0 ? fallbackLine : 0
+    return {
+      sizeBytes: st.size,
+      mtimeMs: Math.round(st.mtimeMs),
+      matchLine: chosen + 1,
+      matchSnippet: buildContentSnippet(lines[chosen] ?? '', terms)
+    }
+  } finally {
+    await fh.close().catch(() => undefined)
+  }
+}
+
+function sortSearchMatches(items: PathSearchMatch[], sortBy: FolderSearchSort): PathSearchMatch[] {
+  if (sortBy === 'relevance') return items
+  const copy = items.slice()
+  if (sortBy === 'mtime') {
+    copy.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.name.localeCompare(b.name))
+  } else if (sortBy === 'size') {
+    copy.sort((a, b) => {
+      const aSize = a.kind === 'file' ? (a.sizeBytes ?? -1) : -2
+      const bSize = b.kind === 'file' ? (b.sizeBytes ?? -1) : -2
+      return bSize - aSize || a.name.localeCompare(b.name)
+    })
+  } else if (sortBy === 'name') {
+    copy.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
+  }
+  return copy
+}
+
+async function searchDirectoryContents(
+  directory: string,
+  parsed: ParsedQuery,
+  sortBy: FolderSearchSort,
+  signal: AbortSignal
+): Promise<PathSearchResult> {
+  if ((await getSearchPathKind(directory)) !== 'folder') {
+    throw new Error('所选目录无法读取')
+  }
+  signal.throwIfAborted()
+  const terms = parsed.tokens
+  if (terms.length === 0) {
+    throw new Error('搜内容模式请输入要查找的关键词')
+  }
+  const rootDir = path.resolve(directory)
+  const queue: string[] = [rootDir]
+  const filePaths: string[] = []
+  const deadline = performance.now() + CONTENT_SCAN_BUDGET_MS
+  let limited = false
+
+  // BFS collect candidate text/code files under selected directory (skipping heavy vendor/build dirs)
+  while (queue.length > 0 && filePaths.length < MAX_CONTENT_SCAN_FILES && performance.now() < deadline) {
+    signal.throwIfAborted()
+    const batchDirs = queue.splice(0, SCAN_CONCURRENCY)
+    const dirListings = await Promise.all(
+      batchDirs.map(async (dir) => {
+        const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+        return { dir, entries }
+      })
+    )
+    for (const { dir, entries } of dirListings) {
+      for (const entry of entries) {
+        const kind = getPathKind(entry)
+        if (!kind) continue
+        const full = joinChildPath(dir, entry.name)
+        const foldedFull = foldPath(full)
+        if (parsed.excludes.length > 0 && parsed.excludes.some((ex) => foldedFull.includes(ex))) {
+          continue
+        }
+        if (kind === 'folder') {
+          if (DEFERRED_DIR_NAMES.has(entry.name) || entry.name.startsWith('.')) continue
+          if (process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(entry.name)) continue
+          queue.push(full)
+        } else {
+          if (parsed.kindFilter === 'folder') continue
+          const foldedName = foldPath(entry.name)
+          if (parsed.extensions.length > 0) {
+            if (!parsed.extensions.some((ext) => foldedName.endsWith(`.${ext}`))) continue
+          } else if (!isPreviewTextPath(full)) {
+            continue
+          }
+          if (parsed.category !== 'all' && !matchesSearchCategory({ path: full, kind: 'file' }, parsed.category)) {
+            continue
+          }
+          filePaths.push(full)
+          if (filePaths.length >= MAX_CONTENT_SCAN_FILES) {
+            limited = true
+            break
+          }
+        }
+      }
+      if (filePaths.length >= MAX_CONTENT_SCAN_FILES) break
+    }
+  }
+  if (queue.length > 0) limited = true
+
+  const matches: PathSearchMatch[] = []
+  let scannedFiles = 0
+  let cursor = 0
+
+  const worker = async () => {
+    while (cursor < filePaths.length && matches.length < MAX_RESULTS && performance.now() < deadline) {
+      if (signal.aborted) return
+      const idx = cursor++
+      const filePath = filePaths[idx]
+      scannedFiles++
+      const hit = await inspectTextFileMatch(filePath, terms, signal)
+      if (hit && matches.length < MAX_RESULTS) {
+        matches.push({
+          path: filePath,
+          name: path.basename(filePath) || filePath,
+          kind: 'file',
+          sizeBytes: hit.sizeBytes,
+          mtimeMs: hit.mtimeMs,
+          matchLine: hit.matchLine,
+          matchSnippet: hit.matchSnippet
+        })
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(CONTENT_SCAN_CONCURRENCY, Math.max(1, filePaths.length)) }, worker))
+  signal.throwIfAborted()
+  if (cursor < filePaths.length || matches.length >= MAX_RESULTS) limited = true
+
+  const ordered = sortSearchMatches(matches, sortBy)
+  return {
+    items: ordered.slice(0, MAX_RESULTS),
+    limited,
+    mode: 'content',
+    scannedFiles
+  }
+}
+
 export async function searchPaths(
   input: string,
   directory: string | null,
   signal: AbortSignal,
-  options?: { forceRefresh?: boolean }
+  options?: FolderSearchOptions
 ): Promise<PathSearchResult> {
   signal.throwIfAborted()
   if (typeof input !== 'string' || input.length > PATH_SEARCH_QUERY_LIMIT || /[\u0000-\u001f]/.test(input)) {
     throw new Error('请输入有效的名称或路径')
   }
   const forceRefresh = Boolean(options?.forceRefresh)
+  const mode = options?.mode ?? 'name'
+  const category: FolderSearchCategory = options?.category ?? 'all'
+  const sortBy: FolderSearchSort = options?.sortBy ?? 'relevance'
+
   if (forceRefresh && directory === null) {
     systemIndexEmptyAt = 0
   }
 
   let query = input.trim()
-  if (!query) return { items: [], limited: false }
+  if (!query) return { items: [], limited: false, mode }
   if (query === '~' || /^~[/\\]/.test(query)) query = path.join(homedir(), query.slice(2))
 
-  const parsed = parseSearchQuery(query)
-  if (directory === null && path.isAbsolute(query)) {
-    const kind = await getSearchPathKind(query)
+  const parsed = parseSearchQuery(query, category)
+  if (mode === 'content') {
+    if (!directory) {
+      throw new Error('搜内容需要先选择一个目录（可在上方快捷选择当前笔记库或任意文件夹）')
+    }
+    return searchDirectoryContents(directory, parsed, sortBy, signal)
+  }
+
+  if (directory === null && parsed.raw && path.isAbsolute(parsed.raw) && !parsed.hasFilterOnly) {
+    const st = await stat(parsed.raw).catch(() => null)
+    const kind = getPathKind(st)
     signal.throwIfAborted()
-    if (kind) return { items: [{ path: query, name: path.basename(query) || query, kind }], limited: false }
+    if (kind && st) {
+      return {
+        items: [
+          {
+            path: parsed.raw,
+            name: path.basename(parsed.raw) || parsed.raw,
+            kind,
+            sizeBytes: kind === 'file' ? st.size : undefined,
+            mtimeMs: Math.round(st.mtimeMs)
+          }
+        ],
+        limited: false,
+        mode: 'name'
+      }
+    }
   }
 
   let found: PathResults
@@ -906,7 +1238,7 @@ export async function searchPaths(
   const unique = new Map<string, SearchCandidate & { name: string; rank: number; depth: number }>()
   for (const candidate of found.paths) {
     if (!isAbsoluteSearchPath(candidate.path)) continue
-    const rank = scoreCandidate(candidate.path, parsed)
+    const rank = scoreCandidate(candidate.path, parsed, undefined, candidate.kind)
     if (rank < 0) continue
     const key = process.platform === 'win32' ? foldPath(candidate.path) : candidate.path
     if (!unique.has(key)) {
@@ -925,18 +1257,42 @@ export async function searchPaths(
     (a, b) => a.rank - b.rank || a.depth - b.depth || a.name.length - b.name.length || a.name.localeCompare(b.name) || a.path.localeCompare(b.path)
   )
 
+  const needsStatSort = sortBy === 'mtime' || sortBy === 'size'
+  const statCap = needsStatSort ? MAX_STAT_FOR_SORT : MAX_RESULTS + 1
   const items: PathSearchMatch[] = []
-  // 扫描结果已有类型。索引结果分批确认类型，跳过已失效的路径。
-  for (let index = 0; index < ranked.length && items.length <= MAX_RESULTS; index += INDEX_STAT_BATCH) {
+  // 批量 stat 补齐文件大小与修改时间，同时确认索引条目有效并应用分类/类型过滤
+  for (let index = 0; index < ranked.length && items.length < statCap; index += INDEX_STAT_BATCH) {
     const batch = ranked.slice(index, index + INDEX_STAT_BATCH)
-    const classified = await Promise.all(batch.map(async ({ path: itemPath, name, kind }) => {
-      const actualKind = kind ?? await getSearchPathKind(itemPath)
-      return actualKind ? { path: itemPath, name, kind: actualKind } : null
-    }))
+    const classified = await Promise.all(
+      batch.map(async ({ path: itemPath, name, kind }) => {
+        const st = await stat(itemPath).catch(() => null)
+        const actualKind = getPathKind(st) ?? kind ?? null
+        if (!actualKind) return null
+        if (parsed.kindFilter && actualKind !== parsed.kindFilter) return null
+        if (parsed.extensions.length > 0 && actualKind === 'folder') return null
+        if (parsed.category !== 'all' && !matchesSearchCategory({ path: itemPath, kind: actualKind }, parsed.category)) {
+          return null
+        }
+        const entry: PathSearchMatch = {
+          path: itemPath,
+          name,
+          kind: actualKind,
+          ...(actualKind === 'file' && st ? { sizeBytes: st.size } : {}),
+          ...(st ? { mtimeMs: Math.round(st.mtimeMs) } : {})
+        }
+        return entry
+      })
+    )
     signal.throwIfAborted()
     for (const item of classified) {
       if (item) items.push(item)
     }
   }
-  return { items: items.slice(0, MAX_RESULTS), limited: found.limited || items.length > MAX_RESULTS }
+
+  const sorted = sortSearchMatches(items, sortBy)
+  return {
+    items: sorted.slice(0, MAX_RESULTS),
+    limited: found.limited || sorted.length > MAX_RESULTS,
+    mode: 'name'
+  }
 }

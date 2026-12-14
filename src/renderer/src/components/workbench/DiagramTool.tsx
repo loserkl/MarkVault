@@ -534,14 +534,15 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
             <IconButton size="xs" label="缩小" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.15) * 100) / 100))}>
               <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="plain"
               onClick={resetViewport}
               title="点击重置视图与缩放"
-              className="px-1.5 text-caption font-mono text-secondary hover:text-primary tabular-nums"
+              className="font-mono tabular-nums"
             >
               {Math.round(zoom * 100)}%
-            </button>
+            </Button>
             <IconButton size="xs" label="放大" onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.15) * 100) / 100))}>
               <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>

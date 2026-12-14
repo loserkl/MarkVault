@@ -163,7 +163,6 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
       }
       setToken(`${h}.${p}.${sig}`)
       setVerifyState('valid')
-      props.onToast('已生成带有效 HS256 签名的示例令牌', 'success')
     } catch {
       if (mountedRef.current && seq === verifySeqRef.current) {
         setToken(sample)

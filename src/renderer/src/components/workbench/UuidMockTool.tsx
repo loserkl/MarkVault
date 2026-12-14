@@ -74,7 +74,6 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
       tableName
     })
     setBatch({ kind, count, prefix, rows: next.rows })
-    props.onToast('已按当前设置生成新一批数据', 'success')
   }
 
   return (

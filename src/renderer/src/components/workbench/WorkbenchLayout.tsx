@@ -373,7 +373,6 @@ export function TextResultActions({
         return
       }
       setCopied(true)
-      tool.onToast('已复制到剪贴板', 'success')
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)
       timerRef.current = window.setTimeout(() => setCopied(false), 1400)
     })
@@ -501,7 +500,7 @@ export function useCopyFeedback(onToast?: (message: string, kind?: 'info' | 'suc
   }, [])
 
   const copyText = useCallback(
-    async (text: string, key = 'default', toastMsg = '已复制到剪贴板') => {
+    async (text: string, key = 'default', toastMsg = '') => {
       try {
         const ok = await copyTextToClipboard(text)
         if (!ok) {

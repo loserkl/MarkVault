@@ -121,13 +121,13 @@ describe('QA 2026-12-13 Regressions', () => {
   })
 
   describe('P1 · Standalone plugin toast placement clears bottom confirmation bars', () => {
-    it('mounts standalone plugin windows with top-center toast placement and top-edge animations', () => {
+    it('mounts standalone plugin windows with compact top-center toast placement clearing toolbars and confirmation bars', () => {
       const mainEntrySrc = readRepoFile('src/renderer/src/main.tsx')
-      expect(mainEntrySrc).toContain('<ToastProvider placement="top-center">')
+      expect(mainEntrySrc).toContain('<ToastProvider compact placement="top-center">')
 
       const toastSrc = readRepoFile('src/renderer/src/ui/Toast.tsx')
       expect(toastSrc).toContain("placement === 'top-center'")
-      expect(toastSrc).toContain('top-[52px] left-1/2 -translate-x-1/2')
+      expect(toastSrc).toContain('top-[7px] left-1/2 -translate-x-1/2')
       expect(toastSrc).toContain('titlebar-no-drag')
       expect(toastSrc).toContain('data-placement={placement}')
 

@@ -366,7 +366,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       data-composite-row
                       title={node.heading.text}
                       onClick={() => onJumpHeading(node.heading, node.index)}
-                      className="mv-keyboard-focus rounded-sm flex-1 min-w-0 py-[2px] text-left flex items-start gap-1.5"
+                      className="mv-keyboard-focus rounded-sm flex-1 min-w-0 min-h-[26px] py-[3px] text-left flex items-center gap-1.5"
                     >
                       {node.taskState !== 'none' && (
                         <span

@@ -134,15 +134,38 @@ export interface PluginNoteInsertResponse {
 
 export const PATH_SEARCH_QUERY_LIMIT = 1024
 
+export type FolderSearchMode = 'name' | 'content'
+export type FolderSearchCategory = 'all' | 'file' | 'folder' | 'doc' | 'data' | 'image' | 'code'
+export type FolderSearchSort = 'relevance' | 'mtime' | 'size' | 'name'
+
+export interface FolderSearchOptions {
+  forceRefresh?: boolean
+  mode?: FolderSearchMode
+  category?: FolderSearchCategory
+  sortBy?: FolderSearchSort
+}
+
+export interface FolderSearchQuickScope {
+  id: 'system' | 'vault' | 'desktop' | 'downloads' | 'documents' | 'home'
+  label: string
+  path: string | null
+}
+
 export interface PathSearchMatch {
   path: string
   name: string
   kind: 'file' | 'folder'
+  sizeBytes?: number
+  mtimeMs?: number
+  matchLine?: number
+  matchSnippet?: string
 }
 
 export interface PathSearchResult {
   items: PathSearchMatch[]
   limited: boolean
+  mode?: FolderSearchMode
+  scannedFiles?: number
 }
 
 export type FolderSearchOpenMode = 'default' | 'reveal' | 'open'
@@ -251,6 +274,8 @@ export type FolderSearchPreviewResult =
       text: string
       bytes: number
       truncated: boolean
+      startLine?: number
+      focusLine?: number
     }
 
 export interface PathExistenceCheck {

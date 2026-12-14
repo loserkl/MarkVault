@@ -294,7 +294,8 @@ export const Sheet: React.FC<SheetProps> = ({
       .find(canFocusInSheet)
     const candidates = getSheetTabStops(panel)
     const field = candidates.find(isEditableElement)
-    const target = preferred ?? field ?? (standaloneRevealSeq === 0 ? candidates[0] : undefined) ?? panel
+    const firstBodyControl = candidates.find((el) => !el.closest('.mv-dialog-heading'))
+    const target = preferred ?? field ?? (standaloneRevealSeq === 0 ? (firstBodyControl ?? panel) : undefined) ?? panel
     if (document.activeElement !== target) target.focus({ preventScroll: true })
   }, [open, isStandaloneRoot, sheetId, standaloneVisible, standaloneRevealSeq])
 

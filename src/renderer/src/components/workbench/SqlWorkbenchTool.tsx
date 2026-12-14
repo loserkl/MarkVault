@@ -143,6 +143,29 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   const [outputView, setOutputView] = useState<'highlight' | 'edit'>('highlight')
   const [wrap, setWrap] = useState(true)
   const [error, setError] = useState('')
+  const consumedHandoffIdRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const handoff = tool.handoff
+    if (!handoff || handoff.kind !== 'text-transfer') return
+    if (handoff.id === consumedHandoffIdRef.current) return
+    consumedHandoffIdRef.current = handoff.id
+    tool.onConsumeHandoff?.(handoff.id)
+    setMode('format')
+    setSql(handoff.text)
+    setError('')
+    let alive = true
+    void formatSqlSafely(handoff.text, dialect)
+      .then((formatted) => {
+        if (alive) setOutput(formatted)
+      })
+      .catch(() => {
+        if (alive) setOutput(handoff.text)
+      })
+    return () => {
+      alive = false
+    }
+  }, [tool.handoff, tool.onConsumeHandoff, dialect])
 
   // Params mode state
   const [paramInputMode, setParamInputMode] = useState<'form' | 'mybatis' | 'json'>('form')

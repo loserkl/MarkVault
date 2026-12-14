@@ -17,7 +17,7 @@ export function TagPill({ tag, onRemove, onSelect }: {
       {onRemove && (
         <button
           type="button"
-          className="mv-keyboard-focus shrink-0 rounded-xs p-0.5 -mr-0.5 text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
+          className="mv-keyboard-focus inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm -mr-1 text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
           aria-label={`移除标签 ${tag.name}`}
           onClick={onRemove}
         >

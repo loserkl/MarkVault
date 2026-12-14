@@ -773,8 +773,17 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }
 
+  const [isStackedSplit, setIsStackedSplit] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 520 : false
+  )
+  useEffect(() => {
+    const onResize = () => setIsStackedSplit(window.innerWidth < 520)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
   const filterBar = (
-    <div className="shrink-0 px-2.5 pt-2 pb-2 border-b border-separator/70 bg-window space-y-1.5">
+    <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-separator/70 bg-window space-y-1.5">
       <SearchField
         ref={searchRef}
         data-initial-focus=""
@@ -785,7 +794,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         value={query}
         onValueChange={setQuery}
       />
-      <div className="flex items-center gap-1 flex-wrap">
+      <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {filterChipDefs.map(([mode, label, cnt]) => (
             <FilterChip key={mode} active={filterMode === mode} count={cnt} onClick={() => setFilterMode(mode)}>
               {label}
@@ -1229,7 +1238,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           <span>
             {viewStyle === 'winv'
               ? '单击卡片 / Enter / ⌘1–9 即刻复制'
-              : '双击左侧条目秒复制 · ⇧Enter 插入笔记'}
+              : isStackedSplit
+                ? '双击上方条目秒复制 · ⇧Enter 插入笔记'
+                : '双击左侧条目秒复制 · ⇧Enter 插入笔记'}
           </span>
         )
       }
@@ -1353,9 +1364,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       ) : (
         <SplitPane
           storageKey="mv:split:clipboard"
-          defaultRatio={45}
+          defaultRatio={isStackedSplit ? 54 : 45}
           minFirstPx={220}
-          minSecondPx={240}
+          minSecondPx={220}
           stackBelowPx={520}
           first={
             <div className="flex-1 min-h-0 flex flex-col bg-sidebar/50 overflow-hidden">

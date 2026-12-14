@@ -7,7 +7,7 @@ import os from 'os'
 import path from 'path'
 import v8 from 'v8'
 import vm from 'vm'
-import { execFile, execFileSync } from 'child_process'
+import { execFile, execFileSync, spawn } from 'child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   app,
@@ -82,7 +82,9 @@ import type {
   ClipboardPasteResult,
   ClipboardWorkbenchItem,
   FolderSearchOpenMode,
+  FolderSearchOptions,
   FolderSearchPreviewResult,
+  FolderSearchQuickScope,
   PathExistenceCheck,
   PluginHandoffPayload,
   PluginInvocationContext,
@@ -6459,11 +6461,91 @@ function registerIpcHandlers(): void {
       ocrSessionStore?.deleteKeys(keys)
     }
   })
-  handle('workbench:folder-search', (e, query: string, directory: string | null, forceRefresh?: boolean) =>
-    runWorkbenchJob(e.sender, [FOLDER_SEARCH_PLUGIN_ID], async (signal) => {
-      const { searchPaths } = await import('./plugins/folderSearchService')
-      return searchPaths(query, directory, signal, { forceRefresh: Boolean(forceRefresh) })
-    }, 15_000)
+  handle(
+    'workbench:folder-search',
+    (e, query: string, directory: string | null, optionsOrForce?: FolderSearchOptions | boolean) =>
+      runWorkbenchJob(
+        e.sender,
+        [FOLDER_SEARCH_PLUGIN_ID],
+        async (signal) => {
+          const { searchPaths } = await import('./plugins/folderSearchService')
+          const opts: FolderSearchOptions =
+            typeof optionsOrForce === 'boolean'
+              ? { forceRefresh: optionsOrForce }
+              : optionsOrForce && typeof optionsOrForce === 'object'
+                ? optionsOrForce
+                : {}
+          return searchPaths(query, directory, signal, opts)
+        },
+        15_000
+      )
+  )
+  handle('workbench:folder-search-quick-scopes', async (e): Promise<FolderSearchQuickScope[]> => {
+    requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+    const scopes: FolderSearchQuickScope[] = [{ id: 'system', label: '全系统', path: null }]
+    const vaultRoot = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+    if (vaultRoot) {
+      scopes.push({ id: 'vault', label: '笔记库', path: vaultRoot })
+    }
+    const candidates: Array<{ id: FolderSearchQuickScope['id']; label: string; name: 'desktop' | 'downloads' | 'documents' | 'home' }> = [
+      { id: 'desktop', label: '桌面', name: 'desktop' },
+      { id: 'downloads', label: '下载', name: 'downloads' },
+      { id: 'documents', label: '文档', name: 'documents' }
+    ]
+    for (const c of candidates) {
+      try {
+        const dirPath = app.getPath(c.name)
+        if (!dirPath) continue
+        const st = await fs.promises.stat(dirPath).catch(() => null)
+        if (st?.isDirectory()) {
+          scopes.push({ id: c.id, label: c.label, path: dirPath })
+        }
+      } catch {
+        // ignore missing OS path
+      }
+    }
+    return scopes
+  })
+  handle('workbench:folder-search-open-terminal', async (e, entryPath: string): Promise<boolean> => {
+    requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+    if (typeof entryPath !== 'string' || !entryPath.trim()) {
+      throw new Error('路径无效')
+    }
+    const normalized = path.normalize(entryPath)
+    const st = await fs.promises.stat(normalized).catch(() => null)
+    if (!st) throw new Error('目标文件或目录已移动或无法访问')
+    const targetDir = st.isDirectory() ? normalized : path.dirname(normalized)
+    if (process.platform === 'darwin') {
+      await new Promise<void>((resolve, reject) => {
+        execFile('open', ['-a', 'Terminal', targetDir], (err) => (err ? reject(err) : resolve()))
+      })
+      return true
+    }
+    if (process.platform === 'win32') {
+      const child = spawn('cmd.exe', ['/c', 'start', '', '/D', targetDir, 'cmd.exe'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      })
+      child.unref()
+      return true
+    }
+    const openErr = await shell.openPath(targetDir)
+    if (openErr) throw new Error(`无法打开目录：${openErr}`)
+    return true
+  })
+  handle(
+    'workbench:folder-search-read-text',
+    async (e, filePath: string): Promise<{ name: string; content: string }> => {
+      requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+      if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('文件路径无效')
+      const normalized = path.normalize(filePath)
+      const st = await fs.promises.stat(normalized).catch(() => null)
+      if (!st || !st.isFile()) throw new Error('文件已移动或无法读取')
+      if (st.size > 2 * 1024 * 1024) throw new Error('文件超过 2 MiB，请直接用外部应用打开')
+      const content = await fs.promises.readFile(normalized, 'utf8')
+      return { name: path.basename(normalized), content }
+    }
   )
   handle('workbench:folder-search-choose-directory', async (e) => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
@@ -6541,7 +6623,7 @@ function registerIpcHandlers(): void {
   })
   handle(
     'workbench:folder-search-preview',
-    (e, entryPath: string): Promise<FolderSearchPreviewResult> =>
+    (e, entryPath: string, focusLine?: number): Promise<FolderSearchPreviewResult> =>
       runWorkbenchJob(
         e.sender,
         [FOLDER_SEARCH_PLUGIN_ID],
@@ -6552,7 +6634,7 @@ function registerIpcHandlers(): void {
           const normalized = path.normalize(entryPath)
           const previewKind = getSearchPreviewKind({ path: normalized, kind: 'file' })
           if (!previewKind) {
-            throw new Error('当前仅支持预览 PNG/JPEG 图片与 TXT/Markdown 文本')
+            throw new Error('当前仅支持预览常见图片与文本/代码/配置文件')
           }
           let st: fs.Stats
           try {
@@ -6570,6 +6652,19 @@ function registerIpcHandlers(): void {
             }
             const buf = await fs.promises.readFile(normalized)
             if (signal.aborted) throw new Error('已取消预览')
+            if (/\.svg$/i.test(name)) {
+              const dataUrl = `data:image/svg+xml;base64,${buf.toString('base64')}`
+              return {
+                kind: 'image',
+                path: normalized,
+                name,
+                dataUrl,
+                width: 0,
+                height: 0,
+                bytes: st.size,
+                truncated: false
+              }
+            }
             const img = nativeImage.createFromBuffer(buf)
             if (img.isEmpty()) throw new Error('无法解码该图片文件')
             const origSize = img.getSize()
@@ -6595,8 +6690,32 @@ function registerIpcHandlers(): void {
             }
           }
 
-          // Text preview: read ONLY the first 16 KiB chunk so large text files never load full body
-          const MAX_PREVIEW_BYTES = 16 * 1024
+          // Text/code preview: if a target line is requested (grep hit) and file is <= 2 MiB,
+          // extract a clean window around that line; otherwise read only first 24 KiB chunk.
+          const MAX_PREVIEW_BYTES = 24 * 1024
+          const requestedLine =
+            typeof focusLine === 'number' && Number.isFinite(focusLine) && focusLine >= 1
+              ? Math.floor(focusLine)
+              : undefined
+          if (requestedLine && st.size <= 2 * 1024 * 1024 && st.size > MAX_PREVIEW_BYTES) {
+            const full = await fs.promises.readFile(normalized, 'utf8')
+            if (signal.aborted) throw new Error('已取消预览')
+            const allLines = full.split('\n')
+            const startIdx = Math.max(0, requestedLine - 40)
+            const endIdx = Math.min(allLines.length, requestedLine + 80)
+            const slice = allLines.slice(startIdx, endIdx).join('\n').slice(0, MAX_PREVIEW_BYTES)
+            return {
+              kind: 'text',
+              path: normalized,
+              name,
+              text: slice,
+              bytes: st.size,
+              truncated: startIdx > 0 || endIdx < allLines.length,
+              startLine: startIdx + 1,
+              focusLine: requestedLine
+            }
+          }
+
           const fh = await fs.promises.open(normalized, 'r')
           try {
             const toRead = Math.min(st.size, MAX_PREVIEW_BYTES)
@@ -6610,7 +6729,9 @@ function registerIpcHandlers(): void {
               name,
               text,
               bytes: st.size,
-              truncated: st.size > MAX_PREVIEW_BYTES
+              truncated: st.size > MAX_PREVIEW_BYTES,
+              startLine: 1,
+              focusLine: requestedLine
             }
           } finally {
             await fh.close().catch(() => undefined)

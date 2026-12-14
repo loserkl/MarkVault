@@ -209,6 +209,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     controlSelector: 'button[aria-label="提示音"]'
   },
   {
+    id: 'notifications-toast',
+    tab: 'notifications',
+    tabLabel: '提醒与通知',
+    sectionTitle: '通知方式',
+    label: '操作轻提示频率（标准简短 / 精简静音）',
+    aliases: ['轻提示', '提示太多', 'toast', '静音', '通知', '精简', '减少提示'],
+    controlSelector: '[aria-label="操作轻提示模式"] button'
+  },
+  {
     id: 'notifications-defaults',
     tab: 'notifications',
     tabLabel: '提醒与通知',

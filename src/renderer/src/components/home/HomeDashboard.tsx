@@ -931,7 +931,19 @@ export const HomeDashboard = memo(function HomeDashboard({
               data-guide-target="home-overview"
               aria-expanded={overviewOpen}
               aria-controls={overviewOpen ? 'mv-home-overview' : undefined}
-              onClick={() => setOverviewOpen((value) => !value)}
+              onClick={() =>
+                setOverviewOpen((value) => {
+                  const next = !value
+                  if (next) {
+                    requestAnimationFrame(() => {
+                      document
+                        .getElementById('mv-home-overview')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                    })
+                  }
+                  return next
+                })
+              }
             >
               今日概览
               <ChevronDown

@@ -35,12 +35,13 @@ export class WebToolView {
   private state: WebToolPageState = { status: 'loading' }
   private showPage = false
   private loadSequence = 0
+  private destroyed = false
 
   constructor(private readonly owner: BrowserWindow, readonly url: string) {
     this.view.setVisible(false)
     owner.contentView.addChildView(this.view)
 
-    const contents = this.webContents
+    const contents = this.webContents!
     contents.on('will-frame-navigate', (event) => {
       if (event.isMainFrame && !isWebsiteUrl(event.url)) event.preventDefault()
     })
@@ -82,13 +83,18 @@ export class WebToolView {
     this.reload()
   }
 
-  get webContents(): Electron.WebContents {
-    return this.view.webContents
+  get webContents(): Electron.WebContents | undefined {
+    return this.view?.webContents
+  }
+
+  private hasLiveWebContents(): boolean {
+    const wc = this.webContents
+    return !this.destroyed && Boolean(wc) && !wc!.isDestroyed()
   }
 
   setLayout(bounds: Rectangle | null, visible: boolean): void {
     this.showPage = false
-    if (bounds && !this.owner.isDestroyed()) {
+    if (!this.destroyed && bounds && !this.owner.isDestroyed()) {
       const factor = this.owner.webContents.getZoomFactor()
       const { width, height } = this.owner.getContentBounds()
       const x = Math.max(0, Math.min(width, Math.round(bounds.x * factor)))
@@ -108,11 +114,12 @@ export class WebToolView {
   }
 
   getPageInfo(): { url: string; title: string } {
-    if (this.webContents.isDestroyed()) {
+    if (!this.hasLiveWebContents()) {
       return { url: this.state.url ?? this.url, title: this.state.title ?? '' }
     }
-    const liveUrl = this.webContents.getURL()
-    const liveTitle = this.webContents.getTitle()
+    const wc = this.webContents!
+    const liveUrl = wc.getURL()
+    const liveTitle = wc.getTitle()
     return {
       url: isWebsiteUrl(liveUrl) ? liveUrl : (this.state.url ?? this.url),
       title: liveTitle?.trim() || this.state.title || ''
@@ -120,6 +127,7 @@ export class WebToolView {
   }
 
   private load(url: string): void {
+    if (!this.hasLiveWebContents()) return
     const sequence = ++this.loadSequence
     if (networkGuard.isStrictOfflineMode()) {
       networkGuard.record({
@@ -137,8 +145,10 @@ export class WebToolView {
       return
     }
     this.updateState({ status: 'loading', url })
-    void this.webContents.loadURL(url).catch((error) => {
-      if (!this.webContents.isDestroyed() && sequence === this.loadSequence && this.state.status === 'loading' &&
+    const wc = this.webContents
+    if (!wc || wc.isDestroyed()) return
+    void wc.loadURL(url).catch((error) => {
+      if (this.hasLiveWebContents() && sequence === this.loadSequence && this.state.status === 'loading' &&
         error?.code !== 'ERR_ABORTED') {
         this.updateState({ status: 'error', message: '请检查网络连接或网址', url })
       }
@@ -146,15 +156,32 @@ export class WebToolView {
   }
 
   destroy(): void {
-    if (!this.owner.isDestroyed()) this.owner.contentView.removeChildView(this.view)
-    if (!this.webContents.isDestroyed()) this.webContents.close({ waitForBeforeUnload: false })
+    if (this.destroyed) return
+    this.destroyed = true
+    if (!this.owner.isDestroyed()) {
+      try {
+        this.owner.contentView.removeChildView(this.view)
+      } catch {
+        // ignore if already removed
+      }
+    }
+    const wc = this.webContents
+    if (wc && !wc.isDestroyed()) {
+      wc.close({ waitForBeforeUnload: false })
+    }
   }
 
   private applyVisibility(): void {
-    this.view.setVisible(this.showPage && this.state.status === 'ready')
+    if (this.destroyed) return
+    try {
+      this.view.setVisible(this.showPage && this.state.status === 'ready')
+    } catch {
+      // ignore if view was torn down
+    }
   }
 
   private updateState(state: WebToolPageState): void {
+    if (this.destroyed) return
     this.state = state
     this.applyVisibility()
     if (!this.owner.isDestroyed()) this.owner.webContents.send('web-tool:state', state)

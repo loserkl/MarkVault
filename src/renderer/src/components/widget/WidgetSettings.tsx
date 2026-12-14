@@ -66,7 +66,7 @@ export function WidgetSettings({
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
         <Card className="mv-widget-capture space-y-3" title="提醒与通知">
           {notificationRows.map((row) => (
-            <div key={row.key} className="flex items-center justify-between gap-2">
+            <label key={row.key} className="flex items-center justify-between gap-2 cursor-pointer select-none">
               <div className="min-w-0 flex-1">
                 <div className="text-body font-medium">{row.label}</div>
                 <div className="text-caption text-tertiary">{row.description}</div>
@@ -76,14 +76,14 @@ export function WidgetSettings({
                 checked={prefs[row.key]}
                 onChange={(value) => void updatePrefs({ [row.key]: value })}
               />
-            </div>
+            </label>
           ))}
           {bothVisualOff && (
             <p className="rounded-md bg-subtle px-2.5 py-1.5 text-caption text-secondary">
               系统通知与桌面悬浮提醒均已关闭，到期事项仍可在待办列表查看。
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               icon={<Icon as={BellRing} size="sm" />}
               onClick={() => void run('测试通知', () => window.api.testNotification(), '已发送测试请求')}
@@ -123,7 +123,7 @@ export function WidgetSettings({
               onChange={(value) => setDefaultTab(value as typeof defaultTab)}
             />
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <label className="flex items-center justify-between gap-2 cursor-pointer select-none">
             <div className="min-w-0 flex-1">
               <p className="text-body">失焦自动隐藏</p>
               <p className="text-caption text-tertiary">从托盘打开且窗口未固定时生效</p>
@@ -133,7 +133,7 @@ export function WidgetSettings({
               checked={state?.autoHide ?? true}
               onChange={(value) => void updateWidget({ autoHide: value })}
             />
-          </div>
+          </label>
           <div data-hotkey-recording={recording ? 'true' : undefined}>
             <TextField
               label="全局快捷键"

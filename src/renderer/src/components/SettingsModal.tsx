@@ -199,6 +199,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [globalShortcuts, setGlobalShortcuts] = useGlobalShortcuts(open && tab === 'shortcuts')
   const [editorFontSize] = usePref('fontSize')
   const [defaultEditorView] = usePref('defaultView')
+  const [toastVerbosity, setToastVerbosity] = usePref('toastVerbosity')
   const sheetBodyRef = useRef<HTMLDivElement | null>(null)
   const [sheetWidth, setSheetWidth] = useState<number>(0)
   const contentScrollRef = useRef<HTMLDivElement | null>(null)
@@ -1678,13 +1679,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     const chosen = searchHits[Math.min(searchActiveIdx, searchHits.length - 1)]
                     if (chosen) handleSelectSearchResult(chosen)
                   } else if (e.key === 'Escape') {
-                    if (searchDropdownOpen) {
+                    if (searchDropdownOpen || settingsSearch) {
                       e.preventDefault()
                       e.stopPropagation()
                       setSearchDropdownOpen(false)
-                    } else if (settingsSearch) {
-                      e.preventDefault()
-                      e.stopPropagation()
                       setSettingsSearch('')
                     }
                   }
@@ -2005,6 +2003,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           description="同一次提醒只播放一次"
                           checked={notifPrefs.soundEnabled}
                           onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
+                        />
+                        <SettingsRow
+                          label="操作轻提示"
+                          description="控制复制、保存等界面轻提示的弹出频率（撤销、警告与错误始终保留）"
+                          control={
+                            <SegmentedControl
+                              size="sm"
+                              label="操作轻提示模式"
+                              value={toastVerbosity}
+                              onChange={setToastVerbosity}
+                              options={[
+                                { value: 'standard', label: '标准（简短）' },
+                                { value: 'quiet', label: '精简静音' }
+                              ]}
+                            />
+                          }
                         />
                         {!notifPrefs.systemNotification && !notifPrefs.floatingPopup && (
                           <div className="px-4 py-2.5 bg-warning-soft text-footnote text-primary flex items-center gap-2">
@@ -2786,10 +2800,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 variant="link"
                                 size="sm"
                                 type="button"
+                                className="gap-1"
                                 disabled={maintaining}
                                 onClick={() => void handleRestoreBackup(b.fullPath, b.fileName)}
                               >
-                                <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
+                                <RotateCcw className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                                 <span>恢复</span>
                               </Button>
                             </div>

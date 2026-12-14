@@ -149,6 +149,12 @@ export function useVault(vaultPath: string | null) {
         setNotes(list)
       }
       return list
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      if (msg.includes('尚未打开笔记仓库')) {
+        return []
+      }
+      throw error
     } finally {
       if (listSeqRef.current === seq) setNotesLoading(false)
     }

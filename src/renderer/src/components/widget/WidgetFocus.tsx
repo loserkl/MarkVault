@@ -193,14 +193,14 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
           <span className="font-medium">今日专注</span>
           <span className="text-secondary tabular-nums">{minutes} 分钟 · {sessions} 次</span>
         </div>
-        <div className="flex items-center justify-between gap-2 text-footnote border-t border-separator pt-2">
+        <label className="flex items-center justify-between gap-2 text-footnote border-t border-separator pt-2 cursor-pointer select-none">
           <span>结束后写入今日日记</span>
           <Switch
             ariaLabel="结束后写入今日日记"
             checked={focus.logToDaily}
             onChange={(value) => void updateFocus(() => window.api.updateFocusConfig({ logToDaily: value }))}
           />
-        </div>
+        </label>
       </Card>
     </div>
   )

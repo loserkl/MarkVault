@@ -39,6 +39,13 @@ export const ReminderRow = React.memo(function ReminderRow({
     effectiveNext - now <= 5 * 60_000
   const showRuleBadge = isInterval || item.repeatRule !== 'none'
   const ruleBadge = showRuleBadge ? formatReminderRuleBadge(item) : ''
+  const hasMetaRow = Boolean(
+    (effectiveNext !== null && !item.isPaused) ||
+      showRuleBadge ||
+      item.priority === 1 ||
+      item.noteId ||
+      overdue
+  )
 
   return (
     <div
@@ -51,7 +58,7 @@ export const ReminderRow = React.memo(function ReminderRow({
       }`}
     >
       <Checkbox
-        className="mt-1"
+        className="mt-0.5"
         aria-label={
           isInterval && !item.isDone
             ? `本次完成提醒 ${item.title}`
@@ -64,7 +71,7 @@ export const ReminderRow = React.memo(function ReminderRow({
       <div className="min-w-0 flex-1">
         <Button
           variant="link"
-          className={`mv-widget-reminder-title w-full !justify-start text-left text-primary ${
+          className={`mv-widget-reminder-title w-full min-h-[22px] !justify-start text-left text-primary ${
             item.isDone ? 'line-through text-tertiary' : ''
           }`}
           title={item.title}
@@ -76,64 +83,66 @@ export const ReminderRow = React.memo(function ReminderRow({
         {item.detail && (
           <p className="text-caption text-tertiary line-clamp-2 mt-0.5 break-words">{item.detail}</p>
         )}
-        <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-caption text-tertiary">
-          {effectiveNext !== null && !item.isPaused && (
-            <span
-              className={`rounded-sm tabular-nums ${
-                overdue
-                  ? 'bg-danger-soft text-danger px-2 py-0.5'
+        {hasMetaRow && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-caption text-tertiary">
+            {effectiveNext !== null && !item.isPaused && (
+              <span
+                className={`rounded-sm tabular-nums ${
+                  overdue
+                    ? 'bg-danger-soft text-danger px-2 py-0.5'
+                    : soon
+                      ? 'bg-warning-soft text-warning px-2 py-0.5'
+                      : ''
+                }`}
+              >
+                {overdue
+                  ? '已到期'
                   : soon
-                    ? 'bg-warning-soft text-warning px-2 py-0.5'
-                    : ''
-              }`}
-            >
-              {overdue
-                ? '已到期'
-                : soon
-                  ? `还剩 ${Math.max(1, Math.ceil((effectiveNext - now) / 60000))} 分钟`
-                  : item.snoozeUntil !== null
-                    ? `稍后 ${formatFriendlyRemindTime(item.snoozeUntil, now)}`
-                    : formatFriendlyRemindTime(effectiveNext, now)}
-            </span>
-          )}
-          {showRuleBadge && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
-              <Repeat size={11} strokeWidth={1.75} aria-hidden="true" />
-              <span>{ruleBadge}</span>
-            </span>
-          )}
-          {item.priority === 1 && <Icon as={Flag} size="xs" className="text-warning" />}
-          {item.noteId && (
-            <Button size="xs" variant="link" onClick={() => onOpenNote(item.noteId!)}>
-              <Icon as={Link2} size="xs" />
-              关联笔记
-            </Button>
-          )}
-          {overdue && (
-            <div className="inline-flex items-center gap-1">
-              <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 5)}>
-                5分后
+                    ? `还剩 ${Math.max(1, Math.ceil((effectiveNext - now) / 60000))} 分钟`
+                    : item.snoozeUntil !== null
+                      ? `稍后 ${formatFriendlyRemindTime(item.snoozeUntil, now)}`
+                      : formatFriendlyRemindTime(effectiveNext, now)}
+              </span>
+            )}
+            {showRuleBadge && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
+                <Repeat size={11} strokeWidth={1.75} aria-hidden="true" />
+                <span>{ruleBadge}</span>
+              </span>
+            )}
+            {item.priority === 1 && <Icon as={Flag} size="xs" className="text-warning" />}
+            {item.noteId && (
+              <Button size="xs" variant="link" onClick={() => onOpenNote(item.noteId!)}>
+                <Icon as={Link2} size="xs" />
+                关联笔记
               </Button>
-              <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 15)}>
-                15分后
-              </Button>
-            </div>
-          )}
-          {!item.isDone && !overdue && !item.isPaused && (
-            <Button
-              size="xs"
-              variant="plain"
-              className="px-1.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]"
-              title="改为 15 分钟后提醒"
-              disabled={busy}
-              onClick={() => onSnooze(item, 15)}
-            >
-              15分后
-            </Button>
-          )}
-        </div>
+            )}
+            {overdue && (
+              <div className="inline-flex items-center gap-1">
+                <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 5)}>
+                  5分后
+                </Button>
+                <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 15)}>
+                  15分后
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <div className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-window/95 border border-separator/80 shadow-xs p-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity duration-[var(--mv-dur-fast)]">
+        {!item.isDone && !overdue && !item.isPaused && (
+          <Button
+            size="xs"
+            variant="plain"
+            className="px-1.5"
+            title="改为 15 分钟后提醒"
+            disabled={busy}
+            onClick={() => onSnooze(item, 15)}
+          >
+            15分后
+          </Button>
+        )}
         {isInterval && !item.isDone && onTogglePause && (
           <IconButton
             size="xs"

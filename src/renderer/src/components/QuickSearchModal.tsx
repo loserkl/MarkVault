@@ -614,7 +614,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                 <span className="mv-palette-icon-badge">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={15} strokeWidth={1.75}/> : item.kind === 'tag' ? <TagIcon size={15} strokeWidth={1.75}/> : item.kind === 'create' ? <FilePlus2 size={15} strokeWidth={1.75}/> : item.result.note.isLocked ? <Lock size={14} strokeWidth={2}/> : <FileText size={15} strokeWidth={1.75}/>}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
-                  {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{item.result.note.isLocked ? '内容已锁定' : highlightTokens(item.result.snippet || item.result.note.summary, parsed.text)}</span>}
+                  {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{item.result.note.isLocked ? '内容已锁定' : highlightTokens((item.result.snippet || item.result.note.summary).replace(/^\s*#{1,6}\s+/, ''), parsed.text)}</span>}
                   {item.kind === 'note' && item.result.note.folderId && <span className="block truncate text-caption text-tertiary">{folderNameById[item.result.note.folderId]}</span>}
                 </span>
                 {item.kind === 'note' && <span className="shrink-0 text-caption tabular-nums text-tertiary">{formatRelativeTime(item.result.note.updatedAt)}</span>}

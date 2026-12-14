@@ -75,7 +75,6 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
       setAppliedOps((ops) => [...ops.slice(-24), label])
     }
     setText(next)
-    tool.onToast(`已执行：${label}`, 'info')
   }
 
   const runOp = (op: TextBatchOp, label: string) => {

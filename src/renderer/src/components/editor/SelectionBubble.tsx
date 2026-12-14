@@ -103,6 +103,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   }, [position?.x, position?.y])
 
   // Single-pass clamp directly onto DOM ref (avoids 2nd React commit & layout thrash)
+  // Clamps horizontally inside the active editor canvas so the bubble never spills over the left sidebar or right inspector.
   useLayoutEffect(() => {
     const el = bubbleRef.current
     if (!position || !el) return
@@ -110,7 +111,20 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
     const height = el.offsetHeight || 38
     const half = width / 2
     const pad = 12
-    const left = Math.round(Math.max(half + pad, Math.min(position.x, window.innerWidth - half - pad)))
+    const canvas =
+      document.querySelector<HTMLElement>('.mv-rich-scroll, .mv-split-editor, .mv-editor-canvas') ??
+      document.querySelector<HTMLElement>('main.mv-editor-shell')
+    const bounds = canvas?.getBoundingClientRect()
+    const minLeft = bounds && bounds.width > 120 ? Math.max(pad, bounds.left + pad) : pad
+    const maxRight =
+      bounds && bounds.width > 120
+        ? Math.min(window.innerWidth - pad, bounds.right - pad)
+        : window.innerWidth - pad
+    const clampedLeft =
+      maxRight - minLeft >= width
+        ? Math.max(minLeft + half, Math.min(position.x, maxRight - half))
+        : (minLeft + maxRight) / 2
+    const left = Math.round(Math.max(half + pad, Math.min(clampedLeft, window.innerWidth - half - pad)))
     const top = Math.round(
       position.y < 52
         ? Math.min(window.innerHeight - height - pad, position.y + 68)

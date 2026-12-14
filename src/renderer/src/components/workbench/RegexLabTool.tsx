@@ -431,7 +431,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
                           }
                           onClick={(e) => {
                             e.stopPropagation()
-                            void copyText(m.value, `match-${idx}`, `已复制第 #${idx + 1} 条命中`)
+                            void copyText(m.value, `match-${idx}`, '')
                           }}
                         >
                           {copiedKey === `match-${idx}` ? '已复制' : '复制'}
