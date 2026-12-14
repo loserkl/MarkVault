@@ -1,6 +1,6 @@
 import { FeatureBoundary } from '../ui/FeatureBoundary'
 import { FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlugins'
-import React, { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type {
   InstalledPluginRecord,
@@ -27,7 +27,6 @@ import {
 import { afterContentPaint, dismissBootSplash } from '../utils/bootSplash'
 import { isPageGuidePreparing } from '../ui/PageGuide'
 import {
-  consumePrefetchedPluginInitState,
   preloadPluginChunk,
   WORKBENCH_TOOL_LOADERS
 } from './pluginPreload'
@@ -110,13 +109,17 @@ const PluginPaintedSignal: React.FC<{
   const notified = useRef<typeof onReady | null>(null)
   useEffect(() => {
     if (!ready || notified.current === onReady) return
-    // Standalone plugin windows never auto-start a blocking PageGuide: reveal in 1 rAF (~8-16ms)
-    // on both warm re-opens and cold launches once the real tool chunk has mounted.
-    if ((warmReveal || !isPageGuidePreparing()) && !isPageGuidePreparing()) {
+    // Reopened windows have already painted. For cold windows allow one
+    // frame after removing the splash to avoid revealing a blank surface.
+    if (!isPageGuidePreparing()) {
       dismissBootSplash(0)
-      const frame = requestAnimationFrame(() => {
+      const notify = () => {
         notified.current = onReady
         onReady()
+      }
+      let frame = requestAnimationFrame(() => {
+        if (warmReveal) notify()
+        else frame = requestAnimationFrame(notify)
       })
       return () => cancelAnimationFrame(frame)
     }
@@ -217,8 +220,7 @@ export const StandalonePluginHost: React.FC = () => {
   // so Frame 0 already has complete header pills & Plugin Center data with zero post-reveal pop-in.
   useEffect(() => {
     let live = true
-    const request = (initRequest.current ??=
-      consumePrefetchedPluginInitState() ?? window.api.getPluginWindowInitState())
+    const request = (initRequest.current ??= window.api.getPluginWindowInitState())
     void request
       .then((init) => {
         if (!live) return
@@ -352,7 +354,9 @@ export const StandalonePluginHost: React.FC = () => {
     [showToast]
   )
 
-  useEffect(() => {
+  // get-init-state marks the window available for reuse and consumes pending
+  // input. Subscribe before that passive effect, even on a very fast first open.
+  useLayoutEffect(() => {
     const offSwitch = window.api.onPluginWindowSwitch((nextId, nextRevealRevision) => {
       void handleSwitchPlugin(nextId, nextRevealRevision)
     })

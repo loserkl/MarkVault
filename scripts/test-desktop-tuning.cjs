@@ -975,9 +975,11 @@ async function runElectronChild() {
     }
   })
 
+  const missedFrames = { raf_timeout: 0, disposed: 0 }
   const finish = (output) => {
     stateObj.output = {
       ...output,
+      missedFrames,
       externalNetworkBlocks,
       backgroundThrottlingDisabled: disableThrottle,
       debuggerAttached: false
@@ -998,16 +1000,24 @@ async function runElectronChild() {
         (w.webContents.getURL().includes(`id=${encodeURIComponent(pluginId)}`) || true)
     )
 
-  const awaitTwoRafs = (wc, timeoutMs = 2000) =>
-    Promise.race([
-      wc
-        .executeJavaScript(
+  // A throttled/occluded window may stop producing frames. Never count the
+  // harness deadline as an actual paint sample or lose the reopen checks.
+  const awaitTwoRafs = async (wc, timeoutMs = 2000) => {
+    let timer
+    try {
+      const status = await Promise.race([
+        wc.executeJavaScript(
           `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve('raf'))))`,
           true
-        )
-        .catch(() => 'disposed'),
-      delay(timeoutMs).then(() => 'raf_timeout')
-    ])
+        ).catch(() => 'disposed'),
+        new Promise((resolve) => { timer = setTimeout(() => resolve('raf_timeout'), timeoutMs) })
+      ])
+      if (status !== 'raf') missedFrames[status]++
+      return status
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   const openStandalonePlugin = async (pluginId) => {
     if (!mainWin.isDestroyed() && !mainWin.isVisible()) mainWin.show()
@@ -1059,7 +1069,7 @@ async function runElectronChild() {
     })
     // Wait for 2x rAF paintApprox2rAF in target plugin window
     const rafStatus = await awaitTwoRafs(targetWin.webContents, 2500)
-    const wakePaintApprox2rAFMs = round2(nsToMs(nowNs() - t0))
+    const wakePaintApprox2rAFMs = rafStatus === 'raf' ? round2(nsToMs(nowNs() - t0)) : null
     return { win: targetWin, wakePaintApprox2rAFMs, rafStatus }
   }
 
@@ -1164,8 +1174,7 @@ async function runElectronChild() {
       const beforeVal = await win.webContents.executeJavaScript(
         `(() => {
           const inp = document.querySelector('input[aria-label="搜索剪贴板"]');
-          if (!inp) return null;
-          inp.focus();
+          if (!inp || document.activeElement !== inp) return null;
           return inp.value;
         })()`,
         true
@@ -1177,8 +1186,8 @@ async function runElectronChild() {
         true
       )
       if (i >= warmupIters) {
-        hotWakeSamples.push(wakePaintApprox2rAFMs)
-        if (beforeVal !== null && afterVal.includes('a')) firstKeySuccessCount++
+        if (wakePaintApprox2rAFMs !== null) hotWakeSamples.push(wakePaintApprox2rAFMs)
+        if (beforeVal === '' && afterVal === 'a') firstKeySuccessCount++
       }
       await closeStandalonePlugin(win)
       // Wait >90ms so baseline clipboard blurHideTimer settles before next hot reopen
@@ -1239,8 +1248,8 @@ async function runElectronChild() {
       await waitFor(`note ${expectedTitle}`, () =>
         evalMain((title) => document.querySelector('textarea.mv-document-title')?.value === title, expectedTitle)
       )
-      await awaitTwoRafs(mainWin.webContents, 1500)
-      return round2(nsToMs(nowNs() - t0))
+      const status = await awaitTwoRafs(mainWin.webContents, 1500)
+      return status === 'raf' ? round2(nsToMs(nowNs() - t0)) : null
     }
 
     // Hot note switching between 10k and guard note
@@ -1248,7 +1257,7 @@ async function runElectronChild() {
     for (let i = 0; i < warmupIters + hotIters; i++) {
       const target = i % 2 === 0 ? [long10kId, '长文压测 10K'] : [guardId, '保护对照笔记']
       const ms = await openNoteById(target[0], target[1])
-      if (i >= warmupIters) switchSamples.push(ms)
+      if (i >= warmupIters && ms !== null) switchSamples.push(ms)
     }
 
     const runTypingBenchmark = async (noteId, title, markerPrefix) => {
@@ -1283,8 +1292,8 @@ async function runElectronChild() {
         const ch = suffix[i]
         const k0 = nowNs()
         mainWin.webContents.sendInputEvent({ type: 'char', keyCode: ch })
-        await awaitTwoRafs(mainWin.webContents, 1500)
-        perKeyMs.push(round2(nsToMs(nowNs() - k0)))
+        const status = await awaitTwoRafs(mainWin.webContents, 1500)
+        if (status === 'raf') perKeyMs.push(round2(nsToMs(nowNs() - k0)))
       }
       const totalTypingMs = round2(nsToMs(nowNs() - tStart))
       // Wait for autosave confirmation before moving on or quitting

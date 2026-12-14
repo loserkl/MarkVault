@@ -1913,7 +1913,7 @@ function prewarmPluginOnIntent(id: string): void {
     return
   }
   const normalized = normalizeStandalonePluginId(id)
-  if (normalized === 'builtin.screenshot-pin') {
+  if (normalized === 'builtin.screenshot-pin' || isWebToolPlugin(normalized)) {
     return
   }
   if (normalized !== '__plugin-center__' && !pluginStore?.isPluginEnabled(normalized)) {
@@ -1943,8 +1943,9 @@ function prewarmPluginOnIntent(id: string): void {
     return
   }
 
-  prewarmStandalonePluginStandby()
-  if (policy !== 'performance' || normalized === '__plugin-center__' || isWebToolPlugin(normalized)) {
+  // A single hover should never create both a spare renderer and a dedicated one.
+  if (policy !== 'performance' || normalized === '__plugin-center__') {
+    prewarmStandalonePluginStandby()
     return
   }
   if (intentPrewarmEntry?.hidden && !frequentStandalonePluginIds.has(intentPrewarmEntry.pluginId)) {

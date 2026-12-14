@@ -180,6 +180,9 @@ export default function App() {
     startTransition(() => setViewModeState(defaultView))
   }, [defaultView])
   const setViewMode = useCallback((mode: EditorViewMode) => {
+    // In split mode start CodeMirror and the preview together, before React
+    // reaches the first lazy sibling. Keep the existing draft/scroll handoff.
+    preloadEditor(mode)
     commitFocusedNodeViewDraft()
     startTransition(() => setViewModeState(mode))
   }, [])

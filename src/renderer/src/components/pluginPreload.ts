@@ -44,25 +44,6 @@ export const WORKBENCH_TOOL_LOADERS = {
   'builtin.uuid-mock': () => import('./workbench/UuidMockTool')
 } as const satisfies Record<string, () => Promise<WorkbenchModule>>
 
-const preloadedChunks = new Set<string>()
-let prefetchedInitState: ReturnType<typeof window.api.getPluginWindowInitState> | null = null
-
-/**
- * Starts the single round-trip init-state IPC immediately when `#plugin` boots,
- * overlapping main-process hydration with JS module parsing.
- */
-export function prefetchPluginInitState(): void {
-  if (!prefetchedInitState && typeof window !== 'undefined' && window.api?.getPluginWindowInitState) {
-    prefetchedInitState = window.api.getPluginWindowInitState()
-  }
-}
-
-export function consumePrefetchedPluginInitState(): ReturnType<typeof window.api.getPluginWindowInitState> | null {
-  const pending = prefetchedInitState
-  prefetchedInitState = null
-  return pending
-}
-
 /**
  * Warms a plugin's lazy JS chunk into V8 without mounting React state or touching network/DOM.
  * Used both on cold window boot (parallel with StandalonePluginHost) and on standby hover hints.
@@ -70,14 +51,10 @@ export function consumePrefetchedPluginInitState(): ReturnType<typeof window.api
 export function preloadPluginChunk(pluginId: string, kind?: string | null): void {
   const id = (pluginId || '').trim()
   if (!id || id === '__warm-standby__') return
-  const key = `${id}:${kind ?? ''}`
-  if (preloadedChunks.has(key)) return
-  preloadedChunks.add(key)
-
+  // Dynamic imports already share the browser's per-module cache, including
+  // thousands of custom IDs backed by the same runner. Don't retain IDs here.
   const trigger = (promise: Promise<unknown>) => {
-    void promise.catch(() => {
-      preloadedChunks.delete(key)
-    })
+    void promise.catch(() => undefined)
   }
 
   if (id === '__plugin-center__' || id === 'center' || id === 'plugin-center') {
@@ -100,7 +77,7 @@ export function preloadPluginChunk(pluginId: string, kind?: string | null): void
     trigger(import('./ScreenshotPluginModal'))
     return
   }
-  if (id in WORKBENCH_TOOL_LOADERS) {
+  if (Object.hasOwn(WORKBENCH_TOOL_LOADERS, id)) {
     trigger(WORKBENCH_TOOL_LOADERS[id as keyof typeof WORKBENCH_TOOL_LOADERS]())
     return
   }
@@ -112,4 +89,3 @@ export function preloadPluginChunk(pluginId: string, kind?: string | null): void
     trigger(import('./TransformPluginRunnerModal'))
   }
 }
-

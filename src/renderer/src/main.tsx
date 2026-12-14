@@ -8,7 +8,7 @@ import { ToastProvider } from './ui/Toast'
 import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { bindAppearancePreferences } from './utils/prefs'
 import { normalizeThemeMode, usesDarkPalette } from '@shared/theme'
-import { prefetchPluginInitState, preloadPluginChunk } from './components/pluginPreload'
+import { preloadPluginChunk } from './components/pluginPreload'
 
 bindAppearancePreferences()
 
@@ -131,8 +131,7 @@ function renderWindow(content: React.ReactNode): void {
 }
 
 if (isPluginMode) {
-  // 并行拉取宿主模块、initState IPC 与目标插件代码块，打破冷启动串行瀑布。
-  prefetchPluginInitState()
+  // 并行加载工具与宿主。初始化会消费一次性输入，必须等宿主订阅窗口事件后再请求。
   const initialPluginId = routeOptions.get('id')
   const initialPluginKind = routeOptions.get('kind')
   if (initialPluginId && initialPluginId !== '__warm-standby__') {

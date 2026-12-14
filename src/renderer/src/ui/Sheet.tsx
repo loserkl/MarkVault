@@ -99,6 +99,24 @@ function getSheetTabStops(panel: HTMLElement): HTMLElement[] {
     .filter((el) => el.tabIndex >= 0 && canFocusInSheet(el))
 }
 
+// Opening a sheet needs one target. Only Tab navigation needs the full list of
+// visible controls (potentially hundreds in clipboard history or plugin lists).
+function initialSheetFocus(panel: HTMLElement, firstReveal: boolean): HTMLElement {
+  for (const el of panel.querySelectorAll<HTMLElement>('[data-initial-focus]')) {
+    if (canFocusInSheet(el)) return el
+  }
+  let firstBodyControl: HTMLElement | undefined
+  for (const el of panel.querySelectorAll<HTMLElement>(sheetFocusSelector)) {
+    if (el.tabIndex < 0) continue
+    const editable = isEditableElement(el)
+    if (!editable && (!firstReveal || firstBodyControl || el.closest('.mv-dialog-heading'))) continue
+    if (!canFocusInSheet(el)) continue
+    if (editable) return el
+    firstBodyControl = el
+  }
+  return firstBodyControl ?? panel
+}
+
 export interface SheetProps {
   size?: keyof typeof sheetWidths
   variant?: 'lightbox'
@@ -296,12 +314,7 @@ export const Sheet: React.FC<SheetProps> = ({
     if (isStandaloneRoot && !standaloneVisible) return
     if (standaloneRevealSeq === 0 && panel.contains(document.activeElement)) return
 
-    const preferred = Array.from(panel.querySelectorAll<HTMLElement>('[data-initial-focus]'))
-      .find(canFocusInSheet)
-    const candidates = getSheetTabStops(panel)
-    const field = candidates.find(isEditableElement)
-    const firstBodyControl = candidates.find((el) => !el.closest('.mv-dialog-heading'))
-    const target = preferred ?? field ?? (standaloneRevealSeq === 0 ? (firstBodyControl ?? panel) : undefined) ?? panel
+    const target = initialSheetFocus(panel, standaloneRevealSeq === 0)
     if (document.activeElement !== target) target.focus({ preventScroll: true })
   }, [open, isStandaloneRoot, sheetId, standaloneVisible, standaloneRevealSeq])
 

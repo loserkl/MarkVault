@@ -364,20 +364,24 @@ describe('Workbench 6-col layout, guide, Plugin Center Home button & wiring regr
       path.join(ROOT, 'src/renderer/src/main.tsx'),
       'utf8'
     )
-    expect(rendererMainSrc).toContain('prefetchPluginInitState()')
+    expect(rendererMainSrc).not.toMatch(/getPluginWindowInitState|prefetchPluginInitState/)
     expect(rendererMainSrc).toContain('preloadPluginChunk(initialPluginId, initialPluginKind)')
 
     const hostSrc = fs.readFileSync(
       path.join(ROOT, 'src/renderer/src/components/StandalonePluginHost.tsx'),
       'utf8'
     )
-    expect(hostSrc).toContain('consumePrefetchedPluginInitState()')
+    expect(hostSrc).toMatch(/useLayoutEffect\(\(\) => \{\s+const offSwitch = window\.api\.onPluginWindowSwitch/)
+    expect(hostSrc).toContain('initRequest.current ??= window.api.getPluginWindowInitState()')
     expect(hostSrc).toContain('onPluginWindowPrewarmChunk')
     expect(hostSrc).toContain('if (typeof nextRevealRevision === \'number\')')
 
     const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8')
     expect(mainSrc).toContain("standby.win.webContents.send('plugin-window:switch', pluginId, standby.revealRevision)")
-    expect(mainSrc).toContain("standby.win.webContents.send('plugin-window:prewarm-chunk', normalized, kind ?? null)")
+    const intent = mainSrc.slice(mainSrc.indexOf('function prewarmPluginOnIntent('), mainSrc.indexOf('function refreshFrequentPluginWindows('))
+    expect(intent).toContain("standby.win.webContents.send('plugin-window:prewarm-chunk', normalized, kind ?? null)")
+    expect(intent).toMatch(/isWebToolPlugin\(normalized\)\) \{\s+return/)
+    expect(intent.indexOf('isWebToolPlugin(normalized)')).toBeLessThan(intent.indexOf('plugin-window:prewarm-chunk'))
     expect(mainSrc).toContain("if (pluginKind) params.set('kind', pluginKind)")
     expect(mainSrc).toContain('setImmediate(() => recordPluginOpen(pluginId))')
     expect(mainSrc).toContain('scheduleStandbyShellReplenish(600)')
