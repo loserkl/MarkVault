@@ -74,6 +74,35 @@ function findCodeSigningIdentity() {
   return localMarkVault ? { hash: localMarkVault.hash, keychain: null, isSelfSigned: true } : null
 }
 
+function signNestedHelperBinaries(appPath, signIdentity, keychain, isSelfSigned) {
+  const binDir = path.join(appPath, 'Contents', 'Resources', 'bin')
+  if (!fs.existsSync(binDir)) return
+  for (const name of fs.readdirSync(binDir)) {
+    const fullPath = path.join(binDir, name)
+    try {
+      const stat = fs.statSync(fullPath)
+      if (!stat.isFile()) continue
+    } catch {
+      continue
+    }
+    const helperArgs = [
+      '--force',
+      '--sign',
+      signIdentity,
+      '--identifier',
+      `com.markvault.app.${name}`
+    ]
+    if (keychain) {
+      helperArgs.push('--keychain', keychain)
+    }
+    if (isSelfSigned) {
+      helperArgs.push('--timestamp=none')
+    }
+    helperArgs.push(fullPath)
+    execFileSync('/usr/bin/codesign', helperArgs, { stdio: 'inherit' })
+  }
+}
+
 try {
   const identity = findCodeSigningIdentity()
   if (!identity) {
@@ -84,6 +113,7 @@ try {
       '  2. 名称填 MarkVault Local Dev，身份类型选「自签名根证书」，证书类型选「代码签名」，点击创建\n' +
       '  3. 之后运行 npm run sign:mac（或以后每次打包会自动签名），重新授权一次即可永久保留权限。'
     )
+    signNestedHelperBinaries(appPath, '-', null, false)
     execFileSync(
       '/usr/bin/codesign',
       ['--force', '--deep', '--sign', '-', '--identifier', 'com.markvault.app', appPath],
@@ -93,6 +123,8 @@ try {
   }
 
   console.log(`[sign-mac-local] Signing ${appPath} with stable identity ${identity.hash}...`)
+  // Explicitly sign nested Mach-O helpers in Contents/Resources/bin/ before sealing the outer bundle
+  signNestedHelperBinaries(appPath, identity.hash, identity.keychain, identity.isSelfSigned)
   const signArgs = ['--force', '--deep', '--sign', identity.hash, '--identifier', 'com.markvault.app']
   if (identity.keychain) {
     signArgs.push('--keychain', identity.keychain)

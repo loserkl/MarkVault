@@ -385,14 +385,15 @@ export class MacEventTapBridge {
    * a native CoreGraphics Cmd+V directly inside the resident Swift helper (~8-20ms typical, zero osascript spawn).
    */
   synthesizePaste(targetPid: number | null, maxWaitMs = 80, trustVerified = false): Promise<boolean> {
-    if (
-      this.stopped ||
-      !this.proc ||
-      this.proc.killed ||
-      this.proc.exitCode !== null ||
-      !this.proc.stdin.writable ||
-      (!this.status.trusted && !trustVerified)
-    ) {
+    if (this.stopped || (!this.status.trusted && !trustVerified)) {
+      return Promise.resolve(false)
+    }
+    if (!this.proc || this.proc.killed || this.proc.exitCode !== null) {
+      if (!trustVerified || !this.ensureRunning()) {
+        return Promise.resolve(false)
+      }
+    }
+    if (!this.proc || !this.proc.stdin.writable) {
       return Promise.resolve(false)
     }
     const reqId = `p-${++this.pasteReqSeq}`

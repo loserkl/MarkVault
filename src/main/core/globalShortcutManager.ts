@@ -566,6 +566,11 @@ export class GlobalShortcutManager {
       }
       return
     }
+    if (!this.isTapActive()) {
+      // Accessibility was just granted while running -> immediately spawn & configure the native helper
+      this.syncRegistrations(false)
+      return
+    }
     this.deps.highPriorityTap?.refreshStatus()
   }
 

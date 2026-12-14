@@ -351,8 +351,13 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(fallbackState.accessibilityTrusted).toBe(false)
     expect(electronRegistered.size).toBe(GLOBAL_SHORTCUT_DEFINITIONS.length)
 
-    // User grants Accessibility -> reclaim upgrades to CGEventTap & clears duplicate Electron registrations
+    // User grants Accessibility -> refreshHighPriorityStatus immediately auto-wakes CGEventTap with zero restart
     tapTrusted = true
+    manager.refreshHighPriorityStatus()
+    expect(manager.getState().engine).toBe('event-tap')
+    expect(electronRegistered.size).toBe(0)
+
+    // Manual reclaim still works cleanly
     const upgradedState = manager.reclaimAll()
     expect(reclaimCalls).toBe(1)
     expect(upgradedState.engine).toBe('event-tap')

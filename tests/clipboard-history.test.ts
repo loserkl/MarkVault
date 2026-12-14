@@ -360,6 +360,10 @@ describe('Standalone plugin independence invariants', () => {
     expect(pasteHandlerSlice.indexOf('hideStandalonePluginWindow(')).toBeLessThan(
       pasteHandlerSlice.indexOf('await copyPromise')
     )
+    // Missing macOS Accessibility returns needsAccessibility BEFORE hiding the window so user sees the prompt immediately
+    expect(pasteHandlerSlice.indexOf('needsAccessibility: true')).toBeLessThan(
+      pasteHandlerSlice.indexOf('hideStandalonePluginWindow(')
+    )
 
     const triggerMatch = mainSrc.match(/function triggerGlobalShortcutAction\([\s\S]*?\n\}/)
     expect(triggerMatch).toBeTruthy()

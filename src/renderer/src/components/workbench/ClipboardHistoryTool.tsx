@@ -249,18 +249,28 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     let live = true
-    void window.api
-      .getGlobalShortcuts?.()
-      .then((state) => {
-        if (!live || !state) return
-        const found = state.items.find((i) => i.id === 'openClipboardHistory')
-        if (found?.accelerator) setClipboardShortcut(found.accelerator)
-      })
-      .catch(() => undefined)
+    const syncShortcutAndAccessibility = () => {
+      void window.api
+        .getGlobalShortcuts?.()
+        .then((state) => {
+          if (!live || !state) return
+          const found = state.items.find((i) => i.id === 'openClipboardHistory')
+          if (found?.accelerator) setClipboardShortcut(found.accelerator)
+          if (IS_MAC && typeof state.accessibilityTrusted === 'boolean') {
+            setNeedsAccessibilityHint(
+              !state.accessibilityTrusted && isStandalone && autoCloseOnCopy && autoPasteOnCopy
+            )
+          }
+        })
+        .catch(() => undefined)
+    }
+    syncShortcutAndAccessibility()
+    window.addEventListener('focus', syncShortcutAndAccessibility)
     return () => {
       live = false
+      window.removeEventListener('focus', syncShortcutAndAccessibility)
     }
-  }, [revealSeq])
+  }, [revealSeq, isStandalone, autoCloseOnCopy, autoPasteOnCopy])
 
   // Sync live with always-on main-process ClipboardHistoryService
   useEffect(() => {
@@ -522,6 +532,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 }
                 if (res.needsAccessibility) {
                   setNeedsAccessibilityHint(true)
+                  setCopiedId(item.id)
+                  tool.onToast(`已复制到剪贴板；授予「辅助功能」权限后即可自动 ${PASTE_HOTKEY_LABEL} 上屏`, 'info')
+                  copyFlashTimerRef.current = window.setTimeout(() => setCopiedId(null), 1400)
                 } else {
                   setNeedsAccessibilityHint(false)
                 }
@@ -1084,14 +1097,34 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                     <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="选后自动隐藏回原应用" />
                   </label>
                   {autoCloseOnCopy && (
-                    <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
-                      <span>自动 {PASTE_HOTKEY_LABEL} 粘贴</span>
-                      <Switch
-                        checked={autoPasteOnCopy}
-                        onChange={setAutoPasteOnCopy}
-                        ariaLabel={`自动模拟 ${PASTE_HOTKEY_LABEL} 粘贴到原应用`}
-                      />
-                    </label>
+                    <>
+                      <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
+                        <span>自动 {PASTE_HOTKEY_LABEL} 粘贴</span>
+                        <Switch
+                          checked={autoPasteOnCopy}
+                          onChange={setAutoPasteOnCopy}
+                          ariaLabel={`自动模拟 ${PASTE_HOTKEY_LABEL} 粘贴到原应用`}
+                        />
+                      </label>
+                      {IS_MAC && autoPasteOnCopy && needsAccessibilityHint && (
+                        <div className="mx-1.5 mb-1 px-2 py-1.5 rounded-md bg-warning-soft/70 border border-warning/30 text-caption text-primary space-y-1">
+                          <div className="text-warning font-medium">尚未获得 macOS「辅助功能」权限</div>
+                          <div className="text-secondary leading-snug">
+                            授权后即可自动 {PASTE_HOTKEY_LABEL} 粘贴；若列表已有 MarkVault，请先点「-」移除再重新添加。
+                          </div>
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            onClick={() => {
+                              setSettingsOpen(false)
+                              void window.api.requestAccessibilityPermission()
+                            }}
+                          >
+                            前往系统设置授权
+                          </Button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -1242,13 +1275,19 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     >
       <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       {needsAccessibilityHint && IS_MAC && (
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-accent-soft/70 text-primary px-3.5 py-1.5 text-caption border-b border-accent/25">
-          <span className="min-w-0">条目已复制到剪贴板；授予 macOS「辅助功能」权限后，点选条目即可自动 {PASTE_HOTKEY_LABEL} 上屏</span>
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-warning-soft/60 text-primary px-3.5 py-2 text-caption border-b border-warning/30">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="font-medium text-primary">
+              需要 macOS「辅助功能」权限才可自动 {PASTE_HOTKEY_LABEL} 上屏（当前仅复制）
+            </div>
+            <div className="text-secondary">
+              若系统列表里已有 MarkVault，请先点「-」移除再点「+」重新添加。
+            </div>
+          </div>
           <Button
             size="xs"
             variant="primary"
             onClick={() => {
-              setNeedsAccessibilityHint(false)
               void window.api.requestAccessibilityPermission()
             }}
           >

@@ -1947,6 +1947,8 @@ function openStandalonePluginWindow(
     if (Date.now() < suppressClipboardReopenUntil) {
       return false
     }
+    // Auto-wake native helper immediately if macOS Accessibility was just granted without focusing mainWindow
+    globalShortcutManager?.refreshHighPriorityStatus()
     // Lightweight incremental sync so ⌘C → shortcut never misses a freshly copied item
     // without forcing redundant multi-MB image re-encoding on every open.
     void clipboardHistoryService?.syncNow()
@@ -6969,6 +6971,17 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           options?.autoPaste && shouldClose && (wasOpenedFromBackground || Boolean(targetExternalPid))
         )
 
+        // Check macOS Accessibility BEFORE hiding the window so missing permission is surfaced
+        // immediately instead of silently hiding the popup with zero feedback.
+        if (shouldAutoPaste && process.platform === 'darwin') {
+          const trusted = systemPreferences.isTrustedAccessibilityClient(false)
+          if (!trusted) {
+            const ok = await clipboardHistoryService.copyItem(id, overrideText)
+            return { ok, pasted: false, needsAccessibility: true }
+          }
+          globalShortcutManager?.refreshHighPriorityStatus()
+        }
+
         // Start clipboard write immediately and overlap window hide + OS focus return in parallel
         // so the panel vanishes at t=0ms and target app activation runs concurrently with disk/image copy!
         const copyPromise = clipboardHistoryService.copyItem(id, overrideText)
@@ -6993,11 +7006,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           return { ok: true, pasted: false }
         }
         if (process.platform === 'darwin') {
-          const trusted = systemPreferences.isTrustedAccessibilityClient(false)
-          if (!trusted) {
-            suppressClipboardReopenUntil = Date.now() + 80
-            return { ok: true, pasted: false, needsAccessibility: true }
-          }
           // Fast zero-overhead native path: Swift helper suppresses its own Cmd+V inline (~8-20ms),
           // avoiding expensive globalShortcutManager.setPaused(true/false) unregister/re-register & IPC storms!
           if (macEventTapBridge) {
