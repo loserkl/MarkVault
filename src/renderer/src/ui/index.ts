@@ -26,4 +26,5 @@ export { Icon } from "./Icon"
 export { CloseButton, TabCloseButton, FilterChip, ToolbarGroup } from './ControlButtons'
 export { TextArea, SearchField, Checkbox, Slider } from './FormControls'
 export { PluginSheet } from "./PluginSheet"
+export { triggerPageGuide } from './PageGuide'
 export { useModalResize, ResizeHandles } from "./ResizableModal"

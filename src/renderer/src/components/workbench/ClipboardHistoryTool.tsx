@@ -2,6 +2,8 @@ import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, us
 import {
   Braces,
   Check,
+  ChevronDown,
+  CircleHelp,
   Clipboard,
   Code2,
   Copy,
@@ -30,10 +32,12 @@ import {
   MenuItem,
   MenuSeparator,
   Popover,
+  PortalMenu,
   SearchField,
   SegmentedControl,
   StandalonePluginContext,
-  Switch
+  Switch,
+  triggerPageGuide
 } from '../../ui'
 import { imageUrlToBlob } from './imageUtils'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
@@ -56,6 +60,7 @@ type ViewStyle = 'winv' | 'split'
 const AUTO_CLOSE_KEY = 'mv:clipboard:autoCloseOnCopy'
 const AUTO_PASTE_KEY = 'mv:clipboard:autoPasteOnCopy'
 const VIEW_STYLE_KEY = 'mv:clipboard:viewStyle'
+const COMPACT_HEADER_BREAKPOINT_PX = 380
 const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
 const PASTE_HOTKEY_LABEL = IS_MAC ? '⌘V' : 'Ctrl+V'
 const RECOMMENDED_CLIPBOARD_ACCEL = IS_MAC ? 'Command+Shift+V' : 'Control+Shift+V'
@@ -176,9 +181,15 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   )
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [viewMenuOpen, setViewMenuOpen] = useState(false)
+  const [containerWidth, setContainerWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 400
+  )
 
+  const bodyContainerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const settingsBtnRef = useRef<HTMLButtonElement>(null)
+  const viewMenuBtnRef = useRef<HTMLButtonElement>(null)
   const listContainerRef = useRef<HTMLDivElement>(null)
   const copyFlashTimerRef = useRef<number | null>(null)
   const pastingRef = useRef(false)
@@ -233,6 +244,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     if (revealSeq === 0) return
     pastingRef.current = false
     setSettingsOpen(false)
+    setViewMenuOpen(false)
     setQuery('')
     setFilterMode('all')
     setNowTick(Date.now())
@@ -773,27 +785,86 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }
 
-  const [isStackedSplit, setIsStackedSplit] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 520 : false
-  )
   useEffect(() => {
-    const onResize = () => setIsStackedSplit(window.innerWidth < 520)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    const el = bodyContainerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') {
+      const onResize = () => {
+        if (typeof window !== 'undefined') setContainerWidth(window.innerWidth)
+      }
+      window.addEventListener('resize', onResize)
+      return () => window.removeEventListener('resize', onResize)
+    }
+    const updateWidth = () => {
+      const w = Math.round(el.getBoundingClientRect().width)
+      if (w > 0) setContainerWidth((prev) => (prev === w ? prev : w))
+    }
+    updateWidth()
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(el)
+    return () => observer.disconnect()
   }, [])
+
+  const isCompactHeader = containerWidth < COMPACT_HEADER_BREAKPOINT_PX
+  const isStackedSplit = containerWidth < 520
+
+  useEffect(() => {
+    if (!isCompactHeader) setViewMenuOpen(false)
+  }, [isCompactHeader])
 
   const filterBar = (
     <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-separator/70 bg-window space-y-1.5">
-      <SearchField
-        ref={searchRef}
-        data-initial-focus=""
-        controlSize="sm"
-        className="transition-none"
-        aria-label="搜索剪贴板"
-        placeholder="搜索剪贴板历史…"
-        value={query}
-        onValueChange={setQuery}
-      />
+      <div className="flex items-center gap-1.5">
+        <SearchField
+          ref={searchRef}
+          data-initial-focus=""
+          controlSize="sm"
+          className="flex-1 min-w-0 transition-none"
+          aria-label="搜索剪贴板"
+          placeholder="搜索剪贴板历史…"
+          value={query}
+          onValueChange={setQuery}
+        />
+        {isCompactHeader && (
+          <>
+            <Button
+              ref={viewMenuBtnRef}
+              size="sm"
+              variant="secondary"
+              data-clipboard-view-menu=""
+              data-view-style={viewStyle}
+              aria-label={`当前视图：${viewStyle === 'winv' ? '速贴' : '编辑'}，点击切换视图`}
+              aria-haspopup="menu"
+              aria-expanded={viewMenuOpen}
+              className="shrink-0 px-2 gap-1"
+              onClick={() => setViewMenuOpen((v) => !v)}
+            >
+              <span>{viewStyle === 'winv' ? '速贴' : '编辑'}</span>
+              <ChevronDown
+                className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${viewMenuOpen ? 'rotate-180' : ''}`}
+                strokeWidth={1.75}
+              />
+            </Button>
+            <PortalMenu
+              open={viewMenuOpen}
+              anchorEl={viewMenuBtnRef.current}
+              align="right"
+              widthClass="w-36"
+              onClose={() => setViewMenuOpen(false)}
+            >
+              <MenuItem
+                label="速贴视图"
+                checked={viewStyle === 'winv'}
+                onSelect={() => setViewStyle('winv')}
+              />
+              <MenuItem
+                label="编辑视图"
+                checked={viewStyle === 'split'}
+                onSelect={() => setViewStyle('split')}
+              />
+            </PortalMenu>
+          </>
+        )}
+      </div>
       <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {filterChipDefs.map(([mode, label, cnt]) => (
             <FilterChip key={mode} active={filterMode === mode} count={cnt} onClick={() => setFilterMode(mode)}>
@@ -1110,23 +1181,26 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
-      hideSwitcher={isStandalone && viewStyle === 'winv'}
+      hideSwitcher={isStandalone && (viewStyle === 'winv' || isCompactHeader)}
+      hideHeaderPageGuide={isCompactHeader}
       preventEscInEditable={viewStyle === 'split'}
       title="剪贴板历史"
-      subtitle={isStandalone && viewStyle === 'winv' ? undefined : '后台自动记录 · 快捷键随时呼出'}
+      subtitle={isStandalone && (viewStyle === 'winv' || isCompactHeader) ? undefined : '后台自动记录 · 快捷键随时呼出'}
       onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
       onFind={() => searchRef.current?.focus()}
       headerActions={
-        <div className="flex items-center gap-1">
-          <SegmentedControl<ViewStyle>
-            size="sm"
-            value={viewStyle}
-            onChange={setViewStyle}
-            options={[
-              { value: 'winv', label: '速贴' },
-              { value: 'split', label: '编辑' }
-            ]}
-          />
+        <div className="flex items-center gap-1 shrink-0">
+          {!isCompactHeader && (
+            <SegmentedControl<ViewStyle>
+              size="sm"
+              value={viewStyle}
+              onChange={setViewStyle}
+              options={[
+                { value: 'winv', label: '速贴' },
+                { value: 'split', label: '编辑' }
+              ]}
+            />
+          )}
           <IconButton
             ref={settingsBtnRef}
             size="xs"
@@ -1197,6 +1271,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   icon={<Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   label={`呼出改为 ${RECOMMENDED_CLIPBOARD_LABEL}`}
                   onSelect={() => void bindRecommendedShortcut()}
+                />
+              )}
+              {isCompactHeader && (
+                <MenuItem
+                  icon={<CircleHelp className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="操作指引"
+                  onSelect={() => {
+                    setSettingsOpen(false)
+                    triggerPageGuide('plugin.builtin.clipboard-history')
+                  }}
                 />
               )}
               <MenuItem
@@ -1333,50 +1417,52 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         )
       }
     >
-      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
-      {needsAccessibilityHint && IS_MAC && (
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-warning-soft/60 text-primary px-3.5 py-2 text-caption border-b border-warning/30">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="font-medium text-primary">
-              需要 macOS「辅助功能」权限才可自动 {PASTE_HOTKEY_LABEL} 上屏（当前仅复制）
+      <div ref={bodyContainerRef} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
+        {needsAccessibilityHint && IS_MAC && (
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-warning-soft/60 text-primary px-3.5 py-2 text-caption border-b border-warning/30">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="font-medium text-primary">
+                需要 macOS「辅助功能」权限才可自动 {PASTE_HOTKEY_LABEL} 上屏（当前仅复制）
+              </div>
+              <div className="text-secondary">
+                若系统列表里已有 MarkVault，请先点「-」移除再点「+」重新添加。
+              </div>
             </div>
-            <div className="text-secondary">
-              若系统列表里已有 MarkVault，请先点「-」移除再点「+」重新添加。
-            </div>
+            <Button
+              size="xs"
+              variant="primary"
+              onClick={() => {
+                void window.api.requestAccessibilityPermission()
+              }}
+            >
+              前往授权
+            </Button>
           </div>
-          <Button
-            size="xs"
-            variant="primary"
-            onClick={() => {
-              void window.api.requestAccessibilityPermission()
-            }}
-          >
-            前往授权
-          </Button>
-        </div>
-      )}
+        )}
 
-      {viewStyle === 'winv' ? (
-        <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-          {filterBar}
-          {renderCardList(true)}
-        </div>
-      ) : (
-        <SplitPane
-          storageKey="mv:split:clipboard"
-          defaultRatio={isStackedSplit ? 54 : 45}
-          minFirstPx={220}
-          minSecondPx={220}
-          stackBelowPx={520}
-          first={
-            <div className="flex-1 min-h-0 flex flex-col bg-sidebar/50 overflow-hidden">
-              {filterBar}
-              {renderCardList(false)}
-            </div>
-          }
-          second={rightInspectorPane}
-        />
-      )}
+        {viewStyle === 'winv' ? (
+          <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+            {filterBar}
+            {renderCardList(true)}
+          </div>
+        ) : (
+          <SplitPane
+            storageKey="mv:split:clipboard"
+            defaultRatio={isStackedSplit ? 54 : 45}
+            minFirstPx={220}
+            minSecondPx={220}
+            stackBelowPx={520}
+            first={
+              <div className="flex-1 min-h-0 flex flex-col bg-sidebar/50 overflow-hidden">
+                {filterBar}
+                {renderCardList(false)}
+              </div>
+            }
+            second={rightInspectorPane}
+          />
+        )}
+      </div>
     </WorkbenchLayout>
   )
 }

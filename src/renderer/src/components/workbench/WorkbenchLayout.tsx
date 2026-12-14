@@ -70,6 +70,7 @@ export function WorkbenchLayout({
   onFind,
   headerActions,
   hideSwitcher = false,
+  hideHeaderPageGuide = false,
   toolbar,
   statusBar,
   flush = false,
@@ -90,6 +91,7 @@ export function WorkbenchLayout({
   onFind?: () => void
   headerActions?: ReactNode
   hideSwitcher?: boolean
+  hideHeaderPageGuide?: boolean
   toolbar?: ReactNode
   statusBar?: ReactNode
   flush?: boolean
@@ -118,6 +120,7 @@ export function WorkbenchLayout({
       title={title}
       subtitle={subtitle}
       icon={icon}
+      hideHeaderPageGuide={hideHeaderPageGuide}
       preventEscInEditable={preventEscInEditable}
       onPrimary={onPrimary}
       onFind={onFind}

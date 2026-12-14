@@ -16,6 +16,11 @@
   border-bottom: 1px solid var(--mv-separator);
 }
 
+.mv-plugin-header-inner {
+  padding-inline: 16px;
+  gap: 12px;
+}
+
 @container dialog-heading (max-width: 640px) {
   .mv-plugin-header :is(.mv-plugin-badge, .mv-plugin-subtitle) {
     display: none;
@@ -23,7 +28,14 @@
 }
 
 @container dialog-heading (max-width: 460px) {
-  .mv-plugin-header {
+  .mv-plugin-header-inner {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+}
+
+@container dialog-heading (max-width: 380px) {
+  .mv-plugin-header-inner {
     padding-inline: 10px;
     gap: 6px;
   }
@@ -54,9 +66,10 @@
   border-color: var(--mv-separator);
 }
 
-/* Clean macOS header window controls (no nested box clutter) */
+/* Clean macOS header window controls (fixed non-compressing zone) */
 .mv-window-controls {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 2px;
 }

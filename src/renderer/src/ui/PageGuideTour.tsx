@@ -56,7 +56,7 @@ function targetOutline(element: HTMLElement | undefined, width: number, height: 
 
 export function PageGuideTour({ guide, anchor, id, onClose }: {
   guide: PageGuideContent
-  anchor: HTMLButtonElement
+  anchor: HTMLElement
   id: string
   onClose: () => void
 }) {

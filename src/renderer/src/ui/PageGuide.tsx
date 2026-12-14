@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { CircleHelp } from 'lucide-react'
 import type { PageGuideContent } from '../data/pageGuides'
 import { hasSeenPageGuide, markPageGuideSeen } from '../utils/pageGuideSeen'
+import { Button } from './Button'
 import { IconButton } from './IconButton'
 import { PageGuideTour } from './PageGuideTour'
 
@@ -17,6 +18,14 @@ const guideScopes: string[] = []
 let currentGuide: GuideRequest | null = null
 const pendingGuides = new Map<symbol, GuideRequest>()
 const listeners = new Set<() => void>()
+const manualGuideTriggers = new Map<string, () => void>()
+
+export function triggerPageGuide(guideId: string): boolean {
+  const trigger = manualGuideTriggers.get(guideId)
+  if (!trigger) return false
+  trigger()
+  return true
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
@@ -92,20 +101,53 @@ export function PageGuide({
   guide,
   active = true,
   scope,
-  size = 'sm'
+  size = 'sm',
+  text,
+  className,
+  hideTrigger = false,
+  externalAnchorEl = null
 }: {
   guide: PageGuideContent
   active?: boolean
   scope?: string | null
   size?: 'xs' | 'sm'
+  text?: string
+  className?: string
+  hideTrigger?: boolean
+  externalAnchorEl?: HTMLElement | null
 }) {
   const sheetScope = useContext(PageGuideScopeContext)
   return active ? (
-    <ActivePageGuide key={guide.id} guide={guide} scope={scope === undefined ? sheetScope : scope} size={size} />
+    <ActivePageGuide
+      key={guide.id}
+      guide={guide}
+      scope={scope === undefined ? sheetScope : scope}
+      size={size}
+      text={text}
+      className={className}
+      hideTrigger={hideTrigger}
+      externalAnchorEl={externalAnchorEl}
+    />
   ) : null
 }
 
-function ActivePageGuide({ guide, scope, size }: { guide: PageGuideContent; scope: string | null; size: 'xs' | 'sm' }) {
+function ActivePageGuide({
+  guide,
+  scope,
+  size,
+  text,
+  className,
+  hideTrigger,
+  externalAnchorEl
+}: {
+  guide: PageGuideContent
+  scope: string | null
+  size: 'xs' | 'sm'
+  text?: string
+  className?: string
+  hideTrigger: boolean
+  externalAnchorEl: HTMLElement | null
+}) {
   const [token] = useState(() => Symbol(guide.id))
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [ready, setReady] = useState(() => {
@@ -114,13 +156,26 @@ function ActivePageGuide({ guide, scope, size }: { guide: PageGuideContent; scop
   })
   const contentId = useId()
   const requested = useSyncExternalStore(subscribe, getCurrentGuide) === token
-  const open = requested && ready && anchor !== null
+  const effectiveAnchor: HTMLElement | null = hideTrigger ? (externalAnchorEl ?? anchor) : anchor
+  const open = requested && ready && effectiveAnchor !== null
+
+  const close = useCallback(() => {
+    markPageGuideSeen(guide.id)
+    releaseGuide(token)
+  }, [guide.id, token])
 
   useLayoutEffect(() => {
+    const openManual = () => {
+      requestGuide({ token, id: guide.id, scope }, true)
+    }
+    manualGuideTriggers.set(guide.id, openManual)
     return () => {
+      if (manualGuideTriggers.get(guide.id) === openManual) {
+        manualGuideTriggers.delete(guide.id)
+      }
       releaseGuide(token)
     }
-  }, [token])
+  }, [guide.id, scope, token])
 
   useEffect(() => {
     if (!requested || ready) return
@@ -140,31 +195,46 @@ function ActivePageGuide({ guide, scope, size }: { guide: PageGuideContent; scop
     return () => observer.disconnect()
   }, [requested, ready])
 
-  const close = useCallback(() => {
-    markPageGuideSeen(guide.id)
-    releaseGuide(token)
-  }, [guide.id, token])
-
   const label = `${guide.title} 操作指引`
+  const toggleGuide = () => {
+    if (open) close()
+    else requestGuide({ token, id: guide.id, scope }, true)
+  }
   return (
     <>
-      <IconButton
-        ref={setAnchor}
-        size={size}
-        nativeTooltip
-        label={label}
-        aria-expanded={open}
-        aria-controls={open ? contentId : undefined}
-        aria-haspopup="dialog"
-        className="titlebar-no-drag"
-        onClick={() => {
-          if (open) close()
-          else requestGuide({ token, id: guide.id, scope }, true)
-        }}
-      >
-        <CircleHelp size={size === 'xs' ? 14 : 16} strokeWidth={1.75} />
-      </IconButton>
-      {open && anchor && <PageGuideTour guide={guide} anchor={anchor} id={contentId} onClose={close} />}
+      {!hideTrigger &&
+        (text ? (
+          <Button
+            ref={setAnchor}
+            variant="plain"
+            size={size}
+            title={label}
+            aria-label={label}
+            aria-expanded={open}
+            aria-controls={open ? contentId : undefined}
+            aria-haspopup="dialog"
+            icon={<CircleHelp size={14} strokeWidth={1.75} />}
+            className={className}
+            onClick={toggleGuide}
+          >
+            <span>{text}</span>
+          </Button>
+        ) : (
+          <IconButton
+            ref={setAnchor}
+            size={size}
+            nativeTooltip
+            label={label}
+            aria-expanded={open}
+            aria-controls={open ? contentId : undefined}
+            aria-haspopup="dialog"
+            className={`titlebar-no-drag ${className ?? ''}`.trim()}
+            onClick={toggleGuide}
+          >
+            <CircleHelp size={size === 'xs' ? 14 : 16} strokeWidth={1.75} />
+          </IconButton>
+        ))}
+      {open && effectiveAnchor && <PageGuideTour guide={guide} anchor={effectiveAnchor} id={contentId} onClose={close} />}
     </>
   )
 }

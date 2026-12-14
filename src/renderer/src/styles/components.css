@@ -116,7 +116,7 @@
   .mv-dialog-heading .mv-header-extra-label { display: none; }
 }
 
-@container dialog-heading (max-width: 380px) {
+@container dialog-heading (max-width: 420px) {
   .mv-dialog-heading .mv-plugin-switcher { display: none; }
 }
 

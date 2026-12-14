@@ -116,6 +116,8 @@ export interface SheetProps {
   zIndexClass?: string
   headerExtra?: React.ReactNode
   pageGuide?: PageGuideContent
+  /** When true, keeps PageGuide registered for menu-driven launch without taking a header icon slot */
+  hideHeaderPageGuide?: boolean
   footer?: React.ReactNode
   hideHeader?: boolean
   /** Click on dimmed backdrop closes modal (default true; set false for heavy workbenches to avoid accidental dismiss) */
@@ -159,6 +161,7 @@ export const Sheet: React.FC<SheetProps> = ({
   zIndexClass = 'z-modal',
   headerExtra,
   pageGuide,
+  hideHeaderPageGuide = false,
   footer,
   hideHeader = false,
   closeOnBackdrop = true,
@@ -385,63 +388,74 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'} shrink-0 px-4 flex items-center justify-between gap-3`}
+            className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'} shrink-0`}
           >
-            <div className="flex min-w-[56px] flex-1 items-center gap-2.5">
-              {icon && (
-                <span
-                  data-plugin-category={iconCategory}
-                  className="mv-plugin-badge w-7 h-7"
-                >
-                  {icon}
-                </span>
-              )}
-              <div className="min-w-0">
-                <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
-                {subtitle && (
-                  <p className="mv-plugin-subtitle text-caption text-secondary truncate leading-snug">
-                    {subtitle}
-                  </p>
+            <div className="mv-plugin-header-inner flex h-full w-full min-w-0 items-center justify-between">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                {icon && (
+                  <span
+                    data-plugin-category={iconCategory}
+                    className="mv-plugin-badge w-7 h-7"
+                  >
+                    {icon}
+                  </span>
                 )}
+                <div className="min-w-0">
+                  <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
+                  {subtitle && (
+                    <p className="mv-plugin-subtitle text-caption text-secondary truncate leading-snug">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="titlebar-no-drag flex min-w-0 shrink-0 items-center gap-1.5">
-              {headerExtra}
-              {pageGuide && <PageGuide size="xs" guide={pageGuide} active={open && standaloneCtx.visible} scope={null} />}
-              <div className="mv-window-controls">
-                <IconButton
-                  size="xs"
-                  label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
-                  active={standaloneCtx.pinned}
-                  onClick={standaloneCtx.onTogglePin}
-                >
-                  <Pin
-                    className={`w-3.5 h-3.5 ${standaloneCtx.pinned ? 'fill-current' : ''}`}
-                    strokeWidth={1.75}
+              <div className="titlebar-no-drag flex min-w-0 shrink-0 items-center gap-1.5">
+                {headerExtra}
+                {pageGuide && (
+                  <PageGuide
+                    size="xs"
+                    guide={pageGuide}
+                    active={open && standaloneCtx.visible}
+                    scope={null}
+                    hideTrigger={hideHeaderPageGuide}
+                    externalAnchorEl={panelRef.current}
                   />
-                </IconButton>
-                {standaloneCtx.onMinimizeWindow && (
+                )}
+                <div className="mv-window-controls shrink-0">
                   <IconButton
                     size="xs"
-                    label="最小化窗口"
-                    onClick={standaloneCtx.onMinimizeWindow}
+                    label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
+                    active={standaloneCtx.pinned}
+                    onClick={standaloneCtx.onTogglePin}
                   >
-                    <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <Pin
+                      className={`w-3.5 h-3.5 ${standaloneCtx.pinned ? 'fill-current' : ''}`}
+                      strokeWidth={1.75}
+                    />
                   </IconButton>
-                )}
-                <IconButton
-                  size="xs"
-                  label={standaloneCtx.maximized ? '还原窗口大小' : '最大化窗口'}
-                  shortcut="Mod+Shift+M"
-                  onClick={standaloneCtx.onToggleMaximize}
-                >
-                  {standaloneCtx.maximized ? (
-                    <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  {standaloneCtx.onMinimizeWindow && (
+                    <IconButton
+                      size="xs"
+                      label="最小化窗口"
+                      onClick={standaloneCtx.onMinimizeWindow}
+                    >
+                      <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
                   )}
-                </IconButton>
-                <CloseButton size="xs" label={closeLabel} onClick={onClose} />
+                  <IconButton
+                    size="xs"
+                    label={standaloneCtx.maximized ? '还原窗口大小' : '最大化窗口'}
+                    shortcut="Mod+Shift+M"
+                    onClick={standaloneCtx.onToggleMaximize}
+                  >
+                    {standaloneCtx.maximized ? (
+                      <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                  <CloseButton size="xs" label={closeLabel} onClick={onClose} />
+                </div>
               </div>
             </div>
           </div>
@@ -537,64 +551,72 @@ export const Sheet: React.FC<SheetProps> = ({
               size === 'workbench'
                 ? `mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'}`
                 : `${subtitle ? 'h-[50px]' : 'h-[44px]'} border-b border-separator`
-            } shrink-0 px-4 flex items-center justify-between gap-3`}
+            } shrink-0`}
           >
-            <div className="flex min-w-[56px] flex-1 items-center gap-2.5">
-              {icon && (
-                <span
-                  data-plugin-category={iconCategory}
-                  className="mv-plugin-badge w-7 h-7"
-                >
-                  {icon}
-                </span>
-              )}
-              <div className="min-w-0">
-                <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
-                {subtitle && (
-                  <p className="mv-plugin-subtitle text-caption text-secondary truncate leading-snug">
-                    {subtitle}
-                  </p>
+            <div
+              className={`${
+                size === 'workbench' ? 'mv-plugin-header-inner' : 'gap-3 px-4'
+              } flex h-full w-full min-w-0 items-center justify-between`}
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                {icon && (
+                  <span
+                    data-plugin-category={iconCategory}
+                    className="mv-plugin-badge w-7 h-7"
+                  >
+                    {icon}
+                  </span>
                 )}
+                <div className="min-w-0">
+                  <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
+                  {subtitle && (
+                    <p className="mv-plugin-subtitle text-caption text-secondary truncate leading-snug">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-            <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-              {headerExtra}
-              {pageGuide && (
-                <PageGuide
-                  size={size === 'workbench' ? 'xs' : 'sm'}
-                  guide={pageGuide}
-                  active={open}
-                  scope={sheetId}
-                />
-              )}
-              <div className={size === 'workbench' ? 'mv-window-controls' : 'flex items-center gap-1'}>
-                {!standaloneCtx?.standalone && popoutPluginId && (
-                  <IconButton
+              <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+                {headerExtra}
+                {pageGuide && (
+                  <PageGuide
                     size={size === 'workbench' ? 'xs' : 'sm'}
-                    label="在独立窗口打开（脱离主窗口自由悬浮）"
-                    onClick={() => {
-                      void window.api?.openPluginWindow?.(popoutPluginId)
-                      onClose()
-                    }}
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </IconButton>
+                    guide={pageGuide}
+                    active={open}
+                    scope={sheetId}
+                    hideTrigger={hideHeaderPageGuide}
+                    externalAnchorEl={panelRef.current}
+                  />
                 )}
-                {maximizable && (
-                  <IconButton
-                    size={size === 'workbench' ? 'xs' : 'sm'}
-                    label={isMax ? '还原窗口大小' : '最大化窗口'}
-                    shortcut="Mod+Shift+M"
-                    onClick={toggleMaximized}
-                  >
-                    {isMax ? (
-                      <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    )}
-                  </IconButton>
-                )}
-                <CloseButton size={size === 'workbench' ? 'xs' : 'sm'} label={closeLabel} onClick={onClose} />
+                <div className={size === 'workbench' ? 'mv-window-controls shrink-0' : 'flex shrink-0 items-center gap-1'}>
+                  {!standaloneCtx?.standalone && popoutPluginId && (
+                    <IconButton
+                      size={size === 'workbench' ? 'xs' : 'sm'}
+                      label="在独立窗口打开（脱离主窗口自由悬浮）"
+                      onClick={() => {
+                        void window.api?.openPluginWindow?.(popoutPluginId)
+                        onClose()
+                      }}
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  )}
+                  {maximizable && (
+                    <IconButton
+                      size={size === 'workbench' ? 'xs' : 'sm'}
+                      label={isMax ? '还原窗口大小' : '最大化窗口'}
+                      shortcut="Mod+Shift+M"
+                      onClick={toggleMaximized}
+                    >
+                      {isMax ? (
+                        <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      )}
+                    </IconButton>
+                  )}
+                  <CloseButton size={size === 'workbench' ? 'xs' : 'sm'} label={closeLabel} onClick={onClose} />
+                </div>
               </div>
             </div>
           </div>
