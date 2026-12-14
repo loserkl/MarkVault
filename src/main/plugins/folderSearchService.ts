@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import type { Readable, Writable } from 'node:stream'
 import {
   isPreviewTextPath,
   matchesSearchCategory,
@@ -403,7 +404,9 @@ interface PendingWinQuery {
   cleanupAbort: () => void
 }
 
-let winWorkerProc: ChildProcessWithoutNullStreams | null = null
+type WinWorkerProcess = ChildProcessByStdio<Writable, Readable, null>
+
+let winWorkerProc: WinWorkerProcess | null = null
 let winWorkerIdleTimer: ReturnType<typeof setTimeout> | null = null
 let winWorkerPendingBuf = ''
 let winWorkerActive: PendingWinQuery | null = null
@@ -497,7 +500,7 @@ function pumpWinWorkerQueue(): void {
   scheduleWinWorkerIdleTimer()
 }
 
-function ensureWindowsSearchWorker(): ChildProcessWithoutNullStreams | null {
+function ensureWindowsSearchWorker(): WinWorkerProcess | null {
   if (process.platform !== 'win32' || process.env.VITEST) return null
   if (Date.now() < winWorkerUnavailableUntil) return null
   if (winWorkerProc && !winWorkerProc.killed && winWorkerProc.exitCode === null) {
