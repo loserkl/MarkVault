@@ -1,0 +1,604 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  Check,
+  CornerDownLeft,
+  PanelRightOpen,
+  RefreshCw,
+  Sparkles,
+  Square,
+  Workflow,
+  X
+} from 'lucide-react'
+import type { AiConfig } from '../../../../shared/types'
+import { AI_CAPABILITIES, type AiCapability } from '../../../../shared/ai/capabilities'
+import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
+import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
+import { AiDiffViewer } from './AiDiffViewer'
+import { Button, IconButton } from '../../ui'
+
+export interface InlineAiContext {
+  noteId: string
+  noteTitle: string
+  mode: 'rich' | 'split'
+  selectionText: string
+  textBeforeCursor: string
+  noteContentMd: string
+  initialCapabilityId?: string
+}
+
+interface InlineAiBarProps {
+  open: boolean
+  context: InlineAiContext | null
+  isLocked: boolean
+  onClose: () => void
+  onAccept: (markdown: string, kind: 'replace' | 'insert') => boolean
+  onContinueInSidebar: (prompt: string, reply: string, label?: string) => void
+  onOpenSettings: () => void
+  onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+const SELECTION_CAP_IDS = [
+  'write.polish',
+  'write.concise',
+  'write.expand',
+  'write.tone-formal',
+  'write.tone-casual',
+  'write.translate',
+  'write.proofread',
+  'write.to-table',
+  'write.to-checklist',
+  'write.flowchart',
+  'write.explain'
+]
+
+const CURSOR_CAP_IDS = [
+  'write.continue',
+  'write.summary',
+  'write.outline',
+  'write.meeting',
+  'write.weekly-report',
+  'write.flowchart'
+]
+
+export const InlineAiBar: React.FC<InlineAiBarProps> = ({
+  open,
+  context,
+  isLocked,
+  onClose,
+  onAccept,
+  onContinueInSidebar,
+  onOpenSettings,
+  onToast
+}) => {
+  const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
+  const [query, setQuery] = useState('')
+  const [selectedIdx, setSelectedIdx] = useState(0)
+  const [status, setStatus] = useState<'idle' | 'streaming' | 'preview' | 'error'>('idle')
+  const [outputText, setOutputText] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+  const [activePromptLabel, setActivePromptLabel] = useState('')
+  const [lastRawPrompt, setLastRawPrompt] = useState('')
+  const [lastCapabilityId, setLastCapabilityId] = useState<string | null>(null)
+  const [flowchartNodeCount, setFlowchartNodeCount] = useState<number | null>(null)
+
+  const barRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const streamRef = useRef<RunningAiStreamHandle | null>(null)
+  const snapshotRef = useRef<{ noteId: string; mode: string; contentHash: string } | null>(null)
+  const autoTriggeredCapRef = useRef<string | null>(null)
+
+  const hasSelection = Boolean(context?.selectionText?.trim())
+  const configured = isAiConfigured(aiConfig)
+
+  const abortRunning = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.abort()
+      streamRef.current = null
+    }
+  }, [])
+
+  // Load config only when opened
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    void window.api?.getAiConfig?.().then((cfg) => {
+      if (alive) setAiConfig(cfg)
+    })
+    const unsub = window.api?.onAiConfigChanged?.((cfg) => {
+      if (alive) setAiConfig(cfg)
+    })
+    return () => {
+      alive = false
+      unsub?.()
+    }
+  }, [open])
+
+  // Record document snapshot on open; invalidate automatically if note/mode/lock/body shifts while open
+  useEffect(() => {
+    if (!open || !context) {
+      abortRunning()
+      snapshotRef.current = null
+      autoTriggeredCapRef.current = null
+      return
+    }
+    const contentKey = `${context.noteContentMd.length}:${context.selectionText}`
+    if (!snapshotRef.current) {
+      snapshotRef.current = { noteId: context.noteId, mode: context.mode, contentHash: contentKey }
+      setQuery('')
+      setSelectedIdx(0)
+      setStatus('idle')
+      setOutputText('')
+      setErrorMsg('')
+      setFlowchartNodeCount(null)
+      requestAnimationFrame(() => inputRef.current?.focus())
+      return
+    }
+    if (
+      isLocked ||
+      snapshotRef.current.noteId !== context.noteId ||
+      snapshotRef.current.mode !== context.mode ||
+      snapshotRef.current.contentHash !== contentKey
+    ) {
+      abortRunning()
+      onClose()
+      if (isLocked) {
+        onToast('笔记已加锁，已中止并作废行内 AI 预览', 'info')
+      }
+    }
+  }, [open, context, isLocked, abortRunning, onClose, onToast])
+
+  useEffect(() => () => abortRunning(), [abortRunning])
+
+  const capabilities = useMemo<AiCapability[]>(() => {
+    const ids = hasSelection ? SELECTION_CAP_IDS : CURSOR_CAP_IDS
+    const list = ids
+      .map((id) => AI_CAPABILITIES.find((c) => c.id === id))
+      .filter((c): c is AiCapability => Boolean(c))
+    const q = query.trim().toLowerCase()
+    if (!q) return list
+    return list.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        (c.shortLabel?.toLowerCase().includes(q) ?? false) ||
+        c.description.toLowerCase().includes(q)
+    )
+  }, [hasSelection, query])
+
+  useEffect(() => {
+    setSelectedIdx(0)
+  }, [capabilities.length, query])
+
+  const executePrompt = useCallback(
+    async (opts: {
+      capabilityId?: string
+      instruction: string
+      label: string
+      isFollowUp?: boolean
+    }) => {
+      if (!context || isLocked) return
+      if (!configured) {
+        onToast('请先在设置中连接一个 AI 模型', 'info')
+        onOpenSettings()
+        return
+      }
+      abortRunning()
+      setStatus('streaming')
+      setErrorMsg('')
+      setActivePromptLabel(opts.label)
+      setLastRawPrompt(opts.instruction)
+      setLastCapabilityId(opts.capabilityId ?? null)
+      setFlowchartNodeCount(null)
+
+      // Special zero-code visual flowchart JSON pipeline
+      if (opts.capabilityId === 'write.flowchart') {
+        setOutputText('')
+        const desc = hasSelection
+          ? context.selectionText
+          : opts.instruction.trim() || context.textBeforeCursor.slice(-1200)
+        const res = await generateAiFlowchartFromText(desc, 'inline')
+        if (res.ok) {
+          setFlowchartNodeCount(res.graph.nodes.length)
+          setOutputText(`\`\`\`mermaid\n${res.mermaid}\n\`\`\``)
+          setStatus('preview')
+        } else {
+          setErrorMsg(res.error)
+          setStatus('error')
+        }
+        return
+      }
+
+      const prevOut = opts.isFollowUp ? outputText : ''
+      setOutputText('')
+
+      const materialText = hasSelection
+        ? context.selectionText
+        : opts.capabilityId === 'write.continue'
+          ? context.textBeforeCursor.slice(-4000)
+          : context.noteContentMd.slice(0, 6000)
+
+      const userContent = opts.isFollowUp
+        ? `上一次生成结果：\n${prevOut}\n\n请按以下要求继续调整，直接输出调整后的最终文本：\n${opts.instruction}`
+        : materialText.trim()
+          ? `${opts.instruction}\n\n[正文内容 · 《${context.noteTitle || '无标题笔记'}》]\n${materialText}`
+          : opts.instruction
+
+      const cap = opts.capabilityId
+        ? AI_CAPABILITIES.find((c) => c.id === opts.capabilityId)
+        : undefined
+
+      const handle = aiClient.runStream({
+        messages: [{ role: 'user', content: userContent }],
+        capability: opts.capabilityId || 'write.inline',
+        surface: 'inline',
+        tier: cap?.tier ?? 'main',
+        handlers: {
+          onDelta: (_d, full) => setOutputText(full),
+          onDone: ({ fullText }) => {
+            streamRef.current = null
+            setOutputText(fullText)
+            setStatus('preview')
+          },
+          onError: (err) => {
+            streamRef.current = null
+            setErrorMsg(err)
+            setStatus('error')
+          }
+        }
+      })
+      streamRef.current = handle
+    },
+    [abortRunning, configured, context, hasSelection, isLocked, onOpenSettings, onToast, outputText]
+  )
+
+  // Auto-run if launched with a pre-selected capability (e.g. from SelectionBubble or /AI slash command)
+  useEffect(() => {
+    if (!open || !context?.initialCapabilityId || !configured) return
+    const key = `${context.noteId}:${context.initialCapabilityId}:${context.selectionText.slice(0, 20)}`
+    if (autoTriggeredCapRef.current === key) return
+    const cap = AI_CAPABILITIES.find((c) => c.id === context.initialCapabilityId)
+    if (!cap) return
+    autoTriggeredCapRef.current = key
+    void executePrompt({
+      capabilityId: cap.id,
+      instruction: cap.prompt({ noteTitle: context.noteTitle }),
+      label: cap.label
+    })
+  }, [open, context, configured, executePrompt])
+
+  const handleAcceptOutput = useCallback(() => {
+    if (!outputText.trim()) return
+    const modeKind: 'replace' | 'insert' =
+      hasSelection && lastCapabilityId !== 'write.explain' && lastCapabilityId !== 'write.flowchart'
+        ? 'replace'
+        : 'insert'
+    const ok = onAccept(outputText.trim(), modeKind)
+    if (ok) {
+      onClose()
+    }
+  }, [hasSelection, lastCapabilityId, onAccept, onClose, outputText])
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Strictly ignore IME composition Enter so Chinese input candidates commit cleanly
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (status === 'streaming') {
+        abortRunning()
+        setStatus(outputText.trim() ? 'preview' : 'idle')
+      } else {
+        onClose()
+      }
+      return
+    }
+
+    if (status === 'preview' && !query.trim() && (e.key === 'Tab' || e.key === 'Enter')) {
+      e.preventDefault()
+      handleAcceptOutput()
+      return
+    }
+
+    if (status === 'idle') {
+      if (e.key === 'ArrowDown' && capabilities.length > 0) {
+        e.preventDefault()
+        setSelectedIdx((i) => (i + 1) % capabilities.length)
+        return
+      }
+      if (e.key === 'ArrowUp' && capabilities.length > 0) {
+        e.preventDefault()
+        setSelectedIdx((i) => (i - 1 + capabilities.length) % capabilities.length)
+        return
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        if (query.trim()) {
+          void executePrompt({ instruction: query.trim(), label: query.trim().slice(0, 24) })
+        } else if (capabilities[selectedIdx]) {
+          const cap = capabilities[selectedIdx]
+          void executePrompt({
+            capabilityId: cap.id,
+            instruction: cap.prompt({ noteTitle: context?.noteTitle }),
+            label: cap.label
+          })
+        }
+      }
+      return
+    }
+
+    if (status === 'preview' && e.key === 'Enter' && query.trim()) {
+      e.preventDefault()
+      const follow = query.trim()
+      setQuery('')
+      void executePrompt({
+        capabilityId: lastCapabilityId ?? undefined,
+        instruction: follow,
+        label: `追问：${follow.slice(0, 18)}`,
+        isFollowUp: true
+      })
+    }
+  }
+
+  // Global Escape & outside-click dismissal so InlineAiBar always closes predictably
+  // even when focus moves outside the input (never discards an active preview/stream on outside click).
+  useEffect(() => {
+    if (!open) return
+    const onWinKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (status === 'streaming') {
+        abortRunning()
+        setStatus(outputText.trim() ? 'preview' : 'idle')
+      } else {
+        onClose()
+      }
+    }
+    const onOutsidePointerDown = (e: PointerEvent) => {
+      if (status === 'streaming' || status === 'preview') return
+      const el = barRef.current
+      if (el && e.target instanceof Node && !el.contains(e.target)) {
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onWinKeyDown, true)
+    document.addEventListener('pointerdown', onOutsidePointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onWinKeyDown, true)
+      document.removeEventListener('pointerdown', onOutsidePointerDown, true)
+    }
+  }, [abortRunning, onClose, open, outputText, status])
+
+  if (!open || !context) return null
+
+  return (
+    <div
+      ref={barRef}
+      role="dialog"
+      aria-label="行内 AI 写作"
+      data-inline-ai-bar
+      onMouseDown={(e) => e.stopPropagation()}
+      className="w-full max-w-[640px] mx-auto my-2 rounded-xl border border-separator bg-elevated shadow-popover overflow-hidden mv-animate-in"
+    >
+      {/* Top 36px Capsule Input */}
+      <div className="min-h-[38px] px-3 py-1.5 flex items-center gap-2 border-b border-hairline">
+        <Sparkles className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={!configured}
+          placeholder={
+            !configured
+              ? '连接一个模型即可使用行内 AI'
+              : status === 'preview'
+                ? '输入追问继续调整，或直接按 Enter / Tab 接受…'
+                : hasSelection
+                  ? '对选中内容下达指令（如：改得更简洁、转成表格）…'
+                  : '告诉 AI 写什么（如：写一段项目总结、画审批流程图）…'
+          }
+          className="flex-1 min-w-0 bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text"
+        />
+
+        {!configured ? (
+          <Button size="xs" variant="primary" onClick={onOpenSettings}>
+            快速开始
+          </Button>
+        ) : status === 'streaming' ? (
+          <Button
+            size="xs"
+            variant="danger"
+            icon={<Square className="w-3 h-3" strokeWidth={1.75} />}
+            onClick={() => {
+              abortRunning()
+              setStatus(outputText.trim() ? 'preview' : 'idle')
+            }}
+          >
+            停止
+          </Button>
+        ) : (
+          query.trim() && (
+            <IconButton
+              size="xs"
+              label="发送指令"
+              onClick={() => {
+                const text = query.trim()
+                setQuery('')
+                void executePrompt({
+                  capabilityId: status === 'preview' ? (lastCapabilityId ?? undefined) : undefined,
+                  instruction: text,
+                  label: text.slice(0, 22),
+                  isFollowUp: status === 'preview'
+                })
+              }}
+            >
+              <ArrowRight className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
+            </IconButton>
+          )
+        )}
+
+        <IconButton size="xs" label="关闭 (Esc)" onClick={onClose}>
+          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+
+      {/* Capability Suggestions List (Idle State) */}
+      {configured && status === 'idle' && (
+        <div className="p-1.5 max-h-[240px] overflow-y-auto mv-thin-scroll">
+          <div className="px-2 py-1 text-caption text-tertiary flex items-center justify-between">
+            <span>{hasSelection ? '基于选中文本快速处理' : '在当前光标处生成'}</span>
+            <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+          </div>
+          {capabilities.map((cap, idx) => {
+            const active = idx === selectedIdx
+            return (
+              <button
+                key={cap.id}
+                type="button"
+                data-composite-row
+                onMouseEnter={() => setSelectedIdx(idx)}
+                onClick={() =>
+                  void executePrompt({
+                    capabilityId: cap.id,
+                    instruction: cap.prompt({ noteTitle: context.noteTitle }),
+                    label: cap.label
+                  })
+                }
+                className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
+                  active ? 'bg-subtle text-primary' : 'text-secondary hover:bg-subtle/60'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {cap.id === 'write.flowchart' ? (
+                    <Workflow className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+                  )}
+                  <span className="text-footnote font-medium text-primary shrink-0">
+                    {cap.label}
+                  </span>
+                  <span className="text-caption text-tertiary truncate">{cap.description}</span>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Non-Mutating Preview Area */}
+      {(status === 'streaming' || status === 'preview' || status === 'error') && (
+        <div className="p-3 space-y-2.5">
+          {status === 'error' ? (
+            <div className="rounded-lg border border-danger/30 bg-danger-soft/50 px-3 py-2 text-caption text-danger">
+              {errorMsg || '生成失败，请检查 AI 模型配置'}
+            </div>
+          ) : hasSelection &&
+            status === 'preview' &&
+            lastCapabilityId !== 'write.explain' &&
+            lastCapabilityId !== 'write.flowchart' ? (
+            <div className="max-h-[240px] overflow-y-auto mv-thin-scroll">
+              <AiDiffViewer
+                originalText={context.selectionText}
+                suggestedText={outputText.trim()}
+                allowSideBySide={false}
+              />
+            </div>
+          ) : (
+            <div className="max-h-[240px] overflow-y-auto mv-thin-scroll rounded-lg border border-hairline bg-sidebar/50 px-3 py-2.5 text-footnote text-secondary leading-relaxed whitespace-pre-wrap select-text">
+              {flowchartNodeCount !== null && (
+                <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-caption font-medium">
+                  <Workflow className="w-3 h-3" strokeWidth={1.75} />
+                  <span>已生成可视化流程图（{flowchartNodeCount} 个步骤）</span>
+                </div>
+              )}
+              <div>
+                {outputText || (status === 'streaming' ? '正在构思…' : '')}
+                {status === 'streaming' && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-[2px] h-3.5 ml-0.5 align-middle bg-accent animate-pulse"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <span className="text-caption text-tertiary">
+              {status === 'streaming'
+                ? '正在生成 · 可按 Esc 停止'
+                : status === 'preview'
+                  ? '尚未修改正文 · 接受后支持一次撤销还原'
+                  : activePromptLabel}
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              {status === 'preview' && (
+                <>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    icon={<Check className="w-3 h-3" strokeWidth={2} />}
+                    onClick={handleAcceptOutput}
+                  >
+                    {hasSelection && lastCapabilityId !== 'write.explain' && lastCapabilityId !== 'write.flowchart'
+                      ? '接受并替换 (Enter)'
+                      : '插入正文 (Enter)'}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() =>
+                      void executePrompt({
+                        capabilityId: lastCapabilityId ?? undefined,
+                        instruction: lastRawPrompt,
+                        label: activePromptLabel
+                      })
+                    }
+                  >
+                    重试
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    icon={<PanelRightOpen className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => {
+                      onContinueInSidebar(lastRawPrompt, outputText, activePromptLabel)
+                      onClose()
+                    }}
+                  >
+                    在侧栏继续
+                  </Button>
+                </>
+              )}
+              {status === 'error' && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() =>
+                    void executePrompt({
+                      capabilityId: lastCapabilityId ?? undefined,
+                      instruction: lastRawPrompt,
+                      label: activePromptLabel
+                    })
+                  }
+                >
+                  重试
+                </Button>
+              )}
+              <Button size="xs" variant="plain" onClick={onClose}>
+                <CornerDownLeft className="w-3 h-3 opacity-60" strokeWidth={1.75} />
+                <span>丢弃</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,5 +1,6 @@
 import type { AiChatMessage } from './types'
 import type { PluginToAiHandoffPayload } from './workbenchTypes'
+import { getAiContentText } from './ai/hosts'
 
 export interface AiMaterialBlock {
   sourceLabel: string
@@ -93,7 +94,7 @@ export function assembleAiRequestMessages(input: AssembleAiRequestInput): AiChat
 
   const maxHistory = input.maxHistoryMessages ?? 10
   const history = (input.history ?? []).filter(
-    (m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim().length > 0
+    (m) => (m.role === 'user' || m.role === 'assistant') && getAiContentText(m.content).trim().length > 0
   )
   for (const m of history.slice(-maxHistory)) {
     out.push({ role: m.role, content: m.content })
@@ -125,7 +126,7 @@ export function mergeConfiguredSystemPrompt(
   if (!sys) return [...incomingMessages]
 
   const first = incomingMessages[0]
-  if (first?.role === 'system' && first.content.trim() === sys) {
+  if (first?.role === 'system' && getAiContentText(first.content).trim() === sys) {
     return [...incomingMessages]
   }
   return [{ role: 'system', content: sys }, ...incomingMessages]

@@ -17,6 +17,7 @@ import {
   AtSign,
   BellPlus,
   BookOpen,
+  Bot,
   Check,
   ChevronDown,
   ChevronUp,
@@ -53,15 +54,25 @@ import {
   X
 } from 'lucide-react'
 import type {
+  AiActionPlan,
+  AiChatMessage,
+  AiCitationItem,
   AiConfig,
   AiConversationRecord,
   AiConversationSummary,
   AiStoredMessage,
   AiStreamEvent,
   AiTokenUsage,
+  AiToolTraceItem,
   Note,
   NoteSummary
 } from '@shared/types'
+import { getPluginHandoffCapability } from '@shared/ai/capabilities'
+import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import { computeMaterialCharBudget } from '@shared/ai/tokens'
+import { aiClient } from '../services/ai/aiClient'
+import { AiActionCard } from './ai/AiActionCard'
+import { AiCitationsBar } from './ai/AiCitationsBar'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 import { assembleAiRequestMessages, buildPluginHandoffAiMaterial } from '@shared/aiPromptAssembly'
 import {
@@ -111,6 +122,16 @@ export type AiSelectionTarget = AiReplacementTarget
 export interface AiAssistantPanelProps {
   open?: boolean
   recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
+  externalPromptRequest?: {
+    id: number
+    prompt: string
+    label?: string
+    enableKb?: boolean
+    imageDataUrl?: string
+    capabilityId?: string
+    initialAssistantReply?: string
+  } | null
+  onClearExternalPromptRequest?: () => void
   note: Note | null
   isNoteLocked?: boolean
   selectionRequest?: AiSelectionContext | null
@@ -128,7 +149,7 @@ export interface AiAssistantPanelProps {
     range: AiSelectionTarget
   ) => AiReplaceOutcome
   onCreateNoteFromAi: (title: string, markdown: string) => Promise<void>
-  onSelectNote?: (noteId: string) => void
+  onSelectNote?: (noteId: string, headingText?: string) => void
   onAddTag?: (tagName: string) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -160,6 +181,9 @@ interface UiMessage {
   selectionText?: string
   usedMaterial?: UsedMaterialRecord
   citedNotes?: Array<{ id: string; title: string; source: 'manual' | 'rag' }>
+  citations?: AiCitationItem[]
+  toolTraces?: AiToolTraceItem[]
+  actionPlan?: AiActionPlan
   applied?: boolean
   replaceConflict?: string | null
   sourceNoteId?: string | null
@@ -171,7 +195,7 @@ interface UiMessage {
  * text is attached ONCE by assembleAiRequestMessages so it is never duplicated.
  */
 const SELECTION_ACTION_PROMPTS: Record<
-  Exclude<SelectionAiAction, 'ask'>,
+  Exclude<SelectionAiAction, 'ask' | 'more'>,
   { label: string; instruction: string }
 > = {
   polish: {
@@ -193,6 +217,10 @@ const SELECTION_ACTION_PROMPTS: Record<
     label: '解释选中内容',
     instruction:
       '请用清晰易懂的中文解释下方引用材料的核心含义、背景或关键概念，并给出简明要点。'
+  },
+  flowchart: {
+    label: '转为流程图',
+    instruction: AI_PROMPTS_ZH['write.mermaid']
   }
 }
 
@@ -432,6 +460,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
   isNoteLocked = false,
   recipeRequest,
+  externalPromptRequest,
+  onClearExternalPromptRequest,
   selectionRequest,
   pluginHandoff,
   onClearPluginHandoff,
@@ -448,6 +478,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onToast
 }) => {
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
+  const [sessionProfileId, setSessionProfileId] = useState<string | null>(null)
+  const [sessionModel, setSessionModel] = useState<string | null>(null)
+  const [agentModeEnabled, setAgentModeEnabled] = useState(false)
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [includeNoteContext, setIncludeNoteContext] = useState(true)
@@ -573,6 +606,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     ].slice(0, 20)
     setCustomPrompts(next)
     writeCustomAiPrompts(next)
+    void window.api?.updateAiConfig?.({ customPrompts: next }).catch(() => undefined)
     setCustomLabelDraft('')
     setCustomInstrDraft('')
     onToast(`已保存指令「${label.slice(0, 20)}」`, 'success')
@@ -583,6 +617,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const next = customPrompts.filter((p) => p.id !== id)
       setCustomPrompts(next)
       writeCustomAiPrompts(next)
+      void window.api?.updateAiConfig?.({ customPrompts: next }).catch(() => undefined)
     },
     [customPrompts]
   )
@@ -662,8 +697,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         noteId: convMeta ? convMeta.noteId : note?.id ?? null,
         noteTitle: convMeta ? convMeta.noteTitle : note?.title?.trim() || null,
         pinned: convMeta ? convMeta.pinned : conversationPinned,
-        model: aiConfig?.model || undefined,
-        profileId: aiConfig?.activeProfileId || undefined,
+        model: sessionModel || aiConfig?.model || undefined,
+        profileId: sessionProfileId || aiConfig?.activeProfileId || undefined,
         createdAt: convMeta ? convMeta.createdAt : conversationCreatedAt,
         updatedAt: Date.now(),
         messages: stored
@@ -694,15 +729,28 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const persistRef = useRef(persistCurrentConversation)
   persistRef.current = persistCurrentConversation
 
-  // Load AI config & subscribe to updates + stream chunks (including reasoning deltas & usage)
+  // Load AI config & subscribe to updates + stream chunks (including reasoning, tool traces, action plans & usage)
   useEffect(() => {
     void window.api
       .getAiConfig()
-      .then(setAiConfig)
+      .then((cfg) => {
+        setAiConfig(cfg)
+        if (cfg.customPrompts && cfg.customPrompts.length > 0) {
+          setCustomPrompts(cfg.customPrompts)
+        } else {
+          const localPrompts = readCustomAiPrompts()
+          if (localPrompts.length > 0 && window.api?.updateAiConfig) {
+            void window.api.updateAiConfig({ customPrompts: localPrompts }).catch(() => undefined)
+          }
+        }
+      })
       .catch(() => undefined)
 
     const unsubCfg = window.api.onAiConfigChanged((cfg) => {
       setAiConfig(cfg)
+      if (cfg.customPrompts && cfg.customPrompts.length > 0) {
+        setCustomPrompts(cfg.customPrompts)
+      }
     })
 
     let bufferedDelta = ''
@@ -768,6 +816,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         if (deltaRafId === null) {
           deltaRafId = requestAnimationFrame(flushDelta)
         }
+      } else if (ev.type === 'tool-trace' && ev.toolTrace) {
+        flushDelta()
+        const trace = ev.toolTrace
+        const next = messagesRef.current.map((m) =>
+          m.id === targetMsgId
+            ? { ...m, toolTraces: [...(m.toolTraces ?? []), trace] }
+            : m
+        )
+        messagesRef.current = next
+        setMessages(next)
+      } else if (ev.type === 'action-plan' && ev.actionPlan) {
+        flushDelta()
+        const plan = ev.actionPlan
+        const next = messagesRef.current.map((m) =>
+          m.id === targetMsgId ? { ...m, actionPlan: plan } : m
+        )
+        messagesRef.current = next
+        setMessages(next)
       } else if (ev.type === 'done') {
         flushDelta()
         const next = messagesRef.current.map((m) =>
@@ -892,51 +958,96 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const handleSwitchProfileModel = useCallback(
     async (profileId: string, model?: string) => {
+      const prof = aiConfig?.profiles?.find((p) => p.id === profileId)
+      const chosenModel = model?.trim() || prof?.model || ''
+      setSessionProfileId(profileId)
+      setSessionModel(chosenModel || null)
+      onToast(`当前会话已切换模型：${chosenModel || prof?.name || profileId}`, 'success')
+    },
+    [aiConfig?.profiles, onToast]
+  )
+
+  const handleSetDefaultProfileModel = useCallback(
+    async (profileId: string, model?: string) => {
       if (!window.api?.setActiveAiProfile) return
       try {
         const updated = await window.api.setActiveAiProfile({ profileId, model })
         setAiConfig(updated)
-        onToast(`已切换模型：${updated.model || updated.provider}`, 'success')
+        setSessionProfileId(null)
+        setSessionModel(null)
+        onToast(`已将 ${updated.model || updated.provider} 设为全局默认模型`, 'success')
       } catch (err) {
-        onToast(`切换模型失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+        onToast(`设为默认失败：${err instanceof Error ? err.message : String(err)}`, 'error')
       }
     },
     [onToast]
   )
 
-  // Live pre-send disclosure preview (skip full-document cursor scan while drawer & studio modal are closed)
-  const preSendPreview = useMemo(() => {
-    if (!isPanelVisible) return ''
-    if (isNoteLocked) return '受保护笔记已锁定 · 暂不读取正文'
-    const cursorCtx = getCursorContext?.() ?? null
-    const resolved = resolveAiMaterial({
-      taskKind: activeSelection ? 'selection' : 'chat',
-      noteTitle: note?.title,
-      noteContentMd: note?.contentMd,
-      includeNoteContext,
-      selectionText: activeSelection?.text ?? null,
-      cursorContext: cursorCtx,
-      scopeChoice: activeSelection ? 'auto' : noteScope
-    })
-    const extras: string[] = []
-    if (referencedNotes.length > 0) extras.push(`引用 ${referencedNotes.length} 篇`)
-    if (vaultRagEnabled) extras.push('自动检索知识库')
-    const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
-    if (resolved.status === 'ready') {
-      const base = formatPreSendDisclosure({
-        sourceLabel: resolved.sourceLabel,
-        scopeLabel: resolved.scopeLabel,
-        charCount: resolved.charCount,
-        endpointLabel: endpointBadge.label
-      })
-      if (!extraSuffix) return base
-      const badgeSuffix = ` · ${endpointBadge.label}`
-      return base.endsWith(badgeSuffix)
-        ? `${base.slice(0, -badgeSuffix.length)}${extraSuffix}${badgeSuffix}`
-        : `${base}${extraSuffix}`
+  // Debounced pre-send disclosure preview (200ms debounce, completely idle when panel is hidden)
+  const [preSendPreview, setPreSendPreview] = useState('')
+  useEffect(() => {
+    if (!isPanelVisible) {
+      setPreSendPreview('')
+      return
     }
-    return `未附加材料${extraSuffix} · ${endpointBadge.label}`
-  }, [activeSelection, endpointBadge.label, getCursorContext, includeNoteContext, isNoteLocked, isPanelVisible, note?.contentMd, note?.title, noteScope, referencedNotes.length, vaultRagEnabled])
+    const compute = () => {
+      if (isNoteLocked) {
+        setPreSendPreview('受保护笔记已锁定 · 暂不读取正文')
+        return
+      }
+      const cursorCtx = getCursorContext?.() ?? null
+      const resolved = resolveAiMaterial({
+        taskKind: activeSelection ? 'selection' : 'chat',
+        noteTitle: note?.title,
+        noteContentMd: note?.contentMd,
+        includeNoteContext,
+        selectionText: activeSelection?.text ?? null,
+        cursorContext: cursorCtx,
+        scopeChoice: activeSelection ? 'auto' : noteScope
+      })
+      const extras: string[] = []
+      if (referencedNotes.length > 0) extras.push(`引用 ${referencedNotes.length} 篇`)
+      if (vaultRagEnabled) extras.push('知识库检索')
+      if (agentModeEnabled && aiConfig?.features?.agentTools) extras.push('助手操作')
+      const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
+      if (resolved.status === 'ready') {
+        const base = formatPreSendDisclosure({
+          sourceLabel: resolved.sourceLabel,
+          scopeLabel: resolved.scopeLabel,
+          charCount: resolved.charCount,
+          endpointLabel: endpointBadge.label
+        })
+        if (!extraSuffix) {
+          setPreSendPreview(base)
+          return
+        }
+        const badgeSuffix = ` · ${endpointBadge.label}`
+        setPreSendPreview(
+          base.endsWith(badgeSuffix)
+            ? `${base.slice(0, -badgeSuffix.length)}${extraSuffix}${badgeSuffix}`
+            : `${base}${extraSuffix}`
+        )
+        return
+      }
+      setPreSendPreview(`未附加材料${extraSuffix} · ${endpointBadge.label}`)
+    }
+    const timer = window.setTimeout(compute, 200)
+    return () => window.clearTimeout(timer)
+  }, [
+    activeSelection,
+    agentModeEnabled,
+    aiConfig?.features?.agentTools,
+    endpointBadge.label,
+    getCursorContext,
+    includeNoteContext,
+    isNoteLocked,
+    isPanelVisible,
+    note?.contentMd,
+    note?.title,
+    noteScope,
+    referencedNotes.length,
+    vaultRagEnabled
+  ])
 
   const sendPrompt = useCallback(
     async (
@@ -958,6 +1069,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           text: string
         } | null
         historySlice?: UiMessage[]
+        forceKb?: boolean
+        imageDataUrl?: string
+        capabilityId?: string
       }
     ) => {
       const trimmed = promptText.trim()
@@ -998,6 +1112,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
             : null
 
+      const activeProf =
+        aiConfig?.profiles?.find((p) => p.id === (sessionProfileId || aiConfig?.activeProfileId)) ??
+        aiConfig?.profiles?.[0]
+      const effectiveModelName = sessionModel || activeProf?.model || aiConfig?.model || ''
+      const dynamicBudget = computeMaterialCharBudget({
+        model: effectiveModelName,
+        contextWindow: activeProf?.contextWindow,
+        reserveOutputTokens: activeProf?.maxOutputTokens ?? 2048
+      })
       const cursorCtx = getCursorContext?.() ?? null
       const materialRes = options?.materialOverride
         ? {
@@ -1013,15 +1136,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             taskKind,
             noteTitle: note?.title,
             noteContentMd: isNoteLocked ? '' : note?.contentMd,
-            includeNoteContext: isNoteLocked ? false : includeNoteContext,
+            includeNoteContext: isNoteLocked || options?.forceKb ? false : includeNoteContext,
             selectionText: effectiveSelection?.text ?? null,
             cursorContext: cursorCtx,
             scopeChoice: options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
-            segmentIndex: options?.segmentIndex
+            segmentIndex: options?.segmentIndex,
+            maxChars: Math.max(MAX_NOTE_CONTEXT_CHARS, dynamicBudget)
           })
 
+      const useKbRetrieval = Boolean(options?.forceKb || vaultRagEnabled)
       if (materialRes.status === 'no-material') {
-        if (referencedNotes.length === 0 && !vaultRagEnabled) {
+        if (referencedNotes.length === 0 && !useKbRetrieval && !options?.imageDataUrl) {
           setMaterialNotice(materialRes.reason)
           onToast(materialRes.reason, 'info')
           return
@@ -1038,17 +1163,48 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         return
       }
 
-      // Assemble optional Vault RAG + manually referenced notes (strictly skipping locked/deleted notes)
+      // Single-IPC Hybrid / FTS Knowledge Retrieval + manual @references (strictly skipping locked notes)
       const collectedVaultRefs: VaultRefNote[] = []
+      let retrievedCitations: AiCitationItem[] = []
+      let kbMaterialBlock = ''
+      let kbTruncatedNote: string | undefined
+
       if (!options?.materialOverride) {
         const seenIds = new Set<string>()
-        if (note?.id && includeNoteContext && !isNoteLocked) seenIds.add(note.id)
+        if (note?.id && includeNoteContext && !isNoteLocked && !options?.forceKb) seenIds.add(note.id)
         for (const manualRef of referencedNotes) {
           if (seenIds.has(manualRef.id)) continue
           seenIds.add(manualRef.id)
           collectedVaultRefs.push({ ...manualRef, source: 'manual' })
         }
-        if (vaultRagEnabled && window.api?.searchNotes && window.api?.getNote) {
+        if (useKbRetrieval && typeof window.api?.retrieveAiKnowledge === 'function') {
+          try {
+            const retrieved = await aiClient.retrieveKnowledge({
+              query: trimmed,
+              excludeNoteIds: Array.from(seenIds),
+              maxChars: Math.min(16_000, dynamicBudget),
+              topK: 8
+            })
+            if (retrieved.items.length > 0) {
+              retrievedCitations = retrieved.items
+              kbMaterialBlock = retrieved.materialText
+              kbTruncatedNote = retrieved.truncatedNote
+              for (const cit of retrieved.items) {
+                if (!seenIds.has(cit.noteId)) {
+                  seenIds.add(cit.noteId)
+                  collectedVaultRefs.push({
+                    id: cit.noteId,
+                    title: cit.noteTitle,
+                    contentMd: cit.snippet,
+                    source: 'rag'
+                  })
+                }
+              }
+            }
+          } catch {
+            // graceful fallback to no KB material
+          }
+        } else if (useKbRetrieval && window.api?.searchNotes && window.api?.getNote) {
           const keywords = extractVaultRagKeywords(trimmed)
           if (keywords) {
             try {
@@ -1070,11 +1226,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     })
                   }
                 } catch {
-                  // ignore individual note read failure
+                  // ignore
                 }
               }
             } catch {
-              // ignore search failure
+              // ignore
             }
           }
         }
@@ -1090,8 +1246,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               charCount: 0,
               truncatedNote: undefined as string | undefined
             }
-      const vaultMat = buildVaultKnowledgeMaterial(collectedVaultRefs)
-      const combinedText = [baseReady.text, vaultMat.text].filter((s) => s.trim().length > 0).join('\n\n---\n\n')
+      const manualOnlyRefs = collectedVaultRefs.filter((r) => r.source === 'manual')
+      const manualMat = buildVaultKnowledgeMaterial(manualOnlyRefs)
+      const combinedText = [
+        baseReady.text,
+        manualMat.text,
+        kbMaterialBlock || (manualOnlyRefs.length === 0 ? buildVaultKnowledgeMaterial(collectedVaultRefs).text : '')
+      ]
+        .filter((s) => s.trim().length > 0)
+        .join('\n\n---\n\n')
       const combinedSourceLabel =
         collectedVaultRefs.length > 0
           ? baseReady.text
@@ -1103,16 +1266,19 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           ? baseReady.text
             ? `${baseReady.scopeLabel} · 含跨笔记引用`
             : collectedVaultRefs.some((r) => r.source === 'rag')
-              ? '自动检索相关笔记'
+              ? retrievedCitations.some((c) => c.source === 'hybrid' || c.source === 'vector')
+                ? '语义混合检索'
+                : '关键词分块检索'
               : '手动引用笔记'
           : baseReady.scopeLabel
-      const combinedTruncatedNote = [baseReady.truncatedNote, vaultMat.truncatedNote].filter(Boolean).join('；') || undefined
+      const combinedTruncatedNote =
+        [baseReady.truncatedNote, manualMat.truncatedNote, kbTruncatedNote].filter(Boolean).join('；') || undefined
       const citedNotes =
         collectedVaultRefs.length > 0
           ? collectedVaultRefs.map((r) => ({ id: r.id, title: r.title, source: r.source }))
           : undefined
 
-      if (materialRes.status === 'no-material' && !combinedText) {
+      if (materialRes.status === 'no-material' && !combinedText && !options?.imageDataUrl) {
         setMaterialNotice(materialRes.reason)
         onToast(materialRes.reason, 'info')
         return
@@ -1137,10 +1303,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         ? []
         : baseMessages
             .filter((m) => !m.error && m.content.trim())
-            .slice(-10)
             .map((m) => ({ role: m.role, content: m.content }))
 
-      const assembledPayload = assembleAiRequestMessages({
+      const effectiveTaskText =
+        retrievedCitations.length > 0
+          ? `${AI_PROMPTS_ZH['kb.ask']}\n\n用户问题：${trimmed}`
+          : trimmed
+
+      let assembledPayload: AiChatMessage[] = assembleAiRequestMessages({
         material: combinedText
           ? {
               sourceLabel: combinedSourceLabel,
@@ -1150,16 +1320,41 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             }
           : null,
         history: historyForModel,
-        userTask: trimmed
+        userTask: effectiveTaskText
       })
 
+      let visionDisclosure = ''
+      if (options?.imageDataUrl) {
+        try {
+          const prepared = await aiClient.prepareVisionImagePart(options.imageDataUrl)
+          visionDisclosure = `1 张图片 (${prepared.width}×${prepared.height}, 约 ${prepared.sizeKb} KB)`
+          const lastIdx = assembledPayload.length - 1
+          if (lastIdx >= 0 && assembledPayload[lastIdx].role === 'user') {
+            const textStr =
+              typeof assembledPayload[lastIdx].content === 'string'
+                ? assembledPayload[lastIdx].content
+                : trimmed
+            assembledPayload = [
+              ...assembledPayload.slice(0, lastIdx),
+              {
+                role: 'user',
+                content: [{ type: 'text', text: textStr }, prepared.part]
+              }
+            ]
+          }
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : '图片压缩失败', 'error')
+          return
+        }
+      }
+
       const usedMaterial: UsedMaterialRecord = {
-        sourceLabel: options?.materialOverride?.displaySourceLabel ?? combinedSourceLabel,
+        sourceLabel: options?.materialOverride?.displaySourceLabel ?? (visionDisclosure ? `${combinedSourceLabel} · ${visionDisclosure}` : combinedSourceLabel),
         scopeLabel: combinedScopeLabel,
         charCount: combinedText.length,
         endpointLabel: endpointBadge.label,
         excerpt: combinedText,
-        historyCount: historyForModel.length,
+        historyCount: Math.min(10, historyForModel.length),
         truncatedNote: combinedTruncatedNote
       }
 
@@ -1183,11 +1378,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           promptLabel: options?.promptLabel,
           rawPrompt: trimmed,
           taskKind,
-          model: aiConfig?.model?.trim() || undefined,
+          model: effectiveModelName || undefined,
           selectionTarget: effectiveSelection?.target,
           selectionText: effectiveSelection?.text,
           usedMaterial,
           citedNotes,
+          citations: retrievedCitations.length > 0 ? retrievedCitations : undefined,
           sourceNoteId: note?.id ?? null,
           createdAt: now
         }
@@ -1197,10 +1393,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       activeAssistantIdRef.current = assistantMsgId
       setStreamingReqId(reqId)
 
+      const enableTools = Boolean(agentModeEnabled && aiConfig?.features?.agentTools && !options?.imageDataUrl)
       try {
-        await window.api.streamAiChat({
+        const starter = window.api.runAiStream ?? window.api.streamAiChat
+        await starter({
           requestId: reqId,
-          messages: assembledPayload
+          messages: assembledPayload,
+          profileId: sessionProfileId ?? undefined,
+          model: sessionModel ?? undefined,
+          tier: options?.imageDataUrl ? 'vision' : undefined,
+          capability:
+            options?.capabilityId ??
+            (enableTools ? 'agent.workspace' : retrievedCitations.length > 0 ? 'kb.ask' : `write.${taskKind}`),
+          surface: 'panel',
+          enableTools
         })
       } catch (err) {
         clearBufferedDeltaRef.current()
@@ -1220,7 +1426,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [
       activeConversationId,
       activeSelection,
+      agentModeEnabled,
+      aiConfig?.activeProfileId,
+      aiConfig?.features?.agentTools,
       aiConfig?.model,
+      aiConfig?.profiles,
       endpointBadge.label,
       getCursorContext,
       includeNoteContext,
@@ -1232,9 +1442,61 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       onOpenSettings,
       onToast,
       referencedNotes,
+      sessionModel,
+      sessionProfileId,
       vaultRagEnabled
     ]
   )
+
+  // Handle external prompts handed off from Home, QuickSearch, Daily Hub, Vision, or Inline AI bar
+  const lastExternalReqIdRef = useRef(0)
+  useEffect(() => {
+    if (!externalPromptRequest || externalPromptRequest.id === lastExternalReqIdRef.current) return
+    lastExternalReqIdRef.current = externalPromptRequest.id
+    onClearExternalPromptRequest?.()
+    if (externalPromptRequest.initialAssistantReply) {
+      const now = Date.now()
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ext-u-${now}`,
+          role: 'user',
+          content: externalPromptRequest.label || externalPromptRequest.prompt,
+          rawPrompt: externalPromptRequest.prompt,
+          sourceNoteId: note?.id ?? null,
+          createdAt: now
+        },
+        {
+          id: `ext-a-${now}`,
+          role: 'assistant',
+          content: externalPromptRequest.initialAssistantReply!,
+          rawPrompt: externalPromptRequest.prompt,
+          model: sessionModel || aiConfig?.model || undefined,
+          sourceNoteId: note?.id ?? null,
+          createdAt: now + 1
+        }
+      ])
+      return
+    }
+    if (externalPromptRequest.enableKb) {
+      setVaultRagEnabled(true)
+    }
+    void sendPrompt(externalPromptRequest.prompt, {
+      promptLabel: externalPromptRequest.label,
+      forceKb: externalPromptRequest.enableKb,
+      imageDataUrl: externalPromptRequest.imageDataUrl,
+      capabilityId: externalPromptRequest.capabilityId,
+      isolateHistory: Boolean(externalPromptRequest.enableKb || externalPromptRequest.imageDataUrl)
+    })
+  }, [
+    aiConfig?.model,
+    externalPromptRequest,
+    note?.id,
+    onClearExternalPromptRequest,
+    sendPrompt,
+    sessionModel,
+    setVaultRagEnabled
+  ])
 
   // React to incoming editor selection AI action (once AI config is loaded)
   useEffect(() => {
@@ -1242,7 +1504,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     if (activeSelection.id === lastHandledSelectionIdRef.current) return
     lastHandledSelectionIdRef.current = activeSelection.id
 
-    if (activeSelection.action === 'ask') {
+    if (activeSelection.action === 'ask' || activeSelection.action === 'more') {
       requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
       return
     }
@@ -1424,6 +1686,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         setConversationTitle(record.title)
         setConversationCreatedAt(record.createdAt)
         setConversationPinned(record.pinned)
+        if (record.profileId) {
+          const exists = aiConfig?.profiles?.some((p) => p.id === record.profileId)
+          if (exists) {
+            setSessionProfileId(record.profileId)
+            setSessionModel(record.model ?? null)
+          } else {
+            setSessionProfileId(null)
+            setSessionModel(null)
+            onToast('该历史对话原模型档案已删除，已回落至默认模型', 'info')
+          }
+        } else {
+          setSessionProfileId(null)
+          setSessionModel(record.model ?? null)
+        }
         setMessages(fromStoredMessages(record.messages))
         setPendingOverLimit(null)
         setMaterialNotice(null)
@@ -1607,6 +1883,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return null
   }, [messages])
 
+  const extractedMetaByMsgId = useMemo(() => {
+    const map = new Map<string, { tasks: string[]; tags: string[] }>()
+    for (const m of messages) {
+      if (m.role !== 'assistant' || m.streaming || m.error || !m.content.trim()) continue
+      map.set(m.id, {
+        tasks: extractAiChecklistTasks(m.content),
+        tags: extractAiSuggestedTags(m.content)
+      })
+    }
+    return map
+  }, [messages])
+
   const renderContextAndAlerts = () => (
     <>
       {/* Context Capsule Bar */}
@@ -1684,6 +1972,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 <AtSign className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                 <span>{referencedNotes.length > 0 ? `引用 (${referencedNotes.length})` : '引用笔记'}</span>
               </FilterChip>
+
+              {aiConfig?.features?.agentTools && (
+                <FilterChip
+                  type="button"
+                  active={agentModeEnabled}
+                  onClick={() => setAgentModeEnabled((v) => !v)}
+                  title="允许助手查阅笔记/提醒/标签并生成需确认的操作卡片"
+                >
+                  <Bot className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>助手操作</span>
+                </FilterChip>
+              )}
 
               {note?.isLocked && (
                 <span
@@ -1878,14 +2178,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 onClick={() => {
                   const payload = stagedPluginHandoff
                   const prepared = buildPluginHandoffAiMaterial(payload)
+                  const cap = getPluginHandoffCapability(payload.taskPreset)
                   const isolate = !attachHistoryForPlugin
                   setStagedPluginHandoff(null)
                   onClearPluginHandoff?.()
                   void sendPrompt(payload.instruction, {
-                    promptLabel: `${
-                      payload.taskPreset === 'ocr-to-tasks' ? 'OCR 段落整理待办' : '总结选中文档差异'
-                    }（${payload.items.length} 段）`,
-                    taskKind: payload.taskPreset === 'ocr-to-tasks' ? 'tasks' : 'summary',
+                    promptLabel: `${cap.label}（${payload.items.length} 段）`,
+                    taskKind: (cap.legacyTaskKind as AiTaskKind) ?? 'summary',
+                    capabilityId: cap.id,
                     isolateHistory: isolate,
                     selectionOverride: null,
                     materialOverride: {
@@ -2322,6 +2622,22 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   </div>
                 ) : (
                   <div className="px-0.5">
+                    {msg.toolTraces && msg.toolTraces.length > 0 && (
+                      <details className="mb-2 rounded-lg border border-separator bg-sidebar/60 px-2.5 py-1.5 text-caption">
+                        <summary className="cursor-pointer font-medium text-secondary select-none">
+                          助手查阅与准备（{msg.toolTraces.length} 步）
+                        </summary>
+                        <ul className="mt-1.5 space-y-1 text-tertiary">
+                          {msg.toolTraces.map((tr) => (
+                            <li key={tr.id} className="flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-accent/70 shrink-0" />
+                              <span>{tr.summary}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
                     <AiMarkdownRenderer
                       text={msg.content}
                       reasoning={msg.reasoning}
@@ -2330,6 +2646,50 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       onInsertCode={onInsertToNote}
                       onCopySuccess={(m) => onToast(m, 'success')}
                     />
+
+                    {!msg.streaming && msg.citations && msg.citations.length > 0 && (
+                      <AiCitationsBar
+                        citations={msg.citations}
+                        onOpenCitation={(cit) => onSelectNote?.(cit.noteId, cit.headingPath)}
+                      />
+                    )}
+
+                    {msg.actionPlan && msg.actionPlan.status !== 'dismissed' && (
+                      <AiActionCard
+                        plan={msg.actionPlan}
+                        onExecute={async (plan) => {
+                          try {
+                            const executed = await aiClient.executeActionPlan(plan)
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === msg.id ? { ...m, actionPlan: executed } : m))
+                            )
+                            onToast(`已执行 ${executed.items.length} 项操作，可随时撤销`, 'success')
+                          } catch (err) {
+                            onToast(err instanceof Error ? err.message : '执行失败', 'error')
+                          }
+                        }}
+                        onUndo={async (plan) => {
+                          try {
+                            const undone = await aiClient.undoActionPlan(plan)
+                            setMessages((prev) =>
+                              prev.map((m) => (m.id === msg.id ? { ...m, actionPlan: undone } : m))
+                            )
+                            onToast('已撤销刚才执行的全部操作', 'info')
+                          } catch (err) {
+                            onToast(err instanceof Error ? err.message : '撤销失败', 'error')
+                          }
+                        }}
+                        onDismiss={() => {
+                          setMessages((prev) =>
+                            prev.map((m) =>
+                              m.id === msg.id && m.actionPlan
+                                ? { ...m, actionPlan: { ...m.actionPlan, status: 'dismissed' } }
+                                : m
+                            )
+                          )
+                        }}
+                      />
+                    )}
                   </div>
                 )}
 
@@ -2475,8 +2835,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       </Button>
                     )}
                     {(() => {
-                      const aiTasks = extractAiChecklistTasks(msg.content)
-                      const aiTags = extractAiSuggestedTags(msg.content)
+                      const extracted = extractedMetaByMsgId.get(msg.id)
+                      const aiTasks = extracted?.tasks ?? []
+                      const aiTags = extracted?.tags ?? []
                       const tasksDone = convertedReminderIds.has(msg.id)
                       const tagsDone = appliedTagMsgIds.has(msg.id)
                       return (
@@ -2716,7 +3077,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               aiConfig={aiConfig}
               isConfigured={isConfigured}
               disabled={Boolean(streamingReqId)}
+              sessionProfileId={sessionProfileId}
+              sessionModel={sessionModel}
               onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
+              onSetAsDefault={(pid, m) => void handleSetDefaultProfileModel(pid, m)}
               onOpenSettings={onOpenSettings}
             />
           </div>
@@ -2809,7 +3173,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               aiConfig={aiConfig}
               isConfigured={isConfigured}
               disabled={Boolean(streamingReqId)}
+              sessionProfileId={sessionProfileId}
+              sessionModel={sessionModel}
               onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
+              onSetAsDefault={(pid, m) => void handleSetDefaultProfileModel(pid, m)}
               onOpenSettings={() => {
                 setWideModalOpen(false)
                 onOpenSettings()

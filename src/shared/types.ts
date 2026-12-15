@@ -608,6 +608,45 @@ export type AiProviderPreset =
   | 'ollama'
   | 'custom'
 
+export type AiModelTier = 'main' | 'fast' | 'reasoning' | 'vision' | 'embedding'
+
+export interface AiModelRef {
+  profileId: string
+  model: string
+}
+
+export interface AiRoutingConfig {
+  main?: AiModelRef
+  fast?: AiModelRef
+  reasoning?: AiModelRef
+  vision?: AiModelRef
+  embedding?: AiModelRef
+}
+
+export interface AiModelPricing {
+  inputPerMillion: number
+  outputPerMillion: number
+}
+
+export interface AiFeatureFlags {
+  inlineGhost: boolean
+  inlineGhostDailyCap: number
+  autoTitleTags: boolean
+  semanticIndex: boolean
+  agentTools: boolean
+  localOnly: boolean
+  redactSensitive: boolean
+  allowLocalOffline: boolean
+  monthlyBudgetUsd?: number
+  modelPricing?: Record<string, AiModelPricing>
+}
+
+export interface AiCustomPromptConfig {
+  id: string
+  label: string
+  instruction: string
+}
+
 export interface AiProfile {
   id: string
   name: string
@@ -618,6 +657,10 @@ export interface AiProfile {
   hasApiKey: boolean
   temperature: number
   systemPrompt: string
+  maxOutputTokens?: number
+  contextWindow?: number
+  connectTimeoutMs?: number
+  idleTimeoutMs?: number
 }
 
 export interface AiProfileInput {
@@ -631,6 +674,10 @@ export interface AiProfileInput {
   clearApiKey?: boolean
   temperature?: number
   systemPrompt?: string
+  maxOutputTokens?: number
+  contextWindow?: number
+  connectTimeoutMs?: number
+  idleTimeoutMs?: number
   activate?: boolean
 }
 
@@ -643,6 +690,9 @@ export interface AiConfig {
   systemPrompt: string
   activeProfileId?: string
   profiles?: AiProfile[]
+  routing?: AiRoutingConfig
+  features?: AiFeatureFlags
+  customPrompts?: AiCustomPromptConfig[]
 }
 
 export interface AiConfigUpdate {
@@ -654,13 +704,133 @@ export interface AiConfigUpdate {
   clearApiKey?: boolean
   temperature?: number
   systemPrompt?: string
+  maxOutputTokens?: number
+  contextWindow?: number
+  connectTimeoutMs?: number
+  idleTimeoutMs?: number
   profileId?: string
   name?: string
+  routing?: AiRoutingConfig
+  features?: Partial<AiFeatureFlags>
+  customPrompts?: AiCustomPromptConfig[]
+}
+
+export type AiContentPart =
+  | { type: 'text'; text: string }
+  | {
+      type: 'image'
+      mime: string
+      dataBase64: string
+      width?: number
+      height?: number
+      sizeBytes?: number
+    }
+
+export interface AiToolCall {
+  id: string
+  name: string
+  argumentsJson: string
 }
 
 export interface AiChatMessage {
-  role: 'system' | 'user' | 'assistant'
-  content: string
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string | AiContentPart[]
+  toolCallId?: string
+  toolName?: string
+  toolCalls?: AiToolCall[]
+}
+
+export interface AiCitationItem {
+  index: number
+  noteId: string
+  noteTitle: string
+  headingPath: string
+  snippet: string
+  score: number
+  source: 'hybrid' | 'vector' | 'fts' | 'manual'
+}
+
+export interface AiRetrieveResult {
+  query: string
+  mode: 'hybrid' | 'fts'
+  items: AiCitationItem[]
+  materialText: string
+  truncatedNote?: string
+}
+
+export interface AiUsageEntry {
+  ts: number
+  capability: string
+  surface: string
+  profileId: string
+  model: string
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  elapsedMs: number
+  ok: boolean
+}
+
+export interface AiUsageSummary {
+  days: number
+  totalRequests: number
+  failedRequests: number
+  totalPromptTokens: number
+  totalCompletionTokens: number
+  totalTokens: number
+  estimatedCostUsd: number
+  byModel: Array<{
+    model: string
+    requests: number
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+    estimatedCostUsd: number
+  }>
+  byCapability: Array<{
+    capability: string
+    requests: number
+    totalTokens: number
+  }>
+}
+
+export interface AiIndexStatus {
+  enabled: boolean
+  state: 'idle' | 'indexing' | 'paused' | 'error'
+  totalNotes: number
+  indexedNotes: number
+  totalChunks: number
+  vectorCount: number
+  embeddingModel: string
+  dbSizeBytes: number
+  lastUpdatedAt: number | null
+  error?: string
+}
+
+export interface AiToolTraceItem {
+  id: string
+  name: string
+  summary: string
+  kind: 'read' | 'write'
+  resultCount?: number
+}
+
+export type AiPendingActionKind = 'create_note' | 'append_to_note' | 'add_tags' | 'create_reminder'
+
+export interface AiPendingActionItem {
+  id: string
+  kind: AiPendingActionKind
+  title: string
+  detail: string
+  payload: Record<string, unknown>
+}
+
+export interface AiActionPlan {
+  planId: string
+  summary: string
+  items: AiPendingActionItem[]
+  status: 'pending' | 'executed' | 'undone' | 'dismissed'
+  undoTokens?: Array<{ kind: AiPendingActionKind; id: string; prevContent?: string; prevTags?: string[] }>
 }
 
 export interface AiModelOption {
@@ -684,7 +854,7 @@ export interface AiTokenUsage {
 
 export interface AiStreamEvent {
   requestId: string
-  type: 'delta' | 'reasoning' | 'done' | 'error'
+  type: 'delta' | 'reasoning' | 'done' | 'error' | 'tool-trace' | 'action-plan'
   delta?: string
   reasoningDelta?: string
   fullText?: string
@@ -692,6 +862,8 @@ export interface AiStreamEvent {
   usage?: AiTokenUsage
   elapsedMs?: number
   error?: string
+  toolTrace?: AiToolTraceItem
+  actionPlan?: AiActionPlan
 }
 
 export interface AiUsedMaterialSnapshot {

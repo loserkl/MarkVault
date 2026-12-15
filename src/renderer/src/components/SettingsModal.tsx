@@ -83,6 +83,11 @@ import type { NoteLockModalMode } from './NoteLockModals'
 import { usePref } from '../utils/prefs'
 import { formatBytes, formatDateTime } from '../utils/format'
 
+const AiSettingsPlatformSections = lazy(() =>
+  import('./ai/AiSettingsPlatformSections').then((m) => ({
+    default: m.AiSettingsPlatformSections
+  }))
+)
 const MemoryMonitorCard = lazy(() =>
   import('./MemoryMonitorCard').then((m) => ({ default: m.MemoryMonitorCard }))
 )
@@ -3393,6 +3398,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                   </SettingsGroup>
+
+                  {savedAiCfg && (
+                    <React.Suspense fallback={null}>
+                      <AiSettingsPlatformSections
+                        aiConfig={savedAiCfg}
+                        onConfigUpdated={(next) => {
+                          setSavedAiCfg(next)
+                          if (editingProfileId !== '__new__') {
+                            const prof =
+                              next.profiles?.find((p) => p.id === editingProfileId) ??
+                              next.profiles?.find((p) => p.id === next.activeProfileId)
+                            if (prof) loadProfileIntoDraft(next, prof)
+                          }
+                        }}
+                        onToast={onToast}
+                      />
+                    </React.Suspense>
+                  )}
 
                   {/* Unified Sticky Bottom Action Bar for AI Form */}
                   <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">

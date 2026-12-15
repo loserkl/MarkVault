@@ -96,6 +96,7 @@ type AuditListener = (snapshot: NetworkAuditSnapshot) => void
  */
 export class NetworkGuard {
   private strictOfflineMode = false
+  private allowLocalAiOffline = false
   private readonly sessionStartedAt = Date.now()
   private nextId = 1
   private totalAllowed = 0
@@ -212,8 +213,18 @@ export class NetworkGuard {
     return entry
   }
 
+  public setAllowLocalAiOffline(enabled: boolean): void {
+    this.allowLocalAiOffline = Boolean(enabled)
+  }
+
+  public isLocalAiOfflineAllowed(): boolean {
+    return this.allowLocalAiOffline
+  }
+
   /**
    * Throws OfflineModeBlockedError (and logs a blocked entry) if Strict Offline Mode is active.
+   * When `allowLocalAiOffline` is explicitly enabled, ONLY loopback AI requests (127.0.0.1 / localhost / ::1)
+   * are exempted so local Ollama works offline without opening LAN or remote egress.
    */
   public assertAllowed(params: {
     source: NetworkRequestSource
@@ -223,6 +234,9 @@ export class NetworkGuard {
   }): void {
     if (!this.strictOfflineMode) return
     const { host } = sanitizeUrlForAudit(params.url)
+    if (params.source === 'ai' && this.allowLocalAiOffline && isLoopbackHost(host)) {
+      return
+    }
     this.record({
       source: params.source,
       method: params.method,

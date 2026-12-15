@@ -174,20 +174,8 @@ import {
 import { copyFilePathsToClipboard, copyFileToClipboard } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
-import {
-  fetchAiModels,
-  isLocalOrLanHostname,
-  streamAiChatCompletion,
-  testAiConnection
-} from './core/aiService'
-import {
-  clearAiConversations,
-  deleteAiConversation,
-  getAiConversation,
-  listAiConversations,
-  saveAiConversation,
-  updateAiConversationMeta
-} from './core/aiHistoryStore'
+import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
+import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import {
   decideIndependentWindowCloseAction,
@@ -321,6 +309,7 @@ function endShortcutRecording(sender: Electron.WebContents): void {
   shortcutRecordingCleanup.get(sender)?.()
 }
 let memoryManager: MemoryManager | null = null
+let aiRuntime: AiRuntimeController | null = null
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
 let activeReminderScheduler: ReminderScheduler | null = null
@@ -4496,10 +4485,13 @@ function broadcastLockState(): void {
 function relockNoteSession(): void {
   if (!lockSessionUnlocked) return
   lockSessionUnlocked = false
+  aiRuntime?.abortAllStreamsForNoteLock()
   broadcastLockState()
 }
 
 async function closeActiveVaultAsync(): Promise<void> {
+  aiRuntime?.onVaultChanged()
+  closeAllAiHistoryDbs()
   if (startupSyncTimer) {
     clearTimeout(startupSyncTimer)
     startupSyncTimer = null
@@ -4794,7 +4786,7 @@ function attachMainWindowInputShortcuts(win: BrowserWindow): void {
     const code = input.code
     let action: string | null = null
     if (input.shift && !input.alt) {
-      if (code === 'KeyJ') action = 'open-plugin:builtin.json-workbench'
+      if (code === 'KeyJ') action = 'toggle-ai-sidebar'
       else if (code === 'KeyE') action = 'open-plugin:builtin.sql-escape'
       else if (code === 'KeyU') action = 'open-plugin:builtin.dev-toolbox'
       else if (code === 'KeyA') action = 'open-plugin:builtin.screenshot-pin'
@@ -4814,6 +4806,7 @@ function attachMainWindowInputShortcuts(win: BrowserWindow): void {
     } else if (!input.shift && input.alt) {
       if (code === 'KeyD') action = 'open-daily-hub'
       else if (code === 'KeyT') action = 'new-from-template'
+      else if (code === 'KeyJ') action = 'open-plugin:builtin.json-workbench'
     }
     if (!action) return
     event.preventDefault()
@@ -5003,9 +4996,14 @@ function buildAppMenu(): void {
           click: () => sendMenuActionToMainWindow('toggle-zen')
         },
         {
-          label: 'AI 写作助手',
+          label: 'AI 行内写作 / 助手',
           accelerator: 'CmdOrCtrl+J',
           click: () => sendMenuActionToMainWindow('toggle-ai')
+        },
+        {
+          label: 'AI 侧栏助手',
+          accelerator: 'CmdOrCtrl+Shift+J',
+          click: () => sendMenuActionToMainWindow('toggle-ai-sidebar')
         },
         {
           label: '切换浅色 / 深色外观',
@@ -5601,6 +5599,7 @@ function registerIpcHandlers(): void {
       const note = db.updateNote(id, patch)
       memoryManager?.recordPostTrimDbLatency('save', performance.now() - t0)
       activeSync?.notifyLocalChange()
+      if (!note.isLocked) aiRuntime?.indexManager.scheduleNoteUpdate(note.id)
       notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
       return redactNoteIfLocked(note)!
     })
@@ -5626,6 +5625,7 @@ function registerIpcHandlers(): void {
             })
           }
           notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [res.note.id] })
+          if (!res.note.isLocked) aiRuntime?.indexManager.scheduleNoteUpdate(res.note.id)
           return { ...res, note: redactNoteIfLocked(res.note)! }
         }
         return {
@@ -5641,6 +5641,7 @@ function registerIpcHandlers(): void {
       const db = requireDb()
       assertNoteUnlocked(db, id)
       db.softDeleteNote(id)
+      aiRuntime?.indexManager.purgeNote(id)
       activeSync?.notifyLocalChange()
       notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [id] })
       return true
@@ -5839,6 +5840,8 @@ function registerIpcHandlers(): void {
       if (locked) {
         // Engage lock immediately for instant visual & privacy protection
         lockSessionUnlocked = false
+        aiRuntime?.indexManager.purgeNote(noteId)
+        aiRuntime?.abortAllStreamsForNoteLock()
       }
       activeSync?.notifyLocalChange()
       const status = db.getLockStatus(lockSessionUnlocked)
@@ -6782,310 +6785,226 @@ function registerIpcHandlers(): void {
     }
   )
 
-  // ==================== Universal OpenAI-Compatible AI Assistant ====================
-  // Use Chromium's net.fetch so AI requests honor macOS/Windows system proxies (e.g. Clash/Mihomo) & OS certs
+  // ==================== Unified AI Platform (Gateway, Capabilities, Semantic KB, Agent Tools, History) ====================
   const guardedAiFetch = networkGuard.wrapFetch('ai', (input, init) =>
     net.fetch(typeof input === 'string' ? input : input.toString(), init)
   )
   const aiNetFetch = (input: string, init?: RequestInit): Promise<Response> =>
     guardedAiFetch(input, init)
 
-  const getAiHistoryDir = (): string =>
-    activeDb && !activeDb.isClosed() ? activeDb.paths.localDir : app.getPath('userData')
-
-  const containsLockedNoteRef = (conv: AiConversationRecord): boolean => {
-    if (!activeDb || activeDb.isClosed()) return false
-    const candidateIds = new Set<string>()
-    if (conv.noteId) candidateIds.add(conv.noteId)
-    for (const m of conv.messages) {
-      if (m.sourceNoteId) candidateIds.add(m.sourceNoteId)
-    }
-    for (const noteId of candidateIds) {
-      if (activeDb.getNote(noteId)?.isLocked) return true
-    }
-    return false
-  }
-
-  handle('ai:get-config', () => configStore.getAiConfig())
-  handle('ai:update-config', (_e, patch: AiConfigUpdate) => {
-    const updated = configStore.updateAiConfig(patch)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle('ai:upsert-profile', (_e, input: AiProfileInput) => {
-    const updated = configStore.upsertAiProfile(input)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle('ai:delete-profile', (_e, profileId: string) => {
-    const updated = configStore.deleteAiProfile(profileId)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle('ai:set-active-profile', (_e, params: { profileId: string; model?: string }) => {
-    const updated = configStore.setActiveAiProfile(params.profileId, params.model)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle(
-    'ai:fetch-models',
-    async (
-      _e,
-      params?: {
-        baseUrl?: string
-        apiKey?: string
-        clearApiKey?: boolean
-        profileId?: string
-        provider?: AiProviderPreset
-      }
-    ) => {
-      const cfg = configStore.getAiConfig()
-      const targetProfile =
-        (params?.profileId ? cfg.profiles?.find((p) => p.id === params.profileId) : undefined) ??
-        cfg.profiles?.find((p) => p.id === cfg.activeProfileId)
-      const baseUrl = params?.baseUrl?.trim() || targetProfile?.baseUrl || cfg.baseUrl
-      const provider = params?.provider ?? targetProfile?.provider ?? cfg.provider
-      let apiKey = ''
-      if (params?.apiKey !== undefined) {
-        apiKey = params.apiKey.trim()
-      } else if (!params?.clearApiKey) {
-        const targetOrigin = URL.parse(baseUrl)?.origin
-        const savedOrigin = URL.parse(targetProfile?.baseUrl || cfg.baseUrl)?.origin
-        if (targetOrigin && savedOrigin && targetOrigin === savedOrigin) {
-          apiKey = configStore.getDecryptedAiApiKey(targetProfile?.id)
+  aiRuntime = registerAiIpcHandlers({
+    handle,
+    configStore,
+    networkGuard,
+    aiNetFetch,
+    activeAiStreams,
+    sendToAllWindows,
+    vault: {
+      getLocalDir: () =>
+        activeDb && !activeDb.isClosed() ? activeDb.paths.localDir : app.getPath('userData'),
+      isNoteLocked: (noteId) => {
+        if (!activeDb || activeDb.isClosed()) return false
+        return Boolean(activeDb.getNote(noteId)?.isLocked)
+      },
+      searchNotesFts: (query, limit = 30) => {
+        if (!activeDb || activeDb.isClosed()) return []
+        return activeDb
+          .searchNotes(query, {})
+          .slice(0, limit)
+          .map((r) => ({ id: r.note.id, title: r.note.title, isLocked: r.note.isLocked }))
+      },
+      getNote: (noteId) => {
+        if (!activeDb || activeDb.isClosed()) return null
+        const n = activeDb.getNote(noteId)
+        if (!n) return null
+        return {
+          id: n.id,
+          title: n.title,
+          contentMd: n.contentMd,
+          isLocked: n.isLocked,
+          isDeleted: n.isDeleted
         }
-      }
-      return fetchAiModels({ baseUrl, apiKey, provider, fetchFn: aiNetFetch })
-    }
-  )
-  handle(
-    'ai:test-connection',
-    async (
-      _e,
-      params?: {
-        baseUrl?: string
-        apiKey?: string
-        model?: string
-        clearApiKey?: boolean
-        profileId?: string
-        provider?: AiProviderPreset
-      }
-    ) => {
-      const cfg = configStore.getAiConfig()
-      const targetProfile =
-        (params?.profileId ? cfg.profiles?.find((p) => p.id === params.profileId) : undefined) ??
-        cfg.profiles?.find((p) => p.id === cfg.activeProfileId)
-      const baseUrl = params?.baseUrl?.trim() || targetProfile?.baseUrl || cfg.baseUrl
-      const model = params?.model?.trim() || targetProfile?.model || cfg.model
-      const provider = params?.provider ?? targetProfile?.provider ?? cfg.provider
-      let apiKey = ''
-      if (params?.apiKey !== undefined) {
-        apiKey = params.apiKey.trim()
-      } else if (!params?.clearApiKey) {
-        const targetOrigin = URL.parse(baseUrl)?.origin
-        const savedOrigin = URL.parse(targetProfile?.baseUrl || cfg.baseUrl)?.origin
-        if (targetOrigin && savedOrigin && targetOrigin === savedOrigin) {
-          apiKey = configStore.getDecryptedAiApiKey(targetProfile?.id)
-        }
-      }
-      return testAiConnection({ baseUrl, apiKey, model, provider, fetchFn: aiNetFetch })
-    }
-  )
-  handle(
-    'ai:stream-chat',
-    (
-      event,
-      params: {
-        requestId: string
-        messages: AiChatMessage[]
-        temperature?: number
-        profileId?: string
-        model?: string
-      }
-    ) => {
-      const cfg = configStore.getAiConfig()
-      const targetProfile =
-        (params.profileId ? cfg.profiles?.find((p) => p.id === params.profileId) : undefined) ??
-        cfg.profiles?.find((p) => p.id === cfg.activeProfileId)
-      const effectiveProvider = targetProfile?.provider ?? cfg.provider
-      const effectiveBaseUrl = targetProfile?.baseUrl ?? cfg.baseUrl
-      const effectiveModel = params.model?.trim() || targetProfile?.model || cfg.model
-      const effectiveTemp = params.temperature ?? targetProfile?.temperature ?? cfg.temperature
-      const effectiveSystemPrompt = targetProfile?.systemPrompt ?? cfg.systemPrompt
-      const apiKey = configStore.getDecryptedAiApiKey(targetProfile?.id)
-      const parsedHost = URL.parse(effectiveBaseUrl)?.hostname ?? ''
-      const allowKeyless =
-        effectiveProvider === 'custom' ||
-        effectiveProvider === 'ollama' ||
-        isLocalOrLanHostname(parsedHost)
-      if (!allowKeyless && !apiKey) {
-        const errEvt: AiStreamEvent = {
-          requestId: params.requestId,
-          type: 'error',
-          error: '尚未配置 AI API Key，请先在「设置 → AI 模型」中填写'
-        }
-        event.sender.send('ai:stream-event', errEvt)
-        return { started: false }
-      }
-
-      const prev = activeAiStreams.get(params.requestId)
-      if (prev) prev.abort()
-
-      const controller = new AbortController()
-      activeAiStreams.set(params.requestId, controller)
-
-      const sender = event.sender
-      const abortOnSenderGone = () => {
-        try {
-          controller.abort()
-        } catch {
-          // ignore
-        }
-      }
-      sender.once('destroyed', abortOnSenderGone)
-      sender.once('did-start-navigation', abortOnSenderGone)
-
-      const messages: AiChatMessage[] = mergeConfiguredSystemPrompt(
-        params.messages,
-        effectiveSystemPrompt
-      )
-
-      const startedAt = Date.now()
-      let fullReasoning = ''
-      let latestUsage: AiTokenUsage | undefined
-
-      // Coalesce rapid SSE token deltas (~32ms) to reduce IPC messages & renderer re-renders by ~5-10x
-      let pendingDelta = ''
-      let pendingReasoning = ''
-      let deltaFlushTimer: ReturnType<typeof setTimeout> | null = null
-      const flushPendingDelta = () => {
-        if (deltaFlushTimer) {
-          clearTimeout(deltaFlushTimer)
-          deltaFlushTimer = null
-        }
-        if (pendingReasoning) {
-          const rChunk = pendingReasoning
-          pendingReasoning = ''
-          if (!event.sender.isDestroyed()) {
-            const evt: AiStreamEvent = {
-              requestId: params.requestId,
-              type: 'reasoning',
-              reasoningDelta: rChunk
-            }
-            event.sender.send('ai:stream-event', evt)
+      },
+      listUnlockedNotes: () => {
+        if (!activeDb || activeDb.isClosed()) return []
+        const summaries = activeDb.listNotes({})
+        const out: Array<{ id: string; title: string; contentMd: string; isLocked?: boolean; isDeleted?: boolean }> = []
+        for (const s of summaries) {
+          if (s.isLocked || s.isDeleted) continue
+          const full = activeDb.getNote(s.id)
+          if (full && !full.isLocked && !full.isDeleted) {
+            out.push({
+              id: full.id,
+              title: full.title,
+              contentMd: full.contentMd,
+              isLocked: false,
+              isDeleted: false
+            })
           }
         }
-        if (pendingDelta) {
-          const chunk = pendingDelta
-          pendingDelta = ''
-          if (!event.sender.isDestroyed()) {
-            const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta: chunk }
-            event.sender.send('ai:stream-event', evt)
-          }
-        }
-      }
-
-      void streamAiChatCompletion({
-        provider: effectiveProvider,
-        baseUrl: effectiveBaseUrl,
-        apiKey,
-        model: effectiveModel,
-        temperature: effectiveTemp,
-        messages,
-        signal: controller.signal,
-        fetchFn: aiNetFetch,
-        onReasoningDelta: (rDelta) => {
-          fullReasoning += rDelta
-          pendingReasoning += rDelta
-          if (!deltaFlushTimer) {
-            deltaFlushTimer = setTimeout(flushPendingDelta, 32)
+        return out
+      },
+      workspaceAdapter: {
+        searchNotes: (query, limit = 8) => {
+          if (!activeDb || activeDb.isClosed()) return []
+          return activeDb
+            .searchNotes(query, {})
+            .slice(0, limit)
+            .map((r) => ({
+              id: r.note.id,
+              title: r.note.title,
+              folderId: r.note.folderId,
+              tags: r.note.tags.map((t) => t.name),
+              updatedAt: r.note.updatedAt,
+              isLocked: r.note.isLocked,
+              isDeleted: r.note.isDeleted
+            }))
+        },
+        listNotes: (limit = 10) => {
+          if (!activeDb || activeDb.isClosed()) return []
+          return activeDb
+            .listNotes({})
+            .slice(0, limit)
+            .map((n) => ({
+              id: n.id,
+              title: n.title,
+              folderId: n.folderId,
+              tags: n.tags.map((t) => t.name),
+              updatedAt: n.updatedAt,
+              isLocked: n.isLocked,
+              isDeleted: n.isDeleted
+            }))
+        },
+        getNote: (noteId) => {
+          if (!activeDb || activeDb.isClosed()) return null
+          const n = activeDb.getNote(noteId)
+          if (!n || n.isLocked || n.isDeleted) return null
+          return {
+            id: n.id,
+            title: n.title,
+            folderId: n.folderId,
+            tags: n.tags.map((t) => t.name),
+            updatedAt: n.updatedAt,
+            isLocked: n.isLocked,
+            isDeleted: n.isDeleted,
+            contentMd: n.contentMd
           }
         },
-        onDelta: (delta) => {
-          pendingDelta += delta
-          if (!deltaFlushTimer) {
-            deltaFlushTimer = setTimeout(flushPendingDelta, 32)
-          }
+        listReminders: () => {
+          if (!activeDb || activeDb.isClosed()) return []
+          return activeDb.listReminders({ includeDone: false }).map((r) => ({
+            id: r.id,
+            title: r.title,
+            status: r.isDone ? 'done' : r.isPaused ? 'paused' : 'pending',
+            dueAt: r.remindAt
+          }))
         },
-        onUsage: (usage) => {
-          latestUsage = usage
+        listTags: () => {
+          if (!activeDb || activeDb.isClosed()) return []
+          return activeDb.listTags().map((t) => ({ name: t.name, count: t.noteCount ?? 0 }))
+        },
+        createNote: ({ title, contentMd, tags }) => {
+          const db = requireDb()
+          const note = db.createNote({ title, contentMd })
+          for (const rawName of tags ?? []) {
+            const clean = rawName.trim()
+            if (!clean) continue
+            const tag = db.createOrGetTag(clean)
+            db.addTagToNote(note.id, tag.id)
+          }
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [note.id], localSource: true })
+          return { id: note.id, title: note.title }
+        },
+        appendToNote: ({ noteId, appendMd }) => {
+          const db = requireDb()
+          const prev = db.getNote(noteId)
+          if (!prev || prev.isLocked || prev.isDeleted) return null
+          const nextContent = prev.contentMd.trimEnd()
+            ? `${prev.contentMd.trimEnd()}\n\n${appendMd}`
+            : appendMd
+          db.updateNote(noteId, { contentMd: nextContent })
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
+          return { prevContent: prev.contentMd }
+        },
+        restoreNoteContent: (noteId, contentMd) => {
+          if (!activeDb || activeDb.isClosed()) return false
+          const prev = activeDb.getNote(noteId)
+          if (!prev || prev.isLocked) return false
+          activeDb.updateNote(noteId, { contentMd })
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
+          return true
+        },
+        deleteNotePermanentlyOrTrash: (noteId) => {
+          if (!activeDb || activeDb.isClosed()) return false
+          const prev = activeDb.getNote(noteId)
+          if (!prev || prev.isLocked) return false
+          activeDb.softDeleteNote(noteId)
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
+          return true
+        },
+        addTagsToNote: (noteId, tags) => {
+          const db = requireDb()
+          const prev = db.getNote(noteId)
+          if (!prev || prev.isLocked || prev.isDeleted) return null
+          const prevTagNames = prev.tags.map((t) => t.name)
+          for (const rawName of tags) {
+            const clean = rawName.trim()
+            if (!clean) continue
+            const tag = db.createOrGetTag(clean)
+            db.addTagToNote(noteId, tag.id)
+          }
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
+          return { prevTags: prevTagNames }
+        },
+        setNoteTags: (noteId, tags) => {
+          if (!activeDb || activeDb.isClosed()) return false
+          const prev = activeDb.getNote(noteId)
+          if (!prev || prev.isLocked) return false
+          const wanted = new Set(tags.map((t) => t.trim().toLowerCase()).filter(Boolean))
+          for (const existing of prev.tags) {
+            if (!wanted.has(existing.name.toLowerCase())) {
+              activeDb.removeTagFromNote(noteId, existing.id)
+            }
+          }
+          for (const rawName of tags) {
+            const clean = rawName.trim()
+            if (!clean) continue
+            const tag = activeDb.createOrGetTag(clean)
+            activeDb.addTagToNote(noteId, tag.id)
+          }
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
+          return true
+        },
+        createReminder: ({ title, dueAt, note }) => {
+          const db = requireDb()
+          const item = db.createReminder({
+            title,
+            mode: dueAt ? 'scheduled' : 'todo',
+            remindAt: dueAt ?? null,
+            detail: note || ''
+          })
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('reminders:changed')
+          return { id: item.id }
+        },
+        deleteReminder: (id) => {
+          if (!activeDb || activeDb.isClosed()) return false
+          const ok = activeDb.deleteReminder(id)
+          if (ok) {
+            activeSync?.notifyLocalChange()
+            sendToAllWindows('reminders:changed')
+          }
+          return ok
         }
-      })
-        .then((fullText) => {
-          flushPendingDelta()
-          if (!event.sender.isDestroyed()) {
-            const evt: AiStreamEvent = {
-              requestId: params.requestId,
-              type: 'done',
-              fullText,
-              fullReasoning: fullReasoning || undefined,
-              usage: latestUsage,
-              elapsedMs: Date.now() - startedAt
-            }
-            event.sender.send('ai:stream-event', evt)
-          }
-        })
-        .catch((err) => {
-          flushPendingDelta()
-          if (!event.sender.isDestroyed()) {
-            const evt: AiStreamEvent = {
-              requestId: params.requestId,
-              type: 'error',
-              error: err instanceof Error ? err.message : String(err),
-              elapsedMs: Date.now() - startedAt
-            }
-            event.sender.send('ai:stream-event', evt)
-          }
-        })
-        .finally(() => {
-          if (!sender.isDestroyed()) {
-            sender.removeListener('destroyed', abortOnSenderGone)
-            sender.removeListener('did-start-navigation', abortOnSenderGone)
-          }
-          if (deltaFlushTimer) {
-            clearTimeout(deltaFlushTimer)
-            deltaFlushTimer = null
-          }
-          pendingDelta = ''
-          pendingReasoning = ''
-          if (activeAiStreams.get(params.requestId) === controller) {
-            activeAiStreams.delete(params.requestId)
-          }
-        })
-
-      return { started: true }
+      }
     }
-  )
-  handle('ai:abort', (_e, requestId: string) => {
-    const controller = activeAiStreams.get(requestId)
-    if (controller) {
-      controller.abort()
-      activeAiStreams.delete(requestId)
-    }
-    return true
   })
-
-  // Local-only AI conversation history (stored under vault .local/, never synced to Git, never stores locked notes)
-  handle('ai:list-conversations', (_e, options?: { noteId?: string | null; query?: string }) =>
-    listAiConversations(getAiHistoryDir(), options)
-  )
-  handle('ai:get-conversation', (_e, id: string) => getAiConversation(getAiHistoryDir(), id))
-  handle('ai:save-conversation', (_e, conv: AiConversationRecord) => {
-    if (!conv || containsLockedNoteRef(conv)) return null
-    return saveAiConversation(getAiHistoryDir(), conv)
-  })
-  handle(
-    'ai:update-conversation-meta',
-    (_e, params: { id: string; title?: string; pinned?: boolean }) =>
-      updateAiConversationMeta(getAiHistoryDir(), params.id, {
-        title: params.title,
-        pinned: params.pinned
-      })
-  )
-  handle('ai:delete-conversation', (_e, id: string) => deleteAiConversation(getAiHistoryDir(), id))
-  handle('ai:clear-conversations', (_e, noteId?: string | null) =>
-    clearAiConversations(getAiHistoryDir(), noteId)
-  )
 
   // Local & Online Plugin System (Built-in, .mvplugin.json, Boop .js scripts, Online Web Tools & Registries)
   handle('plugins:list', () => pluginStore.listPlugins())
@@ -9686,7 +9605,11 @@ app.whenReady().then(async () => {
       warmCaptureAlive: screenshotService?.isWarmCaptureAlive() ?? false,
       alertAlive: Boolean(alertWindow && !alertWindow.isDestroyed())
     }),
-    reclaimDatabaseMemory: (mode) => (activeDb ? activeDb.reclaimMemory(mode) : 0),
+    reclaimDatabaseMemory: (mode) => {
+      aiRuntime?.onMemoryTrim()
+      closeAllAiHistoryDbs()
+      return activeDb ? activeDb.reclaimMemory(mode) : 0
+    },
     clearSessionCaches: async (clearHttpCache) => {
       if (clearHttpCache) {
         await session.defaultSession.clearCache()
@@ -10292,6 +10215,8 @@ app.on('before-quit', (event) => {
       }
       closeFloatingAlertWindow()
       closeAllStandalonePluginWindows()
+      aiRuntime?.onVaultChanged()
+      closeAllAiHistoryDbs()
       memoryManager?.stop()
       globalShortcutManager?.destroy()
       screenshotService?.destroy()

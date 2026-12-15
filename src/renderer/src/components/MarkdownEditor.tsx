@@ -126,6 +126,15 @@ export function preloadEditor(mode: EditorViewMode): void {
 }
 
 const AiAssistantPanel = lazy(() => import('./AiAssistantPanel'))
+const InlineAiBar = lazy(() =>
+  import('./ai/InlineAiBar').then((m) => ({ default: m.InlineAiBar }))
+)
+const AiTitleTagSuggestionBar = lazy(() =>
+  import('./ai/AiTitleTagSuggestionBar').then((m) => ({ default: m.AiTitleTagSuggestionBar }))
+)
+const AiRelatedNotesPanel = lazy(() =>
+  import('./ai/AiRelatedNotesPanel').then((m) => ({ default: m.AiRelatedNotesPanel }))
+)
 const TableBuilderModal = lazy(() =>
   import('./TableBuilderModal').then((m) => ({ default: m.TableBuilderModal }))
 )
@@ -136,6 +145,7 @@ export interface MarkdownEditorHandle {
   insertMarkdown: (markdown: string) => boolean
   getSelectedText: () => string | null
   captureScrollRatio: () => void
+  openInlineAi: (initialCapabilityId?: string) => boolean
 }
 
 interface MarkdownEditorProps {
@@ -195,6 +205,16 @@ interface MarkdownEditorProps {
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
   pluginAiHandoff?: PluginToAiHandoffPayload | null
   onClearPluginAiHandoff?: () => void
+  externalAiPromptRequest?: {
+    id: number
+    prompt: string
+    label?: string
+    enableKb?: boolean
+    imageDataUrl?: string
+    capabilityId?: string
+    initialAssistantReply?: string
+  } | null
+  onClearExternalAiPromptRequest?: () => void
   plugins?: InstalledPluginRecord[]
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginWithSelection?: (pluginId: string, text: string) => void
@@ -370,6 +390,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onCreateNoteFromAi,
   pluginAiHandoff,
   onClearPluginAiHandoff,
+  externalAiPromptRequest,
+  onClearExternalAiPromptRequest,
   plugins = [],
   onOpenPlugin,
   onOpenPluginWithSelection,
@@ -413,14 +435,122 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const [tagHighlightIdx, setTagHighlightIdx] = useState(0)
   const [aiEverOpened, setAiEverOpened] = useState(Boolean(showAiPanel))
   const [aiSelectionRequest, setAiSelectionRequest] = useState<AiSelectionContext | null>(null)
-  const [aiRecipeRequest, setAiRecipeRequest] = useState<{ id: number; noteId: string; recipe: SlashRecipe } | null>(null)
+  const [aiRecipeRequest, setAiRecipeRequest] = useState<{ id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null>(null)
+  const [inlineAiState, setInlineAiState] = useState<{
+    open: boolean
+    noteId: string
+    noteTitle: string
+    mode: 'rich' | 'split'
+    selectionText: string
+    textBeforeCursor: string
+    noteContentMd: string
+    initialCapabilityId?: string
+    selectionTarget?: AiReplacementTarget | null
+  } | null>(null)
+  const [localSidebarHandoff, setLocalSidebarHandoff] = useState<{
+    id: number
+    prompt: string
+    label?: string
+    initialAssistantReply?: string
+  } | null>(null)
+  const [aiFlags, setAiFlags] = useState<{ autoTitleTags: boolean; semanticIndex: boolean }>({
+    autoTitleTags: false,
+    semanticIndex: false
+  })
+  useEffect(() => {
+    if (!workspaceVisible) return
+    let alive = true
+    void window.api?.getAiConfig?.().then((cfg) => {
+      if (alive && cfg?.features) {
+        setAiFlags({
+          autoTitleTags: Boolean(cfg.features.autoTitleTags),
+          semanticIndex: Boolean(cfg.features.semanticIndex)
+        })
+      }
+    }).catch(() => undefined)
+    const unsub = window.api?.onAiConfigChanged?.((cfg) => {
+      if (alive && cfg?.features) {
+        setAiFlags({
+          autoTitleTags: Boolean(cfg.features.autoTitleTags),
+          semanticIndex: Boolean(cfg.features.semanticIndex)
+        })
+      }
+    })
+    return () => {
+      alive = false
+      unsub?.()
+    }
+  }, [workspaceVisible])
+
+  useEffect(() => {
+    if (showAiPanel) {
+      setInlineAiState(null)
+    }
+  }, [showAiPanel])
+
+  const openInlineAiBar = useCallback(
+    (
+      initialCapabilityId?: string,
+      explicitSelection?: { text: string; target?: AiReplacementTarget | null }
+    ): boolean => {
+      const cur = noteRef.current
+      if (!cur || cur.isDeleted || viewMode === 'preview') return false
+      const locked = Boolean(
+        cur.isLocked && (cur.lockedContentRedacted || !lockStatus?.sessionUnlocked)
+      )
+      if (locked) {
+        onToast('当前笔记已加锁，请先解锁后再使用行内 AI', 'info')
+        return false
+      }
+      const mode: 'rich' | 'split' = viewMode === 'edit' ? 'rich' : 'split'
+      const cursorCtx =
+        mode === 'rich'
+          ? richRef.current?.getCursorContext() ?? null
+          : splitRef.current?.getCursorContext() ?? null
+      const selText =
+        explicitSelection?.text ??
+        (mode === 'rich' ? richRef.current?.getSelectedText() : splitRef.current?.getSelectedText()) ??
+        ''
+      setInlineAiState({
+        open: true,
+        noteId: cur.id,
+        noteTitle: cur.title,
+        mode,
+        selectionText: selText,
+        textBeforeCursor: cursorCtx?.textBeforeCursor ?? cur.contentMd,
+        noteContentMd: cur.contentMd,
+        initialCapabilityId,
+        selectionTarget: explicitSelection?.target ?? null
+      })
+      return true
+    },
+    [lockStatus?.sessionUnlocked, onToast, viewMode]
+  )
+
   const aiRecipeSeq = useRef(0)
   const handleAiRecipe = useCallback((recipe: SlashRecipe) => {
     if (!note || note.isDeleted) return
+    if (recipe === 'inline') {
+      openInlineAiBar()
+      return
+    }
+    const inlineCapMap: Partial<Record<SlashRecipe, string>> = {
+      outline: 'write.outline',
+      translate: 'write.translate',
+      table: 'write.to-table',
+      flowchart: 'write.flowchart',
+      meeting: 'write.meeting',
+      weekly: 'write.weekly-report'
+    }
+    const mappedCap = inlineCapMap[recipe]
+    if (mappedCap) {
+      openInlineAiBar(mappedCap)
+      return
+    }
     setAiSelectionRequest(null)
-    setAiRecipeRequest({ id: ++aiRecipeSeq.current, noteId: note.id, recipe })
+    setAiRecipeRequest({ id: ++aiRecipeSeq.current, noteId: note.id, recipe: recipe as 'continue' | 'summary' | 'tasks' })
     onOpenAiPanel?.()
-  }, [note?.id, note?.isDeleted, onOpenAiPanel])
+  }, [note?.id, note?.isDeleted, onOpenAiPanel, openInlineAiBar])
   const aiSelectionSeqRef = useRef(0)
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const lastLightboxSrcRef = useRef<string | null>(null)
@@ -750,12 +880,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (viewMode === 'split') return splitRef.current?.getSelectedText() ?? null
         return null
       },
-      captureScrollRatio: captureCurrentScrollRatio
+      captureScrollRatio: captureCurrentScrollRatio,
+      openInlineAi: (initialCapabilityId?: string) => openInlineAiBar(initialCapabilityId)
     }
     return () => {
       editorHandleRef.current = null
     }
-  }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode, captureCurrentScrollRatio])
+  }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode, captureCurrentScrollRatio, openInlineAiBar])
 
   useEffect(() => {
     if (showAiPanel) {
@@ -1291,6 +1422,24 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     (source: 'rich' | 'split', payload: SelectionAiPayload) => {
       const cur = noteRef.current
       if (!cur) return
+      if (payload.action === 'more' || payload.action === 'flowchart') {
+        openInlineAiBar(
+          payload.action === 'flowchart' ? 'write.flowchart' : undefined,
+          {
+            text: payload.text,
+            target: {
+              noteId: cur.id,
+              noteRevision: cur.revision,
+              source,
+              from: payload.from,
+              to: payload.to,
+              originalText: payload.text,
+              rawOriginalText: payload.rawText ?? payload.text
+            }
+          }
+        )
+        return
+      }
       aiSelectionSeqRef.current += 1
       setAiSelectionRequest({
         id: aiSelectionSeqRef.current,
@@ -1310,7 +1459,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onToggleAiPanel?.()
       }
     },
-    [onOpenAiPanel, onToggleAiPanel, showAiPanel]
+    [onOpenAiPanel, onToggleAiPanel, openInlineAiBar, showAiPanel]
   )
   const handleRichAskAiWithSelection = useCallback(
     (payload: SelectionAiPayload) => handleAskAiWithSelection('rich', payload),
@@ -1715,9 +1864,32 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
-            onClose={handleCloseInspector} ai={aiEverOpened || inspectorTab === 'ai' ? (
+            onClose={handleCloseInspector}
+            relatedNotes={
+              aiFlags.semanticIndex && note ? (
+                <React.Suspense fallback={null}>
+                  <AiRelatedNotesPanel
+                    noteId={note.id}
+                    enabled={aiFlags.semanticIndex}
+                    isLocked={isAiNoteLocked}
+                    onSelectNote={onSelectNote}
+                  />
+                </React.Suspense>
+              ) : null
+            }
+            ai={aiEverOpened || inspectorTab === 'ai' ? (
               <FeatureBoundary fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
-                <AiAssistantPanel open={inspectorOpen && inspectorTab === 'ai'} note={note} isNoteLocked={isAiNoteLocked} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
+                <AiAssistantPanel
+                  open={inspectorOpen && inspectorTab === 'ai'}
+                  note={note}
+                  isNoteLocked={isAiNoteLocked}
+                  selectionRequest={aiSelectionRequest}
+                  recipeRequest={aiRecipeRequest}
+                  externalPromptRequest={localSidebarHandoff ?? externalAiPromptRequest}
+                  onClearExternalPromptRequest={() => {
+                    setLocalSidebarHandoff(null)
+                    onClearExternalAiPromptRequest?.()
+                  }}
                   pluginHandoff={pluginAiHandoff}
                   onClearPluginHandoff={onClearPluginAiHandoff}
                   getCursorContext={handleGetEditorCursorContext}
@@ -1728,9 +1900,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onAppendToNote={handleAppendMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi}
                   onCreateNoteFromAi={handleCreateNoteFromAiCb}
-                  onSelectNote={onSelectNote}
+                  onSelectNote={(targetNoteId, headingText) => {
+                    onSelectNote(targetNoteId)
+                    if (headingText && targetNoteId === note?.id) {
+                      const leaf = headingText.split('›').pop()?.trim().toLowerCase() || ''
+                      const hIdx = headings.findIndex((h) => h.text.trim().toLowerCase().includes(leaf))
+                      if (hIdx >= 0) handleJumpHeading(headings[hIdx], hIdx)
+                    }
+                  }}
                   onAddTag={note ? handleAiAddTagCur : undefined}
-                  onToast={onToast} />
+                  onToast={onToast}
+                />
               </FeatureBoundary>
             ) : null} />
         )}
@@ -1979,16 +2159,42 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                 </Button>
               ))}
           </div>
+
+          {aiFlags.autoTitleTags && !note.isDeleted && (
+            <React.Suspense fallback={null}>
+              <AiTitleTagSuggestionBar
+                enabled={aiFlags.autoTitleTags}
+                noteId={note.id}
+                noteTitle={note.title}
+                contentMd={note.contentMd}
+                existingTags={note.tags.map((t) => t.name)}
+                isLocked={isAiNoteLocked}
+                onApplyTitle={(nextTitle) => {
+                  onChangeTitle(nextTitle, note.id)
+                  onToast(`已采用标题「${nextTitle}」`, 'success')
+                }}
+                onApplyTag={(tagName) => {
+                  void onAddTag(note.id, tagName)
+                  onToast(`已添加标签 #${tagName}`, 'success')
+                }}
+              />
+            </React.Suspense>
+          )}
         </div>
       </div>
     )
   }, [
     note?.id,
     note?.title,
+    note?.contentMd,
     note?.isDeleted,
     note?.folderId,
     note?.updatedAt,
     note?.tags,
+    aiFlags.autoTitleTags,
+    isAiNoteLocked,
+    onAddTag,
+    onToast,
     viewMode,
     folderOptions,
     folders.length,
@@ -2173,6 +2379,51 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           data-has-format-bar={Boolean(formatBar)}
           style={{ ['--mv-doc-zoom' as string]: docZoom / CONTENT_ZOOM.normal }}
         >
+          {inlineAiState?.open && note && (
+            <div className="px-4 shrink-0 z-20">
+              <React.Suspense fallback={null}>
+                <InlineAiBar
+                  open={inlineAiState.open}
+                  context={{
+                    noteId: note.id,
+                    noteTitle: note.title,
+                    mode: isRichMode ? 'rich' : 'split',
+                    selectionText: inlineAiState.selectionText,
+                    textBeforeCursor: inlineAiState.textBeforeCursor,
+                    noteContentMd: note.contentMd,
+                    initialCapabilityId: inlineAiState.initialCapabilityId
+                  }}
+                  isLocked={isAiNoteLocked}
+                  onClose={() => setInlineAiState(null)}
+                  onAccept={(markdown, kind) => {
+                    if (kind === 'replace' && inlineAiState.selectionTarget) {
+                      const out = handleReplaceSelectionFromAi(
+                        `inline-${Date.now()}`,
+                        markdown,
+                        inlineAiState.selectionTarget
+                      )
+                      return out.status === 'replaced'
+                    }
+                    handleInsertMarkdownFromAi(markdown)
+                    return true
+                  }}
+                  onContinueInSidebar={(prompt, reply, label) => {
+                    setLocalSidebarHandoff({
+                      id: Date.now(),
+                      prompt,
+                      label,
+                      initialAssistantReply: reply
+                    })
+                    setAiEverOpened(true)
+                    onOpenAiPanel?.()
+                  }}
+                  onOpenSettings={handleOpenAiSettingsCb}
+                  onToast={onToast}
+                />
+              </React.Suspense>
+            </div>
+          )}
+
           {note.isDeleted && (
             <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
               <div className="flex items-center gap-2 min-w-0">

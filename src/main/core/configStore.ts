@@ -16,9 +16,12 @@ import {
 import type {
   AiConfig,
   AiConfigUpdate,
+  AiCustomPromptConfig,
+  AiFeatureFlags,
   AiProfile,
   AiProfileInput,
   AiProviderPreset,
+  AiRoutingConfig,
   AppConfig,
   GitConfig,
   GitConfigUpdate,
@@ -145,6 +148,9 @@ interface PersistedAppConfig {
   }
   activeAiProfileId?: string
   aiProfiles?: PersistedAiProfile[]
+  aiRouting?: AiRoutingConfig
+  aiFeatures?: Partial<AiFeatureFlags>
+  aiCustomPrompts?: AiCustomPromptConfig[]
 }
 
 interface PersistedAiProfile {
@@ -158,6 +164,68 @@ interface PersistedAiProfile {
   keyEncryptedWithOs?: boolean
   temperature: number
   systemPrompt: string
+  maxOutputTokens?: number
+  contextWindow?: number
+  connectTimeoutMs?: number
+  idleTimeoutMs?: number
+}
+
+const DEFAULT_AI_FEATURES: AiFeatureFlags = {
+  inlineGhost: false,
+  inlineGhostDailyCap: 300,
+  autoTitleTags: false,
+  semanticIndex: false,
+  agentTools: false,
+  localOnly: false,
+  redactSensitive: true,
+  allowLocalOffline: false
+}
+
+function normalizeAiFeatures(raw?: Partial<AiFeatureFlags>): AiFeatureFlags {
+  const capRaw = raw?.inlineGhostDailyCap
+  const cap =
+    typeof capRaw === 'number' && Number.isFinite(capRaw)
+      ? Math.max(10, Math.min(2000, Math.round(capRaw)))
+      : DEFAULT_AI_FEATURES.inlineGhostDailyCap
+  const budget =
+    typeof raw?.monthlyBudgetUsd === 'number' && Number.isFinite(raw.monthlyBudgetUsd) && raw.monthlyBudgetUsd > 0
+      ? raw.monthlyBudgetUsd
+      : undefined
+  return {
+    inlineGhost: Boolean(raw?.inlineGhost),
+    inlineGhostDailyCap: cap,
+    autoTitleTags: Boolean(raw?.autoTitleTags),
+    semanticIndex: Boolean(raw?.semanticIndex),
+    agentTools: Boolean(raw?.agentTools),
+    localOnly: Boolean(raw?.localOnly),
+    redactSensitive: raw?.redactSensitive !== false,
+    allowLocalOffline: Boolean(raw?.allowLocalOffline),
+    monthlyBudgetUsd: budget,
+    modelPricing: raw?.modelPricing && typeof raw.modelPricing === 'object' ? raw.modelPricing : undefined
+  }
+}
+
+function normalizeCustomAiPrompts(raw?: AiCustomPromptConfig[]): AiCustomPromptConfig[] {
+  if (!Array.isArray(raw)) return []
+  const out: AiCustomPromptConfig[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const label = String(item.label ?? '').trim().slice(0, 32)
+    const instruction = String(item.instruction ?? '').trim().slice(0, 1200)
+    if (!label || !instruction) continue
+    const id = String(item.id ?? '').trim() || `cp-${crypto.randomUUID().slice(0, 8)}`
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, label, instruction })
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+function sanitizeOptionalPositiveInt(value: unknown, min: number, max: number): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  return Math.max(min, Math.min(max, Math.round(value)))
 }
 
 const DEFAULT_AI_SYSTEM_PROMPT =
@@ -808,7 +876,11 @@ export class ConfigStore {
         encryptedApiKey: p.encryptedApiKey,
         keyEncryptedWithOs: p.keyEncryptedWithOs,
         temperature: typeof p.temperature === 'number' ? p.temperature : 0.7,
-        systemPrompt: p.systemPrompt ?? DEFAULT_AI_SYSTEM_PROMPT
+        systemPrompt: p.systemPrompt ?? DEFAULT_AI_SYSTEM_PROMPT,
+        maxOutputTokens: sanitizeOptionalPositiveInt(p.maxOutputTokens, 64, 65536),
+        contextWindow: sanitizeOptionalPositiveInt(p.contextWindow, 2048, 2_000_000),
+        connectTimeoutMs: sanitizeOptionalPositiveInt(p.connectTimeoutMs, 2000, 120_000),
+        idleTimeoutMs: sanitizeOptionalPositiveInt(p.idleTimeoutMs, 5000, 300_000)
       }))
       const activeId =
         this.data.activeAiProfileId && profiles.some((p) => p.id === this.data.activeAiProfileId)
@@ -846,7 +918,11 @@ export class ConfigStore {
       savedModels: sanitizeSavedModels(raw.savedModels, raw.model),
       hasApiKey: Boolean(raw.encryptedApiKey && raw.keyEncryptedWithOs),
       temperature: raw.temperature,
-      systemPrompt: raw.systemPrompt
+      systemPrompt: raw.systemPrompt,
+      maxOutputTokens: raw.maxOutputTokens,
+      contextWindow: raw.contextWindow,
+      connectTimeoutMs: raw.connectTimeoutMs,
+      idleTimeoutMs: raw.idleTimeoutMs
     }
   }
 
@@ -871,6 +947,20 @@ export class ConfigStore {
   public getAiConfig(): AiConfig {
     const { profiles, activeId } = this.resolvePersistedAiProfiles()
     const active = profiles.find((p) => p.id === activeId) ?? profiles[0]
+    const profileIds = new Set(profiles.map((p) => p.id))
+    const rawRouting = this.data.aiRouting
+    const sanitizeRef = (ref?: { profileId: string; model: string }) => {
+      if (!ref || !ref.profileId || !profileIds.has(ref.profileId)) return undefined
+      const model = (ref.model || '').trim()
+      return model ? { profileId: ref.profileId, model } : undefined
+    }
+    const routing: AiRoutingConfig = {
+      main: sanitizeRef(rawRouting?.main) ?? { profileId: active.id, model: active.model },
+      fast: sanitizeRef(rawRouting?.fast),
+      reasoning: sanitizeRef(rawRouting?.reasoning),
+      vision: sanitizeRef(rawRouting?.vision),
+      embedding: sanitizeRef(rawRouting?.embedding)
+    }
     return {
       provider: active.provider,
       baseUrl: active.baseUrl,
@@ -879,7 +969,10 @@ export class ConfigStore {
       temperature: active.temperature,
       systemPrompt: active.systemPrompt,
       activeProfileId: active.id,
-      profiles: profiles.map((p) => this.toPublicAiProfile(p))
+      profiles: profiles.map((p) => this.toPublicAiProfile(p)),
+      routing,
+      features: normalizeAiFeatures(this.data.aiFeatures),
+      customPrompts: normalizeCustomAiPrompts(this.data.aiCustomPrompts)
     }
   }
 
@@ -931,7 +1024,36 @@ export class ConfigStore {
           ? Math.max(0, Math.min(2, patch.temperature))
           : prev.temperature,
       systemPrompt:
-        patch.systemPrompt !== undefined ? patch.systemPrompt.trim() : prev.systemPrompt
+        patch.systemPrompt !== undefined ? patch.systemPrompt.trim() : prev.systemPrompt,
+      maxOutputTokens:
+        patch.maxOutputTokens !== undefined
+          ? sanitizeOptionalPositiveInt(patch.maxOutputTokens, 64, 65536)
+          : prev.maxOutputTokens,
+      contextWindow:
+        patch.contextWindow !== undefined
+          ? sanitizeOptionalPositiveInt(patch.contextWindow, 2048, 2_000_000)
+          : prev.contextWindow,
+      connectTimeoutMs:
+        patch.connectTimeoutMs !== undefined
+          ? sanitizeOptionalPositiveInt(patch.connectTimeoutMs, 2000, 120_000)
+          : prev.connectTimeoutMs,
+      idleTimeoutMs:
+        patch.idleTimeoutMs !== undefined
+          ? sanitizeOptionalPositiveInt(patch.idleTimeoutMs, 5000, 300_000)
+          : prev.idleTimeoutMs
+    }
+
+    if (patch.routing !== undefined) {
+      this.data.aiRouting = { ...(this.data.aiRouting ?? {}), ...patch.routing }
+    }
+    if (patch.features !== undefined) {
+      this.data.aiFeatures = normalizeAiFeatures({
+        ...(this.data.aiFeatures ?? {}),
+        ...patch.features
+      })
+    }
+    if (patch.customPrompts !== undefined) {
+      this.data.aiCustomPrompts = normalizeCustomAiPrompts(patch.customPrompts)
     }
 
     const prevOrigin = URL.parse(prev.baseUrl)?.origin
@@ -977,7 +1099,23 @@ export class ConfigStore {
             ? Math.max(0, Math.min(2, input.temperature))
             : prev.temperature,
         systemPrompt:
-          input.systemPrompt !== undefined ? input.systemPrompt.trim() : prev.systemPrompt
+          input.systemPrompt !== undefined ? input.systemPrompt.trim() : prev.systemPrompt,
+        maxOutputTokens:
+          input.maxOutputTokens !== undefined
+            ? sanitizeOptionalPositiveInt(input.maxOutputTokens, 64, 65536)
+            : prev.maxOutputTokens,
+        contextWindow:
+          input.contextWindow !== undefined
+            ? sanitizeOptionalPositiveInt(input.contextWindow, 2048, 2_000_000)
+            : prev.contextWindow,
+        connectTimeoutMs:
+          input.connectTimeoutMs !== undefined
+            ? sanitizeOptionalPositiveInt(input.connectTimeoutMs, 2000, 120_000)
+            : prev.connectTimeoutMs,
+        idleTimeoutMs:
+          input.idleTimeoutMs !== undefined
+            ? sanitizeOptionalPositiveInt(input.idleTimeoutMs, 5000, 300_000)
+            : prev.idleTimeoutMs
       }
 
       const prevOrigin = URL.parse(prev.baseUrl)?.origin
@@ -1028,7 +1166,11 @@ export class ConfigStore {
       systemPrompt:
         input.systemPrompt !== undefined && input.systemPrompt.trim()
           ? input.systemPrompt.trim()
-          : DEFAULT_AI_SYSTEM_PROMPT
+          : DEFAULT_AI_SYSTEM_PROMPT,
+      maxOutputTokens: sanitizeOptionalPositiveInt(input.maxOutputTokens, 64, 65536),
+      contextWindow: sanitizeOptionalPositiveInt(input.contextWindow, 2048, 2_000_000),
+      connectTimeoutMs: sanitizeOptionalPositiveInt(input.connectTimeoutMs, 2000, 120_000),
+      idleTimeoutMs: sanitizeOptionalPositiveInt(input.idleTimeoutMs, 5000, 300_000)
     }
 
     const nextProfiles = [...profiles, created].slice(0, 24)

@@ -4,7 +4,7 @@ import { CloseButton, FilterChip } from '../ui'
 import { Button } from '../ui'
 import React, { lazy, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Command, FilePlus2, FileText, Folder as FolderIcon, Lock, Search, Tag as TagIcon } from 'lucide-react'
+import { Command, FilePlus2, FileText, Folder as FolderIcon, Lock, Search, Sparkles, Tag as TagIcon } from 'lucide-react'
 import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types'
 import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
@@ -40,11 +40,13 @@ interface QuickSearchModalProps {
   tags: Tag[]
   onSelectTag: (id: string) => void
   onSelectFolder: (id: string) => void
+  onAskAi?: (question: string) => void
   commands?: PaletteCommandItem[]
 }
 
 type Filter = 'all' | 'notes' | 'commands' | 'tags' | 'folders'
 type UnifiedRow =
+  | { kind: 'ask-ai'; key: string; question: string; group: string }
   | { kind: 'command'; key: string; cmd: PaletteCommandItem; group: string }
   | { kind: 'note'; key: string; result: SearchResult; group: string }
   | { kind: 'tag'; key: string; tag: Tag; group: string }
@@ -106,7 +108,7 @@ registerMemoryCache({
 
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   open, onClose, onSelectNote, onCreateNoteWithTitle, folderNameById = {}, commands = [],
-  folders, tags, onSelectTag, onSelectFolder
+  folders, tags, onSelectTag, onSelectFolder, onAskAi
 }) => {
   const guideScope = useId()
   useLayoutEffect(() => {
@@ -274,6 +276,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     const result: UnifiedRow[] = []
     const empty = !query.trim()
     const cmdQuery = parsed.text.toLocaleLowerCase()
+    if (!parsed.commandOnly && onAskAi && parsed.text.trim().length >= 2 && (filter === 'all' || filter === 'notes')) {
+      result.push({
+        kind: 'ask-ai',
+        key: 'ask-ai-kb',
+        question: parsed.text.trim(),
+        group: 'AI 知识库'
+      })
+    }
     if (!parsed.commandOnly && (filter === 'all' || filter === 'notes')) {
       if (empty && filter === 'notes') {
         for (const note of allNotes) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
@@ -329,7 +339,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       result.push({ kind: 'create', key: 'create', title: parsed.text, group: '新建' })
     }
     return result
-  }, [query, parsed, filter, hasFilters, noteSearch, allNotes, currentSearch, commands, folders, tags, onCreateNoteWithTitle])
+  }, [query, parsed, filter, hasFilters, noteSearch, allNotes, currentSearch, commands, folders, tags, onCreateNoteWithTitle, onAskAi])
 
   const row = rows[Math.min(activeIndex, Math.max(0, rows.length - 1))]
   const noteId = row?.kind === 'note' ? row.result.note.id : null
@@ -366,6 +376,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     executedRef.current = true
     onClose()
     switch (selected.kind) {
+      case 'ask-ai': onAskAi?.(selected.question); break
       case 'command': rememberPrefItem('recentCommands', selected.cmd.id, 5); selected.cmd.run(); break
       case 'note': onSelectNote(selected.result.note.id, newTab); break
       case 'create': onCreateNoteWithTitle?.(selected.title); break
@@ -544,9 +555,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                   if (event.pointerType !== 'touch' && index !== activeIndex && !isScrollingActive()) setActiveIndex(index)
                 }}
                 onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
-                <span className="mv-palette-icon-badge">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={15} strokeWidth={1.75}/> : item.kind === 'tag' ? <TagIcon size={15} strokeWidth={1.75}/> : item.kind === 'create' ? <FilePlus2 size={15} strokeWidth={1.75}/> : item.result.note.isLocked ? <Lock size={14} strokeWidth={2}/> : <FileText size={15} strokeWidth={1.75}/>}</span>
+                <span className="mv-palette-icon-badge">{item.kind === 'ask-ai' ? <Sparkles size={15} strokeWidth={1.75} className="text-accent"/> : item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={15} strokeWidth={1.75}/> : item.kind === 'tag' ? <TagIcon size={15} strokeWidth={1.75}/> : item.kind === 'create' ? <FilePlus2 size={15} strokeWidth={1.75}/> : item.result.note.isLocked ? <Lock size={14} strokeWidth={2}/> : <FileText size={15} strokeWidth={1.75}/>}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, pattern) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
+                  <span className="block truncate text-body font-medium">{item.kind === 'ask-ai' ? `问 AI：${item.question}` : item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, pattern) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
+                  {item.kind === 'ask-ai' && <span className="block truncate text-caption text-tertiary">在 AI 侧栏以知识库模式检索全库并带引用作答</span>}
                   {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{item.result.note.isLocked ? '内容已锁定' : highlightTokens((item.result.snippet || item.result.note.summary).replace(/^\s*#{1,6}\s+/, ''), pattern)}</span>}
                   {item.kind === 'note' && item.result.note.folderId && <span className="block truncate text-caption text-tertiary">{folderNameById[item.result.note.folderId]}</span>}
                 </span>
@@ -571,6 +583,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             ) : showPreviewSkeleton ? (
               <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div>
             ) : null
+              : row?.kind === 'ask-ai' ? <><h2 className="mb-2 text-headline font-semibold text-primary flex items-center gap-1.5"><Sparkles size={16} strokeWidth={1.75} className="text-accent"/>问 AI 知识库</h2><p className="text-body text-secondary">回车将在 AI 侧栏检索与「{row.question}」最相关的笔记段落，并生成带编号引用跳转的回答。</p></>
               : row?.kind === 'command' ? <><h2 className="mb-2 text-headline font-semibold text-primary">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
               : row?.kind === 'tag' ? <><TagPill tag={row.tag}/><p className="mt-3 text-body text-tertiary">{row.tag.noteCount ?? 0} 篇笔记</p></>
               : row?.kind === 'folder' ? <h2 className="text-headline font-semibold text-primary">{folderNameById[row.folder.id] || row.folder.name}</h2>

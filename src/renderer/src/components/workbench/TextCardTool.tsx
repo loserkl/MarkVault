@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { Quote } from 'lucide-react'
+import { Quote, Sparkles } from 'lucide-react'
 import { cardGradients, cardRatios, cardTemplates, initialCard, type TextCard } from '@shared/textCardTemplates'
 import { drawCard, measureCard } from '../../utils/textCardRenderer'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
@@ -23,6 +23,7 @@ export default function TextCardTool(tool: WorkbenchToolProps) {
   const [page, go] = useState(0)
   const [scale, zoom] = useState(2)
   const [busy, wait] = useState(false)
+  const [aiQuoteBusy, setAiQuoteBusy] = useState(false)
   const update = (patch: Partial<TextCard>) => set((prev) => ({ ...prev, ...patch }))
   useInitialToolText(tool.initialText, (text) => {
     update({ text })
@@ -231,13 +232,51 @@ export default function TextCardTool(tool: WorkbenchToolProps) {
             (preview ? 'hidden' : '')
           }
         >
-          <TextField
-            data-initial-focus
-            aria-label="标题"
-            placeholder="标题（选填）"
-            value={form.title}
-            onChange={(e) => update({ title: e.target.value })}
-          />
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <TextField
+                data-initial-focus
+                aria-label="标题"
+                placeholder="标题（选填）"
+                value={form.title}
+                onChange={(e) => update({ title: e.target.value })}
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={aiQuoteBusy}
+              disabled={!form.text.trim() || aiQuoteBusy}
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              title="让 AI 从当前正文提炼金句与短标题"
+              onClick={async () => {
+                if (!form.text.trim()) return
+                setAiQuoteBusy(true)
+                try {
+                  const res = await window.api?.runAiJob?.<{ title?: string; quote?: string; subtitle?: string }>({
+                    capability: 'plugin.text-card-quote',
+                    surface: 'plugin:builtin.text-card',
+                    tier: 'fast',
+                    userPrompt: `请从下方文字中提炼一句最具质感的核心金句（12–42 字）与一个简短标题（4–12 字），严格返回 JSON {"title":"","quote":"","subtitle":""}：\n\n${form.text.slice(0, 2400)}`
+                  })
+                  if (!res || !res.ok) {
+                    tool.onToast(res?.error || 'AI 提炼失败，请检查模型配置', 'error')
+                    return
+                  }
+                  update({
+                    title: res.data.title?.trim() || form.title,
+                    text: res.data.quote?.trim() || form.text,
+                    footer: res.data.subtitle?.trim() || form.footer
+                  })
+                  tool.onToast('已提炼卡片金句与标题', 'success')
+                } finally {
+                  setAiQuoteBusy(false)
+                }
+              }}
+            >
+              AI 提炼金句
+            </Button>
+          </div>
           <TextArea
             aria-label="正文"
             placeholder="输入或粘贴正文，支持 Markdown 标题、加粗、列表和引用"

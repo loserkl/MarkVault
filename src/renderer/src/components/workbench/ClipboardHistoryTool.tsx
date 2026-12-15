@@ -20,6 +20,7 @@ import {
   Pin,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Type,
   ZoomIn,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react'
 import type { BackgroundClipboardEntry, BackgroundClipboardState, ClipboardPrivacyConfig } from '@shared/workbenchTypes'
 import { defaultClipboardPrivacy, searchClipboard } from '@shared/clipboardEnhanced'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { ClipboardItemActions, ClipboardMergeBar, ClipboardPrivacyPanel } from './ClipboardActions'
 import {
   Button,
@@ -185,6 +187,70 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const [filterMode, setFilterMode] = useState<FilterMode>('all')
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [aiClipBusy, setAiClipBusy] = useState<string | null>(null)
+  const [aiClipResult, setAiClipResult] = useState<{ label: string; text: string } | null>(null)
+  const aiClipAbortRef = useRef<(() => void) | null>(null)
+  const runClipboardAi = useCallback(
+    async (kind: 'translate' | 'summary' | 'rewrite') => {
+      const sourceText = draft.trim()
+      if (!sourceText) return
+      aiClipAbortRef.current?.()
+      const map = {
+        translate: {
+          cap: 'plugin.clipboard-translate',
+          label: 'AI 翻译',
+          prompt: '请将下方剪贴板文本翻译为自然流畅的目标语言（中译英 / 外译中），只输出可直接复制的译文：'
+        },
+        summary: {
+          cap: 'plugin.clipboard-summary',
+          label: 'AI 总结',
+          prompt: '请用 2–4 条精炼要点总结下方剪贴板内容的核心信息：'
+        },
+        rewrite: {
+          cap: 'plugin.clipboard-rewrite',
+          label: 'AI 改写',
+          prompt: '请润色并改写下方剪贴板文本，使其更简洁得体，只输出可直接复制的改写结果：'
+        }
+      }[kind]
+      setAiClipBusy(kind)
+      setAiClipResult({ label: map.label, text: '' })
+      try {
+        const { aiClient } = await import('../../services/ai/aiClient')
+        const handle = aiClient.runStream({
+          messages: [{ role: 'user', content: `${map.prompt}\n\n${sourceText.slice(0, 6000)}` }],
+          capability: map.cap,
+          surface: 'plugin:builtin.clipboard-history',
+          tier: 'fast',
+          handlers: {
+            onDelta: (_d, full) => setAiClipResult({ label: map.label, text: full }),
+            onDone: ({ fullText }) => {
+              aiClipAbortRef.current = null
+              setAiClipBusy(null)
+              setAiClipResult({ label: map.label, text: fullText })
+            },
+            onError: (err) => {
+              aiClipAbortRef.current = null
+              setAiClipBusy(null)
+              setAiClipResult(null)
+              tool.onToast(err || 'AI 处理失败，请检查模型配置', 'error')
+            }
+          }
+        })
+        aiClipAbortRef.current = handle.abort
+      } catch (err) {
+        setAiClipBusy(null)
+        setAiClipResult(null)
+        tool.onToast(err instanceof Error ? err.message : 'AI 处理失败', 'error')
+      }
+    },
+    [draft, tool]
+  )
+  useEffect(() => {
+    setAiClipResult(null)
+    aiClipAbortRef.current?.()
+    aiClipAbortRef.current = null
+    setAiClipBusy(null)
+  }, [chosenId])
   const [imgZoom100, setImgZoom100] = useState(false)
   const [fullImages, setFullImages] = useState<Record<string, string>>({})
   const [failedFullImageIds, setFailedFullImageIds] = useState<Set<string>>(() => new Set())
@@ -1228,6 +1294,35 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.toLowerCase(), '转小写')}>
               小写
             </Button>
+            <span className="h-3.5 w-px bg-separator mx-0.5 shrink-0" aria-hidden="true" />
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!draft.trim() || Boolean(aiClipBusy)}
+              loading={aiClipBusy === 'translate'}
+              icon={<Sparkles className="w-3 h-3 text-accent" strokeWidth={1.75} />}
+              onClick={() => void runClipboardAi('translate')}
+            >
+              翻译
+            </Button>
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!draft.trim() || Boolean(aiClipBusy)}
+              loading={aiClipBusy === 'summary'}
+              onClick={() => void runClipboardAi('summary')}
+            >
+              总结
+            </Button>
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!draft.trim() || Boolean(aiClipBusy)}
+              loading={aiClipBusy === 'rewrite'}
+              onClick={() => void runClipboardAi('rewrite')}
+            >
+              改写
+            </Button>
             {URL_RE.test(draft.trim()) && (
               <Button
                 size="xs"
@@ -1247,6 +1342,57 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
           />
+          {aiClipResult && (
+            <div className="shrink-0 max-h-40 overflow-y-auto mv-thin-scroll px-3 py-2 border-t border-separator bg-sidebar/70 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-caption">
+                <span className="inline-flex items-center gap-1 font-semibold text-accent">
+                  <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                  <span>{aiClipResult.label}{aiClipBusy ? '中…' : ''}</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  {aiClipResult.text.trim() && (
+                    <>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => {
+                          void copyTextToClipboard(aiClipResult.text.trim()).then((ok) => {
+                            if (ok) tool.onToast('已复制 AI 处理结果', 'success')
+                          })
+                        }}
+                      >
+                        复制结果
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        onClick={() => {
+                          setDraft(aiClipResult.text.trim())
+                          setAiClipResult(null)
+                        }}
+                      >
+                        填入编辑区
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    onClick={() => {
+                      aiClipAbortRef.current?.()
+                      setAiClipBusy(null)
+                      setAiClipResult(null)
+                    }}
+                  >
+                    关闭
+                  </Button>
+                </div>
+              </div>
+              <div className="text-caption text-primary whitespace-pre-wrap leading-relaxed select-text">
+                {aiClipResult.text || '正在生成…'}
+              </div>
+            </div>
+          )}
           {draft !== selected.value && (
             <div className="shrink-0 px-3 py-1.5 border-t border-separator/70 bg-list/40 flex items-center justify-between gap-2">
               <span className="text-caption text-warning">文本已修改</span>

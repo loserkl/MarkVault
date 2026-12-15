@@ -199,6 +199,8 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
   const [timeInputError, setTimeInputError] = useState('')
   const [timeFocused, setTimeFocused] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [aiParsing, setAiParsing] = useState(false)
+  const [aiParseError, setAiParseError] = useState('')
   const [nowTick, setNowTick] = useState(() => Date.now())
 
   const titleInputRef = useRef<HTMLInputElement | null>(null)
@@ -724,6 +726,61 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
             }
           }}
         />
+
+        {!naturalHint && !editingItem && reminderMode === 'todo' && title.trim().length >= 4 && (
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="plain"
+              size="xs"
+              type="button"
+              loading={aiParsing}
+              icon={<Sparkles size={12} strokeWidth={1.75} className="text-accent" />}
+              onClick={async () => {
+                setAiParsing(true)
+                setAiParseError('')
+                try {
+                  const nowStr = new Date().toLocaleString('zh-CN', { hour12: false })
+                  const res = await window.api?.runAiJob?.<{
+                    title?: string
+                    dueAt?: string | null
+                    repeat?: 'none' | 'daily' | 'weekly' | 'monthly'
+                    note?: string
+                  }>({
+                    capability: 'daily.parse-reminder',
+                    surface: 'reminder-editor',
+                    tier: 'fast',
+                    userPrompt: `请将自然语言提醒解析为严格 JSON 对象 {"title":"事项","dueAt":"YYYY-MM-DD HH:mm 或 null","repeat":"none"|"daily"|"weekly"|"monthly","note":""}。当前时间：${nowStr}\n用户输入：${title.trim()}`
+                  })
+                  if (!res || !res.ok) {
+                    setAiParseError(res?.error || 'AI 未配置或解析失败')
+                    return
+                  }
+                  if (res.data.title?.trim()) setTitle(res.data.title.trim())
+                  if (res.data.note?.trim()) {
+                    setDetail(res.data.note.trim())
+                    setDetailOpen(true)
+                  }
+                  if (res.data.dueAt && res.data.dueAt !== 'null') {
+                    const ts = Date.parse(res.data.dueAt.replace(' ', 'T'))
+                    if (Number.isFinite(ts)) {
+                      setReminderMode('scheduled')
+                      setSelectedTimestamp(ts, true)
+                      if (res.data.repeat && (res.data.repeat === 'none' || res.data.repeat === 'daily' || res.data.repeat === 'weekly')) {
+                        setRepeatRule(res.data.repeat)
+                      }
+                    }
+                  }
+                  setDirty(true)
+                } finally {
+                  setAiParsing(false)
+                }
+              }}
+            >
+              规则未命中？让 AI 解析时间（确认后创建）
+            </Button>
+            {aiParseError && <span className="text-caption text-danger truncate">{aiParseError}</span>}
+          </div>
+        )}
 
         {naturalHint && (
           <Button

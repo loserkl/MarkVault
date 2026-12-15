@@ -16,6 +16,7 @@ import {
   Plus,
   Repeat,
   RotateCcw,
+  Sparkles,
   Trash2
 } from 'lucide-react'
 import type { DailySummary, ReminderItem, ReminderMode } from '@shared/types'
@@ -49,6 +50,9 @@ interface DailyHubModalProps {
   onClose: () => void
   onOpenNote: (noteId: string) => void
   onOpenDailyNote: () => void
+  aiConfigured?: boolean
+  onAiDailyReview?: () => void
+  onAiWeeklyReport?: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -65,6 +69,9 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   onClose,
   onOpenNote,
   onOpenDailyNote,
+  aiConfigured = false,
+  onAiDailyReview,
+  onAiWeeklyReport,
   onToast
 }) => {
   const [reminders, setReminders] = useState<ReminderItem[]>([])
@@ -382,6 +389,34 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       resizeStorageKey="mv:sheetSize:dailyHub"
       headerExtra={
         <div className="flex items-center gap-1.5">
+          {aiConfigured && onAiDailyReview && (
+            <Button
+              variant="secondary"
+              size="sm"
+              title="让 AI 汇总今日日记与待办生成回顾"
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              onClick={() => {
+                onClose()
+                onAiDailyReview()
+              }}
+            >
+              <span className="mv-header-extra-label">今日回顾</span>
+            </Button>
+          )}
+          {aiConfigured && onAiWeeklyReport && (
+            <Button
+              variant="secondary"
+              size="sm"
+              title="汇总近 7 天笔记与日记生成周报"
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              onClick={() => {
+                onClose()
+                onAiWeeklyReport()
+              }}
+            >
+              <span className="mv-header-extra-label">七日周报</span>
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="sm"

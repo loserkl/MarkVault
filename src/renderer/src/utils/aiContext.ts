@@ -1,3 +1,5 @@
+export { formatAiEndpointBadge, isLocalAiEndpoint } from '../../../shared/ai/hosts'
+
 export const MAX_NOTE_CONTEXT_CHARS = 6000
 
 export type AiTaskKind =
@@ -61,41 +63,6 @@ export interface NoMaterialResult {
 }
 
 export type AiMaterialResolution = ResolvedAiMaterial | OverLimitAiMaterial | NoMaterialResult
-
-export function isLocalAiEndpoint(rawUrl: string | undefined): boolean {
-  if (!rawUrl?.trim()) return false
-  try {
-    const parsed = new URL(rawUrl.trim())
-    const host = parsed.hostname.toLowerCase()
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) {
-      return true
-    }
-    if (/^10\./.test(host) || /^192\.168\./.test(host)) return true
-    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true
-    return false
-  } catch {
-    return false
-  }
-}
-
-export function formatAiEndpointBadge(rawUrl: string | undefined): {
-  isLocal: boolean
-  label: string
-  host: string
-} {
-  if (!rawUrl?.trim()) return { isLocal: false, label: '未配置模型', host: '' }
-  const isLocal = isLocalAiEndpoint(rawUrl)
-  try {
-    const host = new URL(rawUrl.trim()).host
-    return {
-      isLocal,
-      host,
-      label: isLocal ? `本地模型 (${host})` : `远程模型 (${host})`
-    }
-  } catch {
-    return { isLocal, host: '', label: isLocal ? '本地模型' : '远程模型' }
-  }
-}
 
 export function extractMarkdownSections(contentMd: string): MarkdownSectionSlice[] {
   const src = contentMd.replace(/\r\n?/g, '\n')

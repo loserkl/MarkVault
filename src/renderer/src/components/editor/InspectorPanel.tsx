@@ -42,6 +42,7 @@ interface InspectorProps {
   onDelete: (id: string) => Promise<void>
   onClose: () => void
   ai?: ReactNode
+  relatedNotes?: ReactNode
 }
 
 function LinkList({ open = true, note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLink }: Pick<InspectorProps, 'open' | 'note' | 'backlinks' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink'>) {
@@ -258,7 +259,12 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
         canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
         onMoveSection={props.onMoveSection} />}
-      {tab === 'links' && <LinkList {...props} />}
+      {tab === 'links' && (
+        <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
+          <LinkList {...props} />
+          {props.relatedNotes && <div className="px-3 pb-3">{props.relatedNotes}</div>}
+        </div>
+      )}
       {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<FileText size={28} strokeWidth={1.75} />} title="打开笔记查看信息" />)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}
     </aside>

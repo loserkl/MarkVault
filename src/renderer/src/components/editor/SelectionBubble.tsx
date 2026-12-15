@@ -20,7 +20,7 @@ import { PluginIcon } from '../PluginIcon'
 import type { SelectionBubbleState } from './useCodeMirror'
 import type { ActiveFormatState } from './RichMarkdownEditor'
 
-export type SelectionAiAction = 'polish' | 'concise' | 'translate' | 'explain' | 'ask'
+export type SelectionAiAction = 'polish' | 'concise' | 'translate' | 'explain' | 'flowchart' | 'ask' | 'more'
 
 export interface SelectionPluginOption {
   id: string
@@ -54,7 +54,9 @@ const AI_SELECTION_ACTIONS: Array<{ id: SelectionAiAction; label: string }> = [
   { id: 'concise', label: '精简' },
   { id: 'translate', label: '翻译' },
   { id: 'explain', label: '解释' },
-  { id: 'ask', label: '提问' }
+  { id: 'flowchart', label: '转流程图' },
+  { id: 'ask', label: '问 AI' },
+  { id: 'more', label: '更多…' }
 ]
 
 const BubbleBtn: React.FC<{

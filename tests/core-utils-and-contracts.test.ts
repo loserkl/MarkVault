@@ -459,7 +459,10 @@ describe('Shared utilities: aiPresets, hljsCore, officialPluginCopy, windowLayou
 describe('IPC & Built-in Plugin Wiring Contracts', () => {
   it('every preload invoke/send channel is registered in main with zero duplicates', () => {
     const preload = fs.readFileSync(path.join(ROOT, 'src/preload/index.ts'), 'utf8')
-    const main = fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8')
+    const main = [
+      fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8'),
+      fs.readFileSync(path.join(ROOT, 'src/main/ai/aiIpc.ts'), 'utf8')
+    ].join('\n')
 
     const preloadInvokes = [...new Set([...preload.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((m) => m[1]))]
     const preloadSends = [...new Set([...preload.matchAll(/ipcRenderer\.send\('([^']+)'/g)].map((m) => m[1]))]

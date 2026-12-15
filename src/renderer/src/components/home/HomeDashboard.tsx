@@ -133,6 +133,10 @@ interface HomeDashboardProps {
   beforeWrite: () => Promise<boolean>
   onChanged: () => Promise<void>
   onOpenAi: () => void
+  aiConfigured?: boolean
+  onAskMyNotes?: (question: string) => void
+  onAiDailyReview?: () => void
+  onAiWeeklyReport?: () => void
   plugins?: InstalledPluginRecord[]
   pluginsLoading?: boolean
   pluginActions: PluginCardActions
@@ -266,6 +270,10 @@ export const HomeDashboard = memo(function HomeDashboard({
   beforeWrite,
   onChanged,
   onOpenAi,
+  aiConfigured = false,
+  onAskMyNotes,
+  onAiDailyReview,
+  onAiWeeklyReport,
   plugins = [],
   pluginsLoading = false,
   pluginActions,
@@ -298,6 +306,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
+  const [askNotesInput, setAskNotesInput] = useState('')
   const createMenuButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!active) {
@@ -1298,8 +1307,56 @@ export const HomeDashboard = memo(function HomeDashboard({
                 aria-hidden="true"
               />
             </Button>
+            {aiConfigured && onAiDailyReview && (
+              <Button
+                size="sm"
+                variant="plain"
+                icon={<Sparkles size={13} strokeWidth={1.75} className="text-accent" />}
+                onClick={onAiDailyReview}
+              >
+                今日回顾
+              </Button>
+            )}
+            {aiConfigured && onAiWeeklyReport && (
+              <Button
+                size="sm"
+                variant="plain"
+                icon={<Sparkles size={13} strokeWidth={1.75} className="text-accent" />}
+                onClick={onAiWeeklyReport}
+              >
+                七日周报
+              </Button>
+            )}
             <span className="mv-home-footer-rule" aria-hidden="true" />
           </div>
+
+          {aiConfigured && onAskMyNotes && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const q = askNotesInput.trim()
+                if (!q) return
+                setAskNotesInput('')
+                onAskMyNotes(q)
+              }}
+              className="mt-3 flex items-center gap-2 rounded-xl border border-separator bg-window px-3.5 py-2 shadow-xs focus-within:border-accent/60 transition-colors"
+            >
+              <Sparkles size={15} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
+              <input
+                type="text"
+                value={askNotesInput}
+                onChange={(e) => setAskNotesInput(e.target.value)}
+                placeholder="问问我的笔记…（检索知识库并附原文引用）"
+                aria-label="问问我的笔记"
+                className="min-w-0 flex-1 bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text"
+              />
+              {askNotesInput.trim() && (
+                <Button type="submit" size="xs" variant="primary">
+                  提问
+                </Button>
+              )}
+            </form>
+          )}
 
           {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded; Zero Duplicate Reminders) */}
           {overviewOpen && (

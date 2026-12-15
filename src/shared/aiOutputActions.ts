@@ -1,3 +1,5 @@
+import { scanMarkdownLines } from './ai/markdownScan'
+
 export interface VaultRefNote {
   id: string
   title: string
@@ -33,28 +35,11 @@ const HEX_COLOR_RE = /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
  */
 export function extractAiChecklistTasks(markdown: string, limit = 20): string[] {
   if (!markdown) return []
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const tasks: string[] = []
   const seen = new Set<string>()
-  let fenceChar: '`' | '~' | null = null
-  let fenceLen = 0
 
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim()
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      const ch = marker[0] as '`' | '~'
-      if (!fenceChar) {
-        fenceChar = ch
-        fenceLen = marker.length
-      } else if (fenceChar === ch && marker.length >= fenceLen && trimmed === ch.repeat(marker.length)) {
-        fenceChar = null
-        fenceLen = 0
-      }
-      continue
-    }
-    if (fenceChar) continue
+  for (const { line: rawLine, inFence } of scanMarkdownLines(markdown)) {
+    if (inFence) continue
 
     const m = /^\s*(?:[-*+]|\d+\.)\s+\[\s\]\s+(.+)$/.exec(rawLine)
     if (!m) continue
@@ -82,11 +67,8 @@ export function extractAiChecklistTasks(markdown: string, limit = 20): string[] 
  */
 export function extractAiSuggestedTags(markdown: string, limit = 10): string[] {
   if (!markdown) return []
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const tags: string[] = []
   const seen = new Set<string>()
-  let fenceChar: '`' | '~' | null = null
-  let fenceLen = 0
 
   const pushTag = (raw: string) => {
     const clean = raw.replace(/^#+/, '').replace(/^[「『"']|[」』"'.,;，。；、:：]+$/g, '').trim()
@@ -98,22 +80,8 @@ export function extractAiSuggestedTags(markdown: string, limit = 10): string[] {
     tags.push(clean)
   }
 
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim()
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      const ch = marker[0] as '`' | '~'
-      if (!fenceChar) {
-        fenceChar = ch
-        fenceLen = marker.length
-      } else if (fenceChar === ch && marker.length >= fenceLen && trimmed === ch.repeat(marker.length)) {
-        fenceChar = null
-        fenceLen = 0
-      }
-      continue
-    }
-    if (fenceChar) continue
+  for (const { line: rawLine, trimmed, inFence } of scanMarkdownLines(markdown)) {
+    if (inFence) continue
     // Skip Markdown ATX headings
     if (/^#{1,6}\s+/.test(trimmed)) continue
 

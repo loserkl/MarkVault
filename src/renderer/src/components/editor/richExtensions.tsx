@@ -50,6 +50,7 @@ import {
   ArrowLeftRight,
   FolderOpen,
   Image as ImageIcon,
+  Sparkles,
   Workflow,
   ZoomIn,
   ZoomOut
@@ -2524,6 +2525,53 @@ const createVaultImageView = (
                   </Button>
                 )
               })}
+            </span>
+          )}
+          {resolvedSrc && (
+            <span className="inline-flex items-center rounded-md p-0.5">
+              <Button
+                variant="plain"
+                size="xs"
+                type="button"
+                title="发送此图片给 AI 识图解读（将压缩至 1568px 并去除 EXIF）"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  window.dispatchEvent(
+                    new CustomEvent('mv:ai-vision-ask', {
+                      detail: {
+                        imageDataUrl: resolvedSrc,
+                        prompt: '请仔细观察这张图片并概括核心信息、文字与关键要点。',
+                        label: 'AI 解读图片',
+                        capabilityId: 'vision.describe'
+                      }
+                    })
+                  )
+                }}
+              >
+                <Sparkles className="w-3 h-3 text-accent" strokeWidth={1.75} />
+                <span>解读</span>
+              </Button>
+              <Button
+                variant="plain"
+                size="xs"
+                type="button"
+                title="从图片中提取表格或清单为 Markdown"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  window.dispatchEvent(
+                    new CustomEvent('mv:ai-vision-ask', {
+                      detail: {
+                        imageDataUrl: resolvedSrc,
+                        prompt: '请识别图片中的表格或清单内容，还原为准确的 Markdown 表格或任务清单。',
+                        label: '提取图片表格',
+                        capabilityId: 'vision.extract-table'
+                      }
+                    })
+                  )
+                }}
+              >
+                <span>提表格</span>
+              </Button>
             </span>
           )}
           {isEditable && /^assets\//.test(rawSrc) && !rawSrc.split('/').some((part) => part === '..' || part === '.') && !rawSrc.includes('\\') && (

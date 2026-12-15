@@ -883,11 +883,139 @@ export default function App() {
     setPluginAiHandoff(null)
   }, [])
 
+  const [aiConfigured, setAiConfigured] = useState(false)
+  const [externalAiPromptRequest, setExternalAiPromptRequest] = useState<{
+    id: number
+    prompt: string
+    label?: string
+    enableKb?: boolean
+    imageDataUrl?: string
+    capabilityId?: string
+  } | null>(null)
+  const externalAiSeqRef = useRef(0)
+  const handleClearExternalAiPromptRequest = useCallback(() => {
+    setExternalAiPromptRequest(null)
+  }, [])
+
+  useEffect(() => {
+    const checkCfg = (cfg: { model?: string; hasApiKey?: boolean; provider?: string; baseUrl?: string; profiles?: Array<{ model?: string; hasApiKey?: boolean; provider?: string; baseUrl?: string }> } | null | undefined) => {
+      if (!cfg) return false
+      const list = cfg.profiles?.length ? cfg.profiles : [cfg]
+      return list.some(
+        (p) =>
+          Boolean(p.model?.trim()) &&
+          Boolean(
+            p.hasApiKey ||
+              p.provider === 'ollama' ||
+              p.provider === 'custom' ||
+              /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|10\.|192\.168\.)/i.test(p.baseUrl || '')
+          )
+      )
+    }
+    let alive = true
+    void window.api?.getAiConfig?.().then((cfg) => {
+      if (alive) setAiConfigured(checkCfg(cfg))
+    }).catch(() => undefined)
+    const unsub = window.api?.onAiConfigChanged?.((cfg) => {
+      if (alive) setAiConfigured(checkCfg(cfg))
+    })
+    return () => {
+      alive = false
+      unsub?.()
+    }
+  }, [])
+
   const handleOpenAiPanel = useCallback(() => {
     setPref('inspectorTab', 'ai')
     setPref('showInspector', true)
     setMainView('editor')
   }, [setMainView])
+
+  const handleDispatchExternalAi = useCallback(
+    (payload: {
+      prompt: string
+      label?: string
+      enableKb?: boolean
+      imageDataUrl?: string
+      capabilityId?: string
+    }) => {
+      externalAiSeqRef.current += 1
+      setExternalAiPromptRequest({ id: externalAiSeqRef.current, ...payload })
+      handleOpenAiPanel()
+    },
+    [handleOpenAiPanel]
+  )
+
+  const handleAiDailySummary = useCallback(
+    async (kind: 'review' | 'weekly') => {
+      try {
+        if (kind === 'review') {
+          const [daily, reminders] = await Promise.all([
+            window.api.getDailySummary?.().catch(() => null),
+            window.api.listReminders?.({ includeDone: true, limit: 40 }).catch(() => [])
+          ])
+          const todayStart = new Date()
+          todayStart.setHours(0, 0, 0, 0)
+          const doneToday = (reminders ?? []).filter(
+            (r) => r.isDone && r.doneAt && r.doneAt >= todayStart.getTime()
+          )
+          const pending = (reminders ?? []).filter((r) => !r.isDone).slice(0, 12)
+          const memos = (daily?.memos ?? []).map((m) => `- ${m.text}`).join('\n')
+          const prompt = [
+            '请基于今日日记、已完成待办与待办清单生成一份温柔清晰的「今日回顾」（包含今日亮点、未完待续与明日优先 `- [ ]` 建议）：',
+            memos ? `\n### 今日闪念与日记\n${memos}` : '',
+            doneToday.length ? `\n### 今日已完成 (${doneToday.length})\n${doneToday.map((r) => `- [x] ${r.title}`).join('\n')}` : '',
+            pending.length ? `\n### 尚未完成 (${pending.length})\n${pending.map((r) => `- [ ] ${r.title}`).join('\n')}` : ''
+          ].join('\n')
+          handleDispatchExternalAi({
+            prompt,
+            label: '生成今日回顾',
+            capabilityId: 'daily.review'
+          })
+          return
+        }
+        const recent = await window.api.listNotes?.({ sortBy: 'updated_at' }).catch(() => [])
+        const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+        const weekNotes = (recent ?? [])
+          .filter((n) => !n.isLocked && !n.isDeleted && n.updatedAt >= weekAgo)
+          .slice(0, 10)
+        const lines: string[] = []
+        for (const summary of weekNotes) {
+          const full = await window.api.getNote(summary.id).catch(() => null)
+          if (full && !full.isLocked && full.contentMd.trim()) {
+            lines.push(`#### 《${full.title || '无标题'}》\n${full.contentMd.slice(0, 800)}`)
+          }
+        }
+        const prompt =
+          lines.length > 0
+            ? `请基于我近 7 天的笔记与日记，生成一篇结构化的工作周报（含「本周完成」「推进中」「下周计划 - [ ]」）：\n\n${lines.join('\n\n')}`
+            : '请帮我起草一份本周复盘周报模板（含本周完成、推进中、下周计划）。'
+        handleDispatchExternalAi({
+          prompt,
+          label: '生成七日周报',
+          capabilityId: 'daily.weekly'
+        })
+      } catch {
+        toast({ kind: 'error', message: '收集日记数据失败' })
+      }
+    },
+    [handleDispatchExternalAi, toast]
+  )
+
+  useEffect(() => {
+    const onVisionAsk = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ imageDataUrl: string; prompt: string; label?: string; capabilityId?: string }>).detail
+      if (!detail?.imageDataUrl) return
+      handleDispatchExternalAi({
+        prompt: detail.prompt || '请解读这张图片的核心内容',
+        label: detail.label || 'AI 识图',
+        imageDataUrl: detail.imageDataUrl,
+        capabilityId: detail.capabilityId || 'vision.describe'
+      })
+    }
+    window.addEventListener('mv:ai-vision-ask', onVisionAsk)
+    return () => window.removeEventListener('mv:ai-vision-ask', onVisionAsk)
+  }, [handleDispatchExternalAi])
 
   useEffect(() => {
     if (!window.api?.onAiPluginHandoff) return
@@ -900,6 +1028,22 @@ export default function App() {
     if (getPref('showInspector') && getPref('inspectorTab') === 'ai') setPref('showInspector', false)
     else handleOpenAiPanel()
   }, [handleOpenAiPanel])
+
+  // Smart Mod+J: when editor is actively focused, pop the inline AI bar at cursor; otherwise toggle AI sidebar
+  const handleToggleAiSmart = useCallback(() => {
+    const activeEl = document.activeElement
+    const editorFocused = Boolean(
+      !homeActiveRef.current &&
+        activeNoteRef.current &&
+        !activeNoteRef.current.isDeleted &&
+        activeEl instanceof HTMLElement &&
+        activeEl.closest('.mv-editor-body, .ProseMirror, .cm-editor')
+    )
+    if (editorFocused && editorHandleRef.current?.openInlineAi()) {
+      return
+    }
+    handleToggleAiPanel()
+  }, [handleToggleAiPanel])
 
   const handleOpenAiSettings = useCallback(() => {
     openSettings('ai', false)
@@ -2641,7 +2785,8 @@ export default function App() {
       else if (action === 'export-pdf') void handleExportNote('pdf')
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-zen') toggleSidebar()
-      else if (action === 'toggle-ai') handleToggleAiPanel()
+      else if (action === 'toggle-ai') handleToggleAiSmart()
+      else if (action === 'toggle-ai-sidebar') handleToggleAiPanel()
       else if (action === 'view-edit') switchViewMode('edit')
       else if (action === 'view-split') switchViewMode('split')
       else if (action === 'view-preview') switchViewMode('preview')
@@ -2828,7 +2973,8 @@ export default function App() {
         handleOpenPlugin('builtin.screenshot-pin')
       }
     },
-    { id: 'ai', scope: 'editor', run: () => { if (claimGlobalAction('toggle-ai')) handleToggleAiPanel() } },
+    { id: 'ai', scope: 'editor', run: () => { if (claimGlobalAction('toggle-ai')) handleToggleAiSmart() } },
+    { id: 'aiSidebar', scope: 'global', run: () => { if (claimGlobalAction('toggle-ai-sidebar')) handleToggleAiPanel() } },
     { id: 'sync', scope: 'global', run: () => { if (claimGlobalAction('sync-now')) void handleSyncNow() } },
     { id: 'daily', scope: 'global', run: () => { if (claimGlobalAction('open-daily-note')) void handleOpenDailyNote() } },
     { id: 'reminders', scope: 'global', run: () => { if (claimGlobalAction('open-daily-hub')) setDailyHubOpen(true) } },
@@ -3532,6 +3678,17 @@ export default function App() {
               beforeWrite={flushPendingSave}
               onChanged={handleHomeChanged}
               onOpenAi={handleOpenAiPanel}
+              aiConfigured={aiConfigured}
+              onAskMyNotes={(q) =>
+                handleDispatchExternalAi({
+                  prompt: q,
+                  label: `问知识库：${q.slice(0, 24)}`,
+                  enableKb: true,
+                  capabilityId: 'kb.ask'
+                })
+              }
+              onAiDailyReview={() => void handleAiDailySummary('review')}
+              onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
               plugins={plugins}
               pluginsLoading={!pluginsLoaded}
               pluginActions={pluginActions}
@@ -3612,6 +3769,8 @@ export default function App() {
           onCreateNoteFromAi={handleCreateNoteFromAi}
           pluginAiHandoff={pluginAiHandoff}
           onClearPluginAiHandoff={handleClearPluginAiHandoff}
+          externalAiPromptRequest={externalAiPromptRequest}
+          onClearExternalAiPromptRequest={handleClearExternalAiPromptRequest}
           focusTrigger={editorFocusTrigger}
           titleFocusTrigger={titleFocusTrigger}
           pendingHeadingJump={pendingHeadingJump}
@@ -3698,6 +3857,14 @@ export default function App() {
           folderNameById={folderNameById}
           commands={paletteCommands}
           onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
+          onAskAi={(question) =>
+            handleDispatchExternalAi({
+              prompt: question,
+              label: `问知识库：${question.slice(0, 24)}`,
+              enableKb: true,
+              capabilityId: 'kb.ask'
+            })
+          }
           onSelectNote={(id, newTab) => {
             if (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts') {
               setSelection({ type: 'tree' })
@@ -3806,6 +3973,9 @@ export default function App() {
             }}
             onOpenNote={handleSelectNoteCb}
             onOpenDailyNote={handleOpenDailyNoteCb}
+            aiConfigured={aiConfigured}
+            onAiDailyReview={() => void handleAiDailySummary('review')}
+            onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
             onToast={handleToastCb}
           />
         </FeatureBoundary>

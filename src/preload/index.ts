@@ -8,15 +8,21 @@ import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
 import type {
+  AiActionPlan,
   AiChatMessage,
   AiConfig,
   AiConfigUpdate,
   AiConversationRecord,
   AiConversationSummary,
   AiFetchModelsResult,
+  AiIndexStatus,
+  AiModelOption,
+  AiModelTier,
   AiProfileInput,
   AiProviderPreset,
+  AiRetrieveResult,
   AiStreamEvent,
+  AiUsageSummary,
   AppConfig,
   Attachment,
   AutoLaunchSettings,
@@ -671,7 +677,75 @@ export const api = {
     temperature?: number
     profileId?: string
     model?: string
-  }): Promise<{ started: boolean }> => ipcRenderer.invoke('ai:stream-chat', params),
+    tier?: AiModelTier
+    capability?: string
+    surface?: string
+    maxOutputTokens?: number
+    enableTools?: boolean
+  }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
+    ipcRenderer.invoke('ai:stream-chat', params),
+  runAiStream: (params: {
+    requestId: string
+    messages: AiChatMessage[]
+    temperature?: number
+    profileId?: string
+    model?: string
+    tier?: AiModelTier
+    capability?: string
+    surface?: string
+    maxOutputTokens?: number
+    enableTools?: boolean
+  }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
+    ipcRenderer.invoke('ai:run', params),
+  runAiJob: <T = Record<string, unknown>>(params: {
+    capability: string
+    surface?: string
+    userPrompt: string
+    systemPrompt?: string
+    tier?: AiModelTier
+    profileId?: string
+    model?: string
+    maxOutputTokens?: number
+  }): Promise<
+    | { ok: true; data: T; raw: string; elapsedMs: number; repaired: boolean }
+    | { ok: false; error: string; raw: string; elapsedMs: number }
+  > => ipcRenderer.invoke('ai:job', params),
+  retrieveAiKnowledge: (params: {
+    query: string
+    excludeNoteIds?: string[]
+    maxChars?: number
+    topK?: number
+  }): Promise<AiRetrieveResult> => ipcRenderer.invoke('ai:retrieve', params),
+  getAiRelatedNotes: (
+    noteId: string,
+    limit?: number
+  ): Promise<Array<{ noteId: string; title: string; score: number }>> =>
+    ipcRenderer.invoke('ai:related-notes', noteId, limit),
+  detectLocalAi: (): Promise<{
+    ok: boolean
+    baseUrl: string
+    models: AiModelOption[]
+    message: string
+  }> => ipcRenderer.invoke('ai:detect-local'),
+  getAiUsageSummary: (days?: number): Promise<AiUsageSummary> =>
+    ipcRenderer.invoke('ai:usage-summary', days),
+  getAiIndexStatus: (): Promise<AiIndexStatus> => ipcRenderer.invoke('ai:index-status'),
+  estimateAiIndex: (): Promise<{
+    noteCount: number
+    estimatedTokens: number
+    estimatedCostUsd: number
+    model: string
+    endpointLabel: string
+    isLocal: boolean
+  }> => ipcRenderer.invoke('ai:index-estimate'),
+  startAiIndex: (params?: { rebuild?: boolean }): Promise<AiIndexStatus> =>
+    ipcRenderer.invoke('ai:index-start', params),
+  pauseAiIndex: (): Promise<AiIndexStatus> => ipcRenderer.invoke('ai:index-pause'),
+  clearAiIndex: (): Promise<AiIndexStatus> => ipcRenderer.invoke('ai:index-clear'),
+  executeAiActionPlan: (plan: AiActionPlan): Promise<AiActionPlan> =>
+    ipcRenderer.invoke('ai:tool-execute', plan),
+  undoAiActionPlan: (plan: AiActionPlan): Promise<AiActionPlan> =>
+    ipcRenderer.invoke('ai:tool-undo', plan),
   abortAiChat: (requestId: string): Promise<boolean> => ipcRenderer.invoke('ai:abort', requestId),
   listAiConversations: (options?: {
     noteId?: string | null
@@ -770,6 +844,11 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, config: AiConfig) => callback(config)
     ipcRenderer.on('ai:config-changed', handler)
     return () => ipcRenderer.removeListener('ai:config-changed', handler)
+  },
+  onAiIndexStatusChanged: (callback: (status: AiIndexStatus) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: AiIndexStatus) => callback(status)
+    ipcRenderer.on('ai:index-status-changed', handler)
+    return () => ipcRenderer.removeListener('ai:index-status-changed', handler)
   },
 
   // Local Plugin System

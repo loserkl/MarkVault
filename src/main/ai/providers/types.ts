@@ -1,0 +1,563 @@
+import type {
+  AiChatMessage,
+  AiFetchModelsResult,
+  AiModelOption,
+  AiProviderPreset,
+  AiTokenUsage,
+  AiToolCall
+} from '../../../shared/types'
+import { isLocalOrLanHostname } from '../../../shared/ai/hosts'
+
+export type AiFetchFn = (input: string, init?: RequestInit) => Promise<Response>
+
+export interface AiToolDefinition {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export interface AiProviderStreamResult {
+  text: string
+  reasoning: string
+  toolCalls: AiToolCall[]
+  usage?: AiTokenUsage
+}
+
+export function resolveFetch(fetchFn?: AiFetchFn): AiFetchFn {
+  return fetchFn ?? ((input, init) => globalThis.fetch(input, init))
+}
+
+export function extractAiErrorDetail(bodyText: string): string {
+  const trimmed = bodyText.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    const errObj = parsed.error
+    if (typeof errObj === 'string' && errObj.trim()) {
+      return errObj.trim().slice(0, 180)
+    }
+    if (errObj && typeof errObj === 'object') {
+      const msg = (errObj as Record<string, unknown>).message
+      if (typeof msg === 'string' && msg.trim()) return msg.trim().slice(0, 180)
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message.trim().slice(0, 180)
+    }
+    if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+      return parsed.detail.trim().slice(0, 180)
+    }
+  } catch {
+    // Plain text or HTML body
+  }
+  const plain = trimmed.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  return plain.slice(0, 160)
+}
+
+export function validateAiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '')
+  if (!trimmed) throw new Error('请填写 AI 接口 Base URL')
+  const parsed = URL.parse(trimmed)
+  if (!parsed) throw new Error('AI 接口地址格式无效')
+  const isLocal = isLocalOrLanHostname(parsed.hostname)
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+    throw new Error('远程 AI 接口必须使用 https://（仅本机或局域网服务允许 http://）')
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('请勿将密钥写入 URL，请填写在 API Key 字段中')
+  }
+  return trimmed
+}
+
+export function normalizeAiBaseUrl(rawUrl: string): string {
+  const valid = validateAiBaseUrl(rawUrl)
+  const parsed = new URL(valid)
+  const cleanPath = parsed.pathname
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/completions$/i, '')
+    .replace(/\/responses$/i, '')
+    .replace(/\/messages$/i, '')
+    .replace(/\/embeddings$/i, '')
+    .replace(/\/models$/i, '')
+    .replace(/\/api\/tags$/i, '')
+    .replace(/\/api\/embed$/i, '')
+  parsed.pathname = cleanPath || '/'
+  const out = parsed.toString()
+  return cleanPath ? out.replace(/\/+$/, '') : out.replace(/\/(?=\?|$)/, '')
+}
+
+export function appendPathPreservingQuery(baseUrl: string, suffixPath: string): string {
+  const parsed = new URL(baseUrl)
+  const basePath = parsed.pathname.replace(/\/+$/, '')
+  const cleanSuffix = suffixPath.startsWith('/') ? suffixPath : `/${suffixPath}`
+  parsed.pathname = `${basePath}${cleanSuffix}`
+  return parsed.toString()
+}
+
+export function buildAiAuthHeaders(params: {
+  useAnthropic: boolean
+  apiKey?: string
+  accept?: string
+  contentType?: string
+}): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (params.contentType) headers['Content-Type'] = params.contentType
+  if (params.accept) headers.Accept = params.accept
+  const cleanKey = (params.apiKey || '').trim()
+  if (params.useAnthropic) {
+    headers['anthropic-version'] = '2023-06-01'
+    if (cleanKey) headers['x-api-key'] = cleanKey
+  } else if (cleanKey) {
+    headers.Authorization = `Bearer ${cleanKey}`
+  }
+  return headers
+}
+
+export function extractUsageObject(raw: unknown): AiTokenUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const u = raw as Record<string, unknown>
+  const promptTokens =
+    typeof u.prompt_tokens === 'number'
+      ? u.prompt_tokens
+      : typeof u.input_tokens === 'number'
+        ? u.input_tokens
+        : undefined
+  const completionTokens =
+    typeof u.completion_tokens === 'number'
+      ? u.completion_tokens
+      : typeof u.output_tokens === 'number'
+        ? u.output_tokens
+        : undefined
+  const totalTokens =
+    typeof u.total_tokens === 'number'
+      ? u.total_tokens
+      : promptTokens !== undefined && completionTokens !== undefined
+        ? promptTokens + completionTokens
+        : undefined
+  if (promptTokens === undefined && completionTokens === undefined && totalTokens === undefined) {
+    return undefined
+  }
+  return { promptTokens, completionTokens, totalTokens }
+}
+
+export function mergeAiUsage(
+  prev: AiTokenUsage | undefined,
+  next: AiTokenUsage | undefined
+): AiTokenUsage | undefined {
+  if (!next) return prev
+  const promptTokens = next.promptTokens ?? prev?.promptTokens
+  const completionTokens = next.completionTokens ?? prev?.completionTokens
+  const totalTokens =
+    next.totalTokens ??
+    (promptTokens !== undefined && completionTokens !== undefined
+      ? promptTokens + completionTokens
+      : prev?.totalTokens)
+  return { promptTokens, completionTokens, totalTokens }
+}
+
+export function extractJsonResponseText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return ''
+  const data = payload as Record<string, unknown>
+  const choices = data.choices
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as { message?: { content?: unknown } }
+    if (typeof first?.message?.content === 'string') return first.message.content
+  }
+  if (typeof data.output_text === 'string') return data.output_text
+  if (Array.isArray(data.content)) {
+    const parts: string[] = []
+    for (const block of data.content) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { type?: unknown; text?: unknown }
+      if (b.type === 'text' && typeof b.text === 'string' && b.text) parts.push(b.text)
+    }
+    if (parts.length > 0) return parts.join('')
+  }
+  if (Array.isArray(data.output)) {
+    const parts: string[] = []
+    for (const item of data.output) {
+      if (!item || typeof item !== 'object') continue
+      const content = (item as { content?: unknown }).content
+      if (!Array.isArray(content)) continue
+      for (const block of content) {
+        if (!block || typeof block !== 'object') continue
+        const text = (block as { text?: unknown }).text
+        if (typeof text === 'string' && text) parts.push(text)
+      }
+    }
+    return parts.join('')
+  }
+  return ''
+}
+
+export function extractJsonReasoningText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return ''
+  const data = payload as Record<string, unknown>
+  const choices = data.choices
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as { message?: { reasoning_content?: unknown; reasoning?: unknown } }
+    if (typeof first?.message?.reasoning_content === 'string') return first.message.reasoning_content
+    if (typeof first?.message?.reasoning === 'string') return first.message.reasoning
+  }
+  if (Array.isArray(data.content)) {
+    const parts: string[] = []
+    for (const block of data.content) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { type?: unknown; thinking?: unknown }
+      if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking) parts.push(b.thinking)
+    }
+    return parts.join('\n')
+  }
+  return ''
+}
+
+export function extractJsonToolCalls(payload: unknown): AiToolCall[] {
+  if (!payload || typeof payload !== 'object') return []
+  const data = payload as Record<string, unknown>
+  const out: AiToolCall[] = []
+
+  // OpenAI Chat Completions tool_calls
+  const choices = data.choices
+  if (Array.isArray(choices) && choices.length > 0) {
+    const msg = (choices[0] as { message?: { tool_calls?: unknown } })?.message
+    if (Array.isArray(msg?.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if (!tc || typeof tc !== 'object') continue
+        const obj = tc as { id?: unknown; function?: { name?: unknown; arguments?: unknown } }
+        const name = typeof obj.function?.name === 'string' ? obj.function.name : ''
+        if (!name) continue
+        out.push({
+          id: typeof obj.id === 'string' && obj.id ? obj.id : `call_${out.length + 1}`,
+          name,
+          argumentsJson: typeof obj.function?.arguments === 'string' ? obj.function.arguments : '{}'
+        })
+      }
+    }
+  }
+
+  // Anthropic Messages content tool_use blocks
+  if (Array.isArray(data.content)) {
+    for (const block of data.content) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { type?: unknown; id?: unknown; name?: unknown; input?: unknown }
+      if (b.type === 'tool_use' && typeof b.name === 'string' && b.name) {
+        out.push({
+          id: typeof b.id === 'string' && b.id ? b.id : `toolu_${out.length + 1}`,
+          name: b.name,
+          argumentsJson: JSON.stringify(b.input ?? {})
+        })
+      }
+    }
+  }
+  return out
+}
+
+export interface ParsedSseToolCallDelta {
+  index: number
+  id?: string
+  name?: string
+  argumentsDelta?: string
+}
+
+/**
+ * Parses an incremental chunk of SSE lines (`data: {...}\n\n`), supporting:
+ * - OpenAI-compatible Chat Completions (including `reasoning_content` / `reasoning` and `tool_calls`)
+ * - OpenAI Responses API (`response.output_text.delta`, `response.reasoning_summary_text.delta`)
+ * - Anthropic Messages API (`content_block_start`, `content_block_delta` text/thinking/input_json_delta, `message_stop`)
+ */
+export function parseSseBuffer(buffer: string): {
+  deltas: string[]
+  reasoningDeltas: string[]
+  toolCallDeltas: ParsedSseToolCallDelta[]
+  rest: string
+  done: boolean
+  usage?: AiTokenUsage
+} {
+  const normalized = buffer.replace(/\r\n/g, '\n')
+  const parts = normalized.split('\n')
+  const rest = parts.pop() ?? ''
+  const deltas: string[] = []
+  const reasoningDeltas: string[] = []
+  const toolCallDeltas: ParsedSseToolCallDelta[] = []
+  let done = false
+  let usage: AiTokenUsage | undefined
+
+  for (const rawLine of parts) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith(':')) continue
+    if (!line.startsWith('data:')) continue
+    const payload = line.slice(5).trim()
+    if (!payload) continue
+    if (payload === '[DONE]') {
+      done = true
+      continue
+    }
+    try {
+      const json = JSON.parse(payload) as {
+        type?: string
+        index?: number
+        content_block?: { type?: string; id?: string; name?: string }
+        delta?:
+          | string
+          | { type?: string; text?: string; thinking?: string; partial_json?: string }
+        usage?: unknown
+        message?: { usage?: unknown }
+        response?: { usage?: unknown }
+        choices?: Array<{
+          delta?: {
+            content?: string | null
+            reasoning_content?: string | null
+            reasoning?: string | null
+            tool_calls?: Array<{
+              index?: number
+              id?: string
+              function?: { name?: string; arguments?: string }
+            }>
+          }
+          message?: {
+            content?: string | null
+            reasoning_content?: string | null
+            reasoning?: string | null
+          }
+        }>
+      }
+
+      usage = mergeAiUsage(usage, extractUsageObject(json.usage))
+      usage = mergeAiUsage(usage, extractUsageObject(json.message?.usage))
+      usage = mergeAiUsage(usage, extractUsageObject(json.response?.usage))
+
+      // OpenAI Responses API events
+      if (json.type === 'response.output_text.delta') {
+        if (typeof json.delta === 'string' && json.delta.length > 0) {
+          deltas.push(json.delta)
+        }
+        continue
+      }
+      if (
+        json.type === 'response.reasoning_summary_text.delta' ||
+        json.type === 'response.reasoning.delta'
+      ) {
+        if (typeof json.delta === 'string' && json.delta.length > 0) {
+          reasoningDeltas.push(json.delta)
+        }
+        continue
+      }
+      if (json.type === 'response.completed') {
+        done = true
+        continue
+      }
+
+      // Anthropic Messages SSE events
+      if (
+        json.type === 'content_block_start' &&
+        json.content_block?.type === 'tool_use' &&
+        typeof json.content_block.name === 'string'
+      ) {
+        toolCallDeltas.push({
+          index: typeof json.index === 'number' ? json.index : 0,
+          id: json.content_block.id,
+          name: json.content_block.name
+        })
+        continue
+      }
+      if (json.type === 'content_block_delta' && json.delta && typeof json.delta === 'object') {
+        if (json.delta.type === 'text_delta' && typeof json.delta.text === 'string' && json.delta.text) {
+          deltas.push(json.delta.text)
+        } else if (
+          json.delta.type === 'thinking_delta' &&
+          typeof json.delta.thinking === 'string' &&
+          json.delta.thinking
+        ) {
+          reasoningDeltas.push(json.delta.thinking)
+        } else if (
+          json.delta.type === 'input_json_delta' &&
+          typeof json.delta.partial_json === 'string'
+        ) {
+          toolCallDeltas.push({
+            index: typeof json.index === 'number' ? json.index : 0,
+            argumentsDelta: json.delta.partial_json
+          })
+        }
+        continue
+      }
+      if (json.type === 'message_stop') {
+        done = true
+        continue
+      }
+
+      // OpenAI-compatible Chat Completions
+      const choice = json.choices?.[0]
+      const reasoning =
+        choice?.delta?.reasoning_content ??
+        choice?.delta?.reasoning ??
+        choice?.message?.reasoning_content ??
+        choice?.message?.reasoning
+      if (typeof reasoning === 'string' && reasoning.length > 0) {
+        reasoningDeltas.push(reasoning)
+      }
+      const content = choice?.delta?.content ?? choice?.message?.content
+      if (typeof content === 'string' && content.length > 0) {
+        deltas.push(content)
+      }
+      if (Array.isArray(choice?.delta?.tool_calls)) {
+        for (const tc of choice.delta.tool_calls) {
+          toolCallDeltas.push({
+            index: typeof tc.index === 'number' ? tc.index : 0,
+            id: tc.id,
+            name: tc.function?.name,
+            argumentsDelta: tc.function?.arguments
+          })
+        }
+      }
+    } catch {
+      // ignore malformed partial JSON event cleanly
+    }
+  }
+
+  return { deltas, reasoningDeltas, toolCallDeltas, rest, done, usage }
+}
+
+export function humanizeAiHttpError(status: number, bodyText: string, baseUrl: string): string {
+  const detail = extractAiErrorDetail(bodyText)
+  if (status === 401 || status === 403) {
+    return `API Key 无效或无权访问该模型${detail ? `（${detail}）` : ''}，请检查密钥是否复制完整`
+  }
+  if (status === 402) {
+    return `额度不足或上游欠费 (402)${detail ? `：${detail}` : '，可尝试切换其他模型'}`
+  }
+  if (status === 404) {
+    return `模型名称不存在或接口路径有误 (404)${detail ? `：${detail}` : '，请核对 Base URL 与模型名'}`
+  }
+  if (status === 429) {
+    return `请求过于频繁或账号余额不足 (429)${detail ? `：${detail}` : '，请稍后重试'}`
+  }
+  if (status >= 500) {
+    return `服务端或该模型暂不可用 (${status})${detail ? `：${detail}` : '，可切换其他模型或稍后重试'}`
+  }
+  return detail ? `请求失败 (${status})：${detail}` : `无法调用 ${baseUrl} (${status})`
+}
+
+export interface ModelDiscoveryCandidate {
+  modelsUrl: string
+  resolvedBaseUrl: string
+  kind: 'openai' | 'ollama'
+}
+
+export function buildModelsDiscoveryCandidates(rawUrl: string): ModelDiscoveryCandidate[] {
+  const base = normalizeAiBaseUrl(rawUrl)
+  const parsed = new URL(base)
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  const hasVersionSegment = /\/v\d+(?:alpha|beta)?(?:\/|$)/i.test(cleanPath)
+
+  const candidates: ModelDiscoveryCandidate[] = []
+  const seen = new Set<string>()
+  const push = (c: ModelDiscoveryCandidate) => {
+    if (!seen.has(c.modelsUrl)) {
+      seen.add(c.modelsUrl)
+      candidates.push(c)
+    }
+  }
+
+  if (hasVersionSegment) {
+    push({
+      modelsUrl: appendPathPreservingQuery(base, '/models'),
+      resolvedBaseUrl: base,
+      kind: 'openai'
+    })
+  } else {
+    const withV1 = appendPathPreservingQuery(base, '/v1')
+    push({
+      modelsUrl: appendPathPreservingQuery(withV1, '/models'),
+      resolvedBaseUrl: withV1,
+      kind: 'openai'
+    })
+    push({
+      modelsUrl: appendPathPreservingQuery(base, '/models'),
+      resolvedBaseUrl: base,
+      kind: 'openai'
+    })
+  }
+
+  const ollamaRoot = new URL(base)
+  ollamaRoot.pathname = '/api/tags'
+  const ollamaBase = new URL(base)
+  ollamaBase.pathname = '/v1'
+  push({
+    modelsUrl: ollamaRoot.toString(),
+    resolvedBaseUrl: ollamaBase.toString().replace(/\/+$/, ''),
+    kind: 'ollama'
+  })
+
+  return candidates
+}
+
+export function parseModelsResponse(payload: unknown): AiModelOption[] {
+  if (!payload || typeof payload !== 'object') return []
+
+  const rawItems: unknown[] = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { data?: unknown }).data)
+      ? (payload as { data: unknown[] }).data
+      : Array.isArray((payload as { models?: unknown }).models)
+        ? (payload as { models: unknown[] }).models
+        : Array.isArray((payload as { data?: { data?: unknown } }).data?.data)
+          ? (payload as { data: { data: unknown[] } }).data.data
+          : []
+
+  const seen = new Set<string>()
+  const out: AiModelOption[] = []
+
+  for (const item of rawItems) {
+    let rawId = ''
+    let ownedBy: string | undefined
+
+    if (typeof item === 'string') {
+      rawId = item.trim()
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>
+      const candidateId =
+        typeof obj.id === 'string'
+          ? obj.id
+          : typeof obj.model === 'string'
+            ? obj.model
+            : typeof obj.name === 'string'
+              ? obj.name
+              : ''
+      rawId = candidateId.trim().replace(/^models\//, '')
+      if (typeof obj.owned_by === 'string' && obj.owned_by.trim()) {
+        ownedBy = obj.owned_by.trim()
+      } else if (typeof obj.ownedBy === 'string' && obj.ownedBy.trim()) {
+        ownedBy = obj.ownedBy.trim()
+      }
+    }
+
+    if (!rawId || seen.has(rawId)) continue
+    seen.add(rawId)
+    out.push(ownedBy ? { id: rawId, ownedBy } : { id: rawId })
+  }
+
+  return out
+}
+
+export interface StreamAiParams {
+  provider?: AiProviderPreset
+  baseUrl: string
+  apiKey: string
+  model: string
+  temperature: number
+  maxOutputTokens?: number
+  responseFormat?: 'json_object'
+  tools?: AiToolDefinition[]
+  messages: AiChatMessage[]
+  signal?: AbortSignal
+  connectTimeoutMs?: number
+  idleTimeoutMs?: number
+  maxRetries?: number
+  onDelta: (delta: string) => void
+  onReasoningDelta?: (delta: string) => void
+  onUsage?: (usage: AiTokenUsage) => void
+  onToolCalls?: (calls: AiToolCall[]) => void
+  fetchFn?: AiFetchFn
+}
+
+export type FetchModelsResult = AiFetchModelsResult

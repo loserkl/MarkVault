@@ -2121,9 +2121,18 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           }
         },
         ...((onAiRecipe ? [
-          { id: 'continue', label: 'AI 续写' }, { id: 'summary', label: 'AI 总结上文' }, { id: 'tasks', label: 'AI 提取待办' }
-        ] : []) as Array<{ id: SlashRecipe; label: string }>).map(({ id, label }) => ({
-          id: `ai-${id}`, label, desc: '在 AI 检查器中执行', keywords: 'ai', icon: <Sparkles size={16}/>, run: () => onAiRecipe?.(id)
+          { id: 'inline', label: 'AI 行内写作', desc: '在光标处唤出自由 AI 指令条' },
+          { id: 'continue', label: 'AI 续写', desc: '顺着前文自然续写下一段' },
+          { id: 'summary', label: 'AI 总结上文', desc: '提炼一句话总览与核心要点' },
+          { id: 'outline', label: 'AI 生成大纲', desc: '梳理层级结构框架' },
+          { id: 'translate', label: 'AI 翻译', desc: '中英信达互译' },
+          { id: 'table', label: 'AI 转表格', desc: '把零散要点整理为 Markdown 表格' },
+          { id: 'tasks', label: 'AI 提取待办', desc: '提取可一键转提醒的待办清单' },
+          { id: 'flowchart', label: 'AI 生成流程图', desc: '一句话生成可视化流程图' },
+          { id: 'meeting', label: 'AI 会议纪要', desc: '整理结论、要点与行动项' },
+          { id: 'weekly', label: 'AI 写周报', desc: '汇总本周完成、推进中与下周计划' }
+        ] : []) as Array<{ id: SlashRecipe; label: string; desc: string }>).map(({ id, label, desc }) => ({
+          id: `ai-${id}`, label, desc, keywords: 'ai 智能', icon: <Sparkles size={16}/>, run: () => onAiRecipe?.(id)
         })),
         {
           id: 'h1',

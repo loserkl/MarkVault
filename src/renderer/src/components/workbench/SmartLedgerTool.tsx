@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Wallet } from 'lucide-react'
+import { Sparkles, Wallet } from 'lucide-react'
 import { civilDate } from '@shared/lifeProgress'
 import {
   directions,
@@ -99,6 +99,7 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
   const [query, search] = useState('')
   const [undo, remember] = useState<LedgerPatch>()
   const [ai, allow] = useState(false)
+  const [aiParsing, setAiParsing] = useState(false)
   const [refresh, reload] = useState(0)
   const [busy, wait] = useState(false)
   const [budgetCategory, target] = useState('')
@@ -425,6 +426,60 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
               }
             }}
           />
+          {ai && text.trim().length >= 3 && drafts.length === 0 && (
+            <Button
+              size="md"
+              variant="secondary"
+              loading={aiParsing}
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              onClick={async () => {
+                setAiParsing(true)
+                try {
+                  const today = civilDate(new Date())
+                  const res = await window.api?.runAiJob<{
+                    type?: 'expense' | 'income'
+                    amount?: number
+                    category?: string
+                    note?: string
+                    date?: string
+                  }>({
+                    capability: 'plugin.ledger-parse',
+                    surface: 'plugin:builtin.smart-ledger',
+                    tier: 'fast',
+                    userPrompt: `请将自然语言记账语句解析为严格 JSON {"type":"expense"|"income","amount":数字,"category":"分类","note":"备注","date":"YYYY-MM-DD"}。当前日期：${today}\n可选分类：${meta.categories.join('、')}\n用户输入：${text.trim()}`
+                  })
+                  if (!res || !res.ok || !res.data.amount || res.data.amount <= 0) {
+                    tool.onToast(res && !res.ok ? res.error : 'AI 未能识别金额', 'error')
+                    return
+                  }
+                  const direction: (typeof directions)[number] = res.data.type === 'income' ? '收入' : '支出'
+                  const parsedDate =
+                    res.data.date && /^\d{4}-\d{2}-\d{2}$/.test(res.data.date) ? res.data.date : today
+                  const cat =
+                    res.data.category && meta.categories.includes(res.data.category)
+                      ? res.data.category
+                      : meta.categories[0] || '其他'
+                  draft([
+                    {
+                      id: crypto.randomUUID(),
+                      date: parsedDate,
+                      direction,
+                      amountCents: Math.round(Number(res.data.amount) * 100),
+                      category: cat,
+                      account: meta.accounts[0] || '默认账户',
+                      memo: res.data.note?.trim() || text.trim(),
+                      tags: []
+                    }
+                  ])
+                  tell('AI 已解析为待确认草稿，核对后点击「记一笔」保存')
+                } finally {
+                  setAiParsing(false)
+                }
+              }}
+            >
+              AI 解析
+            </Button>
+          )}
           <Button size="md" variant="primary" disabled={!drafts.length || !data || busy} onClick={submit}>
             {drafts.length > 1 ? '确认 ' + drafts.length + ' 笔' : '记一笔'}
           </Button>

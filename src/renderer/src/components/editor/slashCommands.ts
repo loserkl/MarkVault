@@ -35,7 +35,17 @@ export const WRITING_BLOCK_TEMPLATES = {
   steps: `1. **步骤一**：填写第一步操作说明\n2. **步骤二**：填写第二步操作说明\n3. **步骤三**：验证结果或收尾\n`
 } as const
 
-export type SlashRecipe = 'continue' | 'summary' | 'tasks'
+export type SlashRecipe =
+  | 'inline'
+  | 'continue'
+  | 'summary'
+  | 'outline'
+  | 'translate'
+  | 'table'
+  | 'tasks'
+  | 'flowchart'
+  | 'meeting'
+  | 'weekly'
 
 export interface SlashMetadata {
   id: string
@@ -49,7 +59,21 @@ const slashGroups = [
   { title: '列表', ids: ['ul', 'ol', 'todo'] },
   { title: '媒体', ids: ['image', 'table', 'code'] },
   { title: '高级', ids: ['snippet', 'decision', 'excerpt', 'steps', 'callout', 'math', 'mermaid', 'details', 'wikilink', 'date', 'toc', 'toc-update'] },
-  { title: 'AI', ids: ['ai-continue', 'ai-summary', 'ai-tasks'] }
+  {
+    title: 'AI',
+    ids: [
+      'ai-inline',
+      'ai-continue',
+      'ai-summary',
+      'ai-outline',
+      'ai-translate',
+      'ai-table',
+      'ai-tasks',
+      'ai-flowchart',
+      'ai-meeting',
+      'ai-weekly'
+    ]
+  }
 ] as const
 
 const aliases: Record<string, string> = {
@@ -63,7 +87,16 @@ const aliases: Record<string, string> = {
   decision: 'jc juece juelun decision adr 决策 结论 评审',
   excerpt: 'zl zhailu shuzhai quote excerpt 摘录 书摘 出处 批注',
   steps: 'bz buzhou liucheng shouce steps guide 步骤 流程 操作 手册',
-  'ai-continue': 'xx xuxie', 'ai-summary': 'zy zongjie', 'ai-tasks': 'tqdb'
+  'ai-inline': 'ai zn zhineng 行内写作 自由指令',
+  'ai-continue': 'ai zn xx xuxie 续写',
+  'ai-summary': 'ai zn zy zongjie 摘要 总结',
+  'ai-outline': 'ai zn dg dagang 大纲',
+  'ai-translate': 'ai zn fy fanyi 翻译',
+  'ai-table': 'ai zn bg biaoge 转表格',
+  'ai-tasks': 'ai zn tqdb 待办 清单',
+  'ai-flowchart': 'ai zn lct liuchengtu 流程图',
+  'ai-meeting': 'ai zn hyjy 会议纪要',
+  'ai-weekly': 'ai zn zb zhoubao 周报'
 }
 
 export const slashHints: Record<string, string> = {
@@ -170,9 +203,18 @@ export function createSlashCommands(callbacks: {
         ]
       : []),
     ...(callbacks.onAiRecipe ? ([
-      { id: 'continue', label: 'AI 续写' }, { id: 'summary', label: 'AI 总结上文' }, { id: 'tasks', label: 'AI 提取待办' }
-    ] as const).map(({ id, label }): SlashCommandItem => ({
-      id: `ai-${id}`, label, keywords: 'ai', desc: '在 AI 检查器中执行', icon: Sparkles,
+      { id: 'inline', label: 'AI 行内写作', desc: '在光标处唤出自由 AI 指令条' },
+      { id: 'continue', label: 'AI 续写', desc: '顺着前文自然续写下一段' },
+      { id: 'summary', label: 'AI 总结上文', desc: '提炼一句话总览与核心要点' },
+      { id: 'outline', label: 'AI 生成大纲', desc: '梳理层级结构框架' },
+      { id: 'translate', label: 'AI 翻译', desc: '中英信达互译' },
+      { id: 'table', label: 'AI 转表格', desc: '把零散要点整理为 Markdown 表格' },
+      { id: 'tasks', label: 'AI 提取待办', desc: '提取可一键转提醒的待办清单' },
+      { id: 'flowchart', label: 'AI 生成流程图', desc: '一句话生成可视化流程图' },
+      { id: 'meeting', label: 'AI 会议纪要', desc: '整理结论、要点与行动项' },
+      { id: 'weekly', label: 'AI 写周报', desc: '汇总本周完成、推进中与下周计划' }
+    ] as const).map(({ id, label, desc }): SlashCommandItem => ({
+      id: `ai-${id}`, label, keywords: 'ai 智能', desc, icon: Sparkles,
       action: (view, from, to) => {
         view.dispatch({ changes: { from, to, insert: '' } })
         callbacks.onAiRecipe?.(id)

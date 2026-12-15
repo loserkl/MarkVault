@@ -9,8 +9,10 @@ import {
   Link2,
   Plus,
   Sparkles,
-  Trash2
+  Trash2,
+  Wand2
 } from 'lucide-react'
+import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import {
   Button,
   DropdownSelect,
@@ -54,6 +56,12 @@ export const FlowchartVisualBuilder: React.FC<FlowchartVisualBuilderProps> = ({
   const graph = useMemo(() => parseMermaidFlowchart(code), [code])
   const [tplOpen, setTplOpen] = useState(false)
   const tplBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [aiGenOpen, setAiGenOpen] = useState(false)
+  const aiGenBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [aiGenPrompt, setAiGenPrompt] = useState('')
+  const [aiGenBusy, setAiGenBusy] = useState(false)
+  const [aiGenError, setAiGenError] = useState('')
+  const [aiGenConfirmPending, setAiGenConfirmPending] = useState<{ mermaid: string; nextCount: number } | null>(null)
   const [colorPicker, setColorPicker] = useState<{ nodeId: string; anchor: HTMLElement } | null>(null)
   const [edgesExpanded, setEdgesExpanded] = useState(true)
 
@@ -235,6 +243,136 @@ export const FlowchartVisualBuilder: React.FC<FlowchartVisualBuilderProps> = ({
                 <div className="text-caption text-tertiary truncate">{preset.description}</div>
               </button>
             ))}
+          </div>
+        </Popover>
+
+        <Button
+          ref={aiGenBtnRef}
+          size="sm"
+          variant="secondary"
+          icon={<Wand2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+          onClick={() => {
+            setAiGenError('')
+            setAiGenConfirmPending(null)
+            setAiGenOpen((v) => !v)
+          }}
+        >
+          <span>AI 生成</span>
+        </Button>
+
+        <Popover
+          open={aiGenOpen}
+          anchorEl={aiGenBtnRef.current}
+          onClose={() => {
+            if (!aiGenBusy) setAiGenOpen(false)
+          }}
+          align="left"
+          widthClass="w-80"
+          label="一句话 AI 生成流程图"
+        >
+          <div className="p-3 space-y-2.5">
+            <div className="text-footnote font-semibold text-primary flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+              <span>一句话生成流程图</span>
+            </div>
+            <textarea
+              rows={3}
+              value={aiGenPrompt}
+              onChange={(e) => setAiGenPrompt(e.target.value)}
+              onKeyDown={async (e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && aiGenPrompt.trim() && !aiGenBusy) {
+                  e.preventDefault()
+                  setAiGenBusy(true)
+                  setAiGenError('')
+                  const res = await generateAiFlowchartFromText(aiGenPrompt)
+                  setAiGenBusy(false)
+                  if (!res.ok) {
+                    setAiGenError(res.error)
+                    return
+                  }
+                  if (graph.nodes.length > 0) {
+                    setAiGenConfirmPending({
+                      mermaid: res.mermaid,
+                      nextCount: res.graph.nodes.length
+                    })
+                  } else {
+                    onChange(res.mermaid)
+                    setAiGenPrompt('')
+                    setAiGenOpen(false)
+                  }
+                }
+              }}
+              placeholder="例如：员工请假：提交申请 → 主管审批 → 超过 3 天找总监 → 人事备案，不通过退回修改"
+              className="w-full px-2.5 py-2 rounded-lg bg-window border border-separator text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 resize-none leading-relaxed select-text"
+            />
+            {aiGenError && <div className="text-caption text-danger">{aiGenError}</div>}
+            {aiGenConfirmPending ? (
+              <div className="rounded-lg border border-warning/40 bg-warning-soft/50 p-2 space-y-2 text-caption">
+                <div className="text-primary">
+                  将替换当前 <strong>{graph.nodes.length}</strong> 个节点为 AI 生成的{' '}
+                  <strong>{aiGenConfirmPending.nextCount}</strong> 个节点，确认替换？
+                </div>
+                <div className="flex items-center justify-end gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    onClick={() => setAiGenConfirmPending(null)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    onClick={() => {
+                      onChange(aiGenConfirmPending.mermaid)
+                      setAiGenConfirmPending(null)
+                      setAiGenPrompt('')
+                      setAiGenOpen(false)
+                    }}
+                  >
+                    确认替换
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption text-tertiary">⌘↵ 生成</span>
+                <div className="flex items-center gap-1.5">
+                  <Button size="xs" variant="plain" onClick={() => setAiGenOpen(false)}>
+                    取消
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    loading={aiGenBusy}
+                    disabled={!aiGenPrompt.trim()}
+                    onClick={async () => {
+                      setAiGenBusy(true)
+                      setAiGenError('')
+                      const res = await generateAiFlowchartFromText(aiGenPrompt)
+                      setAiGenBusy(false)
+                      if (!res.ok) {
+                        setAiGenError(res.error)
+                        return
+                      }
+                      if (graph.nodes.length > 0) {
+                        setAiGenConfirmPending({
+                          mermaid: res.mermaid,
+                          nextCount: res.graph.nodes.length
+                        })
+                      } else {
+                        onChange(res.mermaid)
+                        setAiGenPrompt('')
+                        setAiGenOpen(false)
+                      }
+                    }}
+                  >
+                    生成流程图
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </Popover>
 
