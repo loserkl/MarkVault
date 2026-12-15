@@ -94,6 +94,7 @@ export function preloadPluginChunk(pluginId: string, kind?: string | null): void
   }
   if (kind === 'web-tool') {
     trigger(import('./WebToolPluginModal'))
+    trigger(import('./OfflineAppPluginModal'))
     return
   }
   if (kind === 'ai-tool') {

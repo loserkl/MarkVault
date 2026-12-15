@@ -113,7 +113,7 @@ function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cl
   if (rec.kind === 'ai-tool') return { label: 'AI 扩展', cls: 'bg-accent-soft text-accent' }
   if (rec.kind === 'web-tool') {
     if (rec.aiAppGenerated) {
-      return { label: 'AI 交互应用', cls: 'bg-accent-soft text-accent' }
+      return { label: '离线插件', cls: 'bg-success-soft text-success' }
     }
     return isLocalHtmlFileUrl(rec.webUrl)
       ? { label: '本地 HTML', cls: 'bg-accent-soft text-accent' }
@@ -1098,11 +1098,16 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             <SegmentedControl<CenterTab>
               label="插件中心导航"
               value={tab}
-              onChange={setTab}
+              onChange={(next) => {
+                setTab(next)
+                if (next === 'create' && !aiBuilderEditing) {
+                  setCreateMode('ai-builder')
+                }
+              }}
               options={[
                 { value: 'installed', label: `已安装 (${plugins.length})` },
                 { value: 'catalog', label: '插件市场' },
-                { value: 'create', label: '新建 / 接入' }
+                { value: 'create', label: 'AI 造插件' }
               ]}
             />
             <span className="hidden md:inline text-caption text-tertiary tabular-nums">
@@ -1121,18 +1126,6 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               onClick={() => (onOpenHome ? onOpenHome() : void window.api?.openHomeWindow?.())}
             >
               回到首页
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
-              onClick={() => {
-                setAiBuilderEditing(null)
-                setCreateMode('ai-builder')
-                setTab('create')
-              }}
-            >
-              AI 造插件
             </Button>
             <Button
               variant="plain"
@@ -1933,69 +1926,69 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           </div>
         )}
 
-        {/* Tab 3: Create Custom Transform Plugin OR Embed Online Web Tool */}
+        {/* Tab 3: AI Offline Plugin Builder + Manual Creation Modes */}
         {tab === 'create' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex flex-wrap items-center justify-between gap-2">
-              <div data-guide-target="plugin-create-types" className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  variant={createMode === 'ai-builder' ? 'primary' : 'secondary'}
-                  size="sm"
-                  type="button"
-                  icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => setCreateMode('ai-builder')}
-                  className={`h-7 px-3 text-caption ${
-                    createMode === 'ai-builder' ? '' : 'bg-window text-secondary hover:text-primary'
-                  }`}
-                >
-                  AI 对话生成扩展
-                </Button>
-                <Button
-                  variant={createMode === 'transform' ? 'primary' : 'secondary'}
-                  size="sm"
-                  type="button"
-                  onClick={() => setCreateMode('transform')}
-                  className={`h-7 px-3 text-caption ${
-                    createMode === 'transform' ? '' : 'bg-window text-secondary hover:text-primary'
-                  }`}
-                >
-                  自定义文本转换插件
-                </Button>
-                <Button
-                  variant={createMode === 'web-tool' ? 'primary' : 'secondary'}
-                  size="sm"
-                  type="button"
-                  icon={<Globe className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => setCreateMode('web-tool')}
-                  className={`h-7 px-3 text-caption ${
-                    createMode === 'web-tool' ? '' : 'bg-window text-secondary hover:text-primary'
-                  }`}
-                >
-                  接入在线 Web 工具网址
-                </Button>
-                <Button
-                  variant={createMode === 'local-html' ? 'primary' : 'secondary'}
-                  size="sm"
-                  type="button"
-                  icon={<FileCode2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => setCreateMode('local-html')}
-                  className={`h-7 px-3 text-caption ${
-                    createMode === 'local-html' ? '' : 'bg-window text-secondary hover:text-primary'
-                  }`}
-                >
-                  接入本地 HTML 文件
-                </Button>
+            {createMode !== 'ai-builder' && (
+              <div className="shrink-0 px-5 py-2 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex flex-wrap items-center justify-between gap-2">
+                <div data-guide-target="plugin-create-types" className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+                    onClick={() => setCreateMode('ai-builder')}
+                    className="h-7 px-3 text-caption bg-window text-secondary hover:text-primary"
+                  >
+                    AI 造离线插件
+                  </Button>
+                  <Button
+                    variant={createMode === 'transform' ? 'primary' : 'secondary'}
+                    size="sm"
+                    type="button"
+                    onClick={() => setCreateMode('transform')}
+                    className={`h-7 px-3 text-caption ${
+                      createMode === 'transform' ? '' : 'bg-window text-secondary hover:text-primary'
+                    }`}
+                  >
+                    自定义文本转换
+                  </Button>
+                  <Button
+                    variant={createMode === 'web-tool' ? 'primary' : 'secondary'}
+                    size="sm"
+                    type="button"
+                    icon={<Globe className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => setCreateMode('web-tool')}
+                    className={`h-7 px-3 text-caption ${
+                      createMode === 'web-tool' ? '' : 'bg-window text-secondary hover:text-primary'
+                    }`}
+                  >
+                    在线 Web 网址
+                  </Button>
+                  <Button
+                    variant={createMode === 'local-html' ? 'primary' : 'secondary'}
+                    size="sm"
+                    type="button"
+                    icon={<FileCode2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => setCreateMode('local-html')}
+                    className={`h-7 px-3 text-caption ${
+                      createMode === 'local-html' ? '' : 'bg-window text-secondary hover:text-primary'
+                    }`}
+                  >
+                    本地 HTML 文件
+                  </Button>
+                </div>
+                <span className="min-w-0 truncate text-caption text-tertiary">
+                  创建后自动保存并固定到快捷区
+                </span>
               </div>
-              <span className="min-w-0 truncate text-caption text-tertiary">
-                创建后自动保存并固定到快捷区
-              </span>
-            </div>
+            )}
 
             {createMode === 'ai-builder' ? (
               <React.Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-                    正在加载 AI 扩展工坊…
+                    正在加载 AI 离线插件工坊…
                   </div>
                 }
               >
@@ -2003,6 +1996,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   editingManifest={aiBuilderEditing?.manifest ?? null}
                   editingHtmlSource={aiBuilderEditing?.htmlSource ?? null}
                   onClearEditing={() => setAiBuilderEditing(null)}
+                  onSwitchManualMode={(mode) => setCreateMode(mode)}
                   onInstallManifest={onInstallManifest}
                   onInstallAiHtmlApp={onInstallAiHtmlApp}
                   onOpenPlugin={openPluginFromCenter}

@@ -130,7 +130,7 @@ export default defineConfig({
                 "img-src 'self' vault-asset: capture-frame: data: blob: http: https:",
                 "font-src 'self' data:",
                 "connect-src 'self' capture-frame:",
-                "frame-src https: http:",
+                "frame-src mv-offline-app: https: http:",
                 "base-uri 'none'",
                 "form-action 'none'"
               ].join('; ')

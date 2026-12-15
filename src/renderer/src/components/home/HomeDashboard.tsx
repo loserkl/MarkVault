@@ -28,7 +28,6 @@ import {
   Pin,
   Play,
   Plus,
-  Puzzle,
   Search,
   Sparkles,
   Tags,
@@ -1326,18 +1325,6 @@ export const HomeDashboard = memo(function HomeDashboard({
                 onClick={onAiWeeklyReport}
               >
                 七日周报
-              </Button>
-            )}
-            {aiConfigured && (
-              <Button
-                size="sm"
-                variant="plain"
-                icon={<Puzzle size={13} strokeWidth={1.75} className="text-accent" />}
-                onClick={() => {
-                  void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
-                }}
-              >
-                AI 造插件
               </Button>
             )}
             <span className="mv-home-footer-rule" aria-hidden="true" />

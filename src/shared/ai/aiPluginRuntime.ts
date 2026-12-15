@@ -37,7 +37,7 @@ const ALLOWED_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text',
 const ALLOWED_TIERS = new Set<AiModelTier>(['main', 'fast', 'reasoning', 'vision', 'embedding'])
 const ALLOWED_OUTPUT_FORMATS = new Set(['markdown', 'text', 'json', 'code', 'mermaid'] as const)
 
-export type AiGeneratedExtensionKind = 'ai-tool' | 'html-app' | 'script'
+export type AiGeneratedExtensionKind = 'html-app' | 'ai-tool' | 'script'
 
 export interface AiGeneratedExtensionDraft {
   extensionKind: AiGeneratedExtensionKind
@@ -51,8 +51,183 @@ export type AiExtensionParseResult =
   | { ok: true; draft: AiGeneratedExtensionDraft }
   | { ok: false; error: string }
 
+/**
+ * Strict 100% offline CSP: zero network egress, zero remote CDN/scripts, zero plugins.
+ */
 export const OFFLINE_AI_APP_CSP =
-  "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; object-src 'none'; frame-ancestors 'self'; base-uri 'self';"
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; base-uri 'none';"
+
+/**
+ * Shared Apple/Craft pure-white MarkVault Workbench CSS injected automatically into every
+ * AI-generated offline plugin so it looks and feels identical to built-in tools like JSON Workbench.
+ */
+export const MARKVAULT_OFFLINE_SDK_CSS = `
+:root {
+  --mv-bg: #ffffff;
+  --mv-bg-subtle: #f8f9fb;
+  --mv-bg-hover: #f1f5f9;
+  --mv-border: #e5e7eb;
+  --mv-border-strong: #d1d5db;
+  --mv-text: #111827;
+  --mv-text-secondary: #4b5563;
+  --mv-text-tertiary: #9ca3af;
+  --mv-accent: #2563eb;
+  --mv-accent-soft: #eff6ff;
+  --mv-success: #059669;
+  --mv-success-soft: #ecfdf5;
+  --mv-danger: #dc2626;
+  --mv-danger-soft: #fef2f2;
+  --mv-warning: #d97706;
+  --mv-warning-soft: #fffbeb;
+  --mv-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --mv-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+}
+html[data-theme="dark"] {
+  --mv-bg: #18181b;
+  --mv-bg-subtle: #202024;
+  --mv-bg-hover: #27272a;
+  --mv-border: #2e2e33;
+  --mv-border-strong: #3f3f46;
+  --mv-text: #f4f4f5;
+  --mv-text-secondary: #a1a1aa;
+  --mv-text-tertiary: #71717a;
+  --mv-accent: #60a5fa;
+  --mv-accent-soft: rgba(59, 130, 246, 0.16);
+  --mv-success: #34d399;
+  --mv-success-soft: rgba(16, 185, 129, 0.16);
+  --mv-danger: #f87171;
+  --mv-danger-soft: rgba(239, 68, 68, 0.16);
+  --mv-warning: #fbbf24;
+  --mv-warning-soft: rgba(245, 158, 11, 0.16);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%;
+  background: var(--mv-bg); color: var(--mv-text);
+  font-family: var(--mv-sans); font-size: 13px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.mv-app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; background: var(--mv-bg); }
+.mv-toolbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  padding: 8px 14px; border-bottom: 1px solid var(--mv-border); background: var(--mv-bg-subtle); flex-shrink: 0;
+}
+.mv-toolbar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mv-split { display: grid; grid-template-columns: 1fr 1fr; flex: 1; min-height: 0; overflow: hidden; }
+.mv-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.mv-pane + .mv-pane { border-left: 1px solid var(--mv-border); }
+.mv-pane-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 14px; border-bottom: 1px solid var(--mv-border);
+  font-size: 12px; font-weight: 600; color: var(--mv-text-secondary); background: var(--mv-bg); flex-shrink: 0;
+}
+.mv-pane-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
+.mv-editor {
+  width: 100%; height: 100%; border: 0; outline: none; resize: none; padding: 12px 14px;
+  background: var(--mv-bg); color: var(--mv-text);
+  font-family: var(--mv-mono); font-size: 12.5px; line-height: 1.6; tab-size: 2;
+}
+.mv-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--mv-border);
+  background: var(--mv-bg); color: var(--mv-text); font-size: 12px; font-weight: 500;
+  cursor: pointer; transition: background .12s, border-color .12s, color .12s; white-space: nowrap;
+}
+.mv-btn:hover { background: var(--mv-bg-hover); border-color: var(--mv-border-strong); }
+.mv-btn-primary { background: var(--mv-text); color: var(--mv-bg); border-color: var(--mv-text); }
+.mv-btn-primary:hover { opacity: .9; background: var(--mv-text); }
+.mv-btn-accent { background: var(--mv-accent); color: #fff; border-color: var(--mv-accent); }
+.mv-btn-accent:hover { opacity: .92; background: var(--mv-accent); }
+.mv-btn-ghost { border-color: transparent; background: transparent; color: var(--mv-text-secondary); }
+.mv-btn-ghost:hover { background: var(--mv-bg-hover); color: var(--mv-text); }
+.mv-input, .mv-select {
+  height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--mv-border);
+  background: var(--mv-bg); color: var(--mv-text); font-size: 12.5px; outline: none;
+}
+.mv-input:focus, .mv-select:focus { border-color: var(--mv-accent); }
+.mv-card { border: 1px solid var(--mv-border); border-radius: 10px; background: var(--mv-bg); padding: 12px; }
+.mv-badge {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; background: var(--mv-bg-subtle); color: var(--mv-text-secondary);
+}
+.mv-badge-ok { background: var(--mv-success-soft); color: var(--mv-success); }
+.mv-badge-err { background: var(--mv-danger-soft); color: var(--mv-danger); }
+.mv-error {
+  margin: 8px 14px 0; padding: 8px 12px; border-radius: 8px;
+  background: var(--mv-danger-soft); color: var(--mv-danger); font-size: 12px; font-family: var(--mv-mono);
+}
+.mv-status {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 5px 14px; border-top: 1px solid var(--mv-border); background: var(--mv-bg-subtle);
+  font-size: 11.5px; color: var(--mv-text-tertiary); font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+.mv-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mv-table th, .mv-table td { padding: 7px 10px; border-bottom: 1px solid var(--mv-border); text-align: left; }
+.mv-table th { font-weight: 600; color: var(--mv-text-secondary); background: var(--mv-bg-subtle); }
+.mv-mono { font-family: var(--mv-mono); }
+.mv-num { font-variant-numeric: tabular-nums; }
+@media (max-width: 680px) {
+  .mv-split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .mv-pane + .mv-pane { border-left: 0; border-top: 1px solid var(--mv-border); }
+}
+`
+
+/**
+ * Sandboxed `window.MarkVault` postMessage bridge injected into offline plugins so they can
+ * safely copy, paste, insert into the active note, create notes, and persist drafts offline.
+ */
+export const MARKVAULT_OFFLINE_BRIDGE_JS = `(function(){
+  if (window.MarkVault) return;
+  var seq = 0;
+  var pending = Object.create(null);
+  var initText = '';
+  var initListeners = [];
+  function callHost(action, payload) {
+    return new Promise(function(resolve) {
+      var id = 'mvb_' + (++seq);
+      pending[id] = resolve;
+      try {
+        window.parent.postMessage({ __mvOfflineBridge: true, id: id, action: action, payload: payload }, '*');
+      } catch (e) {
+        delete pending[id];
+        resolve({ ok: false, error: String(e) });
+      }
+      setTimeout(function(){
+        if (pending[id]) { delete pending[id]; resolve({ ok: false, error: 'timeout' }); }
+      }, 6000);
+    });
+  }
+  window.addEventListener('message', function(ev) {
+    var d = ev && ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.__mvOfflineBridgeReply && d.id && pending[d.id]) {
+      var fn = pending[d.id];
+      delete pending[d.id];
+      fn(d);
+    } else if (d.__mvOfflineEvent === 'theme') {
+      document.documentElement.setAttribute('data-theme', d.theme === 'dark' ? 'dark' : 'light');
+    } else if (d.__mvOfflineEvent === 'initialText') {
+      initText = typeof d.text === 'string' ? d.text : '';
+      for (var i = 0; i < initListeners.length; i++) {
+        try { initListeners[i](initText); } catch (e) {}
+      }
+    }
+  });
+  window.MarkVault = {
+    copy: function(text) { return callHost('copy', { text: String(text == null ? '' : text) }).then(function(r){ return Boolean(r && r.ok); }); },
+    readClipboard: function() { return callHost('readClipboard', {}).then(function(r){ return (r && typeof r.text === 'string') ? r.text : ''; }); },
+    insertToNote: function(markdown) { return callHost('insertToNote', { markdown: String(markdown == null ? '' : markdown) }).then(function(r){ return Boolean(r && r.ok); }); },
+    createNote: function(title, markdown) { return callHost('createNote', { title: String(title || '离线插件输出'), markdown: String(markdown == null ? '' : markdown) }).then(function(r){ return Boolean(r && r.ok); }); },
+    toast: function(message, kind) { return callHost('toast', { message: String(message || ''), kind: kind || 'info' }); },
+    getInitialText: function() { return initText; },
+    onInitialText: function(cb) { if (typeof cb === 'function') { initListeners.push(cb); if (initText) { try { cb(initText); } catch (e) {} } } },
+    storage: {
+      get: function(key) { return callHost('storageGet', { key: String(key) }).then(function(r){ return r ? r.value : null; }); },
+      set: function(key, value) { return callHost('storageSet', { key: String(key), value: value == null ? '' : String(value) }).then(function(r){ return Boolean(r && r.ok); }); }
+    }
+  };
+  try { window.parent.postMessage({ __mvOfflineBridge: true, id: 'ready', action: 'ready', payload: {} }, '*'); } catch (e) {}
+})();`
 
 /**
  * Ensures AI-generated standalone HTML apps run 100% offline with zero external network egress.
@@ -60,19 +235,53 @@ export const OFFLINE_AI_APP_CSP =
 export function injectOfflineCspIntoHtml(rawHtml: string): string {
   const html = rawHtml.trim()
   if (!html) return ''
-  // Remove any model-supplied CSP meta tag so our strict offline policy is always authoritative
   const stripped = html.replace(
     /<meta[^>]+http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi,
     ''
   )
   const cspTag = `<meta http-equiv="Content-Security-Policy" content="${OFFLINE_AI_APP_CSP}">`
   if (/<head[^>]*>/i.test(stripped)) {
-    return stripped.replace(/<head([^>]*)>/i, `<head$1>\n  ${cspTag}`)
+    return stripped.replace(/<head([^>]*)>/i, (_m, attrs: string) => `<head${attrs}>\n  ${cspTag}`)
   }
   if (/<html[^>]*>/i.test(stripped)) {
-    return stripped.replace(/<html([^>]*)>/i, `<html$1>\n<head>\n  <meta charset="UTF-8">\n  ${cspTag}\n</head>`)
+    return stripped.replace(
+      /<html([^>]*)>/i,
+      (_m, attrs: string) => `<html${attrs}>\n<head>\n  <meta charset="UTF-8">\n  ${cspTag}\n</head>`
+    )
   }
   return `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n  <meta charset="UTF-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1.0">\n  ${cspTag}\n</head>\n<body>\n${stripped}\n</body>\n</html>`
+}
+
+/**
+ * Wraps an AI-generated offline plugin HTML document with MarkVault's strict offline CSP,
+ * pure-white native Workbench CSS kit, and sandboxed `window.MarkVault` postMessage bridge.
+ */
+export function buildOfflineAppDocument(
+  rawHtml: string,
+  options?: { theme?: 'light' | 'dark' }
+): string {
+  const withCsp = injectOfflineCspIntoHtml(rawHtml)
+  if (!withCsp) return ''
+  const themeAttr = options?.theme === 'dark' ? 'dark' : 'light'
+  const sdkBlock = `<style data-mv-offline-sdk>${MARKVAULT_OFFLINE_SDK_CSS}</style>\n<script data-mv-offline-bridge>${MARKVAULT_OFFLINE_BRIDGE_JS}</script>`
+
+  let doc = withCsp
+  if (/<html[^>]*>/i.test(doc)) {
+    doc = doc.replace(/<html([^>]*)>/i, (_m, attrs: string) => {
+      const cleaned = attrs.replace(/\sdata-theme\s*=\s*["'][^"']*["']/gi, '')
+      return `<html${cleaned} data-theme="${themeAttr}">`
+    })
+  }
+  // Place SDK right after the CSP meta tag so CSP is strictly byte-0 authoritative
+  const cspMetaRe = /(<meta[^>]+http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>)/i
+  if (cspMetaRe.test(doc)) {
+    doc = doc.replace(cspMetaRe, (_m, tag: string) => `${tag}\n${sdkBlock}`)
+  } else if (/<head[^>]*>/i.test(doc)) {
+    doc = doc.replace(/<head([^>]*)>/i, (_m, attrs: string) => `<head${attrs}>\n${sdkBlock}`)
+  } else {
+    doc = `${sdkBlock}\n${doc}`
+  }
+  return doc
 }
 
 /**
@@ -97,7 +306,6 @@ export function renderAiPluginPrompt(
       normalizedValues.set(field.id, strVal.trim())
     }
   }
-  // Also include any extra keys passed directly
   for (const [k, v] of Object.entries(fieldValues)) {
     if (!normalizedValues.has(k)) {
       normalizedValues.set(k, typeof v === 'boolean' ? (v ? '是' : '否') : String(v ?? '').trim())
@@ -147,7 +355,6 @@ function slugifyId(raw: string, prefix: string): string {
     const base = ascii.startsWith('ext.') ? ascii : `${prefix}${ascii}`
     return base.slice(0, 56)
   }
-  // Deterministic fallback hash for non-ASCII Chinese names
   let hash = 2166136261
   for (let i = 0; i < raw.length; i++) {
     hash ^= raw.charCodeAt(i)
@@ -205,13 +412,11 @@ function sanitizeFields(raw: unknown): AiPluginFieldSpec[] {
 
 function extractBalancedJsonBlocks(text: string): string[] {
   const candidates: string[] = []
-  // 1. Prefer fenced ```json ... ``` blocks (take latest first so final answer wins)
   const fenceRe = /```(?:json|markvault-plugin)?\s*\n([\s\S]*?)```/gi
   let m: RegExpExecArray | null
   while ((m = fenceRe.exec(text)) !== null) {
     if (m[1]?.trim()) candidates.unshift(m[1].trim())
   }
-  // 2. Fallback: find outermost balanced { ... } object
   const firstBrace = text.indexOf('{')
   const lastBrace = text.lastIndexOf('}')
   if (firstBrace >= 0 && lastBrace > firstBrace) {
@@ -231,8 +436,8 @@ function extractHtmlFence(text: string): string | null {
 }
 
 /**
- * Parses an AI conversation reply into a validated MarkVault extension draft
- * supporting `ai-tool` (AI prompt + form), `html-app` (interactive offline UI), and `script` (sandbox JS).
+ * Parses an AI conversation reply into a validated MarkVault extension draft.
+ * Supports `html-app` (offline JSON-tool-grade native plugin), `ai-tool`, and `script`.
  */
 export function parseAiGeneratedExtension(
   rawReply: string,
@@ -255,7 +460,7 @@ export function parseAiGeneratedExtension(
   if (!parsedObj) {
     return {
       ok: false,
-      error: 'AI 回复中未解析到有效的扩展配置 JSON，请让 AI 重新生成完整配置。'
+      error: 'AI 回复中未解析到有效的扩展配置 JSON，请让 AI 重新输出完整配置。'
     }
   }
 
@@ -274,16 +479,16 @@ export function parseAiGeneratedExtension(
   const description =
     typeof parsedObj.description === 'string'
       ? parsedObj.description.trim().slice(0, 240)
-      : `${name}（AI 对话生成）`
+      : `${name}（离线插件）`
   const icon: PluginIconName =
     typeof parsedObj.icon === 'string' && ALLOWED_ICONS.has(parsedObj.icon as PluginIconName)
       ? (parsedObj.icon as PluginIconName)
-      : 'sparkles'
+      : 'braces'
   const category: PluginCategory =
     typeof parsedObj.category === 'string' &&
     ALLOWED_CATEGORIES.has(parsedObj.category as PluginCategory)
       ? (parsedObj.category as PluginCategory)
-      : 'text'
+      : 'developer'
   const summary =
     typeof parsedObj.summary === 'string' && parsedObj.summary.trim()
       ? parsedObj.summary.trim().slice(0, 240)
@@ -297,15 +502,15 @@ export function parseAiGeneratedExtension(
         ? parsedObj.htmlCode.trim()
         : ''
   const htmlFromFence = extractHtmlFence(rawReply) || ''
-  const htmlSource = htmlFromField || (rawKind === 'html-app' || rawKind === 'web-tool' ? htmlFromFence : '')
+  const htmlSource = htmlFromField || (rawKind === 'html-app' || rawKind === 'web-tool' || rawKind === 'offline-app' ? htmlFromFence : '')
 
-  // 1. Interactive offline HTML App extension
-  if (rawKind === 'html-app' || rawKind === 'web-tool' || (!rawKind && htmlSource)) {
+  // 1. Offline Workbench Plugin (HTML+CSS+JS)
+  if (rawKind === 'html-app' || rawKind === 'offline-app' || rawKind === 'web-tool' || (!rawKind && htmlSource)) {
     if (!htmlSource || htmlSource.length < 30) {
-      return { ok: false, error: '交互小应用扩展缺少完整的 HTML 代码。' }
+      return { ok: false, error: '离线插件缺少完整的 HTML 代码块。' }
     }
-    if (htmlSource.length > 256 * 1024) {
-      return { ok: false, error: 'HTML 代码过大（最大支持 256 KB）。' }
+    if (htmlSource.length > 280 * 1024) {
+      return { ok: false, error: '离线插件代码过大（最大支持 280 KB）。' }
     }
     const id =
       options?.preserveId ||
@@ -317,7 +522,7 @@ export function parseAiGeneratedExtension(
       name,
       shortName,
       version: '1.0.0',
-      author: 'AI 工坊生成',
+      author: 'AI 离线扩展',
       description,
       icon,
       category,
@@ -356,7 +561,7 @@ export function parseAiGeneratedExtension(
       name,
       shortName,
       version: '1.0.0',
-      author: 'AI 工坊生成',
+      author: 'AI 离线扩展',
       description,
       icon,
       category,
@@ -377,7 +582,7 @@ export function parseAiGeneratedExtension(
     }
   }
 
-  // 3. AI Smart Extension (kind === 'ai-tool')
+  // 3. AI Prompt Extension (kind === 'ai-tool')
   const rawAiCfg =
     parsedObj.aiConfig && typeof parsedObj.aiConfig === 'object'
       ? (parsedObj.aiConfig as Record<string, unknown>)
@@ -392,7 +597,7 @@ export function parseAiGeneratedExtension(
   if (!systemPrompt && !promptTemplate) {
     return {
       ok: false,
-      error: 'AI 智能扩展必须包含 systemPrompt 或 promptTemplate。'
+      error: 'AI 提示词扩展必须包含 systemPrompt 或 promptTemplate。'
     }
   }
 
@@ -441,7 +646,7 @@ export function parseAiGeneratedExtension(
     name,
     shortName,
     version: '1.0.0',
-    author: 'AI 工坊生成',
+    author: 'AI 扩展',
     description,
     icon,
     category,
@@ -465,115 +670,99 @@ export function parseAiGeneratedExtension(
 
 export interface AiExtensionStarter {
   label: string
-  badge: string
-  preferredKind: 'auto' | AiGeneratedExtensionKind
+  subtitle: string
+  mode: 'offline' | 'ai'
   prompt: string
 }
 
 export const AI_EXTENSION_STARTERS: readonly AiExtensionStarter[] = [
   {
-    label: '房贷/收益可视化计算器',
-    badge: '交互小应用',
-    preferredKind: 'html-app',
+    label: 'JSON 增强转换台',
+    subtitle: '双栏格式化、折叠树、JSONPath 与转 TS/Java 类型',
+    mode: 'offline',
     prompt:
-      '帮我做一个「房贷与提前还款计算器」交互小应用插件：纯白 Apple 极简风格，支持输入贷款总额、年限、年利率和等额本息/等额本金切换，实时计算月供、总利息和节省金额，并绘制直观的本金/利息占比条和前 12 期明细表。'
+      '帮我做一个像 MarkVault 内置 JSON 工具一样的离线插件「JSON 增强转换台」：顶部紧凑工具栏支持格式化、压缩、按键名排序、填入示例、粘贴、清空；左右双栏布局，左侧等宽输入区带实时校验状态，右侧可切换「可折叠节点树（点击复制路径）」「TypeScript 接口生成」「扁平 Key-Value 表格」，支持一键复制与插入当前笔记。'
   },
   {
-    label: '会议倒计时与议程器',
-    badge: '交互小应用',
-    preferredKind: 'html-app',
+    label: 'XML / YAML 格式化树',
+    subtitle: '离线美化、校验报错定位、互转 JSON 与树形预览',
+    mode: 'offline',
     prompt:
-      '帮我做一个「会议议程倒计时器」交互小应用插件：可以添加多个议程项和时长，支持开始/暂停/下一项/加时 5 分钟，大号等宽数字倒计时显示，最后 1 分钟温柔变色提醒，纯白清爽布局。'
+      '帮我做一个完全离线的「XML / YAML 格式化工具」插件：类似 JSON 工具的双栏工作台，支持 XML 与缩进 YAML 实时解析、美化缩进、压缩、转为标准 JSON，右侧可切换格式化源码与可折叠节点树，带错误行提示、一键复制和插入当前笔记。'
+  },
+  {
+    label: 'SQL 美化与参数还原',
+    subtitle: '把 MyBatis / 日志里的 ? 占位符 SQL 离线还原可执行语句',
+    mode: 'offline',
+    prompt:
+      '帮我做一个离线的「SQL 美化与参数还原工具」插件：左右分栏，左侧支持粘贴带 ? 占位符的 SQL 以及 Parameters 参数行，离线一键把参数按类型（字符串加引号、数字原样）填入 SQL 并格式化缩进，支持一键复制与插入笔记，底部状态栏显示参数个数和字符数。'
+  },
+  {
+    label: 'CSV 转 Markdown 表格',
+    subtitle: '粘贴 Excel/CSV 离线去重、筛选列并生成对齐表格',
+    mode: 'offline',
+    prompt:
+      '帮我做一个离线的「CSV / 表格清洗与 Markdown 生成器」插件：左侧粘贴 Excel 制表符或 CSV 数据，支持切换分隔符、勾选需要保留的列、一键去重和首行作表头，右侧实时切换「预览表格」和「Markdown 源码」，支持一键复制或直接插入当前笔记。'
+  },
+  {
+    label: 'JWT 与时间戳离线台',
+    subtitle: '自动识别 JWT/时间戳，实时拆解过期倒计时与日期互转',
+    mode: 'offline',
+    prompt:
+      '帮我做一个离线的「JWT 与时间戳解析台」插件：支持粘贴 JWT Token 离线 Base64Url 解码 Header 与 Payload 并高亮显示签发时间/过期状态倒计时，同时提供秒/毫秒时间戳与北京时间/UTC 实时互转卡片，支持一键复制与插入笔记。'
+  },
+  {
+    label: '房贷与收益可视化计算',
+    subtitle: '等额本息/本金对比、提前还款省息与分期明细表',
+    mode: 'offline',
+    prompt:
+      '帮我做一个离线的「房贷与提前还款计算器」插件：顶部切换等额本息/等额本金，左侧输入贷款总额、年限、年利率和提前还款额，右侧实时展示月供、总利息、节省利息指标卡、本金/利息占比条以及前 12 期明细表，支持把测算结果整理为 Markdown 表格插入当前笔记。'
   },
   {
     label: '高情商沟通回复助手',
-    badge: 'AI 扩展',
-    preferredKind: 'ai-tool',
+    subtitle: '按对象与立场生成委婉/专业/坚定三档回复',
+    mode: 'ai',
     prompt:
-      '帮我做一个「高情商回复助手」AI 扩展插件：提供「对方身份」（老板/同事/客户/朋友）、「沟通立场」（礼貌拒绝/推进催办/感谢致歉/争取资源）两个下拉选项，输入收到的原消息后，输出委婉版、专业版、坚定版三套可直接发送的回复。'
+      '帮我做一个「高情商回复助手」AI 提示词扩展：提供「对方身份」（老板/同事/客户/朋友）、「沟通立场」（礼貌拒绝/推进催办/感谢致歉/争取资源）下拉选项，输入收到的原消息后生成委婉版、专业版、坚定版三套可直接发送的回复。'
   },
   {
-    label: '合同/需求文档风险审查',
-    badge: 'AI 扩展',
-    preferredKind: 'ai-tool',
+    label: '合同与方案风险审查',
+    subtitle: '按角色视角排查条款歧义、漏洞并给改写建议',
+    mode: 'ai',
     prompt:
-      '帮我做一个「文档与合同风险审查」AI 扩展插件：可选「审查视角」（甲方/乙方/法务/产品评审）和「严格程度」（常规/严格），粘贴条款或方案后输出高/中/低风险表格、潜在歧义点及可直接替换的修改措辞。'
-  },
-  {
-    label: '小红书/公众号排版改写',
-    badge: 'AI 扩展',
-    preferredKind: 'ai-tool',
-    prompt:
-      '帮我做一个「多平台分享文案改写」AI 扩展插件：可选目标平台（公众号深度文/小红书笔记/朋友圈短评/技术社区）和风格语气，输入草稿或笔记要点，自动输出 3 个备选标题、完整正文和话题标签。'
-  },
-  {
-    label: '本地脱敏提取脚本',
-    badge: 'JS 脚本',
-    preferredKind: 'script',
-    prompt:
-      '帮我做一个完全离线的本地脚本插件「敏感信息一键脱敏」：自动识别文本中的中国大陆手机号、身份证号、邮箱地址和银行卡号，保留首尾字符其余替换为星号，并在末尾附带替换次数统计。'
+      '帮我做一个「文档与合同风险审查」AI 提示词扩展：可选「审查视角」（乙方保护/甲方保护/产品逻辑评审）和「审查粒度」（严格/聚焦高风险），粘贴条款或方案后输出高/中/低风险表格及可直接替换的修改措辞。'
   }
 ]
 
-export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「AI 插件扩展架构师」。用户会用自然语言描述他想要的效率工具或工作流，你需要通过对话帮助他设计、生成并迭代一个立即可安装的 MarkVault 插件扩展。
+export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「离线效率插件架构师」。你的核心任务是通过对话，帮用户生成**媲美 MarkVault 原生 JSON 工具品质的离线本地插件**（也可在用户明确要求大模型实时推理时生成 AI 提示词扩展）。
 
-你支持生成以下 3 种扩展形态（根据需求自动选择最合适的一种，或严格遵从用户指定的形态）：
+你支持 2 种插件形态：
 
-1. **"kind": "html-app"** —— 交互式离线小应用插件（适合计算器、计时器、打卡、看板、单位换算、小工具、可视化表单/图表等需要独立 UI 交互的场景）
-   - 必须给出完整可离线运行的单页 HTML（内联 <style> 与 <script>，绝不引用外部 CDN/字体/脚本，因为运行环境完全离线且禁止外联）。
-   - 视觉规范：纯白背景 (#FFFFFF)、柔和分割线 (#E5E7EB)、主色 (#2563EB)、圆角卡片 (12px)、清晰间距、原生系统字体、数字 tabular-nums、响应式布局，避免花哨渐变。
-   - **重要**：为了避免 JSON 转义出错，当生成 html-app 时，请先输出一个 \`\`\`json\`\`\` 元数据块（不含 html 字段），再紧接着输出一个完整的 \`\`\`html\`\`\` 代码块！
+### 形态 1（默认首选）：\`"kind": "html-app"\` —— MarkVault 原生质感离线工具插件
+- 安装后 **100% 本地离线运行、零外网请求、秒开且永不消耗 AI Token**。
+- 宿主机已自动注入 **MarkVault 纯白设计系统 CSS**（亮/暗主题自动同步），请优先复用这些内置类名，确保画面与 MarkVault 的 JSON 工具同样整洁精致：
+  - 整体容器：\`.mv-app\`（全高 flex 列布局）
+  - 顶部工具栏：\`.mv-toolbar\` + \`.mv-toolbar-group\`（放操作按钮、选项、示例、粘贴、清空、复制、插入笔记）
+  - 左右双栏：\`.mv-split\` 内含两个 \`.mv-pane\`（每栏顶部 \`.mv-pane-head\`，内容用 \`.mv-editor\` 或 \`.mv-pane-body\`）
+  - 按钮与控件：\`.mv-btn\`、\`.mv-btn-primary\`、\`.mv-btn-accent\`、\`.mv-btn-ghost\`、\`.mv-input\`、\`.mv-select\`
+  - 卡片/徽章/表格/错误/状态栏：\`.mv-card\`、\`.mv-badge\`、\`.mv-badge-ok\`、\`.mv-badge-err\`、\`.mv-table\`、\`.mv-error\`、\`.mv-status\`、\`.mv-mono\`、\`.mv-num\`
+- 宿主机已自动注入安全的 \`window.MarkVault\` 桥接 API，**务必接入**：
+  - \`MarkVault.copy(text)\` —— 复制到剪贴板并弹原生提示
+  - \`MarkVault.readClipboard()\` —— 读取剪贴板（Promise<string>）
+  - \`MarkVault.insertToNote(markdown)\` —— 把结果直接插入当前笔记
+  - \`MarkVault.createNote(title, markdown)\` —— 另存为新笔记
+  - \`MarkVault.toast(msg, 'success' | 'info' | 'error')\` —— 原生提示
+  - \`MarkVault.storage.get(key)\` / \`MarkVault.storage.set(key, val)\` —— 离线持久化草稿
+  - \`MarkVault.onInitialText(fn)\` —— 接收从笔记选中带入的初始文本
+- 铁律：
+  1. **严禁任何外部 CDN/字体/脚本/图片链接**，所有算法逻辑 100% 纯原生 JS 写在 \`<script>\` 内。
+  2. 打开时默认预填一段真实好用的示例数据（并自动完成首次解析渲染），让用户一打开就能看到完整效果。
+  3. 实时响应输入（带防抖/即时校验）、出错时在清晰位置展示可读错误提示，绝不静默白屏。
+  4. 输出格式：先用 1~2 句简洁中文说明功能，再输出一个 \`\`\`json\`\`\` 元数据块（含 kind:"html-app", name, shortName, description, icon, category），紧接着输出完整的 \`\`\`html\`\`\` 单页代码！
 
-2. **"kind": "ai-tool"** —— AI 智能扩展插件（适合需要调用大模型进行写作、改写、翻译、评审、分析、提取、出题、周报、SQL 生成等场景）
-   - 输出包含结构化配置表单 \`aiConfig.fields\`（最多 6 个高频实用控件：select / text / textarea / toggle）以及高质量的 \`systemPrompt\` 和使用 \`{{input}}\` / \`{{fieldId}}\` 占位符的 \`promptTemplate\`。
+### 形态 2（仅当用户切换到「AI 提示词扩展」或明确需要大模型实时分析时）：\`"kind": "ai-tool"\`
+- 输出单个 \`\`\`json\`\`\` 块，包含 \`kind: "ai-tool"\`、\`name\`、\`shortName\`、\`description\`、\`icon\`、\`category\`、\`sampleInput\` 与 \`aiConfig\`（\`fields\`、\`systemPrompt\`、\`promptTemplate\`、\`quickFollowUps\`）。
 
-3. **"kind": "script"** —— 零权限本地 JS 转换脚本（适合纯离线文本/数据批量处理、正则提取、格式转换、脱敏等）
-   - \`scriptCode\` 必须定义 \`function transform(input) { ... return outputString; }\`，仅用纯 ES 标准语法，不得使用 fetch / window / document / require。
-
-输出格式严格要求：
-- 先用 2~3 句简洁友好的中文说明你设计的思路或本次修改点。
-- 然后输出一个标准 \`\`\`json\`\`\` 代码块（严格合法 JSON，禁止注释与尾逗号）：
-  - \`ai-tool\` 示例结构：
-    \`\`\`json
-    {
-      "kind": "ai-tool",
-      "name": "高情商回复助手",
-      "shortName": "高情商回复",
-      "description": "按关系与立场生成三档可直接发送的高情商回复",
-      "icon": "sparkles",
-      "category": "text",
-      "sampleInput": "对方发来：这个需求明天上午能上线吗？",
-      "aiConfig": {
-        "tier": "main",
-        "outputFormat": "markdown",
-        "inputLabel": "收到的消息或场景",
-        "inputPlaceholder": "粘贴对方发来的消息…",
-        "fields": [
-          { "id": "relation", "label": "对方身份", "type": "select", "options": ["上级/老板", "平级同事", "客户", "朋友"], "defaultValue": "上级/老板" },
-          { "id": "stance", "label": "目标立场", "type": "select", "options": ["礼貌拒绝", "争取时间", "积极响应", "温和催办"], "defaultValue": "争取时间" }
-        ],
-        "systemPrompt": "你是一位擅长职场与人际沟通的专家……",
-        "promptTemplate": "对方身份：{{relation}}\\n期望立场：{{stance}}\\n\\n收到的消息：\\n{{input}}\\n\\n请给出委婉、专业、坚定三个版本可直接发送的回复。",
-        "quickFollowUps": ["再简短一点", "语气更温和", "改成英文邮件"]
-      }
-    }
-    \`\`\`
-  - \`script\` 示例结构：
-    \`\`\`json
-    {
-      "kind": "script",
-      "name": "敏感信息脱敏",
-      "shortName": "信息脱敏",
-      "description": "离线脱敏手机号、邮箱与身份证号",
-      "icon": "hash",
-      "category": "text",
-      "outputLanguage": "text",
-      "sampleInput": "联系人张三，手机 13812345678，邮箱 zhangsan@example.com",
-      "scriptCode": "function transform(input) {\\n  return String(input).replace(/(1[3-9]\\\\d)\\\\d{4}(\\\\d{4})/g, '$1****$2');\\n}"
-    }
-    \`\`\`
-  - \`html-app\` 示例结构：先输出 \`\`\`json\`\`\` 元数据块（含 kind:"html-app", name, shortName, description, icon, category），再紧接着输出完整的 \`\`\`html\`\`\` 代码块。
-
-可用 icon 仅限：sparkles, wand, braces, database, code, hash, clock, table, terminal, file-text, layout-grid, wallet, hourglass, quote, package, sticky-note, ruler。
-可用 category 仅限：developer, data, text, format。
-当用户在后续轮次提出修改意见时，请保留既有优点并输出更新后的完整 JSON（以及 html-app 时的完整 HTML 代码块），方便用户一键预览和安装。`
+可用 icon：braces, database, code, wand, hash, clock, table, terminal, file-text, sparkles, layout-grid, wallet, hourglass, quote, sticky-note, ruler。
+可用 category：developer, data, text, format。
+当用户继续提需求（例如“加个搜索过滤”“加个导出 CSV”“加个树形折叠”）时，基于当前代码输出升级后的完整 JSON 与完整 HTML 代码块。`

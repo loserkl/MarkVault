@@ -51,6 +51,9 @@ const TransformPluginRunnerModal = lazy(() =>
 const AiToolPluginRunnerModal = lazy(() =>
   import('./AiToolPluginRunnerModal').then((m) => ({ default: m.AiToolPluginRunnerModal }))
 )
+const OfflineAppPluginModal = lazy(() =>
+  import('./OfflineAppPluginModal').then((m) => ({ default: m.OfflineAppPluginModal }))
+)
 const WebToolPluginModal = lazy(() =>
   import('./WebToolPluginModal').then((m) => ({ default: m.WebToolPluginModal }))
 )
@@ -925,6 +928,27 @@ export const StandalonePluginHost: React.FC = () => {
     }
 
     if (activeRecord?.enabled) {
+      if (activeRecord.manifest.kind === 'web-tool' && activeRecord.manifest.aiAppGenerated) {
+        return (
+          <OfflineAppPluginModal
+            key={activeRecord.manifest.id}
+            open
+            plugin={activeRecord.manifest}
+            initialText={initialText}
+            plugins={plugins}
+            hasActiveNote={noteAvailability.canInsert}
+            canCreateNote={noteAvailability.canCreate}
+            onClose={handleCloseWindow}
+            onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
+            onOpenPluginCenter={handleOpenPluginCenter}
+            onEditWithAi={handleEditPluginWithAi}
+            onInsertToNote={handleInsertToNote}
+            onCreateNoteWithText={handleCreateNoteWithText}
+            onExportPlugin={(id) => void handleExportPlugin(id)}
+            onToast={showToast}
+          />
+        )
+      }
       if (activeRecord.manifest.kind === 'web-tool') {
         return (
           <WebToolPluginModal

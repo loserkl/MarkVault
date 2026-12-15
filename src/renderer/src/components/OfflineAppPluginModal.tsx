@@ -1,0 +1,170 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { AlertCircle, Download, RotateCw, Sparkles } from 'lucide-react'
+import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import { useOfflineAppBridge } from '../hooks/useOfflineAppBridge'
+import { Button, PluginSheet } from '../ui'
+import { PluginIcon } from './PluginIcon'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+
+interface OfflineAppPluginModalProps {
+  open: boolean
+  plugin: PluginManifest | null
+  initialText?: string | null
+  plugins?: InstalledPluginRecord[]
+  hasActiveNote?: boolean
+  canCreateNote?: boolean
+  onClose: () => void
+  onSwitchPlugin?: (pluginId: string) => void
+  onOpenPluginCenter?: () => void
+  onEditWithAi?: (manifest: PluginManifest) => void
+  onInsertToNote?: (markdown: string) => void | Promise<boolean | void>
+  onCreateNoteWithText?: (title: string, markdown: string) => void | Promise<boolean | void>
+  onExportPlugin?: (pluginId: string) => void
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+/**
+ * Native MarkVault tool shell for AI-generated 100% offline plugins.
+ * Renders cleanly like built-in JSON Workbench — zero browser URL bar, instant 0ms launch,
+ * strict offline CSP sandbox, and full `window.MarkVault` note/clipboard/storage integration.
+ */
+export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
+  open,
+  plugin,
+  initialText,
+  plugins,
+  hasActiveNote = false,
+  canCreateNote = false,
+  onClose,
+  onSwitchPlugin,
+  onOpenPluginCenter,
+  onEditWithAi,
+  onInsertToNote,
+  onCreateNoteWithText,
+  onExportPlugin,
+  onToast
+}) => {
+  const [hasHtml, setHasHtml] = useState<boolean>(true)
+  const [loading, setLoading] = useState(true)
+  const [reloadSeq, setReloadSeq] = useState(0)
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+
+  const checkHtml = useCallback(async () => {
+    if (!plugin?.id) return
+    setLoading(true)
+    try {
+      const src = await window.api.readAiHtmlAppSource(plugin.id)
+      setHasHtml(Boolean(src?.trim()))
+      setReloadSeq((n) => n + 1)
+    } catch {
+      setHasHtml(false)
+    } finally {
+      setLoading(false)
+    }
+  }, [plugin?.id])
+
+  useEffect(() => {
+    if (!open || !plugin?.id) return
+    void checkHtml()
+    const offChanged = window.api?.onPluginsChanged?.(() => {
+      void checkHtml()
+    })
+    return () => {
+      offChanged?.()
+    }
+  }, [checkHtml, open, plugin?.id])
+
+  const { theme } = useOfflineAppBridge(iframeRef, {
+    pluginId: plugin?.id ?? 'offline-app',
+    initialText,
+    onInsertToNote: hasActiveNote ? onInsertToNote : undefined,
+    onCreateNoteWithText: canCreateNote ? onCreateNoteWithText : undefined,
+    onToast
+  })
+
+  if (!open || !plugin) return null
+
+  const frameUrl = `mv-offline-app://installed/${encodeURIComponent(plugin.id)}?theme=${theme}&v=${reloadSeq}`
+
+  return (
+    <PluginSheet
+      pluginId={plugin.id}
+      open={open}
+      title={plugin.name}
+      icon={<PluginIcon icon={plugin.icon} className="w-4 h-4 text-accent" />}
+      closeOnBackdrop={false}
+      preventEscInEditable
+      maximizable
+      headerExtra={
+        <div className="flex items-center gap-1.5 min-w-0">
+          <PluginQuickSwitcher
+            plugins={plugins}
+            activeId={plugin.id}
+            compact
+            onSwitchPlugin={onSwitchPlugin}
+            onOpenPluginCenter={onOpenPluginCenter}
+          />
+          {onEditWithAi && (
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              onClick={() => onEditWithAi(plugin)}
+              title="回到 AI 造插件工坊，用对话继续增加功能或优化界面"
+            >
+              AI 升级
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="plain"
+            icon={<RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => setReloadSeq((n) => n + 1)}
+            title="重置工具状态"
+          >
+            重置
+          </Button>
+          {onExportPlugin && (
+            <Button
+              size="xs"
+              variant="plain"
+              icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => onExportPlugin(plugin.id)}
+              title="导出插件配置"
+            >
+              导出
+            </Button>
+          )}
+        </div>
+      }
+      onClose={onClose}
+    >
+      <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+        {loading && reloadSeq === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
+            正在加载离线工具…
+          </div>
+        ) : !hasHtml ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <AlertCircle className="w-7 h-7 text-warning" strokeWidth={1.75} />
+            <div className="text-body font-medium text-primary">未找到该离线插件的本地源码文件</div>
+            {onEditWithAi && (
+              <Button size="sm" variant="primary" onClick={() => onEditWithAi(plugin)}>
+                在 AI 工坊重新生成
+              </Button>
+            )}
+          </div>
+        ) : (
+          <iframe
+            ref={iframeRef}
+            key={`${plugin.id}:${reloadSeq}`}
+            title={plugin.name}
+            sandbox="allow-scripts allow-forms allow-downloads"
+            src={frameUrl}
+            className="flex-1 w-full h-full border-0 bg-window"
+          />
+        )}
+      </div>
+    </PluginSheet>
+  )
+}

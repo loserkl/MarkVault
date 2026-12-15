@@ -904,6 +904,8 @@ export const api = {
     ipcRenderer.invoke('plugins:install-ai-html-app', params),
   readAiHtmlAppSource: (pluginId: string): Promise<string | null> =>
     ipcRenderer.invoke('plugins:read-ai-html-app-source', pluginId),
+  stageOfflineAppPreview: (htmlSource: string): Promise<string> =>
+    ipcRenderer.invoke('plugins:stage-offline-preview', htmlSource),
   installPluginFromUrl: (
     url: string
   ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>

@@ -162,6 +162,10 @@ import {
   writeSystemClipboardText
 } from './plugins/clipboardWrite'
 import { OcrSessionStore } from './plugins/ocrSessionStore'
+import {
+  buildOfflineAppDocument,
+  OFFLINE_AI_APP_CSP
+} from '../shared/ai/aiPluginRuntime'
 import { LOCAL_WEB_SCHEME, resolveLocalHtmlTargetInput } from './plugins/localHtmlProtocol'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
@@ -285,8 +289,17 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
       stream: true
     }
+  },
+  {
+    scheme: 'mv-offline-app',
+    privileges: {
+      standard: true,
+      secure: true
+    }
   }
 ])
+
+const offlineAppPreviewCache = new Map<string, string>()
 
 let mainWindow: BrowserWindow | null = null
 let hasCreatedMainWindowOnce = false
@@ -806,6 +819,12 @@ function isAllowedWebToolSubframe(
   if (event.isMainFrame) return false
   try {
     const parsed = new URL(event.url)
+    if (
+      parsed.protocol === 'mv-offline-app:' &&
+      (parsed.host === 'installed' || parsed.host === 'preview')
+    ) {
+      return true
+    }
     if (parsed.origin === 'null') return false
     const allowed = pluginStore?.getAllowedWebToolOrigins()
     return Boolean(allowed && allowed.has(parsed.origin))
@@ -1175,7 +1194,8 @@ function clearWebToolIdleTimer(entry: StandalonePluginWindowEntry): void {
 
 function isWebToolPlugin(pluginId: string): boolean {
   if (!pluginId || pluginId === WARM_STANDBY_PLUGIN_ID || pluginId === '__plugin-center__') return false
-  return pluginStore?.getPluginManifest(pluginId)?.kind === 'web-tool'
+  const manifest = pluginStore?.getPluginManifest(pluginId)
+  return manifest?.kind === 'web-tool' && !manifest.aiAppGenerated
 }
 
 function isWebToolEntry(entry: StandalonePluginWindowEntry): boolean {
@@ -7150,6 +7170,16 @@ function registerIpcHandlers(): void {
   handle('plugins:read-ai-html-app-source', (_e, pluginId: string) =>
     pluginStore.readAiHtmlAppSource(typeof pluginId === 'string' ? pluginId : '')
   )
+  handle('plugins:stage-offline-preview', (_e, htmlSource: string) => {
+    const html = typeof htmlSource === 'string' ? htmlSource.slice(0, 320 * 1024) : ''
+    const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    offlineAppPreviewCache.set(token, html)
+    if (offlineAppPreviewCache.size > 6) {
+      const oldest = offlineAppPreviewCache.keys().next().value
+      if (oldest) offlineAppPreviewCache.delete(oldest)
+    }
+    return token
+  })
   handle('plugins:install-url', async (_e, url: string) => {
     const installed = await pluginStore.installFromUrl(url)
     publishPluginCatalogChange()
@@ -9886,6 +9916,39 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = getNativeThemeSource(initialTheme)
   nativeTheme.on('updated', () => {
     if (configStore.getAppConfig().theme === 'system') updateWindowThemeBackgrounds('system')
+  })
+
+  // Serve AI-generated 100% offline plugins & studio previews on an isolated scheme with its own strict offline CSP
+  // so inline plugin scripts run cleanly while keeping MarkVault's parent renderer locked to `script-src 'self'`.
+  protocol.handle('mv-offline-app', (request) => {
+    try {
+      if (request.method !== 'GET') return new Response('Method Not Allowed', { status: 405 })
+      const url = new URL(request.url)
+      const theme = url.searchParams.get('theme') === 'dark' ? 'dark' : 'light'
+      const rawId = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
+      let rawHtml: string | null = null
+      if (url.host === 'installed') {
+        rawHtml = pluginStore?.readAiHtmlAppSource(rawId) ?? null
+      } else if (url.host === 'preview') {
+        rawHtml = offlineAppPreviewCache.get(rawId) ?? null
+      } else {
+        return new Response('Forbidden', { status: 403 })
+      }
+      if (!rawHtml) {
+        return new Response('Not Found', { status: 404 })
+      }
+      const doc = buildOfflineAppDocument(rawHtml, { theme })
+      return new Response(doc, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': OFFLINE_AI_APP_CSP
+        }
+      })
+    } catch {
+      return new Response('Internal Error', { status: 500 })
+    }
   })
 
   // Serve active capture frames and disk-backed screenshot history zero-copy via capture-frame://

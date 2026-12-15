@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Braces,
   Check,
   Code2,
   ExternalLink,
-  Layers,
   Play,
   Plus,
   RotateCcw,
@@ -11,8 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Wand2,
-  Wrench
+  Wand2
 } from 'lucide-react'
 import type {
   AiChatMessage,
@@ -25,12 +24,11 @@ import type {
 import {
   AI_EXTENSION_BUILDER_SYSTEM_PROMPT,
   AI_EXTENSION_STARTERS,
-  injectOfflineCspIntoHtml,
   parseAiGeneratedExtension,
   renderAiPluginPrompt,
-  type AiGeneratedExtensionDraft,
-  type AiGeneratedExtensionKind
+  type AiGeneratedExtensionDraft
 } from '@shared/ai/aiPluginRuntime'
+import { useOfflineAppBridge } from '../../hooks/useOfflineAppBridge'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
 import { executeSandboxedScriptPlugin } from '../../utils/pluginRuntime'
 import {
@@ -46,6 +44,8 @@ import { AiModelSwitcher } from './AiModelSwitcher'
 import { PluginIcon } from '../PluginIcon'
 import { SplitPane } from '../workbench/SplitPane'
 
+type BuilderGoalMode = 'offline' | 'ai'
+
 interface BuilderTurn {
   id: string
   role: 'user' | 'assistant'
@@ -59,6 +59,7 @@ interface AiPluginBuilderPanelProps {
   editingManifest?: PluginManifest | null
   editingHtmlSource?: string | null
   onClearEditing?: () => void
+  onSwitchManualMode?: (mode: 'transform' | 'web-tool' | 'local-html') => void
   onInstallManifest: (manifest: PluginManifest) => Promise<boolean | void>
   onInstallAiHtmlApp?: (manifest: PluginManifest, htmlSource: string) => Promise<boolean | void>
   onOpenPlugin: (pluginId: string) => void
@@ -66,42 +67,38 @@ interface AiPluginBuilderPanelProps {
 }
 
 const ICON_OPTIONS: Array<{ value: PluginIconName; label: string }> = [
-  { value: 'sparkles', label: '星光 Sparkles' },
-  { value: 'wand', label: '魔棒 Wand' },
-  { value: 'layout-grid', label: '应用 Grid' },
-  { value: 'code', label: '代码 Code' },
-  { value: 'braces', label: 'JSON Braces' },
-  { value: 'database', label: '数据 Database' },
-  { value: 'table', label: '表格 Table' },
-  { value: 'file-text', label: '文档 Document' },
-  { value: 'quote', label: '引用 Quote' },
-  { value: 'clock', label: '计时 Clock' },
-  { value: 'hourglass', label: '倒计时 Hourglass' },
-  { value: 'wallet', label: '账本 Wallet' },
-  { value: 'hash', label: '脚本 Hash' },
-  { value: 'terminal', label: '终端 Terminal' },
-  { value: 'ruler', label: '标尺 Ruler' },
-  { value: 'sticky-note', label: '便签 Sticky' }
+  { value: 'braces', label: 'JSON / 代码' },
+  { value: 'database', label: 'SQL / 数据' },
+  { value: 'table', label: '表格 / CSV' },
+  { value: 'clock', label: '时间 / 计时' },
+  { value: 'wallet', label: '计算 / 财务' },
+  { value: 'code', label: '开发工具' },
+  { value: 'sparkles', label: 'AI 智能' },
+  { value: 'wand', label: '文本处理' },
+  { value: 'file-text', label: '文档审查' },
+  { value: 'quote', label: '沟通写作' },
+  { value: 'layout-grid', label: '工作台' },
+  { value: 'hash', label: '脚本哈希' }
 ]
 
 const CATEGORY_OPTIONS: Array<{ value: PluginCategory; label: string }> = [
-  { value: 'text', label: '文本处理' },
-  { value: 'format', label: '效率格式' },
-  { value: 'data', label: '数据处理' },
-  { value: 'developer', label: '开发工具' }
+  { value: 'developer', label: '开发' },
+  { value: 'data', label: '数据' },
+  { value: 'text', label: '文本' },
+  { value: 'format', label: '效率' }
 ]
 
 const TIER_OPTIONS: Array<{ value: AiModelTier; label: string }> = [
-  { value: 'main', label: '主力对话模型' },
-  { value: 'fast', label: '快速轻量模型' },
-  { value: 'reasoning', label: '深度推理模型' }
+  { value: 'main', label: '主力模型' },
+  { value: 'fast', label: '快速模型' },
+  { value: 'reasoning', label: '深度推理' }
 ]
 
 function stripCodeFencesForChatDisplay(raw: string): string {
-  const withoutBlocks = raw
+  const cleaned = raw
     .replace(/```(?:json|html|markvault-plugin|javascript|js)?\s*\n[\s\S]*?```/gi, '')
     .trim()
-  return withoutBlocks || '已根据你的需求生成扩展方案，请在右侧实时试跑或继续提出修改意见。'
+  return cleaned || '已生成插件，可直接在右侧交互试跑，或继续提修改意见。'
 }
 
 function buildDraftFromExisting(
@@ -133,23 +130,11 @@ function buildDraftFromExisting(
   return null
 }
 
-function extensionKindLabel(kind: AiGeneratedExtensionKind): { label: string; cls: string } {
-  if (kind === 'html-app') {
-    return { label: '交互小应用', cls: 'bg-accent-soft text-accent' }
-  }
-  if (kind === 'script') {
-    return {
-      label: 'JS 沙箱脚本',
-      cls: 'bg-[var(--mv-fill-important-soft)] text-[var(--mv-fill-important)]'
-    }
-  }
-  return { label: 'AI 智能扩展', cls: 'bg-success-soft text-success' }
-}
-
 export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   editingManifest,
   editingHtmlSource,
   onClearEditing,
+  onSwitchManualMode,
   onInstallManifest,
   onInstallAiHtmlApp,
   onOpenPlugin,
@@ -157,7 +142,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 }) => {
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
   const [sessionModel, setSessionModel] = useState<{ profileId: string; model: string } | null>(null)
-  const [preferredKind, setPreferredKind] = useState<'auto' | AiGeneratedExtensionKind>('auto')
+  const [goalMode, setGoalMode] = useState<BuilderGoalMode>('offline')
   const [turns, setTurns] = useState<BuilderTurn[]>([])
   const [composer, setComposer] = useState('')
   const [streaming, setStreaming] = useState(false)
@@ -171,20 +156,27 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [installing, setInstalling] = useState(false)
   const [installedId, setInstalledId] = useState<string | null>(null)
 
-  // Live Test Bench state
+  // Live preview / test state
   const [testInput, setTestInput] = useState('')
   const [testFields, setTestFields] = useState<Record<string, string | boolean>>({})
   const [testOutput, setTestOutput] = useState('')
   const [testRunning, setTestRunning] = useState(false)
   const [testError, setTestError] = useState('')
   const [iframeRefreshKey, setIframeRefreshKey] = useState(0)
+  const [previewFrameUrl, setPreviewFrameUrl] = useState('')
 
   const streamRef = useRef<RunningAiStreamHandle | null>(null)
   const testStreamRef = useRef<RunningAiStreamHandle | null>(null)
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
-  const lastEditIdRef = useRef<string | null>(null)
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const lastEditSigRef = useRef<string | null>(null)
 
   const configured = isAiConfigured(aiConfig)
+
+  const { theme } = useOfflineAppBridge(previewIframeRef, {
+    pluginId: draft?.manifest.id ?? 'preview-draft',
+    onToast
+  })
 
   useEffect(() => {
     let alive = true
@@ -200,26 +192,26 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     }
   }, [])
 
-  // Sync incoming editingManifest when user clicks "AI 改造"
+  // Hydrate when opening "AI 升级 / AI 对话改造" on an installed plugin
   useEffect(() => {
     if (!editingManifest) {
-      lastEditIdRef.current = null
+      lastEditSigRef.current = null
       return
     }
     const sig = `${editingManifest.id}:${editingHtmlSource?.length ?? 0}`
-    if (lastEditIdRef.current === sig) return
-    lastEditIdRef.current = sig
+    if (lastEditSigRef.current === sig) return
+    lastEditSigRef.current = sig
     const loaded = buildDraftFromExisting(editingManifest, editingHtmlSource)
     if (loaded) {
       setDraft(loaded)
-      setPreferredKind(loaded.extensionKind)
+      setGoalMode(loaded.extensionKind === 'ai-tool' ? 'ai' : 'offline')
       setPreviewTab('try')
       setInstalledId(null)
       setTurns([
         {
           id: `edit-init-${Date.now()}`,
           role: 'assistant',
-          text: `已载入现有扩展「${editingManifest.name}」。告诉我你想怎样改进它的功能、表单选项、提示词或界面样式，我会保留原插件并直接迭代更新。`,
+          text: `已载入「${editingManifest.name}」。直接说出你想增加的功能或调整的界面细节，我会保留现有能力并在右侧实时更新预览。`,
           rawContent: '',
           parsedDraft: loaded
         }
@@ -227,13 +219,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     }
   }, [editingHtmlSource, editingManifest])
 
-  // Sync test bench defaults whenever draft changes
   useEffect(() => {
     if (!draft) return
     setTestInput(draft.manifest.sampleInput ?? '')
     const initFields: Record<string, string | boolean> = {}
     for (const f of draft.manifest.aiConfig?.fields ?? []) {
-      initFields[f.id] = f.type === 'toggle' ? f.defaultValue === 'true' : f.defaultValue ?? f.options?.[0] ?? ''
+      initFields[f.id] =
+        f.type === 'toggle' ? f.defaultValue === 'true' : f.defaultValue ?? f.options?.[0] ?? ''
     }
     setTestFields(initFields)
     setTestOutput('')
@@ -260,7 +252,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   }, [])
 
   const sendMessage = useCallback(
-    (rawText: string, explicitKind?: 'auto' | AiGeneratedExtensionKind) => {
+    (rawText: string, explicitMode?: BuilderGoalMode) => {
       const prompt = rawText.trim()
       if (!prompt || streaming) return
       if (!configured) {
@@ -269,7 +261,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         return
       }
 
-      const modeChoice = explicitKind ?? preferredKind
+      const mode = explicitMode ?? goalMode
       setBuilderError('')
       setInstalledId(null)
       setComposer('')
@@ -289,7 +281,6 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         { role: 'system', content: AI_EXTENSION_BUILDER_SYSTEM_PROMPT }
       ]
 
-      // If iterating on an existing draft (especially when loaded via "AI 改造"), provide current manifest as context
       if (draft) {
         const snapshotMeta = JSON.stringify(
           {
@@ -308,29 +299,24 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           2
         )
         const htmlBlock = draft.htmlSource
-          ? `\n\n当前 HTML 源码：\n\`\`\`html\n${draft.htmlSource.slice(0, 28000)}\n\`\`\``
+          ? `\n\n当前离线插件 HTML 源码：\n\`\`\`html\n${draft.htmlSource.slice(0, 32000)}\n\`\`\``
           : ''
         messages.push({
           role: 'system',
-          content: `当前已有待迭代的插件草稿，请在此基础上按用户的新要求输出更新后的完整方案：\n\`\`\`json\n${snapshotMeta}\n\`\`\`${htmlBlock}`
+          content: `当前已有插件草稿，请在此基础上按用户的新要求升级并输出更新后的完整方案：\n\`\`\`json\n${snapshotMeta}\n\`\`\`${htmlBlock}`
         })
       }
 
-      // Append recent conversational turns (up to last 6 turns to stay token-efficient)
       const recent = nextTurns.slice(-6)
       for (let i = 0; i < recent.length; i++) {
         const t = recent[i]
         if (!t.rawContent) continue
         if (i === recent.length - 1 && t.role === 'user') {
-          const kindHint =
-            modeChoice === 'html-app'
-              ? '\n\n（请生成 kind: "html-app" 的离线交互式单页小应用插件，确保样式纯白极简精致、功能完整可交互、零外部依赖。）'
-              : modeChoice === 'ai-tool'
-                ? '\n\n（请生成 kind: "ai-tool" 的 AI 智能扩展插件，包含实用表单项 fields、高质量 systemPrompt 与 promptTemplate。）'
-                : modeChoice === 'script'
-                  ? '\n\n（请生成 kind: "script" 的零权限本地 JS 转换脚本插件，提供 function transform(input) 与示例输入。）'
-                  : ''
-          messages.push({ role: 'user', content: `${t.rawContent}${kindHint}` })
+          const modeHint =
+            mode === 'offline'
+              ? '\n\n（请生成 kind: "html-app" 的 100% 离线工具插件：使用内置 .mv-app / .mv-toolbar / .mv-split / .mv-pane / .mv-btn / .mv-editor / .mv-status 类名，像 MarkVault 内置 JSON 工具一样纯白精致、自带示例数据、支持实时解析校验，并接入 window.MarkVault.copy / readClipboard / insertToNote / storage。）'
+              : '\n\n（请生成 kind: "ai-tool" 的 AI 提示词扩展，包含实用参数表单 fields、高质量 systemPrompt 与 promptTemplate。）'
+          messages.push({ role: 'user', content: `${t.rawContent}${modeHint}` })
         } else {
           messages.push({
             role: t.role,
@@ -340,13 +326,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       }
 
       let acc = ''
-      const handle = aiClient.runStream({
+      streamRef.current = aiClient.runStream({
         capability: 'plugin.ai-builder',
         tier: 'main',
         profileId: sessionModel?.profileId,
         model: sessionModel?.model,
         messages,
-        temperature: 0.4,
+        temperature: 0.35,
         handlers: {
           onDelta: (delta) => {
             acc += delta
@@ -369,7 +355,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             if (parsed.ok) {
               setDraft(parsed.draft)
               setPreviewTab('try')
-              onToast?.(`已生成扩展方案「${parsed.draft.manifest.name}」，右侧可立即试跑`, 'success')
+              onToast?.(`已生成「${parsed.draft.manifest.name}」，可在右侧直接试跑`, 'success')
             } else {
               setBuilderError(parsed.error)
             }
@@ -385,9 +371,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           }
         }
       })
-      streamRef.current = handle
     },
-    [configured, draft, editingManifest?.id, onToast, preferredKind, sessionModel, streaming, turns]
+    [configured, draft, editingManifest?.id, goalMode, onToast, sessionModel, streaming, turns]
   )
 
   const handleRunTestBench = useCallback(async () => {
@@ -397,11 +382,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       setTestRunning(true)
       try {
         const res = await executeSandboxedScriptPlugin(draft.manifest.scriptCode ?? '', testInput)
-        if (res.ok) {
-          setTestOutput(res.output)
-        } else {
-          setTestError(res.error || '脚本执行失败')
-        }
+        if (res.ok) setTestOutput(res.output)
+        else setTestError(res.error || '执行失败')
       } catch (err) {
         setTestError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -412,7 +394,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
     if (draft.extensionKind === 'ai-tool' && draft.manifest.aiConfig) {
       if (!configured) {
-        setTestError('尚未配置 AI 模型，无法试跑 AI 扩展。')
+        setTestError('尚未配置 AI 模型，无法试跑。')
         return
       }
       testStreamRef.current?.abort()
@@ -457,7 +439,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         let ok = false
         if (draft.extensionKind === 'html-app') {
           if (!draft.htmlSource?.trim()) {
-            onToast?.('HTML 应用源码为空，无法安装', 'error')
+            onToast?.('离线插件源码为空，无法安装', 'error')
             return
           }
           if (onInstallAiHtmlApp) {
@@ -479,7 +461,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           }
         }
       } catch (err) {
-        onToast?.(err instanceof Error ? err.message : '安装扩展失败', 'error')
+        onToast?.(err instanceof Error ? err.message : '安装插件失败', 'error')
       } finally {
         setInstalling(false)
       }
@@ -503,12 +485,33 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setInstalledId(null)
   }
 
-  const safeIframeSrcDoc = useMemo(() => {
-    if (draft?.extensionKind !== 'html-app' || !draft.htmlSource) return ''
-    return injectOfflineCspIntoHtml(draft.htmlSource)
-  }, [draft])
+  const visibleStarters = useMemo(
+    () => AI_EXTENSION_STARTERS.filter((s) => s.mode === goalMode),
+    [goalMode]
+  )
 
-  const kindBadge = draft ? extensionKindLabel(draft.extensionKind) : null
+  useEffect(() => {
+    if (draft?.extensionKind !== 'html-app' || !draft.htmlSource) {
+      setPreviewFrameUrl('')
+      return
+    }
+    let alive = true
+    void window.api
+      ?.stageOfflineAppPreview?.(draft.htmlSource)
+      .then((token) => {
+        if (alive && token) {
+          setPreviewFrameUrl(
+            `mv-offline-app://preview/${encodeURIComponent(token)}?theme=${theme}&v=${iframeRefreshKey}`
+          )
+        }
+      })
+      .catch(() => {
+        if (alive) setPreviewFrameUrl('')
+      })
+    return () => {
+      alive = false
+    }
+  }, [draft?.extensionKind, draft?.htmlSource, iframeRefreshKey, theme])
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
@@ -517,17 +520,15 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         className="flex-1 min-h-0"
         first={
           <div className="h-full flex flex-col min-h-0 bg-window">
-            {/* Builder top bar */}
-            <div className="shrink-0 px-4 py-2 border-b border-hairline bg-sidebar/40 flex flex-wrap items-center justify-between gap-2">
-              <SegmentedControl<'auto' | AiGeneratedExtensionKind>
+            {/* Single calm header strip */}
+            <div className="shrink-0 px-4 py-2 border-b border-hairline flex items-center justify-between gap-2">
+              <SegmentedControl<BuilderGoalMode>
                 size="sm"
-                value={preferredKind}
-                onChange={setPreferredKind}
+                value={goalMode}
+                onChange={setGoalMode}
                 options={[
-                  { value: 'auto', label: '智能匹配' },
-                  { value: 'html-app', label: '交互应用' },
-                  { value: 'ai-tool', label: 'AI 扩展' },
-                  { value: 'script', label: 'JS 脚本' }
+                  { value: 'offline', label: '离线工具插件' },
+                  { value: 'ai', label: 'AI 提示词扩展' }
                 ]}
               />
               <div className="flex items-center gap-1.5">
@@ -545,7 +546,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     }}
                     onOpenSettings={() => {
                       void window.api?.openHomeWindow?.()
-                      onToast?.('请在主窗口「设置 → AI 模型」中管理模型档案', 'info')
+                      onToast?.('请在主窗口「设置 → AI 模型」中管理模型', 'info')
                     }}
                   />
                 )}
@@ -556,17 +557,16 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={handleResetBuilder}
                   >
-                    新建对话
+                    重来
                   </Button>
                 )}
               </div>
             </div>
 
-            {/* Editing banner */}
             {editingManifest && (
-              <div className="shrink-0 px-4 py-2 border-b border-hairline bg-accent-soft/40 flex items-center justify-between gap-2 text-caption">
+              <div className="shrink-0 px-4 py-1.5 border-b border-hairline bg-accent-soft/40 flex items-center justify-between gap-2 text-caption">
                 <span className="text-primary truncate">
-                  正在迭代改造现有扩展：<strong>{editingManifest.name}</strong>
+                  升级现有插件：<strong>{editingManifest.name}</strong>
                 </span>
                 <Button size="xs" variant="plain" onClick={handleResetBuilder}>
                   改为新建
@@ -574,61 +574,55 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
               </div>
             )}
 
-            {/* Chat history or starter inspiration */}
+            {/* Chat stream or focused starter list */}
             <div
               ref={chatScrollRef}
               className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-3"
             >
               {turns.length === 0 ? (
                 <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 text-headline font-semibold text-primary">
-                      <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
-                      <span>和 AI 对话，定制你的专属插件扩展</span>
+                  <div className="space-y-1">
+                    <div className="text-headline font-semibold text-primary">
+                      {goalMode === 'offline'
+                        ? '像 JSON 工具一样，用对话做出离线插件'
+                        : '用对话定制专属 AI 提示词扩展'}
                     </div>
                     <p className="text-caption text-secondary leading-relaxed">
-                      描述你想要的工具（如计算器、计时器、周报器、审查助手或批量清洗脚本），AI 会自动生成完整扩展并在右侧实时试跑，支持多轮对话微调后一键安装到工作台。
+                      {goalMode === 'offline'
+                        ? 'AI 帮你写出完整界面与本地算法，安装后断网秒开、不再消耗 Token，支持复制、粘贴与一键插入笔记。'
+                        : 'AI 自动生成参数表单与提示词模板，每次使用时调用模型流式处理，适合周报、翻译、审查等场景。'}
                     </p>
                   </div>
 
                   {!configured && (
-                    <div className="rounded-xl border border-warning/40 bg-warning-soft/40 px-3.5 py-2.5 text-caption text-primary leading-relaxed">
-                      尚未连接 AI 模型：请先在主窗口「设置 → AI 模型」接入云端 API 或一键检测本机 Ollama，即可开始对话生成扩展。
+                    <div className="rounded-xl border border-warning/40 bg-warning-soft/40 px-3.5 py-2.5 text-caption text-primary">
+                      请先前往主窗口「设置 → AI 模型」连接云端模型或本机 Ollama，即可对话生成插件。
                     </div>
                   )}
 
-                  <div className="space-y-2">
-                    <div className="text-caption font-medium text-tertiary">点一个灵感快速体验</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {AI_EXTENSION_STARTERS.map((starter) => (
-                        <button
-                          key={starter.label}
-                          type="button"
-                          data-composite-row
-                          onClick={() => {
-                            setPreferredKind(starter.preferredKind)
-                            if (configured) {
-                              sendMessage(starter.prompt, starter.preferredKind)
-                            } else {
-                              setComposer(starter.prompt)
-                            }
-                          }}
-                          className="text-left rounded-xl border border-separator bg-window hover:border-accent/50 hover:bg-sidebar/40 px-3 py-2.5 transition-colors space-y-1"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-footnote font-medium text-primary truncate">
-                              {starter.label}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded-md bg-subtle text-tertiary text-caption shrink-0">
-                              {starter.badge}
-                            </span>
-                          </div>
-                          <p className="text-caption text-tertiary line-clamp-2 leading-snug">
-                            {starter.prompt}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {visibleStarters.map((starter) => (
+                      <button
+                        key={starter.label}
+                        type="button"
+                        data-composite-row
+                        onClick={() => {
+                          if (configured) {
+                            sendMessage(starter.prompt, starter.mode)
+                          } else {
+                            setComposer(starter.prompt)
+                          }
+                        }}
+                        className="text-left rounded-xl border border-separator bg-window hover:border-accent/50 hover:bg-sidebar/40 px-3 py-2.5 transition-colors space-y-1"
+                      >
+                        <div className="text-footnote font-medium text-primary truncate">
+                          {starter.label}
+                        </div>
+                        <p className="text-caption text-tertiary line-clamp-2 leading-snug">
+                          {starter.subtitle}
+                        </p>
+                      </button>
+                    ))}
                   </div>
                 </div>
               ) : (
@@ -639,19 +633,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       className={`flex ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
-                        className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-footnote leading-relaxed space-y-2 select-text ${
+                        className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-footnote leading-relaxed space-y-1.5 select-text ${
                           turn.role === 'user'
                             ? 'bg-accent-soft/80 text-primary'
-                            : 'border border-separator bg-sidebar/40 text-primary'
+                            : 'border border-separator bg-sidebar/30 text-primary'
                         }`}
                       >
                         <div className="whitespace-pre-wrap break-words">{turn.text}</div>
                         {turn.parsedDraft && (
-                          <div className="flex items-center gap-1.5 pt-1 text-caption text-success font-medium">
+                          <div className="flex items-center gap-1.5 pt-0.5 text-caption text-success font-medium">
                             <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                             <span>
-                              已生成「{turn.parsedDraft.manifest.name}」（
-                              {extensionKindLabel(turn.parsedDraft.extensionKind).label}）
+                              已更新右侧预览：{turn.parsedDraft.manifest.name}
                             </span>
                           </div>
                         )}
@@ -663,15 +656,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   ))}
                   {streaming && (
                     <div className="flex justify-start">
-                      <div className="max-w-[90%] rounded-xl border border-separator bg-sidebar/40 px-3.5 py-2.5 text-footnote text-secondary space-y-1.5">
-                        <div className="flex items-center gap-2 text-caption text-accent font-medium">
+                      <div className="max-w-[90%] rounded-xl border border-separator bg-sidebar/30 px-3.5 py-2.5 text-caption text-secondary space-y-1">
+                        <div className="flex items-center gap-1.5 text-accent font-medium">
                           <Sparkles className="w-3.5 h-3.5 animate-pulse" strokeWidth={1.75} />
-                          <span>正在设计并生成插件扩展代码…</span>
+                          <span>正在编写插件界面与离线逻辑…</span>
                         </div>
                         {streamingPreviewText && (
-                          <div className="text-caption text-secondary whitespace-pre-wrap break-words">
-                            {streamingPreviewText}
-                          </div>
+                          <div className="whitespace-pre-wrap break-words">{streamingPreviewText}</div>
                         )}
                       </div>
                     </div>
@@ -685,14 +676,12 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
               )}
             </div>
 
-            {/* Quick follow-up chips once a draft exists */}
+            {/* Quick refinement chips after draft exists */}
             {draft && !streaming && (
               <div className="shrink-0 px-4 pt-2 flex flex-wrap items-center gap-1.5">
                 {(draft.extensionKind === 'html-app'
-                  ? ['界面更精致、加一键复制结果', '增加导入示例数据按钮', '加一个统计摘要卡片']
-                  : draft.extensionKind === 'ai-tool'
-                    ? ['增加一个语气风格下拉选项', '把输出改得更结构化带表格', '补充一个更真实的示例输入']
-                    : ['处理空行和异常边界', '附带统计信息输出', '增加注释和更丰富的示例']
+                  ? ['加一个搜索/过滤框', '增加一键插入当前笔记', '增加更多格式化选项']
+                  : ['加一个风格下拉选项', '输出改得更结构化', '补充更贴近实战的示例']
                 ).map((chip) => (
                   <FilterChip
                     key={chip}
@@ -706,8 +695,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
               </div>
             )}
 
-            {/* Composer */}
-            <div className="shrink-0 p-3 border-t border-hairline bg-window">
+            {/* Clean Composer + subtle manual mode links */}
+            <div className="shrink-0 p-3 border-t border-hairline space-y-2 bg-window">
               <div className="rounded-xl border border-separator focus-within:border-accent/60 bg-window p-2 flex flex-col gap-2 transition-colors">
                 <textarea
                   rows={2}
@@ -722,8 +711,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }}
                   placeholder={
                     draft
-                      ? '继续和 AI 提修改意见（如：加一个参数选项、改配色、补充导出功能）…'
-                      : '描述你想做的插件扩展，例如：帮我做一个带图表的倒计时/房贷计算器/周报生成器…'
+                      ? '继续提需求，例如：加个树形折叠视图、支持压缩、加个导出按钮…'
+                      : goalMode === 'offline'
+                        ? '描述你想做的离线工具，例如：类似 JSON 工具的 XML/YAML 格式化器、SQL 参数还原工具…'
+                        : '描述你想做的 AI 扩展，例如：帮我做一个合同审查助手、高情商回复工具…'
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
@@ -746,114 +737,111 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       icon={<Send className="w-3.5 h-3.5" strokeWidth={1.75} />}
                       onClick={() => sendMessage(composer)}
                     >
-                      {draft ? '继续迭代' : '生成扩展'}
+                      {draft ? '继续迭代' : '生成插件'}
                     </Button>
                   )}
                 </div>
               </div>
+
+              {onSwitchManualMode && (
+                <div className="flex items-center justify-between px-1 text-caption text-tertiary">
+                  <span>手动接入：</span>
+                  <div className="flex items-center gap-2">
+                    <Button size="xs" variant="link" onClick={() => onSwitchManualMode('transform')}>
+                      文本流水线
+                    </Button>
+                    <span>·</span>
+                    <Button size="xs" variant="link" onClick={() => onSwitchManualMode('web-tool')}>
+                      在线网址
+                    </Button>
+                    <span>·</span>
+                    <Button size="xs" variant="link" onClick={() => onSwitchManualMode('local-html')}>
+                      本地 HTML
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         }
         second={
           <div className="h-full flex flex-col min-h-0 bg-sidebar/20">
             {!draft ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-4">
-                <div className="w-12 h-12 rounded-xl border border-separator bg-window flex items-center justify-center shadow-sm">
-                  <Layers className="w-6 h-6 text-accent" strokeWidth={1.75} />
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3">
+                <div className="w-11 h-11 rounded-xl border border-separator bg-window flex items-center justify-center">
+                  <Braces className="w-5 h-5 text-accent" strokeWidth={1.75} />
                 </div>
-                <div className="space-y-1 max-w-sm">
+                <div className="space-y-1 max-w-xs">
                   <div className="text-headline font-semibold text-primary">
-                    右侧将实时呈现你的扩展预览
+                    实时交互预览区
                   </div>
                   <p className="text-caption text-secondary leading-relaxed">
-                    生成后你可以直接在这里交互操作、试跑 AI 输出或查看源码，确认好用再一键安装到工作台。
+                    在左侧描述你想要的工具，生成的离线插件会直接在这里以 MarkVault 原生风格运行，试用满意再一键安装。
                   </p>
-                </div>
-                <div className="grid grid-cols-3 gap-2.5 w-full max-w-md pt-2 text-left">
-                  <div className="rounded-xl border border-separator bg-window p-3 space-y-1">
-                    <div className="text-caption font-semibold text-accent">交互小应用</div>
-                    <p className="text-caption text-tertiary leading-snug">
-                      完整可视化界面，计算器、计时器、图表，100% 离线沙箱运行
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-separator bg-window p-3 space-y-1">
-                    <div className="text-caption font-semibold text-success">AI 智能扩展</div>
-                    <p className="text-caption text-tertiary leading-snug">
-                      结构化参数表单 + 提示词模板，独立窗口流式生成与追问
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-separator bg-window p-3 space-y-1">
-                    <div className="text-caption font-semibold text-primary">JS 沙箱脚本</div>
-                    <p className="text-caption text-tertiary leading-snug">
-                      毫秒级离线文本转换、脱敏、正则提取，零权限 Worker 运行
-                    </p>
-                  </div>
                 </div>
               </div>
             ) : (
               <>
-                {/* Draft preview header */}
-                <div className="shrink-0 px-4 py-2.5 border-b border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-lg border border-separator bg-sidebar/50 flex items-center justify-center shrink-0">
-                      <PluginIcon icon={draft.manifest.icon} className="w-4 h-4 text-accent" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-footnote font-semibold text-primary truncate">
-                          {draft.manifest.name}
-                        </span>
-                        {kindBadge && (
-                          <span className={`px-1.5 py-0.5 rounded-full text-caption font-medium shrink-0 ${kindBadge.cls}`}>
-                            {kindBadge.label}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-caption text-tertiary truncate">
-                        {draft.manifest.description}
-                      </div>
-                    </div>
+                {/* Draft header */}
+                <div className="shrink-0 px-4 py-2 border-b border-hairline bg-window flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <PluginIcon icon={draft.manifest.icon} className="w-4 h-4 text-accent shrink-0" />
+                    <span className="text-footnote font-semibold text-primary truncate">
+                      {draft.manifest.name}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-caption font-medium shrink-0 ${
+                        draft.extensionKind === 'html-app'
+                          ? 'bg-success-soft text-success'
+                          : 'bg-accent-soft text-accent'
+                      }`}
+                    >
+                      {draft.extensionKind === 'html-app' ? '离线插件' : 'AI 扩展'}
+                    </span>
                   </div>
-                  <SegmentedControl<'try' | 'config'>
-                    size="sm"
-                    value={previewTab}
-                    onChange={setPreviewTab}
-                    options={[
-                      { value: 'try', label: '实时试跑' },
-                      { value: 'config', label: '微调配置' }
-                    ]}
-                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {draft.extensionKind === 'html-app' && previewTab === 'try' && (
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        icon={<RotateCcw className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => setIframeRefreshKey((k) => k + 1)}
+                      >
+                        重置
+                      </Button>
+                    )}
+                    <SegmentedControl<'try' | 'config'>
+                      size="sm"
+                      value={previewTab}
+                      onChange={setPreviewTab}
+                      options={[
+                        { value: 'try', label: '实时预览' },
+                        { value: 'config', label: '源码配置' }
+                      ]}
+                    />
+                  </div>
                 </div>
 
                 {/* Preview Body */}
                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                   {previewTab === 'try' ? (
                     draft.extensionKind === 'html-app' ? (
-                      <div className="flex-1 min-h-0 flex flex-col p-3 gap-2">
-                        <div className="flex items-center justify-between text-caption text-tertiary px-1">
-                          <span>实时交互预览（离线 CSP 沙箱，已拦截外联请求）</span>
-                          <Button
-                            size="xs"
-                            variant="plain"
-                            icon={<RotateCcw className="w-3 h-3" strokeWidth={1.75} />}
-                            onClick={() => setIframeRefreshKey((k) => k + 1)}
-                          >
-                            重新加载
-                          </Button>
+                      previewFrameUrl ? (
+                        <iframe
+                          ref={previewIframeRef}
+                          key={previewFrameUrl}
+                          title={`${draft.manifest.name} 实时预览`}
+                          sandbox="allow-scripts allow-forms allow-downloads"
+                          src={previewFrameUrl}
+                          className="flex-1 w-full h-full border-0 bg-window"
+                        />
+                      ) : (
+                        <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
+                          正在准备离线预览…
                         </div>
-                        <div className="flex-1 min-h-0 rounded-xl border border-separator bg-window overflow-hidden shadow-sm">
-                          <iframe
-                            key={iframeRefreshKey}
-                            title={`${draft.manifest.name} 实时预览`}
-                            sandbox="allow-scripts allow-forms"
-                            srcDoc={safeIframeSrcDoc}
-                            className="w-full h-full border-0 bg-white"
-                          />
-                        </div>
-                      </div>
+                      )
                     ) : (
                       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-3">
-                        {/* Form fields preview for ai-tool */}
                         {draft.extensionKind === 'ai-tool' &&
                           (draft.manifest.aiConfig?.fields?.length ?? 0) > 0 && (
                             <div className="rounded-xl border border-separator bg-window p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -913,7 +901,6 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                             </div>
                           )}
 
-                        {/* Input box + test button */}
                         <div className="rounded-xl border border-separator bg-window p-3 space-y-2">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-caption font-semibold text-secondary">
@@ -926,7 +913,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                               icon={<Play className="w-3 h-3" strokeWidth={2} />}
                               onClick={() => void handleRunTestBench()}
                             >
-                              {draft.extensionKind === 'script' ? '沙箱试跑' : '试运行测试'}
+                              试运行
                             </Button>
                           </div>
                           <textarea
@@ -947,23 +934,16 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         {testOutput && (
                           <div className="rounded-xl border border-separator bg-window p-3.5 space-y-1.5 select-text">
                             <div className="text-caption font-semibold text-secondary">试跑结果</div>
-                            {draft.extensionKind === 'script' ? (
-                              <pre className="text-caption font-mono text-primary whitespace-pre-wrap break-words leading-relaxed">
-                                {testOutput}
-                              </pre>
-                            ) : (
-                              <AiMarkdownRenderer text={testOutput} streaming={testRunning} />
-                            )}
+                            <AiMarkdownRenderer text={testOutput} streaming={testRunning} />
                           </div>
                         )}
                       </div>
                     )
                   ) : (
-                    /* Config fine-tune tab */
                     <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-3">
                       <div className="rounded-xl border border-separator bg-window p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
-                          <label className="text-caption font-medium text-secondary block">扩展名称</label>
+                          <label className="text-caption font-medium text-secondary block">插件名称</label>
                           <TextField
                             controlSize="sm"
                             value={draft.manifest.name}
@@ -1008,14 +988,39 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         </div>
                       </div>
 
+                      {draft.extensionKind === 'html-app' && (
+                        <div className="rounded-xl border border-separator bg-window p-3.5 space-y-1.5">
+                          <div className="flex items-center justify-between text-caption">
+                            <span className="font-semibold text-primary flex items-center gap-1.5">
+                              <Code2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                              <span>离线插件单页源码</span>
+                            </span>
+                            <span className="text-tertiary tabular-nums">
+                              {Math.max(1, Math.round((draft.htmlSource?.length ?? 0) / 1024))} KB
+                            </span>
+                          </div>
+                          <textarea
+                            rows={13}
+                            value={draft.htmlSource ?? ''}
+                            onChange={(e) => {
+                              setDraft((prev) =>
+                                prev ? { ...prev, htmlSource: e.target.value } : prev
+                              )
+                              setInstalledId(null)
+                            }}
+                            className="w-full rounded-lg border border-separator bg-sidebar/30 px-2.5 py-2 text-caption font-mono text-primary focus:outline-none focus:border-accent/60 select-text"
+                          />
+                        </div>
+                      )}
+
                       {draft.extensionKind === 'ai-tool' && draft.manifest.aiConfig && (
                         <div className="rounded-xl border border-separator bg-window p-3.5 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-caption font-semibold text-primary flex items-center gap-1.5">
                               <Wand2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                              <span>AI 提示词与模型档位</span>
+                              <span>提示词与模型档位</span>
                             </span>
-                            <div className="w-40">
+                            <div className="w-36">
                               <DropdownSelect
                                 size="sm"
                                 ariaLabel="推荐模型档位"
@@ -1032,80 +1037,30 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                               />
                             </div>
                           </div>
-                          <div className="space-y-1">
-                            <label className="text-caption font-medium text-secondary block">
-                              系统角色提示词 (systemPrompt)
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={draft.manifest.aiConfig.systemPrompt}
-                              onChange={(e) =>
-                                updateDraftManifest({
-                                  aiConfig: {
-                                    ...draft.manifest.aiConfig!,
-                                    systemPrompt: e.target.value
-                                  }
-                                })
-                              }
-                              className="w-full rounded-lg border border-separator bg-sidebar/30 px-2.5 py-2 text-caption text-primary focus:outline-none focus:border-accent/60 select-text"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-caption font-medium text-secondary block">
-                              用户提示词模板（支持 {'{{input}}'} 与字段 ID 占位）
-                            </label>
-                            <textarea
-                              rows={4}
-                              value={draft.manifest.aiConfig.promptTemplate}
-                              onChange={(e) =>
-                                updateDraftManifest({
-                                  aiConfig: {
-                                    ...draft.manifest.aiConfig!,
-                                    promptTemplate: e.target.value
-                                  }
-                                })
-                              }
-                              className="w-full rounded-lg border border-separator bg-sidebar/30 px-2.5 py-2 text-caption font-mono text-primary focus:outline-none focus:border-accent/60 select-text"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {draft.extensionKind === 'html-app' && (
-                        <div className="rounded-xl border border-separator bg-window p-3.5 space-y-1.5">
-                          <div className="flex items-center justify-between text-caption">
-                            <span className="font-semibold text-primary flex items-center gap-1.5">
-                              <Code2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                              <span>单页 HTML 源码</span>
-                            </span>
-                            <span className="text-tertiary tabular-nums">
-                              {Math.max(1, Math.round((draft.htmlSource?.length ?? 0) / 1024))} KB
-                            </span>
-                          </div>
                           <textarea
-                            rows={12}
-                            value={draft.htmlSource ?? ''}
-                            onChange={(e) => {
-                              setDraft((prev) =>
-                                prev ? { ...prev, htmlSource: e.target.value } : prev
-                              )
-                              setInstalledId(null)
-                            }}
-                            className="w-full rounded-lg border border-separator bg-sidebar/30 px-2.5 py-2 text-caption font-mono text-primary focus:outline-none focus:border-accent/60 select-text"
+                            rows={3}
+                            value={draft.manifest.aiConfig.systemPrompt}
+                            onChange={(e) =>
+                              updateDraftManifest({
+                                aiConfig: {
+                                  ...draft.manifest.aiConfig!,
+                                  systemPrompt: e.target.value
+                                }
+                              })
+                            }
+                            className="w-full rounded-lg border border-separator bg-sidebar/30 px-2.5 py-2 text-caption text-primary focus:outline-none focus:border-accent/60 select-text"
                           />
-                        </div>
-                      )}
-
-                      {draft.extensionKind === 'script' && (
-                        <div className="rounded-xl border border-separator bg-window p-3.5 space-y-1.5">
-                          <div className="text-caption font-semibold text-primary flex items-center gap-1.5">
-                            <Wrench className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                            <span>沙箱脚本源码 (function transform(input))</span>
-                          </div>
                           <textarea
-                            rows={10}
-                            value={draft.manifest.scriptCode ?? ''}
-                            onChange={(e) => updateDraftManifest({ scriptCode: e.target.value })}
+                            rows={4}
+                            value={draft.manifest.aiConfig.promptTemplate}
+                            onChange={(e) =>
+                              updateDraftManifest({
+                                aiConfig: {
+                                  ...draft.manifest.aiConfig!,
+                                  promptTemplate: e.target.value
+                                }
+                              })
+                            }
                             className="w-full rounded-lg border border-separator bg-sidebar/30 px-2.5 py-2 text-caption font-mono text-primary focus:outline-none focus:border-accent/60 select-text"
                           />
                         </div>
@@ -1114,19 +1069,17 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   )}
                 </div>
 
-                {/* Sticky install bar */}
-                <div className="shrink-0 px-4 py-2.5 border-t border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-caption text-tertiary">
+                {/* Clean bottom install bar */}
+                <div className="shrink-0 px-4 py-2.5 border-t border-hairline bg-window flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-caption text-tertiary truncate">
                     <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
-                    <span>
+                    <span className="truncate">
                       {draft.extensionKind === 'html-app'
-                        ? '本地离线运行 · 自动注入严格 CSP 禁外联'
-                        : draft.extensionKind === 'script'
-                          ? '零权限 Worker 沙箱 · 不访问网络与磁盘'
-                          : '独立插件窗口 · 支持追问微调与随时 AI 改造'}
+                        ? '100% 离线运行 · 断网秒开 · 不耗 Token'
+                        : '独立窗口运行 · 支持追问微调'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     {installedId ? (
                       <Button
                         size="sm"
@@ -1134,7 +1087,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
                         onClick={() => onOpenPlugin(installedId)}
                       >
-                        立即打开使用
+                        打开插件
                       </Button>
                     ) : (
                       <>
@@ -1154,7 +1107,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                           icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
                           onClick={() => void handleInstallDraft(true)}
                         >
-                          {editingManifest ? '保存并打开' : '安装并立即打开'}
+                          {editingManifest ? '保存并打开' : '安装并打开'}
                         </Button>
                       </>
                     )}

@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { PluginStore, validateExternalManifest } from '../src/main/plugins/pluginStore'
 import {
   AI_EXTENSION_STARTERS,
+  MARKVAULT_OFFLINE_SDK_CSS,
   OFFLINE_AI_APP_CSP,
+  buildOfflineAppDocument,
   injectOfflineCspIntoHtml,
   parseAiGeneratedExtension,
   renderAiPluginPrompt
@@ -102,12 +104,20 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
     }
   })
 
-  it('strips untrusted CSP tags and injects strict offline CSP into HTML apps', () => {
+  it('strips untrusted CSP tags and injects strict offline CSP, SDK CSS, and MarkVault bridge', () => {
     const hostile =
-      '<html><head><meta http-equiv="Content-Security-Policy" content="default-src *"><title>T</title></head><body>ok</body></html>'
+      '<html><head><meta http-equiv="Content-Security-Policy" content="default-src *"><title>T</title></head><body><div class="mv-app">ok</div></body></html>'
     const safe = injectOfflineCspIntoHtml(hostile)
     expect(safe).not.toContain('default-src *')
     expect(safe).toContain(OFFLINE_AI_APP_CSP)
+
+    const fullDoc = buildOfflineAppDocument(hostile, { theme: 'dark' })
+    expect(fullDoc).toContain('data-theme="dark"')
+    expect(fullDoc).toContain('data-mv-offline-sdk')
+    expect(fullDoc).toContain('data-mv-offline-bridge')
+    expect(fullDoc).toContain('window.MarkVault')
+    expect(fullDoc).toContain('.mv-split')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-toolbar')
   })
 
   it('renders ai-tool prompt templates with fields, toggles, and fallback field listing', () => {
@@ -230,5 +240,33 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
     )
     expect(appSrc).not.toContain('AiPluginBuilderPanel')
     expect(appSrc).not.toContain('AiToolPluginRunnerModal')
+    expect(appSrc).not.toContain('OfflineAppPluginModal')
+
+    const viteConfigSrc = fs.readFileSync(
+      path.join(process.cwd(), 'electron.vite.config.ts'),
+      'utf8'
+    )
+    expect(viteConfigSrc).toContain('mv-offline-app:')
+
+    const mainSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/main/index.ts'),
+      'utf8'
+    )
+    expect(mainSrc).toContain("protocol.handle('mv-offline-app'")
+    expect(mainSrc).toContain("scheme: 'mv-offline-app'")
+    expect(mainSrc).toContain("parsed.protocol === 'mv-offline-app:'")
+
+    const sidebarSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/AiAssistantPanel.tsx'),
+      'utf8'
+    )
+    const noteListSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/NoteListPanel.tsx'),
+      'utf8'
+    )
+    expect(noteListSrc).toContain('application/x-markvault-note')
+    expect(noteListSrc).toContain('application/x-markvault-notes')
+    expect(sidebarSrc).toContain('application/x-markvault-note')
+    expect(sidebarSrc).toContain('application/x-markvault-notes')
   })
 })

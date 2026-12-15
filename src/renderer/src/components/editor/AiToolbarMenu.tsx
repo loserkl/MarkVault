@@ -4,9 +4,6 @@ import {
   Feather,
   FileText,
   GitFork,
-  Languages,
-  Layers,
-  ListChecks,
   PanelRight,
   Plus,
   ShieldCheck,
@@ -143,29 +140,14 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
                 label="深度批判评审"
                 onSelect={() => runInline('write.critique')}
               />
-              <MenuItem
-                icon={<Layers className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="提炼知识闪卡"
-                onSelect={() => runInline('write.flashcards')}
-              />
-              <MenuItem
-                icon={<Languages className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="中英雅译"
-                onSelect={() => runInline('write.translate')}
-              />
-              <MenuItem
-                icon={<ListChecks className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="提取待办清单"
-                onSelect={() => runInline('write.to-checklist')}
-              />
             </>
           )}
 
           {aiExtensions.length > 0 && onOpenPlugin && (
             <>
               <MenuSeparator />
-              <MenuSection title={`我的 AI 扩展 (${aiExtensions.length})`} />
-              {aiExtensions.slice(0, 8).map((rec) => (
+              <MenuSection title={`我的扩展 (${aiExtensions.length})`} />
+              {aiExtensions.slice(0, 6).map((rec) => (
                 <MenuItem
                   key={rec.manifest.id}
                   icon={<PluginIcon icon={rec.manifest.icon} />}
@@ -184,7 +166,7 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
               <MenuSeparator />
               <MenuItem
                 icon={<Plus className="w-3.5 h-3.5 text-accent" strokeWidth={2} />}
-                label="AI 对话新建扩展插件…"
+                label="AI 对话造离线插件…"
                 onSelect={() => {
                   setOpen(false)
                   onOpenAiPluginBuilder()

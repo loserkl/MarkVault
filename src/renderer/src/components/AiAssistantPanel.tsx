@@ -45,7 +45,6 @@ import {
   PanelLeft,
   Pencil,
   Plus,
-  Puzzle,
   Quote,
   RefreshCw,
   Replace,
@@ -266,7 +265,7 @@ const QUICK_RECIPE_CATEGORIES: ReadonlyArray<{ id: QuickRecipeCategory; label: s
   { id: 'all', label: '全部' },
   { id: 'write', label: '写作' },
   { id: 'organize', label: '整理' },
-  { id: 'think', label: '思考学习' },
+  { id: 'think', label: '思考' },
   { id: 'diagram', label: '图表' },
   { id: 'dev', label: '研发' }
 ]
@@ -634,6 +633,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
   const [recipeCategory, setRecipeCategory] = useState<QuickRecipeCategory>('all')
   const [personaId, setPersonaId] = useState<string>('general')
+  const [moreRecipesOpen, setMoreRecipesOpen] = useState(false)
+  const [dragOverCount, setDragOverCount] = useState(0)
+  const [atHighlightIdx, setAtHighlightIdx] = useState(0)
+  const [inlineAtActive, setInlineAtActive] = useState(false)
+  const isDragOverNote = dragOverCount > 0
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [includeNoteContext, setIncludeNoteContext] = useState(true)
@@ -727,8 +731,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         setReferencedNotes((prev) => prev.filter((r) => r.id !== summary.id))
         return
       }
-      if (referencedNotes.length >= 5) {
-        onToast('单次最多同时引用 5 篇笔记', 'info')
+      if (referencedNotes.length >= 6) {
+        onToast('单次最多同时挂载 6 篇笔记', 'info')
         return
       }
       try {
@@ -747,6 +751,172 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
     },
     [onToast, referencedNotes]
+  )
+
+  const handleAttachNoteIds = useCallback(
+    async (noteIds: string[]) => {
+      const uniqueIds = Array.from(new Set(noteIds.map((id) => id.trim()).filter(Boolean)))
+      if (uniqueIds.length === 0) return
+      let addedCount = 0
+      let skippedLocked = 0
+      let attachedCurrent = false
+      const toAdd: Array<{ id: string; title: string; contentMd: string }> = []
+
+      for (const id of uniqueIds) {
+        if (note && id === note.id) {
+          if (note.isLocked) {
+            skippedLocked++
+          } else {
+            setIncludeNoteContext(true)
+            attachedCurrent = true
+          }
+          continue
+        }
+        if (referencedNotes.some((r) => r.id === id) || toAdd.some((r) => r.id === id)) {
+          continue
+        }
+        if (referencedNotes.length + toAdd.length >= 6) break
+        try {
+          const full = await window.api.getNote(id)
+          if (!full || full.isDeleted) continue
+          if (full.isLocked) {
+            skippedLocked++
+            continue
+          }
+          toAdd.push({
+            id: full.id,
+            title: full.title || '无标题笔记',
+            contentMd: full.contentMd || ''
+          })
+          addedCount++
+        } catch {
+          // ignore unreadable note
+        }
+      }
+
+      if (toAdd.length > 0) {
+        setReferencedNotes((prev) => {
+          const existing = new Set(prev.map((r) => r.id))
+          const fresh = toAdd.filter((r) => !existing.has(r.id))
+          return [...prev, ...fresh].slice(0, 6)
+        })
+      }
+      if (addedCount > 0) {
+        const label =
+          addedCount === 1
+            ? `已拖入上下文：《${toAdd[0].title}》`
+            : `已将 ${addedCount} 篇笔记加入对话上下文`
+        onToast(label, 'success')
+      } else if (attachedCurrent) {
+        onToast(`已关联当前笔记：《${note?.title || '无标题笔记'}》`, 'success')
+      } else if (skippedLocked > 0) {
+        onToast('受保护笔记不会加入 AI 对话上下文', 'info')
+      }
+      requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
+    },
+    [note, onToast, referencedNotes, wideModalOpen]
+  )
+
+  const hasDroppableNote = (dt: DataTransfer | null): boolean => {
+    if (!dt) return false
+    const types = Array.from(dt.types || [])
+    return (
+      types.includes('application/x-markvault-note') ||
+      types.includes('application/x-markvault-notes')
+    )
+  }
+
+  const handlePanelDragEnter = useCallback((e: React.DragEvent) => {
+    if (!hasDroppableNote(e.dataTransfer)) return
+    e.preventDefault()
+    setDragOverCount((c) => c + 1)
+  }, [])
+
+  const handlePanelDragOver = useCallback((e: React.DragEvent) => {
+    if (!hasDroppableNote(e.dataTransfer)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }, [])
+
+  const handlePanelDragLeave = useCallback((e: React.DragEvent) => {
+    if (!hasDroppableNote(e.dataTransfer)) return
+    e.preventDefault()
+    setDragOverCount((c) => Math.max(0, c - 1))
+  }, [])
+
+  useEffect(() => {
+    if (dragOverCount === 0) return
+    const resetDrag = () => setDragOverCount(0)
+    window.addEventListener('dragend', resetDrag)
+    window.addEventListener('drop', resetDrag)
+    return () => {
+      window.removeEventListener('dragend', resetDrag)
+      window.removeEventListener('drop', resetDrag)
+    }
+  }, [dragOverCount])
+
+  const handlePanelDrop = useCallback(
+    (e: React.DragEvent) => {
+      if (!hasDroppableNote(e.dataTransfer)) return
+      e.preventDefault()
+      setDragOverCount(0)
+      const ids: string[] = []
+      const multiRaw = e.dataTransfer.getData('application/x-markvault-notes')
+      if (multiRaw) {
+        try {
+          const parsed = JSON.parse(multiRaw)
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (typeof item === 'string' && item.trim()) ids.push(item.trim())
+            }
+          }
+        } catch {
+          // fallback to single id
+        }
+      }
+      if (ids.length === 0) {
+        const single = e.dataTransfer.getData('application/x-markvault-note')?.trim()
+        if (single) ids.push(single)
+      }
+      if (ids.length > 0) {
+        void handleAttachNoteIds(ids)
+      }
+    },
+    [handleAttachNoteIds]
+  )
+
+  const handleComposerInputChange = useCallback(
+    (nextVal: string) => {
+      setInput(nextVal)
+      const match = /(?:^|\s)@([^\s@]{0,24})$/.exec(nextVal)
+      if (match) {
+        setInlineAtActive(true)
+        setRefPickerOpen(true)
+        setRefQuery(match[1] ?? '')
+        setAtHighlightIdx(0)
+      } else if (inlineAtActive) {
+        setInlineAtActive(false)
+        setRefPickerOpen(false)
+        setRefQuery('')
+      }
+    },
+    [inlineAtActive]
+  )
+
+  const handleSelectInlineAtNote = useCallback(
+    async (item: NoteSummary) => {
+      await handleToggleRefNote(item)
+      if (inlineAtActive) {
+        setInput((prev) =>
+          prev.replace(/(?:^|\s)@[^\s@]{0,24}$/, (m) => (m.startsWith(' ') ? ' ' : ''))
+        )
+        setInlineAtActive(false)
+        setRefPickerOpen(false)
+        setRefQuery('')
+      }
+      requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
+    },
+    [handleToggleRefNote, inlineAtActive, wideModalOpen]
   )
 
   const handleSaveCustomPrompt = useCallback(() => {
@@ -2068,13 +2238,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const renderContextAndAlerts = () => (
     <>
-      {/* Context Capsule Bar */}
-      {isNoteLocked ? (
+      {/* Only render compact alert strips when strictly relevant — zero cluttered top button rows */}
+      {isNoteLocked && (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-warning-soft/50 flex items-center gap-2 text-caption text-warning shrink-0">
           <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
           <span>当前笔记已加锁，已停止生成并清除相关材料</span>
         </div>
-      ) : activeSelection ? (
+      )}
+
+      {!isNoteLocked && activeSelection && (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-1.5 text-caption">
             <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
@@ -2097,179 +2269,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </Button>
           )}
         </div>
-      ) : (
-        <div className="px-3.5 py-2 border-b border-separator/70 bg-window/60 space-y-1.5 shrink-0">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex min-w-0 items-center gap-1.5 flex-wrap">
-              {note && (
-                <FilterChip
-                  type="button"
-                  active={includeNoteContext}
-                  onClick={() => {
-                    setIncludeNoteContext((v) => !v)
-                    setMaterialNotice(null)
-                    setPendingOverLimit(null)
-                  }}
-                  title={includeNoteContext ? '点击取消关联当前笔记' : '点击关联当前笔记正文'}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      includeNoteContext ? 'bg-success' : 'bg-tertiary/60'
-                    }`}
-                  />
-                  <span className="max-w-[140px] truncate">
-                    {includeNoteContext ? `《${note.title || '无标题笔记'}》` : '自由对话'}
-                  </span>
-                </FilterChip>
-              )}
+      )}
 
-              <FilterChip
-                type="button"
-                active={vaultRagEnabled}
-                onClick={() => setVaultRagEnabled((v) => !v)}
-                title="提问时自动从全库检索最相关的非锁定笔记作为参考"
-              >
-                <BookOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                <span>知识库</span>
-              </FilterChip>
-
-              <FilterChip
-                type="button"
-                active={refPickerOpen || referencedNotes.length > 0}
-                onClick={() => setRefPickerOpen((v) => !v)}
-                title="手动引用多篇笔记作为参考上下文"
-              >
-                <AtSign className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                <span>{referencedNotes.length > 0 ? `引用 (${referencedNotes.length})` : '引用笔记'}</span>
-              </FilterChip>
-
-              {aiConfig?.features?.agentTools && (
-                <FilterChip
-                  type="button"
-                  active={agentModeEnabled}
-                  onClick={() => setAgentModeEnabled((v) => !v)}
-                  title="允许助手查阅笔记/提醒/标签并生成需确认的操作卡片"
-                >
-                  <Bot className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                  <span>助手操作</span>
-                </FilterChip>
-              )}
-
-              <DropdownSelect
-                size="xs"
-                variant="ghost"
-                ariaLabel="切换 AI 专家角色"
-                className="w-auto min-w-[84px]"
-                menuWidthClass="w-44"
-                value={personaId}
-                options={AI_PERSONAS_ZH.map((p) => ({ value: p.id, label: p.label }))}
-                onChange={setPersonaId}
-              />
-
-              {note?.isLocked && (
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption"
-                  title="受保护笔记的 AI 对话仅在本次内存保留，不会写入本地历史"
-                >
-                  <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                  <span>无痕</span>
-                </span>
-              )}
-            </div>
-
-            {note && includeNoteContext && (
-              <SegmentedControl<'section' | 'full'>
-                size="sm"
-                value={noteScope}
-                onChange={(v) => {
-                  setNoteScope(v)
-                  setPendingOverLimit(null)
-                }}
-                options={[
-                  { value: 'section', label: '当前节' },
-                  { value: 'full', label: '全文' }
-                ]}
-              />
-            )}
-          </div>
-
-          {/* Attached multi-note reference pills */}
-          {referencedNotes.length > 0 && (
-            <div className="flex items-center flex-wrap gap-1">
-              {referencedNotes.map((refNote) => (
-                <span
-                  key={refNote.id}
-                  className="inline-flex items-center gap-1 max-w-[190px] rounded-md border border-accent/30 bg-accent-soft/60 px-1.5 py-0.5 text-caption text-primary"
-                >
-                  <button
-                    type="button"
-                    className="truncate hover:underline text-left"
-                    title={`打开《${refNote.title}》`}
-                    onClick={() => onSelectNote?.(refNote.id)}
-                  >
-                    @{refNote.title}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`移除引用《${refNote.title}》`}
-                    className="text-tertiary hover:text-primary shrink-0"
-                    onClick={() => setReferencedNotes((prev) => prev.filter((r) => r.id !== refNote.id))}
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Inline multi-note picker */}
-          {refPickerOpen && (
-            <div className="rounded-lg border border-separator bg-window p-2 space-y-1.5 shadow-xs">
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={refQuery}
-                  onChange={(e) => setRefQuery(e.target.value)}
-                  placeholder="搜笔记标题或内容…"
-                  className="flex-1 min-w-0 h-7 px-2 rounded-md border border-separator bg-list/50 text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent"
-                />
-                <IconButton size="xs" label="关闭引用选择器" onClick={() => setRefPickerOpen(false)}>
-                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-              </div>
-              <div className="max-h-36 overflow-y-auto mv-thin-scroll space-y-0.5">
-                {refCandidates.length === 0 ? (
-                  <div className="py-2 text-center text-caption text-tertiary">暂无可引用的非锁定笔记</div>
-                ) : (
-                  refCandidates.map((item) => {
-                    const selected = referencedNotes.some((r) => r.id === item.id)
-                    return (
-                      <Button
-                        key={item.id}
-                        type="button"
-                        size="xs"
-                        variant={selected ? 'secondary' : 'plain'}
-                        onClick={() => void handleToggleRefNote(item)}
-                        className={`w-full justify-between ${selected ? 'text-accent' : ''}`}
-                      >
-                        <span className="truncate">{item.title || '无标题笔记'}</span>
-                        {selected && <Check className="w-3 h-3 shrink-0" strokeWidth={2} />}
-                      </Button>
-                    )
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {isContextTruncated && (
-            <div className="text-caption text-warning flex items-center justify-between gap-2">
-              <span>
-                全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），总结/提炼时可按节或分段处理
-              </span>
-            </div>
-          )}
+      {!isNoteLocked && !activeSelection && isContextTruncated && (
+        <div className="px-3.5 py-1.5 border-b border-hairline bg-warning-soft/30 text-caption text-warning shrink-0">
+          全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），可点击输入框内「全文」切为「当前节」
         </div>
       )}
 
@@ -2479,92 +2483,104 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       <div className={isWide ? 'max-w-3xl mx-auto space-y-5' : 'space-y-4'}>
         {messages.length === 0 ? (
           isConfigured ? (
-            <div className="space-y-3 mv-view-enter">
-              <div className="flex items-center justify-between gap-2 px-0.5">
-                <span className="text-caption font-medium text-tertiary tracking-wide">
-                  AI 写作与思考能力
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="plain"
-                    icon={<Puzzle className="w-3 h-3 text-accent" strokeWidth={1.75} />}
-                    onClick={() => {
-                      void window.api?.openPluginWindow?.('center', {
-                        initialText: '__ai_builder__'
-                      })
-                    }}
-                  >
-                    AI 造插件
-                  </Button>
-                  {conversations.length > 0 && !isWide && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="link"
-                      onClick={() => setHistoryOpen(true)}
-                    >
-                      历史 ({conversations.length})
-                    </Button>
-                  )}
+            <div className="pt-6 pb-2 space-y-4 mv-view-enter">
+              <div className="text-center space-y-1.5 px-2">
+                <div className="w-9 h-9 mx-auto rounded-xl border border-separator bg-window flex items-center justify-center shadow-xs">
+                  <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
                 </div>
+                <div className="text-body font-semibold text-primary">有什么可以帮你？</div>
+                <p className="text-caption text-tertiary leading-relaxed">
+                  拖入左侧笔记，或敲 @ 引用多篇笔记
+                </p>
               </div>
-              <div className="flex items-center gap-1 flex-wrap">
-                {QUICK_RECIPE_CATEGORIES.map((cat) => (
-                  <FilterChip
-                    key={cat.id}
-                    type="button"
-                    active={recipeCategory === cat.id}
-                    onClick={() => setRecipeCategory(cat.id)}
-                  >
-                    {cat.label}
-                  </FilterChip>
-                ))}
-              </div>
-              <div className={`grid gap-2 mv-stagger ${isWide ? 'grid-cols-4' : 'grid-cols-2'}`}>
-                {(recipeCategory === 'all'
-                  ? QUICK_RECIPES.slice(0, 12)
-                  : QUICK_RECIPES.filter((r) => r.category === recipeCategory)
+
+              {/* Clean, compact 6 quick actions (zero verbose card wall) */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {QUICK_RECIPES.filter((r) =>
+                  ['polish', 'summary', 'mermaid', 'mindmap', 'review', 'tasks'].includes(r.id)
                 ).map((recipe) => {
                   const Icon = recipe.icon
                   return (
-                    <button
+                    <FilterChip
                       key={recipe.id}
                       type="button"
+                      active={false}
                       disabled={isNoteLocked}
                       onClick={() => handleRecipeClick(recipe)}
-                      className="group text-left p-3 rounded-xl mv-satin-card flex flex-col gap-1.5 disabled:opacity-50"
                     >
-                      <div className="flex items-center gap-1.5 text-primary">
-                        <Icon
-                          className="w-3.5 h-3.5 text-secondary group-hover:text-accent transition-[color] shrink-0"
-                          strokeWidth={1.75}
-                        />
-                        <span className="text-footnote font-semibold truncate">{recipe.label}</span>
-                      </div>
-                      <span className="text-caption text-tertiary leading-snug line-clamp-2">
-                        {recipe.subtitle}
-                      </span>
-                    </button>
+                      <Icon className="w-3 h-3 text-secondary" strokeWidth={1.75} />
+                      <span>{recipe.label}</span>
+                    </FilterChip>
                   )
                 })}
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="plain"
+                  onClick={() => setMoreRecipesOpen((v) => !v)}
+                  icon={
+                    moreRecipesOpen ? (
+                      <ChevronUp className="w-3 h-3" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
+                    )
+                  }
+                >
+                  {moreRecipesOpen ? '收起' : '更多'}
+                </Button>
               </div>
 
-              {/* Reusable Custom AI Prompts */}
-              <div className="pt-1 space-y-2">
-                <div className="flex items-center justify-between px-0.5">
-                  <span className="text-caption font-medium text-tertiary">我的自定义指令</span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="plain"
-                    icon={<Plus className="w-3 h-3" strokeWidth={1.75} />}
-                    onClick={() => setCustomOpen((v) => !v)}
-                  >
-                    {customOpen ? '收起' : '新建指令'}
-                  </Button>
-                </div>
+              {moreRecipesOpen && (
+                <div className="space-y-2.5 pt-2 border-t border-hairline">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {QUICK_RECIPE_CATEGORIES.map((cat) => (
+                      <FilterChip
+                        key={cat.id}
+                        type="button"
+                        active={recipeCategory === cat.id}
+                        onClick={() => setRecipeCategory(cat.id)}
+                      >
+                        {cat.label}
+                      </FilterChip>
+                    ))}
+                  </div>
+                  <div className={`grid gap-1.5 ${isWide ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                    {(recipeCategory === 'all'
+                      ? QUICK_RECIPES
+                      : QUICK_RECIPES.filter((r) => r.category === recipeCategory)
+                    ).map((recipe) => {
+                      const Icon = recipe.icon
+                      return (
+                        <Button
+                          key={recipe.id}
+                          type="button"
+                          size="xs"
+                          variant="secondary"
+                          disabled={isNoteLocked}
+                          onClick={() => handleRecipeClick(recipe)}
+                          className="justify-start h-8 px-2.5 bg-window"
+                          icon={<Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />}
+                        >
+                          <span className="truncate">{recipe.label}</span>
+                        </Button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Reusable Custom AI Prompts tucked neatly inside expanded drawer */}
+                  <div className="pt-1 space-y-2">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="text-caption font-medium text-tertiary">我的自定义指令</span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="plain"
+                        icon={<Plus className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => setCustomOpen((v) => !v)}
+                      >
+                        {customOpen ? '收起' : '新建'}
+                      </Button>
+                    </div>
 
                 {customOpen && (
                   <div className="p-2.5 rounded-xl bg-window border border-separator space-y-2">
@@ -2645,7 +2661,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     ))}
                   </div>
                 )}
-              </div>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="p-4 rounded-xl mv-satin-card space-y-2.5 text-footnote text-secondary">
@@ -3197,36 +3215,198 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         )}
 
-        {/* Pre-send disclosure strip: Source · Scope · Actual Chars · Local/Remote Model (model badge never clipped) */}
-        <div
-          data-testid={isWide ? undefined : 'ai-presend-disclosure'}
-          className="px-1 flex items-center justify-between gap-1.5 text-caption text-tertiary tabular-nums"
-          title={preSendPreview}
-        >
-          <span className="min-w-0 truncate">
-            {preSendPreview.endsWith(` · ${endpointBadge.label}`)
-              ? preSendPreview.slice(0, -(` · ${endpointBadge.label}`).length)
-              : preSendPreview}
-          </span>
-          {preSendPreview.endsWith(` · ${endpointBadge.label}`) && (
-            <span
-              className="max-w-[56%] shrink-0 truncate whitespace-nowrap rounded-sm bg-subtle px-1.5 py-0 text-secondary"
-              title={endpointBadge.label}
-            >
-              {endpointBadge.label}
-            </span>
-          )}
-        </div>
+        {/* Floating @ Note Mention Picker right above the Agent Composer */}
+        {refPickerOpen && (
+          <div className="rounded-xl border border-separator bg-window p-2 space-y-1.5 shadow-popover mv-animate-in">
+            <div className="flex items-center gap-1.5">
+              <AtSign className="w-3.5 h-3.5 text-accent shrink-0 ml-1" strokeWidth={1.75} />
+              <input
+                type="text"
+                value={refQuery}
+                onChange={(e) => {
+                  setRefQuery(e.target.value)
+                  setAtHighlightIdx(0)
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setRefPickerOpen(false)
+                    setInlineAtActive(false)
+                  } else if (e.key === 'ArrowDown' && refCandidates.length > 0) {
+                    e.preventDefault()
+                    setAtHighlightIdx((i) => (i + 1) % refCandidates.length)
+                  } else if (e.key === 'ArrowUp' && refCandidates.length > 0) {
+                    e.preventDefault()
+                    setAtHighlightIdx((i) => (i - 1 + refCandidates.length) % refCandidates.length)
+                  } else if (e.key === 'Enter' && refCandidates[atHighlightIdx]) {
+                    e.preventDefault()
+                    void handleSelectInlineAtNote(refCandidates[atHighlightIdx])
+                  }
+                }}
+                placeholder="搜索并挂载笔记到上下文…"
+                className="flex-1 min-w-0 h-7 px-1.5 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
+              />
+              <IconButton
+                size="xs"
+                label="关闭笔记选择器"
+                onClick={() => {
+                  setRefPickerOpen(false)
+                  setInlineAtActive(false)
+                }}
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+            <div className="max-h-40 overflow-y-auto mv-thin-scroll space-y-0.5">
+              {refCandidates.length === 0 ? (
+                <div className="py-2 text-center text-caption text-tertiary">暂无匹配的非锁定笔记</div>
+              ) : (
+                refCandidates.map((item, idx) => {
+                  const selected = referencedNotes.some((r) => r.id === item.id)
+                  const highlighted = idx === atHighlightIdx
+                  return (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      size="xs"
+                      variant={selected || highlighted ? 'secondary' : 'plain'}
+                      onClick={() => void handleSelectInlineAtNote(item)}
+                      className={`w-full justify-between ${selected ? 'text-accent' : ''}`}
+                    >
+                      <span className="truncate flex items-center gap-1.5 min-w-0">
+                        <FileText className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
+                        <span className="truncate">{item.title || '无标题笔记'}</span>
+                      </span>
+                      {selected && <Check className="w-3 h-3 shrink-0" strokeWidth={2} />}
+                    </Button>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        )}
 
-        <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">
+        {/* Unified Agent Composer Box: Context Pills + Textarea + Minimal Tool Strip */}
+        <div
+          className={`rounded-xl bg-window border transition-[color,background-color,border-color,box-shadow] p-2.5 space-y-2 shadow-xs ${
+            isDragOverNote
+              ? 'border-accent ring-2 ring-accent/20 bg-accent-soft/20'
+              : 'border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15'
+          }`}
+        >
+          {/* Context Pills inside Composer (Current Note + Dragged / @-Referenced Notes) */}
+          {(note || referencedNotes.length > 0) && !isNoteLocked && (
+            <div className="flex items-center flex-wrap gap-1">
+              {note &&
+                (includeNoteContext ? (
+                  <span className="inline-flex items-center gap-1 max-w-[220px] rounded-md border border-separator bg-sidebar/70 px-1.5 py-0.5 text-caption text-primary">
+                    <FileText className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+                    <span className="truncate">{note.title || '当前笔记'}</span>
+                    <button
+                      type="button"
+                      className="text-tertiary hover:text-accent shrink-0 px-0.5"
+                      title="点击切换「当前节 / 全文」范围"
+                      onClick={() => {
+                        setNoteScope((s) => (s === 'full' ? 'section' : 'full'))
+                        setPendingOverLimit(null)
+                      }}
+                    >
+                      · {noteScope === 'full' ? '全文' : '当前节'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="取消关联当前笔记"
+                      className="text-tertiary hover:text-primary shrink-0"
+                      onClick={() => {
+                        setIncludeNoteContext(false)
+                        setMaterialNotice(null)
+                      }}
+                    >
+                      <X className="w-3 h-3" strokeWidth={2} />
+                    </button>
+                  </span>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="plain"
+                    className="h-5 px-1.5 text-tertiary"
+                    icon={<Plus className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => {
+                      setIncludeNoteContext(true)
+                      setMaterialNotice(null)
+                    }}
+                  >
+                    当前笔记
+                  </Button>
+                ))}
+
+              {referencedNotes.map((refNote) => (
+                <span
+                  key={refNote.id}
+                  className="inline-flex items-center gap-1 max-w-[190px] rounded-md border border-accent/30 bg-accent-soft/60 px-1.5 py-0.5 text-caption text-primary"
+                >
+                  <FileText className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+                  <button
+                    type="button"
+                    className="truncate hover:underline text-left"
+                    title={`打开《${refNote.title}》`}
+                    onClick={() => onSelectNote?.(refNote.id)}
+                  >
+                    {refNote.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`移除引用《${refNote.title}》`}
+                    className="text-tertiary hover:text-primary shrink-0"
+                    onClick={() => setReferencedNotes((prev) => prev.filter((r) => r.id !== refNote.id))}
+                  >
+                    <X className="w-3 h-3" strokeWidth={2} />
+                  </button>
+                </span>
+              ))}
+
+              {note?.isLocked && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption">
+                  <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>无痕</span>
+                </span>
+              )}
+            </div>
+          )}
+
           <textarea
             ref={isWide ? wideInputRef : inputRef}
             rows={2}
             value={input}
             disabled={isNoteLocked}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => handleComposerInputChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (refPickerOpen && inlineAtActive) {
+                if (e.key === 'ArrowDown' && refCandidates.length > 0) {
+                  e.preventDefault()
+                  setAtHighlightIdx((i) => (i + 1) % refCandidates.length)
+                  return
+                }
+                if (e.key === 'ArrowUp' && refCandidates.length > 0) {
+                  e.preventDefault()
+                  setAtHighlightIdx((i) => (i - 1 + refCandidates.length) % refCandidates.length)
+                  return
+                }
+                if (e.key === 'Enter' && refCandidates[atHighlightIdx]) {
+                  e.preventDefault()
+                  void handleSelectInlineAtNote(refCandidates[atHighlightIdx])
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setRefPickerOpen(false)
+                  setInlineAtActive(false)
+                  return
+                }
+              }
               if (e.key === 'Escape' && streamingReqId) {
                 e.preventDefault()
                 handleStop()
@@ -3242,19 +3422,55 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 ? '受保护笔记已锁定，解锁后可继续提问'
                 : activeSelection
                   ? '对选中段落输入指令…'
-                  : note && includeNoteContext
-                    ? '输入问题或指令…'
-                    : '输入问题或写作需求…'
+                  : '输入问题、敲 @ 引用笔记，或直接拖入笔记…'
             }
             className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[132px] mv-thin-scroll select-text disabled:opacity-50"
           />
 
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <span className="min-w-0 truncate text-caption text-tertiary">
-              {streamingReqId
-                ? '流式生成中… (Esc 停止)'
-                : `↵ 发送 · ${formatShortcut('Shift+↵')} 换行`}
-            </span>
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <div className="flex items-center gap-1 min-w-0 flex-wrap">
+              <IconButton
+                size="xs"
+                label="引用笔记 (@)"
+                active={refPickerOpen}
+                onClick={() => {
+                  setInlineAtActive(false)
+                  setRefPickerOpen((v) => !v)
+                }}
+              >
+                <AtSign className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+              <FilterChip
+                type="button"
+                active={vaultRagEnabled}
+                onClick={() => setVaultRagEnabled((v) => !v)}
+                title="自动从全库检索相关笔记并附原文引用"
+              >
+                <BookOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                <span>知识库</span>
+              </FilterChip>
+              {aiConfig?.features?.agentTools && (
+                <FilterChip
+                  type="button"
+                  active={agentModeEnabled}
+                  onClick={() => setAgentModeEnabled((v) => !v)}
+                  title="允许助手查阅笔记/待办并生成待确认操作卡片"
+                >
+                  <Bot className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>助手</span>
+                </FilterChip>
+              )}
+              <DropdownSelect
+                size="xs"
+                variant="ghost"
+                ariaLabel="专家角色"
+                className="w-auto min-w-[68px]"
+                menuWidthClass="w-40"
+                value={personaId}
+                options={AI_PERSONAS_ZH.map((p) => ({ value: p.id, label: p.label }))}
+                onChange={setPersonaId}
+              />
+            </div>
 
             {streamingReqId ? (
               <Button variant="danger" size="sm" type="button" onClick={handleStop}>
@@ -3275,14 +3491,50 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             )}
           </div>
         </div>
+
+        {/* Whisper-quiet pre-send disclosure caption */}
+        <div
+          data-testid={isWide ? undefined : 'ai-presend-disclosure'}
+          className="px-1 flex items-center justify-between gap-1.5 text-caption text-tertiary tabular-nums"
+          title={preSendPreview}
+        >
+          <span className="min-w-0 truncate">
+            {preSendPreview.endsWith(` · ${endpointBadge.label}`)
+              ? preSendPreview.slice(0, -(` · ${endpointBadge.label}`).length)
+              : preSendPreview}
+          </span>
+          {preSendPreview.endsWith(` · ${endpointBadge.label}`) && (
+            <span
+              className="max-w-[52%] shrink-0 truncate whitespace-nowrap text-tertiary"
+              title={endpointBadge.label}
+            >
+              {endpointBadge.label}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )
 
   return (
     <>
-      <aside className="relative h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none">
-        {/* Compact Top Studio Control Bar */}
+      <aside
+        data-testid="ai-agent-panel"
+        aria-label="AI 助手"
+        onDragEnter={handlePanelDragEnter}
+        onDragOver={handlePanelDragOver}
+        onDragLeave={handlePanelDragLeave}
+        onDrop={handlePanelDrop}
+        className="relative h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none"
+      >
+        {isDragOverNote && (
+          <div className="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
+            <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
+            <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
+            <div className="text-caption text-secondary">支持拖入单篇或多篇笔记</div>
+          </div>
+        )}
+        {/* Minimal Single Top Bar */}
         <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-separator/60 px-2.5">
           <div className="min-w-0 flex-1">
             <AiModelSwitcher
@@ -3425,7 +3677,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               />
             </div>
           )}
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-list/40 dark:bg-sidebar/20">
+          <div
+            onDragEnter={handlePanelDragEnter}
+            onDragOver={handlePanelDragOver}
+            onDragLeave={handlePanelDragLeave}
+            onDrop={handlePanelDrop}
+            className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-list/40 dark:bg-sidebar/20"
+          >
+            {isDragOverNote && (
+              <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
+                <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
+                <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
+                <div className="text-caption text-secondary">支持拖入单篇或多篇笔记</div>
+              </div>
+            )}
             {renderContextAndAlerts()}
             {renderConversationStream(true)}
             {renderComposerDock(true)}

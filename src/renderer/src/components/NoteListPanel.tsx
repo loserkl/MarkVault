@@ -686,7 +686,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const startNoteDrag = (event: React.DragEvent, noteId: string) => {
       event.dataTransfer.setData('application/x-markvault-note', noteId)
-      event.dataTransfer.effectAllowed = 'move'
+      const draggedIds =
+        selectedRows.length >= 2 && multiSelection.ids.has(noteId)
+          ? selectedRows.map((r) => r.id)
+          : [noteId]
+      event.dataTransfer.setData('application/x-markvault-notes', JSON.stringify(draggedIds))
+      event.dataTransfer.effectAllowed = 'copyMove'
       if (selectedRows.length < 2 || !multiSelection.ids.has(noteId)) return
       const image = document.createElement('div')
       image.className = 'mv-drag-count'
