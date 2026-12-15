@@ -1457,6 +1457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   type NavItem = {
     id: SettingsTab
     label: string
+    subtitle: string
     group: string
     icon: React.FC<{ className?: string; strokeWidth?: number }>
   }
@@ -1465,31 +1466,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     {
       title: '工作台',
       items: [
-        { id: 'general', label: '通用', group: '工作台', icon: SlidersHorizontal },
-        { id: 'appearance', label: '外观', group: '工作台', icon: Palette },
-        { id: 'editor', label: '编辑器', group: '工作台', icon: PenLine },
-        { id: 'shortcuts', label: '快捷键', group: '工作台', icon: Keyboard },
-        { id: 'notifications', label: '提醒与通知', group: '工作台', icon: Bell }
+        { id: 'general', label: '通用', subtitle: '启动行为、称呼与笔记安全', group: '工作台', icon: SlidersHorizontal },
+        { id: 'appearance', label: '外观', subtitle: '主题配色、强调色与界面密度', group: '工作台', icon: Palette },
+        { id: 'editor', label: '编辑器', subtitle: '排版字号、默认视图与写作辅助', group: '工作台', icon: PenLine },
+        { id: 'shortcuts', label: '快捷键', subtitle: '全局热键与应用内快捷键', group: '工作台', icon: Keyboard },
+        { id: 'notifications', label: '提醒与通知', subtitle: '通知弹窗与新建提醒默认值', group: '工作台', icon: Bell }
       ]
     },
     {
       title: '连接',
       items: [
-        { id: 'sync', label: '同步', group: '连接', icon: GitBranch },
-        { id: 'ai', label: 'AI 模型', group: '连接', icon: Sparkles }
+        { id: 'sync', label: '同步', subtitle: 'Git 远程仓库、同步策略与日志', group: '连接', icon: GitBranch },
+        { id: 'ai', label: 'AI 模型', subtitle: '模型档案、接口密钥与提示词', group: '连接', icon: Sparkles }
       ]
     },
     {
       title: '维护',
       items: [
-        { id: 'storage', label: '数据与备份', group: '维护', icon: Database },
-        { id: 'tools', label: '工具与导入', group: '维护', icon: Wrench },
-        { id: 'about', label: '关于与隐私', group: '维护', icon: Info }
+        { id: 'storage', label: '数据与备份', subtitle: '笔记库体检、本地快照与内存管理', group: '维护', icon: Database },
+        { id: 'tools', label: '工具与导入', subtitle: '常用内置工具与数据导入入口', group: '维护', icon: Wrench },
+        { id: 'about', label: '关于与隐私', subtitle: '版本更新、离线模式与网络审计', group: '维护', icon: Info }
       ]
     }
   ]
 
   const navItems: NavItem[] = navGroups.flatMap((g) => g.items)
+  const activeNavItem = navItems.find((n) => n.id === tab) ?? navItems[0]
+  const ActiveTabIcon = activeNavItem.icon
   const searchHits = settingsSearch.trim() ? searchSettingsIndex(settingsSearch) : []
   const activeTabIsDirty = (tab === 'sync' && isGitDirty) || (tab === 'ai' && isAiDirty)
   const activeTabIsInstant = tab !== 'sync' && tab !== 'ai' && tab !== 'tools'
@@ -1557,6 +1560,108 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     error: '同步失败'
   }
 
+  const renderSearchField = (placement: 'sidebar' | 'header') => (
+    <div
+      ref={searchContainerRef}
+      className={
+        placement === 'sidebar'
+          ? 'relative w-full'
+          : 'relative flex-1 min-w-[140px] max-w-[240px]'
+      }
+    >
+      <SearchField
+        ref={searchInputRef}
+        controlSize="sm"
+        value={settingsSearch}
+        onValueChange={(next) => {
+          setSettingsSearch(next)
+          setSearchActiveIdx(0)
+          setSearchDropdownOpen(next.trim().length > 0)
+        }}
+        onFocus={() => {
+          if (settingsSearch.trim()) setSearchDropdownOpen(true)
+        }}
+        placeholder="搜索设置"
+        aria-label="搜索设置"
+        aria-expanded={searchDropdownOpen && settingsSearch.trim().length > 0}
+        aria-controls="mv-settings-search-results"
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key === 'ArrowDown') {
+            if (searchHits.length > 0) {
+              e.preventDefault()
+              setSearchDropdownOpen(true)
+              setSearchActiveIdx((idx) => (idx + 1) % searchHits.length)
+            }
+          } else if (e.key === 'ArrowUp') {
+            if (searchHits.length > 0) {
+              e.preventDefault()
+              setSearchDropdownOpen(true)
+              setSearchActiveIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length)
+            }
+          } else if (e.key === 'Enter' && searchHits.length > 0) {
+            e.preventDefault()
+            const chosen = searchHits[Math.min(searchActiveIdx, searchHits.length - 1)]
+            if (chosen) handleSelectSearchResult(chosen)
+          } else if (e.key === 'Escape') {
+            if (searchDropdownOpen || settingsSearch) {
+              e.preventDefault()
+              e.stopPropagation()
+              setSearchDropdownOpen(false)
+              setSettingsSearch('')
+            }
+          }
+        }}
+      />
+
+      {searchDropdownOpen && settingsSearch.trim() && (
+        <div
+          id="mv-settings-search-results"
+          role="listbox"
+          aria-label="设置搜索结果"
+          className={`absolute top-[calc(100%+6px)] z-30 rounded-xl bg-popover border border-separator-strong shadow-popover p-1.5 max-h-[320px] overflow-y-auto mv-thin-scroll ${
+            placement === 'sidebar'
+              ? 'left-0 w-[290px]'
+              : 'right-0 left-0 sm:left-auto sm:w-[320px]'
+          }`}
+        >
+          {searchHits.length === 0 ? (
+            <div className="px-3 py-4 text-center text-caption text-tertiary">
+              未找到匹配的设置项
+            </div>
+          ) : (
+            searchHits.map((hit, idx) => {
+              const isSelected = idx === searchActiveIdx
+              return (
+                <button
+                  key={hit.id}
+                  type="button"
+                  data-composite-row
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setSearchActiveIdx(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleSelectSearchResult(hit)}
+                  className={`mv-keyboard-focus w-full px-2.5 py-2 rounded-lg text-left transition-colors ${
+                    isSelected ? 'bg-accent-soft text-accent' : 'hover:bg-subtle text-primary'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-footnote font-medium truncate">
+                    <span className={isSelected ? 'text-accent' : 'text-secondary'}>
+                      {hit.tabLabel}
+                    </span>
+                    <span className="text-tertiary" aria-hidden="true">›</span>
+                    <span className="truncate text-primary">{hit.label}</span>
+                  </div>
+                </button>
+              )
+            })
+          )}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <Sheet
       open={open}
@@ -1564,15 +1669,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       hideHeader
       clipSurface={false}
       size="xl"
-      heightClass="h-[min(660px,84vh)]"
+      heightClass="h-[min(720px,86vh)]"
       onClose={() => void handleRequestClose()}
     >
       <div ref={sheetBodyRef} className="flex-1 min-h-0 flex rounded-xl">
         {/* Left Settings Sidebar (wide container only) */}
         {!isNarrow && (
-          <div className="w-[192px] shrink-0 bg-sidebar border-r border-separator rounded-l-xl flex flex-col min-h-0">
-            <div className="px-[22px] pt-4 pb-2.5 text-headline text-primary tracking-tight select-none shrink-0">设置</div>
-            <nav aria-label="设置分类" className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-3 pb-3 mb-[10px] space-y-3.5">
+          <div className="w-[216px] shrink-0 bg-sidebar border-r border-separator rounded-l-xl flex flex-col min-h-0">
+            <div className="px-4 pt-4 pb-2.5 flex items-center justify-between shrink-0 select-none">
+              <span className="text-callout font-semibold text-primary tracking-tight">设置</span>
+            </div>
+            <div className="relative z-20 px-3 pb-3 shrink-0">
+              {renderSearchField('sidebar')}
+            </div>
+            <nav aria-label="设置分类" className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-3 pb-3 mb-[8px] space-y-4">
               {navGroups.map((group) => (
                 <div key={group.title} className="space-y-0.5">
                   <div className="px-2.5 pb-1 text-caption font-medium text-tertiary select-none">
@@ -1588,15 +1698,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         key={item.id}
                         data-composite-row
+                        data-initial-focus={active ? '' : undefined}
                         type="button"
                         aria-label={item.label}
                         aria-current={active ? 'page' : undefined}
                         onClick={() => handleSelectNavTab(item.id)}
-                        className={`mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.98] select-none ${
-                          active
-                            ? 'bg-accent-soft text-accent font-medium'
-                            : 'text-secondary hover:bg-subtle hover:text-primary'
-                        }`}
+                        className="mv-settings-nav-item mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center justify-start gap-2.5 text-footnote active:scale-[0.98] select-none"
                       >
                         <Icon
                           className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
@@ -1625,12 +1732,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* Right Panel with Shared Header (Title/Category + Shared Search + Actions) */}
+        {/* Right Panel with Clean Section Header & Pure White Canvas */}
         <div className={`flex-1 min-h-0 min-w-0 flex flex-col bg-window ${isNarrow ? 'rounded-xl' : 'rounded-r-xl'}`}>
-          <div className={`relative z-10 min-h-[52px] shrink-0 px-3.5 sm:px-5 py-2 border-b border-separator bg-chrome flex items-center justify-between gap-2.5 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}>
-            <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <div className={`relative z-10 min-h-[58px] shrink-0 px-4 sm:px-7 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}>
+            <div className="flex items-center gap-2.5 min-w-0">
               {isNarrow ? (
-                <div className="w-32 sm:w-36">
+                <div className="w-32 sm:w-36 shrink-0">
                   <DropdownSelect
                     ariaLabel="切换设置分类"
                     value={tab}
@@ -1643,104 +1750,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </div>
               ) : (
-                <h3 className="text-headline text-primary truncate">
-                  {navItems.find((n) => n.id === tab)?.label}
-                </h3>
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0"
+                  >
+                    <ActiveTabIcon className="w-4 h-4" strokeWidth={1.75} />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-callout font-semibold text-primary truncate leading-snug">
+                      {activeNavItem.label}
+                    </h3>
+                    <p className="text-caption text-tertiary truncate leading-snug">
+                      {activeNavItem.subtitle}
+                    </p>
+                  </div>
+                </>
               )}
             </div>
 
-            {/* Shared Search Box visible in BOTH wide & narrow layouts */}
-            <div ref={searchContainerRef} className="relative flex-1 min-w-[140px] max-w-[260px]">
-              <SearchField
-                ref={searchInputRef}
-                value={settingsSearch}
-                onValueChange={(next) => {
-                  setSettingsSearch(next)
-                  setSearchActiveIdx(0)
-                  setSearchDropdownOpen(next.trim().length > 0)
-                }}
-                onFocus={() => {
-                  if (settingsSearch.trim()) setSearchDropdownOpen(true)
-                }}
-                placeholder="搜索设置"
-                aria-label="搜索设置"
-                aria-expanded={searchDropdownOpen && settingsSearch.trim().length > 0}
-                aria-controls="mv-settings-search-results"
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                  if (e.key === 'ArrowDown') {
-                    if (searchHits.length > 0) {
-                      e.preventDefault()
-                      setSearchDropdownOpen(true)
-                      setSearchActiveIdx((idx) => (idx + 1) % searchHits.length)
-                    }
-                  } else if (e.key === 'ArrowUp') {
-                    if (searchHits.length > 0) {
-                      e.preventDefault()
-                      setSearchDropdownOpen(true)
-                      setSearchActiveIdx((idx) => (idx - 1 + searchHits.length) % searchHits.length)
-                    }
-                  } else if (e.key === 'Enter' && searchHits.length > 0) {
-                    e.preventDefault()
-                    const chosen = searchHits[Math.min(searchActiveIdx, searchHits.length - 1)]
-                    if (chosen) handleSelectSearchResult(chosen)
-                  } else if (e.key === 'Escape') {
-                    if (searchDropdownOpen || settingsSearch) {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      setSearchDropdownOpen(false)
-                      setSettingsSearch('')
-                    }
-                  }
-                }}
-              />
+            {isNarrow && renderSearchField('header')}
 
-              {searchDropdownOpen && settingsSearch.trim() && (
-                <div
-                  id="mv-settings-search-results"
-                  role="listbox"
-                  aria-label="设置搜索结果"
-                  className="absolute right-0 left-0 sm:left-auto sm:w-[320px] top-[calc(100%+6px)] z-30 rounded-xl bg-popover border border-separator-strong shadow-popover p-1.5 max-h-[320px] overflow-y-auto mv-thin-scroll"
-                >
-                  {searchHits.length === 0 ? (
-                    <div className="px-3 py-4 text-center text-caption text-tertiary">
-                      未找到匹配的设置项
-                    </div>
-                  ) : (
-                    searchHits.map((hit, idx) => {
-                      const isSelected = idx === searchActiveIdx
-                      return (
-                        <button
-                          key={hit.id}
-                          type="button"
-                          data-composite-row
-                          role="option"
-                          aria-selected={isSelected}
-                          onMouseEnter={() => setSearchActiveIdx(idx)}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => handleSelectSearchResult(hit)}
-                          className={`mv-keyboard-focus w-full px-2.5 py-2 rounded-lg text-left transition-colors ${
-                            isSelected ? 'bg-accent-soft text-accent' : 'hover:bg-subtle text-primary'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 text-footnote font-medium truncate">
-                            <span className={isSelected ? 'text-accent' : 'text-secondary'}>
-                              {hit.tabLabel}
-                            </span>
-                            <span className="text-tertiary" aria-hidden="true">›</span>
-                            <span className="truncate text-primary">{hit.label}</span>
-                          </div>
-                        </button>
-                      )
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-2">
               {activeTabIsDirty ? (
-                <span className="text-caption font-medium text-warning select-none whitespace-nowrap">
+                <span className="px-2 py-0.5 rounded-full bg-warning-soft text-caption font-medium text-warning select-none whitespace-nowrap">
                   有未保存修改
                 </span>
               ) : activeTabIsInstant && !isNarrow ? (
@@ -1754,7 +1787,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7">
-            <div key={tab} className={`mx-auto w-full max-w-[960px] space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
+            <div key={tab} className={`mx-auto w-full max-w-[740px] space-y-6 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"
@@ -1777,8 +1810,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 1. General */}
               {tab === 'general' && (
                 <>
-                  <SettingsGroup title="常用设置">
-                    <div className={`grid gap-2 p-3 ${isNarrow ? 'grid-cols-1' : 'grid-cols-3'}`}>
+                  <div className="space-y-2">
+                    <div
+                      data-guide-section="常用设置"
+                      className="px-1 text-caption font-semibold text-secondary tracking-wide"
+                    >
+                      常用设置
+                    </div>
+                    <div className={`grid gap-3 ${isNarrow ? 'grid-cols-1' : 'grid-cols-3'}`}>
                       <button
                         type="button"
                         data-composite-row
@@ -1790,11 +1829,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: '[aria-label="界面主题"] button[aria-pressed="true"], [aria-label="界面主题"] button'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-hairline bg-chrome hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-settings-quick-card mv-keyboard-focus px-3.5 py-3 rounded-xl text-left flex items-center gap-3"
                       >
-                        <div className="min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                          <Palette className="w-4 h-4" strokeWidth={1.75} />
+                        </span>
+                        <div className="min-w-0 flex-1">
                           <div className="text-caption text-tertiary">当前主题</div>
-                          <div className="text-body font-medium text-primary truncate mt-0.5">
+                          <div className="text-body font-semibold text-primary truncate mt-0.5">
                             {activeThemeLabel}
                           </div>
                         </div>
@@ -1812,11 +1854,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: 'input[aria-label="正文字号"]'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-hairline bg-chrome hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-settings-quick-card mv-keyboard-focus px-3.5 py-3 rounded-xl text-left flex items-center gap-3"
                       >
-                        <div className="min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                          <PenLine className="w-4 h-4" strokeWidth={1.75} />
+                        </span>
+                        <div className="min-w-0 flex-1">
                           <div className="text-caption text-tertiary">正文字号</div>
-                          <div className="text-body font-medium text-primary tabular-nums truncate mt-0.5">
+                          <div className="text-body font-semibold text-primary tabular-nums truncate mt-0.5">
                             {editorFontSize}px
                           </div>
                         </div>
@@ -1834,18 +1879,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: '[aria-label="默认视图"] button[aria-pressed="true"], [aria-label="默认视图"] button'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-hairline bg-chrome hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-settings-quick-card mv-keyboard-focus px-3.5 py-3 rounded-xl text-left flex items-center gap-3"
                       >
-                        <div className="min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                          <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
+                        </span>
+                        <div className="min-w-0 flex-1">
                           <div className="text-caption text-tertiary">默认编辑模式</div>
-                          <div className="text-body font-medium text-primary truncate mt-0.5">
+                          <div className="text-body font-semibold text-primary truncate mt-0.5">
                             {defaultEditorViewLabel}
                           </div>
                         </div>
                         <ChevronRight className="w-4 h-4 text-tertiary shrink-0" strokeWidth={1.75} />
                       </button>
                     </div>
-                  </SettingsGroup>
+                  </div>
                   <SettingsGroup title="工作台"><GeneralPreferences /></SettingsGroup>
                   <SettingsGroup title="启动与托盘">
                     <SettingsRow
@@ -1905,9 +1953,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       label="设备名称"
                       description="用于同步提交记录与冲突副本标记"
                       control={
-                        <div className="flex items-center gap-2 w-40 sm:w-52">
+                        <div className="flex items-center gap-2 w-44 sm:w-[200px]">
                           <div className="flex-1">
                             <TextField
+                              controlSize="sm"
                               aria-label="设备名称"
                               value={deviceName}
                               onBlur={() => void handleSaveDeviceName()}
@@ -2162,17 +2211,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       data-theme-option={theme}
                       aria-pressed={active}
                       onClick={() => void handleThemeChange(theme)}
-                      className={`mv-keyboard-focus min-w-0 rounded-lg border p-2 text-left transition-colors duration-[var(--mv-dur-fast)] ${
+                      className={`mv-keyboard-focus min-w-0 rounded-xl border p-2.5 text-left transition-colors duration-[var(--mv-dur-fast)] ${
                         active
-                          ? 'border-accent bg-accent-soft shadow-xs'
-                          : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
+                          ? 'border-accent bg-accent-soft/70 shadow-xs'
+                          : 'border-separator bg-chrome/60 hover:border-separator-strong hover:bg-subtle/60'
                       }`}
                     >
                       <ThemePreview theme={theme} />
-                      <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center justify-between gap-1.5">
                         <span className="text-footnote font-medium text-primary truncate">{label}</span>
                         {active && (
-                          <span className="text-caption text-accent font-medium shrink-0">当前</span>
+                          <span className="w-4 h-4 rounded-full bg-accent text-on-accent flex items-center justify-center shrink-0">
+                            <Check className="w-2.5 h-2.5" strokeWidth={2} />
+                          </span>
                         )}
                       </div>
                     </button>
@@ -2287,41 +2338,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 3. Sync (Status first -> Remote Repo -> Auto Schedule -> Advanced -> Unified Bottom Bar) */}
               {tab === 'sync' && gitCfg && (
                 <form onSubmit={(e) => void handleSaveGit(e)} className="space-y-5">
-                  {/* Card 1: Status (always visible at top) */}
+                  {/* Card 1: Compact Status Summary Strip + Sync Controls */}
                   <SettingsGroup title="同步状态">
-                    <SettingsRow
-                      label="当前状态"
-                      description={syncStatus.lastError || undefined}
-                      control={
-                        <span
-                          className={`text-body font-medium ${
-                            syncStatus.state === 'blocked' || syncStatus.state === 'error'
-                              ? 'text-danger'
-                              : syncStatus.state === 'synced'
-                                ? 'text-success'
-                                : 'text-primary'
-                          }`}
-                        >
-                          {syncStateLabel[syncStatus.state]}
-                        </span>
-                      }
-                    />
-                    <SettingsRow
-                      label="上次成功"
-                      control={
-                        <span className="text-footnote text-secondary tabular-nums">
+                    <div
+                      className={`grid ${isNarrow ? 'grid-cols-1 divide-y' : 'grid-cols-3 divide-x'} divide-hairline bg-chrome/60`}
+                    >
+                      <div className="px-4 py-3 min-w-0">
+                        <div className="text-caption text-tertiary">当前状态</div>
+                        <div className="mt-1 flex items-center gap-1.5 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              syncStatus.state === 'blocked' || syncStatus.state === 'error'
+                                ? 'bg-danger'
+                                : syncStatus.state === 'synced'
+                                  ? 'bg-success'
+                                  : syncStatus.state === 'syncing'
+                                    ? 'bg-accent'
+                                    : 'bg-tertiary/60'
+                            }`}
+                          />
+                          <span
+                            className={`text-body font-semibold truncate ${
+                              syncStatus.state === 'blocked' || syncStatus.state === 'error'
+                                ? 'text-danger'
+                                : syncStatus.state === 'synced'
+                                  ? 'text-success'
+                                  : 'text-primary'
+                            }`}
+                          >
+                            {syncStateLabel[syncStatus.state]}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="px-4 py-3 min-w-0">
+                        <div className="text-caption text-tertiary">上次成功</div>
+                        <div className="mt-1 text-footnote font-medium text-primary tabular-nums truncate">
                           {syncStatus.lastSyncedAt ? formatDateTime(syncStatus.lastSyncedAt) : '尚未同步'}
-                        </span>
-                      }
-                    />
-                    <SettingsRow
-                      label="下次计划同步"
-                      control={
-                        <span className="text-footnote text-secondary tabular-nums">
+                        </div>
+                      </div>
+                      <div className="px-4 py-3 min-w-0">
+                        <div className="text-caption text-tertiary">下次计划同步</div>
+                        <div className="mt-1 text-footnote font-medium text-primary tabular-nums truncate">
                           {syncStatus.nextSyncAt ? formatDateTime(syncStatus.nextSyncAt) : '—'}
-                        </span>
-                      }
-                    />
+                        </div>
+                      </div>
+                    </div>
+                    {syncStatus.lastError && (
+                      <div className="px-4 py-2.5 bg-danger-soft text-footnote text-danger flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                        <span className="min-w-0 break-all">{syncStatus.lastError}</span>
+                      </div>
+                    )}
                     <SettingsRow
                       label="提交差异"
                       description={`本地待推送 ${syncStatus.ahead} · 远端新增 ${syncStatus.behind}`}
@@ -2655,7 +2723,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {/* Unified Sticky Bottom Action Bar for Git Connection Form */}
-                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
                       variant="secondary"
@@ -3326,7 +3394,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </SettingsGroup>
 
                   {/* Unified Sticky Bottom Action Bar for AI Form */}
-                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
                       variant="secondary"
@@ -3937,15 +4005,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 function ThemePreview({ theme }: { theme: ThemeMode }) {
   const palettes = theme === 'system' ? [THEME_PALETTES.light, THEME_PALETTES.dark] : [THEME_PALETTES[theme]]
   return (
-    <div aria-hidden="true" className="mb-2 flex h-12 overflow-hidden rounded-md border border-separator-strong">
+    <div aria-hidden="true" className="mb-2.5 flex h-14 overflow-hidden rounded-lg border border-separator-strong">
       {palettes.map((palette) => (
         <div
           key={palette.label}
           className="flex min-w-0 flex-1"
           style={{ backgroundColor: palette.window, color: palette.text }}
         >
-          <div className="w-1/3 space-y-1 p-1.5" style={{ backgroundColor: palette.sidebar }}>
-            <div className="h-1 w-1 rounded-full" style={{ backgroundColor: palette.accent }} />
+          <div className="w-1/3 space-y-1.5 p-1.5 border-r border-separator/40" style={{ backgroundColor: palette.sidebar }}>
+            <div className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: palette.accent }} />
             <div className="h-1 w-full rounded-xs bg-current opacity-30" />
             <div className="h-1 w-3/4 rounded-xs" style={{ backgroundColor: palette.accent }} />
           </div>
@@ -3965,7 +4033,7 @@ const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
   children
 }) => (
   <div className="space-y-2">
-    <div data-guide-section={title} className="px-1.5 text-footnote font-semibold text-secondary tracking-wide">{title}</div>
+    <div data-guide-section={title} className="px-1 text-caption font-semibold text-secondary tracking-wide">{title}</div>
     <div className="mv-settings-group overflow-hidden">
       {children}
     </div>
@@ -4000,7 +4068,7 @@ const SwitchSettingsRow: React.FC<{
     <label
       htmlFor={id}
       className={`min-h-[48px] px-4 py-3 flex items-start justify-between gap-x-4 gap-y-2 select-none transition-colors duration-[var(--mv-dur-fast)] ${
-        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-chrome'
       }`}
     >
       <div className="min-w-0 flex-1">
@@ -4022,8 +4090,8 @@ const SwitchSettingsRow: React.FC<{
 }
 
 const StatTile: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="p-3.5 rounded-xl mv-surface-card">
-    <div className="text-footnote text-secondary">{label}</div>
-    <div className="mt-1 text-headline text-primary tabular-nums">{value}</div>
+  <div className="px-4 py-3 rounded-xl border border-separator bg-chrome">
+    <div className="text-caption text-tertiary">{label}</div>
+    <div className="mt-1 text-headline font-semibold text-primary tabular-nums">{value}</div>
   </div>
 )

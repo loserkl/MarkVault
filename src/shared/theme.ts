@@ -10,7 +10,7 @@ interface ThemePalette {
 
 export const THEME_PALETTES = {
   light: {
-    label: '浅色', scheme: 'light', window: '#ffffff', sidebar: '#f4f5f8', text: '#18181b', accent: '#0071e3'
+    label: '浅色', scheme: 'light', window: '#ffffff', sidebar: '#f8f9fa', text: '#18181b', accent: '#0071e3'
   },
   dark: {
     label: '深色', scheme: 'dark', window: '#1b1c20', sidebar: '#141519', text: '#f4f4f5', accent: '#4da3ff'

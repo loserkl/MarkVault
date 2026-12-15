@@ -1121,18 +1121,58 @@ textarea.mv-document-title {
 
 .mv-settings-scroll {
   /* Match Home/NoteList single-pass compositing (no redundant 3D wrapper or rounded offscreen RRect clip). */
-  background-color: var(--mv-bg-home);
+  background-color: var(--mv-bg-window);
   contain: layout style paint;
   scrollbar-gutter: stable;
   overflow-anchor: none;
   overscroll-behavior: contain;
 }
 
+.mv-settings-nav-item {
+  border: 1px solid transparent;
+  color: var(--mv-text-secondary);
+  transition:
+    color var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-settings-nav-item:not([aria-current='page']):hover {
+  background: var(--mv-bg-subtle);
+  color: var(--mv-text-primary);
+}
+
+.mv-settings-nav-item[aria-current='page'] {
+  background: var(--mv-bg-elevated);
+  border-color: var(--mv-separator);
+  color: var(--mv-text-primary);
+  font-weight: 500;
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
+}
+
+.mv-settings-quick-card {
+  border: 1px solid var(--mv-separator);
+  background: var(--mv-bg-chrome);
+  box-shadow: var(--mv-surface-sheen);
+  transition:
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-settings-quick-card:hover {
+  background: var(--mv-bg-elevated);
+  border-color: var(--mv-separator-strong);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+}
+
 .mv-settings-group {
   background: var(--mv-bg-elevated);
   border: 1px solid var(--mv-separator);
-  border-radius: 13px;
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+  border-radius: 12px;
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
 }
 
 .mv-settings-group > :not([hidden]):not(:last-child) {
@@ -1142,13 +1182,13 @@ textarea.mv-document-title {
 .mv-settings-group > :not([hidden]):not(:last-child)::after {
   content: '';
   position: absolute;
-  inset: auto 16px 0;
+  inset: auto 18px 0;
   height: 1px;
   background: var(--mv-hairline);
   pointer-events: none;
 }
 
-.mv-settings-scroll[data-scrolling='true'] :is(button, .mv-card, .mv-surface-card, .mv-settings-group, .mv-pref-input) {
+.mv-settings-scroll[data-scrolling='true'] :is(button, .mv-card, .mv-surface-card, .mv-settings-group, .mv-settings-quick-card, .mv-pref-input) {
   transition: none;
 }
 
@@ -1335,15 +1375,15 @@ textarea.mv-document-title {
 }
 
 .mv-pref-input {
-  width: min(180px, 100%);
+  width: min(200px, 100%);
   min-height: 32px;
   border: 1px solid var(--mv-separator-strong);
   box-shadow: var(--mv-shadow-inset);
   border-radius: var(--mv-radius-md);
   background: var(--mv-bg-window);
   color: var(--mv-text-primary);
-  padding: 4px 8px;
-  font-size: 14px;
+  padding: 4px 10px;
+  font-size: 13.5px;
   outline: none;
   transition: border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
@@ -1372,7 +1412,7 @@ textarea.mv-document-title {
 .mv-accent-choice {
   display: grid;
   justify-items: center;
-  gap: 4px;
+  gap: 5px;
   border-radius: 8px;
   color: var(--mv-text-secondary);
 }
@@ -1382,9 +1422,15 @@ textarea.mv-document-title {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: var(--mv-radius-md);
+  border-radius: 999px;
   color: var(--mv-text-on-accent);
   background: var(--mv-swatch-color, var(--mv-fill-accent));
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.14);
+  transition: transform var(--mv-dur-fast) var(--mv-ease-apple);
+}
+
+.mv-accent-choice:hover > span {
+  transform: scale(1.06);
 }
 
 .mv-accent-choice[aria-pressed="true"] > span {

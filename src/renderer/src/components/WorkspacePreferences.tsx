@@ -7,12 +7,12 @@ import { SegmentedControl, Switch, Tooltip } from '../ui'
 
 export function PreferenceRow({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
-      <div>
-        <div className="text-body font-medium">{label}</div>
-        {description && <p className="text-footnote text-tertiary">{description}</p>}
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="text-body font-medium text-primary">{label}</div>
+        {description && <p className="text-footnote text-tertiary mt-0.5">{description}</p>}
       </div>
-      {children}
+      <div className="shrink-0">{children}</div>
     </div>
   )
 }
@@ -34,13 +34,13 @@ export function SwitchPreferenceRow({
   return (
     <label
       htmlFor={id}
-      className={`flex min-h-12 items-start justify-between gap-x-4 gap-y-2 px-4 py-2.5 select-none transition-colors duration-[var(--mv-dur-fast)] ${
-        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
+      className={`flex min-h-12 items-start justify-between gap-x-4 gap-y-2 px-4 py-3 select-none transition-colors duration-[var(--mv-dur-fast)] ${
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-chrome'
       }`}
     >
       <div className="min-w-0 flex-1">
-        <div className="text-body font-medium">{label}</div>
-        {description && <p className="text-footnote text-tertiary">{description}</p>}
+        <div className="text-body font-medium text-primary">{label}</div>
+        {description && <p className="text-footnote text-tertiary mt-0.5">{description}</p>}
       </div>
       <span className="shrink-0 mt-0.5 flex items-center">
         <Switch id={id} ariaLabel={label} checked={checked} disabled={disabled} onChange={onChange} />
@@ -64,7 +64,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="默认新建位置">
         <SegmentedControl label="默认新建位置" value={newNoteLocation} onChange={setNewNoteLocation} options={[{ value: 'current', label: '当前文件夹' }, { value: 'root', label: '根目录' }]} />
       </PreferenceRow>
-      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[152px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
+      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[200px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
     </>
   )
 }
@@ -107,17 +107,17 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
           </PreferenceRow>
           <SwitchPreferenceRow label="侧栏显示文字" checked={railLabels} onChange={setRailLabels} />
         </div>
-        <div className={`mv-card bg-window p-3 editor-font-${fontStyle}`}>
-          <p className="mb-2 text-caption text-tertiary">实时预览</p>
-          <div className="flex min-w-0 overflow-hidden rounded-lg border border-separator">
-            <div className="bg-sidebar p-1.5" aria-hidden="true">
-              <span className="flex items-center gap-1 rounded-sm bg-accent-soft p-1 text-accent">
-                <FileText size={12} />{railLabels && <small>笔记</small>}
+        <div className={`rounded-xl border border-separator bg-chrome p-3 editor-font-${fontStyle}`}>
+          <p className="mb-2 text-caption font-medium text-tertiary">实时预览</p>
+          <div className="flex min-w-0 overflow-hidden rounded-lg border border-separator bg-window">
+            <div className="bg-sidebar border-r border-hairline p-1.5" aria-hidden="true">
+              <span className="flex items-center gap-1 rounded-sm bg-accent-soft px-1.5 py-1 text-accent">
+                <FileText size={12} strokeWidth={1.75} />{railLabels && <small>笔记</small>}
               </span>
             </div>
             <div className="min-w-0 flex-1 bg-list p-1.5">
-              <div className="rounded-sm bg-selected px-2" style={{ paddingBlock: 'var(--mv-card-py)' }}>
-                <strong className="mv-font-sample block truncate" style={{ fontSize }}>MarkVault 笔记示例</strong>
+              <div className="rounded-md bg-selected px-2.5" style={{ paddingBlock: 'var(--mv-card-py)' }}>
+                <strong className="mv-font-sample block truncate text-primary" style={{ fontSize }}>MarkVault 笔记示例</strong>
               </div>
             </div>
           </div>

@@ -12,16 +12,25 @@ export function TagPill({ tag, onRemove, onSelect }: {
     <span className="mv-tag-pill" style={{ '--tag-color': resolveTagColor(tag) } as CSSProperties}>
       <span className="mv-tag-dot" aria-hidden="true" />
       {onSelect ? (
-        <button type="button" className="mv-keyboard-focus min-w-0 truncate rounded-sm hover:text-accent" onClick={onSelect} aria-label={`按标签 ${tag.name} 筛选`}>{tag.name}</button>
-      ) : <span className="truncate">{tag.name}</span>}
+        <button
+          type="button"
+          className="mv-keyboard-focus min-w-0 truncate rounded-full hover:opacity-80 transition-opacity"
+          onClick={onSelect}
+          aria-label={`按标签 ${tag.name} 筛选`}
+        >
+          {tag.name}
+        </button>
+      ) : (
+        <span className="truncate">{tag.name}</span>
+      )}
       {onRemove && (
         <button
           type="button"
-          className="mv-keyboard-focus inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm -mr-1 text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
+          className="mv-keyboard-focus inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full -mr-1 opacity-70 hover:opacity-100 hover:bg-subtle-hover transition-colors"
           aria-label={`移除标签 ${tag.name}`}
           onClick={onRemove}
         >
-          <X size={11} />
+          <X size={10} strokeWidth={2} />
         </button>
       )}
     </span>

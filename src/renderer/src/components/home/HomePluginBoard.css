@@ -170,7 +170,7 @@
   position: relative;
   display: flex;
   min-width: 0;
-  height: 56px;
+  height: 54px;
   align-items: center;
   gap: 9px;
   padding: 0 10px 0 11px;
@@ -178,12 +178,8 @@
   border: 1px solid var(--mv-separator);
   border-radius: 11px;
   color: var(--mv-text-primary);
-  background: linear-gradient(
-    180deg,
-    var(--mv-bg-elevated) 0%,
-    color-mix(in srgb, var(--mv-bg-chrome) 38%, var(--mv-bg-elevated)) 100%
-  );
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
   transition:
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),

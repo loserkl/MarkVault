@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  House, AlertTriangle, Bell, CalendarDays, Check, FolderOpen, FolderTree, Hash,
+  House, AlertTriangle, Bell, CalendarDays, Check, FolderOpen, FolderTree, Search,
   LibraryBig, NotebookPen, PanelLeftClose, PanelLeftOpen, Pencil, Puzzle, Settings, Star, Tags, Trash2, X, ArrowLeftRight
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginUsageSnapshot } from '@shared/types'
@@ -68,13 +68,18 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
   const [frequentIds, setFrequentIds] = useState<readonly string[]>([])
   const [renamingTagId, setRenamingTagId] = useState<string | null>(null)
   const [renameTagText, setRenameTagText] = useState('')
+  const [tagFilterQuery, setTagFilterQuery] = useState('')
   const tagBtnRef = useRef<HTMLButtonElement | null>(null)
   const vaultBtnRef = useRef<HTMLButtonElement | null>(null)
   const railRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLSpanElement | null>(null)
-  const activeTags = useMemo(() => tags.filter((t) => (t.noteCount ?? 0) > 0), [tags])
-  const unusedTags = useMemo(() => tags.filter((t) => (t.noteCount ?? 0) === 0), [tags])
+  const filteredTags = useMemo(() => {
+    const q = tagFilterQuery.trim().toLowerCase()
+    return q ? tags.filter((t) => t.name.toLowerCase().includes(q)) : tags
+  }, [tags, tagFilterQuery])
+  const activeTags = useMemo(() => filteredTags.filter((t) => (t.noteCount ?? 0) > 0), [filteredTags])
+  const unusedTags = useMemo(() => filteredTags.filter((t) => (t.noteCount ?? 0) === 0), [filteredTags])
   const vaultName = stats?.vaultPath ? stats.vaultPath.split(/[\\/]/).filter(Boolean).pop() : '笔记仓库'
 
   useEffect(() => {
@@ -261,41 +266,87 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       </div>
       <span ref={indicatorRef} className="mv-rail-indicator" aria-hidden="true" />
 
-        {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline rename) */}
+        {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline search & rename) */}
         <PortalMenu
           open={tagMenuOpen}
           anchorEl={tagBtnRef.current}
           placement="right-start"
-          widthClass="w-56"
+          widthClass="w-72"
           onClose={() => {
             setTagMenuOpen(false)
             setRenamingTagId(null)
+            setTagFilterQuery('')
           }}
         >
-          <div className="max-h-64 overflow-y-auto mv-thin-scroll">
+          <div className="px-2.5 pt-1.5 pb-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-caption font-semibold text-secondary">标签筛选</span>
+              <span className="rounded-full bg-subtle px-1.5 py-0.5 text-caption text-tertiary tabular-nums leading-none">
+                {tags.length}
+              </span>
+            </div>
+            {selection.type === 'tag' && (
+              <button
+                type="button"
+                data-composite-row
+                onClick={() => {
+                  onSelectNav({ type: 'tree' })
+                  setTagMenuOpen(false)
+                }}
+                className="mv-keyboard-focus rounded-md px-1.5 py-0.5 text-caption font-medium text-accent hover:bg-accent-soft transition-colors"
+              >
+                清除筛选
+              </button>
+            )}
+          </div>
+
+          {tags.length >= 6 && (
+            <div className="px-2 pb-1.5">
+              <label className="flex items-center gap-1.5 h-7 px-2 rounded-lg border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window transition-colors">
+                <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                <input
+                  data-escape-local="true"
+                  aria-label="筛选标签"
+                  placeholder="快速查找标签…"
+                  value={tagFilterQuery}
+                  onChange={(e) => setTagFilterQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && tagFilterQuery) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setTagFilterQuery('')
+                    }
+                  }}
+                  className="min-w-0 flex-1 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
+                />
+                {tagFilterQuery && (
+                  <IconButton size="xs" label="清空筛选" onClick={() => setTagFilterQuery('')}>
+                    <X className="w-3 h-3" strokeWidth={2} />
+                  </IconButton>
+                )}
+              </label>
+            </div>
+          )}
+
+          <div className="max-h-72 overflow-y-auto mv-thin-scroll px-0.5">
           {tags.length === 0 ? (
-            <div className="px-3 py-3 text-center text-caption text-tertiary">
+            <div className="px-3 py-5 text-center text-caption text-tertiary">
               暂无标签，可在笔记顶部添加
+            </div>
+          ) : filteredTags.length === 0 ? (
+            <div className="px-3 py-5 text-center text-caption text-tertiary">
+              未找到匹配「{tagFilterQuery}」的标签
             </div>
           ) : (
             <>
-              {selection.type === 'tag' && (
-                <>
-                  <MenuItem
-                    label="清除标签筛选"
-                    onSelect={() => onSelectNav({ type: 'tree' })}
-                  />
-                  <MenuSeparator />
-                </>
-              )}
               {activeTags.length > 0 && (
-                <>
-                  <MenuSection title="按标签筛选" />
+                <div className="space-y-0.5 pb-1">
+                  <MenuSection title="使用中" />
                   {activeTags.map((tag) => {
                     const isSelected = selection.type === 'tag' && selection.tagId === tag.id
                     if (renamingTagId === tag.id) {
                       return (
-                        <div key={tag.id} className="flex items-center gap-1 px-1 py-0.5">
+                        <div key={tag.id} className="flex items-center gap-1 px-1.5 py-1">
                           <input
                             autoFocus
                             data-escape-local="true"
@@ -319,7 +370,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                             label="确认重命名"
                             onClick={() => void submitRenameTag()}
                           >
-                            <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                            <Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
                           </IconButton>
                           <IconButton size="xs"
                             type="button"
@@ -334,7 +385,9 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                     return (
                       <div
                         key={tag.id}
-                        className="group flex items-center gap-1 pr-1 rounded-md hover:bg-subtle"
+                        className={`group flex items-center gap-1.5 pr-1.5 rounded-lg transition-colors ${
+                          isSelected ? 'bg-accent-soft/70' : 'hover:bg-subtle'
+                        }`}
                       >
                         <button
                           type="button"
@@ -346,14 +399,14 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                             )
                             setTagMenuOpen(false)
                           }}
-                          className="mv-keyboard-focus flex-1 min-w-0 h-7 px-2 flex items-center gap-1.5 rounded-md text-footnote text-left text-primary"
+                          className="mv-keyboard-focus flex-1 min-w-0 h-8 px-2 flex items-center gap-1.5 rounded-lg text-footnote text-left text-primary"
                         >
                           <span className="truncate flex-1"><TagPill tag={tag}/></span>
                           {isSelected && (
                             <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                           )}
                         </button>
-                        <span className="group-hover:hidden group-focus-within:hidden pr-1.5 text-caption tabular-nums text-tertiary shrink-0">
+                        <span className="group-hover:hidden group-focus-within:hidden px-1.5 py-0.5 rounded-full bg-subtle text-caption tabular-nums text-secondary leading-none shrink-0">
                           {tag.noteCount ?? 0}
                         </span>
                         <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
@@ -385,21 +438,20 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                       </div>
                     )
                   })}
-                </>
+                </div>
               )}
 
               {unusedTags.length > 0 && (
-                <>
+                <div className="space-y-0.5 pb-1">
                   {activeTags.length > 0 && <MenuSeparator />}
-                  <MenuSection title="未使用标签" />
+                  <MenuSection title="未使用" />
                   {unusedTags.map((tag) => (
                     <div
                       key={tag.id}
-                      className="group flex items-center gap-1 pr-1 rounded-md hover:bg-subtle"
+                      className="group flex items-center gap-1.5 pr-1.5 rounded-lg hover:bg-subtle transition-colors"
                     >
-                      <span className="flex-1 min-w-0 h-7 px-2 flex items-center gap-1.5 text-caption text-tertiary">
-                        <Hash className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                        <span className="truncate flex-1"><TagPill tag={tag}/></span>
+                      <span className="flex-1 min-w-0 h-8 px-2 flex items-center opacity-75">
+                        <span className="truncate"><TagPill tag={tag}/></span>
                       </span>
                       <IconButton size="xs" danger
                         type="button"
@@ -413,13 +465,13 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                       </IconButton>
                     </div>
                   ))}
-                </>
+                </div>
               )}
             </>
           )}
           </div>
           <MenuSeparator />
-          <MenuItem icon={<Tags size={16} />} label="管理标签…" onSelect={onManageTags} />
+          <MenuItem icon={<Tags className="w-4 h-4" strokeWidth={1.75} />} label="管理全部标签…" onSelect={onManageTags} />
         </PortalMenu>
 
         {/* Portal: Vault Menu */}
