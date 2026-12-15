@@ -1753,7 +1753,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7 bg-window">
+          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7">
             <div key={tab} className={`mx-auto w-full max-w-[960px] space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
               {tabLoadErrors[tab] && (
                 <div
@@ -1790,7 +1790,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: '[aria-label="界面主题"] button[aria-pressed="true"], [aria-label="界面主题"] button'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-separator bg-list/60 hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-hairline bg-chrome hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">当前主题</div>
@@ -1812,7 +1812,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: 'input[aria-label="正文字号"]'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-separator bg-list/60 hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-hairline bg-chrome hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">正文字号</div>
@@ -1834,7 +1834,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: '[aria-label="默认视图"] button[aria-pressed="true"], [aria-label="默认视图"] button'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-separator bg-list/60 hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-hairline bg-chrome hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">默认编辑模式</div>

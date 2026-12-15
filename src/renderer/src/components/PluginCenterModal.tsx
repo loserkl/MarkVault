@@ -1289,7 +1289,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         </div>
 
                         <div
-                          className="flex items-center justify-between gap-2 pt-1"
+                          className="flex items-center justify-between gap-2 -mx-3.5 -mb-3.5 mt-1 px-3.5 py-2.5 bg-chrome/60 border-t border-hairline"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -1778,7 +1778,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   <div
                     key={item.id}
                     data-plugin-category={item.category}
-                    className="mv-plugin-card p-3.5 flex flex-col justify-between gap-3"
+                    className="mv-plugin-card overflow-hidden p-3.5 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start gap-3">
                       <div
@@ -1804,7 +1804,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center justify-between gap-2 -mx-3.5 -mb-3.5 mt-1 px-3.5 py-2.5 bg-chrome/60 border-t border-hairline">
                       <span className="text-caption text-tertiary truncate">
                         v{item.version}
                       </span>

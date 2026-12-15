@@ -64,7 +64,15 @@
 
 .mv-plugin-badge[data-plugin-category] {
   border-color: transparent;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 55%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+
+:root.dark .mv-plugin-badge[data-plugin-category] {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
 }
 
 .mv-plugin-badge[data-plugin-category='developer'] {
@@ -217,7 +225,7 @@
 /* Plugin Center elevated Craft cards */
 .mv-plugin-card {
   position: relative;
-  border-radius: var(--mv-radius-xl);
+  border-radius: 13px;
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
@@ -228,7 +236,7 @@
 }
 
 .mv-plugin-card:hover {
-  border-color: var(--mv-separator-strong);
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 30%, var(--mv-separator-strong));
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 

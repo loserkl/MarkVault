@@ -592,11 +592,12 @@
 
 /* Blockquote */
 .markdown-preview blockquote {
-  border-left: 2.5px solid color-mix(in srgb, var(--mv-fill-accent) 72%, var(--mv-separator-strong));
-  background: color-mix(in srgb, var(--mv-bg-subtle) 78%, transparent);
+  border: 1px solid var(--mv-hairline);
+  border-left: 3px solid var(--mv-fill-accent);
+  background: color-mix(in srgb, var(--mv-fill-accent) 4.5%, var(--mv-bg-chrome));
   margin: 1.15em 0;
-  padding: 0.65em 1.1em;
-  border-radius: 0 var(--mv-radius-md) var(--mv-radius-md) 0;
+  padding: 0.72em 1.15em;
+  border-radius: 4px var(--mv-radius-md) var(--mv-radius-md) 4px;
   color: var(--mv-text-secondary);
 }
 
@@ -1111,10 +1112,11 @@
 /* Blockquote */
 .mv-rich-prosemirror blockquote {
   margin: 1.15em 0;
-  padding: 0.65em 1.1em;
-  border-left: 2.5px solid color-mix(in srgb, var(--mv-fill-accent) 72%, var(--mv-separator-strong));
-  background: color-mix(in srgb, var(--mv-bg-subtle) 78%, transparent);
-  border-radius: 0 var(--mv-radius-md) var(--mv-radius-md) 0;
+  padding: 0.72em 1.15em;
+  border: 1px solid var(--mv-hairline);
+  border-left: 3px solid var(--mv-fill-accent);
+  background: color-mix(in srgb, var(--mv-fill-accent) 4.5%, var(--mv-bg-chrome));
+  border-radius: 4px var(--mv-radius-md) var(--mv-radius-md) 4px;
   color: var(--mv-text-secondary);
 }
 

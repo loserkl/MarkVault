@@ -129,7 +129,7 @@
 .mv-nav-rail .mv-rail-button[data-active='true'] {
   color: var(--mv-fill-accent);
   background: var(--mv-fill-accent-soft);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-fill-accent) 22%, transparent);
   font-weight: 600;
 }
 
@@ -417,9 +417,9 @@
 }
 
 .mv-note-card[data-selected='true'] {
-  background: var(--mv-bg-selected);
-  border-color: transparent;
-  box-shadow: none;
+  background: color-mix(in srgb, var(--mv-fill-accent) 7%, var(--mv-bg-elevated));
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 22%, var(--mv-separator));
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
 }
 
 .mv-note-card-title {
@@ -604,10 +604,10 @@
 }
 
 .mv-format-bar {
-  min-height: 36px;
-  padding: 3px 6px;
-  border: 1px solid var(--mv-separator);
-  border-radius: var(--mv-format-bar-radius);
+  min-height: 38px;
+  padding: 4px 7px;
+  border: 1px solid var(--mv-separator-strong);
+  border-radius: 11px;
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-floating-bar);
   pointer-events: auto;
@@ -910,9 +910,9 @@
 }
 
 .mv-note-card[data-selected='true'] {
-  background: var(--mv-bg-selected);
-  border-color: transparent;
-  box-shadow: none;
+  background: color-mix(in srgb, var(--mv-fill-accent) 7%, var(--mv-bg-elevated));
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 22%, var(--mv-separator));
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
 }
 
 .mv-note-card::before {
@@ -1035,12 +1035,12 @@
 }
 
 .mv-document-title {
-  min-height: 1.28em;
+  min-height: 1.26em;
   color: var(--mv-text-primary);
-  font-size: calc(28px * var(--mv-doc-zoom, 1));
+  font-size: calc(30px * var(--mv-doc-zoom, 1));
   font-weight: 700;
-  line-height: 1.28;
-  letter-spacing: -0.022em;
+  line-height: 1.26;
+  letter-spacing: -0.026em;
   caret-color: var(--mv-fill-accent);
   overflow-wrap: anywhere;
 }
@@ -1121,7 +1121,7 @@ textarea.mv-document-title {
 
 .mv-settings-scroll {
   /* Match Home/NoteList single-pass compositing (no redundant 3D wrapper or rounded offscreen RRect clip). */
-  background-color: var(--mv-bg-window);
+  background-color: var(--mv-bg-home);
   contain: layout style paint;
   scrollbar-gutter: stable;
   overflow-anchor: none;
@@ -1131,8 +1131,8 @@ textarea.mv-document-title {
 .mv-settings-group {
   background: var(--mv-bg-elevated);
   border: 1px solid var(--mv-separator);
-  border-radius: var(--mv-radius-xl);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
+  border-radius: 13px;
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
 }
 
 .mv-settings-group > :not([hidden]):not(:last-child) {
