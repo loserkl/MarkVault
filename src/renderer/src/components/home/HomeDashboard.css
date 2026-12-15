@@ -336,26 +336,20 @@
   background: var(--mv-bg-subtle);
 }
 
-/* ==================== 4. Footer Bar ==================== */
+/* ==================== 4. Subtle Flat Overview Divider Toggle ==================== */
 .mv-home-footer-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-top: 16px;
-  padding: 7px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--mv-separator);
-  background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 2px 0;
 }
 
-.mv-home-footer-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+.mv-home-footer-rule {
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--mv-hairline);
 }
 
 /* ==================== 5. Compact 2-Row Balanced Overview Grid ==================== */
@@ -368,7 +362,7 @@
 
 .mv-home-overview-top {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   gap: 14px;
 }

@@ -137,9 +137,10 @@ export const Slider = React.forwardRef<
   HTMLInputElement,
   Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'>
 >(function Slider({ min = 0, max = 100, value, style, className = '', ...props }, ref) {
+  const span = Math.max(1e-6, Number(max) - Number(min))
   const percentage = Math.max(
     0,
-    Math.min(100, ((Number(value ?? min) - Number(min)) / Math.max(1, Number(max) - Number(min))) * 100)
+    Math.min(100, ((Number(value ?? min) - Number(min)) / span) * 100)
   )
   return (
     <input

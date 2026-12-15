@@ -961,7 +961,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           </div>
         )}
 
-        <div ref={viewportRef} className="relative flex-1 min-h-0 overflow-hidden">
+        <div ref={viewportRef} data-native-web-viewport className="relative flex-1 min-h-0 overflow-hidden">
           {pageState.status === 'loading' && (
             <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-footnote text-secondary">
               <Loader2 className="w-4 h-4 shrink-0 animate-spin text-accent" strokeWidth={2} />

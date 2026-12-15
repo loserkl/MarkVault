@@ -11,11 +11,18 @@ interface TooltipProps {
   children: React.ReactElement
 }
 
+interface TriggerBox {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  width: number
+  height: number
+}
+
 interface TooltipCoords {
-  triggerCenterX: number
-  x: number
-  y: number
-  actualSide: 'top' | 'bottom' | 'right'
+  trigger: TriggerBox
+  preferredSide: 'top' | 'bottom' | 'right'
 }
 
 export const Tooltip: React.FC<TooltipProps> = ({
@@ -66,7 +73,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
   }, [coords])
 
-  // Single-pass clamp directly on DOM ref (eliminates 2nd React commit & layout thrash)
+  // Single-pass natural measurement at (0,0) before clamping so right viewport edge never wraps text vertically,
+  // and native Electron WebContentsView regions are never overlapped/clipped.
   useLayoutEffect(() => {
     const el = tooltipRef.current
     if (!coords || !el) {
@@ -75,19 +83,83 @@ export const Tooltip: React.FC<TooltipProps> = ({
     const width = el.offsetWidth
     const height = el.offsetHeight
     const pad = 8
-    const left =
-      coords.actualSide === 'right'
-        ? Math.max(pad, Math.min(window.innerWidth - width - pad, coords.x))
-        : Math.max(pad, Math.min(window.innerWidth - width - pad, Math.round(coords.triggerCenterX - width / 2)))
-    let top = coords.y
-    if (coords.actualSide === 'right') {
-      const half = height / 2
-      top = Math.max(pad + half, Math.min(window.innerHeight - pad - half, coords.y))
-    } else if (coords.actualSide === 'bottom') {
-      top = Math.max(pad, Math.min(window.innerHeight - height - pad, coords.y))
+    const gap = 6
+    const { trigger, preferredSide } = coords
+
+    const nativeVp = document.querySelector<HTMLElement>('[data-native-web-viewport]')
+    const nativeRect = nativeVp ? nativeVp.getBoundingClientRect() : null
+    const triggerAboveNative = Boolean(
+      nativeRect && nativeRect.height > 0 && trigger.bottom <= nativeRect.top + 4
+    )
+    const safeBottom =
+      triggerAboveNative && nativeRect
+        ? Math.min(window.innerHeight, nativeRect.top)
+        : window.innerHeight
+
+    const centerX = trigger.left + trigger.width / 2
+    const centerY = trigger.top + trigger.height / 2
+    const fitsBottom = trigger.bottom + gap + height <= safeBottom - 4
+    const fitsTop = trigger.top - gap - height >= 4
+
+    let actualSide: 'top' | 'bottom' | 'left' | 'right' = preferredSide
+    let left = 0
+    let top = 0
+
+    if (preferredSide === 'right') {
+      if (trigger.right + gap + width <= window.innerWidth - pad) {
+        actualSide = 'right'
+        left = trigger.right + gap
+      } else {
+        actualSide = 'left'
+        left = trigger.left - width - gap
+      }
+      top = Math.max(4, Math.min(safeBottom - height - 4, centerY - height / 2))
+    } else if (preferredSide === 'bottom') {
+      if (fitsBottom) {
+        actualSide = 'bottom'
+        left = Math.max(pad, Math.min(window.innerWidth - width - pad, centerX - width / 2))
+        top = trigger.bottom + gap
+      } else if (fitsTop) {
+        actualSide = 'top'
+        left = Math.max(pad, Math.min(window.innerWidth - width - pad, centerX - width / 2))
+        top = trigger.top - height - gap
+      } else {
+        // Header trigger constrained by a native WebContentsView below: sit neatly beside the button
+        const placeLeft = trigger.left > window.innerWidth / 2
+        actualSide = placeLeft ? 'left' : 'right'
+        left = placeLeft
+          ? Math.max(pad, trigger.left - width - gap)
+          : Math.min(window.innerWidth - width - pad, trigger.right + gap)
+        top = Math.max(4, Math.min(safeBottom - height - 4, centerY - height / 2))
+      }
     } else {
-      top = Math.max(height + pad, Math.min(window.innerHeight - pad, coords.y))
+      if (fitsTop) {
+        actualSide = 'top'
+        left = Math.max(pad, Math.min(window.innerWidth - width - pad, centerX - width / 2))
+        top = trigger.top - height - gap
+      } else if (fitsBottom) {
+        actualSide = 'bottom'
+        left = Math.max(pad, Math.min(window.innerWidth - width - pad, centerX - width / 2))
+        top = trigger.bottom + gap
+      } else {
+        const placeLeft = trigger.left > window.innerWidth / 2
+        actualSide = placeLeft ? 'left' : 'right'
+        left = placeLeft
+          ? Math.max(pad, trigger.left - width - gap)
+          : Math.min(window.innerWidth - width - pad, trigger.right + gap)
+        top = Math.max(4, Math.min(safeBottom - height - 4, centerY - height / 2))
+      }
     }
+
+    el.dataset.side = actualSide
+    el.style.transformOrigin =
+      actualSide === 'right'
+        ? 'left center'
+        : actualSide === 'left'
+          ? 'right center'
+          : actualSide === 'top'
+            ? 'bottom center'
+            : 'top center'
     el.style.left = `${Math.round(left)}px`
     el.style.top = `${Math.round(top)}px`
     el.style.visibility = 'visible'
@@ -106,37 +178,20 @@ export const Tooltip: React.FC<TooltipProps> = ({
       if (isScrollingActive() || !triggerRef.current || !triggerRef.current.isConnected) {
         return
       }
-      // Ultra-short windows (e.g. 44px compact mini-bar) cannot fit floating tooltips cleanly
       if (window.innerHeight < 64) {
         return
       }
       const rect = triggerRef.current.getBoundingClientRect()
-      if (side === 'right') {
-        setCoords({
-          triggerCenterX: rect.right + 8,
-          x: rect.right + 8,
-          y: Math.max(22, Math.min(window.innerHeight - 22, rect.top + rect.height / 2)),
-          actualSide: 'right'
-        })
-        return
-      }
-      const centerX = rect.left + rect.width / 2
-      const canBottom = rect.bottom + 38 <= window.innerHeight
-      const canTop = rect.top >= 40
-      const actualSide: 'top' | 'bottom' =
-        side === 'bottom'
-          ? canBottom || !canTop
-            ? 'bottom'
-            : 'top'
-          : canTop || !canBottom
-            ? 'top'
-            : 'bottom'
-      const y = actualSide === 'bottom' ? rect.bottom + 6 : rect.top - 6
       setCoords({
-        triggerCenterX: centerX,
-        x: Math.max(8, Math.min(window.innerWidth - 8, centerX)),
-        y,
-        actualSide
+        trigger: {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height
+        },
+        preferredSide: side
       })
     }, delayMs)
   }
@@ -176,6 +231,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
   })
 
+  const singleLine = label.length <= 26
+
   return (
     <>
       {child}
@@ -184,30 +241,17 @@ export const Tooltip: React.FC<TooltipProps> = ({
           <div
             ref={tooltipRef}
             role="tooltip"
-            data-side={coords.actualSide}
             style={{
-              left: `${coords.x}px`,
-              top: `${coords.y}px`,
-              visibility: 'hidden',
-              transformOrigin:
-                coords.actualSide === 'right'
-                  ? 'left center'
-                  : coords.actualSide === 'top'
-                    ? 'bottom center'
-                    : 'top center',
-              transform:
-                coords.actualSide === 'right'
-                  ? 'translateY(-50%)'
-                  : coords.actualSide === 'bottom'
-                    ? undefined
-                    : 'translateY(-100%)'
+              left: '0px',
+              top: '0px',
+              visibility: 'hidden'
             }}
-            className="fixed z-tooltip pointer-events-none px-2 py-1 rounded-sm bg-hud text-hud-text text-footnote font-medium shadow-popover border border-hud-text/15 max-w-[min(320px,calc(100vw-16px))] flex items-center gap-2 mv-animate-in"
+            className={`fixed z-tooltip pointer-events-none w-max max-w-[min(320px,calc(100vw-16px))] px-2.5 py-1 rounded-lg bg-elevated text-primary text-caption font-medium leading-4 tracking-[0.005em] shadow-popover border border-separator-strong/90 flex items-center gap-1.5 mv-animate-in ${
+              singleLine ? 'whitespace-nowrap' : ''
+            }`}
           >
-            <span>{label}</span>
-            {shortcut && (
-              <Kbd keys={shortcut} inverted />
-            )}
+            <span className={singleLine ? 'whitespace-nowrap' : 'leading-snug'}>{label}</span>
+            {shortcut && <Kbd keys={shortcut} />}
           </div>,
           document.body
         )}

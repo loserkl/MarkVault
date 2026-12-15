@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Globe,
   House,
+  MoreHorizontal,
   Pencil,
   Pin,
   Plus,
@@ -38,7 +39,10 @@ import {
   FilterChip,
   formatShortcut,
   IconButton,
+  MenuItem,
+  MenuSeparator,
   PluginSheet,
+  PortalMenu,
   SearchField,
   SegmentedControl,
   Select,
@@ -300,6 +304,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     origName: string
     origUrl: string
     isLocalHtml: boolean
+  } | null>(null)
+  const [cardMoreMenu, setCardMoreMenu] = useState<{
+    record: InstalledPluginRecord
+    anchor: HTMLElement
   } | null>(null)
   const [savingWebEntry, setSavingWebEntry] = useState(false)
   const catalogSearchRef = useRef<HTMLInputElement>(null)
@@ -1236,7 +1244,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             openPluginFromCenter(manifest.id)
                           }
                         }}
-                        className={`group mv-plugin-card overflow-hidden p-3.5 flex flex-col justify-between gap-2.5 ${
+                        className={`group mv-plugin-card overflow-hidden p-3 flex flex-col justify-between gap-2 ${
                           isBatchSelected
                             ? 'cursor-pointer border-accent bg-accent-soft/40'
                             : batchMode || record.enabled
@@ -1244,10 +1252,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               : 'mv-plugin-card-disabled'
                         }`}
                       >
-                        <div className="flex items-start gap-3 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0">
                           {batchMode && (
                             <span
-                              className="pt-2 shrink-0"
+                              className="pt-1.5 shrink-0"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <Checkbox
@@ -1259,54 +1267,62 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                           )}
                           <div
                             data-plugin-category={manifest.category}
-                            className={`mv-plugin-badge w-10 h-10 ${record.enabled ? '' : 'opacity-60'}`}
+                            className={`mv-plugin-badge w-9 h-9 shrink-0 ${record.enabled ? '' : 'opacity-60'}`}
                           >
-                            {renderPluginIcon(manifest.icon, 'w-[19px] h-[19px]')}
+                            {renderPluginIcon(manifest.icon, 'w-[18px] h-[18px]')}
                           </div>
 
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <h3 className="text-callout font-semibold tracking-[-0.01em] text-primary truncate">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <h3
+                                className="text-body font-semibold tracking-[-0.01em] text-primary truncate"
+                                title={`${manifest.name} · v${manifest.version}`}
+                              >
                                 {manifest.name}
                               </h3>
                               {!record.builtin && (
                                 <span
-                                  className={`px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
+                                  className={`shrink-0 px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
                                 >
                                   {badge.label}
                                 </span>
                               )}
                               {manifest.shortcut && (
-                                <span className="px-1.5 py-[1px] rounded-sm bg-subtle border border-separator/70 text-caption font-mono text-secondary">
+                                <span className="shrink-0 px-1.5 py-[1px] rounded-sm bg-subtle border border-separator/70 text-caption font-mono text-secondary">
                                   {formatShortcut(manifest.shortcut, isMac)}
                                 </span>
                               )}
                             </div>
-                            <p className="mv-plugin-description text-footnote text-secondary leading-snug line-clamp-2">
+                            <p
+                              className="mv-plugin-description text-caption text-secondary leading-snug line-clamp-1"
+                              title={manifest.description}
+                            >
                               {manifest.description}
                             </p>
                           </div>
                         </div>
 
                         <div
-                          className={`flex items-center justify-between gap-2 -mx-3.5 ${
+                          className={`flex items-center justify-between gap-2 -mx-3 ${
                             (editingWebEntry && editingWebEntry.id === manifest.id) ||
                             (record.officialUpdate && onResolveOfficialUpdate)
                               ? ''
-                              : '-mb-3.5'
-                          } mt-1 px-3.5 py-2.5 bg-chrome border-t border-hairline`}
+                              : '-mb-3'
+                          } px-3 py-2 bg-chrome border-t border-hairline`}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="text-caption font-mono text-tertiary truncate">
-                              v{manifest.version}
+                            <span
+                              className="shrink-0 whitespace-nowrap text-caption text-tertiary"
+                              title={`版本 v${manifest.version}`}
+                            >
+                              {record.builtin ? '内置' : manifest.kind === 'builtin-ui' ? '官方' : badge.label}
                             </span>
-                            {record.builtin && (
-                              <span className="shrink-0 whitespace-nowrap text-caption text-tertiary">内置</span>
+                            {openCount > 0 && (
+                              <span className="text-caption text-tertiary tabular-nums whitespace-nowrap">
+                                打开 {openCount} 次
+                              </span>
                             )}
-                            <span className="text-caption text-tertiary tabular-nums whitespace-nowrap">
-                              打开 {openCount} 次
-                            </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <Button
@@ -1336,53 +1352,21 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             </IconButton>
 
                             {!record.builtin && (
-                              <>
-                                {manifest.kind === 'web-tool' && (
-                                  <IconButton
-                                    size="xs"
-                                    label={isLocalHtmlFileUrl(manifest.webUrl) ? '查看 / 编辑本地 HTML 入口' : '查看 / 编辑网页入口'}
-                                    active={editingWebEntry?.id === manifest.id}
-                                    onClick={() => {
-                                      const localHtml = isLocalHtmlFileUrl(manifest.webUrl)
-                                      const displayAddr = localHtml
-                                        ? formatLocalHtmlDisplayPath(manifest.webUrl || '')
-                                        : manifest.webUrl || ''
-                                      setEditingWebEntry((prev) =>
-                                        prev?.id === manifest.id
-                                          ? null
-                                          : {
-                                              id: manifest.id,
-                                              name: manifest.name,
-                                              shortName: manifest.shortName || '',
-                                              webUrl: displayAddr,
-                                              origName: manifest.name,
-                                              origUrl: displayAddr,
-                                              isLocalHtml: localHtml
-                                            }
-                                      )
-                                    }}
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                  </IconButton>
-                                )}
-                                {manifest.kind !== 'builtin-ui' && (
-                                  <IconButton
-                                    size="xs"
-                                    label="导出为 .mvplugin.json"
-                                    onClick={() => void onExportPlugin(manifest.id)}
-                                  >
-                                    <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                  </IconButton>
-                                )}
-                                <IconButton
-                                  size="xs"
-                                  label="卸载插件"
-                                  danger
-                                  onClick={() => void onUninstallPlugin(manifest.id)}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                </IconButton>
-                              </>
+                              <IconButton
+                                size="xs"
+                                label={`更多操作 ${manifest.name}`}
+                                active={cardMoreMenu?.record.manifest.id === manifest.id}
+                                onClick={(event) => {
+                                  const anchor = event.currentTarget
+                                  setCardMoreMenu((prev) =>
+                                    prev?.record.manifest.id === manifest.id
+                                      ? null
+                                      : { record, anchor }
+                                  )
+                                }}
+                              >
+                                <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              </IconButton>
                             )}
 
                             <Switch
@@ -2244,6 +2228,57 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           </div>
         )}
       </div>
+      <PortalMenu
+        open={Boolean(cardMoreMenu)}
+        anchorEl={cardMoreMenu?.anchor ?? null}
+        align="right"
+        widthClass="w-44"
+        onClose={() => setCardMoreMenu(null)}
+      >
+        {cardMoreMenu && (() => {
+          const rec = cardMoreMenu.record
+          const m = rec.manifest
+          const localHtml = m.kind === 'web-tool' && isLocalHtmlFileUrl(m.webUrl)
+          return (
+            <>
+              {m.kind === 'web-tool' && (
+                <MenuItem
+                  icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label={localHtml ? '编辑本地 HTML 入口' : '编辑网页入口'}
+                  onSelect={() => {
+                    const displayAddr = localHtml
+                      ? formatLocalHtmlDisplayPath(m.webUrl || '')
+                      : m.webUrl || ''
+                    setEditingWebEntry({
+                      id: m.id,
+                      name: m.name,
+                      shortName: m.shortName || '',
+                      webUrl: displayAddr,
+                      origName: m.name,
+                      origUrl: displayAddr,
+                      isLocalHtml: localHtml
+                    })
+                  }}
+                />
+              )}
+              {m.kind !== 'builtin-ui' && (
+                <MenuItem
+                  icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="导出 .mvplugin.json"
+                  onSelect={() => void onExportPlugin(m.id)}
+                />
+              )}
+              {(m.kind === 'web-tool' || m.kind !== 'builtin-ui') && <MenuSeparator />}
+              <MenuItem
+                icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="卸载插件"
+                danger
+                onSelect={() => void onUninstallPlugin(m.id)}
+              />
+            </>
+          )
+        })()}
+      </PortalMenu>
     </PluginSheet>
   )
 }

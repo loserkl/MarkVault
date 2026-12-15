@@ -8,7 +8,6 @@ import { lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type Mut
 import {
   Activity,
   ArrowRight,
-  Bell,
   CalendarDays,
   Check,
   CheckSquare,
@@ -32,8 +31,7 @@ import {
   Search,
   Sparkles,
   Tags,
-  Trash2,
-  Upload
+  Trash2
 } from 'lucide-react'
 import type {
   DailySummary,
@@ -299,13 +297,10 @@ export const HomeDashboard = memo(function HomeDashboard({
   }, [overviewOpen])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  const [importMenuOpen, setImportMenuOpen] = useState(false)
-  const importMenuButton = useRef<HTMLButtonElement>(null)
   const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const createMenuButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!active) {
-      setImportMenuOpen(false)
       setCreateMenuOpen(false)
       setReminderMenu(null)
     }
@@ -1047,7 +1042,12 @@ export const HomeDashboard = memo(function HomeDashboard({
 
             <section className="mv-home-column" aria-label="今日待办与提醒">
               <div className="mv-home-section-head">
-                <h2 className="mv-home-section-title">待办与提醒</h2>
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="mv-home-section-title">待办与提醒</h2>
+                  {overviewOpen && data?.overviewLoaded && (
+                    <span className="mv-home-section-count">{reminders.length}</span>
+                  )}
+                </div>
                 <Button
                   variant="link"
                   size="sm"
@@ -1060,98 +1060,133 @@ export const HomeDashboard = memo(function HomeDashboard({
                 </Button>
               </div>
 
-              {!data && loading ? (
-                skeletonRows
-              ) : todayReminders.length > 0 ? (
-                <div className="mv-home-flat-list">
-                  {todayReminders.map((item) => {
-                    const { label, overdue } = formatTodayReminderTime(item.remindAt, now.getTime())
-                    const isSelected = reminderSelectMode && selectedReminderIds.has(item.id)
-                    return (
-                      <div
-                        key={item.id}
-                        data-reminder-id={item.id}
-                        onContextMenu={(event) => {
-                          event.preventDefault()
-                          setReminderMenu({
-                            reminder: item,
-                            anchor: event.currentTarget,
-                            point: { x: event.clientX, y: event.clientY }
-                          })
-                        }}
-                        onClick={(event) => {
-                          if (reminderSelectMode || event.metaKey || event.ctrlKey || event.shiftKey) {
-                            event.preventDefault()
-                            toggleSelectHomeReminder(item, todayReminders, event.shiftKey)
+              {overviewOpen && (
+                <QuickReminderForm
+                  nowMs={now.getTime()}
+                  busy={reminderSaving}
+                  draftRef={reminderDraftRef}
+                  resetTick={reminderResetTick}
+                  onSubmit={handleAddQuickReminder}
+                />
+              )}
+
+              {(() => {
+                const visibleReminders = overviewOpen
+                  ? reminders.slice(0, 5)
+                  : todayReminders.slice(0, 3)
+                if (!data && loading) return skeletonRows
+                if (overviewOpen && !data?.overviewLoaded) return skeletonRows
+                if (visibleReminders.length === 0) {
+                  return (
+                    <div className="mv-home-inline-empty">
+                      <span className="text-footnote text-tertiary">暂无待办或提醒</span>
+                    </div>
+                  )
+                }
+                return (
+                  <div className="mv-home-flat-list">
+                    {visibleReminders.map((item) => {
+                      const { label, overdue } = overviewOpen
+                        ? {
+                            label: item.remindAt
+                              ? formatFriendlyRemindTime(item.remindAt, now.getTime())
+                              : '仅待办',
+                            overdue: Boolean(item.remindAt && item.remindAt <= now.getTime())
                           }
-                        }}
-                        className={`group mv-home-reminder-row ${reminderSelectMode ? 'is-selecting' : ''} ${
-                          isSelected ? 'is-selected' : ''
-                        }`}
-                      >
-                        <div onClick={(event) => { if (reminderSelectMode) event.stopPropagation() }}>
-                          <Checkbox
-                            aria-label={
-                              reminderSelectMode
-                                ? `${isSelected ? '取消选择' : '选择'}提醒 ${item.title}`
-                                : `完成提醒 ${item.title}`
+                        : formatTodayReminderTime(item.remindAt, now.getTime())
+                      const isSelected = reminderSelectMode && selectedReminderIds.has(item.id)
+                      return (
+                        <div
+                          key={item.id}
+                          data-reminder-id={item.id}
+                          onContextMenu={(event) => {
+                            event.preventDefault()
+                            setReminderMenu({
+                              reminder: item,
+                              anchor: event.currentTarget,
+                              point: { x: event.clientX, y: event.clientY }
+                            })
+                          }}
+                          onClick={(event) => {
+                            if (reminderSelectMode || event.metaKey || event.ctrlKey || event.shiftKey) {
+                              event.preventDefault()
+                              toggleSelectHomeReminder(item, visibleReminders, event.shiftKey)
                             }
-                            checked={reminderSelectMode ? isSelected : false}
-                            disabled={busyReminders.has(item.id) || batchReminderBusy}
-                            onChange={() => {
-                              if (reminderSelectMode) toggleSelectHomeReminder(item, todayReminders, false)
-                              else void completeReminder(item)
-                            }}
-                          />
-                        </div>
-                        {reminderSelectMode ? (
-                          <div className="mv-home-reminder-trigger" title={item.title}>
-                            <span className="mv-home-row-title">{item.title}</span>
-                            <span className={`mv-home-row-time ${overdue ? 'text-danger font-medium' : ''}`}>
-                              {label}
-                            </span>
-                          </div>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              data-composite-row
-                              className="mv-home-reminder-trigger mv-keyboard-focus"
-                              title={`${item.title}（右键更多操作）`}
-                              onClick={(event) => {
-                                if (event.metaKey || event.ctrlKey || event.shiftKey) return
-                                setEditing(item)
+                          }}
+                          className={`group mv-home-reminder-row ${reminderSelectMode ? 'is-selecting' : ''} ${
+                            isSelected ? 'is-selected' : ''
+                          }`}
+                        >
+                          <div onClick={(event) => { if (reminderSelectMode) event.stopPropagation() }}>
+                            <Checkbox
+                              aria-label={
+                                reminderSelectMode
+                                  ? `${isSelected ? '取消选择' : '选择'}提醒 ${item.title}`
+                                  : `完成提醒 ${item.title}`
+                              }
+                              checked={reminderSelectMode ? isSelected : false}
+                              disabled={busyReminders.has(item.id) || batchReminderBusy}
+                              onChange={() => {
+                                if (reminderSelectMode) toggleSelectHomeReminder(item, visibleReminders, false)
+                                else void completeReminder(item)
                               }}
-                            >
+                            />
+                          </div>
+                          {reminderSelectMode ? (
+                            <div className="mv-home-reminder-trigger" title={item.title}>
                               <span className="mv-home-row-title">{item.title}</span>
                               <span className={`mv-home-row-time ${overdue ? 'text-danger font-medium' : ''}`}>
                                 {label}
                               </span>
-                            </button>
-                            <IconButton
-                              size="xs"
-                              danger
-                              label={`删除提醒 ${item.title}`}
-                              disabled={busyReminders.has(item.id)}
-                              className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                void deleteReminder(item)
-                              }}
-                            >
-                              <Trash2 size={13} strokeWidth={1.75} />
-                            </IconButton>
-                          </>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className="mv-home-inline-empty">
-                  <span className="text-footnote text-tertiary">暂无待办或提醒</span>
-                </div>
-              )}
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                data-composite-row
+                                className="mv-home-reminder-trigger mv-keyboard-focus"
+                                title={`${item.title}（右键更多操作）`}
+                                onClick={(event) => {
+                                  if (event.metaKey || event.ctrlKey || event.shiftKey) return
+                                  setEditing(item)
+                                }}
+                              >
+                                <span className="mv-home-row-title">{item.title}</span>
+                                <span className={`mv-home-row-time ${overdue ? 'text-danger font-medium' : ''}`}>
+                                  {label}
+                                </span>
+                              </button>
+                              {overviewOpen && (
+                                <Button
+                                  size="xs"
+                                  variant="plain"
+                                  className="shrink-0"
+                                  onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
+                                >
+                                  稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
+                                </Button>
+                              )}
+                              <IconButton
+                                size="xs"
+                                danger
+                                label={`删除提醒 ${item.title}`}
+                                disabled={busyReminders.has(item.id)}
+                                className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  void deleteReminder(item)
+                                }}
+                              >
+                                <Trash2 size={13} strokeWidth={1.75} />
+                              </IconButton>
+                            </>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
 
               <div className="mv-home-widget-bar">
                 {reminderSelectMode ? (
@@ -1161,16 +1196,19 @@ export const HomeDashboard = memo(function HomeDashboard({
                         variant="plain"
                         size="xs"
                         onClick={() => {
+                          const pool = overviewOpen ? reminders.slice(0, 5) : todayReminders.slice(0, 3)
                           const allSelected =
-                            todayReminders.length > 0 &&
-                            todayReminders.every((r) => selectedReminderIds.has(r.id))
+                            pool.length > 0 &&
+                            pool.every((r) => selectedReminderIds.has(r.id))
                           setSelectedReminderIds(
-                            allSelected ? new Set() : new Set(todayReminders.map((r) => r.id))
+                            allSelected ? new Set() : new Set(pool.map((r) => r.id))
                           )
                         }}
                       >
-                        {todayReminders.length > 0 &&
-                        todayReminders.every((r) => selectedReminderIds.has(r.id))
+                        {(overviewOpen ? reminders.slice(0, 5) : todayReminders.slice(0, 3)).length > 0 &&
+                        (overviewOpen ? reminders.slice(0, 5) : todayReminders.slice(0, 3)).every((r) =>
+                          selectedReminderIds.has(r.id)
+                        )
                           ? '全不选'
                           : '全选'}
                       </Button>
@@ -1214,7 +1252,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                       <span>桌面小工具</span>
                     </button>
                     <div className="flex items-center gap-1">
-                      {todayReminders.length >= 2 && (
+                      {(overviewOpen ? reminders.length : todayReminders.length) >= 2 && (
                         <Button variant="plain" size="xs" onClick={() => enterReminderSelectWith()}>
                           多选
                         </Button>
@@ -1229,39 +1267,9 @@ export const HomeDashboard = memo(function HomeDashboard({
             </section>
           </div>
 
-          {/* 4. Bottom Utility Bar + On-Demand Overview Toggle */}
-          <footer className="mv-home-footer-bar" aria-label="快捷入口">
-            <div className="mv-home-footer-left">
-              <Button
-                variant="plain"
-                size="sm"
-                icon={<CalendarDays size={15} strokeWidth={1.75} />}
-                onClick={onOpenDaily}
-              >
-                今日日记
-              </Button>
-              <Button
-                variant="plain"
-                size="sm"
-                icon={<LayoutTemplate size={15} strokeWidth={1.75} />}
-                onClick={onOpenTemplates}
-              >
-                模板
-              </Button>
-              <Button
-                ref={importMenuButton}
-                variant="plain"
-                size="sm"
-                aria-haspopup="menu"
-                aria-expanded={active && importMenuOpen}
-                icon={<Upload size={15} strokeWidth={1.75} />}
-                onClick={() => setImportMenuOpen((open) => !open)}
-              >
-                导入
-                <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
-              </Button>
-            </div>
-
+          {/* 4. Subtle Flat Overview Divider Toggle */}
+          <div className="mv-home-footer-bar" role="region" aria-label="今日概览开关">
+            <span className="mv-home-footer-rule" aria-hidden="true" />
             <Button
               size="sm"
               variant={overviewOpen ? 'secondary' : 'plain'}
@@ -1282,7 +1290,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 })
               }
             >
-              今日概览
+              {overviewOpen ? '收起今日概览' : '展开今日概览'}
               <ChevronDown
                 size={13}
                 strokeWidth={1.75}
@@ -1290,137 +1298,14 @@ export const HomeDashboard = memo(function HomeDashboard({
                 aria-hidden="true"
               />
             </Button>
-          </footer>
+            <span className="mv-home-footer-rule" aria-hidden="true" />
+          </div>
 
-          {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded) */}
+          {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded; Zero Duplicate Reminders) */}
           {overviewOpen && (
             <div className="mv-home-studio" id="mv-home-overview">
-              {/* Row 1: Three compact, equal-height quick-action cards */}
+              {/* Row 1: Two balanced quick-action cards (Cross-Note Tasks | Today's Memos) */}
               <div className="mv-home-overview-top">
-                {/* All Reminders Quick Panel */}
-                <section className="mv-home-bento-card" aria-label="全部提醒">
-                  <div className="mv-home-card-head">
-                    <h2 className="mv-home-panel-title">
-                      <Bell size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                      <span>提醒管理</span>
-                      {data?.overviewLoaded && <span className="mv-home-section-count">{reminders.length}</span>}
-                    </h2>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <IconButton size="xs" label="新建提醒" disabled={reminderSaving} onClick={() => setEditing('create')}>
-                        <Plus size={14} strokeWidth={1.75} />
-                      </IconButton>
-                      <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={onReminders}>
-                        全部 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </div>
-
-                  <QuickReminderForm
-                    nowMs={now.getTime()}
-                    busy={reminderSaving}
-                    draftRef={reminderDraftRef}
-                    resetTick={reminderResetTick}
-                    onSubmit={handleAddQuickReminder}
-                  />
-
-                  {!data?.overviewLoaded ? (
-                    skeletonRows
-                  ) : reminders.length > 0 ? (
-                    <div className="divide-y divide-separator/60">
-                      {reminders.slice(0, 4).map((item) => {
-                        const overdue = Boolean(item.remindAt && item.remindAt <= now.getTime())
-                        const isSelected = reminderSelectMode && selectedReminderIds.has(item.id)
-                        return (
-                          <div
-                            key={item.id}
-                            onContextMenu={(event) => {
-                              event.preventDefault()
-                              setReminderMenu({
-                                reminder: item,
-                                anchor: event.currentTarget,
-                                point: { x: event.clientX, y: event.clientY }
-                              })
-                            }}
-                            onClick={(event) => {
-                              if (reminderSelectMode || event.metaKey || event.ctrlKey || event.shiftKey) {
-                                event.preventDefault()
-                                toggleSelectHomeReminder(item, reminders.slice(0, 4), event.shiftKey)
-                              }
-                            }}
-                            className={`group flex min-h-10 items-center gap-2 py-1 px-1 -mx-1 rounded-md transition-colors ${
-                              reminderSelectMode ? 'cursor-pointer select-none' : ''
-                            } ${isSelected ? 'bg-accent-soft/50' : ''}`}
-                          >
-                            <div onClick={(event) => { if (reminderSelectMode) event.stopPropagation() }}>
-                              <Checkbox
-                                aria-label={
-                                  reminderSelectMode
-                                    ? `${isSelected ? '取消选择' : '选择'}提醒 ${item.title}`
-                                    : `完成提醒 ${item.title}`
-                                }
-                                checked={reminderSelectMode ? isSelected : false}
-                                disabled={busyReminders.has(item.id) || batchReminderBusy}
-                                onChange={() => {
-                                  if (reminderSelectMode) toggleSelectHomeReminder(item, reminders.slice(0, 4), false)
-                                  else void completeReminder(item)
-                                }}
-                              />
-                            </div>
-                            {reminderSelectMode ? (
-                              <div className="min-w-0 flex-1 px-1 py-1 text-left">
-                                <span className="block truncate text-body font-medium text-primary">{item.title}</span>
-                                <span className={`block text-caption tabular-nums ${overdue ? 'text-danger' : 'text-tertiary'}`}>
-                                  {item.remindAt ? formatFriendlyRemindTime(item.remindAt, now.getTime()) : '仅待办'}
-                                </span>
-                              </div>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  data-composite-row
-                                  title={`${item.title}（右键更多操作）`}
-                                  className="mv-keyboard-focus min-w-0 flex-1 rounded-md px-2 py-1 -mx-1 text-left hover:bg-subtle transition-colors"
-                                  onClick={(event) => {
-                                    if (event.metaKey || event.ctrlKey || event.shiftKey) return
-                                    setEditing(item)
-                                  }}
-                                >
-                                  <span className="block truncate text-body font-medium text-primary">{item.title}</span>
-                                  <span className={`block text-caption tabular-nums ${overdue ? 'text-danger' : 'text-tertiary'}`}>
-                                    {item.remindAt ? formatFriendlyRemindTime(item.remindAt, now.getTime()) : '仅待办'}
-                                  </span>
-                                </button>
-                                <Button
-                                  size="xs"
-                                  variant="plain"
-                                  onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
-                                >
-                                  稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
-                                </Button>
-                                <IconButton
-                                  size="xs"
-                                  danger
-                                  label={`删除提醒 ${item.title}`}
-                                  disabled={busyReminders.has(item.id)}
-                                  className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
-                                  onClick={(event) => {
-                                    event.stopPropagation()
-                                    void deleteReminder(item)
-                                  }}
-                                >
-                                  <Trash2 size={13} strokeWidth={1.75} />
-                                </IconButton>
-                              </>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <p className="mv-home-empty">暂无待处理提醒</p>
-                  )}
-                </section>
-
                 {/* Cross-Note Tasks */}
                 <section className="mv-home-bento-card" aria-label="笔记待办">
                   <div className="mv-home-card-head">
@@ -1631,15 +1516,7 @@ export const HomeDashboard = memo(function HomeDashboard({
         <MenuItem icon={<Plus size={15} strokeWidth={1.75} />} label="空白笔记" onSelect={() => onCreateNote()} />
         <MenuItem icon={<LayoutTemplate size={15} strokeWidth={1.75} />} label="从模板新建" onSelect={onOpenTemplates} />
         <MenuItem icon={<CalendarDays size={15} strokeWidth={1.75} />} label="今日日记" onSelect={onOpenDaily} />
-      </PortalMenu>
-
-      <PortalMenu
-        open={active && importMenuOpen}
-        anchorEl={importMenuButton.current}
-        align="left"
-        widthClass="w-44"
-        onClose={() => setImportMenuOpen(false)}
-      >
+        <MenuSeparator />
         <MenuItem icon={<FileText size={15} strokeWidth={1.75} />} label="导入文件" onSelect={onImportFiles} />
         <MenuItem icon={<FolderInput size={15} strokeWidth={1.75} />} label="导入文件夹" onSelect={onImportFolder} />
         <MenuItem icon={<FileArchive size={15} strokeWidth={1.75} />} label="导入 ZIP" onSelect={onImportZip} />

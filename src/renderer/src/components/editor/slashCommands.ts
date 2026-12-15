@@ -317,12 +317,13 @@ export function createSlashCommands(callbacks: {
     },
     {
       id: 'mermaid',
-      label: 'Mermaid 流程图',
+      label: '流程图',
       keywords: 'mermaid diagram chart flowchart 流程图 图表',
-      desc: '流程图、时序图与架构图',
+      desc: '可视化流程图、分支审批与架构图',
       icon: GitFork,
       action: (v, f, t) => {
-        const tpl = '```mermaid\nflowchart LR\n    A["开始"] --> B["完成"]\n```'
+        const tpl =
+          '```mermaid\nflowchart LR\n  N1(["开始"])\n  N2["处理步骤"]\n  N3(["完成"])\n  N1 --> N2\n  N2 --> N3\n  style N1 fill:#EFF6FF,stroke:#60A5FA,color:#1E3A8A\n  style N3 fill:#ECFDF5,stroke:#34D399,color:#065F46\n```'
         v.dispatch({ changes: { from: f, to: t, insert: tpl }, selection: { anchor: f + tpl.length } })
       }
     },

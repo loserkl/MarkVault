@@ -428,6 +428,29 @@
   font-weight: 600;
 }
 
+.mv-note-card-meta {
+  display: none;
+  margin-top: 2px;
+  line-height: 16px;
+}
+
+.mv-flow-canvas {
+  background-color: var(--mv-bg-window);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--mv-separator-strong) 48%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+}
+
+:root[data-density="comfortable"] .mv-note-card {
+  padding-block: 7px;
+}
+
+:root[data-density="comfortable"] .mv-note-card-meta {
+  display: flex;
+}
+
 .mv-library-list {
   padding-top: 6px;
   scrollbar-gutter: stable;

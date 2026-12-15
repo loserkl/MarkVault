@@ -13,7 +13,7 @@ import { money, cents, parseTransaction } from '@shared/smartLedgerParser'
 import { budgetMonths, monthlyReport, totals } from '@shared/smartLedgerStats'
 import { importLedger, ledgerCsv } from '@shared/smartLedgerCsv'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
-import { Button, Checkbox, DropdownSelect, MenuItem, PortalMenu, TextArea, TextField } from '../../ui'
+import { Button, Checkbox, DateField, DropdownSelect, EmptyState, MenuItem, PortalMenu, SegmentedControl, TextArea, TextField } from '../../ui'
 import { downloadLocalFile, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 import { LedgerCharts } from './LedgerCharts'
 import { useToolVisible } from './useToolVisible'
@@ -65,11 +65,11 @@ function EditRow({
         options={options([...new Set([row.account, ...meta.accounts])])}
         onChange={(account) => patch({ account })}
       />
-      <TextField
-        type="date"
-        aria-label="交易日期"
+      <DateField
+        mode="date"
+        ariaLabel="交易日期"
         value={row.date}
-        onChange={(e) => patch({ date: e.target.value })}
+        onChange={(date) => patch({ date })}
       />
       <TextField
         aria-label="标签"
@@ -309,26 +309,28 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
       icon={<Wallet size={17} />}
       toolbar={
         <>
-          <TextField
+          <DateField
+            mode="month"
             controlSize="sm"
-            aria-label="账期"
-            className="w-36"
-            type="month"
+            ariaLabel="账期"
+            className="w-32 shrink-0"
             value={month}
-            onChange={(e) => {
-              if (e.target.value) {
-                setMonth(e.target.value)
+            onChange={(val) => {
+              if (val) {
+                setMonth(val)
                 select([])
               }
             }}
           />
-          {actions.map((label) => (
-            <Button key={label} pressed={label === view} onClick={() => tab(label)}>
-              {label}
-            </Button>
-          ))}
-          <Button onClick={() => configure(!settings)}>预算</Button>
-          {undo && <Button onClick={() => apply(undo)}>撤销</Button>}
+          <SegmentedControl
+            size="sm"
+            label="记账视图"
+            value={view}
+            options={actions.map((label) => ({ value: label, label }))}
+            onChange={tab}
+          />
+          <Button size="sm" pressed={settings} onClick={() => configure(!settings)}>预算</Button>
+          {undo && <Button size="sm" onClick={() => apply(undo)}>撤销</Button>}
           <input
             hidden
             type="file"
@@ -339,11 +341,12 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
               e.target.value = ''
             }}
           />
-          <Button className="ml-auto" onClick={() => file.current?.click()}>
+          <Button size="sm" className="ml-auto" onClick={() => file.current?.click()}>
             导入 CSV
           </Button>
-          <Button onClick={() => downloadLocalFile(new Blob([ledgerCsv(rows)]), month + '.csv')}>导出 CSV</Button>
+          <Button size="sm" onClick={() => downloadLocalFile(new Blob([ledgerCsv(rows)]), month + '.csv')}>导出 CSV</Button>
           <Button
+            size="sm"
             onClick={() =>
               window.api
                 .backupLedger()
@@ -483,8 +486,8 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
         )}
         {custom && (
           <>
-            <TextField type="date" className="w-40" value={start} onChange={(e) => from(e.target.value)} />
-            <TextField type="date" className="w-40" value={end} onChange={(e) => to(e.target.value)} />
+            <DateField mode="date" controlSize="sm" ariaLabel="开始日期" className="w-36 shrink-0" value={start} onChange={from} />
+            <DateField mode="date" controlSize="sm" ariaLabel="结束日期" className="w-36 shrink-0" value={end} onChange={to} />
           </>
         )}
       </div>
@@ -518,7 +521,38 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
               />
             </div>
           )}
-          {!rows.length && <p className="my-auto text-center text-secondary">还没有匹配的流水</p>}
+          {!rows.length && (
+            <div className="my-auto py-8">
+              <EmptyState
+                compact
+                icon={<Wallet size={20} strokeWidth={1.75} />}
+                title={query || filters.some(Boolean) ? '没有匹配的流水' : '本月暂无流水记录'}
+                description={
+                  query || filters.some(Boolean)
+                    ? '尝试清空搜索词或切换筛选条件'
+                    : '在上方输入框直接输入自然语言，如「昨天打车 68.5 微信 #出差」'
+                }
+                actions={
+                  query || filters.some(Boolean) ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        search('')
+                        filter(['', '', '', ''])
+                      }}
+                    >
+                      重置筛选
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="secondary" onClick={() => parse('午餐 35元 微信')}>
+                      试试示例：午餐 35 元
+                    </Button>
+                  )
+                }
+              />
+            </div>
+          )}
           <div className="space-y-1 text-footnote">
             {rows.slice(0, limit).map((r, i) => (
               <div key={r.id}>

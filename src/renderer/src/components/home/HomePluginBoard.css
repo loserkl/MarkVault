@@ -50,39 +50,34 @@
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--mv-bg-subtle);
-  border: 1px solid var(--mv-hairline);
+  gap: 6px;
 }
 
 .mv-home-plugin-filter {
   position: relative;
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   color: var(--mv-text-secondary);
-  background: transparent;
-  font-size: 12.5px;
+  background: color-mix(in srgb, var(--mv-bg-subtle) 85%, transparent);
+  font-size: 12px;
   font-weight: 500;
-  border-radius: 7px;
+  border-radius: var(--mv-radius-lg);
   white-space: nowrap;
   transition:
     color var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-home-plugin-filter[aria-pressed='true'] {
-  background: var(--mv-bg-elevated);
-  color: var(--mv-fill-accent);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
+  background: var(--mv-btn-ink);
+  color: var(--mv-text-on-ink);
+  box-shadow: var(--mv-shadow-xs);
 }
 
 .mv-home-plugin-filter:hover:not([aria-pressed='true']) {
-  background: color-mix(in srgb, var(--mv-bg-elevated) 55%, transparent);
+  background: var(--mv-bg-subtle-hover);
   color: var(--mv-text-primary);
 }
 
@@ -97,12 +92,12 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  height: 26px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 9px;
   color: var(--mv-text-tertiary);
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--mv-radius-md);
+  border: 1px dashed var(--mv-separator);
+  border-radius: var(--mv-radius-lg);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;

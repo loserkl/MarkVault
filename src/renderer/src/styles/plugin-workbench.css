@@ -22,7 +22,7 @@
 }
 
 @container dialog-heading (max-width: 640px) {
-  .mv-plugin-header :is(.mv-plugin-badge, .mv-plugin-subtitle) {
+  .mv-plugin-header .mv-plugin-subtitle {
     display: none;
   }
 }
@@ -31,6 +31,18 @@
   .mv-plugin-header-inner {
     padding-inline: 12px;
     gap: 8px;
+  }
+}
+
+@container dialog-heading (max-width: 420px) {
+  .mv-plugin-header .mv-plugin-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: var(--mv-radius-md);
+  }
+  .mv-plugin-header .mv-plugin-badge > svg {
+    width: 13px;
+    height: 13px;
   }
 }
 

@@ -106,14 +106,9 @@ export async function renderMermaidSvg(
     if (signal?.aborted) return
     if (lastInitializedKey !== configKey) {
       const useCustomDark = (themeChoice === 'auto' && isDark) || themeChoice === 'dark'
-      const resolvedTheme =
-        themeChoice === 'auto'
-          ? isDark
-            ? 'base'
-            : 'default'
-          : themeChoice === 'dark'
-            ? 'base'
-            : themeChoice
+      const useCustomLight = themeChoice === 'auto' && !isDark
+      const resolvedTheme: 'base' | 'default' | 'neutral' | 'forest' =
+        themeChoice === 'auto' || themeChoice === 'dark' ? 'base' : themeChoice
       mermaid.initialize({
         startOnLoad: false,
         theme: resolvedTheme,
@@ -122,26 +117,50 @@ export async function renderMermaidSvg(
           ? {
               themeVariables: {
                 darkMode: true,
-                background: '#242933',
-                primaryColor: '#2f3747',
-                primaryTextColor: '#eaf0f8',
-                primaryBorderColor: '#60a5fa',
-                lineColor: '#94a3b8',
-                secondaryColor: '#283040',
-                tertiaryColor: '#242933',
-                clusterBkg: '#1e232d',
-                clusterBorder: '#4b5568',
-                titleColor: '#eaf0f8',
-                edgeLabelBackground: '#242933'
+                background: '#1c1e22',
+                primaryColor: '#272b33',
+                primaryTextColor: '#edf1f7',
+                primaryBorderColor: '#526075',
+                lineColor: '#8b99af',
+                secondaryColor: '#232730',
+                tertiaryColor: '#1e222a',
+                clusterBkg: '#191c22',
+                clusterBorder: '#3c4556',
+                titleColor: '#edf1f7',
+                edgeLabelBackground: '#1c1e22',
+                fontSize: '13px'
               }
             }
-          : {}),
+          : useCustomLight
+            ? {
+                themeVariables: {
+                  darkMode: false,
+                  background: '#ffffff',
+                  primaryColor: '#ffffff',
+                  primaryTextColor: '#1e293b',
+                  primaryBorderColor: '#cbd5e1',
+                  lineColor: '#64748b',
+                  secondaryColor: '#f8fafc',
+                  tertiaryColor: '#f1f5f9',
+                  clusterBkg: '#f8fafc',
+                  clusterBorder: '#cbd5e1',
+                  titleColor: '#0f172a',
+                  edgeLabelBackground: '#ffffff',
+                  fontSize: '13px'
+                }
+              }
+            : {}),
+        themeCSS:
+          '.node rect, .node polygon { stroke-width: 1.4px; } .node rect { rx: 8px; ry: 8px; } .edgePath .path { stroke-width: 1.5px; } .edgeLabel { font-size: 12px; }',
         securityLevel: 'strict',
         suppressErrorRendering: true,
         flowchart: {
           useMaxWidth: true,
           htmlLabels,
-          curve: 'basis'
+          curve: 'basis',
+          padding: 14,
+          nodeSpacing: 36,
+          rankSpacing: 46
         },
         fontFamily:
           '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif'

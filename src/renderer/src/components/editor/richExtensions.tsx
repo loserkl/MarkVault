@@ -47,13 +47,24 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
-  FolderOpen
+  ArrowLeftRight,
+  FolderOpen,
+  Image as ImageIcon,
+  Workflow,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
 import { getCachedMermaidSvg, renderMermaidSvg } from '../../utils/mermaidRenderer'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
-import { DropdownSelect, SatinCollapse, type DropdownOption } from '../../ui'
+import { DropdownSelect, SatinCollapse, SegmentedControl, type DropdownOption } from '../../ui'
+import {
+  DEFAULT_STARTER_FLOWCHART_CODE,
+  parseMermaidFlowchart,
+  serializeFlowchartToMermaid
+} from '../../utils/flowchartCodec'
+import { FlowchartVisualBuilder } from './FlowchartVisualBuilder'
 import {
   CODE_LANGUAGES,
   detectCodeLanguage,
@@ -835,12 +846,24 @@ const createCodeBlockCardView = (
               }}
             />
 
-            <span className="px-1.5 py-[1px] rounded-full bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline">
+            <span
+              className={`px-1.5 py-[1px] rounded-full bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline transition-opacity duration-[var(--mv-dur-fast)] ${
+                copied || formattedState
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+              }`}
+            >
               {lineCount} 行
             </span>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div
+            className={`flex items-center gap-1 shrink-0 transition-opacity duration-[var(--mv-dur-fast)] ${
+              copied || formattedState
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+            }`}
+          >
             {(normalizedLang === 'json' ||
               normalizedLang === 'jsonc' ||
               normalizedLang === 'json5' ||
@@ -1485,7 +1508,40 @@ export const MathInlineExtension = Node.create({
   }
 })
 
-// ==================== 4. Interactive Mermaid Flowchart Card (Reactive Theme + Zero Leak) ====================
+// ==================== 4. Interactive Visual Flowchart Card (Non-IT Visual Builder + Mermaid Source) ====================
+
+async function copyMermaidSvgAsPng(rawSvg: string): Promise<boolean> {
+  const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml')
+  const el = doc.documentElement
+  const vb = el.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
+  const w = vb && vb.length === 4 && vb[2] > 0 ? vb[2] : parseFloat(el.getAttribute('width') ?? '') || 720
+  const h = vb && vb.length === 4 && vb[3] > 0 ? vb[3] : parseFloat(el.getAttribute('height') ?? '') || 360
+  el.setAttribute('width', String(Math.ceil(w)))
+  el.setAttribute('height', String(Math.ceil(h)))
+  const serialized = new XMLSerializer().serializeToString(el)
+  const img = new window.Image()
+  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve()
+    img.onerror = () => reject(new Error('SVG 渲染失败'))
+    img.src = dataUrl
+  })
+  const pad = 24
+  const scale = 2
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.ceil((w + pad * 2) * scale)
+  canvas.height = Math.ceil((h + pad * 2) * scale)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return false
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--mv-bg-window').trim() || 'white'
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.scale(scale, scale)
+  ctx.drawImage(img, pad, pad, w, h)
+  const pngUrl = canvas.toDataURL('image/png')
+  canvas.width = canvas.height = 0
+  return Boolean(await window.api?.writeWorkbenchImage?.(pngUrl))
+}
 
 const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
   node,
@@ -1499,11 +1555,15 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
   const code = String(node.attrs.code || '')
   const [editing, setEditing] = useState(!code.trim())
   const [draft, setDraft] = useState(code)
+  const [editorMode, setEditorMode] = useState<'visual' | 'code'>(() =>
+    parseMermaidFlowchart(code) ? 'visual' : 'code'
+  )
+  const [zoom, setZoom] = useState(1)
   const initialCached = getCachedMermaidSvg(code, isDark) ?? ''
   const [svgHtml, setSvgHtml] = useState<string>(initialCached)
   const [renderError, setRenderError] = useState<string | null>(null)
   const [loading, setLoading] = useState<boolean>(!initialCached && Boolean(code.trim()))
-  const [copied, setCopied] = useState(false)
+  const [copiedKind, setCopiedKind] = useState<'code' | 'png' | null>(null)
 
   const renderSeqRef = useRef(0)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1513,6 +1573,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
 
   const isEditable = useContext(EditorEditableContext)
   const activeCode = editing ? draft : code
+  const parsedFlow = useMemo(() => parseMermaidFlowchart(activeCode), [activeCode])
   const cardHostRef = useRef<HTMLDivElement | null>(null)
   const [hasBeenVisible, setHasBeenVisible] = useState(
     () => Boolean(initialCached) || typeof IntersectionObserver === 'undefined'
@@ -1526,10 +1587,12 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
     const cached = getCachedMermaidSvg(code, isDark) ?? ''
     setEditing(!code.trim())
     setDraft(code)
+    setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
+    setZoom(1)
     setSvgHtml(cached)
     setRenderError(null)
     setLoading(!cached && Boolean(code.trim()))
-    setCopied(false)
+    setCopiedKind(null)
   }, [noteId, code, isDark])
 
   useEffect(() => {
@@ -1589,12 +1652,11 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
           setSvgHtml(res.svg)
           setRenderError(null)
         } else {
-          // Keep last valid SVG visible during active editing while surfacing concise syntax error
           if (!editingRef.current) setSvgHtml('')
-          setRenderError(res.error || '无法解析 Mermaid 图表语法')
+          setRenderError(res.error || '无法解析图表语法，可切回可视化模式或检查连线')
         }
       })
-    }, editingRef.current ? 260 : 16)
+    }, editingRef.current ? 180 : 16)
 
     return () => {
       renderSeqRef.current++
@@ -1603,8 +1665,6 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
     }
   }, [activeCode, isDark, hasBeenVisible])
 
-  // An invalid draft may finish rendering while the card is still being edited.
-  // Finishing that draft keeps the same activeCode, so the render effect does not run again.
   useEffect(() => {
     if (!editing && renderError) setSvgHtml('')
   }, [editing, renderError])
@@ -1614,15 +1674,15 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
       updateAttributes({ code: draft })
     }
   }
-  const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing, save)
+  const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing && editorMode === 'code', save)
 
   useEffect(() => {
-    if (!editing || !isEditable) return
+    if (!editing || !isEditable || editorMode !== 'code') return
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(raf)
-  }, [editing, isEditable, inputRef])
+  }, [editing, isEditable, editorMode, inputRef])
 
   const finish = (keepDraft: boolean) => {
     finishing.current = true
@@ -1633,44 +1693,144 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
     finishing.current = false
   }
 
+  const flashCopied = (kind: 'code' | 'png') => {
+    setCopiedKind(kind)
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    copiedTimerRef.current = setTimeout(() => setCopiedKind(null), 1500)
+  }
+
+  const handleQuickFlipDirection = () => {
+    if (!parsedFlow) return
+    const nextCode = serializeFlowchartToMermaid({
+      ...parsedFlow,
+      direction: parsedFlow.direction === 'LR' ? 'TD' : 'LR'
+    })
+    setDraft(nextCode)
+    if (!editing) updateAttributes({ code: nextCode })
+  }
+
+  const handleVisualChange = (nextCode: string) => {
+    setDraft(nextCode)
+    updateAttributes({ code: nextCode })
+  }
+
   return (
     <NodeViewWrapper
       ref={cardHostRef}
       contentEditable={false}
-      className="mv-rich-mermaid-card my-4 rounded-lg border border-separator bg-list overflow-hidden select-none"
+      className="mv-rich-mermaid-card group my-4 rounded-xl border border-separator bg-window shadow-xs overflow-hidden select-none"
     >
       <div
         onMouseDown={(e) => e.preventDefault()}
-        className="h-8 flex items-center justify-between gap-2 px-3 border-b border-separator bg-subtle/40"
+        className="h-9 flex items-center justify-between gap-2 px-3 border-b border-hairline bg-chrome"
       >
-        <span className="text-caption font-semibold text-secondary">Mermaid 流程图</span>
-        <div className="flex items-center gap-1">
-          <Button
-            variant={copied ? 'primary' : 'plain'}
-            size="xs"
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              void copyTextToClipboard(activeCode).then((ok) => {
-                if (!ok) return
-                setCopied(true)
-                if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
-                copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)
-              })
-            }}
+        <div className="flex items-center gap-2 min-w-0">
+          <Workflow className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <span className="text-caption font-semibold text-primary truncate">流程图</span>
+          {parsedFlow && (
+            <span className="text-caption text-tertiary tabular-nums hidden sm:inline">
+              {parsedFlow.nodes.length} 步 · {parsedFlow.direction === 'LR' ? '横向' : '纵向'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Calm hover-revealed secondary controls */}
+          <div
+            className={`flex items-center gap-0.5 transition-opacity duration-[var(--mv-dur-fast)] ${
+              editing || copiedKind
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+            }`}
           >
-            {copied ? (
-              <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
-            ) : (
-              <Copy className="w-3 h-3" strokeWidth={1.75} />
+            {isEditable && parsedFlow && (
+              <IconButton
+                size="xs"
+                type="button"
+                label={parsedFlow.direction === 'LR' ? '切换为纵向排列' : '切换为横向排列'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleQuickFlipDirection}
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
             )}
-            <span>{copied ? '已复制' : '复制代码'}</span>
-          </Button>
+            {svgHtml && (
+              <>
+                <IconButton
+                  size="xs"
+                  type="button"
+                  label="缩小预览"
+                  disabled={zoom <= 0.7}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setZoom((z) => Math.max(0.7, Math.round((z - 0.15) * 100) / 100))}
+                >
+                  <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                {zoom !== 1 && (
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    type="button"
+                    className="px-1 font-mono tabular-nums text-caption"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setZoom(1)}
+                  >
+                    {Math.round(zoom * 100)}%
+                  </Button>
+                )}
+                <IconButton
+                  size="xs"
+                  type="button"
+                  label="放大预览"
+                  disabled={zoom >= 1.6}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.15) * 100) / 100))}
+                >
+                  <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <Button
+                  variant={copiedKind === 'png' ? 'primary' : 'plain'}
+                  size="xs"
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    void copyMermaidSvgAsPng(svgHtml).then((ok) => {
+                      if (ok) flashCopied('png')
+                    })
+                  }}
+                >
+                  {copiedKind === 'png' ? (
+                    <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
+                  ) : (
+                    <ImageIcon className="w-3 h-3" strokeWidth={1.75} />
+                  )}
+                  <span>{copiedKind === 'png' ? '已复制图片' : '复制图片'}</span>
+                </Button>
+              </>
+            )}
+            <IconButton
+              size="xs"
+              type="button"
+              label={copiedKind === 'code' ? '已复制源码' : '复制流程图源码'}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                void copyTextToClipboard(activeCode).then((ok) => {
+                  if (ok) flashCopied('code')
+                })
+              }}
+            >
+              {copiedKind === 'code' ? (
+                <Check className="w-3.5 h-3.5 text-success mv-check-pop" strokeWidth={2} />
+              ) : (
+                <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </IconButton>
+          </div>
 
           {isEditable && (
             <>
               <Button
-                variant={editing ? 'primary' : 'plain'}
+                variant={editing ? 'primary' : 'secondary'}
                 size="xs"
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -1678,16 +1838,28 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
                   if (editing) {
                     finish(true)
                   } else {
+                    setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
                     setEditing(true)
                   }
                 }}
               >
-                <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                <span>{editing ? '完成预览' : '编辑图表'}</span>
+                {editing ? (
+                  <Check className="w-3 h-3" strokeWidth={2} />
+                ) : (
+                  <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                )}
+                <span>{editing ? '完成编辑' : '编辑流程图'}</span>
               </Button>
-              <IconButton size="xs" danger
+              <IconButton
+                size="xs"
+                danger
                 type="button"
                 label="删除流程图"
+                className={
+                  editing
+                    ? 'opacity-100'
+                    : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity'
+                }
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => deleteNode()}
               >
@@ -1698,60 +1870,91 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
         </div>
       </div>
 
-      {/* Rendered Diagram Canvas */}
+      {/* Rendered Diagram Canvas with subtle dot grid */}
       <div
         onMouseDown={(e) => e.preventDefault()}
         onDoubleClick={() => {
-          if (isEditable && !editing) setEditing(true)
+          if (isEditable && !editing) {
+            setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
+            setEditing(true)
+          }
         }}
-        className="px-4 py-4 overflow-x-auto"
+        className="mv-flow-canvas px-5 py-6 overflow-x-auto mv-thin-scroll"
       >
         {loading && !svgHtml ? (
-          <div className="mermaid-loading text-center">正在渲染流程图…</div>
+          <div className="mermaid-loading text-center py-6">正在绘制流程图…</div>
         ) : svgHtml ? (
-          <div className="mermaid-block" dangerouslySetInnerHTML={{ __html: svgHtml }} />
+          <div
+            className="mermaid-block flex justify-center transition-transform duration-[var(--mv-dur-fast)]"
+            style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center top' } : undefined}
+            dangerouslySetInnerHTML={{ __html: svgHtml }}
+          />
         ) : !renderError ? (
-          <div className="mermaid-loading text-center">点击「编辑图表」输入代码</div>
+          <div className="mermaid-loading text-center py-6">
+            点击右上角「编辑流程图」添加步骤或套用场景模板
+          </div>
         ) : null}
 
         {renderError && (
-          <pre className="mermaid-error mt-2">Mermaid 语法提示：{renderError}</pre>
+          <pre className="mermaid-error mt-2">图表格式提示：{renderError}</pre>
         )}
       </div>
 
       <SatinCollapse open={editing && isEditable} unmountOnExit>
-        <div className="px-3.5 py-3 border-t border-separator bg-window space-y-2">
-          <textarea
-            ref={inputRef}
-            aria-label="Mermaid 图表源码"
-            rows={6}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={(e) => {
-              if (!finishing.current && !e.currentTarget.closest('[data-node-view-wrapper]')?.contains(e.relatedTarget)) save()
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault()
-                finish(true)
-              } else if (e.key === 'Escape') {
-                e.preventDefault()
-                finish(false)
-              }
-            }}
-            placeholder={'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]'}
-            className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
-          />
-          <div className="flex items-center justify-between text-caption text-tertiary">
-            <span>Mermaid 语法 · {formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
-            <Button variant="primary" size="sm"
-              type="button"
-              onClick={() => finish(true)}
-            >
-              完成预览
-            </Button>
+        <div className="border-t border-separator bg-window">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-hairline bg-sidebar">
+            <SegmentedControl<'visual' | 'code'>
+              size="sm"
+              label="流程图编辑模式"
+              value={editorMode}
+              onChange={(m) => setEditorMode(m)}
+              options={[
+                { value: 'visual', label: '可视化编辑' },
+                { value: 'code', label: '高级源码' }
+              ]}
+            />
+            <span className="text-caption text-tertiary hidden sm:inline">
+              {editorMode === 'code'
+                ? `${formatShortcut('Mod+↵')} 完成 · Esc 取消`
+                : '修改即实时预览并保存'}
+            </span>
           </div>
+
+          {editorMode === 'visual' ? (
+            <div className="px-3.5 py-3 max-h-[360px] overflow-y-auto mv-thin-scroll">
+              <FlowchartVisualBuilder
+                compact
+                code={draft}
+                onChange={handleVisualChange}
+                onSwitchToSource={() => setEditorMode('code')}
+              />
+            </div>
+          ) : (
+            <div className="px-3.5 py-3 space-y-2">
+              <textarea
+                ref={inputRef}
+                aria-label="Mermaid 图表源码"
+                rows={6}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={(e) => {
+                  if (!finishing.current && !e.currentTarget.closest('[data-node-view-wrapper]')?.contains(e.relatedTarget)) save()
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault()
+                    finish(true)
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    finish(false)
+                  }
+                }}
+                placeholder={'flowchart LR\n  N1(["开始"]) --> N2["处理"] --> N3(["完成"])'}
+                className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-sidebar font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
+              />
+            </div>
+          )}
         </div>
       </SatinCollapse>
     </NodeViewWrapper>
@@ -1767,7 +1970,7 @@ export const MermaidBlockExtension = Node.create({
   addAttributes() {
     return {
       code: {
-        default: 'flowchart LR\n    A["开始"] --> B["完成"]',
+        default: DEFAULT_STARTER_FLOWCHART_CODE,
         parseHTML: (el) => el.getAttribute('data-code') || '',
         renderHTML: (attrs) => ({ 'data-code': attrs.code })
       }

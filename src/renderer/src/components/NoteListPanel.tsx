@@ -36,6 +36,7 @@ import type {
 import { shortcut } from '../data/shortcuts'
 import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
+import { formatRelativeTime } from '../utils/format'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
 import { buildVisibleTreeItems, resolveTreeKeyAction, type TreeNavCursor } from '../utils/treeNav'
 import { SearchEnterGuard } from '../utils/searchCommitGuard'
@@ -1314,34 +1315,45 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                             className="mv-sidebar-note mv-note-card relative cursor-pointer select-none"
                             title={`${note.title || '无标题笔记'}${isTrashView ? '（右键恢复或删除）' : '（右键更多 · 可拖动）'}`}
                           >
-                            <div className="flex flex-1 items-center gap-1.5 min-w-0">
-                              {note.isPinned && (
-                                <Pin
-                                  className="w-3 h-3 text-accent shrink-0 fill-current"
-                                  strokeWidth={1.75}
-                                />
-                              )}
-                              {note.isConflictCopy && (
-                                <AlertTriangle
-                                  className="w-3 h-3 text-warning shrink-0"
-                                  strokeWidth={1.75}
-                                />
-                              )}
-                              <h3 className="mv-note-card-title truncate min-w-0 flex-1">
-                                {note.title || '无标题笔记'}
-                              </h3>
-                              {note.isLocked && (
-                                <Lock
-                                  className="w-3 h-3 text-accent shrink-0"
-                                  strokeWidth={2}
-                                />
-                              )}
-                              {note.isFavorite && (
-                                <Star
-                                  className="w-3 h-3 text-warning fill-current shrink-0"
-                                  strokeWidth={1.75}
-                                />
-                              )}
+                            <div className="flex flex-1 flex-col min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {note.isPinned && (
+                                  <Pin
+                                    className="w-3 h-3 text-accent shrink-0 fill-current"
+                                    strokeWidth={1.75}
+                                  />
+                                )}
+                                {note.isConflictCopy && (
+                                  <AlertTriangle
+                                    className="w-3 h-3 text-warning shrink-0"
+                                    strokeWidth={1.75}
+                                  />
+                                )}
+                                <h3 className="mv-note-card-title truncate min-w-0 flex-1">
+                                  {note.title || '无标题笔记'}
+                                </h3>
+                                {note.isLocked && (
+                                  <Lock
+                                    className="w-3 h-3 text-accent shrink-0"
+                                    strokeWidth={2}
+                                  />
+                                )}
+                                {note.isFavorite && (
+                                  <Star
+                                    className="w-3 h-3 text-warning fill-current shrink-0"
+                                    strokeWidth={1.75}
+                                  />
+                                )}
+                              </div>
+                              <div className="mv-note-card-meta items-center gap-1.5 min-w-0 text-caption text-tertiary">
+                                <span className="shrink-0 tabular-nums">{formatRelativeTime(note.updatedAt)}</span>
+                                {!note.isLocked && note.summary && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="truncate">{note.summary}</span>
+                                  </>
+                                )}
+                              </div>
                             </div>
 
                             <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>

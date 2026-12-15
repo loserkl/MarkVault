@@ -1068,16 +1068,35 @@ export class PluginStore {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } {
+    const countPinned = (sf: PluginStateFile): number => {
+      const installedIds = new Set<string>([
+        ...DEFAULT_INSTALLED_BUILTIN_IDS,
+        ...sf.installedOptionalBuiltins,
+        ...this.ensureExternalsCache().keys()
+      ])
+      let n = 0
+      for (const id of installedIds) {
+        const st = sf.states[id]
+        const pinned = st ? st.pinned : DEFAULT_INSTALLED_BUILTIN_IDS.includes(id)
+        if (pinned) n++
+      }
+      return n
+    }
+    const DEFAULT_AUTO_PIN_LIMIT = 8
+
     const rawId =
       rawManifest && typeof rawManifest === 'object' && typeof (rawManifest as Record<string, unknown>).id === 'string'
         ? ((rawManifest as Record<string, unknown>).id as string).trim()
         : ''
     if (rawId && OPTIONAL_BUILTIN_MAP.has(rawId)) {
       const stateFile = this.readStateFile()
-      if (!stateFile.installedOptionalBuiltins.includes(rawId)) {
+      const alreadyInstalled = stateFile.installedOptionalBuiltins.includes(rawId)
+      if (!alreadyInstalled) {
         stateFile.installedOptionalBuiltins.push(rawId)
       }
-      stateFile.states[rawId] = { enabled: true, pinned: true }
+      const existing = stateFile.states[rawId]
+      const pinned = existing ? existing.pinned : countPinned(stateFile) < DEFAULT_AUTO_PIN_LIMIT
+      stateFile.states[rawId] = { ...(existing ?? {}), enabled: true, pinned }
       this.writeStateFile(stateFile)
       const plugins = this.listPlugins()
       const installed = plugins.find((p) => p.manifest.id === rawId)!
@@ -1099,9 +1118,12 @@ export class PluginStore {
     this.cachedPlugins = null
 
     const stateFile = this.readStateFile()
-    // Preserve existing enabled/pinned settings on upgrade/reinstall; default true on brand-new install
+    // Preserve existing enabled/pinned settings on upgrade/reinstall; auto-pin only up to DEFAULT_AUTO_PIN_LIMIT
     if (!stateFile.states[manifest.id]) {
-      stateFile.states[manifest.id] = { enabled: true, pinned: true }
+      stateFile.states[manifest.id] = {
+        enabled: true,
+        pinned: countPinned(stateFile) < DEFAULT_AUTO_PIN_LIMIT
+      }
     }
     if (stateFile.dismissedOfficialUpdates?.[manifest.id]) {
       delete stateFile.dismissedOfficialUpdates[manifest.id]

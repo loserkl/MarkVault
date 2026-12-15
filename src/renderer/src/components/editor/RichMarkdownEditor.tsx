@@ -16,6 +16,7 @@ import React, {
 import { createPortal } from 'react-dom'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { ViewStateCache } from '../../utils/noteViewState'
+import { DEFAULT_STARTER_FLOWCHART_CODE } from '../../utils/flowchartCodec'
 import { Button, formatShortcut, hasOpenPortalMenu, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
@@ -2287,9 +2288,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         },
         {
           id: 'mermaid',
-          label: 'Mermaid 流程图',
-          desc: '可视化流程图与架构图',
-          keywords: 'mermaid diagram liucheng 流程图 图表',
+          label: '流程图',
+          desc: '可视化拖拽编排步骤与分支（支持 Mermaid）',
+          keywords: 'mermaid diagram liucheng flowchart 流程图 图表',
           icon: <GitFork className="w-4 h-4" strokeWidth={1.75} />,
           run: () =>
             editor
@@ -2297,7 +2298,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               .focus()
               .insertContent({
                 type: 'mermaidBlock',
-                attrs: { code: 'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]' }
+                attrs: { code: DEFAULT_STARTER_FLOWCHART_CODE }
               })
               .run()
         },
@@ -2892,7 +2893,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             focusChain()
               ?.insertContent({
                 type: 'mermaidBlock',
-                attrs: { code: 'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]' }
+                attrs: { code: DEFAULT_STARTER_FLOWCHART_CODE }
               })
               .run(),
           insertDetailsBlock: () => {

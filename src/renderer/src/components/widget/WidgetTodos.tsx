@@ -803,27 +803,27 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             </Button>
           </div>
 
-          <div className="flex items-center gap-1 mt-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <FilterChip className="shrink-0" disabled={saving} onClick={openTimeEditor}>
-              <CalendarClock size={12} strokeWidth={1.75} className="inline mr-1" />
+          <div className="flex flex-wrap items-center gap-1 mt-2">
+            <FilterChip className="!h-6 !px-2 shrink-0" disabled={saving} onClick={openTimeEditor}>
+              <CalendarClock size={11} strokeWidth={1.75} className="shrink-0" />
               时间
             </FilterChip>
-            <FilterChip className="shrink-0" disabled={saving} onClick={openIntervalEditor}>
-              <Repeat size={12} strokeWidth={1.75} className="inline mr-1" />
+            <FilterChip className="!h-6 !px-2 shrink-0" disabled={saving} onClick={openIntervalEditor}>
+              <Repeat size={11} strokeWidth={1.75} className="shrink-0" />
               每隔…
             </FilterChip>
-            <span className="h-3.5 w-px shrink-0 bg-separator mx-0.5" aria-hidden="true" />
-            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('15m')}>
-              15分后
+            <span className="h-3 w-px shrink-0 bg-separator mx-0.5" aria-hidden="true" />
+            <FilterChip className="!h-6 !px-2 shrink-0" disabled={saving} onClick={() => pickQuickPreset('15m')}>
+              15分
             </FilterChip>
-            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('30m')}>
-              30分后
+            <FilterChip className="!h-6 !px-2 shrink-0" disabled={saving} onClick={() => pickQuickPreset('30m')}>
+              30分
             </FilterChip>
-            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('1h')}>
-              1小时后
+            <FilterChip className="!h-6 !px-2 shrink-0" disabled={saving} onClick={() => pickQuickPreset('1h')}>
+              1小时
             </FilterChip>
-            <FilterChip className="shrink-0" disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>
-              明早9点
+            <FilterChip className="!h-6 !px-2 shrink-0" disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>
+              明早
             </FilterChip>
           </div>
 
@@ -854,7 +854,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         </Card>
       </div>
 
-      <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
+      <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll ![scrollbar-gutter:auto] px-3 py-3 space-y-3">
         {!pending && noteTasks.length === 0 && (
           <EmptyState
             compact

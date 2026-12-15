@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Coffee, Monitor, Moon, Power } from 'lucide-react'
 import { awakeLabel, deadline, type AwakeMode, type AwakeState } from '@shared/keepAwake'
-import { Button, Switch, TextField } from '../../ui'
+import { Button, FilterChip, SegmentedControl, Switch, TextField } from '../../ui'
 import { WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 import { useToolVisible } from './useToolVisible'
 
@@ -76,26 +76,17 @@ export default function KeepAwakeTool(tool: WorkbenchToolProps) {
         </Button>
       </section>
       <section data-guide-target="awake-mode" className="space-y-2">
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            size="lg"
-            pressed={screen}
-            disabled={active}
-            icon={<Monitor size={16} />}
-            onClick={() => setMode('prevent-display-sleep')}
-          >
-            保持亮屏
-          </Button>
-          <Button
-            size="lg"
-            pressed={!screen}
-            disabled={active}
-            icon={<Moon size={16} />}
-            onClick={() => setMode('prevent-app-suspension')}
-          >
-            后台运行
-          </Button>
-        </div>
+        <SegmentedControl<AwakeMode>
+          label="防休眠模式"
+          fullWidth
+          disabled={active}
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'prevent-display-sleep', label: '保持亮屏', icon: <Monitor size={14} strokeWidth={1.75} /> },
+            { value: 'prevent-app-suspension', label: '后台运行', icon: <Moon size={14} strokeWidth={1.75} /> }
+          ]}
+        />
         <p className="text-caption text-secondary">
           {screen ? '适合演示与会议，屏幕保持常亮。' : '适合下载与同步，允许屏幕自动熄灭。'}合盖仍可能休眠。
         </p>
@@ -104,16 +95,15 @@ export default function KeepAwakeTool(tool: WorkbenchToolProps) {
         <h3 className="font-semibold text-body">保持时长</h3>
         <div className="grid grid-cols-4 gap-1.5">
           {(['continuous', 15, 30, 60, 120, 240, 'custom', 'until'] as const).map((p, i) => (
-            <Button
+            <FilterChip
               key={p}
-              className="rounded-full"
-              size="sm"
+              className="h-8 w-full justify-center"
               disabled={active}
-              pressed={p === preset}
+              active={p === preset}
               onClick={() => choose(p)}
             >
               {['持续', '15 分钟', '30 分钟', '1 小时', '2 小时', '4 小时', '自定义', '到时刻'][i]}
-            </Button>
+            </FilterChip>
           ))}
         </div>
         {preset === 'custom' && (

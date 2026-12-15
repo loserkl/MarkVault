@@ -156,9 +156,8 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                   : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
               }`}
             >
-              <span className="text-caption tabular-nums opacity-85">+{overflowPlugins.length}</span>
               <ChevronDown
-                className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuScope === 'overflow' ? 'rotate-180' : ''}`}
+                className={`w-3.5 h-3.5 opacity-80 transition-transform duration-[var(--mv-dur-fast)] ${menuScope === 'overflow' ? 'rotate-180' : ''}`}
                 strokeWidth={2}
               />
             </Button>

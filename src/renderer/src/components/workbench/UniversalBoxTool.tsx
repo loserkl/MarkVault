@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Ellipsis, Package, Star } from 'lucide-react'
+import { Ellipsis, LayoutGrid, List, Package, Plus, Star } from 'lucide-react'
 import {
   boxKinds,
   inferBoxKind,
@@ -9,7 +9,7 @@ import {
   type BoxKind,
   type BoxState
 } from '@shared/universalBox'
-import { Button, DropdownSelect, IconButton, MenuItem, Popover, TextArea, TextField } from '../../ui'
+import { Button, DropdownSelect, EmptyState, IconButton, MenuItem, Popover, SegmentedControl, TextArea, TextField } from '../../ui'
 import { BoundedCache } from '../../utils/boundedCache'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
@@ -273,10 +273,19 @@ export default function UniversalBoxTool(tool: WorkbenchToolProps) {
             onChange={filter}
             options={[{ value: '', label: '全部类型' }, ...boxKinds.map((v) => ({ value: v, label: labels[v] }))]}
           />
-          <Button onClick={() => layout(!grid)}>{grid ? '列表' : '网格'}</Button>
-          <Button onClick={() => paste().catch(fail)}>粘贴入盒</Button>
-          <Button variant="primary" onClick={() => edit(empty)}>
-            ＋ 新建
+          <SegmentedControl
+            size="sm"
+            label="视图模式"
+            value={grid ? 'grid' : 'list'}
+            options={[
+              { value: 'grid', label: '', ariaLabel: '网格视图', icon: <LayoutGrid size={14} strokeWidth={1.75} /> },
+              { value: 'list', label: '', ariaLabel: '列表视图', icon: <List size={14} strokeWidth={1.75} /> }
+            ]}
+            onChange={(v) => layout(v === 'grid')}
+          />
+          <Button size="sm" onClick={() => paste().catch(fail)}>粘贴入盒</Button>
+          <Button size="sm" variant="primary" onClick={() => edit(empty)}>
+            ＋ 新建素材
           </Button>
         </>
       }
@@ -298,9 +307,9 @@ export default function UniversalBoxTool(tool: WorkbenchToolProps) {
               </Button>
             </>
           )}
-          {data.canUndo && <Button onClick={() => apply({ type: 'undo' })}>撤销</Button>}
-          <Button onClick={() => rename({ name: '' })}>新建盒子</Button>
+          {data.canUndo && <Button size="sm" onClick={() => apply({ type: 'undo' })}>撤销</Button>}
           <Button
+            size="sm"
             onClick={() =>
               window.api
                 .boxImport()
@@ -315,7 +324,7 @@ export default function UniversalBoxTool(tool: WorkbenchToolProps) {
           >
             导入
           </Button>
-          <Button onClick={() => window.api.boxExport().catch(fail)}>导出</Button>
+          <Button size="sm" onClick={() => window.api.boxExport().catch(fail)}>导出</Button>
         </>
       }
     >
@@ -350,8 +359,14 @@ export default function UniversalBoxTool(tool: WorkbenchToolProps) {
       <div className="flex min-h-0 flex-1">
         <aside
           data-guide-target="box-folders"
-          className="hidden min-[700px]:block w-44 border-r border-separator p-3 space-y-2 overflow-y-auto"
+          className="hidden min-[700px]:flex flex-col w-44 border-r border-separator p-3 gap-1.5 overflow-y-auto mv-thin-scroll"
         >
+          <div className="flex items-center justify-between px-1.5 pb-1">
+            <span className="text-caption font-medium text-tertiary">收纳分组</span>
+            <IconButton size="xs" label="新建盒子" onClick={() => rename({ name: '' })}>
+              <Plus size={14} strokeWidth={1.75} />
+            </IconButton>
+          </div>
           {folders.map(({ label, value }, idx) => (
             <div
               key={value}
@@ -471,10 +486,38 @@ export default function UniversalBoxTool(tool: WorkbenchToolProps) {
             </form>
           )}
           {!rows.length && !editor && (
-            <div className="h-full flex flex-col items-center justify-center text-secondary gap-3">
-              <Package size={34} className="text-accent" />
-              {query || kind ? '没有匹配的素材' : '将文字、链接、图片或文件拖到这里'}
-            </div>
+            <EmptyState
+              icon={<Package size={20} strokeWidth={1.75} />}
+              title={query || kind ? '没有匹配的素材' : '将文字、链接、图片或文件拖到这里'}
+              description={
+                query || kind
+                  ? '尝试清空搜索词或切换素材类型'
+                  : '支持文本、网址、代码片段、色卡、图片与文件引用'
+              }
+              actions={
+                query || kind ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      search('')
+                      filter('')
+                    }}
+                  >
+                    清空筛选
+                  </Button>
+                ) : (
+                  <>
+                    <Button size="sm" variant="primary" onClick={() => paste().catch(fail)}>
+                      粘贴入盒
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => edit(empty)}>
+                      新建素材
+                    </Button>
+                  </>
+                )
+              }
+            />
           )}
           <div
             className="grid gap-3"

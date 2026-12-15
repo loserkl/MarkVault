@@ -282,7 +282,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           />
           <MenuItem
             icon={<GitFork className="w-4 h-4" strokeWidth={1.75} />}
-            label="Mermaid 流程图"
+            label="流程图"
             onSelect={onInsertMermaidBlock}
           />
           <MenuItem

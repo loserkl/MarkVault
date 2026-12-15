@@ -5,7 +5,7 @@ import {
   type GridColumns, type Milestone
 } from '@shared/lifeProgress'
 import { lifePalette as palette } from '@shared/lifeProgressPalette'
-import { Button, IconButton, SegmentedControl, Switch, TextField } from '../../ui'
+import { Button, DateField, EmptyState, IconButton, Popover, SegmentedControl, Switch, TextField } from '../../ui'
 import { WorkbenchErrorBanner, WorkbenchLayout, formatWorkbenchError, type WorkbenchToolProps } from './WorkbenchLayout'
 import { exportCalendarImage, useCalendarData } from './useCalendarData'
 
@@ -104,6 +104,7 @@ export default function LifeProgressTool(tool: WorkbenchToolProps) {
   const { data, error, saving, visible, save } = useCalendarData(tool.pluginId, '人生进度', defaults, validProfile)
   const [now, setNow] = useState(() => new Date())
   const [settings, setSettings] = useState<Profile | null>(null)
+  const settingsBtnRef = useRef<HTMLButtonElement>(null)
   const [point, setPoint] = useState<Milestone | null>(null)
   useEffect(() => {
     if (!visible) return
@@ -159,21 +160,30 @@ export default function LifeProgressTool(tool: WorkbenchToolProps) {
       if (copy) tool.onToast('已复制海报', 'success')
     } catch (err) { tool.onToast(formatWorkbenchError(err), 'error') }
   }
-  const draft = settings ?? (!birth ? profile : null)
+  const draft = settings
   return <WorkbenchLayout {...tool} title="人生进度条" icon={<Hourglass size={16} />}
     statusBar={today} actions={<>
-      <Button icon={<Copy size={14} />} disabled={!data} onClick={() => void poster(true)}>复制海报</Button>
-      <Button icon={<Download size={14} />} disabled={!data} onClick={() => void poster(false)}>保存 PNG</Button>
-      <Button variant="primary" icon={<FilePlus size={14} />} disabled={!data || !tool.hasActiveNote}
+      <Button icon={<Copy size={14} strokeWidth={1.75} />} disabled={!data} onClick={() => void poster(true)}>复制海报</Button>
+      <Button icon={<Download size={14} strokeWidth={1.75} />} disabled={!data} onClick={() => void poster(false)}>保存 PNG</Button>
+      <Button variant="primary" icon={<FilePlus size={14} strokeWidth={1.75} />} disabled={!data || !tool.hasActiveNote}
         onClick={() => tool.onInsertToNote(markdown)}>插入笔记</Button>
     </>}>
     <WorkbenchErrorBanner error={error} />
-    {data && <div className="grid shrink-0 items-start gap-3 md:grid-cols-[minmax(280px,0.95fr)_1.05fr]">
-      <div className="space-y-3" data-guide-target="life-progress">
-        <section className={box}>
+    {data && <div className="grid flex-1 min-h-0 items-stretch gap-3 md:grid-cols-[minmax(280px,0.92fr)_1.08fr]">
+      <div className="flex flex-col gap-3" data-guide-target="life-progress">
+        <section className={box + ' flex-1 flex flex-col'}>
           <div className="mb-4 flex items-center justify-between">
             <span className="text-headline font-semibold tabular-nums">{now.toLocaleTimeString('zh-CN', { hour12: false })}</span>
-            <Button variant="plain" icon={<Settings2 size={14} />} onClick={() => setSettings(profile)}>设置</Button>
+            <Button
+              ref={settingsBtnRef}
+              size="sm"
+              variant="plain"
+              pressed={Boolean(settings)}
+              icon={<Settings2 size={14} strokeWidth={1.75} />}
+              onClick={() => setSettings((cur) => (cur ? null : profile))}
+            >
+              设置
+            </Button>
           </div>
           {rows.map(([label, value], i) => <div key={label} className="mt-3">
             <div className="mb-1.5 flex items-baseline justify-between text-footnote">
@@ -183,39 +193,74 @@ export default function LifeProgressTool(tool: WorkbenchToolProps) {
               <div className="h-full rounded-full" style={{ width: percent(value), background: palette.stages[i % 4] }} />
             </div>
           </div>)}
-          {life && <div className="mt-4 space-y-1 text-caption tabular-nums text-secondary">
-            <p>{elapsed}</p><p>{remaining}</p>
-          </div>}
+          {life ? (
+            <div className="mt-auto pt-4 space-y-1 text-caption tabular-nums text-secondary border-t border-hairline">
+              <p>{elapsed}</p><p>{remaining}</p>
+            </div>
+          ) : (
+            <p className="mt-auto pt-4 text-caption text-tertiary">
+              点击右上角「设置」填写出生日期，即可解锁人生进度与周历网格。
+            </p>
+          )}
         </section>
-        {draft && <form className={box + ' space-y-3'} onSubmit={async e => {
-          e.preventDefault()
-          if (!draft.birth || !validProfile(draft)) return tool.onToast('请检查出生日期、预期寿命和工作时段', 'error')
-          if (await save(draft)) setSettings(null)
-        }}>
-          <div className="grid grid-cols-[1.6fr_1fr] gap-2">
-            <TextField label="出生日期" type="date" required min="1800-01-01" max={today} value={draft.birth}
-              onChange={e => setSettings({ ...draft, birth: e.target.value })} />
-            <TextField label="预期寿命" type="number" required min={50} max={120} value={draft.lifespan || ''}
-              onChange={e => setSettings({ ...draft, lifespan: Number(e.target.value) })} />
-          </div>
-          <div className="flex items-center justify-between text-footnote">周一为每周第一天
-            <Switch ariaLabel="周一为每周第一天" checked={draft.monday} onChange={monday => setSettings({ ...draft, monday })} />
-          </div>
-          <div className="flex items-center justify-between text-footnote">只计算工作时段
-            <Switch ariaLabel="只计算工作时段" checked={draft.workHours} onChange={workHours => setSettings({ ...draft, workHours })} />
-          </div>
-          {draft.workHours && <div className="grid grid-cols-2 gap-2">
-            <TextField aria-label="开始时间" type="time" required value={draft.from} onChange={e => setSettings({ ...draft, from: e.target.value })} />
-            <TextField aria-label="结束时间" type="time" required value={draft.to} onChange={e => setSettings({ ...draft, to: e.target.value })} />
-          </div>}
-          <div className="flex justify-end gap-2">
-            {birth && <Button variant="plain" onClick={() => setSettings(null)}>取消</Button>}
-            <Button variant="primary" loading={saving} type="submit">保存设置</Button>
-          </div>
-        </form>}
+        <Popover
+          open={Boolean(draft)}
+          anchorEl={settingsBtnRef.current}
+          onClose={() => setSettings(null)}
+          align="right"
+          widthClass="w-80"
+          label="人生进度设置"
+        >
+          {draft && (
+            <form className="p-3.5 space-y-3" onSubmit={async e => {
+              e.preventDefault()
+              if (!draft.birth || !validProfile(draft)) return tool.onToast('请检查出生日期、预期寿命和工作时段', 'error')
+              if (await save(draft)) setSettings(null)
+            }}>
+              <div className="grid grid-cols-[1.5fr_1fr] gap-2">
+                <DateField
+                  mode="date"
+                  controlSize="sm"
+                  label="出生日期"
+                  placeholder="选择日期"
+                  min="1800-01-01"
+                  max={today}
+                  value={draft.birth}
+                  onChange={v => setSettings({ ...draft, birth: v })}
+                />
+                <TextField
+                  controlSize="sm"
+                  label="预期寿命"
+                  type="number"
+                  required
+                  min={50}
+                  max={120}
+                  value={draft.lifespan || ''}
+                  onChange={e => setSettings({ ...draft, lifespan: Number(e.target.value) })}
+                />
+              </div>
+              <div className="flex items-center justify-between text-footnote">
+                <span>周一为每周第一天</span>
+                <Switch ariaLabel="周一为每周第一天" checked={draft.monday} onChange={monday => setSettings({ ...draft, monday })} />
+              </div>
+              <div className="flex items-center justify-between text-footnote">
+                <span>只计算工作时段</span>
+                <Switch ariaLabel="只计算工作时段" checked={draft.workHours} onChange={workHours => setSettings({ ...draft, workHours })} />
+              </div>
+              {draft.workHours && <div className="grid grid-cols-2 gap-2">
+                <TextField controlSize="sm" aria-label="开始时间" type="time" required value={draft.from} onChange={e => setSettings({ ...draft, from: e.target.value })} />
+                <TextField controlSize="sm" aria-label="结束时间" type="time" required value={draft.to} onChange={e => setSettings({ ...draft, to: e.target.value })} />
+              </div>}
+              <div className="flex justify-end gap-2 pt-1 border-t border-hairline">
+                <Button size="sm" variant="plain" onClick={() => setSettings(null)}>取消</Button>
+                <Button size="sm" variant="primary" loading={saving} type="submit">保存设置</Button>
+              </div>
+            </form>
+          )}
+        </Popover>
       </div>
-      <div className="space-y-3" data-guide-target="life-grid">
-        <section className={box}>
+      <div className="flex flex-col gap-3" data-guide-target="life-grid">
+        <section className={box + ' flex-1 flex flex-col'}>
           <div className="flex items-center justify-between">
             <h3 className="text-body font-semibold">人生格子</h3>
             <SegmentedControl label="网格单位" size="sm" value={String(draft?.columns ?? columns)}
@@ -227,15 +272,24 @@ export default function LifeProgressTool(tool: WorkbenchToolProps) {
               }} />
           </div>
           {birth ? <LifeGrid profile={profile} today={today} visible={visible} /> :
-            <div className="flex min-h-48 flex-col items-center justify-center gap-3 text-footnote text-secondary">
-              <Hourglass size={30} className="text-accent" strokeWidth={1.75} />
-              填写出生日期，生成你的人生周历
+            <div className="flex-1 min-h-52 flex items-center justify-center">
+              <EmptyState
+                compact
+                icon={<Hourglass size={20} strokeWidth={1.75} />}
+                title="生成你的人生周历"
+                description="填写出生日期后，按周或按月可视化已过与剩余时间"
+                actions={
+                  <Button size="sm" variant="primary" onClick={() => setSettings(profile)}>
+                    填写出生日期
+                  </Button>
+                }
+              />
             </div>}
         </section>
         {birth && <section className={box + ' space-y-2'}>
           <div className="flex items-center justify-between">
             <h3 className="text-body font-semibold">里程碑</h3>
-            <Button disabled={!!settings} variant="plain" icon={<Plus size={14} />}
+            <Button disabled={!!settings} variant="plain" icon={<Plus size={14} strokeWidth={1.75} />}
               onClick={() => setPoint({ id: crypto.randomUUID(), title: '', date: today })}>添加</Button>
           </div>
           {point && !settings && <form className="space-y-2" onSubmit={async e => {
@@ -246,8 +300,8 @@ export default function LifeProgressTool(tool: WorkbenchToolProps) {
           }}>
             <TextField placeholder="里程碑名称" required maxLength={80} value={point.title} onChange={e => setPoint({ ...point, title: e.target.value })} />
             <div className="flex items-center gap-1">
-              <TextField aria-label="里程碑日期" className="flex-1" type="date" required min={birth} max={shiftMonths(birth, lifespan * 12)} value={point.date}
-                onChange={e => setPoint({ ...point, date: e.target.value })} />
+              <DateField mode="date" controlSize="sm" ariaLabel="里程碑日期" className="flex-1" min={birth} max={shiftMonths(birth, lifespan * 12)} value={point.date}
+                onChange={date => setPoint({ ...point, date })} />
               <Button variant="plain" onClick={() => setPoint(null)}>取消</Button>
               <Button type="submit" variant="primary" loading={saving}>保存</Button>
             </div>

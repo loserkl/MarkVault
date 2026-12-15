@@ -3,7 +3,7 @@ import { Quote } from 'lucide-react'
 import { cardGradients, cardRatios, cardTemplates, initialCard, type TextCard } from '@shared/textCardTemplates'
 import { drawCard, measureCard } from '../../utils/textCardRenderer'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
-import { Button, Checkbox, DropdownSelect, Slider, TextArea, TextField } from '../../ui'
+import { Button, Checkbox, DropdownSelect, SegmentedControl, Slider, TextArea, TextField } from '../../ui'
 import { downloadLocalFile, useInitialToolText, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 import { useToolVisible } from './useToolVisible'
 
@@ -127,55 +127,81 @@ export default function TextCardTool(tool: WorkbenchToolProps) {
       toolbar={
         <>
           <div className="flex min-[760px]:hidden">
-            <Button pressed={!preview} onClick={() => toggle(false)}>
-              编辑
-            </Button>
-            <Button pressed={preview} onClick={() => toggle(true)}>
-              预览
-            </Button>
+            <SegmentedControl
+              size="sm"
+              label="视图"
+              value={preview ? 'preview' : 'edit'}
+              options={[
+                { value: 'edit', label: '编辑' },
+                { value: 'preview', label: '预览' }
+              ]}
+              onChange={(v) => toggle(v === 'preview')}
+            />
           </div>
-          <DropdownSelect
-            size="sm"
-            className="w-36"
-            ariaLabel="模板"
-            value={String(form.template)}
-            options={opts(cardTemplates.map((t) => t.name))}
-            onChange={(v) => update({ template: +v, font: cardTemplates[+v].font, gradient: +v === 1 ? 0 : -1 })}
-          />
-          <DropdownSelect
-            size="sm"
-            className="w-24"
-            ariaLabel="比例"
-            value={form.ratio}
-            options={Object.keys(cardRatios).map((value) => ({
-              value,
-              label: value === 'auto' ? '自适应' : value
-            }))}
-            onChange={(v) => update({ ratio: v as TextCard['ratio'] })}
-          />
-          <DropdownSelect
-            size="sm"
-            className="w-28"
-            ariaLabel="背景"
-            value={String(form.gradient + 1)}
-            options={opts(['模板纯色', ...cardGradients.map((g) => g[0])])}
-            onChange={(v) => update({ gradient: +v - 1 })}
-          />
-          <DropdownSelect
-            size="sm"
-            className="w-28"
-            ariaLabel="导出倍率"
-            value={String(scale)}
-            options={[
-              { value: '2', label: '2× 高清' },
-              { value: '3', label: '3× 超清' }
-            ]}
-            onChange={(v) => zoom(+v)}
-          />
+          <label className="inline-flex items-center gap-1.5 text-caption text-tertiary shrink-0">
+            <span>模板</span>
+            <DropdownSelect
+              size="sm"
+              className="w-32"
+              ariaLabel="模板"
+              value={String(form.template)}
+              options={opts(cardTemplates.map((t) => t.name))}
+              onChange={(v) => update({ template: +v, font: cardTemplates[+v].font, gradient: +v === 1 ? 0 : -1 })}
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-caption text-tertiary shrink-0">
+            <span>比例</span>
+            <DropdownSelect
+              size="sm"
+              className="w-24"
+              ariaLabel="比例"
+              value={form.ratio}
+              options={Object.keys(cardRatios).map((value) => ({
+                value,
+                label: value === 'auto' ? '自适应' : value
+              }))}
+              onChange={(v) => update({ ratio: v as TextCard['ratio'] })}
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-caption text-tertiary shrink-0">
+            <span>背景</span>
+            <DropdownSelect
+              size="sm"
+              className="w-28"
+              ariaLabel="背景"
+              value={String(form.gradient + 1)}
+              options={opts(['模板纯色', ...cardGradients.map((g) => g[0])])}
+              onChange={(v) => update({ gradient: +v - 1 })}
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-caption text-tertiary shrink-0">
+            <span>清晰度</span>
+            <DropdownSelect
+              size="sm"
+              className="w-28"
+              ariaLabel="导出倍率"
+              value={String(scale)}
+              options={[
+                { value: '2', label: '2× 高清' },
+                { value: '3', label: '3× 超清' }
+              ]}
+              onChange={(v) => zoom(+v)}
+            />
+          </label>
+          {empty && (
+            <Button
+              size="sm"
+              variant="plain"
+              className="ml-auto"
+              onClick={() => update({ text: example })}
+            >
+              填入示例文案
+            </Button>
+          )}
         </>
       }
       statusBar={
-        empty ? '示例预览 · 输入内容开始制作' : pages.length + ' 页 · ' + Array.from(form.text).length + ' 字'
+        empty ? '示例预览 · 输入正文或点击「填入示例文案」即可导出' : pages.length + ' 页 · ' + Array.from(form.text).length + ' 字'
       }
       actions={
         <>
@@ -239,12 +265,18 @@ export default function TextCardTool(tool: WorkbenchToolProps) {
               </label>
             ))}
           </div>
-          <div className="flex gap-1.5 border-t border-separator pt-3">
-            {(['sans', 'serif', 'mono'] as const).map((font, i) => (
-              <Button key={font} className="flex-1" pressed={form.font === font} onClick={() => update({ font })}>
-                {['无衬线', '衬线', '等宽'][i]}
-              </Button>
-            ))}
+          <div className="border-t border-separator pt-3">
+            <SegmentedControl
+              label="字体风格"
+              fullWidth
+              value={form.font}
+              options={[
+                { value: 'sans', label: '无衬线' },
+                { value: 'serif', label: '衬线' },
+                { value: 'mono', label: '等宽' }
+              ]}
+              onChange={(font) => update({ font })}
+            />
           </div>
           {ranges.map(([key, label, min, max, step]) => (
             <label key={key} className="flex gap-3 items-center text-footnote text-secondary">
