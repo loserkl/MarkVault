@@ -1,10 +1,10 @@
 // 速查页分别读取应用内按键和主进程注册的系统快捷键。
 import { PAGE_GUIDES } from '../data/pageGuides'
 import { useState } from 'react'
-import { ArrowRight, Search } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import type { GlobalShortcutsState } from '@shared/types'
 import { SHORTCUT_GROUPS, SHORTCUTS } from '../data/shortcuts'
-import { Button, Kbd, Sheet, formatShortcut } from '../ui'
+import { Button, Kbd, SearchField, Sheet, formatShortcut } from '../ui'
 import { GlobalShortcutsPanel, useGlobalShortcuts } from './GlobalShortcutsPanel'
 
 const SYSTEM_GLOBAL_IDS = new Set(['widget', 'screenshotPin'])
@@ -40,16 +40,15 @@ export function ShortcutList({
   return (
     <>
       {searchable && (
-        <label className="mb-4 flex h-9 items-center gap-2 rounded-lg bg-subtle px-3 text-tertiary focus-within:ring-2 focus-within:ring-accent">
-          <Search size={15} strokeWidth={1.75} />
-          <input
-            className="w-full bg-transparent text-body text-primary outline-none"
+        <div className="mb-5">
+          <SearchField
+            controlSize="sm"
             aria-label="搜索快捷键"
             placeholder="搜索全局或应用内快捷键"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onValueChange={setQuery}
           />
-        </label>
+        </div>
       )}
       {globalShortcuts && (
         <GlobalShortcutsPanel
@@ -61,22 +60,22 @@ export function ShortcutList({
           onOpenSettings={onOpenSettings}
         />
       )}
-      <div data-guide-target="local-shortcuts" className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-caption font-semibold text-secondary">
+      <div data-guide-target="local-shortcuts" className="mb-2.5 px-1 flex items-center justify-between gap-2">
+        <h3 className="text-caption font-semibold text-secondary tracking-wide">
           应用内快捷键
         </h3>
       </div>
-      <div className={searchable ? 'space-y-4' : 'grid gap-4 mv-sheet-grid-3'}>
+      <div className={searchable ? 'grid gap-4 mv-sheet-grid-2' : 'grid gap-4 mv-sheet-grid-3'}>
         {SHORTCUT_GROUPS.map((group) => {
           const items = entries.filter((item) => item.group === group)
           if (!items.length) return null
           return (
-            <section key={group}>
-              <h4 className="mb-1 text-caption font-semibold text-tertiary">{group}</h4>
-              <dl className="mv-card divide-y divide-separator px-3">
+            <section key={group} className="space-y-1.5">
+              <h4 className="px-1 text-caption font-medium text-tertiary">{group}</h4>
+              <dl className="mv-settings-group overflow-hidden">
                 {items.map((item) => (
-                  <div key={item.id} className="flex min-h-8 items-center justify-between gap-2 py-1 text-footnote">
-                    <dt>{item.label}</dt>
+                  <div key={item.id} className="flex min-h-9 items-center justify-between gap-3 px-3.5 py-2 text-footnote">
+                    <dt className="text-primary">{item.label}</dt>
                     <dd className="shrink-0"><Kbd keys={item.keys} /></dd>
                   </div>
                 ))}

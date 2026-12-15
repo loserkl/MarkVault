@@ -15,7 +15,7 @@ import type {
   GlobalShortcutPrefix,
   GlobalShortcutsState
 } from '@shared/types'
-import { Button, Kbd, Switch, formatShortcut } from '../ui'
+import { Button, Kbd, Switch, Tooltip, formatShortcut } from '../ui'
 import { keyboardEventToAccelerator } from '../utils/hotkeyAccelerator'
 
 interface GlobalShortcutsPanelProps {
@@ -167,6 +167,14 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
   const activeCount = state.items.filter((i) => i.enabled && i.registered).length
   const issueCount = state.items.filter((i) => i.enabled && !i.registered).length
   const visiblePrefixes = PREFIX_OPTIONS.filter((opt) => !opt.macOnly || isMac)
+  const activeSharedPrefix = (() => {
+    const enabledItems = state.items.filter((i) => i.enabled)
+    if (enabledItems.length === 0) return null
+    const matched = visiblePrefixes.find((opt) =>
+      enabledItems.every((item) => item.accelerator.startsWith(`${opt.prefix}+`))
+    )
+    return matched?.prefix ?? null
+  })()
 
   const handleToggleEnabled = async (id: GlobalShortcutId, enabled: boolean) => {
     setBusyId(id)
@@ -312,243 +320,264 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
   }
 
   return (
-    <section className="mb-5 space-y-3">
-      <div
-        data-guide-target="global-shortcuts"
-        data-guide-section="全局快捷键"
-        className="flex flex-wrap items-center justify-between gap-2"
-      >
-        <div className="flex items-center gap-2">
-          <Globe size={15} strokeWidth={1.75} className="text-accent" />
-          <div>
-            <h3 className="text-callout font-semibold text-primary">
-              全局快捷键
-            </h3>
-            <p className="text-caption text-tertiary">
-              后台运行时可在任意应用中呼出
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-caption">
-          <span className="inline-flex items-center gap-1 rounded-md bg-success-soft px-2 py-0.5 text-success">
-            <CheckCircle2 size={12} strokeWidth={1.75} />
-            {activeCount} 项已生效
-          </span>
-          {issueCount > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-warning-soft px-2 py-0.5 text-warning">
-              <AlertTriangle size={12} strokeWidth={1.75} />
-              {issueCount} 项冲突
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* macOS High-Priority CGEventTap Engine Card */}
-      {isMac && state.highPrioritySupported && (
-        <div className="rounded-lg border border-separator bg-subtle px-3.5 py-2.5 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {state.engine === 'event-tap' ? (
-                <Zap size={14} strokeWidth={1.75} className="text-success shrink-0" />
-              ) : (
-                <ShieldCheck size={14} strokeWidth={1.75} className="text-warning shrink-0" />
-              )}
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-footnote font-medium text-primary">
-                    系统最高优先级引擎（CGEventTap）
-                  </span>
-                  {state.engine === 'event-tap' ? (
-                    <span className="rounded-md bg-success-soft px-1.5 py-0.5 text-caption text-success">
-                      运行中 · 高优先级
-                    </span>
-                  ) : state.highPriorityEnabled && !state.accessibilityTrusted ? (
-                    <span className="rounded-md bg-warning-soft px-1.5 py-0.5 text-caption text-warning">
-                      等待辅助功能授权
-                    </span>
-                  ) : (
-                    <span className="rounded-md bg-elevated px-1.5 py-0.5 text-caption text-tertiary">
-                      标准引擎
-                    </span>
-                  )}
-                </div>
-                <p className="mt-0.5 text-caption text-tertiary">
-                  优先响应全局热键，避免被其他应用拦截
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="secondary"
-                size="xs"
-                disabled={reclaiming}
-                icon={<RefreshCw size={12} strokeWidth={1.75} />}
-                onClick={() => void handleReclaim()}
-              >
-                {reclaiming ? '重抢中…' : '重新抢占'}
-              </Button>
-              <Switch
-                ariaLabel="启用 macOS 最高优先级快捷键引擎"
-                checked={state.highPriorityEnabled}
-                onChange={(checked) => void handleToggleHighPriority(checked)}
-              />
-            </div>
-          </div>
-
-          {state.lastTriggered && (
-            <p className="text-caption text-secondary">
-              最近一次全局触发：<strong>{state.lastTriggered.label}</strong>（
-              {state.lastTriggered.engine === 'event-tap' ? 'CGEventTap 最高优先级' : '标准全局引擎'} ·{' '}
-              {new Date(state.lastTriggered.at).toLocaleTimeString()}）
-            </p>
-          )}
-
-          {state.highPriorityEnabled && !state.accessibilityTrusted && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-window px-3 py-2">
-              <span className="text-caption text-secondary">
-                在「辅助功能」中勾选 <strong>MarkVault</strong> 即可启用
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="primary"
-                  size="xs"
-                  icon={<ShieldCheck size={12} strokeWidth={1.75} />}
-                  onClick={() => void handleRequestAccessibility()}
-                >
-                  去授权辅助功能
-                </Button>
-                <Button variant="secondary" size="xs" onClick={() => void handleReclaim()}>
-                  已授权，立即检测
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-subtle px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-caption text-secondary">一键切换前缀：</span>
-          {visiblePrefixes.map((opt) => (
-            <Button
-              key={opt.prefix}
-              variant="secondary"
-              size="xs"
-              title={opt.hint}
-              onClick={() => void handleApplyPrefix(opt.prefix)}
-            >
-              {isMac ? opt.macLabel : opt.winLabel} · {opt.hint}
-            </Button>
-          ))}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {!isMac && (
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={reclaiming}
-              icon={<RefreshCw size={12} strokeWidth={1.75} />}
-              onClick={() => void handleReclaim()}
-            >
-              重新抢占
-            </Button>
-          )}
-          <Button
-            variant="plain"
-            size="xs"
-            icon={<RotateCcw size={12} strokeWidth={1.75} />}
-            onClick={() => void handleReset()}
-          >
-            恢复默认
-          </Button>
-        </div>
-      </div>
-
-      {isMac && (
-        <p className="text-caption text-tertiary">
-          <Kbd keys="Shift+" isMac /> 为 Shift 键；推荐使用 <Kbd keys="Control+Alt+" isMac /> 减少热键冲突
-        </p>
-      )}
-
-      <div
-        data-hotkey-recording={diagActive ? 'true' : undefined}
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-separator bg-subtle px-3 py-2"
-      >
-        <div className="min-w-0 flex-1 text-caption text-secondary">
-          {diagActive
-            ? diagText || '请按下组合键检测（Esc 结束）…'
-            : diagText || '点击「检测按键」排查热键拦截'}
-        </div>
-        <Button
-          variant={diagActive ? 'primary' : 'secondary'}
-          size="xs"
-          icon={<Keyboard size={12} strokeWidth={1.75} />}
-          onClick={() => {
-            setRecordingId(null)
-            setDiagActive((v) => !v)
-          }}
+    <section className="mb-6 space-y-5">
+      {/* Unified Header matching SettingsGroup grammar */}
+      <div className="space-y-2">
+        <div
+          data-guide-target="global-shortcuts"
+          data-guide-section="全局快捷键"
+          className="px-1 flex flex-wrap items-center justify-between gap-2"
         >
-          {diagActive ? '停止检测' : '检测按键'}
-        </Button>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-caption font-semibold text-secondary tracking-wide">全局快捷键</span>
+            <span className="text-caption text-tertiary">后台运行时可在任意应用中呼出</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-caption">
+            <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 font-medium text-success tabular-nums">
+              <CheckCircle2 size={12} strokeWidth={1.75} />
+              {activeCount} 项已生效
+            </span>
+            {issueCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 font-medium text-warning tabular-nums">
+                <AlertTriangle size={12} strokeWidth={1.75} />
+                {issueCount} 项冲突
+              </span>
+            )}
+            <Button
+              variant="plain"
+              size="xs"
+              icon={<RotateCcw size={12} strokeWidth={1.75} />}
+              onClick={() => void handleReset()}
+            >
+              恢复默认
+            </Button>
+          </div>
+        </div>
+
+        {/* Single unified Settings card: Engine + Prefix + Key Diagnostic (zero nested boxes) */}
+        <div className="mv-settings-group overflow-hidden">
+          {isMac && state.highPrioritySupported && (
+            <>
+              <div className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0 flex-1 basis-[220px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-body font-medium text-primary">
+                      系统最高优先级引擎（CGEventTap）
+                    </span>
+                    {state.engine === 'event-tap' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-caption font-medium text-success">
+                        <Zap size={11} strokeWidth={2} />
+                        高优先级运行中
+                      </span>
+                    ) : state.highPriorityEnabled && !state.accessibilityTrusted ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-caption font-medium text-warning">
+                        待授权辅助功能
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-subtle px-2 py-0.5 text-caption text-tertiary">
+                        标准引擎
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-footnote text-tertiary">
+                    优先响应全局热键，避免被其他应用拦截
+                    {state.lastTriggered
+                      ? ` · 最近触发：${state.lastTriggered.label}（${new Date(state.lastTriggered.at).toLocaleTimeString()}）`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={reclaiming}
+                    icon={<RefreshCw size={12} strokeWidth={1.75} />}
+                    onClick={() => void handleReclaim()}
+                  >
+                    {reclaiming ? '重抢中…' : '重新抢占'}
+                  </Button>
+                  <Switch
+                    ariaLabel="启用 macOS 最高优先级快捷键引擎"
+                    checked={state.highPriorityEnabled}
+                    onChange={(checked) => void handleToggleHighPriority(checked)}
+                  />
+                </div>
+              </div>
+
+              {state.highPriorityEnabled && !state.accessibilityTrusted && (
+                <div className="bg-warning-soft/50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-footnote text-secondary min-w-0">
+                    <ShieldCheck size={14} strokeWidth={1.75} className="text-warning shrink-0" />
+                    <span>
+                      在系统「辅助功能」中勾选 <strong className="font-semibold text-primary">MarkVault</strong> 即可启用
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      icon={<ShieldCheck size={12} strokeWidth={1.75} />}
+                      onClick={() => void handleRequestAccessibility()}
+                    >
+                      去授权
+                    </Button>
+                    <Button variant="secondary" size="xs" onClick={() => void handleReclaim()}>
+                      重新检测
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Compact single-line prefix switcher row */}
+          <div className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0 flex-1 basis-[180px]">
+              <div className="text-body font-medium text-primary">一键切换前缀</div>
+              <p className="mt-0.5 text-footnote text-tertiary">
+                {isMac ? '批量替换全部全局热键前缀（⇧ 为 Shift，推荐 ⌃⌥）' : '批量替换全部全局热键前缀（推荐 Ctrl+Alt）'}
+              </p>
+            </div>
+            <div
+              role="group"
+              aria-label="一键切换前缀"
+              className="inline-flex shrink-0 flex-wrap items-center gap-1 rounded-lg border border-separator bg-chrome p-0.5"
+            >
+              {visiblePrefixes.map((opt) => {
+                const active = activeSharedPrefix === opt.prefix
+                const shortLabel = isMac ? opt.macLabel : opt.winLabel
+                return (
+                  <Tooltip key={opt.prefix} label={`${shortLabel} · ${opt.hint}`}>
+                    <button
+                      type="button"
+                      data-composite-row
+                      aria-pressed={active}
+                      onClick={() => void handleApplyPrefix(opt.prefix)}
+                      className={`mv-keyboard-focus h-7 rounded-md px-2.5 text-caption font-medium tabular-nums transition-colors ${
+                        active
+                          ? 'bg-elevated text-accent shadow-xs border border-separator'
+                          : 'border border-transparent text-secondary hover:bg-subtle hover:text-primary'
+                      }`}
+                    >
+                      {shortLabel}
+                    </button>
+                  </Tooltip>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Inline key diagnostic row inside the same settings group */}
+          <div
+            data-hotkey-recording={diagActive ? 'true' : undefined}
+            className="min-h-[48px] px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+          >
+            <div className="min-w-0 flex-1 basis-[200px]">
+              <div className="text-body font-medium text-primary">按键拦截排查</div>
+              <p className={`mt-0.5 text-footnote ${diagActive ? 'text-accent' : 'text-tertiary'}`}>
+                {diagActive
+                  ? diagText || '请按下组合键实时检测（按 Esc 结束）…'
+                  : diagText || '实时检查系统收到的按键，排查热键冲突或拦截'}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {!isMac && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={reclaiming}
+                  icon={<RefreshCw size={12} strokeWidth={1.75} />}
+                  onClick={() => void handleReclaim()}
+                >
+                  重新抢占
+                </Button>
+              )}
+              <Button
+                variant={diagActive ? 'primary' : 'secondary'}
+                size="xs"
+                icon={<Keyboard size={12} strokeWidth={1.75} />}
+                onClick={() => {
+                  setRecordingId(null)
+                  setDiagActive((v) => !v)
+                }}
+              >
+                {diagActive ? '停止检测' : '检测按键'}
+              </Button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div className="mv-card divide-y divide-separator">
-        {filteredItems.map((item) => {
-          const isRecording = recordingId === item.id
-          return (
-            <div
-              key={item.id}
-              data-hotkey-recording={isRecording ? 'true' : undefined}
-              className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-footnote font-medium text-primary">{item.label}</span>
-                  {!item.enabled ? (
-                    <span className="rounded-md bg-subtle px-1.5 py-0.5 text-caption text-tertiary">
-                      已关闭
-                    </span>
-                  ) : item.registered ? (
-                    <span className="rounded-md bg-success-soft px-1.5 py-0.5 text-caption text-success">
-                      {state.engine === 'event-tap' ? '已生效 · 最高优先级' : '已生效'}
-                    </span>
-                  ) : (
-                    <span className="rounded-md bg-warning-soft px-1.5 py-0.5 text-caption text-warning">
-                      {item.error || '被占用'}
-                    </span>
-                  )}
+      {/* Global Shortcuts Binding List */}
+      <div className="space-y-2">
+        <div className="px-1 flex items-center justify-between gap-2">
+          <span className="text-caption font-semibold text-secondary tracking-wide">快捷键绑定</span>
+          <span className="text-caption text-tertiary">点击右侧键帽即可录制新组合</span>
+        </div>
+        <div className="mv-settings-group overflow-hidden">
+          {filteredItems.map((item) => {
+            const isRecording = recordingId === item.id
+            return (
+              <div
+                key={item.id}
+                data-hotkey-recording={isRecording ? 'true' : undefined}
+                className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 transition-colors hover:bg-chrome"
+              >
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                        !item.enabled
+                          ? 'bg-tertiary/40'
+                          : item.registered
+                            ? 'bg-success'
+                            : 'bg-warning'
+                      }`}
+                    />
+                    <span className="text-body font-medium text-primary">{item.label}</span>
+                    {!item.enabled ? (
+                      <span className="rounded-full bg-subtle px-2 py-0.5 text-caption text-tertiary">
+                        已关闭
+                      </span>
+                    ) : !item.registered ? (
+                      <span className="rounded-full bg-warning-soft px-2 py-0.5 text-caption font-medium text-warning">
+                        {item.error || '被占用'}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-0.5 pl-3.5 text-footnote text-tertiary">{item.description}</p>
                 </div>
-                <p className="mt-0.5 text-caption text-tertiary">{item.description}</p>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button
+                    variant={isRecording ? 'primary' : 'secondary'}
+                    size="xs"
+                    disabled={busyId === item.id}
+                    icon={<Keyboard size={12} strokeWidth={1.75} />}
+                    onClick={() => setRecordingId(isRecording ? null : item.id)}
+                  >
+                    {isRecording ? '请按下组合键（Esc 取消）' : formatShortcut(item.accelerator, isMac)}
+                  </Button>
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    title={`立即测试触发「${item.label}」`}
+                    icon={<Play size={12} strokeWidth={1.75} />}
+                    onClick={() => void handleTest(item.id, item.label)}
+                  >
+                    测试
+                  </Button>
+                  <Switch
+                    ariaLabel={`启用${item.label}全局快捷键`}
+                    checked={item.enabled}
+                    disabled={busyId === item.id}
+                    onChange={(checked) => void handleToggleEnabled(item.id, checked)}
+                  />
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Button
-                  variant={isRecording ? 'primary' : 'secondary'}
-                  size="xs"
-                  disabled={busyId === item.id}
-                  icon={<Keyboard size={12} strokeWidth={1.75} />}
-                  onClick={() => setRecordingId(isRecording ? null : item.id)}
-                >
-                  {isRecording ? '请按下组合键（Esc 取消）' : formatShortcut(item.accelerator, isMac)}
-                </Button>
-                <Button
-                  variant="plain"
-                  size="xs"
-                  title={`立即测试触发「${item.label}」`}
-                  icon={<Play size={12} strokeWidth={1.75} />}
-                  onClick={() => void handleTest(item.id, item.label)}
-                >
-                  测试
-                </Button>
-                <Switch
-                  ariaLabel={`启用${item.label}全局快捷键`}
-                  checked={item.enabled}
-                  disabled={busyId === item.id}
-                  onChange={(checked) => void handleToggleEnabled(item.id, checked)}
-                />
-              </div>
-            </div>
-          )
-        })}
+            )
+          })}
+        </div>
       </div>
     </section>
   )

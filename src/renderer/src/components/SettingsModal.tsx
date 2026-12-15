@@ -1669,7 +1669,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       hideHeader
       clipSurface={false}
       size="xl"
-      heightClass="h-[min(720px,86vh)]"
+      widthClass="max-w-[min(1080px,92vw)]"
+      heightClass="h-[min(760px,88vh)]"
       onClose={() => void handleRequestClose()}
     >
       <div ref={sheetBodyRef} className="flex-1 min-h-0 flex rounded-xl">
@@ -1787,7 +1788,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7">
-            <div key={tab} className={`mx-auto w-full max-w-[740px] space-y-6 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
+            <div key={tab} className={`mx-auto w-full max-w-[820px] space-y-6 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"
