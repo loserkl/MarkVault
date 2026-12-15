@@ -1,7 +1,7 @@
 /* ============================================================================
  * MarkVault Plugin Studio — Apple / Craft Editorial Minimalist System
  * Pure neutral porcelain & graphite surfaces, 1px razor hairlines,
- * calm monochrome icon architecture, and zero noisy rainbow clutter.
+ * shared category icon palette, and zero noisy rainbow clutter.
  * ============================================================================ */
 
 /* Standalone plugin window root */
@@ -41,7 +41,7 @@
   }
 }
 
-/* Sculpted monochrome squircle icon badge */
+/* Same category palette as the dashboard, including standalone titles. */
 .mv-plugin-badge {
   display: inline-flex;
   align-items: center;
@@ -50,20 +50,29 @@
   border-radius: var(--mv-radius-md);
   color: var(--mv-text-primary);
   background: var(--mv-bg-subtle);
-  border: 1px solid var(--mv-separator);
-  transition:
-    background-color var(--mv-dur-fast) var(--mv-ease-out),
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    color var(--mv-dur-fast) var(--mv-ease-out);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
 }
 
-.mv-plugin-badge > svg {
-  color: currentColor;
+.mv-plugin-badge > svg { color: currentColor; }
+
+.mv-plugin-badge[data-plugin-category='developer'] {
+  background: var(--mv-cat-developer-bg);
+  color: var(--mv-cat-developer-fg);
 }
 
-.dark .mv-plugin-badge {
-  background: var(--mv-bg-subtle);
-  border-color: var(--mv-separator);
+.mv-plugin-badge[data-plugin-category='data'] {
+  background: var(--mv-cat-data-bg);
+  color: var(--mv-cat-data-fg);
+}
+
+.mv-plugin-badge[data-plugin-category='text'] {
+  background: var(--mv-cat-text-bg);
+  color: var(--mv-cat-text-fg);
+}
+
+.mv-plugin-badge[data-plugin-category='format'] {
+  background: var(--mv-cat-format-bg);
+  color: var(--mv-cat-format-fg);
 }
 
 /* Clean macOS header window controls (fixed non-compressing zone) */
@@ -82,7 +91,7 @@
 
 /* Quiet secondary toolbar */
 .mv-plugin-toolbar {
-  background: var(--mv-bg-list);
+  background: var(--mv-bg-chrome);
   border-bottom: 1px solid var(--mv-separator);
 }
 
@@ -90,6 +99,8 @@
 .mv-plugin-canvas {
   background: var(--mv-bg-home);
   overscroll-behavior-y: contain;
+  contain: layout style paint;
+  scrollbar-gutter: stable;
 }
 
 .mv-plugin-canvas[data-scrolling='true'] :is(.mv-plugin-card, .mv-plugin-badge) {
@@ -98,7 +109,7 @@
 
 /* Clean pane header bar */
 .mv-plugin-pane-header {
-  background: var(--mv-bg-list);
+  background: var(--mv-bg-chrome);
   border-bottom: 1px solid var(--mv-separator);
 }
 
@@ -111,7 +122,7 @@
 
 /* Quiet single-plane footer / statusbar */
 .mv-plugin-statusbar {
-  background: var(--mv-bg-window);
+  background: var(--mv-bg-chrome);
   border-top: 1px solid var(--mv-separator);
 }
 
@@ -163,26 +174,23 @@
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
-  transition:
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow 150ms var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out);
+  /* Border and shadow change immediately to avoid animating the grid. */
 }
 
 .mv-plugin-card:hover {
   border-color: var(--mv-separator-strong);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
+  box-shadow: var(--mv-shadow-card-hover);
 }
 
 .mv-plugin-card:active {
   background: var(--mv-bg-subtle);
 }
 
-.mv-plugin-card:hover .mv-plugin-badge {
-  background: var(--mv-btn-ink);
-  border-color: var(--mv-btn-ink);
-  color: var(--mv-text-on-ink);
+.mv-plugin-card:not(.mv-plugin-card-disabled):hover .mv-plugin-badge {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
 }
+
+.mv-plugin-description { min-height: 2lh; }
 
 .mv-plugin-card-disabled {
   background: var(--mv-bg-subtle);
@@ -194,12 +202,6 @@
 .mv-plugin-card-disabled:hover {
   transform: none;
   box-shadow: none;
-}
-
-.mv-plugin-card-disabled:hover .mv-plugin-badge {
-  background: var(--mv-bg-subtle);
-  border-color: var(--mv-separator);
-  color: var(--mv-text-primary);
 }
 
 [data-plugin-id][draggable='true'] {

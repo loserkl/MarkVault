@@ -10,10 +10,10 @@ interface ThemePalette {
 
 export const THEME_PALETTES = {
   light: {
-    label: '浅色', scheme: 'light', window: '#ffffff', sidebar: '#f6f6f7', text: '#18181b', accent: '#0071e3'
+    label: '浅色', scheme: 'light', window: '#ffffff', sidebar: '#f5f5f7', text: '#18181b', accent: '#0071e3'
   },
   dark: {
-    label: '深色', scheme: 'dark', window: '#1c1c1f', sidebar: '#161618', text: '#f4f4f5', accent: '#4da3ff'
+    label: '深色', scheme: 'dark', window: '#1c1c20', sidebar: '#151518', text: '#f4f4f5', accent: '#4da3ff'
   },
   monochrome: {
     label: '纯黑白', scheme: 'dark', window: '#000000', sidebar: '#000000', text: '#ffffff', accent: '#ffffff'

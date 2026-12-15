@@ -84,6 +84,7 @@ module.exports = {
       },
       boxShadow: {
         xs: 'var(--mv-shadow-xs)',
+        control: 'var(--mv-shadow-control)',
         'floating-bar': 'var(--mv-shadow-floating-bar)',
         card: 'var(--mv-shadow-card)',
         popover: 'var(--mv-shadow-popover)',

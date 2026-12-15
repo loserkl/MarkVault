@@ -25,7 +25,7 @@ export const TextArea = React.forwardRef<
         if (typeof ref === 'function') ref(node)
         else if (ref) ref.current = node
       }}
-      className={`mv-field w-full min-h-16 px-3 py-2 rounded-md text-body bg-window text-primary placeholder:text-tertiary border border-separator-strong focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/20 select-text disabled:opacity-40 disabled:pointer-events-none ${
+      className={`mv-field w-full min-h-16 px-3 py-2 rounded-md text-body bg-window text-primary placeholder:text-tertiary border border-separator focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15 select-text disabled:opacity-40 disabled:pointer-events-none ${
         autoGrow ? 'resize-none max-h-32 overflow-y-auto' : ''
       } ${className}`}
     />

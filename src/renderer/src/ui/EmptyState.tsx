@@ -22,18 +22,18 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
     }`}
   >
     <div
-      className={`inline-flex items-center justify-center text-tertiary ${
-        'w-12 h-12 [&_svg]:w-10 [&_svg]:h-10'
+      className={`inline-flex shrink-0 items-center justify-center border border-separator bg-subtle text-secondary shadow-xs ${
+        compact ? 'w-10 h-10 rounded-lg [&_svg]:w-4 [&_svg]:h-4' : 'w-12 h-12 rounded-xl [&_svg]:w-5 [&_svg]:h-5'
       }`}
     >
       {icon}
     </div>
     <div className="space-y-1 max-w-xs">
-      <div className="text-headline font-semibold text-primary">
+      <div className="text-callout font-semibold text-primary tracking-[-0.01em]">
         {title}
       </div>
       {description && (
-        <p className="text-body text-tertiary leading-relaxed">{description}</p>
+        <p className="text-footnote text-tertiary max-w-[280px] leading-relaxed">{description}</p>
       )}
     </div>
     {actions && <div className="pt-1 flex flex-wrap items-center justify-center gap-2">{actions}</div>}

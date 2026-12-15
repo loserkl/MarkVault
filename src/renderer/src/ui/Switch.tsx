@@ -19,7 +19,7 @@ export const Switch: React.FC<SwitchProps> = ({ id, checked, onChange, disabled 
     disabled={disabled}
     onClick={() => onChange(!checked)}
     className={`mv-switch mv-keyboard-focus relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-[background-color,transform,box-shadow] duration-[var(--mv-dur-base)] active:scale-[0.95] disabled:opacity-40 ${
-      checked ? 'bg-accent shadow-xs' : 'bg-separator-strong'
+      checked ? 'bg-accent shadow-xs' : 'bg-separator-strong/90'
     }`}
   >
     <span

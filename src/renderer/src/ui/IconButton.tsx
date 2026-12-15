@@ -35,10 +35,10 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
   const stateClass = primary
     ? 'bg-ink text-on-ink hover:bg-ink-hover mv-btn-primary'
     : active
-    ? 'bg-accent-soft text-accent'
+    ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/20'
     : danger
     ? 'text-secondary hover:bg-danger-soft hover:text-danger'
-    : 'text-secondary hover:bg-subtle hover:text-primary'
+    : 'text-secondary hover:bg-subtle-hover hover:text-primary'
   const hasW = /(?:^|\s)!?w-\S+/.test(className)
   const hasH = /(?:^|\s)!?h-\S+/.test(className)
   let resolvedSize = sizes[size]

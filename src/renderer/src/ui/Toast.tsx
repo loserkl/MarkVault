@@ -106,7 +106,7 @@ function Toast({
         placement === 'top-center' ? 'max-w-[min(24rem,calc(100vw-2rem))]' : 'max-w-md'
       } ${
         compact ? 'py-1 pl-2.5 pr-1 text-caption' : 'py-1.5 pl-3 pr-1.5 text-footnote'
-      } rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
+      } rounded-xl mv-glass border border-separator-strong/80 text-primary flex items-center gap-2 ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
       <Icon size={compact ? 14 : 15} strokeWidth={1.75} className={`shrink-0 ${color}`} />
       <span className="break-words min-w-0" title={item.message}>{item.message}</span>

@@ -520,7 +520,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                         key={seg.id}
                         style={{ width: `${Math.max(seg.bytes > 0 ? 3 : 0, seg.pct).toFixed(2)}%` }}
                         title={`${seg.label}：${formatBytes(seg.bytes)} (${Math.round(seg.pct)}%)`}
-                        className={`h-full rounded-full transition-[width] duration-[var(--mv-dur-base)] ${seg.barClass}`}
+                        className={`h-full rounded-full ${seg.barClass}`}
                       />
                     ))}
                   </div>
@@ -622,7 +622,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-accent/80 group-hover:bg-accent transition-[width] duration-[var(--mv-dur-base)]"
+                              className="h-full rounded-full bg-accent/80 group-hover:bg-accent transition-[background-color] duration-[var(--mv-dur-base)]"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
@@ -669,7 +669,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-success/80 group-hover:bg-success transition-[width] duration-[var(--mv-dur-base)]"
+                              className="h-full rounded-full bg-success/80 group-hover:bg-success transition-[background-color] duration-[var(--mv-dur-base)]"
                               style={{ width: `${pct}%` }}
                             />
                           </div>

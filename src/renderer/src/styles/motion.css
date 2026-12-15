@@ -270,15 +270,6 @@
   animation-name: mv-fade-out;
 }
 
-body:not(.mv-modal-resizing) .mv-sheet-maximizable {
-  transition:
-    width 210ms var(--mv-ease-apple),
-    height 210ms var(--mv-ease-apple),
-    max-width 210ms var(--mv-ease-apple),
-    max-height 210ms var(--mv-ease-apple),
-    border-radius 210ms var(--mv-ease-apple);
-}
-
 /* Keep both pages mounted and switch their painted surfaces in the same frame. */
 .mv-stage-layer {
   position: absolute;
@@ -309,7 +300,6 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   opacity: 0;
   transform: translateY(-4px);
   transition:
-    grid-template-rows var(--mv-dur-slow) var(--mv-ease-out),
     opacity var(--mv-dur-base) var(--mv-ease-out),
     transform var(--mv-dur-slow) var(--mv-ease-out);
 }
@@ -327,9 +317,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
 
 /* Satin Horizontal Drawer (Outline & AI Assistant Panel — fluid macOS spring glide) */
 .mv-satin-drawer {
-  transition:
-    width 240ms var(--mv-ease-apple),
-    opacity 190ms var(--mv-ease-out);
+  transition: opacity 190ms var(--mv-ease-out);
 }
 
 .mv-satin-drawer[data-dragging='true'] {
@@ -405,9 +393,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition:
-    grid-template-rows var(--mv-dur-base) var(--mv-ease-out),
-    opacity var(--mv-dur-base) var(--mv-ease-out);
+  transition: opacity var(--mv-dur-base) var(--mv-ease-out);
 }
 
 .mv-accordion[data-open='true'] {
@@ -438,9 +424,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
 
 /* Fluid Note List Sidebar Drawer (macOS Notes / Craft glide) */
 .mv-sidebar-shell {
-  transition:
-    width 240ms var(--mv-ease-apple),
-    opacity 190ms var(--mv-ease-out);
+  transition: opacity 190ms var(--mv-ease-out);
 }
 
 .mv-sidebar-shell[data-dragging='true'] {
@@ -451,7 +435,6 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
 .mv-seg-thumb {
   transition:
     transform 230ms var(--mv-ease-apple),
-    width 230ms var(--mv-ease-apple),
     opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 

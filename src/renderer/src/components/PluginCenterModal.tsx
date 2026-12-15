@@ -48,7 +48,6 @@ import {
 import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
-import { handleSpotlightPointerMove } from '../utils/spotlight'
 import { usePluginCustomCategories } from '../hooks/usePluginCustomCategories'
 import { useRunningWebTools } from '../hooks/useRunningWebTools'
 import { PluginBatchActionBar } from './PluginBatchActionBar'
@@ -1176,7 +1175,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             )}
 
-            <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
+            <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
@@ -1240,11 +1239,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         className={`group mv-plugin-card overflow-hidden p-3.5 flex flex-col justify-between gap-2.5 ${
                           isBatchSelected
                             ? 'cursor-pointer border-accent bg-accent-soft/40'
-                            : batchMode
+                            : batchMode || record.enabled
                               ? 'cursor-pointer'
-                              : record.enabled
-                                ? 'cursor-pointer mv-spotlight-card'
-                                : 'mv-plugin-card-disabled'
+                              : 'mv-plugin-card-disabled'
                         }`}
                       >
                         <div className="flex items-start gap-3 min-w-0">
@@ -1285,7 +1282,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                                 </span>
                               )}
                             </div>
-                            <p className="text-footnote text-secondary leading-snug line-clamp-1">
+                            <p className="mv-plugin-description text-footnote text-secondary leading-snug line-clamp-2">
                               {manifest.description}
                             </p>
                           </div>
@@ -1534,7 +1531,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 2: Online Plugin Market — Search First, URL/Registry Install Collapsible */}
         {tab === 'catalog' && (
-          <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
+          <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
             {/* Primary Hero Search Row (default auto-focused cursor) */}
             <div className="flex items-center gap-2.5 flex-wrap">
               <div className="flex-1 min-w-[240px]" data-catalog-primary-search>
@@ -1781,7 +1778,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   <div
                     key={item.id}
                     data-plugin-category={item.category}
-                    className="mv-plugin-card mv-spotlight-card p-4 flex flex-col justify-between gap-3"
+                    className="mv-plugin-card p-4 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start gap-3">
                       <div
@@ -1801,7 +1798,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             {badge.label}
                           </span>
                         </div>
-                        <p className="text-footnote text-secondary leading-relaxed">
+                        <p className="mv-plugin-description text-footnote text-secondary leading-snug">
                           {item.description}
                         </p>
                       </div>

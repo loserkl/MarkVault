@@ -276,11 +276,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`mv-portal-menu fixed z-popover ${widthClass} max-w-[calc(100vw-16px)] rounded-lg text-footnote text-primary outline-none ${
+        className={`mv-portal-menu fixed z-popover ${widthClass} max-w-[calc(100vw-16px)] rounded-xl text-footnote text-primary outline-none ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] mv-glass border border-separator-strong" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] mv-glass border border-separator-strong/80" />
         <div className="relative max-h-[75vh] overflow-y-auto overscroll-y-contain mv-thin-scroll rounded-[inherit] p-1">
           {closing ? frozenChildrenRef.current : children}
         </div>
@@ -332,7 +332,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
       <span className="flex-1 truncate">{label}</span>
       {checked && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
       {shortcut && (
-        <span className="text-caption opacity-65 font-mono shrink-0">
+        <span className="text-micro text-tertiary font-mono shrink-0">
           {formatShortcut(shortcut)}
         </span>
       )}
@@ -341,7 +341,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
 }
 
 export const MenuSeparator: React.FC = () => (
-  <div role="separator" className="my-1.5 border-t border-separator" />
+  <div role="separator" className="my-1 mx-2 h-px bg-separator" />
 )
 
 export const MenuSection: React.FC<{ title: string }> = ({ title }) => (

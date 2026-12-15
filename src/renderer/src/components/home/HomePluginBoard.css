@@ -72,8 +72,14 @@
 }
 
 .mv-home-plugin-filter[aria-pressed='true'] {
-  background: var(--mv-fill-accent-soft);
-  color: var(--mv-fill-accent);
+  background: var(--mv-bg-elevated);
+  color: var(--mv-text-primary);
+  box-shadow: var(--mv-shadow-control), inset 0 0 0 1px var(--mv-separator);
+}
+
+:root[data-theme='monochrome'] .mv-home-plugin-filter[aria-pressed='true'] {
+  outline: 1px solid var(--mv-separator-strong);
+  outline-offset: -1px;
 }
 
 .mv-home-plugin-filter:hover:not([aria-pressed='true']) {
@@ -96,7 +102,7 @@
   padding: 0 8px;
   color: var(--mv-text-tertiary);
   background: transparent;
-  border: 1px dashed var(--mv-separator-strong);
+  border: 1px solid transparent;
   border-radius: var(--mv-radius-md);
   font-size: 12px;
   font-weight: 500;
@@ -108,9 +114,9 @@
 }
 
 .mv-home-plugin-filter-manage:hover {
-  color: var(--mv-fill-accent);
-  border-color: var(--mv-fill-accent);
-  background: var(--mv-fill-accent-soft);
+  color: var(--mv-text-primary);
+  border-color: var(--mv-separator);
+  background: var(--mv-bg-subtle);
 }
 
 .mv-home-plugin-count {
@@ -173,18 +179,21 @@
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-lg);
   color: var(--mv-text-primary);
-  background: var(--mv-bg-window);
+  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
   transition:
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-home-plugin-card:hover {
   border-color: var(--mv-separator-strong);
-  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-shadow-card-hover);
 }
 
 .mv-home-plugin-card:active {
+  box-shadow: none;
   background: var(--mv-bg-subtle);
 }
 
@@ -214,7 +223,8 @@
   background: var(--mv-fill-accent);
 }
 
-.mv-home-scroll[data-scrolling='true'] :is(.mv-home-plugin-card, .mv-home-plugin-icon) {
+.mv-home-scroll[data-scrolling='true'] :is(.mv-home-plugin-card, .mv-home-plugin-icon,
+  .mv-home-plugin-filter, .mv-home-plugin-filter-manage, .mv-home-plugin-batch-check) {
   transition: none;
 }
 
@@ -228,55 +238,27 @@
   border-radius: var(--mv-radius-md);
   color: var(--mv-text-primary);
   background: var(--mv-bg-subtle);
-  transition:
-    background-color var(--mv-dur-fast) var(--mv-ease-out),
-    color var(--mv-dur-fast) var(--mv-ease-out);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
 }
 
-/* Subtle low-saturation category accents for quick visual scanning */
 .mv-home-plugin-icon[data-category='developer'] {
-  background: color-mix(in srgb, #3b82f6 12%, var(--mv-bg-window));
-  color: #2563eb;
+  background: var(--mv-cat-developer-bg);
+  color: var(--mv-cat-developer-fg);
 }
 
 .mv-home-plugin-icon[data-category='data'] {
-  background: color-mix(in srgb, #7c3aed 12%, var(--mv-bg-window));
-  color: #6d28d9;
+  background: var(--mv-cat-data-bg);
+  color: var(--mv-cat-data-fg);
 }
 
 .mv-home-plugin-icon[data-category='text'] {
-  background: color-mix(in srgb, #10b981 12%, var(--mv-bg-window));
-  color: #059669;
+  background: var(--mv-cat-text-bg);
+  color: var(--mv-cat-text-fg);
 }
 
 .mv-home-plugin-icon[data-category='format'] {
-  background: color-mix(in srgb, #0284c7 12%, var(--mv-bg-window));
-  color: #0369a1;
-}
-
-:root.dark .mv-home-plugin-icon[data-category='developer'] {
-  background: color-mix(in srgb, #60a5fa 15%, var(--mv-bg-elevated));
-  color: #93c5fd;
-}
-
-:root.dark .mv-home-plugin-icon[data-category='data'] {
-  background: color-mix(in srgb, #a78bfa 15%, var(--mv-bg-elevated));
-  color: #c4b5fd;
-}
-
-:root.dark .mv-home-plugin-icon[data-category='text'] {
-  background: color-mix(in srgb, #34d399 15%, var(--mv-bg-elevated));
-  color: #6ee7b7;
-}
-
-:root.dark .mv-home-plugin-icon[data-category='format'] {
-  background: color-mix(in srgb, #38bdf8 15%, var(--mv-bg-elevated));
-  color: #7dd3fc;
-}
-
-:root[data-theme='monochrome'] .mv-home-plugin-icon[data-category] {
-  background: var(--mv-bg-subtle);
-  color: var(--mv-text-primary);
+  background: var(--mv-cat-format-bg);
+  color: var(--mv-cat-format-fg);
 }
 
 .mv-home-plugin-name {

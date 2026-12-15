@@ -1594,8 +1594,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => handleSelectNavTab(item.id)}
                         className={`mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.98] select-none ${
                           active
-                            ? 'bg-accent-soft text-accent font-medium'
-                            : 'text-secondary hover:bg-subtle hover:text-primary'
+                            ? 'bg-elevated shadow-control border border-separator text-primary font-medium'
+                            : 'border border-transparent text-secondary hover:bg-subtle hover:text-primary'
                         }`}
                       >
                         <Icon
@@ -1753,8 +1753,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-8 bg-window">
-            <div key={tab} className={`space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
+          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-8">
+            <div key={tab} className={`mx-auto w-full space-y-5 ${tab === 'sync' || tab === 'storage' ? '' : 'max-w-[700px]'} ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"
@@ -1790,7 +1790,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: '[aria-label="界面主题"] button[aria-pressed="true"], [aria-label="界面主题"] button'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-separator bg-list/60 hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg bg-list hover:bg-subtle text-left flex items-center justify-between gap-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">当前主题</div>
@@ -1812,7 +1812,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: 'input[aria-label="正文字号"]'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-separator bg-list/60 hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg bg-list hover:bg-subtle text-left flex items-center justify-between gap-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">正文字号</div>
@@ -1834,7 +1834,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             controlSelector: '[aria-label="默认视图"] button[aria-pressed="true"], [aria-label="默认视图"] button'
                           })
                         }
-                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg border border-separator bg-list/60 hover:bg-subtle hover:border-separator-strong text-left flex items-center justify-between gap-2 transition-colors"
+                        className="mv-keyboard-focus px-3 py-2.5 rounded-lg bg-list hover:bg-subtle text-left flex items-center justify-between gap-2 transition-colors"
                       >
                         <div className="min-w-0">
                           <div className="text-caption text-tertiary">默认编辑模式</div>
@@ -3559,7 +3559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-separator overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-accent transition-[width] duration-150"
+                              className="h-full rounded-full bg-accent"
                               style={{ width: `${Math.min(100, Math.max(4, updateStatus.downloadPercent ?? 0))}%` }}
                             />
                           </div>
@@ -3966,7 +3966,7 @@ const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
 }) => (
   <div className="space-y-2">
     <div data-guide-section={title} className="px-1.5 text-footnote font-semibold text-secondary tracking-wide">{title}</div>
-    <div className="mv-card divide-y divide-separator overflow-hidden">
+    <div className="mv-card mv-settings-group overflow-hidden">
       {children}
     </div>
   </div>
@@ -3977,7 +3977,7 @@ const SettingsRow: React.FC<{
   description?: string
   control: React.ReactNode
 }> = ({ label, description, control }) => (
-  <div className="min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+  <div className="mv-settings-row min-h-12">
     <div className="min-w-0 flex-1 basis-[200px]">
       <div className="text-body font-medium text-primary">{label}</div>
       {description && <div className="text-footnote text-tertiary mt-0.5">{description}</div>}
@@ -3999,7 +3999,7 @@ const SwitchSettingsRow: React.FC<{
   return (
     <label
       htmlFor={id}
-      className={`min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 select-none transition-colors duration-[var(--mv-dur-fast)] ${
+      className={`mv-settings-row min-h-12 mv-settings-switch select-none transition-colors duration-[var(--mv-dur-fast)] ${
         disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
       }`}
     >

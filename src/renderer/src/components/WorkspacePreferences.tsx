@@ -7,7 +7,7 @@ import { SegmentedControl, Switch, Tooltip } from '../ui'
 
 export function PreferenceRow({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
+    <div className="mv-settings-row min-h-12">
       <div>
         <div className="text-body font-medium">{label}</div>
         {description && <p className="text-footnote text-tertiary">{description}</p>}
@@ -34,7 +34,7 @@ export function SwitchPreferenceRow({
   return (
     <label
       htmlFor={id}
-      className={`flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 select-none transition-colors duration-[var(--mv-dur-fast)] ${
+      className={`mv-settings-row min-h-12 mv-settings-switch select-none transition-colors duration-[var(--mv-dur-fast)] ${
         disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
       }`}
     >
@@ -105,7 +105,7 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
           </PreferenceRow>
           <SwitchPreferenceRow label="侧栏显示文字" checked={railLabels} onChange={setRailLabels} />
         </div>
-        <div className={`mv-card bg-window p-3 editor-font-${fontStyle}`}>
+        <div className={`min-w-0 p-3 editor-font-${fontStyle}`}>
           <p className="mb-2 text-caption text-tertiary">实时预览</p>
           <div className="flex min-w-0 overflow-hidden rounded-lg border border-separator">
             <div className="bg-sidebar p-1.5" aria-hidden="true">

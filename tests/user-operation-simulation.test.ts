@@ -355,124 +355,53 @@ describe('Step-by-step Simulated User Operations', () => {
     expect(scrollCache.get('n-2')).toBe(1280)
   })
 
-  it('simulates global scroll guard: stamps data-scrolling, cancels spotlight layout reads during scroll, and resumes after 150ms idle', async () => {
+  it('guards all scroll hosts independently and performs no cursor tracking, even when idle', async () => {
     vi.useFakeTimers()
     vi.resetModules()
-
     let now = 1000
     vi.stubGlobal('performance', { now: () => now })
-
-    const listeners = new Map<string, Set<(ev: unknown) => void>>()
-    let nextRafId = 1
-    const rafCallbacks = new Map<number, () => void>()
-
-    const mockWindow = {
-      addEventListener: (type: string, cb: (ev: unknown) => void) => {
-        if (!listeners.has(type)) {
-          listeners.set(type, new Set())
-        }
-        listeners.get(type)!.add(cb)
-      },
-      removeEventListener: (type: string, cb: (ev: unknown) => void) => {
-        listeners.get(type)?.delete(cb)
-      },
-      requestAnimationFrame: (cb: () => void) => {
-        const id = nextRafId++
-        rafCallbacks.set(id, cb)
-        return id
-      },
-      cancelAnimationFrame: (id: number) => {
-        rafCallbacks.delete(id)
+    const listeners = new Map<string, (event: { target: unknown }) => void>()
+    vi.stubGlobal('window', {
+      addEventListener: (name: string, callback: (event: { target: unknown }) => void) => {
+        listeners.set(name, callback)
       },
       setTimeout: globalThis.setTimeout.bind(globalThis),
       clearTimeout: globalThis.clearTimeout.bind(globalThis)
-    }
-
-    class FakeElement {
+    })
+    class Pane {
       dataset: Record<string, string> = {}
-      isConnected = true
-      rectReads = 0
-      props = new Map<string, string>()
-      private classes: Set<string>
-
-      constructor(classNames: string[]) {
-        this.classes = new Set(classNames)
-      }
-
-      classList = {
-        contains: (cls: string) => this.classes.has(cls)
-      }
-
-      style = {
-        setProperty: (k: string, v: string) => {
-          this.props.set(k, v)
-        }
-      }
-
-      closest(selector: string): FakeElement | null {
-        if (selector === '.mv-spotlight-card' && this.classes.has('mv-spotlight-card')) {
-          return this
-        }
-        return null
-      }
-
-      getBoundingClientRect() {
-        this.rectReads++
-        return { left: 100, top: 50, right: 300, bottom: 120, width: 200, height: 70 }
-      }
+      constructor(private name: string) {}
+      classList = { contains: (name: string) => name === this.name }
+      getBoundingClientRect = vi.fn()
     }
-
-    vi.stubGlobal('window', mockWindow)
-    vi.stubGlobal('Element', FakeElement)
-    vi.stubGlobal('HTMLElement', FakeElement)
-
-    const spotlight = await import('../src/renderer/src/utils/spotlight')
-    const card = new FakeElement(['mv-spotlight-card'])
-    const scrollPane = new FakeElement(['mv-rich-scroll'])
-
-    // Step 1: Move pointer across spotlight card while idle -> 1 rect read, GPU vars updated
-    expect(spotlight.isScrollingActive()).toBe(false)
-    spotlight.handleSpotlightPointerMove({ clientX: 145, clientY: 82, target: card as unknown as EventTarget })
-    expect(rafCallbacks.size).toBe(1)
-    for (const [id, cb] of [...rafCallbacks.entries()]) {
-      rafCallbacks.delete(id)
-      cb()
+    vi.stubGlobal('HTMLElement', Pane)
+    const guards = await import('../src/renderer/src/utils/spotlight')
+    expect(guards).not.toHaveProperty('handleSpotlightPointerMove')
+    expect(guards.isScrollingActive()).toBe(false)
+    expect([...listeners.keys()].sort()).toEqual(['scroll', 'wheel'])
+    const panes = ['mv-rich-scroll', 'mv-preview-scroll', 'mv-library-list', 'mv-home-scroll',
+      'mv-plugin-canvas', 'mv-settings-scroll', 'cm-scroller'].map(name => new Pane(name))
+    const unrelated = new Pane('unmanaged')
+    const scroll = listeners.get('scroll')!
+    scroll({ target: unrelated })
+    expect(unrelated.dataset.scrolling).toBeUndefined()
+    for (const target of panes) {
+      scroll({ target })
+      expect(target.dataset.scrolling).toBe('true')
     }
-    expect(card.rectReads).toBe(1)
-    expect(card.props.get('--mv-spot-x')).toBe('45px')
-    expect(card.props.get('--mv-spot-y')).toBe('32px')
-
-    // Step 2: Queue another pointer move, then immediately scroll .mv-rich-scroll before rAF fires!
-    spotlight.handleSpotlightPointerMove({ clientX: 180, clientY: 95, target: card as unknown as EventTarget })
-    expect(rafCallbacks.size).toBe(1)
-
-    for (const cb of listeners.get('scroll') ?? []) {
-      cb({ target: scrollPane })
-    }
-
-    // Pending spotlight rAF must be cancelled immediately, scroll host stamped data-scrolling="true"
-    expect(rafCallbacks.size).toBe(0)
-    expect(spotlight.isScrollingActive()).toBe(true)
-    expect(scrollPane.dataset.scrolling).toBe('true')
-
-    // Synthetic mousemove during active scroll must be ignored (0 rect reads, 0 rAF queued)
-    spotlight.handleSpotlightPointerMove({ clientX: 190, clientY: 100, target: card as unknown as EventTarget })
-    expect(rafCallbacks.size).toBe(0)
-    expect(card.rectReads).toBe(1)
-
-    // Step 3: Advance 170ms past scroll idle -> data-scrolling cleared & pointer tracking resumes
-    now += 170
-    vi.advanceTimersByTime(170)
-    expect(scrollPane.dataset.scrolling).toBeUndefined()
-    expect(spotlight.isScrollingActive()).toBe(false)
-
-    spotlight.handleSpotlightPointerMove({ clientX: 160, clientY: 90, target: card as unknown as EventTarget })
-    for (const [id, cb] of [...rafCallbacks.entries()]) {
-      rafCallbacks.delete(id)
-      cb()
-    }
-    expect(card.props.get('--mv-spot-x')).toBe('60px')
-    expect(card.props.get('--mv-spot-y')).toBe('40px')
+    expect(guards.isScrollingActive()).toBe(true)
+    now += 100
+    vi.advanceTimersByTime(100)
+    scroll({ target: panes[0] })
+    now += 50
+    vi.advanceTimersByTime(50)
+    expect(panes[0].dataset.scrolling).toBe('true')
+    for (const pane of panes.slice(1)) expect(pane.dataset.scrolling).toBeUndefined()
+    now += 120
+    vi.advanceTimersByTime(120)
+    expect(guards.isScrollingActive()).toBe(false)
+    expect(panes[0].dataset.scrolling).toBeUndefined()
+    for (const pane of panes) expect(pane.getBoundingClientRect).not.toHaveBeenCalled()
   })
 
   it('simulates code highlight plugin view lifecycle: 32ms post-paint completion unaffected by cursor moves, 150ms large-block typing debounce, and 0ms plaintext clear', () => {

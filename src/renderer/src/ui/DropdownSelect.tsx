@@ -40,8 +40,8 @@ const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
 const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', { closed: string; open: string }> = {
   field: {
     closed:
-      'bg-window text-primary border border-separator-strong hover:border-accent/50 shadow-card justify-between',
-    open: 'bg-window text-primary border border-accent ring-2 ring-accent/20 shadow-card justify-between'
+      'bg-window text-primary border border-separator hover:border-separator-strong mv-field justify-between',
+    open: 'bg-window text-primary border border-accent ring-[3px] ring-accent/15 justify-between'
   },
   pill: {
     closed:
@@ -141,7 +141,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
         <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
           {leadingIcon && <span className="shrink-0 opacity-80">{leadingIcon}</span>}
           {selected?.dotClass && (
-            <span className={`w-2 h-2 rounded-full shrink-0 ${selected.dotClass}`} />
+            <span className={`mv-option-dot w-2 h-2 rounded-full shrink-0 ${selected.dotClass}`} />
           )}
           {selected?.icon && <span className="shrink-0">{selected.icon}</span>}
           <span className="truncate">{selected ? selected.label : placeholder}</span>
@@ -224,7 +224,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                   }`}
                 >
                   {opt.dotClass && (
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${opt.dotClass}`} />
+                    <span className={`mv-option-dot w-2 h-2 rounded-full shrink-0 ${opt.dotClass}`} />
                   )}
                   {opt.icon && <span className="shrink-0 opacity-85">{opt.icon}</span>}
                   <span className="flex-1 truncate text-footnote">{opt.label}</span>

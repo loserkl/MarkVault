@@ -487,8 +487,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       <div aria-hidden="true" className={`pointer-events-none absolute inset-0 bg-overlay ${open ? 'mv-backdrop-in' : 'mv-backdrop-out'}`} />
       <div ref={panelRef} data-page-guide-surface style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
         className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
-        <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
-          {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
+        <div className="mv-palette-field flex h-12 shrink-0 items-center gap-2 px-3.5 border-b border-separator">
+          {parsed.commandOnly ? <Command size={16} className="text-accent"/> : <Search size={16} className="text-tertiary"/>}
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜笔记或命令，#标签 /目录" value={query} onChange={(event) => { enterGuardRef.current.cancel(); setQuery(event.target.value); setActiveIndex(0) }}/>
           <div className="hidden max-w-[38%] shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
           {query && (
@@ -500,9 +500,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             </>
           )}
           <PageGuide guide={PAGE_GUIDES.search} active={open} scope={guideScope} />
+          <Kbd keys="Esc" />
           <CloseButton onClick={onClose} />
         </div>
-        <div className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">
+        <div className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-separator bg-list px-3" role="group" aria-label="搜索类型">
           {filterOptions.map((option) => <FilterChip key={option.id} active={filter === option.id} onClick={() => { enterGuardRef.current.cancel(); setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</FilterChip>)}
         </div>
         <div className="flex min-h-0 flex-1">
@@ -541,7 +542,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               </button>
             </React.Fragment>)}
           </div>
-          {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto overscroll-y-contain border-l border-separator bg-window p-4">
+          {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto overscroll-y-contain border-l border-separator bg-list p-4">
             {row?.kind === 'note' ? preview?.note ? (
               <div className={`transition-opacity duration-150 ${preview.key === row.result.note.id ? 'opacity-100' : 'opacity-55'}`}>
                 <FeatureBoundary>
@@ -560,9 +561,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               : <p className="text-body text-tertiary">选择一项查看预览</p>}
           </div>}
         </div>
-        <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap border-t border-separator bg-chrome px-3 text-caption text-tertiary">
+        <div className="flex h-7 shrink-0 items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap border-t border-separator bg-chrome px-3 text-caption text-tertiary">
           <span><Kbd keys="↑↓"/> 选择</span><span><Kbd keys="↵"/> 打开</span><span><Kbd keys="Mod+↵"/> 新标签页</span>
-          <span><Kbd keys="Tab"/> 预览</span><span><Kbd keys="←→"/> 切换分类</span><span><Kbd keys="Esc"/> 返回 / 关闭</span>
+          <span><Kbd keys="Tab"/> 预览</span><span><Kbd keys="←→"/> 切换分类</span>
         </div>
         <ResizeHandles anchor="top-center" onResizeStart={startResize} onResetSize={resetSize} />
       </div>

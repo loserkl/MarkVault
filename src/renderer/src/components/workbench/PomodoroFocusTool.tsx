@@ -489,7 +489,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
               {mode !== 'stopwatch' && (
                 <div className="w-full max-w-xs h-1.5 rounded-full bg-subtle overflow-hidden">
                   <div
-                    className="h-full bg-accent transition-[width] duration-700 ease-out"
+                    className="h-full bg-accent"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
