@@ -753,6 +753,7 @@ export const api = {
   }> => ipcRenderer.invoke('ai:detect-local'),
   getAiUsageSummary: (days?: number): Promise<AiUsageSummary> =>
     ipcRenderer.invoke('ai:usage-summary', days),
+  clearAiUsage: (): Promise<number> => ipcRenderer.invoke('ai:usage-clear'),
   getAiIndexStatus: (): Promise<AiIndexStatus> => ipcRenderer.invoke('ai:index-status'),
   estimateAiIndex: (): Promise<{
     noteCount: number

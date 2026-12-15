@@ -28,6 +28,7 @@ interface AiSettingsPlatformSectionsProps {
   aiConfig: AiConfig
   section?: 'all' | 'capabilities' | 'privacy'
   onConfigUpdated: (next: AiConfig) => void
+  onOpenAiHub?: (tab?: 'overview' | 'tokens') => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -70,6 +71,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
   aiConfig,
   section = 'all',
   onConfigUpdated,
+  onOpenAiHub,
   onToast
 }) => {
   const configured = isAiConfigured(aiConfig)
@@ -553,6 +555,16 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                 <div className="flex items-center gap-1.5 text-caption font-semibold text-secondary">
                   <Activity className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                   <span>近 30 天用量</span>
+                  {onOpenAiHub && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="link"
+                      onClick={() => onOpenAiHub('tokens')}
+                    >
+                      打开完整 Token 计算与 AI 中心 →
+                    </Button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-caption text-tertiary">月度预算 (USD)</span>

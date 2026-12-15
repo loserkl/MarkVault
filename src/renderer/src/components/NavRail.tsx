@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   House, AlertTriangle, Bell, CalendarDays, Check, FolderOpen, FolderTree, Search,
-  LibraryBig, NotebookPen, PanelLeftClose, PanelLeftOpen, Pencil, Puzzle, Settings, Star, Tags, Trash2, X, ArrowLeftRight
+  LibraryBig, NotebookPen, PanelLeftClose, PanelLeftOpen, Pencil, Puzzle, Settings, Sparkles, Star, Tags, Trash2, X, ArrowLeftRight
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginUsageSnapshot } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -13,7 +13,8 @@ import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
 type NavRailProps = Pick<UnifiedSidebarProps,
   'isMac' | 'tags' | 'stats' | 'selection' | 'onSelectNav' |
-  'onRenameTag' | 'onDeleteTag' | 'onManageTags' | 'homeActive' | 'onOpenHome' | 'onSwitchVault' | 'onOpenVaultInOs' |
+  'onRenameTag' | 'onDeleteTag' | 'onManageTags' | 'homeActive' | 'onOpenHome' |
+  'aiHubActive' | 'onOpenAiHub' | 'onSwitchVault' | 'onOpenVaultInOs' |
   'dueReminderCount' | 'pendingReminderCount' | 'onOpenDailyNote' |
   'onOpenDailyHub' | 'plugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onOpenSettings'>
 
@@ -56,7 +57,7 @@ const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
 RailButton.displayName = 'RailButton'
 
 export const NavRail: React.FC<NavRailProps> = React.memo(({
-  isMac, tags, stats, selection, homeActive, onOpenHome, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
+  isMac, tags, stats, selection, homeActive, onOpenHome, aiHubActive = false, onOpenAiHub, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
   onSwitchVault, onOpenVaultInOs,
   dueReminderCount = 0, pendingReminderCount = 0, onOpenDailyNote, onOpenDailyHub,
   plugins, onOpenPluginCenter, onOpenPlugin, onOpenSettings
@@ -173,7 +174,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       observer.disconnect()
       scroll.removeEventListener('scroll', onScroll)
     }
-  }, [selection.type, stats?.conflictCount, homeActive, railLabels])
+  }, [selection.type, stats?.conflictCount, homeActive, aiHubActive, railLabels])
 
   const submitRenameTag = async () => {
     if (!renamingTagId || !onRenameTag) {
@@ -215,11 +216,11 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       </div>
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
         <div className="mv-rail-group" role="group" aria-label="笔记管理">
-          <RailButton icon={<House />} label="首页" shortcut={shortcut('home')} active={homeActive} onClick={onOpenHome} />
-          <RailButton icon={<LibraryBig />} label="全部笔记" active={!homeActive && selection.type === 'all'} onClick={() => onSelectNav({ type: 'all' })} />
-          <RailButton icon={<FolderTree />} label="文件目录" active={!homeActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
-          <RailButton icon={<Star />} label="收藏夹" active={!homeActive && selection.type === 'favorites'} onClick={() => onSelectNav({ type: 'favorites' })} />
-          <RailButton ref={tagBtnRef} icon={<Tags />} label="标签筛选" active={!homeActive && selection.type === 'tag'} expanded={tagMenuOpen} onClick={() => setTagMenuOpen(v => !v)} />
+          <RailButton icon={<House />} label="首页" shortcut={shortcut('home')} active={homeActive && !aiHubActive} onClick={onOpenHome} />
+          <RailButton icon={<LibraryBig />} label="全部笔记" active={!homeActive && !aiHubActive && selection.type === 'all'} onClick={() => onSelectNav({ type: 'all' })} />
+          <RailButton icon={<FolderTree />} label="文件目录" active={!homeActive && !aiHubActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
+          <RailButton icon={<Star />} label="收藏夹" active={!homeActive && !aiHubActive && selection.type === 'favorites'} onClick={() => onSelectNav({ type: 'favorites' })} />
+          <RailButton ref={tagBtnRef} icon={<Tags />} label="标签筛选" active={!homeActive && !aiHubActive && selection.type === 'tag'} expanded={tagMenuOpen} onClick={() => setTagMenuOpen(v => !v)} />
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="日常记录">
@@ -228,6 +229,9 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="常用插件">
+          {onOpenAiHub && (
+            <RailButton icon={<Sparkles />} label="AI 中心" active={aiHubActive} onClick={onOpenAiHub} />
+          )}
           <RailButton icon={<Puzzle />} label="插件中心" shortcut={shortcut('plugins')} onClick={onOpenPluginCenter} />
           {frequentPlugins.map(({ manifest }) => (
             <RailButton
@@ -247,8 +251,8 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       </div>
       <div className="mv-rail-spacer" />
       <div className="mv-rail-group mv-rail-footer">
-        {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
-        <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
+        {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && !aiHubActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
+        <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && !aiHubActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
         <div className="mv-rail-footer-row">
           <RailButton icon={<Settings />} label="设置" shortcut={shortcut('settings')} onClick={onOpenSettings} />
           <IconButton

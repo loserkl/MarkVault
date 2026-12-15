@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AiModelPricing, AiUsageEntry, AiUsageSummary } from '../../shared/types'
-import { estimateCostUsd } from '../../shared/ai/tokens'
+import { estimateCostWithDefaults } from '../../shared/ai/tokens'
 
 const LEDGER_PREFIX = 'ai-usage-'
 const LEDGER_EXT = '.jsonl'
@@ -90,6 +90,28 @@ export function readAiUsageEntries(storeDir: string, days = 30): AiUsageEntry[] 
   return entries
 }
 
+function localDateKeyFromTs(ts: number): string {
+  const d = new Date(ts)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+export function clearAiUsageLedger(storeDir: string): number {
+  const files = listLedgerFiles(storeDir)
+  let removed = 0
+  for (const name of files) {
+    try {
+      fs.unlinkSync(path.join(storeDir, name))
+      removed++
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+  return removed
+}
+
 export function summarizeAiUsage(
   storeDir: string,
   days = 30,
@@ -102,6 +124,8 @@ export function summarizeAiUsage(
   let totalCompletionTokens = 0
   let totalTokens = 0
   let estimatedCostUsd = 0
+  let elapsedSum = 0
+  let elapsedCount = 0
 
   const modelMap = new Map<
     string,
@@ -115,14 +139,33 @@ export function summarizeAiUsage(
     }
   >()
   const capMap = new Map<string, { capability: string; requests: number; totalTokens: number }>()
+  const dayMap = new Map<
+    string,
+    {
+      date: string
+      requests: number
+      promptTokens: number
+      completionTokens: number
+      totalTokens: number
+      estimatedCostUsd: number
+    }
+  >()
+  const surfaceMap = new Map<
+    string,
+    { surface: string; requests: number; totalTokens: number; estimatedCostUsd: number }
+  >()
 
   for (const e of entries) {
     totalRequests++
     if (!e.ok) failedRequests++
+    if (typeof e.elapsedMs === 'number' && e.elapsedMs > 0) {
+      elapsedSum += e.elapsedMs
+      elapsedCount++
+    }
     const pTok = Math.max(0, Number(e.promptTokens) || 0)
     const cTok = Math.max(0, Number(e.completionTokens) || 0)
     const tTok = Math.max(0, Number(e.totalTokens) || pTok + cTok)
-    const cost = estimateCostUsd(e.model || '', pTok, cTok, pricingTable)
+    const cost = estimateCostWithDefaults(e.model || '', pTok, cTok, pricingTable).costUsd
     totalPromptTokens += pTok
     totalCompletionTokens += cTok
     totalTokens += tTok
@@ -149,7 +192,37 @@ export function summarizeAiUsage(
     cAgg.requests++
     cAgg.totalTokens += tTok
     capMap.set(capKey, cAgg)
+
+    const dateKey = localDateKeyFromTs(e.ts)
+    const dAgg = dayMap.get(dateKey) ?? {
+      date: dateKey,
+      requests: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      estimatedCostUsd: 0
+    }
+    dAgg.requests++
+    dAgg.promptTokens += pTok
+    dAgg.completionTokens += cTok
+    dAgg.totalTokens += tTok
+    dAgg.estimatedCostUsd += cost
+    dayMap.set(dateKey, dAgg)
+
+    const surfaceKey = e.surface || 'panel'
+    const sAgg = surfaceMap.get(surfaceKey) ?? {
+      surface: surfaceKey,
+      requests: 0,
+      totalTokens: 0,
+      estimatedCostUsd: 0
+    }
+    sAgg.requests++
+    sAgg.totalTokens += tTok
+    sAgg.estimatedCostUsd += cost
+    surfaceMap.set(surfaceKey, sAgg)
   }
+
+  const recentEntries = [...entries].sort((a, b) => b.ts - a.ts).slice(0, 30)
 
   return {
     days,
@@ -160,6 +233,10 @@ export function summarizeAiUsage(
     totalTokens,
     estimatedCostUsd,
     byModel: Array.from(modelMap.values()).sort((a, b) => b.totalTokens - a.totalTokens),
-    byCapability: Array.from(capMap.values()).sort((a, b) => b.requests - a.requests)
+    byCapability: Array.from(capMap.values()).sort((a, b) => b.requests - a.requests),
+    byDay: Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+    bySurface: Array.from(surfaceMap.values()).sort((a, b) => b.totalTokens - a.totalTokens),
+    avgElapsedMs: elapsedCount > 0 ? Math.round(elapsedSum / elapsedCount) : 0,
+    recentEntries
   }
 }

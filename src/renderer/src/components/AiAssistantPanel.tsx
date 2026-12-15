@@ -9,7 +9,8 @@ import {
   MenuSeparator,
   Popover,
   PortalMenu,
-  Sheet
+  Sheet,
+  useConfirm
 } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { usePref, useStoredBool } from '../utils/prefs'
@@ -34,6 +35,7 @@ import {
   CornerDownLeft,
   Database,
   Feather,
+  FileDown,
   FilePlus2,
   FileText,
   GitFork,
@@ -54,6 +56,8 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Plus,
   Quote,
@@ -101,7 +105,6 @@ import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import { aiClient } from '../services/ai/aiClient'
 import { resolvePanelRoute } from '../services/ai/panelRoute'
-import { ASSISTANT_TASKS, type AssistantTask } from '@shared/ai/assistantTasks'
 import { AiActionCard } from './ai/AiActionCard'
 import { AiCitationsBar } from './ai/AiCitationsBar'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
@@ -632,8 +635,6 @@ function fromStoredMessages(list: AiStoredMessage[]): UiMessage[] {
   }))
 }
 
-const AiTaskSheet = React.lazy(() => import('./ai/AiTaskSheet'))
-
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   open = true,
   note,
@@ -658,7 +659,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onToggleDrawerWidth,
   onToast
 }) => {
+  const confirm = useConfirm()
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
+  const [threadStripMenu, setThreadStripMenu] = useState<{
+    item: AiConversationSummary
+    point: { x: number; y: number }
+  } | null>(null)
   const [sessionProfileId, setSessionProfileId] = useState<string | null>(null)
   const [sessionModel, setSessionModel] = useState<string | null>(null)
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
@@ -673,12 +679,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [pendingImage, setPendingImage] = useState<{ dataUrl: string; name: string } | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
-  const [assistantTask, setAssistantTask] = useState<AssistantTask | null>(null)
-  const [inspectingSource, setInspectingSource] = useState(false)
-  const closeAssistantTask = useCallback(() => {
-    setInspectingSource(false)
-    setAssistantTask(null)
-  }, [])
   const [slashQuery, setSlashQuery] = useState('')
   const [slashHighlightIdx, setSlashHighlightIdx] = useState(0)
   const [retryModelMenu, setRetryModelMenu] = useState<{ msgId: string; anchor: HTMLElement } | null>(null)
@@ -1383,7 +1383,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   // Protected note relock enforcement: immediately stop active generation and purge sensitive materials
   useEffect(() => {
     if (!isNoteLocked) return
-    closeAssistantTask()
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) {
       void window.api.abortAiChat(activeReqIdRef.current)
@@ -1399,7 +1398,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     } else {
       setMessages([])
     }
-  }, [closeAssistantTask, isNoteLocked, note?.id, onClearSelectionRequest])
+  }, [isNoteLocked, note?.id, onClearSelectionRequest])
 
   useEffect(() => {
     if (!isNearBottomRef.current) return
@@ -1923,8 +1922,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           requestId: reqId,
           messages: assembledPayload,
           ...route.request,
-          useMemory: taskKind === 'chat' && !options?.isolateHistory && !options?.materialOverride &&
-            !isIncognitoNote && !effectiveImageDataUrl && !useKbRetrieval && !route.request.enableTools,
           temperature: sessionTempOverride,
           reasoningEffort,
           surface: 'panel'
@@ -1949,7 +1946,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       activeSelection,
       agentModeEnabled,
       aiConfig,
-      isIncognitoNote,
       getCursorContext,
       includeNoteContext,
       isNoteLocked,
@@ -2292,6 +2288,82 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [activeConversationId, onToast, refreshConversations]
   )
 
+  const formatRecordAsMarkdown = (rec: AiConversationRecord): string => {
+    const header = `# ${rec.title || 'AI 对话'}`
+    const sections = rec.messages.map(
+      (m) => `## ${m.role === 'user' ? '提问' : '回复'}\n\n${m.content}`
+    )
+    return `${header}\n\n${sections.join('\n\n---\n\n')}\n`
+  }
+
+  const handleExportConversationById = useCallback(
+    async (id: string) => {
+      try {
+        const rec = await window.api.getAiConversation(id)
+        if (!rec) {
+          onToast('未找到对话内容', 'error')
+          return
+        }
+        const md = formatRecordAsMarkdown(rec)
+        const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `${(rec.title || 'ai-chat').replace(/[^\w\u4e00-\u9fa5-]+/g, '-')}.md`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+        onToast('已导出对话 Markdown', 'success')
+      } catch {
+        onToast('导出对话失败', 'error')
+      }
+    },
+    [onToast]
+  )
+
+  const handleSaveConversationAsNoteById = useCallback(
+    async (id: string) => {
+      try {
+        const rec = await window.api.getAiConversation(id)
+        if (!rec) {
+          onToast('未找到对话内容', 'error')
+          return
+        }
+        await onCreateNoteFromAi(rec.title || 'AI 对话记录', formatRecordAsMarkdown(rec))
+        onToast('已另存为新笔记', 'success')
+      } catch {
+        onToast('另存为笔记失败', 'error')
+      }
+    },
+    [onCreateNoteFromAi, onToast]
+  )
+
+  const handleClearFilteredConversations = useCallback(async () => {
+    const targetNoteId = historyScope === 'note' ? (note?.id ?? null) : undefined
+    const ok = await confirm({
+      title: historyScope === 'note' ? '清空当前笔记的全部对话？' : '清空全部历史 AI 对话？',
+      message: '将移除列表中的所有本地 AI 对话记录（不会改动笔记正文），且无法恢复。',
+      confirmText: '确认清空',
+      cancelText: '取消',
+      destructive: true
+    })
+    if (!ok) return
+    try {
+      await window.api.clearAiConversations?.(targetNoteId)
+      if (!targetNoteId || conversations.some((c) => c.id === activeConversationId)) {
+        setMessages([])
+        setActiveConversationId(null)
+        setConversationTitle('')
+        setConversationPinned(false)
+      }
+      await refreshConversations()
+      onToast('已清空对话记录', 'success')
+    } catch {
+      onToast('清空对话失败', 'error')
+    }
+  }, [activeConversationId, confirm, conversations, historyScope, note?.id, onToast, refreshConversations])
+
   const handleCopy = async (id: string, text: string) => {
     try {
       const ok = await copyTextToClipboard(text)
@@ -2431,16 +2503,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const renderContextAndAlerts = () => (
     <>
-      {inspectingSource && assistantTask && (
-        <div className="flex items-center px-3 py-1 border-b border-hairline">
-          <Button size="xs" variant="link" onClick={() => setInspectingSource(false)}>
-            {assistantTask === 'research' ? '返回深度研究' : '返回知识整理'}
-          </Button>
-          <IconButton className="ml-auto" size="xs" label="关闭任务" onClick={closeAssistantTask}>
-            <X className="w-3 h-3" />
-          </IconButton>
-        </div>
-      )}
       {/* Only render compact alert strips when strictly relevant — zero cluttered top button rows */}
       {isNoteLocked && (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-warning-soft/50 flex items-center gap-2 text-caption text-warning shrink-0">
@@ -3420,9 +3482,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const slashCandidates = useMemo(() => {
     const q = slashQuery.trim().toLowerCase()
     const items: Array<{ id: string; label: string; hint: string; run: () => void }> = []
-    for (const task of ASSISTANT_TASKS) {
-      items.push({ ...task, run: () => { setInspectingSource(false); setAssistantTask(task.id) } })
-    }
     if (referencedNotes.length >= 1) {
       items.push({
         id: 'compare-notes',
@@ -3460,19 +3519,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       )
       .slice(0, 12)
   }, [customPrompts, handleRecipeClick, handleRunCustomPrompt, referencedNotes.length, sendPrompt, slashQuery])
-
-  const submitComposer = () => {
-    const command = input.trim().toLowerCase()
-    const task = ASSISTANT_TASKS.find((t) => command === '/' + t.id || command === '/' + t.label.toLowerCase())
-    if (task) {
-      setSlashMenuOpen(false)
-      setInput('')
-      setInspectingSource(false)
-      setAssistantTask(task.id)
-      return
-    }
-    void sendPrompt(input)
-  }
 
   const hasCustomOutputPref =
     personaId !== 'general' ||
@@ -3798,7 +3844,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                submitComposer()
+                void sendPrompt(input)
               }
             }}
             placeholder={
@@ -3916,7 +3962,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 disabled={(!input.trim() && !pendingImage) || isNoteLocked}
                 aria-label="发送给 AI"
                 className="mv-codex-send-btn"
-                onClick={submitComposer}
+                onClick={() => void sendPrompt(input)}
               >
                 <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
               </Button>
@@ -4079,7 +4125,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     onClick={() => {
                       if (!isActive) void handleSelectConversation(item.id)
                     }}
-                    title={`${item.title} · ${item.messageCount} 条`}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setThreadStripMenu({ item, point: { x: e.clientX, y: e.clientY } })
+                    }}
+                    title={`${item.title} · ${item.messageCount} 条（右键更多操作）`}
                     className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-caption shrink-0 max-w-[140px] transition-colors ${
                       isActive
                         ? 'bg-subtle text-primary font-medium'
@@ -4124,6 +4175,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
               onRename={(id, title) => void handleRenameConversation(id, title)}
               onDelete={(id) => void handleDeleteConversation(id)}
+              onExport={(id) => void handleExportConversationById(id)}
+              onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
+              onClearAll={() => void handleClearFilteredConversations()}
+              onToast={onToast}
             />
           </div>
         ) : (
@@ -4201,6 +4256,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
                 onRename={(id, title) => void handleRenameConversation(id, title)}
                 onDelete={(id) => void handleDeleteConversation(id)}
+                onExport={(id) => void handleExportConversationById(id)}
+                onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
+                onClearAll={() => void handleClearFilteredConversations()}
+                onToast={onToast}
               />
             </div>
           )}
@@ -4224,29 +4283,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
       </Sheet>
-
-      {assistantTask && !isNoteLocked && (
-        <React.Suspense fallback={null}>
-          <AiTaskSheet
-            key={assistantTask}
-            open={!inspectingSource}
-            task={assistantTask}
-            config={aiConfig}
-            profileId={sessionProfileId ?? undefined}
-            model={sessionModel ?? undefined}
-            source={isIncognitoNote ? '' : activeSelection?.text || note?.contentMd || ''}
-            onClose={closeAssistantTask}
-            onOpenSettings={onOpenSettings}
-            onSelect={onSelectNote && ((id, heading) => {
-              setInspectingSource(true)
-              setWideModalOpen(false)
-              onSelectNote(id, heading)
-            })}
-            onCreate={onCreateNoteFromAi}
-            onToast={onToast}
-          />
-        </React.Suspense>
-      )}
 
       <input
         ref={imageInputRef}
@@ -4461,6 +4497,73 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             })}
           </React.Fragment>
         ))}
+      </PortalMenu>
+
+      <PortalMenu
+        open={Boolean(threadStripMenu)}
+        point={threadStripMenu?.point}
+        dialogLabel="对话线程菜单"
+        onClose={() => setThreadStripMenu(null)}
+      >
+        {threadStripMenu && (
+          <>
+            <MenuItem
+              icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="切换到此对话"
+              onSelect={() => void handleSelectConversation(threadStripMenu.item.id)}
+            />
+            <MenuItem
+              icon={
+                threadStripMenu.item.pinned ? (
+                  <PinOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )
+              }
+              label={threadStripMenu.item.pinned ? '取消置顶' : '置顶对话'}
+              onSelect={() =>
+                void handleTogglePinConversation(
+                  threadStripMenu.item.id,
+                  !threadStripMenu.item.pinned
+                )
+              }
+            />
+            <MenuItem
+              icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="打开历史列表重命名"
+              onSelect={() => {
+                setHistoryOpen(true)
+                void refreshConversations()
+              }}
+            />
+            <MenuItem
+              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="复制标题"
+              onSelect={() => {
+                void copyTextToClipboard(threadStripMenu.item.title).then((ok) => {
+                  if (ok) onToast('已复制对话标题', 'success')
+                })
+              }}
+            />
+            <MenuItem
+              icon={<FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="导出 Markdown (.md)"
+              onSelect={() => void handleExportConversationById(threadStripMenu.item.id)}
+            />
+            <MenuItem
+              icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="另存为新笔记"
+              onSelect={() => void handleSaveConversationAsNoteById(threadStripMenu.item.id)}
+            />
+            <MenuSeparator />
+            <MenuItem
+              danger
+              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="删除此对话"
+              onSelect={() => void handleDeleteConversation(threadStripMenu.item.id)}
+            />
+          </>
+        )}
       </PortalMenu>
     </>
   )

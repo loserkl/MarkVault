@@ -800,6 +800,22 @@ export interface AiUsageSummary {
     requests: number
     totalTokens: number
   }>
+  byDay?: Array<{
+    date: string
+    requests: number
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+    estimatedCostUsd: number
+  }>
+  bySurface?: Array<{
+    surface: string
+    requests: number
+    totalTokens: number
+    estimatedCostUsd: number
+  }>
+  avgElapsedMs?: number
+  recentEntries?: AiUsageEntry[]
 }
 
 export interface AiIndexStatus {

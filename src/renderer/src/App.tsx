@@ -18,6 +18,7 @@ import {
   BookOpen,
   BookmarkPlus,
   Braces,
+  Calculator,
   CalendarDays,
   Camera,
   CheckSquare,
@@ -128,6 +129,10 @@ const TagManagerSheet = lazy(() =>
 const ShortcutSheet = lazy(() =>
   import('./components/ShortcutSheet').then((m) => ({ default: m.ShortcutSheet }))
 )
+const AiHubPage = lazy(() =>
+  import('./components/ai/AiHubPage').then((m) => ({ default: m.AiHubPage }))
+)
+type AiHubTab = 'overview' | 'tokens' | 'conversations' | 'extensions'
 
 export default function App() {
   const toast = useToast()
@@ -140,6 +145,9 @@ export default function App() {
   // Workspace layout
   const [focusMode, setFocusMode] = useState(false)
   const [mainView, setMainView] = usePref('mainView')
+  const [aiHubOpen, setAiHubOpen] = useState(false)
+  const [aiHubTab, setAiHubTab] = useState<AiHubTab>('overview')
+  const [aiHubTabSeq, setAiHubTabSeq] = useState(0)
   const startupView = useRef<'home' | 'editor'>(resolveInitialWorkspaceView(window.location.hash))
   const userNavigatedWorkspace = useRef(false)
   useLayoutEffect(() => setMainView(startupView.current), [setMainView])
@@ -155,7 +163,7 @@ export default function App() {
   const homeActive = mainView === 'home'
   const homeActiveRef = useRef(homeActive)
   homeActiveRef.current = homeActive
-  const listVisible = homeActive ? homeSidebarOpen : sidebarOpen
+  const listVisible = aiHubOpen ? false : homeActive ? homeSidebarOpen : sidebarOpen
   const toggleSidebar = useCallback(() => {
     if (homeActive) {
       setHomeSidebarOpen((visible) => {
@@ -482,7 +490,10 @@ export default function App() {
   const selectNote = useCallback(async (id: string) => {
     preloadEditor(viewModeRef.current)
     const selected = await selectNoteInternal(id)
-    if (selected) setMainView('editor')
+    if (selected) {
+      setAiHubOpen(false)
+      setMainView('editor')
+    }
     return selected
   }, [selectNoteInternal, setMainView])
 
@@ -510,6 +521,7 @@ export default function App() {
     void flushPendingSave().then((saved) => {
       if (saved) {
         setFocusMode(false)
+        setAiHubOpen(false)
         setMainView('home')
       }
     })
@@ -524,6 +536,7 @@ export default function App() {
       setSidebarOpen(true)
       if (window.innerWidth >= 860) setPref('editorSidebarOpen', 'open')
       setFocusMode(false)
+      setAiHubOpen(false)
       setMainView('editor')
     },
     [setSelection, setFilterText, setMainView]
@@ -828,6 +841,7 @@ export default function App() {
       if (current.type === 'trash' || current.type === 'conflicts') setSelection({ type: 'all' })
       if (viewModeRef.current === 'preview') setViewMode('edit')
       setActiveNote(finalNote ?? created)
+      setAiHubOpen(false)
       setMainView('editor')
       setTitleFocusTrigger((value) => value + 1)
       await refreshVaultLists()
@@ -938,8 +952,51 @@ export default function App() {
   const handleOpenAiPanel = useCallback(() => {
     setPref('inspectorTab', 'ai')
     setPref('showInspector', true)
+    setAiHubOpen(false)
     setMainView('editor')
   }, [setMainView])
+
+  const handleOpenAiHub = useCallback(
+    (tab: AiHubTab = 'overview') => {
+      userNavigatedWorkspace.current = true
+      cancelPendingSelect()
+      void flushPendingSave().then((saved) => {
+        if (!saved) return
+        setFocusMode(false)
+        setAiHubTab(tab)
+        setAiHubTabSeq((s) => s + 1)
+        setAiHubOpen(true)
+      })
+    },
+    [cancelPendingSelect, flushPendingSave]
+  )
+
+  const handleOpenNoteWithAi = useCallback(
+    (noteId: string) => {
+      void selectNote(noteId).then((ok) => {
+        if (!ok) return
+        setPref('inspectorTab', 'ai')
+        setPref('showInspector', true)
+        setAiHubOpen(false)
+        setMainView('editor')
+      })
+    },
+    [selectNote, setMainView]
+  )
+
+  const handleExportPluginFromHub = useCallback(
+    async (pluginId: string) => {
+      try {
+        const res = await window.api.exportPluginDialog(pluginId)
+        if (res?.filePath) {
+          toast({ kind: 'success', message: `已导出插件包：${res.filePath}` })
+        }
+      } catch (err) {
+        toast({ kind: 'error', message: err instanceof Error ? err.message : '导出插件失败' })
+      }
+    },
+    [toast]
+  )
 
   const handleDispatchExternalAi = useCallback(
     (payload: {
@@ -2313,6 +2370,24 @@ export default function App() {
         run: () => handleOpenInsights('tasks')
       },
       {
+        id: 'open-ai-hub',
+        category: '工具与插件',
+        label: 'AI 中心 · Token 与对话总管',
+        description: '集中查看 Token 账本、费用计算、跨平台 AI 对话与扩展生态',
+        keywords: 'ai hub center token cost billing 对话 管理 中心 账单 统计',
+        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: () => handleOpenAiHub('overview')
+      },
+      {
+        id: 'open-ai-tokens',
+        category: '工具与插件',
+        label: 'Token 消耗与费用计算器',
+        description: '估算任意文本/笔记 Token、对比多模型单日与月度成本',
+        keywords: 'token calculator cost price usd cny 费用 估算 计算器 消耗',
+        icon: <Calculator className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: () => handleOpenAiHub('tokens')
+      },
+      {
         id: 'plugin-center',
         category: '工具与插件',
         label: '插件中心',
@@ -3569,7 +3644,9 @@ export default function App() {
       !activeNote &&
       startupView.current !== 'home'
   )
-  const showHomeLayer = homeActive && !isHydratingStartup
+  const showAiHubLayer = aiHubOpen && !isHydratingStartup
+  const showHomeLayer = !aiHubOpen && homeActive && !isHydratingStartup
+  const showEditorLayer = !aiHubOpen && !homeActive
 
   return (
     <div
@@ -3599,7 +3676,7 @@ export default function App() {
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
       data-focus={focusMode}
-      data-home={homeActive}
+      data-home={homeActive && !aiHubOpen}
       className="mv-workspace h-full w-full flex flex-col relative overflow-hidden"
     >
       <div className="mv-workspace-body flex flex-1 min-h-0 min-w-0 relative overflow-hidden">
@@ -3617,8 +3694,10 @@ export default function App() {
           folders={folders}
           tags={tags}
           notes={notes}
-          homeActive={homeActive}
+          homeActive={homeActive && !aiHubOpen}
           onOpenHome={handleOpenHome}
+          aiHubActive={aiHubOpen}
+          onOpenAiHub={() => handleOpenAiHub('overview')}
           notesLoading={notesLoading}
           loadedSelection={loadedSelection}
           loadedFilter={loadedFilter}
@@ -3709,6 +3788,7 @@ export default function App() {
               beforeWrite={flushPendingSave}
               onChanged={handleHomeChanged}
               onOpenAi={handleOpenAiPanel}
+              onOpenAiHub={handleOpenAiHub}
               aiConfigured={aiConfigured}
               onAskMyNotes={(q) =>
                 handleDispatchExternalAi({
@@ -3732,12 +3812,47 @@ export default function App() {
           </div>
           <div
             className="mv-stage-layer"
-            data-active={!showHomeLayer ? 'true' : 'false'}
-            aria-hidden={showHomeLayer}
-            inert={showHomeLayer}
+            data-active={showAiHubLayer ? 'true' : 'false'}
+            aria-hidden={!showAiHubLayer}
+            inert={!showAiHubLayer}
+          >
+            {aiHubOpen && (
+              <React.Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 中心" subtitle="" compact />}>
+                <AiHubPage
+                  active={showAiHubLayer}
+                  initialTab={aiHubTab}
+                  tabSeq={aiHubTabSeq}
+                  isMac={isMac}
+                  plugins={plugins}
+                  onOpenNoteWithAi={handleOpenNoteWithAi}
+                  onOpenAiSidebar={handleOpenAiPanel}
+                  onAskMyNotes={(q) =>
+                    handleDispatchExternalAi({
+                      prompt: q,
+                      label: `问知识库：${q.slice(0, 24)}`,
+                      enableKb: true,
+                      capabilityId: 'kb.ask'
+                    })
+                  }
+                  onAiDailyReview={() => void handleAiDailySummary('review')}
+                  onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
+                  onOpenPlugin={handleLaunchPluginFromHome}
+                  onOpenAiBuilder={() => void window.api.openPluginWindow('center', { initialText: '__ai_builder__' })}
+                  onOpenAiSettings={handleOpenAiSettings}
+                  onExportPlugin={(id) => void handleExportPluginFromHub(id)}
+                  onToast={handleToastCb}
+                />
+              </React.Suspense>
+            )}
+          </div>
+          <div
+            className="mv-stage-layer"
+            data-active={showEditorLayer ? 'true' : 'false'}
+            aria-hidden={!showEditorLayer}
+            inert={!showEditorLayer}
           >
         <MarkdownEditor
-          workspaceVisible={!showHomeLayer}
+          workspaceVisible={showEditorLayer}
           emptyView={isHydratingStartup ? <LaunchLoadingOverlay title="正在打开笔记" subtitle="" compact /> : undefined}
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}
@@ -4109,6 +4224,7 @@ export default function App() {
             lockStatus={lockStatus}
             onOpenLockModal={handleOpenLockModalCb}
             onRelockSession={handleRelockSessionCb}
+            onOpenAiHub={handleOpenAiHub}
             onClose={() => {
               setSettingsOpen(false)
               setHighlightSyncIssue(false)

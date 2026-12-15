@@ -8,7 +8,7 @@ import {
   runGatewayStream,
   streamAiChatCompletion
 } from '../src/main/ai/aiGateway'
-import { recordAiUsage, summarizeAiUsage } from '../src/main/ai/usageLedger'
+import { clearAiUsageLedger, recordAiUsage, summarizeAiUsage } from '../src/main/ai/usageLedger'
 import { resolvePanelRoute } from '../src/renderer/src/services/ai/panelRoute'
 
 function makeConfig(): AiConfig {
@@ -252,6 +252,15 @@ describe('AI Gateway routing, retries, timeouts, concurrency & usage ledger', ()
       expect(sum.totalRequests).toBe(1)
       expect(sum.totalTokens).toBe(1500)
       expect(sum.byModel[0].model).toBe('deepseek-chat')
+      expect(sum.estimatedCostUsd).toBeGreaterThan(0)
+      expect(sum.byDay?.length).toBe(1)
+      expect(sum.bySurface?.[0]).toMatchObject({ surface: 'panel', requests: 1, totalTokens: 1500 })
+      expect(sum.avgElapsedMs).toBe(900)
+      expect(sum.recentEntries).toHaveLength(1)
+
+      const removed = clearAiUsageLedger(tmpDir)
+      expect(removed).toBe(1)
+      expect(summarizeAiUsage(tmpDir, 30).totalRequests).toBe(0)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }

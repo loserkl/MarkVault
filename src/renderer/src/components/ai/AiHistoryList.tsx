@@ -1,8 +1,30 @@
 import React, { useState } from 'react'
-import { Check, MessageSquare, Pencil, Pin, PinOff, Plus, Trash2, X } from 'lucide-react'
+import {
+  Check,
+  Copy,
+  FileDown,
+  FilePlus2,
+  MessageSquare,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  Trash2,
+  X
+} from 'lucide-react'
 import type { AiConversationSummary } from '@shared/types'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { formatRelativeTime } from '../../utils/format'
-import { Button, EmptyState, IconButton, SearchField, SegmentedControl } from '../../ui'
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  MenuItem,
+  MenuSeparator,
+  PortalMenu,
+  SearchField,
+  SegmentedControl
+} from '../../ui'
 
 export interface AiLiveThreadInfo {
   id: string | null
@@ -28,6 +50,10 @@ interface AiHistoryListProps {
   onTogglePin: (id: string, pinned: boolean) => void
   onRename: (id: string, title: string) => void
   onDelete: (id: string) => void
+  onExport?: (id: string) => void
+  onSaveAsNote?: (id: string) => void
+  onClearAll?: () => void
+  onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
 export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
@@ -46,10 +72,18 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
     onNewChat,
     onTogglePin,
     onRename,
-    onDelete
+    onDelete,
+    onExport,
+    onSaveAsNote,
+    onClearAll,
+    onToast
   }) => {
     const [editingId, setEditingId] = useState<string | null>(null)
     const [editTitle, setEditTitle] = useState('')
+    const [ctxMenu, setCtxMenu] = useState<{
+      item: AiConversationSummary
+      point: { x: number; y: number }
+    } | null>(null)
 
     const startRename = (item: AiConversationSummary) => {
       setEditingId(item.id)
@@ -77,6 +111,11 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
       return (
         <div
           key={item.id}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            setCtxMenu({ item, point: { x: e.clientX, y: e.clientY } })
+          }}
           className={`group rounded-lg transition-[color,background-color] ${
             isActive ? 'bg-subtle/90' : 'bg-transparent hover:bg-subtle/60'
           }`}
@@ -301,6 +340,77 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
             </>
           )}
         </div>
+
+        <PortalMenu
+          open={Boolean(ctxMenu)}
+          point={ctxMenu?.point}
+          dialogLabel="历史对话操作菜单"
+          onClose={() => setCtxMenu(null)}
+        >
+          {ctxMenu && (
+            <>
+              <MenuItem
+                icon={<MessageSquare className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="切换到此对话"
+                onSelect={() => onSelect(ctxMenu.item.id)}
+              />
+              <MenuItem
+                icon={
+                  ctxMenu.item.pinned ? (
+                    <PinOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  )
+                }
+                label={ctxMenu.item.pinned ? '取消置顶' : '置顶对话'}
+                onSelect={() => onTogglePin(ctxMenu.item.id, !ctxMenu.item.pinned)}
+              />
+              <MenuItem
+                icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="重命名对话"
+                onSelect={() => startRename(ctxMenu.item)}
+              />
+              <MenuItem
+                icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="复制标题"
+                onSelect={() => {
+                  void copyTextToClipboard(ctxMenu.item.title).then((ok) => {
+                    if (ok) onToast?.('已复制对话标题', 'success')
+                  })
+                }}
+              />
+              {onExport && (
+                <MenuItem
+                  icon={<FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="导出 Markdown (.md)"
+                  onSelect={() => onExport(ctxMenu.item.id)}
+                />
+              )}
+              {onSaveAsNote && (
+                <MenuItem
+                  icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="另存为新笔记"
+                  onSelect={() => onSaveAsNote(ctxMenu.item.id)}
+                />
+              )}
+              <MenuSeparator />
+              <MenuItem
+                danger
+                icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="删除此对话"
+                onSelect={() => onDelete(ctxMenu.item.id)}
+              />
+              {onClearAll && conversations.length > 1 && (
+                <MenuItem
+                  danger
+                  icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label="清空当前列表对话"
+                  onSelect={onClearAll}
+                />
+              )}
+            </>
+          )}
+        </PortalMenu>
       </div>
     )
   }

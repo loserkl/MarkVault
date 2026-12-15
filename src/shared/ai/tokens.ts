@@ -80,19 +80,172 @@ export function formatTokenCount(tokens: number): string {
   return tokens.toLocaleString()
 }
 
+export const USD_TO_CNY_DEFAULT = 7.25
+
+export interface AiBuiltinModelPrice extends AiModelPricing {
+  label: string
+  provider: string
+  local?: boolean
+}
+
+export const DEFAULT_AI_MODEL_PRICING: Record<string, AiBuiltinModelPrice> = {
+  'gpt-5': { inputPerMillion: 1.25, outputPerMillion: 10.0, label: 'GPT-5', provider: 'OpenAI' },
+  'gpt-4.1': { inputPerMillion: 2.0, outputPerMillion: 8.0, label: 'GPT-4.1', provider: 'OpenAI' },
+  'gpt-4.1-mini': { inputPerMillion: 0.4, outputPerMillion: 1.6, label: 'GPT-4.1 Mini', provider: 'OpenAI' },
+  'gpt-4o': { inputPerMillion: 2.5, outputPerMillion: 10.0, label: 'GPT-4o', provider: 'OpenAI' },
+  'gpt-4o-mini': { inputPerMillion: 0.15, outputPerMillion: 0.6, label: 'GPT-4o Mini', provider: 'OpenAI' },
+  o3: { inputPerMillion: 2.0, outputPerMillion: 8.0, label: 'o3 推理', provider: 'OpenAI' },
+  'o4-mini': { inputPerMillion: 1.1, outputPerMillion: 4.4, label: 'o4-mini', provider: 'OpenAI' },
+  'claude-opus-4': { inputPerMillion: 15.0, outputPerMillion: 75.0, label: 'Claude Opus 4', provider: 'Anthropic' },
+  'claude-sonnet-4': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Claude Sonnet 4', provider: 'Anthropic' },
+  'claude-3-5-haiku': { inputPerMillion: 0.8, outputPerMillion: 4.0, label: 'Claude Haiku 3.5', provider: 'Anthropic' },
+  'deepseek-chat': { inputPerMillion: 0.27, outputPerMillion: 1.1, label: 'DeepSeek V3', provider: 'DeepSeek' },
+  'deepseek-reasoner': { inputPerMillion: 0.55, outputPerMillion: 2.19, label: 'DeepSeek R1', provider: 'DeepSeek' },
+  'gemini-2.5-pro': { inputPerMillion: 1.25, outputPerMillion: 10.0, label: 'Gemini 2.5 Pro', provider: 'Google' },
+  'gemini-2.5-flash': { inputPerMillion: 0.15, outputPerMillion: 0.6, label: 'Gemini 2.5 Flash', provider: 'Google' },
+  'qwen-max': { inputPerMillion: 0.34, outputPerMillion: 1.36, label: '通义千问 Max', provider: '阿里云' },
+  'qwen-plus': { inputPerMillion: 0.11, outputPerMillion: 0.28, label: '通义千问 Plus', provider: '阿里云' },
+  'qwen-turbo': { inputPerMillion: 0.04, outputPerMillion: 0.08, label: '通义千问 Turbo', provider: '阿里云' },
+  'kimi-k2': { inputPerMillion: 0.6, outputPerMillion: 2.5, label: 'Kimi K2', provider: '月之暗面' },
+  'glm-4': { inputPerMillion: 0.14, outputPerMillion: 0.14, label: 'GLM-4', provider: '智谱' }
+}
+
+const LOCAL_MODEL_RE = /^(?:ollama|llama\d*|qwen2\.5:|qwen3:|deepseek-r1:|gemma\d*|mistral|phi-)|:\d+(?:\.\d+)?b$/i
+
+function matchPricingEntry<T extends AiModelPricing>(
+  model: string,
+  table?: Record<string, T>
+): T | undefined {
+  if (!table || !model) return undefined
+  if (table[model]) return table[model]
+  const lower = model.toLowerCase()
+  let bestKey = ''
+  let bestEntry: T | undefined
+  for (const [k, v] of Object.entries(table)) {
+    if (!k) continue
+    const kl = k.toLowerCase()
+    if ((lower === kl || lower.includes(kl)) && k.length > bestKey.length) {
+      bestKey = k
+      bestEntry = v
+    }
+  }
+  return bestEntry
+}
+
+export function resolveModelPricing(
+  model: string,
+  customPricing?: Record<string, AiModelPricing>
+): { pricing: AiModelPricing; source: 'custom' | 'builtin' | 'local' | 'unknown' } {
+  const clean = (model || '').trim()
+  const custom = matchPricingEntry(clean, customPricing)
+  if (custom) {
+    return { pricing: custom, source: 'custom' }
+  }
+  if (LOCAL_MODEL_RE.test(clean) || (clean.includes(':') && !clean.includes('/'))) {
+    return { pricing: { inputPerMillion: 0, outputPerMillion: 0 }, source: 'local' }
+  }
+  const builtin = matchPricingEntry(clean, DEFAULT_AI_MODEL_PRICING)
+  if (builtin) {
+    return {
+      pricing: { inputPerMillion: builtin.inputPerMillion, outputPerMillion: builtin.outputPerMillion },
+      source: 'builtin'
+    }
+  }
+  return { pricing: { inputPerMillion: 0, outputPerMillion: 0 }, source: 'unknown' }
+}
+
 export function estimateCostUsd(
   model: string,
   promptTokens: number,
   completionTokens: number,
   pricingTable?: Record<string, AiModelPricing>
 ): number {
-  if (!pricingTable) return 0
-  const exact = pricingTable[model]
-  const entry =
-    exact ??
-    Object.entries(pricingTable).find(([k]) => k && model.toLowerCase().includes(k.toLowerCase()))?.[1]
+  const entry = matchPricingEntry(model, pricingTable)
   if (!entry) return 0
   const inCost = (Math.max(0, promptTokens) / 1_000_000) * Math.max(0, entry.inputPerMillion)
   const outCost = (Math.max(0, completionTokens) / 1_000_000) * Math.max(0, entry.outputPerMillion)
   return inCost + outCost
+}
+
+export function estimateCostWithDefaults(
+  model: string,
+  promptTokens: number,
+  completionTokens: number,
+  customPricing?: Record<string, AiModelPricing>
+): {
+  costUsd: number
+  source: 'custom' | 'builtin' | 'local' | 'unknown'
+  pricing: AiModelPricing
+} {
+  const resolved = resolveModelPricing(model, customPricing)
+  const inCost = (Math.max(0, promptTokens) / 1_000_000) * Math.max(0, resolved.pricing.inputPerMillion)
+  const outCost = (Math.max(0, completionTokens) / 1_000_000) * Math.max(0, resolved.pricing.outputPerMillion)
+  return {
+    costUsd: inCost + outCost,
+    source: resolved.source,
+    pricing: resolved.pricing
+  }
+}
+
+export function analyzeTextTokens(text: string): {
+  chars: number
+  cjkChars: number
+  latinWords: number
+  lines: number
+  tokens: number
+} {
+  if (!text) {
+    return { chars: 0, cjkChars: 0, latinWords: 0, lines: 0, tokens: 0 }
+  }
+  let cjkChars = 0
+  for (let i = 0; i < text.length; i++) {
+    if (CJK_RE.test(text[i])) cjkChars++
+  }
+  const latinMatches = text.match(/[A-Za-z0-9_]+(?:['’-][A-Za-z0-9_]+)*/g)
+  const latinWords = latinMatches ? latinMatches.length : 0
+  const lines = text.split(/\r?\n/).length
+  return {
+    chars: text.length,
+    cjkChars,
+    latinWords,
+    lines,
+    tokens: estimateTokens(text)
+  }
+}
+
+export function simulateMultiTurnTokens(params: {
+  inputTokens: number
+  outputTokensPerTurn: number
+  turns: number
+  systemPromptTokens?: number
+}): {
+  totalPromptTokens: number
+  totalCompletionTokens: number
+  totalTokens: number
+  peakContextTokens: number
+} {
+  const turns = Math.max(1, Math.min(100, Math.round(params.turns || 1)))
+  const baseIn = Math.max(0, Math.round(params.inputTokens || 0))
+  const outPerTurn = Math.max(0, Math.round(params.outputTokensPerTurn || 0))
+  const sysTok = Math.max(0, Math.round(params.systemPromptTokens ?? 220))
+  const followUpOverhead = 60
+
+  let totalPromptTokens = 0
+  let totalCompletionTokens = 0
+  let peakContextTokens = 0
+
+  for (let k = 1; k <= turns; k++) {
+    const contextThisTurn =
+      sysTok + baseIn + (k > 1 ? (k - 1) * (outPerTurn + followUpOverhead) : 0)
+    totalPromptTokens += contextThisTurn
+    totalCompletionTokens += outPerTurn
+    peakContextTokens = Math.max(peakContextTokens, contextThisTurn + outPerTurn)
+  }
+
+  return {
+    totalPromptTokens,
+    totalCompletionTokens,
+    totalTokens: totalPromptTokens + totalCompletionTokens,
+    peakContextTokens
+  }
 }

@@ -34,7 +34,7 @@ import {
 import { runStructuredAiJob } from './aiJobs'
 import { detectLocalOllama } from './providers/ollama'
 import type { AiFetchFn } from './providers/types'
-import { summarizeAiUsage } from './usageLedger'
+import { clearAiUsageLedger, summarizeAiUsage } from './usageLedger'
 import {
   clearAiConversationsDb,
   changeAiMemory,
@@ -720,6 +720,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     const cfg = configStore.getAiConfig()
     return summarizeAiUsage(vault.getLocalDir(), days, cfg.features?.modelPricing)
   })
+  handle('ai:usage-clear', () => clearAiUsageLedger(vault.getLocalDir()))
 
   // ==================== Agent Action Plan Execute / Undo ====================
   handle('ai:tool-execute', (_e, plan: AiActionPlan) =>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   ArrowUpRight,
+  BookOpen,
   Braces,
   Check,
   ChevronDown,
@@ -10,6 +11,8 @@ import {
   Download,
   ExternalLink,
   History,
+  ImagePlus,
+  PanelLeft,
   Play,
   Plus,
   RefreshCw,
@@ -17,11 +20,14 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
-  Wand2
+  Trash2,
+  Wand2,
+  X
 } from 'lucide-react'
 import type {
   AiChatMessage,
   AiConfig,
+  AiContentPart,
   AiExtensionSnapshot,
   AiModelTier,
   AiReasoningEffort,
@@ -52,9 +58,9 @@ import { executeSandboxedScriptPlugin } from '../../utils/pluginRuntime'
 import {
   Button,
   DropdownSelect,
-  FilterChip,
   IconButton,
   MenuItem,
+  MenuSeparator,
   Popover,
   PortalMenu,
   SegmentedControl,
@@ -62,18 +68,33 @@ import {
   TextField,
   useConfirm
 } from '../../ui'
+import { AiBuilderAgentTrace } from './AiBuilderAgentTrace'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { AiModelSwitcher } from './AiModelSwitcher'
+import { AiPluginThreadRail, type AiPluginThreadRailItem } from './AiPluginThreadRail'
 import { PluginIcon } from '../PluginIcon'
 import { SplitPane } from '../workbench/SplitPane'
 
 type BuilderGoalMode = 'offline' | 'ai'
+
+interface PendingBuilderImage {
+  id: string
+  previewUrl: string
+  part: Extract<AiContentPart, { type: 'image' }>
+  width: number
+  height: number
+  sizeKb: number
+}
 
 interface BuilderTurn {
   id: string
   role: 'user' | 'assistant'
   text: string
   rawContent: string
+  reasoning?: string
+  thinkingMs?: number
+  elapsedMs?: number
+  imageCount?: number
   parsedDraft?: AiGeneratedExtensionDraft
   parseError?: string
   truncated?: boolean
@@ -83,12 +104,23 @@ interface BuilderThread {
   id: string
   title: string
   mode: BuilderGoalMode
+  pinned?: boolean
   updatedAt: number
   turns: BuilderTurn[]
   draft: AiGeneratedExtensionDraft | null
 }
 
 const BUILDER_THREADS_KEY = 'mv:ai-builder-threads:v1'
+const MAX_BUILDER_THREADS = 20
+
+function sortBuilderThreads(list: BuilderThread[]): BuilderThread[] {
+  return [...list].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) {
+      return a.pinned ? -1 : 1
+    }
+    return b.updatedAt - a.updatedAt
+  })
+}
 
 function loadBuilderThreads(): BuilderThread[] {
   try {
@@ -96,9 +128,10 @@ function loadBuilderThreads(): BuilderThread[] {
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter((t): t is BuilderThread => Boolean(t && typeof t.id === 'string' && Array.isArray(t.turns)))
-      .slice(0, 8)
+    const valid = parsed.filter(
+      (t): t is BuilderThread => Boolean(t && typeof t.id === 'string' && Array.isArray(t.turns))
+    )
+    return sortBuilderThreads(valid).slice(0, MAX_BUILDER_THREADS)
   } catch {
     return []
   }
@@ -106,10 +139,19 @@ function loadBuilderThreads(): BuilderThread[] {
 
 function saveBuilderThreads(list: BuilderThread[]): void {
   try {
-    localStorage.setItem(BUILDER_THREADS_KEY, JSON.stringify(list.slice(0, 8)))
+    localStorage.setItem(BUILDER_THREADS_KEY, JSON.stringify(sortBuilderThreads(list).slice(0, MAX_BUILDER_THREADS)))
   } catch {
     // Ignore storage quota cleanly
   }
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => reject(new Error('读取图片失败'))
+    reader.readAsDataURL(blob)
+  })
 }
 
 interface AiPluginBuilderPanelProps {
@@ -167,10 +209,25 @@ function stripCodeFencesForChatDisplay(raw: string): string {
   return cleaned
 }
 
-function estimateCodeBytesInReply(raw: string): number {
-  const idx = raw.indexOf('```')
-  if (idx < 0) return 0
-  return Math.max(0, raw.length - idx)
+function formatBuilderThreadAsMarkdown(threadTitle: string, threadTurns: BuilderTurn[]): string {
+  const header = `# AI 造插件工坊 · ${threadTitle || '对话记录'}`
+  if (threadTurns.length === 0) return header
+  const sections = threadTurns.map((t) =>
+    `${t.role === 'user' ? '## 需求' : '## 响应'}\n\n${t.rawContent || t.text}`
+  )
+  return `${header}\n\n${sections.join('\n\n---\n\n')}\n`
+}
+
+function downloadBuilderMarkdownFile(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function buildDraftFromExisting(
@@ -224,9 +281,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [composer, setComposer] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [streamingPreviewText, setStreamingPreviewText] = useState('')
-  const [streamingCodeBytes, setStreamingCodeBytes] = useState(0)
+  const [streamingRaw, setStreamingRaw] = useState('')
+  const [streamingReasoning, setStreamingReasoning] = useState('')
+  const [streamingThinkingMs, setStreamingThinkingMs] = useState(0)
+  const [streamingElapsedMs, setStreamingElapsedMs] = useState(0)
   const [continuationHop, setContinuationHop] = useState(0)
   const [builderError, setBuilderError] = useState('')
+  const [pendingImages, setPendingImages] = useState<PendingBuilderImage[]>([])
+  const [turnCtxMenu, setTurnCtxMenu] = useState<{
+    turn: BuilderTurn
+    selectedText: string
+    point: { x: number; y: number }
+  } | null>(null)
 
   const [draft, setDraft] = useState<AiGeneratedExtensionDraft | null>(() =>
     editingManifest ? buildDraftFromExisting(editingManifest, editingHtmlSource) : null
@@ -235,9 +301,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [activeThreadId, setActiveThreadId] = useState<string>(
     () => `bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
   )
+  const [showThreadRail, setShowThreadRail] = useState(true)
   const [previewTab, setPreviewTab] = useState<'try' | 'config'>('try')
   const [installing, setInstalling] = useState(false)
   const [installedId, setInstalledId] = useState<string | null>(null)
+  const [copiedSource, setCopiedSource] = useState(false)
 
   const [manualMenuOpen, setManualMenuOpen] = useState(false)
   const [manualMenuAnchor, setManualMenuAnchor] = useState<HTMLElement | null>(null)
@@ -263,6 +331,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const testStreamRef = useRef<RunningAiStreamHandle | null>(null)
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
+  const reasoningStartRef = useRef<number | null>(null)
+  const streamStartRef = useRef<number | null>(null)
+  const lastRawFlushRef = useRef<number>(0)
   const lastEditSigRef = useRef<string | null>(null)
 
   const configured = isAiConfigured(aiConfig)
@@ -366,8 +438,22 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   }, [draft])
 
   useEffect(() => {
+    if (!streaming) return
+    if (!streamStartRef.current) streamStartRef.current = Date.now()
+    const timer = window.setInterval(() => {
+      if (streamStartRef.current) {
+        setStreamingElapsedMs(Date.now() - streamStartRef.current)
+      }
+      if (reasoningStartRef.current) {
+        setStreamingThinkingMs(Date.now() - reasoningStartRef.current)
+      }
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [streaming])
+
+  useEffect(() => {
     chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: 'smooth' })
-  }, [turns, streamingPreviewText])
+  }, [turns, streamingPreviewText, streamingReasoning, streamingRaw])
 
   useEffect(() => {
     return () => {
@@ -379,9 +465,14 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const stopBuilderStream = useCallback(() => {
     streamRef.current?.abort()
     streamRef.current = null
+    reasoningStartRef.current = null
+    streamStartRef.current = null
     setStreaming(false)
     setStreamingPreviewText('')
-    setStreamingCodeBytes(0)
+    setStreamingRaw('')
+    setStreamingReasoning('')
+    setStreamingThinkingMs(0)
+    setStreamingElapsedMs(0)
     setContinuationHop(0)
   }, [])
 
@@ -394,6 +485,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       replaceTurnId?: string
     ) => {
       let chunkAcc = ''
+      let reasonAcc = ''
       setContinuationHop(hop)
       streamRef.current = aiClient.runStream({
         capability: 'plugin.ai-builder',
@@ -407,17 +499,36 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         handlers: {
           onDelta: (delta) => {
             chunkAcc += delta
-            const merged = initialAccumulated
-              ? stitchAiBuilderContinuation(initialAccumulated, chunkAcc)
-              : chunkAcc
-            setStreamingPreviewText(stripCodeFencesForChatDisplay(merged))
-            setStreamingCodeBytes(estimateCodeBytesInReply(merged))
+            const now = Date.now()
+            if (now - lastRawFlushRef.current >= 75 || delta.includes('\n')) {
+              lastRawFlushRef.current = now
+              const merged = initialAccumulated
+                ? stitchAiBuilderContinuation(initialAccumulated, chunkAcc)
+                : chunkAcc
+              setStreamingPreviewText(stripCodeFencesForChatDisplay(merged))
+              setStreamingRaw(merged)
+            }
           },
-          onDone: ({ fullText }) => {
+          onReasoning: (rDelta) => {
+            if (!reasoningStartRef.current) reasoningStartRef.current = Date.now()
+            reasonAcc += rDelta
+            setStreamingReasoning(reasonAcc)
+          },
+          onDone: ({ fullText, fullReasoning, elapsedMs }) => {
             const finalChunk = (fullText || chunkAcc).trim()
             const full = initialAccumulated
               ? stitchAiBuilderContinuation(initialAccumulated, finalChunk)
               : finalChunk
+            const finalReasoning = (fullReasoning || reasonAcc).trim() || undefined
+            const computedThinkingMs = reasoningStartRef.current
+              ? Math.max(200, Date.now() - reasoningStartRef.current)
+              : elapsedMs
+            const computedElapsedMs = streamStartRef.current
+              ? Math.max(200, Date.now() - streamStartRef.current)
+              : elapsedMs
+            reasoningStartRef.current = null
+            streamStartRef.current = null
+
             const parsed = parseAiGeneratedExtension(full, {
               preserveId: editingManifest?.id || currentDraftSnapshot?.manifest.id,
               existingDraft: currentDraftSnapshot
@@ -454,6 +565,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   ? `已更新「${parsed.draft.manifest.name}」，可直接在右侧体验。`
                   : '代码生成未完整闭合。'),
               rawContent: full,
+              reasoning: finalReasoning,
+              thinkingMs: finalReasoning ? computedThinkingMs : undefined,
+              elapsedMs: computedElapsedMs,
               parsedDraft: parsed.ok ? parsed.draft : undefined,
               parseError: parsed.ok ? undefined : parsed.error,
               truncated: !parsed.ok ? parsed.truncated : false
@@ -474,15 +588,23 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             }
             setStreaming(false)
             setStreamingPreviewText('')
-            setStreamingCodeBytes(0)
+            setStreamingRaw('')
+            setStreamingReasoning('')
+            setStreamingThinkingMs(0)
+            setStreamingElapsedMs(0)
             setContinuationHop(0)
             streamRef.current = null
           },
           onError: (err) => {
+            reasoningStartRef.current = null
+            streamStartRef.current = null
             setBuilderError(err || '生成失败，请检查模型连接后重试')
             setStreaming(false)
             setStreamingPreviewText('')
-            setStreamingCodeBytes(0)
+            setStreamingRaw('')
+            setStreamingReasoning('')
+            setStreamingThinkingMs(0)
+            setStreamingElapsedMs(0)
             setContinuationHop(0)
             streamRef.current = null
           }
@@ -496,9 +618,12 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     (turn: BuilderTurn) => {
       if (streaming || !turn.rawContent) return
       setBuilderError('')
+      streamStartRef.current = Date.now()
+      lastRawFlushRef.current = 0
       setStreaming(true)
       setStreamingPreviewText(turn.text)
-      setStreamingCodeBytes(estimateCodeBytesInReply(turn.rawContent))
+      setStreamingRaw(turn.rawContent)
+      setStreamingElapsedMs(0)
       const tail = turn.rawContent.slice(-700)
       const messages: AiChatMessage[] = [
         { role: 'system', content: AI_EXTENSION_BUILDER_SYSTEM_PROMPT },
@@ -512,9 +637,76 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     [draft, runBuilderStreamPipeline, streaming]
   )
 
+  const handleFilesToImages = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files).filter((f) => f.type.startsWith('image/'))
+      if (list.length === 0) return
+      const slotsLeft = 2 - pendingImages.length
+      if (slotsLeft <= 0) {
+        onToast?.('最多附加 2 张参考截图', 'info')
+        return
+      }
+      const nextImages: PendingBuilderImage[] = []
+      for (const file of list.slice(0, slotsLeft)) {
+        try {
+          const dataUrl = await readBlobAsDataUrl(file)
+          if (!dataUrl) continue
+          const prepared = await aiClient.prepareVisionImagePart(dataUrl)
+          nextImages.push({
+            id: `bimg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            previewUrl: dataUrl,
+            ...prepared
+          })
+        } catch (err) {
+          onToast?.(err instanceof Error ? err.message : '参考截图读取失败', 'error')
+        }
+      }
+      if (nextImages.length > 0) {
+        setPendingImages((prev) => [...prev, ...nextImages].slice(0, 2))
+        onToast?.(`已添加 ${nextImages.length} 张参考截图`, 'info')
+      }
+    },
+    [onToast, pendingImages.length]
+  )
+
+  const handleComposerPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const items = e.clipboardData?.items
+      if (!items) return
+      const files: File[] = []
+      for (const item of Array.from(items)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const f = item.getAsFile()
+          if (f) files.push(f)
+        }
+      }
+      if (files.length > 0) {
+        e.preventDefault()
+        void handleFilesToImages(files)
+      }
+    },
+    [handleFilesToImages]
+  )
+
+  const handleLoadActiveNoteContext = useCallback(async () => {
+    try {
+      const note = await window.api?.getActiveNoteForPluginSdk?.()
+      if (!note) {
+        onToast?.('当前没有打开的可读取笔记（加密笔记已自动排除）', 'info')
+        return
+      }
+      const snippet = `参考当前笔记《${note.title}》：\n${note.contentMd.slice(0, 1800)}`
+      setComposer((prev) => (prev.trim() ? `${prev.trim()}\n\n${snippet}` : snippet))
+      onToast?.(`已载入笔记《${note.title}》作为需求参考`, 'success')
+    } catch {
+      onToast?.('读取当前笔记失败', 'error')
+    }
+  }, [onToast])
+
   const sendMessage = useCallback(
     (rawText: string, explicitMode?: BuilderGoalMode | 'repair') => {
-      const prompt = rawText.trim()
+      const hasImages = pendingImages.length > 0
+      const prompt = rawText.trim() || (hasImages ? '请参考附带截图的界面布局和交互风格，制作一个同款 MarkVault 扩展插件。' : '')
       if (!prompt || streaming) return
       if (!configured) {
         setBuilderError('尚未配置 AI 模型，请先前往主窗口「设置 → AI 模型」接入云端模型或本机服务。')
@@ -523,19 +715,30 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       }
 
       const mode = explicitMode ?? goalMode
+      const imagesForSend = mode === 'repair' ? [] : pendingImages.map((img) => img.part)
       setBuilderError('')
       setInstalledId(null)
-      if (mode !== 'repair') setComposer('')
+      if (mode !== 'repair') {
+        setComposer('')
+        if (imagesForSend.length > 0) setPendingImages([])
+      }
+      streamStartRef.current = Date.now()
+      lastRawFlushRef.current = 0
       setStreaming(true)
       setStreamingPreviewText('')
-      setStreamingCodeBytes(0)
+      setStreamingRaw('')
+      setStreamingReasoning('')
+      setStreamingThinkingMs(0)
+      setStreamingElapsedMs(0)
       setContinuationHop(0)
+      reasoningStartRef.current = null
 
       const userTurn: BuilderTurn = {
         id: `u-${Date.now()}`,
         role: 'user',
         text: prompt,
-        rawContent: prompt
+        rawContent: prompt,
+        imageCount: imagesForSend.length > 0 ? imagesForSend.length : undefined
       }
       const nextTurns = [...turns, userTurn]
       setTurns(nextTurns)
@@ -585,7 +788,14 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             mode === 'offline'
               ? '\n\n（请生成 kind: "html-app" 的本地交互工具扩展：复用内置 .mv-app / .mv-toolbar / .mv-split / .mv-pane / .mv-btn / .mv-editor / .mv-status 类名，纯白精致、自带示例数据、接入 window.MarkVault.copy / insertToNote，保持代码精炼完整闭合。）'
               : '\n\n（请生成 kind: "ai-tool" 的 AI 助手扩展，包含实用参数表单 fields、高质量 systemPrompt 与 promptTemplate。）'
-          messages.push({ role: 'user', content: `${t.rawContent}${modeHint}` })
+          const finalText = `${t.rawContent}${modeHint}`
+          messages.push({
+            role: 'user',
+            content:
+              imagesForSend.length > 0
+                ? [{ type: 'text', text: finalText }, ...imagesForSend]
+                : finalText
+          })
         } else {
           messages.push({
             role: t.role,
@@ -596,7 +806,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
       runBuilderStreamPipeline(messages, '', 0, draft)
     },
-    [configured, draft, goalMode, onToast, runBuilderStreamPipeline, streaming, turns]
+    [configured, draft, goalMode, onToast, pendingImages, runBuilderStreamPipeline, streaming, turns]
   )
 
   const handleSelfCheck = async () => {
@@ -756,6 +966,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setBuilderError('')
     setInstalledId(null)
     setComposer('')
+    setPendingImages([])
     setActiveThreadId(`bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)
     onClearEditing?.()
   }
@@ -769,31 +980,173 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       editingManifest?.name ||
       (firstUserText ? firstUserText.replace(/\s+/g, ' ').slice(0, 24) : 'AI 扩展对话')
     setBuilderThreads((prev) => {
+      const existing = prev.find((t) => t.id === activeThreadId)
       const nextThread: BuilderThread = {
         id: activeThreadId,
-        title,
+        title: existing?.title && existing.title !== 'AI 扩展对话' && !draft?.manifest.name ? existing.title : title,
         mode: goalMode,
+        pinned: existing?.pinned,
         updatedAt: Date.now(),
-        turns: turns.slice(-12),
+        turns: turns.slice(-20),
         draft
       }
-      const next = [nextThread, ...prev.filter((t) => t.id !== activeThreadId)].slice(0, 8)
+      const next = sortBuilderThreads([
+        nextThread,
+        ...prev.filter((t) => t.id !== activeThreadId)
+      ]).slice(0, MAX_BUILDER_THREADS)
       saveBuilderThreads(next)
       return next
     })
   }, [activeThreadId, draft, editingManifest?.name, goalMode, streaming, turns])
 
-  const handleSelectBuilderThread = (thread: BuilderThread) => {
-    if (streaming || thread.id === activeThreadId) return
-    onClearEditing?.()
-    setActiveThreadId(thread.id)
-    setGoalMode(thread.mode)
-    setTurns(thread.turns)
-    setDraft(thread.draft)
+  const handleSelectBuilderThread = useCallback(
+    (threadId: string) => {
+      if (streaming || threadId === activeThreadId) return
+      const thread = builderThreads.find((t) => t.id === threadId)
+      if (!thread) return
+      onClearEditing?.()
+      setActiveThreadId(thread.id)
+      setGoalMode(thread.mode)
+      setTurns(thread.turns)
+      setDraft(thread.draft)
+      setBuilderError('')
+      setInstalledId(null)
+      setPendingImages([])
+      setPreviewTab('try')
+    },
+    [activeThreadId, builderThreads, onClearEditing, streaming]
+  )
+
+  const handleTogglePinBuilderThread = useCallback((threadId: string) => {
+    setBuilderThreads((prev) => {
+      const next = sortBuilderThreads(
+        prev.map((t) => (t.id === threadId ? { ...t, pinned: !t.pinned } : t))
+      )
+      saveBuilderThreads(next)
+      return next
+    })
+  }, [])
+
+  const handleRenameBuilderThread = useCallback((threadId: string, newTitle: string) => {
+    const trimmed = newTitle.trim()
+    if (!trimmed) return
+    setBuilderThreads((prev) => {
+      const next = prev.map((t) => (t.id === threadId ? { ...t, title: trimmed } : t))
+      saveBuilderThreads(next)
+      return next
+    })
+  }, [])
+
+  const handleDeleteBuilderThread = useCallback(
+    (threadId: string) => {
+      if (streaming && threadId === activeThreadId) return
+      setBuilderThreads((prev) => {
+        const next = prev.filter((t) => t.id !== threadId)
+        saveBuilderThreads(next)
+        return next
+      })
+      if (threadId === activeThreadId) {
+        setTurns([])
+        setDraft(null)
+        setBuilderError('')
+        setInstalledId(null)
+        setPendingImages([])
+        setActiveThreadId(`bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)
+      }
+    },
+    [activeThreadId, streaming]
+  )
+
+  const handleCopyBuilderThread = useCallback(
+    (threadId: string) => {
+      const th = builderThreads.find((t) => t.id === threadId)
+      if (!th) return
+      const md = formatBuilderThreadAsMarkdown(th.title, th.turns)
+      void copyTextToClipboard(md).then((ok) => {
+        if (ok) onToast?.('已复制完整工坊对话', 'success')
+      })
+    },
+    [builderThreads, onToast]
+  )
+
+  const handleExportBuilderThread = useCallback(
+    (threadId: string) => {
+      const th = builderThreads.find((t) => t.id === threadId)
+      if (!th) return
+      const md = formatBuilderThreadAsMarkdown(th.title, th.turns)
+      const safeName = (th.title || 'builder-chat').replace(/[^\w\u4e00-\u9fa5-]+/g, '-')
+      downloadBuilderMarkdownFile(`${safeName}.md`, md)
+      onToast?.('已导出对话 Markdown 文档', 'success')
+    },
+    [builderThreads, onToast]
+  )
+
+  const handleDuplicateBuilderThread = useCallback(
+    (threadId: string) => {
+      if (streaming) return
+      const th = builderThreads.find((t) => t.id === threadId)
+      if (!th) return
+      const copyId = `bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      const duplicated: BuilderThread = {
+        ...th,
+        id: copyId,
+        title: `${th.title} (副本)`,
+        pinned: false,
+        updatedAt: Date.now()
+      }
+      setBuilderThreads((prev) => {
+        const next = sortBuilderThreads([duplicated, ...prev]).slice(0, MAX_BUILDER_THREADS)
+        saveBuilderThreads(next)
+        return next
+      })
+      onClearEditing?.()
+      setActiveThreadId(copyId)
+      setGoalMode(duplicated.mode)
+      setTurns(duplicated.turns)
+      setDraft(duplicated.draft)
+      setBuilderError('')
+      setInstalledId(null)
+      onToast?.('已复制为新工坊会话', 'success')
+    },
+    [builderThreads, onClearEditing, streaming, onToast]
+  )
+
+  const handleClearAllBuilderThreads = useCallback(async () => {
+    if (streaming || builderThreads.length === 0) return
+    const ok = await confirm({
+      title: '清空全部工坊对话记录？',
+      message: '将移除本地保存的所有造插件历史会话（已安装的插件不受影响）。',
+      confirmText: '确认清空',
+      cancelText: '取消',
+      destructive: true
+    })
+    if (!ok) return
+    saveBuilderThreads([])
+    setBuilderThreads([])
+    setTurns([])
+    setDraft(null)
     setBuilderError('')
     setInstalledId(null)
-    setPreviewTab('try')
-  }
+    setActiveThreadId(`bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)
+    onToast?.('已清空工坊对话记录', 'success')
+  }, [builderThreads.length, confirm, onToast, streaming])
+
+  const builderRailItems: AiPluginThreadRailItem[] = useMemo(
+    () =>
+      builderThreads.map((th) => {
+        const firstPrompt = th.turns.find((t) => t.role === 'user')?.text
+        return {
+          id: th.id,
+          title: th.title,
+          preview: firstPrompt ? firstPrompt.replace(/\s+/g, ' ').slice(0, 48) : undefined,
+          badge: th.mode === 'offline' ? '本地工具' : 'AI 助手',
+          turnCount: th.turns.length,
+          updatedAt: th.updatedAt,
+          pinned: th.pinned
+        }
+      }),
+    [builderThreads]
+  )
 
   const updateDraftManifest = (patch: Partial<PluginManifest>) => {
     setDraft((prev) => (prev ? { ...prev, manifest: { ...prev.manifest, ...patch } } : prev))
@@ -836,116 +1189,120 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     }
   }, [draft?.extensionKind, draft?.htmlSource, iframeRefreshKey, theme])
 
+  const activeLiveTitle = useMemo(() => {
+    const firstUser = turns.find((t) => t.role === 'user')?.text?.trim() ?? ''
+    return (
+      draft?.manifest.name ||
+      editingManifest?.name ||
+      (firstUser ? firstUser.replace(/\s+/g, ' ').slice(0, 24) : '新扩展对话')
+    )
+  }, [draft?.manifest.name, editingManifest?.name, turns])
+
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-      <SplitPane
-        mode="split"
-        className="flex-1 min-h-0"
-        first={
-          <div className="h-full flex flex-col min-h-0 bg-window">
-            {/* Feather-light 1-row Studio header */}
-            <div className="shrink-0 px-4 py-2 border-b border-hairline flex items-center justify-between gap-2 bg-window">
-              <SegmentedControl<BuilderGoalMode>
-                size="sm"
-                value={goalMode}
-                onChange={setGoalMode}
-                options={[
-                  { value: 'offline', label: '本地工具' },
-                  { value: 'ai', label: 'AI 助手' }
-                ]}
-              />
-              <div className="flex items-center gap-1 min-w-0">
-                {(turns.length > 0 || draft) && (
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void handleFilesToImages(e.target.files)
+            e.target.value = ''
+          }
+        }}
+      />
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        {showThreadRail && (
+          <AiPluginThreadRail
+            title="对话列表"
+            items={builderRailItems}
+            activeId={activeThreadId}
+            liveActive={{
+              title: activeLiveTitle,
+              streaming,
+              turnCount: turns.length,
+              badge: goalMode === 'offline' ? '本地工具' : 'AI 助手'
+            }}
+            disabledSwitch={streaming}
+            emptyHint="每次与 AI 共创扩展的记录会留存于此，可随时切换迭代"
+            onNew={handleResetBuilder}
+            onSelect={handleSelectBuilderThread}
+            onTogglePin={handleTogglePinBuilderThread}
+            onRename={handleRenameBuilderThread}
+            onDelete={handleDeleteBuilderThread}
+            onCopyThread={handleCopyBuilderThread}
+            onExportThread={handleExportBuilderThread}
+            onDuplicateThread={handleDuplicateBuilderThread}
+            onClearAll={() => void handleClearAllBuilderThreads()}
+            onToast={onToast}
+          />
+        )}
+        <SplitPane
+          mode="split"
+          className="flex-1 min-h-0"
+          first={
+            <div className="h-full flex flex-col min-h-0 bg-window">
+              {/* Feather-light 1-row Studio header */}
+              <div className="shrink-0 px-3 py-2 border-b border-hairline flex items-center justify-between gap-2 bg-window">
+                <div className="flex items-center gap-1.5 min-w-0">
                   <Button
                     size="xs"
-                    variant="plain"
-                    icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={handleResetBuilder}
+                    variant={showThreadRail ? 'secondary' : 'plain'}
+                    icon={<PanelLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => setShowThreadRail((v) => !v)}
+                    title="显示/收起工坊对话列表"
                   >
-                    重来
+                    对话{builderThreads.length > 0 ? ` (${builderThreads.length})` : ''}
                   </Button>
-                )}
-                {onSwitchManualMode && (
-                  <Button
-                    size="xs"
-                    variant="plain"
-                    onClick={(e) => {
-                      setManualMenuAnchor(e.currentTarget)
-                      setManualMenuOpen((v) => !v)
-                    }}
-                    icon={<ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
-                  >
-                    手动导入
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {/* Persistent Studio Active Conversations Strip */}
-            {(builderThreads.length > 0 || turns.length > 0 || streaming) && (
-              <div className="h-9 px-3 border-b border-hairline bg-window flex items-center gap-1.5 shrink-0">
-                <span className="text-micro font-medium text-tertiary shrink-0">正在对话</span>
-                <div className="mv-codex-thread-strip flex-1 min-w-0 flex items-center gap-1 overflow-x-auto">
-                  {!builderThreads.some((t) => t.id === activeThreadId) && (turns.length > 0 || streaming) && (
-                    <button
-                      type="button"
-                      data-composite-row
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-subtle text-primary font-medium text-caption shrink-0 max-w-[140px]"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          streaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
-                        }`}
-                      />
-                      <span className="truncate">{draft?.manifest.name || '新扩展对话'}</span>
-                    </button>
-                  )}
-                  {builderThreads.map((th) => {
-                    const isActive = th.id === activeThreadId
-                    const isLiveStreaming = Boolean(isActive && streaming)
-                    return (
-                      <button
-                        key={th.id}
-                        type="button"
-                        data-composite-row
-                        disabled={streaming && !isActive}
-                        onClick={() => handleSelectBuilderThread(th)}
-                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-caption shrink-0 max-w-[140px] transition-colors ${
-                          isActive
-                            ? 'bg-subtle text-primary font-medium'
-                            : 'text-secondary hover:bg-subtle/60 hover:text-primary'
-                        }`}
-                      >
-                        {(isLiveStreaming || isActive) && (
-                          <span
-                            aria-hidden="true"
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              isLiveStreaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
-                            }`}
-                          />
-                        )}
-                        <span className="truncate">{th.title}</span>
-                      </button>
-                    )
-                  })}
+                  <SegmentedControl<BuilderGoalMode>
+                    size="sm"
+                    value={goalMode}
+                    onChange={setGoalMode}
+                    options={[
+                      { value: 'offline', label: '本地工具' },
+                      { value: 'ai', label: 'AI 助手' }
+                    ]}
+                  />
                 </div>
-                <IconButton size="xs" label="新建扩展对话" onClick={handleResetBuilder}>
-                  <Plus className="w-3 h-3" strokeWidth={1.75} />
-                </IconButton>
+                <div className="flex items-center gap-1 min-w-0">
+                  {(turns.length > 0 || draft) && (
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={handleResetBuilder}
+                    >
+                      新对话
+                    </Button>
+                  )}
+                  {onSwitchManualMode && (
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      onClick={(e) => {
+                        setManualMenuAnchor(e.currentTarget)
+                        setManualMenuOpen((v) => !v)
+                      }}
+                      icon={<ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+                    >
+                      手动导入
+                    </Button>
+                  )}
+                </div>
               </div>
-            )}
 
-            {editingManifest && (
-              <div className="shrink-0 px-4 py-1.5 border-b border-hairline bg-subtle/60 flex items-center justify-between gap-2 text-caption">
-                <span className="text-primary truncate">
-                  迭代升级：<strong>{editingManifest.name}</strong>
-                </span>
-                <Button size="xs" variant="plain" onClick={handleResetBuilder}>
-                  改为新建
-                </Button>
-              </div>
-            )}
+              {editingManifest && (
+                <div className="shrink-0 px-4 py-1.5 border-b border-hairline bg-subtle/60 flex items-center justify-between gap-2 text-caption">
+                  <span className="text-primary truncate">
+                    迭代升级：<strong>{editingManifest.name}</strong>
+                  </span>
+                  <Button size="xs" variant="plain" onClick={handleResetBuilder}>
+                    改为新建
+                  </Button>
+                </div>
+              )}
 
             {/* Chat stream or focused starter list */}
             <div
@@ -1014,81 +1371,131 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   {turns.map((turn) => (
                     <div
                       key={turn.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const selectedText = window.getSelection()?.toString().trim() ?? ''
+                        setTurnCtxMenu({
+                          turn,
+                          selectedText,
+                          point: { x: e.clientX, y: e.clientY }
+                        })
+                      }}
                       className={`flex ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
-                      <div
-                        className={
-                          turn.role === 'user'
-                            ? 'max-w-[88%] rounded-xl rounded-br-sm px-3.5 py-2 bg-subtle/80 text-footnote text-primary leading-relaxed space-y-1.5 select-text'
-                            : 'max-w-[94%] border-l-2 border-separator pl-3 py-0.5 text-footnote text-primary leading-relaxed space-y-1.5 select-text'
-                        }
-                      >
-                        <div className="whitespace-pre-wrap break-words">{turn.text}</div>
-                        {turn.parsedDraft && (
-                          <div className="inline-flex items-center gap-1.5 pt-0.5 text-caption text-success font-medium">
-                            <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                            <span>
-                              已更新右侧预览 · {turn.parsedDraft.manifest.name}
-                            </span>
-                          </div>
-                        )}
-                        {turn.parseError && (
-                          <div className="pt-1 space-y-1.5">
-                            <div className="text-caption text-danger">{turn.parseError}</div>
-                            {!streaming && (
-                              <div className="flex items-center gap-1.5">
-                                {turn.truncated && (
+                      {turn.role === 'user' ? (
+                        <div className="max-w-[88%] rounded-xl rounded-br-sm px-3.5 py-2 bg-subtle/80 text-footnote text-primary leading-relaxed space-y-1.5 select-text">
+                          {turn.imageCount && turn.imageCount > 0 && (
+                            <div className="inline-flex items-center gap-1 px-1.5 py-px rounded-sm bg-window text-micro text-secondary">
+                              <ImagePlus className="w-2.5 h-2.5" strokeWidth={1.75} />
+                              <span>参考截图 {turn.imageCount} 张</span>
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap break-words">{turn.text}</div>
+                        </div>
+                      ) : (
+                        <div className="w-full max-w-full space-y-2.5 select-text">
+                          {turn.reasoning && (
+                            <AiMarkdownRenderer
+                              text=""
+                              reasoning={turn.reasoning}
+                              thinkingMs={turn.thinkingMs}
+                              streaming={false}
+                            />
+                          )}
+                          {(turn.rawContent.includes('```') ||
+                            /(?:<!doctype\s+html|<html\b)/i.test(turn.rawContent) ||
+                            turn.parsedDraft ||
+                            turn.parseError) && (
+                            <AiBuilderAgentTrace
+                              raw={turn.rawContent}
+                              streaming={false}
+                              reasoning={turn.reasoning}
+                              elapsedMs={turn.elapsedMs}
+                              parsedOk={Boolean(turn.parsedDraft)}
+                              parsedName={turn.parsedDraft?.manifest.name}
+                              parseError={turn.parseError}
+                              onInspectConfig={() => setPreviewTab('config')}
+                              onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                            />
+                          )}
+                          {turn.text && (
+                            <AiMarkdownRenderer
+                              text={turn.text}
+                              streaming={false}
+                              onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                            />
+                          )}
+                          {turn.parsedDraft && (
+                            <div className="inline-flex items-center gap-1.5 text-caption text-success font-medium">
+                              <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                              <span>
+                                已更新右侧预览 · {turn.parsedDraft.manifest.name}
+                              </span>
+                            </div>
+                          )}
+                          {turn.parseError && (
+                            <div className="pt-1 space-y-1.5">
+                              <div className="text-caption text-danger">{turn.parseError}</div>
+                              {!streaming && (
+                                <div className="flex items-center gap-1.5">
+                                  {turn.truncated && (
+                                    <Button
+                                      size="xs"
+                                      variant="primary"
+                                      icon={<Play className="w-3 h-3" strokeWidth={1.75} />}
+                                      onClick={() => handleContinueTruncatedTurn(turn)}
+                                    >
+                                      继续补全代码
+                                    </Button>
+                                  )}
                                   <Button
                                     size="xs"
-                                    variant="primary"
-                                    icon={<Play className="w-3 h-3" strokeWidth={1.75} />}
-                                    onClick={() => handleContinueTruncatedTurn(turn)}
+                                    variant="secondary"
+                                    icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+                                    onClick={() => {
+                                      const lastUser = [...turns]
+                                        .reverse()
+                                        .find((t) => t.role === 'user')
+                                      if (lastUser) sendMessage(lastUser.rawContent)
+                                    }}
                                   >
-                                    继续补全代码
+                                    重新生成
                                   </Button>
-                                )}
-                                <Button
-                                  size="xs"
-                                  variant="secondary"
-                                  icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
-                                  onClick={() => {
-                                    const lastUser = [...turns]
-                                      .reverse()
-                                      .find((t) => t.role === 'user')
-                                    if (lastUser) sendMessage(lastUser.rawContent)
-                                  }}
-                                >
-                                  重新生成
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                   {streaming && (
-                    <div className="flex justify-start">
-                      <div className="max-w-[94%] border-l-2 border-accent/60 pl-3 py-0.5 text-caption text-secondary space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-primary font-medium">
-                          <span
-                            aria-hidden="true"
-                            className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
-                          />
-                          <span>
-                            {continuationHop > 0
-                              ? `代码较长，正在自动续写补全（第 ${continuationHop}/2 次）…`
-                              : streamingCodeBytes > 0
-                                ? `正在编写扩展界面与逻辑（${(streamingCodeBytes / 1024).toFixed(1)} KB）…`
-                                : '正在构思扩展方案…'}
-                          </span>
-                        </div>
-                        {streamingPreviewText && (
-                          <div className="whitespace-pre-wrap break-words text-primary">
-                            {streamingPreviewText}
-                          </div>
-                        )}
-                      </div>
+                    <div className="w-full max-w-full space-y-2.5 select-text">
+                      {streamingReasoning && (
+                        <AiMarkdownRenderer
+                          text=""
+                          reasoning={streamingReasoning}
+                          thinkingMs={streamingThinkingMs || undefined}
+                          streaming
+                        />
+                      )}
+                      <AiBuilderAgentTrace
+                        raw={streamingRaw}
+                        streaming
+                        reasoning={streamingReasoning}
+                        continuationHop={continuationHop}
+                        elapsedMs={streamingElapsedMs}
+                        onInspectConfig={() => setPreviewTab('config')}
+                        onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                      />
+                      {streamingPreviewText && (
+                        <AiMarkdownRenderer
+                          text={streamingPreviewText}
+                          streaming
+                          onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                        />
+                      )}
                     </div>
                   )}
                 </>
@@ -1123,10 +1530,39 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             {/* Floating Codex Composer with Bottom-Docked Model & Reasoning */}
             <div className="shrink-0 mv-codex-dock px-4 pb-3 pt-2">
               <div className="mv-codex-composer rounded-xl px-3.5 pt-3 pb-2.5 flex flex-col gap-2">
+                {pendingImages.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {pendingImages.map((img) => (
+                      <span
+                        key={img.id}
+                        className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-md bg-subtle text-micro text-primary"
+                      >
+                        <img
+                          src={img.previewUrl}
+                          alt="参考截图"
+                          className="w-5 h-5 rounded-sm object-cover shrink-0"
+                        />
+                        <span className="text-secondary tabular-nums">
+                          {img.width}×{img.height}
+                        </span>
+                        <IconButton
+                          size="xs"
+                          label="移除参考截图"
+                          onClick={() =>
+                            setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
+                          }
+                        >
+                          <X className="w-3 h-3" strokeWidth={1.75} />
+                        </IconButton>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   value={composer}
                   onChange={(e) => setComposer(e.target.value)}
+                  onPaste={handleComposerPaste}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter' && !e.shiftKey) {
@@ -1136,15 +1572,29 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }}
                   placeholder={
                     draft
-                      ? '继续提需求，例如：加个历史记录、美化排版、加个导出按钮…'
+                      ? '继续提需求（支持 ⌘V 粘贴参考截图），例如：加个历史记录、美化排版…'
                       : goalMode === 'offline'
-                        ? '描述你想做的工具扩展，例如：XML/YAML 格式化器、SQL 参数还原、科学计算器…'
-                        : '描述你想做的 AI 助手扩展，例如：合同审查助手、高情商回复工具…'
+                        ? '描述你想做的工具扩展（或 ⌘V 贴参考图），例如：XML/YAML 格式化器、科学计算器…'
+                        : '描述你想做的 AI 助手扩展（或 ⌘V 贴参考图），例如：合同审查助手、高情商回复工具…'
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
                 <div className="flex items-center justify-between gap-2 min-w-0">
                   <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                    <IconButton
+                      size="xs"
+                      label="添加参考截图（支持 ⌘V 粘贴）"
+                      onClick={() => imageInputRef.current?.click()}
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                    <IconButton
+                      size="xs"
+                      label="读取当前笔记作为需求/样例参考"
+                      onClick={() => void handleLoadActiveNoteContext()}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
                     {aiConfig && (
                       <AiModelSwitcher
                         aiConfig={aiConfig}
@@ -1194,7 +1644,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       size="xs"
                       variant="primary"
                       aria-label={draft ? '继续迭代插件' : '发送生成插件'}
-                      disabled={!composer.trim()}
+                      disabled={!composer.trim() && pendingImages.length === 0}
                       className="mv-codex-send-btn"
                       onClick={() => sendMessage(composer)}
                     >
@@ -1490,9 +1940,33 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                                 <Code2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                                 <span>AI 扩展单页源码</span>
                               </span>
-                              <span className="text-tertiary tabular-nums">
-                                {Math.max(1, Math.round((draft.htmlSource?.length ?? 0) / 1024))} KB
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-tertiary tabular-nums">
+                                  {Math.max(1, Math.round((draft.htmlSource?.length ?? 0) / 1024))} KB
+                                </span>
+                                <Button
+                                  size="xs"
+                                  variant="plain"
+                                  icon={
+                                    copiedSource ? (
+                                      <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                                    ) : (
+                                      <Copy className="w-3 h-3" strokeWidth={1.75} />
+                                    )
+                                  }
+                                  onClick={() => {
+                                    void copyTextToClipboard(draft.htmlSource ?? '').then((ok) => {
+                                      if (ok) {
+                                        setCopiedSource(true)
+                                        window.setTimeout(() => setCopiedSource(false), 1600)
+                                        onToast?.('已复制扩展 HTML 源码', 'success')
+                                      }
+                                    })
+                                  }}
+                                >
+                                  {copiedSource ? '已复制' : '复制源码'}
+                                </Button>
+                              </div>
                             </div>
                             <textarea
                               rows={13}
@@ -1722,6 +2196,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           </div>
         }
       />
+      </div>
 
       {onSwitchManualMode && (
         <PortalMenu
@@ -1816,6 +2291,79 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           ))}
         </div>
       </Popover>
+
+      <PortalMenu
+        open={Boolean(turnCtxMenu)}
+        point={turnCtxMenu?.point}
+        dialogLabel="消息操作菜单"
+        onClose={() => setTurnCtxMenu(null)}
+      >
+        {turnCtxMenu && (
+          <>
+            {turnCtxMenu.selectedText && (
+              <MenuItem
+                icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="复制选中内容"
+                onSelect={() => {
+                  void copyTextToClipboard(turnCtxMenu.selectedText).then((ok) => {
+                    if (ok) onToast?.('已复制选中内容', 'success')
+                  })
+                }}
+              />
+            )}
+            <MenuItem
+              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="复制整条说明"
+              onSelect={() => {
+                void copyTextToClipboard(turnCtxMenu.turn.text || turnCtxMenu.turn.rawContent).then(
+                  (ok) => {
+                    if (ok) onToast?.('已复制消息文本', 'success')
+                  }
+                )
+              }}
+            />
+            {turnCtxMenu.turn.role === 'user' && !streaming && (
+              <MenuItem
+                icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="重新发送此需求"
+                onSelect={() => sendMessage(turnCtxMenu.turn.rawContent)}
+              />
+            )}
+            {turnCtxMenu.turn.truncated && !streaming && (
+              <MenuItem
+                icon={<Play className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="继续补全代码"
+                onSelect={() => handleContinueTruncatedTurn(turnCtxMenu.turn)}
+              />
+            )}
+            {turnCtxMenu.turn.parsedDraft?.htmlSource && (
+              <MenuItem
+                icon={<Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="复制扩展 HTML 源码"
+                onSelect={() => {
+                  void copyTextToClipboard(turnCtxMenu.turn.parsedDraft?.htmlSource ?? '').then(
+                    (ok) => {
+                      if (ok) onToast?.('已复制扩展 HTML 源码', 'success')
+                    }
+                  )
+                }}
+              />
+            )}
+            <MenuSeparator />
+            <MenuItem
+              danger
+              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="删除此条记录"
+              disabled={streaming}
+              onSelect={() => {
+                const delId = turnCtxMenu.turn.id
+                setTurns((prev) => prev.filter((t) => t.id !== delId))
+                onToast?.('已移除该条消息', 'info')
+              }}
+            />
+          </>
+        )}
+      </PortalMenu>
     </div>
   )
 }

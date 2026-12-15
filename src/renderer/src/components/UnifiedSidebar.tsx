@@ -32,6 +32,8 @@ export interface UnifiedSidebarProps {
   isScopePending?: boolean
   homeActive: boolean
   onOpenHome: () => void
+  aiHubActive?: boolean
+  onOpenAiHub?: () => void
   onBatchNotes: (ids: string[], action: NoteBatchAction) => Promise<void>
   onManageTags: () => void
   stats: VaultStats | null
@@ -85,6 +87,7 @@ export interface UnifiedSidebarProps {
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
     width, narrowWidth, visible, dragging, onResizeStart, onResizeStep, isMac, stats, selection, tags, homeActive, onOpenHome,
+    aiHubActive, onOpenAiHub,
     onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs,
     dueReminderCount, pendingReminderCount, onOpenDailyNote, onOpenDailyHub,
     plugins, onOpenPluginCenter, onOpenPlugin, onOpenSettings, onOpenTemplates,
@@ -114,7 +117,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
   }
   return (
     <>
-      <NavRail homeActive={homeActive} onOpenHome={onOpenHome} isMac={isMac} stats={stats} selection={selection} tags={tags}
+      <NavRail homeActive={homeActive} onOpenHome={onOpenHome} aiHubActive={aiHubActive} onOpenAiHub={onOpenAiHub} isMac={isMac} stats={stats} selection={selection} tags={tags}
         onSelectNav={onSelectNav} onManageTags={onManageTags} onRenameTag={onRenameTag} onDeleteTag={onDeleteTag}
         onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs}
         dueReminderCount={dueReminderCount} pendingReminderCount={pendingReminderCount}

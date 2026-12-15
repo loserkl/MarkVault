@@ -264,6 +264,11 @@ export async function getAiUsageSummary(days = 30): Promise<AiUsageSummary | nul
   return window.api.getAiUsageSummary(days)
 }
 
+export async function clearAiUsage(): Promise<number> {
+  if (!window.api?.clearAiUsage) return 0
+  return window.api.clearAiUsage()
+}
+
 export async function getAiIndexStatus(): Promise<AiIndexStatus | null> {
   if (!window.api?.getAiIndexStatus) return null
   return window.api.getAiIndexStatus()
@@ -334,6 +339,7 @@ export const aiClient = {
   getRelatedNotes: getAiRelatedNotes,
   detectLocal: detectLocalAi,
   getUsageSummary: getAiUsageSummary,
+  clearUsage: clearAiUsage,
   getIndexStatus: getAiIndexStatus,
   executeActionPlan: executeAiActionPlan,
   undoActionPlan: undoAiActionPlan,

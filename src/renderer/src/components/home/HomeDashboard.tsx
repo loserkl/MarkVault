@@ -133,6 +133,7 @@ interface HomeDashboardProps {
   beforeWrite: () => Promise<boolean>
   onChanged: () => Promise<void>
   onOpenAi: () => void
+  onOpenAiHub?: (tab?: 'overview' | 'tokens' | 'conversations' | 'extensions') => void
   aiConfigured?: boolean
   onAskMyNotes?: (question: string) => void
   onAiDailyReview?: () => void
@@ -270,6 +271,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   beforeWrite,
   onChanged,
   onOpenAi,
+  onOpenAiHub,
   aiConfigured = false,
   onAskMyNotes,
   onAiDailyReview,
@@ -1338,6 +1340,16 @@ export const HomeDashboard = memo(function HomeDashboard({
                     >
                       AI 造插件
                     </Button>
+                    {onOpenAiHub && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="plain"
+                        onClick={() => onOpenAiHub('tokens')}
+                      >
+                        Token 计算器
+                      </Button>
+                    )}
                   </>
                 )}
               </div>

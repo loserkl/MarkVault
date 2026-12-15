@@ -141,6 +141,7 @@ interface SettingsModalProps {
   lockStatus?: NoteLockStatus
   onOpenLockModal?: (mode: NoteLockModalMode) => void
   onRelockSession?: () => void
+  onOpenAiHub?: (tab?: 'overview' | 'tokens') => void
   onClose: () => void
   onAppConfigUpdated: (cfg: AppConfig) => void
   onSyncNow: () => Promise<unknown>
@@ -198,6 +199,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   lockStatus,
   onOpenLockModal,
   onRelockSession,
+  onOpenAiHub,
   onClose,
   onAppConfigUpdated,
   onSyncNow,
@@ -3560,6 +3562,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <AiSettingsPlatformSections
                             aiConfig={savedAiCfg}
                             section="privacy"
+                            onOpenAiHub={
+                              onOpenAiHub
+                                ? (hubTab) => {
+                                    onClose()
+                                    onOpenAiHub(hubTab)
+                                  }
+                                : undefined
+                            }
                             onConfigUpdated={(next) => {
                               setSavedAiCfg(next)
                               if (editingProfileId !== '__new__') {
