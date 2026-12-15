@@ -42,11 +42,6 @@
   --tag-color: #fff !important;
 }
 
-:root[data-theme="monochrome"] :is(input, textarea)::placeholder {
-  color: var(--mv-text-tertiary);
-}
-
-:root[data-theme="monochrome"] .mv-option-dot,
 :root[data-theme="monochrome"] .mv-tag-dot {
   background: var(--mv-text-secondary) !important;
 }
@@ -63,7 +58,7 @@
   --mv-bg-selected: rgba(128, 128, 128, 0.16);
 }
 
-/* High-opacity popovers avoid sampling content behind scrolling surfaces. */
+/* Frosted Floating Overlays & Elevated Tactile Surfaces */
 .mv-glass {
   background: var(--mv-glass-bg);
   backdrop-filter: var(--mv-glass-blur);
@@ -90,6 +85,23 @@
 
 .mv-btn-primary {
   box-shadow: var(--mv-btn-primary-shadow);
+}
+
+.mv-btn-secondary {
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
+}
+
+.mv-btn-secondary:enabled:active {
+  box-shadow: none;
+}
+
+:root[data-theme="monochrome"] .mv-btn-secondary {
+  border-color: var(--mv-separator-strong);
+  box-shadow: none;
+}
+
+:root[data-theme="monochrome"] .mv-dropdown-dot {
+  background: var(--mv-text-secondary) !important;
 }
 
 .mv-dialog-heading { container: dialog-heading / inline-size; }
@@ -129,8 +141,7 @@
 .mv-sheet-grid-2,
 .mv-sheet-grid-3,
 .mv-sheet-grid-4,
-.mv-sheet-grid-5,
-.mv-plugin-center-grid {
+.mv-sheet-grid-5 {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -139,21 +150,14 @@
   .mv-sheet-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mv-sheet-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mv-sheet-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .mv-plugin-center-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container sheet-body (min-width: 780px) {
   .mv-sheet-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mv-sheet-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .mv-sheet-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@container sheet-body (min-width: 920px) {
-  .mv-plugin-center-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
 @container sheet-body (min-width: 960px) {
   .mv-sheet-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-}
-@container sheet-body (min-width: 1280px) {
-  .mv-plugin-center-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .mv-ambient-hero {
@@ -189,34 +193,17 @@
   :is(.mv-button, .mv-icon-button, .mv-tab-close) { transition: none !important; }
 }
 
-.mv-btn-secondary {
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
-}
-.mv-btn-secondary:enabled:active { box-shadow: none; }
-:root[data-theme='monochrome'] .mv-btn-secondary { border-color: var(--mv-separator-strong); }
-
 .mv-field {
-  --tw-shadow: var(--mv-shadow-inset);
-  box-shadow: var(--tw-shadow);
+  box-shadow: var(--mv-shadow-inset);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
-:root[data-theme='monochrome'] .mv-field { --tw-shadow: 0 0 #0000; }
-.mv-field:hover:where(:not(:disabled, :focus, [aria-invalid='true'], .border-danger, .border-transparent)) {
+.mv-field:hover:not(:disabled):not(:focus) {
   border-color: var(--mv-separator-strong);
 }
-[data-scrolling='true'] :is(.mv-field, .mv-button, .mv-icon-button, .mv-control-track > button,
-  .mv-menu-row, .mv-switch, .mv-switch-thumb, .mv-seg-thumb, .mv-checkbox) {
-  transition: none !important;
-}
-@media (prefers-reduced-motion: reduce) {
-  .mv-field { transition: none; }
-}
-
 .mv-checkbox { appearance: none; display: inline-grid; place-content: center; width: 16px; height: 16px; flex-shrink: 0; border: 1px solid var(--mv-separator-strong); background: var(--mv-bg-window); cursor: pointer; vertical-align: middle; transition: background-color var(--mv-dur-fast) var(--mv-ease-out), border-color var(--mv-dur-fast) var(--mv-ease-out), transform var(--mv-dur-fast) var(--mv-ease-apple); }
-.mv-checkbox:not(:checked, :indeterminate) { box-shadow: var(--mv-shadow-inset); }
 .mv-checkbox:hover:not(:disabled) { border-color: var(--mv-fill-accent); }
 .mv-checkbox:active:not(:disabled) { transform: scale(0.92); }
 .mv-checkbox:checked, .mv-checkbox:indeterminate { background: var(--mv-fill-accent); border-color: var(--mv-fill-accent); }
@@ -236,7 +223,6 @@
 .mv-dialog-surface.mv-lightbox-surface { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
 .mv-menu-row { height: var(--mv-row-h); padding-inline: 10px; border-radius: var(--mv-radius-md); font-size: 13px; transition: background-color 110ms var(--mv-ease-out), color 110ms var(--mv-ease-out); }
 .mv-menu-row:focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: -2px; }
-.mv-menu-icon { display: inline-grid; place-items: center; width: 14px; height: 14px; }
 .mv-menu-icon > svg { width: 14px; height: 14px; }
 .mv-keyboard-focus:not(.mv-button, .mv-icon-button, .mv-tab-close):focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: 1px; }
 .mv-library-list:is(:focus-visible, [data-kb-nav='true']) [data-kb-cursor='true'] { box-shadow: inset 0 0 0 2px var(--mv-fill-accent); }
@@ -330,17 +316,42 @@ body.mv-modal-resizing iframe { pointer-events: none !important; }
   );
 }
 
+/* Cursor-tracking satin foil spotlight (pure GPU translate3d static radial texture, zero paint on move) */
+.mv-spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.mv-spotlight-card::after {
+  content: '';
+  position: absolute;
+  top: -160px;
+  left: -160px;
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  background-image: var(--mv-spotlight-fill);
+  transform: translate3d(var(--mv-spot-x, -999px), var(--mv-spot-y, -999px), 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--mv-ease-out);
+}
+
+.mv-spotlight-card:hover::after {
+  opacity: 1;
+}
+
+[data-scrolling='true'] .mv-spotlight-card::after {
+  opacity: 0;
+  transition: none;
+}
+
 /* Sculpted physical keycap bevel */
 .mv-kbd:not([data-inverted='true']) {
   box-shadow: var(--mv-kbd-shadow);
 }
 
 /* Tactile Apple System Settings switch elastic thumb micro-physics */
-.mv-switch[aria-checked='false'] { box-shadow: var(--mv-shadow-inset); }
-:root:not([data-theme='monochrome']) .mv-switch[aria-checked='true'] .mv-switch-thumb {
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-}
 .mv-switch-thumb {
   transform-origin: left center;
 }
@@ -373,11 +384,13 @@ body.mv-modal-resizing iframe { pointer-events: none !important; }
   animation-play-state: paused;
 }
 
+:root[data-theme='monochrome'] .mv-spotlight-card::after,
 :root[data-theme='monochrome'] .mv-toast-progress {
   display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mv-spotlight-card::after,
   .mv-toast-progress {
     display: none !important;
   }

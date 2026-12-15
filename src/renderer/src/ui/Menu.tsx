@@ -341,7 +341,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
 }
 
 export const MenuSeparator: React.FC = () => (
-  <div role="separator" className="my-1 mx-2 h-px bg-separator" />
+  <div role="separator" className="my-1 mx-2 border-t border-separator" />
 )
 
 export const MenuSection: React.FC<{ title: string }> = ({ title }) => (

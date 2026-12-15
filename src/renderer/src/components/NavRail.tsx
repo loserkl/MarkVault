@@ -146,7 +146,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       const center = rect.top + rect.height / 2
       const visible = !scroll.contains(activeEl) || (center >= viewport.top && center <= viewport.bottom)
       indicator.dataset.visible = String(visible)
-      indicator.style.transform = `translate3d(0, ${center - railTop - 9}px, 0)`
+      indicator.style.transform = `translate3d(0, ${center - railTop - 10}px, 0)`
     }
     const onResize = () => update(true, true)
     const onScroll = () => {

@@ -28,7 +28,7 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(func
     ? ''
     : error
       ? 'border-danger focus:border-danger focus:ring-danger/20'
-      : 'border-separator-strong/80 focus:border-accent focus:ring-accent/15'
+      : 'border-separator-strong/90 focus:border-accent focus:ring-accent/15'
   const field = <input {...rest} id={inputId} ref={ref} aria-invalid={error ? true : rest['aria-invalid']}
     aria-describedby={error || hint ? `${inputId}-hint` : rest['aria-describedby']}
     className={`${fieldBaseClass} ${widthClass} ${heightClass} ${padClass} ${textClass} ${borderClass} ${className}`}/>

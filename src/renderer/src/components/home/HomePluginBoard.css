@@ -74,15 +74,7 @@
 .mv-home-plugin-filter[aria-pressed='true'] {
   background: var(--mv-fill-accent-soft);
   color: var(--mv-fill-accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-fill-accent) 24%, transparent);
-}
-
-:root[data-theme='monochrome'] .mv-home-plugin-filter[aria-pressed='true'] {
-  background: var(--mv-bg-elevated);
-  color: var(--mv-text-primary);
-  box-shadow: none;
-  outline: 1px solid var(--mv-separator-strong);
-  outline-offset: -1px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-fill-accent) 18%, transparent);
 }
 
 .mv-home-plugin-filter:hover:not([aria-pressed='true']) {
@@ -174,40 +166,30 @@
   position: relative;
   display: flex;
   min-width: 0;
-  height: 50px;
+  height: 52px;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   padding: 0 11px;
   text-align: left;
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-lg);
   color: var(--mv-text-primary);
-  background: color-mix(in srgb, var(--mv-bg-list) 48%, var(--mv-bg-window));
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
+  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
   transition:
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
-    border-color var(--mv-dur-fast) var(--mv-ease-out);
-}
-
-:root.dark .mv-home-plugin-card {
-  background: color-mix(in srgb, var(--mv-bg-elevated) 72%, var(--mv-bg-window));
-}
-
-:root[data-theme='monochrome'] .mv-home-plugin-card {
-  background: var(--mv-bg-list);
-  box-shadow: none;
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-home-plugin-card:hover {
-  background: var(--mv-bg-elevated);
   border-color: var(--mv-separator-strong);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
 }
 
 .mv-home-plugin-card:active {
-  box-shadow: none;
   background: var(--mv-bg-subtle);
+  box-shadow: none;
 }
 
 .mv-home-plugin-card[data-batch-selected='true'] {
@@ -236,8 +218,7 @@
   background: var(--mv-fill-accent);
 }
 
-.mv-home-scroll[data-scrolling='true'] :is(.mv-home-plugin-card, .mv-home-plugin-icon,
-  .mv-home-plugin-filter, .mv-home-plugin-filter-manage, .mv-home-plugin-batch-check) {
+.mv-home-scroll[data-scrolling='true'] :is(.mv-home-plugin-card, .mv-home-plugin-icon) {
   transition: none;
 }
 
@@ -251,7 +232,14 @@
   border-radius: var(--mv-radius-md);
   color: var(--mv-text-primary);
   background: var(--mv-bg-subtle);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+  transition:
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+/* Unified low-saturation semantic category accents via global tokens */
+.mv-home-plugin-icon[data-category] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 15%, transparent);
 }
 
 .mv-home-plugin-icon[data-category='developer'] {
@@ -272,6 +260,12 @@
 .mv-home-plugin-icon[data-category='format'] {
   background: var(--mv-cat-format-bg);
   color: var(--mv-cat-format-fg);
+}
+
+:root[data-theme='monochrome'] .mv-home-plugin-icon[data-category] {
+  background: var(--mv-bg-subtle);
+  color: var(--mv-text-primary);
+  box-shadow: inset 0 0 0 1px var(--mv-separator);
 }
 
 .mv-home-plugin-name {
@@ -298,7 +292,12 @@
 .mv-home-plugin-pin {
   flex: none;
   color: var(--mv-text-tertiary);
-  opacity: 0.7;
+  opacity: 0.42;
+  transition: opacity var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-home-plugin-card:hover .mv-home-plugin-pin {
+  opacity: 0.85;
 }
 
 .mv-home-plugins-expand-row {
@@ -328,19 +327,19 @@
   font-size: 13px;
 }
 
-@container pluginboard (min-width: 1480px) {
+@container pluginboard (min-width: 1420px) {
   .mv-home-plugin-grid {
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 }
 
-@container pluginboard (min-width: 1220px) and (max-width: 1479px) {
+@container pluginboard (min-width: 1180px) and (max-width: 1419px) {
   .mv-home-plugin-grid {
     grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
 
-@container pluginboard (min-width: 960px) and (max-width: 1219px) {
+@container pluginboard (min-width: 960px) and (max-width: 1179px) {
   .mv-home-plugin-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }

@@ -126,7 +126,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                 style={{
                   width: `${Math.max(isActive ? 4 : 100, Math.min(100, progress.percent ?? 100))}%`
                 }}
-                className={`h-full rounded-full transition-[background-color] duration-[var(--mv-dur-fast)] ease-out ${barColorClass}`}
+                className={`h-full rounded-full transition-[width,background-color] duration-[var(--mv-dur-fast)] ease-out ${barColorClass}`}
               />
             )}
           </div>

@@ -1175,7 +1175,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             )}
 
-            <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
+            <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5">
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
@@ -1531,7 +1531,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 2: Online Plugin Market — Search First, URL/Registry Install Collapsible */}
         {tab === 'catalog' && (
-          <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
+          <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5 space-y-4">
             {/* Primary Hero Search Row (default auto-focused cursor) */}
             <div className="flex items-center gap-2.5 flex-wrap">
               <div className="flex-1 min-w-[240px]" data-catalog-primary-search>
@@ -1778,7 +1778,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   <div
                     key={item.id}
                     data-plugin-category={item.category}
-                    className="mv-plugin-card p-4 flex flex-col justify-between gap-3"
+                    className="mv-plugin-card p-3.5 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start gap-3">
                       <div
@@ -1798,7 +1798,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             {badge.label}
                           </span>
                         </div>
-                        <p className="mv-plugin-description text-footnote text-secondary leading-snug">
+                        <p className="mv-plugin-description text-footnote text-secondary leading-snug line-clamp-2">
                           {item.description}
                         </p>
                       </div>
@@ -1934,7 +1934,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   }
                 }}
                 onDrop={(e) => void handleDropLocalHtml(e, 'create')}
-                className="flex-1 overflow-y-auto p-6 max-w-4xl space-y-4"
+                className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4"
               >
                 <p className="text-caption text-secondary leading-relaxed">
                   将本机 HTML 工具、离线文档、交互式报表或静态单页封装为插件，在应用内独立访问（离线可用，自动支持同目录 CSS / JS / 图片与子页面）
@@ -2025,7 +2025,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 </div>
               </div>
             ) : createMode === 'web-tool' ? (
-              <div className="flex-1 overflow-y-auto p-6 max-w-4xl space-y-4">
+              <div className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4">
                 <p className="text-caption text-secondary leading-relaxed">
                   将常用网页封装为插件，在应用内直接打开
                 </p>

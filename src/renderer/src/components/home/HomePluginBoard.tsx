@@ -117,8 +117,8 @@ const icons: Record<string, LucideIcon> = {
 const PAGE_SIZE = 36
 
 function columnsForWidth(width: number): number {
-  if (width >= 1480) return 8
-  if (width >= 1220) return 7
+  if (width >= 1420) return 8
+  if (width >= 1180) return 7
   if (width >= 960) return 6
   if (width >= 760) return 5
   if (width >= 580) return 4

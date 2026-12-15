@@ -7,7 +7,7 @@ import { SegmentedControl, Switch, Tooltip } from '../ui'
 
 export function PreferenceRow({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return (
-    <div className="mv-settings-row min-h-12">
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
       <div>
         <div className="text-body font-medium">{label}</div>
         {description && <p className="text-footnote text-tertiary">{description}</p>}
@@ -34,15 +34,17 @@ export function SwitchPreferenceRow({
   return (
     <label
       htmlFor={id}
-      className={`mv-settings-row min-h-12 mv-settings-switch select-none transition-colors duration-[var(--mv-dur-fast)] ${
+      className={`flex min-h-12 items-start justify-between gap-x-4 gap-y-2 px-4 py-2.5 select-none transition-colors duration-[var(--mv-dur-fast)] ${
         disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle/60'
       }`}
     >
-      <div>
+      <div className="min-w-0 flex-1">
         <div className="text-body font-medium">{label}</div>
         {description && <p className="text-footnote text-tertiary">{description}</p>}
       </div>
-      <Switch id={id} ariaLabel={label} checked={checked} disabled={disabled} onChange={onChange} />
+      <span className="shrink-0 mt-0.5 flex items-center">
+        <Switch id={id} ariaLabel={label} checked={checked} disabled={disabled} onChange={onChange} />
+      </span>
     </label>
   )
 }
@@ -62,7 +64,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="默认新建位置">
         <SegmentedControl label="默认新建位置" value={newNoteLocation} onChange={setNewNoteLocation} options={[{ value: 'current', label: '当前文件夹' }, { value: 'root', label: '根目录' }]} />
       </PreferenceRow>
-      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[160px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
+      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[152px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
     </>
   )
 }
@@ -105,7 +107,7 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
           </PreferenceRow>
           <SwitchPreferenceRow label="侧栏显示文字" checked={railLabels} onChange={setRailLabels} />
         </div>
-        <div className={`min-w-0 p-3 editor-font-${fontStyle}`}>
+        <div className={`mv-card bg-window p-3 editor-font-${fontStyle}`}>
           <p className="mb-2 text-caption text-tertiary">实时预览</p>
           <div className="flex min-w-0 overflow-hidden rounded-lg border border-separator">
             <div className="bg-sidebar p-1.5" aria-hidden="true">

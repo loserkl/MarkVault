@@ -105,11 +105,10 @@ describe('Rendering & UX invariants', () => {
       /:is\(\.mv-button,\s*\.mv-icon-button,\s*\.mv-tab-close\)\s*\{[\s\S]*transform\s+\d+ms\s+var\(--mv-ease-apple\)/
     )
 
-    // Fade the sidebar without animating layout or resizing text during the transition.
-    expect(workspaceCss).toMatch(/\.mv-note-list-shell\s*\{[^}]*transition:\s*opacity\s+\d+ms/)
-    for (const css of [workspaceCss, motionCss]) {
-      expect(css).not.toMatch(/transition\s*:[^;{}]*(?:\b(?:width|height|margin|padding|top|left|font-size|grid-template-rows|all))\s+/)
-    }
+    // Sidebar drawer smooth width/opacity glide & drag freeze
+    expect(workspaceCss).toMatch(
+      /\.mv-note-list-shell\s*\{[\s\S]*width\s+240ms\s+var\(--mv-ease-apple\)/
+    )
     expect(workspaceCss).toMatch(/\.mv-note-list-shell\[data-dragging='true'\]\s*\{\s*transition:\s*none;\s*\}/)
 
     // Directional menu and tooltip motion
@@ -127,41 +126,15 @@ describe('Rendering & UX invariants', () => {
       expect(css).not.toMatch(/^\s*will-change\s*:/m)
     }
 
-    // Visual feedback invariants (no cursor spotlight, reading progress, switch physics, toast hairline)
-    expect(tokensCss).not.toContain('--mv-spotlight-fill:')
+    // Luxury tactile & spatial feedback invariants (cursor spotlight, reading progress, switch physics, toast hairline)
+    expect(tokensCss).toContain('--mv-spotlight-fill:')
     expect(tokensCss).toContain('--mv-toolbar-scroll-shadow:')
-    expect(componentsCss).not.toContain('.mv-spotlight-card')
+    expect(componentsCss).toContain('.mv-spotlight-card::after')
     expect(componentsCss).toContain('.mv-switch:enabled:active .mv-switch-thumb')
     expect(componentsCss).toContain('.mv-toast-progress')
     expect(workspaceCss).toContain('.mv-reading-progress-bar')
-    expect(workspaceCss).not.toMatch(/\.mv-note-tab(?:\[aria-selected='true'\])?::before/)
-    expect(workspaceCss).toMatch(/\.mv-note-tab\[aria-selected='true'\]\s*\{[^}]*var\(--mv-shadow-control\)/)
+    expect(workspaceCss).toContain(".mv-note-tab[aria-selected='true']::before")
     expect(workspaceCss).toContain('.mv-palette-icon-badge')
-  })
-
-  it('keeps plugin badges consistent with manifest categories and floating surfaces free of blur', async () => {
-    const fs = await import('node:fs')
-    const path = await import('node:path')
-    const { WORKBENCH_PLUGIN_MANIFESTS } = await import('../src/shared/workbenchPlugins')
-    const read = (file: string) => fs.readFileSync(path.join(process.cwd(), 'src/renderer/src', file), 'utf8')
-    const sheet = read('ui/PluginSheet.tsx')
-    const categories = new Map([...sheet.matchAll(/'(builtin\.[\w-]+)': '(\w+)'/g)].map(m => [m[1], m[2]] as const))
-    for (const manifest of WORKBENCH_PLUGIN_MANIFESTS) {
-      expect(categories.get(manifest.id) ?? 'developer', manifest.id).toBe(manifest.category)
-    }
-    const tokens = read('styles/tokens.css')
-    expect(tokens).not.toMatch(/--mv-glass-blur:\s*(?!none;)\S/)
-    for (const css of [read('components/home/HomePluginBoard.css'), read('styles/plugin-workbench.css')]) {
-      for (const category of ['developer', 'data', 'text', 'format']) {
-        for (const suffix of ['fg', 'bg']) {
-          const token = '--mv-cat-' + category + '-' + suffix
-          expect(css).toContain('var(' + token + ')')
-          expect(tokens.split(token + ':')).toHaveLength(4) // Light, dark and monochrome
-        }
-      }
-      expect(css).not.toMatch(/backdrop-filter:\s*[^;]*blur\(/)
-      expect(css).not.toMatch(/\.mv-(?:home-)?plugin-card:hover\s*\{[^}]*transform:/)
-    }
   })
 
   it('prevents scroll-height jitter, inner vertical wheel traps, font-weight width shifts, and spotlight repaint storms', async () => {
@@ -211,13 +184,10 @@ describe('Rendering & UX invariants', () => {
     expect(activeNoteTabBlock).not.toContain('font-weight')
     expect(activeCategoryBlock).not.toContain('font-weight')
 
-    // 5. Sweeping the plugin gallery must not trigger pointer-following effects.
-    const center = fs.readFileSync(path.join(srcRoot, 'components/PluginCenterModal.tsx'), 'utf8')
-    expect(center).not.toMatch(/handleSpotlightPointerMove|mv-spotlight-card/)
-    expect(tokensCss + componentsCss).not.toMatch(/--mv-spot-[xy]/)
-    const pluginCss = fs.readFileSync(path.join(srcRoot, 'styles/plugin-workbench.css'), 'utf8')
-    expect(pluginCss).toContain('var(--mv-shadow-card-hover)')
-    expect(pluginCss).not.toMatch(/:hover [^{]*\.mv-plugin-badge\s*\{[^}]*--mv-btn-ink/)
+    // 5. Spotlight card glow uses static radial gradient + pure GPU translate3d positioning
+    expect(tokensCss).not.toContain('circle at var(--mv-spot-x')
+    const spotlightAfterBlock = componentsCss.match(/\.mv-spotlight-card::after\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(spotlightAfterBlock).toContain('translate3d(var(--mv-spot-x')
   })
 
   it('enforces Vue-grade instant selection, scroll-anchor stability, stage containment, and scroll-time layout isolation', async () => {

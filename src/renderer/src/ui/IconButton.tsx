@@ -35,7 +35,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
   const stateClass = primary
     ? 'bg-ink text-on-ink hover:bg-ink-hover mv-btn-primary'
     : active
-    ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/20'
+    ? 'bg-accent-soft text-accent'
     : danger
     ? 'text-secondary hover:bg-danger-soft hover:text-danger'
     : 'text-secondary hover:bg-subtle-hover hover:text-primary'

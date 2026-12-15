@@ -817,7 +817,7 @@ const createCodeBlockCardView = (
         <div
           contentEditable={false}
           onMouseDown={(e) => e.preventDefault()}
-          className="mv-rich-code-header flex items-center justify-between gap-2 px-3 border-b select-none"
+          className="mv-rich-code-header h-8 flex items-center justify-between gap-2 px-3 border-b select-none"
         >
           <div className="flex items-center gap-2 min-w-0">
             <DropdownSelect

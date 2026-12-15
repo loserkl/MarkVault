@@ -1,7 +1,7 @@
 /* ============================================================================
  * MarkVault Plugin Studio — Apple / Craft Editorial Minimalist System
  * Pure neutral porcelain & graphite surfaces, 1px razor hairlines,
- * shared category icon palette, and zero noisy rainbow clutter.
+ * calm monochrome icon architecture, and zero noisy rainbow clutter.
  * ============================================================================ */
 
 /* Standalone plugin window root */
@@ -41,7 +41,7 @@
   }
 }
 
-/* Same category palette as the dashboard, including standalone titles. */
+/* Sculpted semantic squircle icon badge (unified across Home, Plugin Center & Standalone headers) */
 .mv-plugin-badge {
   display: inline-flex;
   align-items: center;
@@ -50,10 +50,22 @@
   border-radius: var(--mv-radius-md);
   color: var(--mv-text-primary);
   background: var(--mv-bg-subtle);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+  border: 1px solid var(--mv-separator);
+  transition:
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-.mv-plugin-badge > svg { color: currentColor; }
+.mv-plugin-badge > svg {
+  color: currentColor;
+}
+
+.mv-plugin-badge[data-plugin-category] {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+}
 
 .mv-plugin-badge[data-plugin-category='developer'] {
   background: var(--mv-cat-developer-bg);
@@ -73,6 +85,13 @@
 .mv-plugin-badge[data-plugin-category='format'] {
   background: var(--mv-cat-format-bg);
   color: var(--mv-cat-format-fg);
+}
+
+:root[data-theme='monochrome'] .mv-plugin-badge[data-plugin-category] {
+  background: var(--mv-bg-subtle);
+  color: var(--mv-text-primary);
+  border-color: var(--mv-separator);
+  box-shadow: none;
 }
 
 /* Clean macOS header window controls (fixed non-compressing zone) */
@@ -98,13 +117,41 @@
 /* Serene recessed gallery canvas behind cards */
 .mv-plugin-canvas {
   background: var(--mv-bg-home);
-  overscroll-behavior-y: contain;
   contain: layout style paint;
   scrollbar-gutter: stable;
+  overscroll-behavior-y: contain;
 }
 
 .mv-plugin-canvas[data-scrolling='true'] :is(.mv-plugin-card, .mv-plugin-badge) {
   transition: none;
+}
+
+/* Container-responsive Plugin Center gallery grid (2 / 3 / 4 columns) */
+.mv-plugin-center-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container sheet-body (min-width: 560px) {
+  .mv-plugin-center-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container sheet-body (min-width: 920px) {
+  .mv-plugin-center-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container sheet-body (min-width: 1320px) {
+  .mv-plugin-center-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.mv-plugin-description {
+  min-height: 2.75em;
 }
 
 /* Clean pane header bar */
@@ -174,23 +221,24 @@
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
-  /* Border and shadow change immediately to avoid animating the grid. */
+  transition:
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow 150ms var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-plugin-card:hover {
   border-color: var(--mv-separator-strong);
-  box-shadow: var(--mv-shadow-card-hover);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
 .mv-plugin-card:active {
   background: var(--mv-bg-subtle);
 }
 
-.mv-plugin-card:not(.mv-plugin-card-disabled):hover .mv-plugin-badge {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+.mv-plugin-card:hover .mv-plugin-badge[data-plugin-category] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 26%, transparent);
 }
-
-.mv-plugin-description { min-height: 2lh; }
 
 .mv-plugin-card-disabled {
   background: var(--mv-bg-subtle);
@@ -202,6 +250,10 @@
 .mv-plugin-card-disabled:hover {
   transform: none;
   box-shadow: none;
+}
+
+.mv-plugin-card-disabled:hover .mv-plugin-badge[data-plugin-category] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
 }
 
 [data-plugin-id][draggable='true'] {
