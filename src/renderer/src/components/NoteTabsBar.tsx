@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, Pin, FileText, Lock, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
-import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
+import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu, SearchField } from '../ui'
 
 export interface OpenNoteTab {
   id: string
@@ -216,9 +216,9 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     return (
       <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-1.5 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
-          <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
-            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} /></IconButton>
-            <IconButton size="sm" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+          <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
+            <IconButton size="xs" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeftOpen className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
           </div>
         )}
         {/* Clean Borderless Back / Forward Navigation */}
@@ -230,7 +230,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
 
             label="后退到上一篇笔记" shortcut={shortcut('back')}
           >
-            <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
+            <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           <IconButton size="xs"
             type="button"
@@ -239,7 +239,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
 
             label="前进到下一篇笔记" shortcut={shortcut('forward')}
           >
-            <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
+            <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
 
@@ -406,12 +406,13 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
               : tabs
             return (
               <div className="p-1">
-                <input
-                  className="mv-pref-input mb-2 w-full"
+                <SearchField
+                  controlSize="sm"
+                  className="mb-2 w-full"
                   aria-label="搜索已打开标签页"
                   placeholder="搜索标签页"
                   value={overflowQuery}
-                  onChange={(event) => setOverflowQuery(event.target.value)}
+                  onValueChange={setOverflowQuery}
                   onKeyDown={(event) => {
                     if (event.nativeEvent.isComposing || event.keyCode === 229) return
                     if (event.key === 'Enter' && filteredTabs.length > 0) {
@@ -420,7 +421,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                       onSelectTab(filteredTabs[0].id)
                     } else if (event.key === 'ArrowDown') {
                       event.preventDefault()
-                      const first = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                      const first = event.currentTarget.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(
                         'button[role="menuitem"]:not(:disabled)'
                       )
                       first?.focus()
@@ -430,18 +431,20 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                 {filteredTabs.length === 0 ? (
                   <div className="px-2.5 py-3 text-center text-caption text-tertiary">没有匹配的标签页</div>
                 ) : (
-                  filteredTabs.map((tab) => (
-                    <MenuItem
-                      key={tab.id}
-                      label={tab.title || '无标题笔记'}
-                      icon={pinnedTabs.includes(tab.id) ? <Pin size={14} /> : <FileText size={14} />}
-                      checked={activeNoteId === tab.id}
-                      onSelect={() => {
-                        setOverflowAnchor(null)
-                        onSelectTab(tab.id)
-                      }}
-                    />
-                  ))
+                  <div className="max-h-72 overflow-y-auto mv-thin-scroll">
+                    {filteredTabs.map((tab) => (
+                      <MenuItem
+                        key={tab.id}
+                        label={tab.title || '无标题笔记'}
+                        icon={pinnedTabs.includes(tab.id) ? <Pin size={14} strokeWidth={1.75} /> : <FileText size={14} strokeWidth={1.75} />}
+                        checked={activeNoteId === tab.id}
+                        onSelect={() => {
+                          setOverflowAnchor(null)
+                          onSelectTab(tab.id)
+                        }}
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             )

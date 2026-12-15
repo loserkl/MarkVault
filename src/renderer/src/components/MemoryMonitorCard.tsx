@@ -130,7 +130,7 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
             aria-expanded={detailsOpen}
             aria-controls={detailsId}
             disabled={reading || cleaning}
-            icon={<ChevronDown size={14} aria-hidden="true" className={detailsOpen ? 'rotate-180' : ''} />}
+            icon={<ChevronDown size={14} strokeWidth={1.75} aria-hidden="true" className={`transition-transform duration-[var(--mv-dur-fast)] ${detailsOpen ? 'rotate-180' : ''}`} />}
             onClick={() => {
               setDetailsOpen(!detailsOpen)
               if (!detailsOpen) void readWorkingSet()
@@ -144,7 +144,7 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
                 variant="danger"
                 loading={closingWebTools}
                 disabled={savingPolicy || reading || cleaning}
-                icon={<Power size={13} aria-hidden="true" />}
+                icon={<Power size={13} strokeWidth={1.75} aria-hidden="true" />}
                 onClick={() => void closeAllWebTools()}
               >
                 关闭在线 Web（{runningWebToolIds.size}）
@@ -166,7 +166,7 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
               variant="plain"
               size="xs"
               disabled={reading || cleaning}
-              icon={<RefreshCw size={12} aria-hidden="true" />}
+              icon={<RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => void readWorkingSet()}
             >
               刷新

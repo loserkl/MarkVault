@@ -139,7 +139,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
           title="未找到冲突副本"
         />
       ) : (
-        <div data-guide-target="conflict-content" className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-separator overflow-hidden">
+        <div data-guide-target="conflict-content" className="flex-1 min-h-0 grid mv-sheet-grid-2 divide-y sm:divide-y-0 sm:divide-x divide-separator overflow-hidden">
           {/* Left: Original Note */}
           <div className="flex flex-col min-h-0 bg-window">
             <div className="px-4 py-2.5 bg-sidebar border-b border-separator flex items-center justify-between gap-2">
@@ -157,7 +157,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
                 删除/差异
               </span>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 font-mono text-footnote leading-relaxed select-text">
+            <div className="flex-1 overflow-y-auto mv-thin-scroll p-4 font-mono text-footnote leading-relaxed select-text">
               {diffBlocks.map((part, idx) => {
                 if (part.added) return null
                 return (
@@ -189,7 +189,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
                 新增/修改
               </span>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 font-mono text-footnote leading-relaxed select-text">
+            <div className="flex-1 overflow-y-auto mv-thin-scroll p-4 font-mono text-footnote leading-relaxed select-text">
               {diffBlocks.map((part, idx) => {
                 if (part.removed) return null
                 return (

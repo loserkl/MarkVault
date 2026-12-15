@@ -3,6 +3,7 @@ import { Archive, ChevronDown, ChevronUp, Ellipsis, Pin, X } from 'lucide-react'
 import { stickyThemes, toggleTask, type StickyAction, type StickyNote, type StickyState } from '@shared/stickyNotes'
 import { IconButton } from '../../ui/IconButton'
 import { Button } from '../../ui/Button'
+import { Checkbox } from '../../ui/FormControls'
 import { MenuItem, MenuSeparator, Popover } from '../../ui/Menu'
 import '../../styles/sticky-notes.css'
 
@@ -29,7 +30,7 @@ function Checklist({ text, change }: { text: string; change: (text: string) => v
       const value = line.slice(prefix.length)
       const done = prefix.toLowerCase() === '- [x] '
       return <div key={i} className="flex items-start gap-2 py-0.5">
-        <input type="checkbox" className="mt-1.5 shrink-0" aria-label={'完成第 ' + (i + 1) + ' 项'} checked={done}
+        <Checkbox className="mt-1 shrink-0" aria-label={'完成第 ' + (i + 1) + ' 项'} checked={done}
           onChange={() => change(toggleTask(text, i))} />
         <textarea rows={1} spellCheck={false} aria-label={'第 ' + (i + 1) + ' 项'} autoFocus={i === 0}
           className={'mv-sticky-line' + (done ? ' line-through opacity-60' : '')}
@@ -129,20 +130,20 @@ export default function StickyNoteWindow() {
       </span>
       <span className="min-w-0 flex-1" />
       <IconButton size="xs" nativeTooltip label={note.pinned ? '取消置顶' : '置顶'} active={note.pinned}
-        onClick={() => update({ pinned: !note.pinned })}><Pin size={13} className={note.pinned ? 'fill-current' : ''} /></IconButton>
+        onClick={() => update({ pinned: !note.pinned })}><Pin size={13} strokeWidth={1.75} className={note.pinned ? 'fill-current' : ''} /></IconButton>
       <IconButton size="xs" className="w-9 text-micro tabular-nums" nativeTooltip label="切换透明度"
         onClick={() => update({ opacity: nextOpacity })}>{Math.round(note.opacity * 100)}%</IconButton>
       <IconButton size="xs" nativeTooltip label={note.collapsed ? '展开' : '折叠'} onClick={collapse}>
-        {note.collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+        {note.collapsed ? <ChevronDown size={14} strokeWidth={1.75} /> : <ChevronUp size={14} strokeWidth={1.75} />}
       </IconButton>
       {!note.collapsed && <IconButton size="xs" nativeTooltip label="更多操作" ref={more}
-        onClick={() => setMenu(menu === 'more' ? null : 'more')}><Ellipsis size={15} /></IconButton>}
-      <IconButton size="xs" nativeTooltip label="归档并关闭" onClick={() => void run({ type: 'archive', id })}><X size={14} /></IconButton>
+        onClick={() => setMenu(menu === 'more' ? null : 'more')}><Ellipsis size={15} strokeWidth={1.75} /></IconButton>}
+      <IconButton size="xs" nativeTooltip label="归档并关闭" onClick={() => void run({ type: 'archive', id })}><X size={14} strokeWidth={1.75} /></IconButton>
     </header>
     {!note.collapsed && <>
-      {(error || notice) && <div role="status" className="flex items-center gap-1 px-2 text-caption">
+      {(error || notice) && <div role="status" className={`flex items-center gap-1.5 border-b border-separator px-2.5 py-1 text-caption ${error ? 'bg-danger-soft text-danger' : 'bg-subtle text-secondary'}`}>
         <span className="flex-1 break-words">{error || notice}</span>
-        <IconButton size="xs" nativeTooltip label="关闭提示" onClick={() => { setError(''); setNotice('') }}><X size={12} /></IconButton>
+        <IconButton size="xs" nativeTooltip label="关闭提示" onClick={() => { setError(''); setNotice('') }}><X size={12} strokeWidth={1.75} /></IconButton>
       </div>}
       <div className="flex min-h-0 flex-1 flex-col" style={{ fontSize: note.fontSize }}>
         {note.checklist && note.text.split('\n', 1001).length <= 1000 ? <Checklist text={note.text} change={change} /> :
@@ -166,7 +167,7 @@ export default function StickyNoteWindow() {
         <MenuSeparator />
         <MenuItem label="复制全部" disabled={!note.text} onSelect={() => void run({ type: 'copy', id })} />
         <MenuItem label="转为 MarkVault 笔记" disabled={!note.text.trim()} onSelect={() => void run({ type: 'note', id })} />
-        <MenuItem icon={<Archive size={13} />} label="归档并关闭" onSelect={() => void run({ type: 'archive', id })} />
+        <MenuItem icon={<Archive size={13} strokeWidth={1.75} />} label="归档并关闭" onSelect={() => void run({ type: 'archive', id })} />
         <MenuItem danger label="移入回收站" onSelect={() => void run({ type: 'delete', id })} />
       </Popover>
     </>}

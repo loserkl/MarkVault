@@ -230,7 +230,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
           {statsPresence.present && detailStats && (
             <div
-              className={`absolute bottom-10 left-0 z-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong space-y-3 ${
+              className={`absolute bottom-8 left-0 z-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong space-y-3 ${
                 statsPresence.phase === 'closing'
                   ? 'mv-animate-out pointer-events-none'
                   : 'mv-animate-in'
@@ -243,25 +243,25 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1.5 text-caption">
-                <div className="px-2.5 py-2 rounded-lg bg-subtle/60 border border-separator/60 flex items-center justify-between">
+                <div className="px-2.5 py-2 rounded-lg bg-sidebar border border-separator flex items-center justify-between">
                   <span className="text-tertiary">中文字数</span>
                   <span className="text-primary font-semibold tabular-nums">
                     {detailStats.cjkCount.toLocaleString()}
                   </span>
                 </div>
-                <div className="px-2.5 py-2 rounded-lg bg-subtle/60 border border-separator/60 flex items-center justify-between">
+                <div className="px-2.5 py-2 rounded-lg bg-sidebar border border-separator flex items-center justify-between">
                   <span className="text-tertiary">英文词数</span>
                   <span className="text-primary font-semibold tabular-nums">
                     {detailStats.enWordCount.toLocaleString()}
                   </span>
                 </div>
-                <div className="px-2.5 py-2 rounded-lg bg-subtle/60 border border-separator/60 flex items-center justify-between">
+                <div className="px-2.5 py-2 rounded-lg bg-sidebar border border-separator flex items-center justify-between">
                   <span className="text-tertiary">段落数</span>
                   <span className="text-primary font-semibold tabular-nums">
                     {detailStats.paragraphs}
                   </span>
                 </div>
-                <div className="px-2.5 py-2 rounded-lg bg-subtle/60 border border-separator/60 flex items-center justify-between">
+                <div className="px-2.5 py-2 rounded-lg bg-sidebar border border-separator flex items-center justify-between">
                   <span className="text-tertiary">总行数</span>
                   <span className="text-primary font-semibold tabular-nums">{detailStats.lines}</span>
                 </div>

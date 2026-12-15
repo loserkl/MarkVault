@@ -151,7 +151,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   return (
     <div className="h-full w-full flex flex-col bg-window" data-page-guide-surface>
       <div
-        className={`h-11 shrink-0 titlebar-drag flex items-center border-b border-separator ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
+        className={`h-[var(--mv-tab-height)] shrink-0 titlebar-drag flex items-center border-b border-separator bg-chrome ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
         <div className="ml-auto"><PageGuide guide={mode === 'clone' ? WORKSPACE_GUIDES.vaultClone : WORKSPACE_GUIDES.welcome} /></div>
@@ -219,9 +219,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   data-composite-row
                   data-guide-target="open-vault"
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="mv-keyboard-focus group text-left px-4 py-3 rounded-lg bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
+                  className="mv-keyboard-focus group text-left px-4 py-3.5 rounded-xl bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:text-accent flex items-center justify-center mb-2 transition-colors">
+                  <div className="w-10 h-10 rounded-lg bg-subtle text-primary border border-separator group-hover:text-accent flex items-center justify-center mb-2.5 transition-colors">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
@@ -244,9 +244,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="mv-keyboard-focus group text-left px-4 py-3 rounded-lg bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
+                  className="mv-keyboard-focus group text-left px-4 py-3.5 rounded-xl bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:text-accent flex items-center justify-center mb-2 transition-colors">
+                  <div className="w-10 h-10 rounded-lg bg-subtle text-primary border border-separator group-hover:text-accent flex items-center justify-center mb-2.5 transition-colors">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
@@ -262,7 +262,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-subtle/50 border border-separator/70 text-caption text-secondary">
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-sidebar border border-separator text-caption text-secondary">
                 <span>不确定把仓库放哪里？推荐直接使用个人文档目录下的默认位置，避免系统权限拦截。</span>
                 <Button
                   size="xs"

@@ -270,7 +270,7 @@ export function WidgetShell() {
                 active={state?.alwaysOnTop}
                 onClick={() => void togglePinned()}
               >
-                <Icon as={Pin} />
+                <Icon as={Pin} className={state?.alwaysOnTop ? 'fill-current' : ''} />
               </IconButton>
               {!draft && <>
                 <IconButton
@@ -315,7 +315,7 @@ export function WidgetShell() {
                 <div
                   role="tablist"
                   aria-label="小工具页签"
-                  className="grid grid-cols-3 gap-0.5 rounded-lg bg-subtle/80 p-0.5 border border-separator/50"
+                  className="grid grid-cols-3 gap-0.5 rounded-lg bg-subtle p-0.5 border border-separator"
                 >
                   {tabs.map((item, index) => (
                     <button
@@ -364,7 +364,7 @@ export function WidgetShell() {
                   actions={
                     <Button
                       variant="primary"
-                      size="lg"
+                      size="md"
                       onClick={() => void run('显示主窗口', () => window.api.showMainWindow())}
                     >
                       打开主窗口

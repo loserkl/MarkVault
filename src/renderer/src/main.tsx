@@ -156,10 +156,19 @@ if (isPluginMode) {
     .catch((error) => reportWindowRenderError(error instanceof Error ? error.message : String(error)))
 } else {
   renderWindow(
-    isStickyMode ? <StickyNoteWindow /> :
-    isShelfMode ? <ShelfWindow /> :
-    isRulerMode ? <ScreenRulerOverlay /> :
-    isAlertMode ? (
+    isStickyMode ? (
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
+        <StickyNoteWindow />
+      </FeatureBoundary>
+    ) : isShelfMode ? (
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
+        <ShelfWindow />
+      </FeatureBoundary>
+    ) : isRulerMode ? (
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
+        <ScreenRulerOverlay />
+      </FeatureBoundary>
+    ) : isAlertMode ? (
       <FeatureBoundary fallback={<div className="h-full w-full" />}>
         <FloatingAlertBanner />
       </FeatureBoundary>

@@ -29,7 +29,8 @@ import {
   AlignVerticalJustifyCenter,
   BookOpen,
   MessageCircle,
-  LockOpen
+  LockOpen,
+  Type
 } from 'lucide-react'
 import type { InstalledPluginRecord, Note, PublishTheme } from '@shared/types'
 import {
@@ -37,6 +38,7 @@ import {
   MenuItem,
   MenuSection,
   MenuSeparator,
+  Popover,
   PortalMenu,
   SegmentedControl
 } from '../../ui'
@@ -84,7 +86,7 @@ const TypographyPopoverContent: React.FC<{
 
   return (
     <div className="px-2.5 py-2 space-y-2.5">
-      <div className="flex items-center justify-between">
+      <div className="flex min-h-6 items-center justify-between">
         <span className="text-caption font-medium text-secondary">排版样式</span>
         {isCustomized && (
           <Button variant="plain" size="xs" onClick={handleReset}>
@@ -365,13 +367,14 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <PanelRight className="w-4 h-4" strokeWidth={1.75} />
           </IconButton>
           {backlinksCount > 0 && !showOutline && (
-            <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-chrome" />
+            <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
           )}
         </div>
       </div>
 
       {/* Portal: Instant Typography Panel */}
-      <PortalMenu
+      <Popover
+        label="排版与行距"
         open={openMenu === 'typography'}
         anchorEl={typographyBtnRef.current}
         align="right"
@@ -386,7 +389,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             onFontSizeChange={onFontSizeChange}
           />
         )}
-      </PortalMenu>
+      </Popover>
 
       {/* Portal: Share & Export Menu */}
       <PortalMenu
@@ -480,7 +483,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           <>
             <MenuItem
               label={showFormatBar ? '收起格式栏' : '展开格式栏'}
-              icon={<span className="font-semibold text-footnote">Aa</span>}
+              icon={<Type className="w-4 h-4" strokeWidth={1.75} />}
               checked={showFormatBar}
               onSelect={onToggleFormatBar}
             />

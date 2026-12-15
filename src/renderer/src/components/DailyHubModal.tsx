@@ -381,10 +381,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       minHeight={460}
       resizeStorageKey="mv:sheetSize:dailyHub"
       headerExtra={
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <Button
             variant="secondary"
-            size="xs"
+            size="sm"
             title="发送测试提醒通知"
             icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
@@ -396,7 +396,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </Button>
           <Button
             variant="secondary"
-            size="xs"
+            size="sm"
             title="打开今日日记"
             icon={<CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
@@ -408,7 +408,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </Button>
           <Button
             variant="primary"
-            size="xs"
+            size="sm"
             title="打开桌面小工具"
             icon={<PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
@@ -423,8 +423,8 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Pane: Pending / Completed List */}
-        <div className="w-[45%] min-w-[270px] flex flex-col min-h-0 border-r border-separator bg-list/60">
-          <div className="shrink-0 h-11 px-3.5 border-b border-separator/70 flex items-center justify-between gap-2 bg-chrome/40">
+        <div className="w-[45%] min-w-[270px] flex flex-col min-h-0 border-r border-separator bg-sidebar">
+          <div className="shrink-0 h-11 px-3.5 border-b border-hairline flex items-center justify-between gap-2 bg-chrome">
             <SegmentedControl<'pending' | 'done'>
               size="sm"
               value={filter}

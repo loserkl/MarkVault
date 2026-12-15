@@ -11,35 +11,45 @@ export function ClipboardPrivacyPanel({ privacy, change }: {
   privacy: ClipboardPrivacyConfig
   change: (privacy: ClipboardPrivacyConfig) => void
 }) {
+  const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const ignored = privacy.ignoredApps
   function toggle(app: string) {
     change({ ...privacy, ignoredApps: ignored.includes(app) ? ignored.filter(i => i !== app) : [...ignored, app] })
   }
-  return <details className="px-2 py-1.5 text-footnote">
-    <summary className="cursor-pointer">隐私排除应用 · {ignored.length}</summary>
-    <div className="mt-2 space-y-2">
-      <div className="flex items-center justify-between text-caption">
-        忽略系统隐私标记
+  return <div className="text-footnote">
+    <button
+      type="button"
+      data-composite-row
+      aria-expanded={open}
+      onClick={() => setOpen((v) => !v)}
+      className="mv-keyboard-focus w-full px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary transition-colors select-none"
+    >
+      <span>隐私排除应用 · {ignored.length}</span>
+      <ChevronRight className={`w-3.5 h-3.5 text-tertiary transition-transform ${open ? 'rotate-90' : ''}`} strokeWidth={1.75} />
+    </button>
+    {open && <div className="px-2 pt-1.5 pb-1 space-y-2">
+      <label className="flex items-center justify-between text-caption cursor-pointer select-none">
+        <span>忽略系统隐私标记</span>
         <Switch ariaLabel="忽略系统隐私标记" checked={privacy.ignoreConcealedTypes}
           onChange={ignoreConcealedTypes => change({ ...privacy, ignoreConcealedTypes })} />
-      </div>
+      </label>
       <div className="flex flex-wrap gap-1">
         {[...new Set([...privacySuggestions, ...ignored])].map(app =>
           <Button key={app} pressed={ignored.includes(app)} variant="plain" size="xs" className="max-w-full"
             onClick={() => toggle(app)}><span className="truncate">{app}</span></Button>)}
       </div>
-      <form className="flex gap-1" onSubmit={e => {
+      <form className="flex items-center gap-1.5" onSubmit={e => {
         e.preventDefault()
         if (name.trim() && !ignored.includes(name.trim())) toggle(name.trim())
         setName('')
       }}>
         <TextField controlSize="sm" className="flex-1" maxLength={120} placeholder="应用名称" value={name} onChange={e => setName(e.target.value)} />
-        <Button type="submit" disabled={!name.trim() || ignored.length >= 100}>添加</Button>
+        <Button size="sm" type="submit" disabled={!name.trim() || ignored.length >= 100}>添加</Button>
       </form>
       <p className="text-caption text-tertiary">按复制时检测到的前台应用匹配。切换应用可能影响识别。</p>
-    </div>
-  </details>
+    </div>}
+  </div>
 }
 
 export function ClipboardMergeBar({ items, ids, tool, finish }: {
@@ -72,13 +82,13 @@ export function ClipboardMergeBar({ items, ids, tool, finish }: {
       {separator === 'custom' && <TextField aria-label="自定义分隔符" className="w-16" controlSize="sm" value={custom} maxLength={50}
         onChange={e => setCustom(e.target.value)} />}
       <span className="ml-auto">去重</span><Switch ariaLabel="去重" checked={dedupe} onChange={setDedupe} />
-      <IconButton label="退出多选" onClick={finish} size="xs"><X size={13} /></IconButton>
+      <IconButton label="退出多选" onClick={finish} size="xs"><X size={13} strokeWidth={1.75} /></IconButton>
     </div>
     <div className="truncate text-secondary">{text ? text.slice(0, 160).replace(/\n/g, ' ↵ ').replace(/\t/g, ' ⇥ ') : '按顺序选择文本，图片和文件不参与合并'}</div>
     <div className="flex items-center gap-2">
       <span className="mr-auto tabular-nums">已选 {ids.length} 条</span>
-      <Button disabled={busy || !text || !tool.hasActiveNote} onClick={() => void send(true)}>插入笔记</Button>
-      <Button variant="primary" loading={busy} disabled={!text} onClick={() => void send(false)}>合并复制</Button>
+      <Button size="sm" disabled={busy || !text || !tool.hasActiveNote} onClick={() => void send(true)}>插入笔记</Button>
+      <Button size="sm" variant="primary" loading={busy} disabled={!text} onClick={() => void send(false)}>合并复制</Button>
     </div>
   </div>
 }

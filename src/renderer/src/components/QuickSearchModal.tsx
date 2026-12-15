@@ -74,6 +74,21 @@ const NotePreview = lazy(() => import('./QuickSearchPreview'))
 
 let cachedQuickSearchNotes: NoteSummary[] = []
 let cachedQuickSearchFetchedAt = 0
+let cachedQuickSearchDirty = true
+let quickSearchInvalidatorsBound = false
+
+function ensureQuickSearchCacheInvalidators(): void {
+  if (quickSearchInvalidatorsBound || typeof window === 'undefined') return
+  quickSearchInvalidatorsBound = true
+  window.addEventListener('mv:notes-changed', () => {
+    cachedQuickSearchDirty = true
+  })
+  window.api?.onVaultReloaded?.(() => {
+    cachedQuickSearchNotes = []
+    cachedQuickSearchFetchedAt = 0
+    cachedQuickSearchDirty = true
+  })
+}
 
 registerMemoryCache({
   id: 'quick-search-notes',
@@ -85,6 +100,7 @@ registerMemoryCache({
   trim: () => {
     cachedQuickSearchNotes = []
     cachedQuickSearchFetchedAt = 0
+    cachedQuickSearchDirty = true
   }
 })
 
@@ -168,15 +184,17 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   }, [open])
 
   useEffect(() => {
+    ensureQuickSearchCacheInvalidators()
     if (!open) return
     setVisibleRowLimit(60)
     let alive = true
     const now = Date.now()
-    if (cachedQuickSearchNotes.length === 0 || now - cachedQuickSearchFetchedAt > 1500) {
+    if (cachedQuickSearchNotes.length === 0 || cachedQuickSearchDirty || now - cachedQuickSearchFetchedAt > 60_000) {
       void window.api.listNotes({}).then((notes) => {
         if (alive) {
           cachedQuickSearchNotes = notes
           cachedQuickSearchFetchedAt = Date.now()
+          cachedQuickSearchDirty = false
           setAllNotes(notes)
         }
       }).catch(() => {
@@ -488,7 +506,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       <div ref={panelRef} data-page-guide-surface style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
         className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-12 shrink-0 items-center gap-2.5">
-          {parsed.commandOnly ? <Command size={16} className="text-accent shrink-0"/> : <Search size={16} className="text-tertiary shrink-0"/>}
+          {parsed.commandOnly ? <Command size={16} strokeWidth={1.75} className="text-accent shrink-0"/> : <Search size={16} strokeWidth={1.75} className="text-tertiary shrink-0"/>}
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none placeholder:text-tertiary" placeholder="搜笔记或命令，#标签 /目录" value={query} onChange={(event) => { enterGuardRef.current.cancel(); setQuery(event.target.value); setActiveIndex(0) }}/>
           <div className="hidden max-w-[38%] shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
           {query && (
@@ -502,7 +520,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           <PageGuide guide={PAGE_GUIDES.search} active={open} scope={guideScope} />
           <CloseButton onClick={onClose} />
         </div>
-        <div className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-separator bg-chrome/70 px-4" role="group" aria-label="搜索类型">
+        <div className="flex min-h-8 shrink-0 items-center gap-1 overflow-x-auto py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-b border-separator bg-chrome px-4" role="group" aria-label="搜索类型">
           {filterOptions.map((option) => <FilterChip key={option.id} active={filter === option.id} onClick={() => { enterGuardRef.current.cancel(); setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</FilterChip>)}
         </div>
         <div className="flex min-h-0 flex-1">
@@ -518,7 +536,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           >
             {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <Button variant="link" size="sm" onClick={() => setRetry((value) => value + 1)}>重试</Button></div>}
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
-            {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
+            {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24} strokeWidth={1.75} />} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {visibleRows.map((item, index) => <React.Fragment key={item.key}>
               {index === 0 || visibleRows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
@@ -553,16 +571,20 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             ) : showPreviewSkeleton ? (
               <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div>
             ) : null
-              : row?.kind === 'command' ? <><h2 className="mb-2 text-headline font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
+              : row?.kind === 'command' ? <><h2 className="mb-2 text-headline font-semibold text-primary">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
               : row?.kind === 'tag' ? <><TagPill tag={row.tag}/><p className="mt-3 text-body text-tertiary">{row.tag.noteCount ?? 0} 篇笔记</p></>
-              : row?.kind === 'folder' ? <h2 className="text-headline">{folderNameById[row.folder.id] || row.folder.name}</h2>
+              : row?.kind === 'folder' ? <h2 className="text-headline font-semibold text-primary">{folderNameById[row.folder.id] || row.folder.name}</h2>
               : row?.kind === 'create' ? <p className="text-body text-secondary">以「{row.title}」为标题创建笔记</p>
               : <p className="text-body text-tertiary">选择一项查看预览</p>}
           </div>}
         </div>
-        <div className="flex h-7 shrink-0 items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap border-t border-separator bg-chrome px-4 text-caption text-tertiary">
-          <span><Kbd keys="↑↓"/> 选择</span><span><Kbd keys="↵"/> 打开</span><span><Kbd keys="Mod+↵"/> 新标签页</span>
-          <span><Kbd keys="Tab"/> 预览</span><span><Kbd keys="←→"/> 切换分类</span><span><Kbd keys="Esc"/> 返回 / 关闭</span>
+        <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden whitespace-nowrap border-t border-separator bg-chrome px-4 text-caption text-tertiary">
+          <span className="inline-flex items-center gap-1"><Kbd keys="↑↓"/> 选择</span>
+          <span className="inline-flex items-center gap-1"><Kbd keys="↵"/> 打开</span>
+          <span className="inline-flex items-center gap-1"><Kbd keys="Mod+↵"/> 新标签页</span>
+          <span className="inline-flex items-center gap-1"><Kbd keys="Tab"/> 预览</span>
+          <span className="inline-flex items-center gap-1"><Kbd keys="←→"/> 切换分类</span>
+          <span className="inline-flex items-center gap-1"><Kbd keys="Esc"/> 返回 / 关闭</span>
         </div>
         <ResizeHandles anchor="top-center" onResizeStart={startResize} onResetSize={resetSize} />
       </div>

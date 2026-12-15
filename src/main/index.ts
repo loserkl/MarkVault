@@ -1780,6 +1780,11 @@ function createStandalonePluginEntry(
     closeStandalonePluginWindow(entry)
   })
   win.on('closed', () => {
+    const closeTimer = closingToolWindows.get(win)
+    if (closeTimer) {
+      clearTimeout(closeTimer)
+      closingToolWindows.delete(win)
+    }
     if(entry.pluginId===shelfId && standalonePluginWindows.get(shelfId)===entry)stopShelf(true)
     destroyEntryWebToolView(entry)
     if (intentPrewarmEntry === entry) {
@@ -3120,7 +3125,8 @@ function releaseShelfWindow(delayed = false) {
   )
 }
 function openShelfWindow() {
-  if (!shelfWindow || shelfWindow.isDestroyed()) {
+  const isNewWindow = !shelfWindow || shelfWindow.isDestroyed()
+  if (isNewWindow) {
     const win = createToolWindow('shelf', {
       width: 330,
       height: 360,
@@ -3152,7 +3158,9 @@ function openShelfWindow() {
     })
   }
   placeShelf(false, true)
-  shelfWindow.show()
+  if (!isNewWindow && shelfWindow && !shelfWindow.isDestroyed()) {
+    shelfWindow.show()
+  }
 }
 function stopShelf(onClose = false) {
   releaseShelfWindow()

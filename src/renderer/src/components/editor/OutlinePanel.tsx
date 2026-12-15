@@ -1,4 +1,4 @@
-import { Button, IconButton, MenuItem, PortalMenu } from '../../ui'
+import { Button, EmptyState, IconButton, MenuItem, PortalMenu, SearchField } from '../../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -7,9 +7,9 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  ListTree,
   MoreHorizontal,
-  Search,
-  X
+  Search
 } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
 import {
@@ -178,7 +178,10 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     const readingMinutes = calculateReadingMinutes(wordCount)
 
     return (
-      <aside className={`mv-outline-panel w-full h-full flex flex-col bg-window select-none overflow-hidden ${embedded ? '' : 'border-l border-separator'}`}>
+      <aside
+        data-embedded={embedded ? 'true' : undefined}
+        className={`mv-outline-panel w-full h-full flex flex-col bg-window select-none overflow-hidden ${embedded ? '' : 'border-l border-separator'}`}
+      >
         {/* Minimal Borderless Outline Header */}
         <div className="shrink-0">
           {(!embedded || headings.length > 0) && (
@@ -246,59 +249,48 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
           {/* On-Demand Compact Filter Capsule */}
           {showSearchBar && (
             <div className="pb-2 mv-slide-down">
-              <div className="relative flex items-center">
-                <Search
-                  className="w-3.5 h-3.5 text-tertiary absolute left-2.5 pointer-events-none"
-                  strokeWidth={1.75}
-                />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={filterQuery}
-                  onChange={(e) => setFilterQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                    if (e.key === 'Escape') {
-                      setFilterQuery('')
-                      setManualSearchOpen(false)
-                      e.currentTarget.blur()
-                    } else if (e.key === 'Enter' && visibleNodes.length > 0) {
-                      e.preventDefault()
-                      onJumpHeading(visibleNodes[0].heading, visibleNodes[0].index)
-                    }
-                  }}
-                  placeholder={`筛选 ${headings.length} 个标题…`}
-                  className="w-full h-7 pl-7 pr-8 rounded-md bg-window/90 dark:bg-elevated/70 border border-separator/75 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
-                />
-                {filterQuery && (
-                  <IconButton size="xs"
-                    type="button"
-                    label="清空大纲筛选"
-                    onClick={() => setFilterQuery('')}
-                    className="absolute right-1.5"
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </IconButton>
-                )}
-              </div>
+              <SearchField
+                ref={searchInputRef}
+                controlSize="sm"
+                aria-label="筛选大纲标题"
+                value={filterQuery}
+                onValueChange={setFilterQuery}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Escape') {
+                    setFilterQuery('')
+                    setManualSearchOpen(false)
+                    e.currentTarget.blur()
+                  } else if (e.key === 'Enter' && visibleNodes.length > 0) {
+                    e.preventDefault()
+                    onJumpHeading(visibleNodes[0].heading, visibleNodes[0].index)
+                  }
+                }}
+                placeholder={`筛选 ${headings.length} 个标题…`}
+              />
             </div>
           )}
 
           {/* Hairline Reading Progress Indicator (GPU transform: scaleX, zero layout width thrash) */}
-          <div className="h-[1.5px] w-full bg-separator/50 overflow-hidden">
-            <div
-              className="h-full w-full origin-left bg-accent/80 transition-transform duration-[var(--mv-dur-fast)] ease-out"
-              style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
-            />
-          </div>
+          {headings.length > 0 && (
+            <div className="h-[1.5px] w-full bg-separator/50 overflow-hidden">
+              <div
+                className="h-full w-full origin-left bg-accent/80 transition-transform duration-[var(--mv-dur-fast)] ease-out"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Scrollable Hierarchical Outline Tree */}
         <div ref={listScrollRef} className="mv-outline-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
           {headings.length === 0 ? (
-            <div className="px-2.5 py-6 text-center space-y-1">
-              <div className="text-footnote text-tertiary">添加 ## 标题后，这里会生成大纲</div>
-            </div>
+            <EmptyState
+              compact
+              icon={<ListTree size={24} strokeWidth={1.75} />}
+              title="暂无章节大纲"
+              description="添加 ## 标题后将自动生成大纲"
+            />
           ) : visibleNodes.length === 0 ? (
             <div className="px-2.5 py-6 text-center space-y-1.5">
               <div className="text-footnote text-tertiary">未找到匹配「{filterQuery}」的章节</div>

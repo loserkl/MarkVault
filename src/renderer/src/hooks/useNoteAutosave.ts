@@ -367,16 +367,28 @@ export function useNoteAutosave({
   const selectNote = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current
+      const isDifferentNote = activeNoteRef.current?.id !== id
       setPendingNoteId(activeNoteRef.current?.id === id ? null : id)
-      if (!(await flushPendingSave()) || selectSeqRef.current !== seq) {
-        if (selectSeqRef.current === seq) {
-          setPendingNoteId(null)
-        }
-        return false
-      }
       try {
-        const loaded = await window.api.getNote(id)
-        if (selectSeqRef.current !== seq) {
+        let flushOk = true
+        let loaded: Note | null = null
+        if (isDifferentNote) {
+          const [flushed, fetched] = await Promise.all([
+            flushPendingSave(),
+            window.api.getNote(id)
+          ])
+          flushOk = flushed
+          loaded = fetched
+        } else {
+          flushOk = await flushPendingSave()
+          if (flushOk && selectSeqRef.current === seq) {
+            loaded = await window.api.getNote(id)
+          }
+        }
+        if (!flushOk || selectSeqRef.current !== seq) {
+          if (selectSeqRef.current === seq) {
+            setPendingNoteId(null)
+          }
           return false
         }
         if (!loaded) {

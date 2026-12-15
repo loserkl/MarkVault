@@ -1291,7 +1291,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           )}
           <IconButton
             ref={settingsBtnRef}
-            size="xs"
+            size="sm"
             active={settingsOpen}
             label="剪贴板偏好与操作"
             onClick={() => setSettingsOpen((v) => !v)}
@@ -1305,7 +1305,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             label="剪贴板偏好与操作"
             onClose={() => setSettingsOpen(false)}
           >
-            <div className="w-full p-1 space-y-0.5">
+            <div className="w-full space-y-0.5">
               <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
                 <span>自动记录</span>
                 <Switch checked={monitoring} onChange={() => void toggleMonitoring()} ariaLabel="自动记录剪贴板" />

@@ -216,14 +216,14 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
             {SYNTAX_EXAMPLES.map((item) => (
               <div
                 key={item.name}
-                className="p-3 rounded-lg border border-separator bg-list flex items-start justify-between gap-4"
+                className="p-3.5 rounded-xl border border-separator bg-sidebar flex items-start justify-between gap-4"
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="text-body font-semibold text-primary flex items-center gap-1.5">
                     <Code2 className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
                     <span>{item.name}</span>
                   </div>
-                  <pre className="p-2 rounded-sm bg-window border border-separator font-mono text-caption text-accent overflow-x-auto whitespace-pre-wrap select-text">
+                  <pre className="p-2.5 rounded-md bg-window border border-separator font-mono text-caption text-primary overflow-x-auto whitespace-pre-wrap select-text">
                     {item.syntax}
                   </pre>
                   <div className="text-caption text-secondary">{item.desc}</div>
@@ -250,7 +250,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         )}
 
         {tab === 'safety' && (
-          <div className="p-4 rounded-lg bg-list border border-separator space-y-3 text-primary">
+          <div className="p-4 rounded-xl bg-sidebar border border-separator space-y-3 text-primary">
             <div className="text-body font-semibold flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-success" strokeWidth={1.75} />
               <span>保存、同步与备份</span>

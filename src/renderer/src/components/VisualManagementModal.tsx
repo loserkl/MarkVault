@@ -77,7 +77,7 @@ interface VisualManagementModalProps {
   onPauseSync: () => Promise<void>
   onResumeSync: () => Promise<void>
   onOpenSettings: (
-    tab?: 'general' | 'appearance' | 'ai' | 'sync' | 'storage' | 'about',
+    tab?: 'general' | 'appearance' | 'editor' | 'shortcuts' | 'notifications' | 'ai' | 'sync' | 'storage' | 'tools' | 'about',
     highlightIssue?: boolean
   ) => void
   onOpenVaultInOs: () => void
@@ -438,7 +438,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
         />
       }
     >
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-list/60 p-4 sm:p-5 pb-6 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-sidebar p-4 sm:p-5 pb-6 space-y-4">
         {tab === 'memory' && (
           <div className="mv-card overflow-hidden">
             <MemoryMonitorCard active={open} onToast={onToast} />
@@ -1066,7 +1066,10 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                             }
                           }}
                         >
-                          <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <Pin
+                            className={`w-3.5 h-3.5 ${rec.pinned ? 'fill-current' : ''}`}
+                            strokeWidth={1.75}
+                          />
                         </IconButton>
                         <Switch
                           ariaLabel={`启用插件 ${rec.manifest.name}`}
@@ -1122,7 +1125,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                       size="xs"
                       onClick={() => {
                         onClose()
-                        onOpenSettings('general', false)
+                        onOpenSettings('shortcuts', false)
                       }}
                     >
                       自定义热键
@@ -1136,7 +1139,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                     .map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-subtle/60 border border-separator/50 text-caption"
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sidebar border border-separator text-caption"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span

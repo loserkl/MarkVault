@@ -103,6 +103,14 @@ export class NetworkGuard {
   private totalErrors = 0
   private entries: NetworkAuditEntry[] = []
   private uniqueHostSet = new Set<string>()
+  private addUniqueHost(host: string): void {
+    if (this.uniqueHostSet.has(host)) return
+    if (this.uniqueHostSet.size >= 500) {
+      const oldest = this.uniqueHostSet.values().next().value
+      if (oldest !== undefined) this.uniqueHostSet.delete(oldest)
+    }
+    this.uniqueHostSet.add(host)
+  }
   private listeners = new Set<AuditListener>()
   // Reference-counted URLs currently handled by wrapFetch() on net.fetch so defaultSession doesn't double-log
   private managedInFlight = new Map<string, number>()
@@ -185,14 +193,14 @@ export class NetworkGuard {
     if (params.outcome === 'allowed') {
       this.totalAllowed++
       if (host && host !== '(unknown)' && host !== '(invalid-url)') {
-        this.uniqueHostSet.add(host)
+        this.addUniqueHost(host)
       }
     } else if (params.outcome === 'blocked-offline') {
       this.totalBlocked++
     } else {
       this.totalErrors++
       if (host && host !== '(unknown)' && host !== '(invalid-url)') {
-        this.uniqueHostSet.add(host)
+        this.addUniqueHost(host)
       }
     }
 

@@ -3,7 +3,7 @@ import { CloseButton } from '../../ui'
 import { Checkbox } from '../../ui'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Copy, Link2 } from 'lucide-react'
+import { Copy, FileText, Link2 } from 'lucide-react'
 import type { Folder, Note, NoteSummary, ReminderItem, Tag } from '@shared/types'
 import { formatRelativeTime, formatDateTime } from '../../utils/format'
 import { buildFolderHierarchy } from '../../utils/folders'
@@ -12,11 +12,12 @@ import { extractWikiLinks } from '../../utils/wikiLinks'
 import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import { readingMinutes } from '../../utils/reading'
 import { usePref } from '../../utils/prefs'
-import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, Tooltip, useDelayedLoading, useToast } from '../../ui'
+import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, TextField, Tooltip, useDelayedLoading, useToast } from '../../ui'
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
 import type { SectionMoveDirection } from '../../utils/sectionMove'
 
 interface InspectorProps {
+  open?: boolean
   note: Note | null
   folders: Folder[]
   tags: Tag[]
@@ -43,7 +44,7 @@ interface InspectorProps {
   ai?: ReactNode
 }
 
-function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLink }: Pick<InspectorProps, 'note' | 'backlinks' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink'>) {
+function LinkList({ open = true, note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLink }: Pick<InspectorProps, 'open' | 'note' | 'backlinks' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink'>) {
   const links = useMemo(() => extractWikiLinks(note?.contentMd ?? ''), [note?.contentMd])
   const linkKey = useMemo(() => links.map((l) => l.title).join('\0'), [links])
   const linksRef = useRef(links)
@@ -51,6 +52,7 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
   const [targets, setTargets] = useState<Record<string, NoteSummary | null | 'error'>>({})
   const toast = useToast()
   useEffect(() => {
+    if (!open) return
     let current = true
     const list = linksRef.current
     if (list.length === 0) {
@@ -72,42 +74,57 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
       current = false
       window.clearTimeout(timer)
     }
-  }, [linkKey, note?.id])
+  }, [open, linkKey, note?.id])
+
+  const hasAny = links.length > 0 || backlinks.length > 0
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-body">
-      <section>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h3 className="font-semibold">反向链接 <span className="text-tertiary">{backlinks.length}</span></h3>
-          {note && onCopyWikiLink && <IconButton label="复制当前笔记双链" onClick={() => onCopyWikiLink(note.title)}><Copy size={14} /></IconButton>}
-        </div>
-        <div className="space-y-1.5">
-          {backlinks.map((item) => (
-            <button key={item.id} type="button" className="mv-card mv-keyboard-focus block w-full p-2.5 text-left hover:border-accent" onClick={() => onSelectNote(item.id)}>
-              <strong className="block truncate">{item.title}</strong>
-              <span className="block truncate text-caption text-tertiary">{item.summary || '打开笔记'}</span>
-              <span className="text-caption text-tertiary">{formatRelativeTime(item.updatedAt)}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-      <section>
-        <h3 className="mb-2 font-semibold">出链 <span className="text-tertiary">{links.length}</span></h3>
-        <div className="space-y-1.5">
-          {links.map((link) => {
-            const target = targets[link.title]
-            return <button data-composite-row key={link.title} type="button" className="mv-keyboard-focus flex w-full items-center gap-2 rounded-lg bg-subtle px-2.5 py-2 text-left hover:bg-subtle-hover" disabled={target === undefined || target === 'error'}
-              onClick={() => target && target !== 'error' && !link.heading ? onSelectNote(target.id) : void onOpenWikiLink(link.title).catch((error) => toast({ kind: 'error', message: `打开链接失败：${String(error)}，请重试` }))}>
-              <Link2 size={14} className="shrink-0 text-accent" />
-              <span className={`min-w-0 flex-1 truncate ${target === null ? 'italic text-tertiary' : ''}`}>{link.alias || formatWikiLinkDisplay(link.title)}</span>
-              {target === null && <span className="text-caption text-tertiary">未创建</span>}
-              {target === undefined && <span className="text-caption text-tertiary">查询中</span>}
-              {target === 'error' && <span className="text-caption text-danger">查询失败</span>}
-            </button>
-          })}
-        </div>
-      </section>
-      {!links.length && !backlinks.length && <EmptyState compact icon={<Link2 size={28} />} title="暂无笔记链接" description="输入 [[ 可以链接到其他笔记" />}
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto mv-thin-scroll p-3 text-body">
+      {hasAny ? (
+        <>
+          <section>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h3 className="text-caption font-semibold text-secondary">反向链接 <span className="text-tertiary tabular-nums">{backlinks.length}</span></h3>
+              {note && onCopyWikiLink && <IconButton size="xs" label="复制当前笔记双链" onClick={() => onCopyWikiLink(note.title)}><Copy size={14} strokeWidth={1.75} /></IconButton>}
+            </div>
+            {backlinks.length > 0 ? (
+              <div className="space-y-1.5">
+                {backlinks.map((item) => (
+                  <button key={item.id} type="button" className="mv-card mv-keyboard-focus block w-full p-2.5 text-left hover:border-accent" onClick={() => onSelectNote(item.id)}>
+                    <strong className="block truncate">{item.title}</strong>
+                    <span className="block truncate text-caption text-tertiary">{item.summary || '打开笔记'}</span>
+                    <span className="text-caption text-tertiary tabular-nums">{formatRelativeTime(item.updatedAt)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-caption text-tertiary">暂无其他笔记引用此篇</p>
+            )}
+          </section>
+          <section>
+            <h3 className="mb-2 text-caption font-semibold text-secondary">出链 <span className="text-tertiary tabular-nums">{links.length}</span></h3>
+            {links.length > 0 ? (
+              <div className="space-y-1.5">
+                {links.map((link) => {
+                  const target = targets[link.title]
+                  return <button data-composite-row key={link.title} type="button" className="mv-keyboard-focus flex w-full items-center gap-2 rounded-lg bg-subtle px-2.5 py-2 text-left hover:bg-subtle-hover" disabled={target === undefined || target === 'error'}
+                    onClick={() => target && target !== 'error' && !link.heading ? onSelectNote(target.id) : void onOpenWikiLink(link.title).catch((error) => toast({ kind: 'error', message: `打开链接失败：${String(error)}，请重试` }))}>
+                    <Link2 size={14} strokeWidth={1.75} className="shrink-0 text-accent" />
+                    <span className={`min-w-0 flex-1 truncate ${target === null ? 'italic text-tertiary' : ''}`}>{link.alias || formatWikiLinkDisplay(link.title)}</span>
+                    {target === null && <span className="text-caption text-tertiary">未创建</span>}
+                    {target === undefined && <span className="text-caption text-tertiary">查询中</span>}
+                    {target === 'error' && <span className="text-caption text-danger">查询失败</span>}
+                  </button>
+                })}
+              </div>
+            ) : (
+              <p className="text-caption text-tertiary">当前笔记未引用其他笔记</p>
+            )}
+          </section>
+        </>
+      ) : (
+        <EmptyState compact icon={<Link2 size={28} strokeWidth={1.75} />} title="暂无笔记链接" description="输入 [[ 可以链接到其他笔记" />
+      )}
     </div>
   )
 }
@@ -116,7 +133,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[74px] shrink-0 whitespace-nowrap pt-0.5 text-caption leading-5 text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
 }
 
-function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'canMoveSections' | 'backlinks' | 'onJumpHeading' | 'onMoveSection' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onClose' | 'ai'> & { note: Note }) {
+function NoteInfo({ open = true, note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'canMoveSections' | 'backlinks' | 'onJumpHeading' | 'onMoveSection' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onClose' | 'ai'> & { note: Note }) {
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [loading, setLoading] = useState(true)
   const [tagName, setTagName] = useState('')
@@ -128,6 +145,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
     ...buildFolderHierarchy(folders).map(({ folder, pathLabel }) => ({ value: folder.id, label: pathLabel }))
   ], [folders])
   useEffect(() => {
+    if (!open) return
     let current = true
     const reload = async () => {
       try {
@@ -144,7 +162,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
     void reload()
     const stop = window.api.onRemindersChanged(reload)
     return () => { current = false; stop() }
-  }, [note.id, toast])
+  }, [open, note.id, toast])
 
   const attempt = async (operation: () => Promise<unknown>) => {
     try { await operation() } catch (error) {
@@ -154,12 +172,12 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
   const percent = goal ? Math.min(100, Math.round(note.wordCount / goal * 100)) : 0
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-2">
+    <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll p-3">
       <InfoRow label="创建时间">{formatDateTime(note.createdAt)}</InfoRow>
       <InfoRow label="修改时间"><Tooltip label={formatDateTime(note.updatedAt)}><span>{formatRelativeTime(note.updatedAt)}</span></Tooltip></InfoRow>
       <InfoRow label="设备">{note.updatedBy || '—'}</InfoRow>
       <InfoRow label="字数 / 阅读">{note.wordCount.toLocaleString()} 字 · 约 {readingMinutes(note.wordCount)} 分钟</InfoRow>
-      <InfoRow label="版本">{note.revision} · <Button variant="link" size="sm" onClick={onOpenHistory}>历史版本</Button></InfoRow>
+      <InfoRow label="版本">{note.revision} · <Button variant="link" size="xs" className="text-caption" onClick={onOpenHistory}>历史版本</Button></InfoRow>
       <div className="my-2 border-t border-separator" />
       <InfoRow label="文件夹">
         {note.isDeleted ? folderOptions.find((option) => option.value === note.folderId)?.label || '根目录' :
@@ -170,15 +188,17 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
           {note.tags.map((tag) => <TagPill key={tag.id} tag={tag} onRemove={note.isDeleted ? undefined : () => void attempt(() => onRemoveTag(note.id, tag.id))} />)}
         </div>
         {!note.isDeleted && (
-          <form className="mt-1.5 flex gap-1" onSubmit={(event) => {
+          <form className="mt-2 flex items-center gap-1.5" onSubmit={(event) => {
             event.preventDefault()
             const name = tagName.trim()
             if (!name) return
             void attempt(async () => { await onAddTag(note.id, name); setTagName('') })
           }}>
-            <input className="h-6 min-w-0 w-full rounded-md bg-subtle border border-transparent focus:border-accent px-2 text-caption text-primary placeholder:text-tertiary outline-none focus:ring-2 focus:ring-accent/20" aria-label="添加标签" value={tagName} placeholder="添加标签" list="mv-inspector-tags" onChange={(event) => setTagName(event.target.value)} />
+            <div className="min-w-0 flex-1">
+              <TextField controlSize="sm" aria-label="添加标签" value={tagName} placeholder="添加标签" list="mv-inspector-tags" onChange={(event) => setTagName(event.target.value)} />
+            </div>
             <datalist id="mv-inspector-tags">{tags.filter((tag) => !note.tags.some((item) => item.id === tag.id)).map((tag) => <option key={tag.id} value={tag.name} />)}</datalist>
-            <Button type="submit" size="xs" variant="secondary" disabled={!tagName.trim()}>添加</Button>
+            <Button type="submit" size="sm" variant="secondary" disabled={!tagName.trim()}>添加</Button>
           </form>
         )}
       </InfoRow>
@@ -194,12 +214,12 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
                 throw error
               }
             })
-          }} /><span className="min-w-0 flex-1"><span className="block truncate">{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatDateTime(item.remindAt) : '无具体时间'}</span></span>
+          }} /><span className="min-w-0 flex-1"><span className={`block truncate ${item.isDone ? 'line-through text-tertiary' : ''}`}>{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatDateTime(item.remindAt) : '无具体时间'}</span></span>
         </label>)}
-        {!note.isDeleted && onOpenReminder && <Button variant="link" size="xs" onClick={onOpenReminder}>+ 为此笔记设提醒</Button>}
+        {!note.isDeleted && onOpenReminder && <Button variant="link" size="xs" className="text-caption" onClick={onOpenReminder}>+ 为此笔记设提醒</Button>}
       </InfoRow>
       <InfoRow label="写作目标">
-        <input type="number" min={1} step={1} className="mv-pref-input w-full" aria-label="目标字数" placeholder="无目标" value={goal || ''} onChange={(event) => {
+        <TextField type="number" controlSize="sm" min={1} step={1} aria-label="目标字数" placeholder="无目标" value={goal || ''} onChange={(event) => {
           const value = Number(event.target.value)
           if (Number.isSafeInteger(value) && value >= 0) setGoal(value)
         }} />
@@ -229,17 +249,17 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
   }, [tab])
   return (
     <aside ref={ref} onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
-      <div className="flex h-[var(--mv-tab-height)] shrink-0 items-center gap-2 border-b border-separator px-2.5 bg-chrome/60">
+      <div className="flex h-[var(--mv-tab-height)] shrink-0 items-center gap-2 border-b border-separator px-2.5 bg-chrome">
         <SegmentedControl size="sm" label="检查器" fullWidth value={tab} onChange={setTab} className="min-w-0 flex-1"
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
-        <CloseButton label="收起检查器" className="w-6 h-6" onClick={props.onClose} />
+        <CloseButton size="xs" label="收起检查器" onClick={props.onClose} />
       </div>
       {tab === 'outline' && <OutlinePanel embedded noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
         canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
         onMoveSection={props.onMoveSection} />}
       {tab === 'links' && <LinkList {...props} />}
-      {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
+      {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<FileText size={28} strokeWidth={1.75} />} title="打开笔记查看信息" />)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}
     </aside>
   )

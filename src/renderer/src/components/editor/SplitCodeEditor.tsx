@@ -106,6 +106,8 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
     aiRecipeRef.current = onAiRecipe
     const noteIdRef = useRef(note.id)
     noteIdRef.current = note.id
+    const noteContentRef = useRef(note.contentMd)
+    noteContentRef.current = note.contentMd
     const noteDeletedRef = useRef(note.isDeleted)
     noteDeletedRef.current = note.isDeleted
     const onOpenSnippetPickerRef = useRef(onOpenSnippetPicker)
@@ -375,7 +377,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
             effects: EditorView.scrollIntoView(line.from, { y: 'start' })
           })
         },
-        getMarkdown: () => viewRef.current?.state.doc.toString() ?? note.contentMd,
+        getMarkdown: () => viewRef.current?.state.doc.toString() ?? noteContentRef.current,
         captureCursorAnchor: () => {
           const view = viewRef.current
           if (!view) return null
@@ -449,7 +451,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
         insertOrUpdateToc: (mode, replaceFrom, replaceTo) =>
           runSplitTocRef.current(mode, replaceFrom, replaceTo)
       }),
-      [note.contentMd]
+      []
     )
 
     return (

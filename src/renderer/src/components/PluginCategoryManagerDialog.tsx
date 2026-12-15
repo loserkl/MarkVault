@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Check, FolderPlus, Pencil, Plus, Tag, Trash2, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCustomCategory } from '@shared/types'
-import { Button, IconButton, SearchField, Sheet, useToast } from '../ui'
+import { Button, EmptyState, IconButton, SearchField, Sheet, TextField, useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
 
 interface PluginCategoryManagerDialogProps {
@@ -177,36 +177,36 @@ export const PluginCategoryManagerDialog: React.FC<PluginCategoryManagerDialogPr
             void handleCreate()
           }}
         >
-          <input
-            type="text"
-            value={newName}
-            maxLength={20}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="输入新分类名，如：日常办公、内部系统、本地网页…"
-            className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
-          />
+          <div className="flex-1 min-w-0">
+            <TextField
+              controlSize="sm"
+              value={newName}
+              maxLength={20}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="输入新分类名，如：日常办公、内部系统、本地网页…"
+            />
+          </div>
           <Button
             type="submit"
             variant="primary"
             size="sm"
             disabled={!newName.trim() || busy}
-            icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+            icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
           >
             新建分类
           </Button>
         </form>
 
         {categories.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-separator p-8 text-center space-y-2 text-secondary">
-            <FolderPlus className="w-6 h-6 mx-auto text-tertiary" strokeWidth={1.75} />
-            <p className="text-body font-medium text-primary">还没有自定义分类</p>
-            <p className="text-caption text-tertiary">
-              在上方输入名称创建第一个分组，例如「ERP / 内部系统」「常用高频」「本地工具」
-            </p>
-          </div>
+          <EmptyState
+            compact
+            icon={<FolderPlus className="w-6 h-6" strokeWidth={1.75} />}
+            title="还没有自定义分类"
+            description="在上方输入名称创建第一个分组，例如「ERP / 内部系统」「常用高频」「本地工具」"
+          />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-[210px_1fr] gap-3 min-h-[260px] flex-1 overflow-hidden">
-            <div className="rounded-lg border border-separator bg-list/40 dark:bg-sidebar/30 p-2 overflow-y-auto mv-thin-scroll space-y-1">
+            <div className="rounded-xl border border-separator bg-sidebar p-2 overflow-y-auto mv-thin-scroll space-y-1">
               {categories.map((cat) => {
                 const count = plugins.filter((p) => p.enabled && p.customCategories?.includes(cat.id)).length
                 const isSelected = selectedCategory?.id === cat.id

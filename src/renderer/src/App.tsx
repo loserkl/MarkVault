@@ -3934,48 +3934,50 @@ export default function App() {
         onDismiss={handleDismissImportProgress}
       />
 
-      <NoteLockPasswordModal
-        open={lockModalState.open}
-        mode={lockModalState.mode}
-        currentHint={lockStatus.hint}
-        lockedNoteCount={lockStatus.lockedNoteCount}
-        onClose={() => setLockModalState((s) => ({ ...s, open: false, pendingNoteId: null }))}
-        onSetup={async (password, hint) => {
-          const status = await window.api.setupLockPassword(password, hint)
-          setLockStatus(status)
-          const targetId = lockModalState.pendingNoteId
-          if (targetId) {
-            await applyNoteLock(targetId, true)
-          } else {
-            toast({ kind: 'success', message: '已设置笔记锁密码' })
-          }
-        }}
-        onChange={async (oldPassword, newPassword, hint) => {
-          const res = await window.api.changeLockPassword(oldPassword, newPassword, hint)
-          setLockStatus(res.status)
-          if (res.ok) toast({ kind: 'success', message: '锁密码已更新' })
-          return res.ok
-        }}
-        onClear={async (password) => {
-          if (!(await flushPendingSave())) return false
-          const res = await window.api.clearLockPassword(password)
-          setLockStatus(res.status)
-          if (res.ok) {
-            setOpenTabs((prev) => prev.map((t) => ({ ...t, isLocked: false })))
-            await refreshVaultLists()
-            const curr = activeNoteRef.current
-            if (curr) {
-              const fresh = await window.api.getNote(curr.id)
-              if (fresh && activeNoteRef.current?.id === curr.id) setActiveNote(fresh)
+      <LazyPresence open={lockModalState.open}>
+        <NoteLockPasswordModal
+          open={lockModalState.open}
+          mode={lockModalState.mode}
+          currentHint={lockStatus.hint}
+          lockedNoteCount={lockStatus.lockedNoteCount}
+          onClose={() => setLockModalState((s) => ({ ...s, open: false, pendingNoteId: null }))}
+          onSetup={async (password, hint) => {
+            const status = await window.api.setupLockPassword(password, hint)
+            setLockStatus(status)
+            const targetId = lockModalState.pendingNoteId
+            if (targetId) {
+              await applyNoteLock(targetId, true)
+            } else {
+              toast({ kind: 'success', message: '已设置笔记锁密码' })
             }
-            toast({
-              kind: 'success',
-              message: res.unlockedNotes > 0 ? `已关闭笔记锁并解锁 ${res.unlockedNotes} 篇笔记` : '已关闭笔记锁'
-            })
-          }
-          return res.ok
-        }}
-      />
+          }}
+          onChange={async (oldPassword, newPassword, hint) => {
+            const res = await window.api.changeLockPassword(oldPassword, newPassword, hint)
+            setLockStatus(res.status)
+            if (res.ok) toast({ kind: 'success', message: '锁密码已更新' })
+            return res.ok
+          }}
+          onClear={async (password) => {
+            if (!(await flushPendingSave())) return false
+            const res = await window.api.clearLockPassword(password)
+            setLockStatus(res.status)
+            if (res.ok) {
+              setOpenTabs((prev) => prev.map((t) => ({ ...t, isLocked: false })))
+              await refreshVaultLists()
+              const curr = activeNoteRef.current
+              if (curr) {
+                const fresh = await window.api.getNote(curr.id)
+                if (fresh && activeNoteRef.current?.id === curr.id) setActiveNote(fresh)
+              }
+              toast({
+                kind: 'success',
+                message: res.unlockedNotes > 0 ? `已关闭笔记锁并解锁 ${res.unlockedNotes} 篇笔记` : '已关闭笔记锁'
+              })
+            }
+            return res.ok
+          }}
+        />
+      </LazyPresence>
 
       {globalDragOver && (
         <div className="fixed inset-0 z-confirm bg-overlay flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">

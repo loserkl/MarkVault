@@ -136,6 +136,15 @@ export function useModalResize({
     }
   }, [])
 
+  const activeDragCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.()
+      activeDragCleanupRef.current = null
+    }
+  }, [])
+
   const resetSize = useCallback(() => {
     setCustomRect(null)
     writeStoredModalSize(storageKey, null)
@@ -193,7 +202,7 @@ export function useModalResize({
         })
       }
 
-      const onUp = () => {
+      const cleanupDrag = () => {
         if (rafId !== null) {
           cancelAnimationFrame(rafId)
           rafId = null
@@ -202,6 +211,13 @@ export function useModalResize({
         window.removeEventListener('mouseup', onUp)
         document.body.classList.remove('mv-modal-resizing')
         document.body.style.cursor = ''
+        if (activeDragCleanupRef.current === cleanupDrag) {
+          activeDragCleanupRef.current = null
+        }
+      }
+
+      const onUp = () => {
+        cleanupDrag()
         setCustomRect(latest)
         setResizing(false)
         writeStoredModalSize(storageKey, { width: latest.width, height: latest.height })
@@ -215,6 +231,8 @@ export function useModalResize({
         }, 120)
       }
 
+      activeDragCleanupRef.current?.()
+      activeDragCleanupRef.current = cleanupDrag
       window.addEventListener('mousemove', onMove)
       window.addEventListener('mouseup', onUp)
     },

@@ -78,12 +78,12 @@
   min-width: 32px;
 }
 
-*:hover::-webkit-scrollbar-thumb {
+:is(.overflow-y-auto, .overflow-auto, .overflow-x-auto, .cm-scroller, .mv-rich-scroll, .mv-preview-scroll, .mv-home-scroll, .mv-library-list, .mv-settings-scroll):hover::-webkit-scrollbar-thumb {
   background-color: var(--mv-scrollbar-thumb-hover);
   border-width: 4px;
 }
 
-*:hover::-webkit-scrollbar-thumb:hover,
+:is(.overflow-y-auto, .overflow-auto, .overflow-x-auto, .cm-scroller, .mv-rich-scroll, .mv-preview-scroll, .mv-home-scroll, .mv-library-list, .mv-settings-scroll):hover::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:active {
   background-color: var(--mv-scrollbar-thumb-active);
@@ -217,6 +217,7 @@
   font-family: var(--mv-font-mono);
   padding: 24px 24px 140px 10px;
   overflow: auto;
+  contain: layout style paint;
 }
 
 .cm-editor .cm-gutters {

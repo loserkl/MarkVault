@@ -188,8 +188,7 @@
     background-color 110ms var(--mv-ease-out),
     border-color 110ms var(--mv-ease-out),
     opacity 110ms var(--mv-ease-out),
-    transform 140ms var(--mv-ease-apple),
-    box-shadow 140ms var(--mv-ease-out);
+    transform 140ms var(--mv-ease-apple);
 }
 .mv-button:enabled:active { transform: scale(0.978); }
 :is(.mv-icon-button, .mv-tab-close):enabled:active { transform: scale(0.935); }

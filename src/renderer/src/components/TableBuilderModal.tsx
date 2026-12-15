@@ -142,6 +142,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <SegmentedControl
+            size="sm"
             label="表格视图"
             value={view}
             options={[{ value: 'edit', label: '编辑' }, { value: 'preview', label: '预览' }, { value: 'markdown', label: 'Markdown' }]}
@@ -149,16 +150,17 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
           />
           {view === 'edit' && (
             <div role="group" aria-label="表格结构" className="flex items-center gap-2">
-              <Button variant="secondary" icon={<Plus strokeWidth={1.75} />} onClick={addRow}>增加一行</Button>
-              <Button variant="secondary" icon={<Plus strokeWidth={1.75} />} onClick={addColumn}>增加一列</Button>
+              <Button size="sm" variant="secondary" icon={<Plus strokeWidth={1.75} />} onClick={addRow}>增加一行</Button>
+              <Button size="sm" variant="secondary" icon={<Plus strokeWidth={1.75} />} onClick={addColumn}>增加一列</Button>
             </div>
           )}
         </div>
         {view === 'edit' && (
-          <div role="group" aria-label="布局设置" className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 rounded-md border border-separator bg-sidebar/40 px-3 py-2">
+          <div role="group" aria-label="布局设置" className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-separator bg-sidebar px-3 py-2">
             <div className="flex items-center gap-2">
               <span className="shrink-0 whitespace-nowrap text-footnote text-secondary">表格位置</span>
               <SegmentedControl
+                size="sm"
                 label="表格位置"
                 value={position ?? 'auto'}
                 options={[{ value: 'auto', label: '自动' }, { value: 'left', label: '靠左' }, { value: 'center', label: '居中' }, { value: 'right', label: '靠右' }]}
@@ -180,13 +182,13 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
                 }))}
               />
             </div>
-            <Button variant="plain" className="ml-auto" disabled={!hasWidths} onClick={() => setDraft((current) => ({
+            <Button size="sm" variant="plain" className="ml-auto" disabled={!hasWidths} onClick={() => setDraft((current) => ({
               ...current,
               columns: current.columns.map((column) => ({ ...column, width: '' }))
             }))}>恢复自动列宽</Button>
           </div>
         )}
-        <div className="flex-1 min-h-0 overflow-auto rounded-md border border-separator-strong">
+        <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll rounded-lg border border-separator-strong">
           {view === 'edit' && (
             <table
               aria-label="表格单元格"

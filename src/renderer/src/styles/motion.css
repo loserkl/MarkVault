@@ -271,12 +271,7 @@
 }
 
 body:not(.mv-modal-resizing) .mv-sheet-maximizable {
-  transition:
-    width 210ms var(--mv-ease-apple),
-    height 210ms var(--mv-ease-apple),
-    max-width 210ms var(--mv-ease-apple),
-    max-height 210ms var(--mv-ease-apple),
-    border-radius 210ms var(--mv-ease-apple);
+  transition: border-radius 160ms var(--mv-ease-out);
 }
 
 /* Keep both pages mounted and switch their painted surfaces in the same frame. */

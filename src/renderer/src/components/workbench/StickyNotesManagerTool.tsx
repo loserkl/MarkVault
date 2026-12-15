@@ -58,7 +58,7 @@ export default function StickyNotesManagerTool(tool: WorkbenchToolProps) {
   const rows = state.notes.filter(n => inGroup(n, filter) && (!keyword || n.text.toLowerCase().includes(keyword)))
   const active = state.notes.find(n => n.id === menu?.id)
   const create = () => void act({ type: 'new', theme })
-  return <WorkbenchLayout {...tool} title="桌面便签" icon={<Paper size={16} />}
+  return <WorkbenchLayout {...tool} title="桌面便签" icon={<Paper size={16} strokeWidth={1.75} />}
     onFind={() => search.current?.focus()} onPrimary={create}
     toolbar={<>
       <SearchField data-initial-focus ref={search} controlSize="sm" className="min-w-[140px] flex-1"
@@ -68,17 +68,19 @@ export default function StickyNotesManagerTool(tool: WorkbenchToolProps) {
           <IconButton size="xs" key={value} label={names[index]} aria-pressed={value === theme} onClick={() => setTheme(value)}>
             <span className="mv-sticky-dot" data-sticky-theme={value} data-current={value === theme} />
           </IconButton>)}
-        <Button variant="primary" icon={<Plus size={14} />} onClick={create}>新建便签</Button>
+        <Button size="sm" variant="primary" icon={<Plus size={14} strokeWidth={1.75} />} onClick={create}>新建便签</Button>
       </div>
     </>}
-    statusBar={<>
-      <Switch ariaLabel="启动时恢复桌面便签" checked={state.restore} onChange={enabled => void act({ type: 'restore', enabled })} />
-      <span>启动时恢复桌面便签</span>
-    </>}
+    statusBar={
+      <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+        <Switch ariaLabel="启动时恢复桌面便签" checked={state.restore} onChange={enabled => void act({ type: 'restore', enabled })} />
+        <span>启动时恢复桌面便签</span>
+      </label>
+    }
     actions={<>
-      <Button size="sm" variant="plain" disabled={!opened.size} icon={<Eye size={14} />} onClick={() => void act({ type: 'show' })}>全部显示</Button>
-      <Button size="sm" variant="plain" disabled={!opened.size} icon={<EyeOff size={14} />} onClick={() => void act({ type: 'hide' })}>全部隐藏</Button>
-      <Button size="sm" disabled={!opened.size} icon={<LayoutGrid size={14} />} onClick={() => void act({ type: 'arrange' })}>整齐排列</Button>
+      <Button size="sm" variant="plain" disabled={!opened.size} icon={<Eye size={14} strokeWidth={1.75} />} onClick={() => void act({ type: 'show' })}>全部显示</Button>
+      <Button size="sm" variant="plain" disabled={!opened.size} icon={<EyeOff size={14} strokeWidth={1.75} />} onClick={() => void act({ type: 'hide' })}>全部隐藏</Button>
+      <Button size="sm" disabled={!opened.size} icon={<LayoutGrid size={14} strokeWidth={1.75} />} onClick={() => void act({ type: 'arrange' })}>整齐排列</Button>
     </>}>
     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
       {groups.map(label => <FilterChip key={label} active={label === filter} count={state.notes.filter(n => inGroup(n, label)).length}
@@ -104,11 +106,11 @@ export default function StickyNotesManagerTool(tool: WorkbenchToolProps) {
             <span className="mv-sticky-dot mr-1" />
             <span>{note.deleted ? '回收站' : open ? '打开中' : note.archived ? '已归档' : '未打开'}</span>
             <span className="flex-1" />
-            {note.pinned && <Pin size={12} className="fill-current" />}
+            {note.pinned && <Pin size={12} strokeWidth={1.75} className="fill-current" />}
             <IconButton size="xs" label="更多操作" nativeTooltip onClick={e => {
               const rect = e.currentTarget.getBoundingClientRect()
               setMenu({ id: note.id, x: rect.right, y: rect.bottom })
-            }}><Ellipsis size={15} /></IconButton>
+            }}><Ellipsis size={15} strokeWidth={1.75} /></IconButton>
           </header>
           <button type="button" data-composite-row className="min-h-20 flex-1 text-left text-body leading-relaxed" onClick={pick}
             aria-label={(note.deleted ? '恢复便签 ' : '打开便签 ') + note.text.slice(0, 28)}>

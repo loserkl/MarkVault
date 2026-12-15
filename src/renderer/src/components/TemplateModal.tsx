@@ -1,10 +1,9 @@
 import { PAGE_GUIDES } from '../data/pageGuides'
-import { IconButton } from '../ui'
 import React, { useEffect, useMemo, useState } from 'react'
-import { Sparkles, Bookmark, Search, FilePlus2, CornerDownLeft, X } from 'lucide-react'
+import { Sparkles, Bookmark, FilePlus2, CornerDownLeft } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { getNoteTemplates, type NoteTemplate } from '../data/templates'
-import { Button, Sheet } from '../ui'
+import { Button, EmptyState, SearchField, Sheet, TagPill } from '../ui'
 
 interface TemplateModalProps {
   open: boolean
@@ -298,7 +297,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
     }
 
     return (
-      <div className="h-[116px] w-full rounded-xl bg-window border border-separator/90 overflow-hidden flex flex-col transition-colors duration-[var(--mv-dur-base)] group-hover:border-separator-strong">
+      <div className="h-[116px] w-full rounded-lg bg-window border border-separator overflow-hidden flex flex-col transition-colors duration-[var(--mv-dur-base)] group-hover:border-separator-strong">
         {/* Miniature Satin macOS Window Chrome */}
         <div className="h-[18px] px-2.5 py-1 border-b border-separator/70 bg-sidebar/90 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1">
@@ -443,50 +442,42 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
           })}
         </div>
 
-        <div className="relative w-44 sm:w-52 shrink-0 my-1.5">
-          <Search
-            className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            strokeWidth={1.75}
-          />
-          <input
-            type="text"
+        <div className="w-44 sm:w-52 shrink-0 my-1.5">
+          <SearchField
+            controlSize="sm"
+            aria-label="筛选模板"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onValueChange={setSearchQuery}
             placeholder="筛选模板…"
-            className="w-full h-7 pl-8 pr-7 rounded-lg bg-subtle/80 border border-separator focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
           />
-          {searchQuery && (
-            <IconButton size="xs"
-              type="button"
-              label="清空模板搜索"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2"
-            >
-              <X className="w-3 h-3" strokeWidth={2} />
-            </IconButton>
-          )}
         </div>
       </div>
 
       {/* 2-Pane Showcase: Template Cards Grid + Live Markdown Preview */}
-      <div className="flex flex-1 min-h-0 flex-col lg:flex-row min-h-[420px] bg-list overflow-hidden">
+      <div className="flex flex-1 min-h-0 flex-col md:flex-row bg-window overflow-hidden">
         <div
           key={`${activeCategory}:${searchQuery}`}
           className="flex-1 min-w-0 p-4 overflow-y-auto mv-thin-scroll"
         >
           {visibleTemplates.length === 0 ? (
-            <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-footnote text-tertiary gap-1.5">
-              <span>未找到匹配「{searchQuery}」的模板</span>
-              <Button variant="link" size="xs"
-                type="button"
-                onClick={() => {
-                  setSearchQuery('')
-                  setActiveCategory('全部')
-                }}
-              >
-                查看全部模板
-              </Button>
-            </div>
+            <EmptyState
+              compact
+              icon={<Sparkles className="w-6 h-6" strokeWidth={1.75} />}
+              title={`未找到匹配「${searchQuery}」的模板`}
+              actions={
+                <Button
+                  variant="link"
+                  size="xs"
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('')
+                    setActiveCategory('全部')
+                  }}
+                >
+                  查看全部模板
+                </Button>
+              }
+            />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mv-stagger">
               {visibleTemplates.map((tpl) => {
@@ -532,8 +523,8 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
 
         {/* Right Preview & Action Pane */}
         {selectedTemplate && (
-          <aside className="w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-separator bg-window flex flex-col">
-            <div className="px-4 py-3 border-b border-separator/80 space-y-1.5 shrink-0">
+          <aside className="w-full md:w-[320px] shrink-0 border-t md:border-t-0 md:border-l border-separator bg-window flex flex-col">
+            <div className="px-4 py-3 border-b border-hairline space-y-1.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-body font-semibold text-primary truncate">
                   {selectedTemplate.name}
@@ -548,18 +539,13 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
               {selectedTemplate.tags.length > 0 && (
                 <div className="flex items-center flex-wrap gap-1 pt-0.5">
                   {selectedTemplate.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="px-1.5 py-0.5 rounded-sm bg-subtle border border-separator/70 text-caption text-secondary"
-                    >
-                      #{tag}
-                    </span>
+                    <TagPill key={tag} tag={{ name: tag }} />
                   ))}
                 </div>
               )}
             </div>
 
-            <div className="flex-1 min-h-[160px] overflow-y-auto mv-thin-scroll p-4 bg-sidebar/40">
+            <div className="flex-1 min-h-[160px] overflow-y-auto mv-thin-scroll p-4 bg-sidebar">
               <div className="text-caption font-medium text-tertiary uppercase tracking-wider mb-2">
                 Markdown 结构预览
               </div>

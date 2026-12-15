@@ -47,6 +47,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   const [insights, setInsights] = useState<VaultInsights | null>(null)
   const [selectedDay, setSelectedDay] = useState<HeatmapDay | null>(null)
   const [tasks, setTasks] = useState<NoteTaskItem[]>([])
+  const [tasksLoaded, setTasksLoaded] = useState(false)
   const [includeDoneTasks, setIncludeDoneTasks] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
   const [loading, setLoading] = useState(() => open)
@@ -54,26 +55,22 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   useLayoutEffect(() => {
     if (open) {
       setTab(initialTab)
+      setTasksLoaded(false)
       if (!insights) setLoading(true)
     }
   }, [open, initialTab, insights])
 
-  const loadInsights = useCallback(async () => {
+  const loadHeatmap = useCallback(async () => {
     setLoading(true)
     try {
-      const [ins, taskList] = await Promise.all([
-        window.api.getVaultInsights(112),
-        window.api.listNoteTasks({ includeDone: includeDoneTasks, limit: 300 })
-      ])
+      const ins = await window.api.getVaultInsights(112)
       setInsights(ins)
-      setTasks(taskList)
       if (ins && ins.heatmap.length > 0) {
         setSelectedDay((prev) => {
           if (prev) {
             const fresh = ins.heatmap.find((d) => d.dateKey === prev.dateKey)
             if (fresh) return fresh
           }
-          // Default select latest active day or today
           const latestActive = [...ins.heatmap].reverse().find((d) => d.count > 0)
           return latestActive || ins.heatmap[ins.heatmap.length - 1]
         })
@@ -81,12 +78,28 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
     } finally {
       setLoading(false)
     }
+  }, [])
+
+  const loadTasks = useCallback(async () => {
+    setLoading(true)
+    try {
+      const taskList = await window.api.listNoteTasks({ includeDone: includeDoneTasks, limit: 300 })
+      setTasks(taskList)
+      setTasksLoaded(true)
+    } finally {
+      setLoading(false)
+    }
   }, [includeDoneTasks])
 
   useEffect(() => {
     if (!open) return
-    void loadInsights()
-  }, [open, loadInsights])
+    void loadHeatmap()
+  }, [open, loadHeatmap])
+
+  useEffect(() => {
+    if (!open || tab !== 'tasks') return
+    void loadTasks()
+  }, [open, tab, loadTasks])
 
   const handleToggleTask = async (task: NoteTaskItem) => {
     const updated = await window.api.toggleNoteTaskLine(task.noteId, task.lineIndex)
@@ -95,7 +108,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
     } else {
       onToast(task.checked ? '已标为未完成' : '已完成并同步写回原笔记', 'success')
     }
-    await loadInsights()
+    await Promise.all([loadHeatmap(), loadTasks()])
   }
 
   const handleTurnTaskIntoReminder = async (task: NoteTaskItem) => {
@@ -167,7 +180,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
         />
       }
     >
-      <div className="flex-1 min-h-0 p-5 overflow-y-auto mv-thin-scroll bg-list/40">
+      <div className="flex-1 min-h-0 p-5 overflow-y-auto mv-thin-scroll bg-window">
         <div key={tab} className="space-y-5">
         {tab === 'heatmap' ? (
           !insights ? (
@@ -295,7 +308,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               {insights.topTags.length > 0 && (
                 <div className="p-4 rounded-xl mv-surface-card space-y-2.5">
                   <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
-                    <Hash className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
+                    <Hash className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                     <span>常用标签分布</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -338,7 +351,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               </Button>
             </div>
 
-            {loading && tasks.length === 0 ? (
+            {(!tasksLoaded || loading) && tasks.length === 0 ? (
               <div className="py-12 text-center text-footnote text-tertiary">正在汇总笔记待办…</div>
             ) : groupedTasks.length === 0 ? (
               <EmptyState
@@ -360,7 +373,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                         onOpenNote(group.noteId)
                         onClose()
                       }}
-                      className="w-full px-3.5 py-2 border-b border-separator/80 bg-subtle/40 hover:bg-subtle flex items-center justify-between gap-2 text-left transition-colors"
+                      className="w-full px-3.5 py-2 border-b border-hairline bg-sidebar hover:bg-subtle flex items-center justify-between gap-2 text-left transition-colors"
                     >
                       <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-primary truncate">
                         <FileText className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />

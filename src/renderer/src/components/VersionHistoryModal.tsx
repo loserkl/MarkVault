@@ -238,14 +238,20 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   key={v.id}
                   type="button"
                   onClick={() => setSelectedId(v.id)}
-                  className={`w-full text-left p-2.5 rounded-md border transition-colors ${
+                  className={`w-full text-left p-2.5 rounded-lg border transition-colors ${
                     selected?.id === v.id
-                      ? 'bg-elevated border-accent'
+                      ? 'bg-accent-soft/40 border-accent/40 shadow-xs'
                       : 'border-transparent hover:bg-subtle'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-caption font-medium px-1.5 py-0.5 rounded-sm bg-accent-soft text-accent truncate">
+                    <span
+                      className={`text-caption font-medium px-1.5 py-0.5 rounded-sm truncate ${
+                        idx === 0
+                          ? 'bg-accent-soft text-accent'
+                          : 'bg-subtle text-secondary'
+                      }`}
+                    >
                       {idx === 0 ? '最新 · ' : ''}
                       {v.reason}
                     </span>
@@ -266,7 +272,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
           <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-window overflow-hidden">
             {selected ? (
               <>
-                <div className="px-4 py-3 border-b border-separator flex flex-wrap items-center justify-between gap-2.5 bg-list">
+                <div className="px-4 py-3 border-b border-separator flex flex-wrap items-center justify-between gap-2.5 bg-chrome">
                   <div className="min-w-0 flex-1">
                     <div className="text-body font-semibold text-primary truncate">
                       {selected.title}
@@ -370,7 +376,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                             <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary tabular-nums select-none">
                               {row.oldLineNo ?? ''}
                             </span>
-                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 mr-2 border-r border-hairline text-right text-caption text-tertiary tabular-nums select-none">
                               {row.newLineNo ?? ''}
                             </span>
                             <span className={`w-4 shrink-0 text-center select-none ${signCls}`}>

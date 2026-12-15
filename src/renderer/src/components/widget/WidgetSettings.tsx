@@ -64,7 +64,7 @@ export function WidgetSettings({
         <span className="w-12 shrink-0" aria-hidden="true" />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
-        <Card className="mv-widget-capture space-y-3" title="提醒与通知">
+        <Card className="space-y-3 p-3" title="提醒与通知">
           {notificationRows.map((row) => (
             <label key={row.key} className="flex items-center justify-between gap-2 cursor-pointer select-none">
               <div className="min-w-0 flex-1">
@@ -106,7 +106,7 @@ export function WidgetSettings({
             </Button>
           </div>
         </Card>
-        <Card title="笔记中的待办" className="mv-widget-capture space-y-2.5">
+        <Card title="笔记中的待办" className="space-y-2.5 p-3">
           <div className="space-y-1.5">
             <div className="text-body font-medium">同步范围</div>
             <SegmentedControl<WidgetNoteTaskScope>
@@ -145,7 +145,7 @@ export function WidgetSettings({
             </div>
           )}
         </Card>
-        <Card title="窗口与快捷键" className="mv-widget-capture space-y-3">
+        <Card title="窗口与快捷键" className="space-y-3 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-body shrink-0">默认打开页签</span>
             <DropdownSelect
@@ -218,7 +218,7 @@ export function WidgetSettings({
             </Button>
           </div>
         </Card>
-        <Card title="快捷键" className="mv-widget-capture space-y-2 text-footnote text-secondary">
+        <Card title="快捷键" className="space-y-2 p-3 text-footnote text-secondary">
           {SHORTCUTS.filter((item) => item.group === '小工具').map(({id, label, keys}) => (
             <div key={id} className="flex items-center justify-between gap-2 min-w-0"><span className="truncate">{label}</span><Kbd keys={keys} /></div>
           ))}

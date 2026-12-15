@@ -1021,7 +1021,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       }}
       open={open}
       title="插件中心"
-      icon={<Puzzle className="w-4 h-4 text-accent" strokeWidth={2} />}
+      icon={<Puzzle className="w-4 h-4" strokeWidth={1.75} />}
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
@@ -1136,7 +1136,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   />
                 </div>
                 <Button
-                  size="xs"
+                  size="sm"
                   variant={batchMode ? 'primary' : 'secondary'}
                   icon={<CheckSquare className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => {
@@ -1289,7 +1289,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         </div>
 
                         <div
-                          className="flex items-center justify-between gap-2 -mx-3.5 -mb-3.5 mt-1 px-3.5 py-2.5 bg-chrome/60 border-t border-hairline"
+                          className={`flex items-center justify-between gap-2 -mx-3.5 ${
+                            (editingWebEntry && editingWebEntry.id === manifest.id) ||
+                            (record.officialUpdate && onResolveOfficialUpdate)
+                              ? ''
+                              : '-mb-3.5'
+                          } mt-1 px-3.5 py-2.5 bg-chrome border-t border-hairline`}
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -1538,7 +1543,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <SearchField
                   ref={catalogSearchRef}
                   data-initial-focus={tab === 'catalog' ? '' : undefined}
-                  controlSize="md"
+                  controlSize="sm"
                   value={catalogSearch}
                   onValueChange={setCatalogSearch}
                   placeholder="搜索插件名称、功能或关键词…"

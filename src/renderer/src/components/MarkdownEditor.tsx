@@ -28,6 +28,8 @@ import type {
   Tag
 } from '@shared/types'
 import { CONTENT_ZOOM, usePref } from '../utils/prefs'
+import { shortcut } from '../data/shortcuts'
+import { resolveTagColor } from '../utils/tagColor'
 import { BootSplashReady } from '../utils/bootSplash'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
@@ -765,17 +767,20 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       setOutlineEverOpened(true)
       return
     }
-    if (!outlineEverOpened || aiEverOpened) {
+    if (!outlineEverOpened && !aiEverOpened) {
       return
     }
-    const timer = window.setTimeout(() => {
-      setOutlineEverOpened(false)
-    }, 45_000)
+    const timer = !aiEverOpened
+      ? window.setTimeout(() => {
+          setOutlineEverOpened(false)
+        }, 45_000)
+      : null
     const unsubTrim = window.api.onMemoryTrim?.(() => {
       setOutlineEverOpened(false)
+      setAiEverOpened(false)
     })
     return () => {
-      window.clearTimeout(timer)
+      if (timer !== null) window.clearTimeout(timer)
       unsubTrim?.()
     }
   }, [inspectorOpen, outlineEverOpened, aiEverOpened])
@@ -896,14 +901,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [folders])
 
   const tagPickerOptions = useMemo(() => {
-    if (!addingTag || !note) return [] as Array<{ kind: 'existing' | 'create'; name: string; count?: number }>
+    if (!addingTag || !note) return [] as Array<{ kind: 'existing' | 'create'; name: string; color?: string | null; count?: number }>
     const attachedLower = new Set(note.tags.map((t) => t.name.toLowerCase()))
     const q = tagInput.trim()
     const qLower = q.toLowerCase()
     const matches = allTags
       .filter((t) => !attachedLower.has(t.name.toLowerCase()) && (!qLower || t.name.toLowerCase().includes(qLower)))
       .slice(0, 8)
-      .map((t) => ({ kind: 'existing' as const, name: t.name, count: t.noteCount }))
+      .map((t) => ({ kind: 'existing' as const, name: t.name, color: t.color, count: t.noteCount }))
 
     const exactExists =
       qLower.length > 0 &&
@@ -1575,6 +1580,71 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [lockStatus?.sessionUnlocked]
   )
 
+  const handleCloseInspector = useCallback(() => setInspectorOpen(false), [])
+  const handleToggleFormatBar = useCallback(() => setShowFormatBar((v) => !v), [setShowFormatBar])
+  const handleToggleOutline = useCallback(() => setInspectorOpen((v) => !v), [])
+  const handleToggleTypewriterWithToast = useCallback(() => {
+    setTypewriterMode((v) => {
+      const next = !v
+      onToast(next ? '已开启打字机滚动（输入行保持视野居中）' : '已关闭打字机滚动', 'info')
+      return next
+    })
+  }, [setTypewriterMode, onToast])
+  const handleToggleParagraphFocusWithToast = useCallback(() => {
+    setParagraphFocus((v) => {
+      const next = !v
+      onToast(next ? '已开启段落聚焦（柔化非当前段落）' : '已关闭段落聚焦', 'info')
+      return next
+    })
+  }, [setParagraphFocus, onToast])
+  const handleToggleTypewriterQuiet = useCallback(() => setTypewriterMode((v) => !v), [setTypewriterMode])
+  const handleToggleParagraphFocusQuiet = useCallback(() => setParagraphFocus((v) => !v), [setParagraphFocus])
+  const handleCopyMarkdownCb = useCallback(() => { void handleCopyMarkdown() }, [handleCopyMarkdown])
+  const handleCopyRichTextCb = useCallback((theme?: PublishTheme) => { void handleCopyRichText(theme) }, [handleCopyRichText])
+  const handleOpenFindCb = useCallback(() => {
+    if (isRichMode) richRef.current?.openFind()
+    else splitRef.current?.openFind()
+  }, [isRichMode])
+  const handleJumpToEdgeCb = useCallback(
+    (edge: 'start' | 'end') => setContentScrollRatio(edge === 'start' ? 0 : 1),
+    [setContentScrollRatio]
+  )
+  const handleTogglePinCur = useCallback(() => {
+    if (noteRef.current) onTogglePin(noteRef.current)
+  }, [onTogglePin])
+  const handleToggleFavoriteCur = useCallback(() => {
+    if (noteRef.current) onToggleFavorite(noteRef.current)
+  }, [onToggleFavorite])
+  const handleToggleLockCur = useCallback(() => {
+    if (noteRef.current && onToggleLock) onToggleLock(noteRef.current)
+  }, [onToggleLock])
+  const handleDuplicateNoteCur = useCallback(() => {
+    if (noteRef.current) void onDuplicateNote(noteRef.current.id)
+  }, [onDuplicateNote])
+  const handleSaveAsTemplateCur = useCallback(() => {
+    if (noteRef.current && onSaveAsTemplate && !noteRef.current.isLocked) {
+      void onSaveAsTemplate(noteRef.current.id)
+    }
+  }, [onSaveAsTemplate])
+  const handleDeleteNoteCur = useCallback(() => {
+    if (noteRef.current) void onDeleteNote(noteRef.current.id)
+  }, [onDeleteNote])
+  const handleCopyNoteLinkCur = useCallback(() => {
+    if (noteRef.current && onCopyWikiLink) onCopyWikiLink(noteRef.current.title)
+  }, [onCopyWikiLink])
+  const handleMoveNotePickerCur = useCallback(
+    (anchor: HTMLElement) => {
+      if (noteRef.current && onMoveNotePicker) onMoveNotePicker(noteRef.current, anchor)
+    },
+    [onMoveNotePicker]
+  )
+  const handleAiAddTagCur = useCallback(
+    (tagName: string) => {
+      if (noteRef.current) void onAddTag(noteRef.current.id, tagName)
+    },
+    [onAddTag]
+  )
+
   const renderInspector = () => (
     <>
       {inspectorOpen && (
@@ -1633,7 +1703,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
-          <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
+          <InspectorPanel open={inspectorOpen} note={note} folders={folders} tags={allTags} headings={headings}
             activeHeadingIndex={activeHeadingIdx}
             canMoveSections={Boolean(
               note &&
@@ -1645,7 +1715,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
-            onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
+            onClose={handleCloseInspector} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <FeatureBoundary fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
                 <AiAssistantPanel open={inspectorOpen && inspectorTab === 'ai'} note={note} isNoteLocked={isAiNoteLocked} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
                   pluginHandoff={pluginAiHandoff}
@@ -1659,7 +1729,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onReplaceSelection={handleReplaceSelectionFromAi}
                   onCreateNoteFromAi={handleCreateNoteFromAiCb}
                   onSelectNote={onSelectNote}
-                  onAddTag={note ? (tagName) => void onAddTag(note.id, tagName) : undefined}
+                  onAddTag={note ? handleAiAddTagCur : undefined}
                   onToast={onToast} />
               </FeatureBoundary>
             ) : null} />
@@ -1846,13 +1916,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                       }
                     }}
                     placeholder="选择或新建标签"
-                    className="w-28 px-2 py-0.5 text-caption rounded-sm border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
+                    className="h-6 w-28 px-2.5 text-caption rounded-full border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
                   />
                   {tagPickerOptions.length > 0 && (
                     <div
                       role="listbox"
                       aria-label="已有标签建议"
-                      className="absolute left-0 top-full mt-1.5 z-editor-popover w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl mv-glass border border-separator-strong space-y-0.5 mv-animate-in"
+                      className="absolute left-0 top-full mt-1.5 z-editor-popover w-52 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl mv-glass border border-separator-strong space-y-0.5 mv-animate-in"
                     >
                       {tagPickerOptions.map((opt, idx) => {
                         const active = idx === tagHighlightIdx
@@ -1871,15 +1941,19 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                                 : 'text-primary hover:bg-subtle'
                             }`}
                           >
-                            <span className="truncate flex items-center gap-1 min-w-0">
+                            <span className="truncate flex items-center gap-1.5 min-w-0">
                               {opt.kind === 'create' ? (
                                 <>
                                   <Plus className="w-3 h-3 shrink-0" strokeWidth={2} />
-                                  <span className="truncate">创建 #{opt.name}</span>
+                                  <span className="truncate">创建「{opt.name}」</span>
                                 </>
                               ) : (
                                 <>
-                                  <span className="text-tertiary">#</span>
+                                  <span
+                                    className="mv-tag-dot shrink-0"
+                                    style={{ background: resolveTagColor({ name: opt.name, color: opt.color }) }}
+                                    aria-hidden="true"
+                                  />
                                   <span className="truncate">{opt.name}</span>
                                 </>
                               )}
@@ -1937,7 +2011,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       return <div className={`${documentShellClass} flex`}>{emptyView}{showAiPanel && renderInspector()}</div>
     }
     return (
-      <main className={`${documentShellClass} flex flex-col mv-ambient-hero`} data-page-guide-surface>
+      <main className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
         <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
         {tabsBar}
         <div className="flex-1 min-h-0 flex overflow-hidden relative">
@@ -1947,7 +2021,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
               {onToggleAiPanel && (
                 <IconButton
                   label="AI 写作助手"
-                  shortcut="Mod+J"
+                  shortcut={shortcut('ai')}
                   active={showAiPanel}
                   onClick={onToggleAiPanel}
                 >
@@ -2033,9 +2107,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       {focusMode && (
         <div className="mv-focus-strip titlebar-drag grid grid-cols-[1fr_auto_1fr] items-center px-3 text-footnote">
           <div className="titlebar-no-drag col-start-2 flex items-center gap-1.5">
-            <Button size="xs" variant="plain" onClick={() => setParagraphFocus((value) => !value)} pressed={paragraphFocus} icon={<Focus size={14}/>}>段落聚焦</Button>
-            <Button size="xs" variant="plain" onClick={() => setTypewriterMode((value) => !value)} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
-            <Button size="xs" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14}/>}>退出专注</Button>
+            <Button size="xs" variant="plain" onClick={handleToggleParagraphFocusQuiet} pressed={paragraphFocus} icon={<Focus size={14} strokeWidth={1.75} />}>段落聚焦</Button>
+            <Button size="xs" variant="plain" onClick={handleToggleTypewriterQuiet} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14} strokeWidth={1.75} />}>打字机滚动</Button>
+            <Button size="xs" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14} strokeWidth={1.75} />}>退出专注</Button>
           </div>
           <ContentZoomControls label="笔记内容缩放" preference="docZoom" onBeforeChange={captureCurrentScrollRatio} />
         </div>
@@ -2057,52 +2131,37 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         paragraphFocus={paragraphFocus}
         onToggleSidebar={onToggleSidebar}
         onToggleFocus={onToggleFocus}
-        onToggleFormatBar={() => setShowFormatBar((v) => !v)}
+        onToggleFormatBar={handleToggleFormatBar}
         onViewModeChange={handleViewModeChangeWithScroll}
-        onToggleOutline={() => setInspectorOpen((visible) => !visible)}
+        onToggleOutline={handleToggleOutline}
         onToggleAiPanel={onToggleAiPanel}
         onOpenPlugin={onOpenPlugin}
         onOpenPluginCenter={onOpenPluginCenter}
         onInstallPluginFromFile={onInstallPluginFromFile}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
-        onToggleTypewriter={() => {
-          setTypewriterMode((v) => {
-            const next = !v
-            onToast(next ? '已开启打字机滚动（输入行保持视野居中）' : '已关闭打字机滚动', 'info')
-            return next
-          })
-        }}
-        onToggleParagraphFocus={() => {
-          setParagraphFocus((v) => {
-            const next = !v
-            onToast(next ? '已开启段落聚焦（柔化非当前段落）' : '已关闭段落聚焦', 'info')
-            return next
-          })
-        }}
+        onToggleTypewriter={handleToggleTypewriterWithToast}
+        onToggleParagraphFocus={handleToggleParagraphFocusWithToast}
         onPolishTypography={handlePolishTypography}
-        onCopyMarkdown={() => void handleCopyMarkdown()}
-        onCopyRichText={(theme) => void handleCopyRichText(theme)}
+        onCopyMarkdown={handleCopyMarkdownCb}
+        onCopyRichText={handleCopyRichTextCb}
         onExportNote={onExportNote}
         onExportVaultZip={onExportVaultZip}
         onExportSqliteBackup={onExportSqliteBackup}
         onOpenHistory={onOpenHistory}
-        onOpenFind={() => {
-          if (isRichMode) richRef.current?.openFind()
-          else splitRef.current?.openFind()
-        }}
-        onJumpToEdge={(edge) => setContentScrollRatio(edge === 'start' ? 0 : 1)}
-        onTogglePin={() => onTogglePin(note)}
-        onToggleFavorite={() => onToggleFavorite(note)}
+        onOpenFind={handleOpenFindCb}
+        onJumpToEdge={handleJumpToEdgeCb}
+        onTogglePin={handleTogglePinCur}
+        onToggleFavorite={handleToggleFavoriteCur}
         lockSessionUnlocked={Boolean(lockStatus?.sessionUnlocked)}
-        onToggleLock={onToggleLock ? () => onToggleLock(note) : undefined}
+        onToggleLock={onToggleLock ? handleToggleLockCur : undefined}
         onRelockSession={onRelockSession}
-        onDuplicateNote={() => void onDuplicateNote(note.id)}
-        onSaveAsTemplate={onSaveAsTemplate && !note.isLocked ? () => void onSaveAsTemplate(note.id) : undefined}
+        onDuplicateNote={handleDuplicateNoteCur}
+        onSaveAsTemplate={onSaveAsTemplate && !note.isLocked ? handleSaveAsTemplateCur : undefined}
         onOpenNoteReminder={onOpenNoteReminder}
-        onDeleteNote={() => void onDeleteNote(note.id)}
-        onCopyNoteLink={onCopyWikiLink ? () => onCopyWikiLink(note.title) : undefined}
-        onMoveNotePicker={onMoveNotePicker ? (anchor) => onMoveNotePicker(note, anchor) : undefined}
+        onDeleteNote={handleDeleteNoteCur}
+        onCopyNoteLink={onCopyWikiLink ? handleCopyNoteLinkCur : undefined}
+        onMoveNotePicker={onMoveNotePicker ? handleMoveNotePickerCur : undefined}
       />
       <div aria-hidden="true" className="mv-reading-progress">
         <span ref={progressBarRef} className="mv-reading-progress-bar" />
@@ -2261,8 +2320,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onRetrySave={onRetrySave}
         typewriterMode={viewMode === 'edit' && typewriterMode}
         paragraphFocus={viewMode === 'edit' && paragraphFocus}
-        onToggleTypewriter={() => setTypewriterMode((v) => !v)}
-        onToggleParagraphFocus={() => setParagraphFocus((v) => !v)}
+        onToggleTypewriter={handleToggleTypewriterQuiet}
+        onToggleParagraphFocus={handleToggleParagraphFocusQuiet}
         onOpenNoteReminder={!note.isDeleted ? onOpenNoteReminder : undefined}
       />}
 

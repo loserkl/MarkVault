@@ -71,9 +71,9 @@ export default function QuickSearchPreview({ note, pattern, folderName }: {
   }, [html, pattern])
   return (
     <>
-      <h2 className="break-words text-headline font-bold">{note.title || '无标题笔记'}</h2>
+      <h2 className="break-words text-headline font-semibold text-primary">{note.title || '无标题笔记'}</h2>
       <div className="mb-3 mt-2 flex flex-wrap items-center gap-1.5 text-caption text-tertiary">
-        {folderName && <><FolderIcon size={13}/><span>{folderName}</span>·</>}
+        {folderName && <><FolderIcon size={13} strokeWidth={1.75} /><span>{folderName}</span>·</>}
         <span>{formatRelativeTime(note.updatedAt)}</span>
         {note.tags.map((tag) => <TagPill key={tag.id} tag={tag}/>)}
       </div>

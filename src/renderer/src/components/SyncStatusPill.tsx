@@ -110,7 +110,7 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, toolt
           <Button size="sm" variant="primary" loading={syncing || status.state === 'syncing'} onClick={() => status.state === 'unconfigured' ? closeAnd(() => onOpenSyncSettings(false)) : void sync()}>{status.state === 'unconfigured' ? '去设置' : '立即同步'}</Button>
         </div>
         {result && <div role="status" className={`flex items-center justify-between gap-1 rounded-md p-2 text-caption ${result.ok ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}><span>{result.message}</span>{!result.ok && <Button variant="link" onClick={() => void sync()}>重试</Button>}</div>}
-        {status.conflictCount > 0 && <Button variant="danger" size="xs" type="button" className="w-full text-left" onClick={() => closeAnd(() => onOpenConflicts ? onOpenConflicts() : onOpenSyncSettings(true))}><TriangleAlert size={14}/><span className="flex-1">有 {status.conflictCount} 个同步冲突 · 去处理</span><ChevronRight size={13}/></Button>}
+        {status.conflictCount > 0 && <Button variant="danger" size="xs" type="button" className="w-full text-left" onClick={() => closeAnd(() => onOpenConflicts ? onOpenConflicts() : onOpenSyncSettings(true))}><TriangleAlert size={14} strokeWidth={1.75} /><span className="flex-1">有 {status.conflictCount} 个同步冲突 · 去处理</span><ChevronRight size={13} strokeWidth={1.75} /></Button>}
         <div className="space-y-1 text-caption text-tertiary">
           <p>上次同步：{status.lastSyncedAt ? formatDateTime(status.lastSyncedAt) : '尚未同步'}</p>
           {remote && <p className="break-all">远程：{remote} · {status.currentBranch}</p>}
@@ -120,10 +120,10 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, toolt
         </div>
         {status.lastError && <p className="break-words rounded-lg bg-danger-soft p-2 text-caption text-danger">{status.lastError}</p>}
         <div className="border-t border-separator pt-2">
-          <h3 className="mb-2 font-semibold text-body">最近记录</h3>
+          <h3 className="mb-2 font-medium text-caption text-tertiary">最近记录</h3>
           {failed ? <p className="text-caption text-danger">无法读取同步记录</p> : logs.length ? logs.map((log) => (
             <div key={log.id} className="flex items-start gap-1.5 py-1 text-caption">
-              {log.status === 'error' || log.conflictCount ? <TriangleAlert size={13} className="mt-0.5 shrink-0 text-warning"/> : <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-success"/>}
+              {log.status === 'error' || log.conflictCount ? <TriangleAlert size={13} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning"/> : <CheckCircle2 size={13} strokeWidth={1.75} className="mt-0.5 shrink-0 text-success"/>}
               <span className="shrink-0 text-tertiary">{formatDateTime(log.syncedAt).slice(11, 16)}</span>
               <span className="min-w-0 flex-1 line-clamp-2 text-secondary">{log.message}</span>
             </div>

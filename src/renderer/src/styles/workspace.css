@@ -909,12 +909,6 @@
   background: var(--mv-bg-selected);
 }
 
-.mv-note-card[data-selected='true'] {
-  background: color-mix(in srgb, var(--mv-fill-accent) 7%, var(--mv-bg-elevated));
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 22%, var(--mv-separator));
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
-}
-
 .mv-note-card::before {
   content: '';
   position: absolute;
@@ -967,6 +961,10 @@
 
 .mv-outline-panel {
   padding: 18px 16px 10px;
+}
+
+.mv-outline-panel[data-embedded='true'] {
+  padding: 12px 12px 10px;
 }
 
 .mv-outline-header {

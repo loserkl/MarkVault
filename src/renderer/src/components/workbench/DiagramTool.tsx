@@ -528,7 +528,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         {/* Floating Zoom/Pan HUD */}
         {previewUrl && (
           <div
-            className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-separator bg-elevated/95 backdrop-blur-md shadow-popover"
+            className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-separator bg-elevated shadow-popover"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <IconButton size="xs" label="缩小" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.15) * 100) / 100))}>
@@ -553,7 +553,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         {error && (
           <div
             role="alert"
-            className="absolute bottom-14 left-3 right-3 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated/95 backdrop-blur-md shadow-popover text-caption text-danger max-h-24 overflow-y-auto mv-thin-scroll mv-pop-in"
+            className="absolute bottom-14 left-3 right-3 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated shadow-popover text-caption text-danger max-h-24 overflow-y-auto mv-thin-scroll mv-pop-in"
             onPointerDown={(e) => e.stopPropagation()}
           >
             {error}

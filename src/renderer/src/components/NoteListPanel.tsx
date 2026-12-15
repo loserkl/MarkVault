@@ -1110,7 +1110,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </div>
             )}
             {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
-              <div className="mt-2.5 flex items-center justify-between gap-1 px-3 pb-2 text-caption">
+              <div className="mt-0.5 flex items-center justify-between gap-1 px-3 pb-2 text-caption">
                 <span className="text-secondary tabular-nums">共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记</span>
                 <Button variant="danger" size="xs" type="button" data-guide-target="empty-trash" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
                   {emptyingTrash ? '清空中…' : '清空废纸篓'}

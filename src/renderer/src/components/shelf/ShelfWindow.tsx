@@ -130,23 +130,24 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
         </div>
       ) : (
         <>
-          <div className="flex items-center px-3 py-2 gap-1 border-b border-separator">
+          <div className="flex items-center px-3 py-2 gap-1.5 border-b border-hairline bg-chrome">
             {dock ? (
               <span className="flex-1 font-semibold" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
                 中转托盘
               </span>
             ) : (
-              <Button onClick={() => act({ type: 'dock' })}>贴边悬浮</Button>
+              <Button size="sm" onClick={() => act({ type: 'dock' })}>贴边悬浮</Button>
             )}
-            <Button variant="plain" onClick={() => prefs(!settings)}>
+            <Button size="sm" variant="plain" onClick={() => prefs(!settings)}>
               选项
             </Button>
             {view?.undoUntil && (
-              <Button variant="plain" onClick={() => act({ type: 'undo' })}>
+              <Button size="sm" variant="plain" onClick={() => act({ type: 'undo' })}>
                 撤销
               </Button>
             )}
             <Button
+              size="sm"
               className="ml-auto"
               variant="plain"
               disabled={!all.length}
@@ -156,14 +157,14 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
             </Button>
             {dock && (
               <IconButton size="xs" label="退出悬浮" onClick={() => act({ type: 'undock' })}>
-                <X />
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
           </div>
           {p && settings && (
-            <div className="grid grid-cols-2 gap-2 p-3 bg-subtle">
+            <div className="grid grid-cols-2 gap-2.5 px-3 py-2.5 bg-sidebar border-b border-hairline">
               {(['left', 'autoCollapse', 'autoRemove', 'grouped'] as const).map((key, i) => (
-                <label className="flex items-center gap-1" key={key}>
+                <label className="flex items-center gap-1.5 cursor-pointer select-none text-caption text-secondary" key={key}>
                   <Checkbox
                     checked={p[key]}
                     onChange={(e) => act({ type: 'prefs', patch: { [key]: e.target.checked } })}
@@ -175,12 +176,12 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
           )}
           <section
             data-guide-target="shelf-list"
-            className={'overflow-y-auto p-2 flex-1 min-h-0 ' + (dragging ? 'bg-accent-soft' : 'bg-subtle')}
+            className={'overflow-y-auto mv-thin-scroll p-2.5 flex-1 min-h-0 ' + (dragging ? 'bg-accent-soft' : 'bg-window')}
           >
             {!all.length && (
-              <div className="h-full flex flex-col justify-center items-center gap-3 text-secondary">
-                <Inbox size={32} className="text-accent" />
-                拖入文件、文件夹或文字
+              <div className="h-full flex flex-col justify-center items-center gap-2.5 text-secondary">
+                <Inbox size={28} strokeWidth={1.75} className="text-accent" />
+                <span>拖入文件、文件夹或文字</span>
                 <p className="text-caption text-tertiary">原文件保留在原位</p>
               </div>
             )}
@@ -211,9 +212,9 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
                     {i.icon ? (
                       <img width={26} height={26} src={i.icon} alt="" draggable={false} />
                     ) : i.isDirectory ? (
-                      <Folder size={20} />
+                      <Folder size={18} strokeWidth={1.75} className="text-secondary shrink-0" />
                     ) : (
-                      <File size={20} />
+                      <File size={18} strokeWidth={1.75} className="text-secondary shrink-0" />
                     )}
                     <div className="flex-1 min-w-0">
                       <p className={'truncate font-medium ' + (!i.exists ? 'text-danger' : '')}>
@@ -225,19 +226,19 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
                       </p>
                     </div>
                     <IconButton size="xs" label="移除此项" onClick={() => act({ type: 'remove', ids: [i.id] })}>
-                      <X />
+                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </IconButton>
                   </div>
                 ))}
               </div>
             ))}
           </section>
-          <footer data-guide-target="shelf-actions" className="p-3 border-t border-separator space-y-2">
-            <div className="flex gap-1 items-center text-caption text-tertiary">
+          <footer data-guide-target="shelf-actions" className="p-3 border-t border-hairline bg-chrome space-y-2">
+            <div className="flex gap-1.5 items-center text-caption text-tertiary">
               <Button size="xs" variant="plain" onClick={() => select(picked.length ? [] : all.map((i) => i.id))}>
                 {picked.length ? '取消选择' : '全选'}
               </Button>
-              <span className="truncate">
+              <span className="truncate tabular-nums">
                 {message ||
                   [rows.length + ' 项', bytes(summary.bytes), summary.missing ? summary.missing + ' 项失效' : '']
                     .filter(Boolean)
@@ -245,21 +246,21 @@ export default function ShelfWindow({ tool }: { tool?: WorkbenchToolProps }) {
               </span>
             </div>
             <div className="flex gap-1.5 flex-wrap">
-              <Button disabled={!ids.length} variant="primary" onClick={() => act({ type: 'copy', ids })}>
+              <Button size="sm" disabled={!ids.length} variant="primary" onClick={() => act({ type: 'copy', ids })}>
                 复制文件
               </Button>
-              <Button disabled={!ids.length} onClick={() => act({ type: 'zip', ids })}>
+              <Button size="sm" disabled={!ids.length} onClick={() => act({ type: 'zip', ids })}>
                 打包 ZIP
               </Button>
-              <Button disabled={!ids.length} onClick={() => act({ type: 'save-zip', ids })}>
+              <Button size="sm" disabled={!ids.length} onClick={() => act({ type: 'save-zip', ids })}>
                 另存 ZIP
               </Button>
               {!dock && (
                 <>
-                  <Button disabled={!ids.length} onClick={() => stash().catch(fail)}>
+                  <Button size="sm" disabled={!ids.length} onClick={() => stash().catch(fail)}>
                     入盒
                   </Button>
-                  <Button disabled={!ids.length || !tool?.hasActiveNote} onClick={() => insert().catch(fail)}>
+                  <Button size="sm" disabled={!ids.length || !tool?.hasActiveNote} onClick={() => insert().catch(fail)}>
                     插入笔记
                   </Button>
                 </>

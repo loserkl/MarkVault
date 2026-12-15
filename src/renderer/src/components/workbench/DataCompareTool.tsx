@@ -919,7 +919,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                           role="tooltip"
                           className={`absolute ${
                             side === 'new' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
-                          } top-full mt-1 z-20 w-max max-w-[min(32rem,calc(100vw-3rem))] rounded-lg border border-separator-strong bg-elevated/95 backdrop-blur-md px-2.5 py-1.5 text-caption text-primary shadow-popover break-all select-text`}
+                          } top-full mt-1 z-20 w-max max-w-[min(32rem,calc(100vw-3rem))] rounded-lg border border-separator-strong bg-elevated px-2.5 py-1.5 text-caption text-primary shadow-popover break-all select-text`}
                         >
                           {fullPath}
                         </div>
