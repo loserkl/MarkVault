@@ -6824,7 +6824,7 @@ function registerIpcHandlers(): void {
         activeDb && !activeDb.isClosed() ? activeDb.paths.localDir : app.getPath('userData'),
       isNoteLocked: (noteId) => {
         if (!activeDb || activeDb.isClosed()) return false
-        return Boolean(activeDb.getNote(noteId)?.isLocked)
+        return activeDb.getNoteLockFlag(noteId)
       },
       searchNotesFts: (query, limit = 30) => {
         if (!activeDb || activeDb.isClosed()) return []
@@ -6835,34 +6835,15 @@ function registerIpcHandlers(): void {
       },
       getNote: (noteId) => {
         if (!activeDb || activeDb.isClosed()) return null
-        const n = activeDb.getNote(noteId)
-        if (!n) return null
-        return {
-          id: n.id,
-          title: n.title,
-          contentMd: n.contentMd,
-          isLocked: n.isLocked,
-          isDeleted: n.isDeleted
-        }
+        return activeDb.getUnlockedNoteContent(noteId)
       },
-      listUnlockedNotes: () => {
+      listUnlockedNoteIds: () => {
         if (!activeDb || activeDb.isClosed()) return []
-        const summaries = activeDb.listNotes({})
-        const out: Array<{ id: string; title: string; contentMd: string; isLocked?: boolean; isDeleted?: boolean }> = []
-        for (const s of summaries) {
-          if (s.isLocked || s.isDeleted) continue
-          const full = activeDb.getNote(s.id)
-          if (full && !full.isLocked && !full.isDeleted) {
-            out.push({
-              id: full.id,
-              title: full.title,
-              contentMd: full.contentMd,
-              isLocked: false,
-              isDeleted: false
-            })
-          }
-        }
-        return out
+        return activeDb.listUnlockedNoteIds()
+      },
+      countUnlockedNotes: () => {
+        if (!activeDb || activeDb.isClosed()) return 0
+        return activeDb.countUnlockedNotes()
       },
       workspaceAdapter: {
         searchNotes: (query, limit = 8) => {

@@ -97,6 +97,7 @@ import {
 import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import { aiClient } from '../services/ai/aiClient'
+import { resolvePanelRoute } from '../services/ai/panelRoute'
 import { AiActionCard } from './ai/AiActionCard'
 import { AiCitationsBar } from './ai/AiCitationsBar'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
@@ -1146,7 +1147,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       isIncognitoNote,
       note?.id,
       note?.title,
-      refreshConversations
+      refreshConversations,
+      sessionModel,
+      sessionProfileId
     ]
   )
 
@@ -1359,20 +1362,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [isNoteLocked, note, selectionRequest]
   )
 
-  const allowKeylessEndpoint = Boolean(
-    aiConfig &&
-      (aiConfig.provider === 'ollama' ||
-        aiConfig.provider === 'custom' ||
-        isLocalAiEndpoint(aiConfig.baseUrl))
-  )
-
-  const isConfigured = Boolean(
-    aiConfig &&
-      aiConfig.baseUrl.trim() &&
-      aiConfig.model.trim() &&
-      (aiConfig.hasApiKey || allowKeylessEndpoint)
-  )
-  const endpointBadge = useMemo(() => formatAiEndpointBadge(aiConfig?.baseUrl), [aiConfig?.baseUrl])
+  const previewForTask = useCallback((taskKind: AiTaskKind) => aiConfig && resolvePanelRoute(aiConfig, {
+    taskKind,
+    hasImage: Boolean(pendingImage),
+    agentMode: agentModeEnabled,
+    useKnowledge: vaultRagEnabled,
+    profileId: sessionProfileId ?? undefined,
+    model: sessionModel ?? undefined
+  }), [aiConfig, pendingImage, agentModeEnabled, vaultRagEnabled, sessionProfileId, sessionModel])
+  const previewRoute = useMemo(() => previewForTask(activeSelection ? 'selection' : 'chat'), [previewForTask, activeSelection])
+  const isConfigured = Boolean(previewRoute?.configured)
+  const endpointBadge = previewRoute?.badge ?? formatAiEndpointBadge(undefined)
 
   const handleStop = useCallback(() => {
     const reqId = activeReqIdRef.current
@@ -1432,7 +1432,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const extras: string[] = []
       if (referencedNotes.length > 0) extras.push(`引用 ${referencedNotes.length} 篇`)
       if (vaultRagEnabled) extras.push('知识库检索')
-      if (agentModeEnabled && aiConfig?.features?.agentTools) extras.push('助手操作')
+      if (previewRoute?.request.enableTools) extras.push('助手操作')
       const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
       if (resolved.status === 'ready') {
         const base = formatPreSendDisclosure({
@@ -1459,8 +1459,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return () => window.clearTimeout(timer)
   }, [
     activeSelection,
-    agentModeEnabled,
-    aiConfig?.features?.agentTools,
+    previewRoute?.request.enableTools,
     endpointBadge.label,
     getCursorContext,
     includeNoteContext,
@@ -1500,7 +1499,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         modelOverride?: string
       }
     ) => {
-      const effectiveImageDataUrl = options?.imageDataUrl ?? pendingImage?.dataUrl
+      const effectiveImageDataUrl = options?.imageDataUrl ?? (options?.materialOverride ? undefined : pendingImage?.dataUrl)
       const trimmed =
         promptText.trim() || (effectiveImageDataUrl ? '请仔细分析这张图片的核心内容与关键信息。' : '')
       if (!trimmed || activeReqIdRef.current) return
@@ -1514,14 +1513,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         return
       }
 
-      if (!isConfigured) {
+      const taskKind: AiTaskKind =
+        options?.taskKind ?? (options?.selectionOverride || activeSelection ? 'selection' : 'chat')
+      const useKbRetrieval = !options?.materialOverride && Boolean(options?.forceKb || vaultRagEnabled)
+      const route = aiConfig && resolvePanelRoute(aiConfig, {
+        taskKind,
+        capabilityId: options?.capabilityId,
+        hasImage: Boolean(effectiveImageDataUrl),
+        agentMode: agentModeEnabled,
+        useKnowledge: useKbRetrieval,
+        profileId: options?.profileIdOverride ?? sessionProfileId ?? undefined,
+        model: options?.modelOverride ?? (options?.profileIdOverride ? undefined : sessionModel ?? undefined)
+      })
+      if (!route?.configured) {
         onToast('请先配置 AI 接口与密钥（支持 DeepSeek、Claude、Gemini、OpenAI 或本地 Ollama）', 'info')
         onOpenSettings()
         return
       }
 
-      const taskKind: AiTaskKind =
-        options?.taskKind ?? (options?.selectionOverride || activeSelection ? 'selection' : 'chat')
       const effectiveSelection =
         options?.selectionOverride !== undefined
           ? options.selectionOverride
@@ -1540,12 +1549,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
             : null
 
-      const resolvedProfileId = options?.profileIdOverride ?? sessionProfileId ?? aiConfig?.activeProfileId
-      const activeProf =
-        aiConfig?.profiles?.find((p) => p.id === resolvedProfileId) ??
-        aiConfig?.profiles?.[0]
-      const effectiveModelName =
-        options?.modelOverride?.trim() || sessionModel || activeProf?.model || aiConfig?.model || ''
+      const { profile: activeProf, model: effectiveModelName } = route
       const dynamicBudget = computeMaterialCharBudget({
         model: effectiveModelName,
         contextWindow: activeProf?.contextWindow,
@@ -1574,7 +1578,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             maxChars: Math.max(MAX_NOTE_CONTEXT_CHARS, dynamicBudget)
           })
 
-      const useKbRetrieval = Boolean(options?.forceKb || vaultRagEnabled)
       if (materialRes.status === 'no-material') {
         if (referencedNotes.length === 0 && !useKbRetrieval && !effectiveImageDataUrl) {
           setMaterialNotice(materialRes.reason)
@@ -1802,7 +1805,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         sourceLabel: options?.materialOverride?.displaySourceLabel ?? (visionDisclosure ? `${combinedSourceLabel} · ${visionDisclosure}` : combinedSourceLabel),
         scopeLabel: combinedScopeLabel,
         charCount: combinedText.length,
-        endpointLabel: endpointBadge.label,
+        endpointLabel: route.badge.label,
         excerpt: combinedText,
         historyCount: Math.min(10, historyForModel.length),
         truncatedNote: combinedTruncatedNote
@@ -1839,15 +1842,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }
       ])
       setInput('')
-      if (!options?.imageDataUrl && pendingImage) setPendingImage(null)
+      if (!options?.imageDataUrl && effectiveImageDataUrl) setPendingImage(null)
       setSlashMenuOpen(false)
       activeReqIdRef.current = reqId
       activeAssistantIdRef.current = assistantMsgId
       setStreamingReqId(reqId)
 
-      const enableTools = Boolean(
-        agentModeEnabled && aiConfig?.features?.agentTools && !effectiveImageDataUrl
-      )
       const sessionTempOverride =
         tempPreset === 'precise'
           ? 0.2
@@ -1861,16 +1861,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         await starter({
           requestId: reqId,
           messages: assembledPayload,
-          profileId: options?.profileIdOverride ?? sessionProfileId ?? undefined,
-          model: options?.modelOverride ?? sessionModel ?? undefined,
+          ...route.request,
           temperature: sessionTempOverride,
           reasoningEffort,
-          tier: effectiveImageDataUrl ? 'vision' : undefined,
-          capability:
-            options?.capabilityId ??
-            (enableTools ? 'agent.workspace' : retrievedCitations.length > 0 ? 'kb.ask' : `write.${taskKind}`),
-          surface: 'panel',
-          enableTools
+          surface: 'panel'
         })
       } catch (err) {
         clearBufferedDeltaRef.current()
@@ -1891,14 +1885,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       activeConversationId,
       activeSelection,
       agentModeEnabled,
-      aiConfig?.activeProfileId,
-      aiConfig?.features?.agentTools,
-      aiConfig?.model,
-      aiConfig?.profiles,
-      endpointBadge.label,
+      aiConfig,
       getCursorContext,
       includeNoteContext,
-      isConfigured,
       isNoteLocked,
       messages,
       note,
@@ -2191,7 +2180,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         onToast('加载历史对话失败', 'error')
       }
     },
-    [handleStop, onToast]
+    [aiConfig?.profiles, handleStop, onToast]
   )
 
   const handleTogglePinConversation = useCallback(
@@ -2420,6 +2409,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       {/* Staged External Plugin Material Card */}
       {stagedPluginHandoff && (() => {
         const stagedMaterial = buildPluginHandoffAiMaterial(stagedPluginHandoff)
+        const cap = getPluginHandoffCapability(stagedPluginHandoff.taskPreset)
+        const pluginRoute = aiConfig && resolvePanelRoute(aiConfig, {
+          taskKind: cap.legacyTaskKind ?? 'summary',
+          capabilityId: cap.id,
+          hasImage: false,
+          agentMode: agentModeEnabled,
+          useKnowledge: false,
+          profileId: sessionProfileId ?? undefined,
+          model: sessionModel ?? undefined
+        })
         return (
           <div className="px-3.5 py-2.5 border-b border-accent/30 bg-accent-soft/40 text-caption space-y-2 shrink-0">
             <div className="flex items-start justify-between gap-2">
@@ -2430,7 +2429,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 <div className="text-tertiary tabular-nums">
                   共 {stagedPluginHandoff.items.length} 段 ·{' '}
                   {stagedPluginHandoff.items.reduce((sum, item) => sum + item.text.length, 0).toLocaleString()} 字 ·{' '}
-                  {endpointBadge.label}
+                  {pluginRoute?.badge.label ?? endpointBadge.label}
                 </div>
                 <div className="text-secondary mt-0.5">{stagedMaterial.preSendDisclosure}</div>
               </div>
@@ -2504,7 +2503,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 onClick={() => {
                   const payload = stagedPluginHandoff
                   const prepared = buildPluginHandoffAiMaterial(payload)
-                  const cap = getPluginHandoffCapability(payload.taskPreset)
                   const isolate = !attachHistoryForPlugin
                   setStagedPluginHandoff(null)
                   onClearPluginHandoff?.()
@@ -2646,6 +2644,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       type="button"
                       active={false}
                       disabled={isNoteLocked}
+                      title={previewForTask(recipe.taskKind)?.badge.label}
                       onClick={() => handleRecipeClick(recipe)}
                     >
                       <Icon className="w-3 h-3 text-secondary" strokeWidth={1.75} />
@@ -2697,6 +2696,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                           size="xs"
                           variant="secondary"
                           disabled={isNoteLocked}
+                          title={previewForTask(recipe.taskKind)?.badge.label}
                           onClick={() => handleRecipeClick(recipe)}
                           className="justify-start h-8 px-2.5 bg-window"
                           icon={<Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />}

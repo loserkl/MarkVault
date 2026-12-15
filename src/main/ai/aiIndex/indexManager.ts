@@ -202,42 +202,73 @@ export class AiIndexManager {
     this.debounceTimers.set(noteId, timer)
   }
 
-  public async indexSingleNote(noteId: string): Promise<void> {
-    const cfg = this.deps.getAiConfig()
-    if (!cfg.features?.semanticIndex) return
+  /** Read just before indexing. A later edit, lock or vault switch invalidates in-flight results. */
+  private async indexNote(
+    noteId: string,
+    store: AiIndexStore,
+    target: ResolvedAiTarget,
+    cfg: AiConfig,
+    buildSignal?: AbortSignal
+  ): Promise<boolean> {
     const note = this.deps.getNoteById(noteId)
     if (!note || note.isLocked || note.isDeleted) {
       this.purgeNote(noteId)
-      return
+      return true
     }
+    const redact = !target.isLocal && (cfg.features?.redactSensitive ?? true)
+    // Mask before splitting too: overlap can otherwise expose the tail of a credential in the next chunk.
+    const title = redact ? redactSensitiveForAi(note.title).text : note.title
+    const body = redact ? redactSensitiveForAi(note.contentMd).text : note.contentMd
+    const { allChunks, toEmbed, needsCommit } = store.diffNoteChunks(noteId, title, body, target.model)
+    if (!needsCommit) return false
+    if (!allChunks.length) {
+      store.purgeNote(noteId)
+      return true
+    }
+
+    this.noteRequests.get(noteId)?.abort()
+    const request = new AbortController()
+    this.noteRequests.set(noteId, request)
+    const signal = buildSignal ? AbortSignal.any([buildSignal, request.signal]) : request.signal
+    const vecMap = new Map<string, number[]>()
+    try {
+      for (let i = 0; i < toEmbed.length; i += EMBED_BATCH_SIZE) {
+        if (signal.aborted) return false
+        const batch = toEmbed.slice(i, i + EMBED_BATCH_SIZE)
+        const vecs = await embedAiTexts({
+          target,
+          texts: batch.map((b) => `${title}\n${b.headingPath}\n${b.text}`),
+          redactSensitive: redact,
+          signal,
+          fetchFn: this.deps.fetchFn,
+          usageDir: this.deps.getLocalDir(),
+          surface: buildSignal ? 'index-build' : 'index-incremental'
+        })
+        batch.forEach((chunk, idx) => {
+          if (vecs[idx]?.length) vecMap.set(chunk.id, vecs[idx])
+        })
+      }
+      if (signal.aborted) return false
+      store.commitNoteChunks(noteId, allChunks, vecMap, target.model)
+      return true
+    } catch (err) {
+      if (signal.aborted) return false
+      throw err
+    } finally {
+      if (this.noteRequests.get(noteId) === request) this.noteRequests.delete(noteId)
+    }
+  }
+
+  public async indexSingleNote(noteId: string): Promise<void> {
+    const cfg = this.deps.getAiConfig()
+    if (!cfg.features?.semanticIndex) return
     try {
       const target = resolveAiTarget({
         config: cfg,
         getDecryptedKey: this.deps.getDecryptedKey,
         tier: 'embedding'
       })
-      const store = this.getStore()
-      const { allChunks, toEmbed } = store.diffNoteChunks(note.id, note.title, note.contentMd, target.model)
-      if (allChunks.length === 0) {
-        store.purgeNote(note.id)
-        return
-      }
-      const vecMap = new Map<string, number[]>()
-      for (let i = 0; i < toEmbed.length; i += EMBED_BATCH_SIZE) {
-        const batch = toEmbed.slice(i, i + EMBED_BATCH_SIZE)
-        const vecs = await embedAiTexts({
-          target,
-          texts: batch.map((b) => `${note.title}\n${b.headingPath}\n${b.text}`),
-          fetchFn: this.deps.fetchFn,
-          usageDir: this.deps.getLocalDir(),
-          surface: 'index-incremental'
-        })
-        batch.forEach((b, idx) => {
-          if (vecs[idx]?.length) vecMap.set(b.id, vecs[idx])
-        })
-      }
-      store.commitNoteChunks(note.id, allChunks, vecMap, target.model)
-      this.emitStatus()
+      if (await this.indexNote(noteId, this.getStore(), target, cfg)) this.emitStatus()
     } catch {
       // Incremental background index failures never disturb writing
     }
@@ -246,67 +277,41 @@ export class AiIndexManager {
   public async rebuildOrResume(clearFirst = false): Promise<AiIndexStatus> {
     if (this.runningPromise) return this.getStatus()
     const cfg = this.deps.getAiConfig()
-    if (!cfg.features?.semanticIndex) {
-      return this.getStatus()
-    }
+    if (!cfg.features?.semanticIndex) return this.getStatus()
     const store = this.getStore()
-    if (clearFirst) {
-      store.clearAll()
-    }
+    if (clearFirst) store.clearAll()
     const controller = new AbortController()
     this.controller = controller
     this.state = 'indexing'
     this.lastError = undefined
     this.emitStatus()
 
-    this.runningPromise = (async () => {
+    this.runningPromise = Promise.resolve().then(async () => {
       try {
+        if (controller.signal.aborted) return
         const target = resolveAiTarget({
           config: cfg,
           getDecryptedKey: this.deps.getDecryptedKey,
           tier: 'embedding'
         })
-        const notes = this.deps.listUnlockedNotes()
-        for (const note of notes) {
+        let lastProgress = Date.now()
+        let lastYield = lastProgress
+        for (const id of this.deps.listUnlockedNoteIds()) {
           if (controller.signal.aborted) break
-          if (note.isLocked || note.isDeleted) {
-            store.purgeNote(note.id)
-            continue
-          }
-          const { allChunks, toEmbed } = store.diffNoteChunks(
-            note.id,
-            note.title,
-            note.contentMd,
-            target.model
-          )
-          if (allChunks.length === 0) {
-            store.purgeNote(note.id)
-            continue
-          }
-          const vecMap = new Map<string, number[]>()
-          for (let i = 0; i < toEmbed.length; i += EMBED_BATCH_SIZE) {
-            if (controller.signal.aborted) break
-            const batch = toEmbed.slice(i, i + EMBED_BATCH_SIZE)
-            const vecs = await embedAiTexts({
-              target,
-              texts: batch.map((b) => `${note.title}\n${b.headingPath}\n${b.text}`),
-              signal: controller.signal,
-              fetchFn: this.deps.fetchFn,
-              usageDir: this.deps.getLocalDir(),
-              surface: 'index-build'
-            })
-            batch.forEach((b, idx) => {
-              if (vecs[idx]?.length) vecMap.set(b.id, vecs[idx])
-            })
-          }
-          if (!controller.signal.aborted) {
-            store.commitNoteChunks(note.id, allChunks, vecMap, target.model)
+          await this.indexNote(id, store, target, cfg, controller.signal)
+          if (controller.signal.aborted) break
+          const now = Date.now()
+          if (now - lastProgress >= PROGRESS_INTERVAL_MS) {
             this.emitStatus()
+            lastProgress = now
           }
-          // Yield to event loop between notes so UI stays butter-smooth
-          await new Promise((r) => setTimeout(r, 8))
+          // Bound CPU work for cached notes without sleeping once per note.
+          if (now - lastYield >= 8) {
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            lastYield = Date.now()
+          }
         }
-        if (this.state === 'indexing') {
+        if (!controller.signal.aborted) {
           this.state = 'idle'
           this.emitStatus()
         }
@@ -321,7 +326,7 @@ export class AiIndexManager {
         if (this.controller === controller) this.controller = null
         this.bumpIdleTimer()
       }
-    })()
+    })
 
     return this.getStatus()
   }

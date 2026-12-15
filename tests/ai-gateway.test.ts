@@ -9,6 +9,7 @@ import {
   streamAiChatCompletion
 } from '../src/main/ai/aiGateway'
 import { recordAiUsage, summarizeAiUsage } from '../src/main/ai/usageLedger'
+import { resolvePanelRoute } from '../src/renderer/src/services/ai/panelRoute'
 
 function makeConfig(): AiConfig {
   return {
@@ -51,6 +52,47 @@ function makeConfig(): AiConfig {
 }
 
 describe('AI Gateway routing, retries, timeouts, concurrency & usage ledger', () => {
+  it('uses the same profile, host, tier and model for panel disclosure and dispatch', () => {
+    const cfg = makeConfig()
+    cfg.activeProfileId = 'p-local'
+    cfg.baseUrl = cfg.profiles![1].baseUrl
+    cfg.routing!.vision = { profileId: 'p-main', model: 'vision-test' }
+    const defaults = { taskKind: 'chat', hasImage: false, agentMode: false, useKnowledge: false }
+    const cases = [
+      [defaults, 'p-local', 'qwen2.5:7b'],
+      [{ ...defaults, hasImage: true }, 'p-main', 'vision-test'],
+      [{ ...defaults, useKnowledge: true }, 'p-main', 'gpt-4o'],
+      [{ ...defaults, capabilityId: 'write.translate' }, 'p-main', 'gpt-4o-mini'],
+      [{ ...defaults, profileId: 'p-main', model: 'session-only' }, 'p-main', 'session-only'],
+      [{ ...defaults, profileId: 'p-local', hasImage: true }, 'p-local', 'qwen2.5:7b']
+    ] as const
+    for (const [input, profileId, model] of cases) {
+      const route = resolvePanelRoute(cfg, input)
+      const target = resolveAiTarget({ config: cfg, getDecryptedKey: () => 'test-only', ...route.request })
+      expect(target.profileId).toBe(profileId)
+      expect(target.model).toBe(model)
+      expect(route.model).toBe(model)
+      expect(route.badge.host).toBe(new URL(target.baseUrl).host)
+      expect(route.badge.isLocal).toBe(target.isLocal)
+    }
+  })
+
+  it('discloses a separate remote search endpoint alongside a local answer model', () => {
+    const cfg = makeConfig()
+    cfg.routing!.embedding = { profileId: 'p-main', model: 'embed' }
+    cfg.features = {
+      semanticIndex: true, redactSensitive: true, localOnly: false, allowLocalOffline: false,
+      inlineGhost: false, inlineGhostDailyCap: 0, autoTitleTags: false, agentTools: false
+    }
+    const input = { taskKind: 'chat', profileId: 'p-local', hasImage: false, agentMode: false, useKnowledge: true }
+    const preview = resolvePanelRoute(cfg, input)
+    expect(preview.badge.label).toContain('127.0.0.1')
+    expect(preview.badge.label).toContain('api.openai.com')
+    expect(preview.request.profileId).toBe('p-local')
+    cfg.features.localOnly = true
+    expect(resolvePanelRoute(cfg, input).badge.label).not.toContain('api.openai.com')
+  })
+
   it('routes fast/embedding tiers and falls back unspecified tiers to main', () => {
     const cfg = makeConfig()
     const keyFn = () => 'sk-test-12345678'

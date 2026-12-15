@@ -18,6 +18,7 @@ import { mergeConfiguredSystemPrompt } from '../../shared/aiPromptAssembly'
 import { extractVaultRagKeywords } from '../../shared/aiOutputActions'
 import { getAiCapability } from '../../shared/ai/capabilities'
 import { computeMaterialCharBudget } from '../../shared/ai/tokens'
+import { resolveAiRoute } from '../../shared/ai/routing'
 import type { ConfigStore } from '../core/configStore'
 import type { NetworkGuard } from '../core/networkGuard'
 import {
@@ -79,11 +80,8 @@ export interface AiRuntimeController {
 export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeController {
   const { handle, configStore, networkGuard, aiNetFetch, activeAiStreams, vault, sendToAllWindows } = deps
 
-  // Sync loopback offline policy from stored features on startup
-  const syncNetworkOfflineRule = (cfg: AiConfig) => {
-    networkGuard.setAllowLocalAiOffline(Boolean(cfg.features?.allowLocalOffline))
-  }
-  syncNetworkOfflineRule(configStore.getAiConfig())
+  let currentConfig = configStore.getAiConfig()
+  networkGuard.setAllowLocalAiOffline(Boolean(currentConfig.features?.allowLocalOffline))
 
   const indexManager = new AiIndexManager({
     getLocalDir: () => vault.getLocalDir(),
@@ -137,28 +135,33 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
   }
 
   // ==================== Config & Discovery ====================
+  const publishConfig = (updated: AiConfig) => {
+    const before = resolveAiRoute(currentConfig, { tier: 'embedding' })
+    const after = resolveAiRoute(updated, { tier: 'embedding' })
+    // A running build captured the old endpoint and privacy settings. Stop it before the next batch.
+    if (
+      !updated.features?.semanticIndex ||
+      updated.features.localOnly !== currentConfig.features?.localOnly ||
+      updated.features.redactSensitive !== currentConfig.features?.redactSensitive ||
+      before.profile?.id !== after.profile?.id ||
+      before.baseUrl !== after.baseUrl ||
+      before.provider !== after.provider ||
+      before.model !== after.model
+    ) {
+      indexManager.pause()
+    }
+    currentConfig = updated
+    networkGuard.setAllowLocalAiOffline(Boolean(updated.features?.allowLocalOffline))
+    sendToAllWindows('ai:config-changed', updated)
+    return updated
+  }
   handle('ai:get-config', () => configStore.getAiConfig())
-  handle('ai:update-config', (_e, patch: AiConfigUpdate) => {
-    const updated = configStore.updateAiConfig(patch)
-    syncNetworkOfflineRule(updated)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle('ai:upsert-profile', (_e, input: AiProfileInput) => {
-    const updated = configStore.upsertAiProfile(input)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle('ai:delete-profile', (_e, profileId: string) => {
-    const updated = configStore.deleteAiProfile(profileId)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
-  handle('ai:set-active-profile', (_e, params: { profileId: string; model?: string }) => {
-    const updated = configStore.setActiveAiProfile(params.profileId, params.model)
-    sendToAllWindows('ai:config-changed', updated)
-    return updated
-  })
+  handle('ai:update-config', (_e, patch: AiConfigUpdate) => publishConfig(configStore.updateAiConfig(patch)))
+  handle('ai:upsert-profile', (_e, input: AiProfileInput) => publishConfig(configStore.upsertAiProfile(input)))
+  handle('ai:delete-profile', (_e, profileId: string) => publishConfig(configStore.deleteAiProfile(profileId)))
+  handle('ai:set-active-profile', (_e, params: { profileId: string; model?: string }) =>
+    publishConfig(configStore.setActiveAiProfile(params.profileId, params.model))
+  )
 
   handle(
     'ai:fetch-models',

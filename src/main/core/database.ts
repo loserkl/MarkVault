@@ -1912,6 +1912,30 @@ flowchart LR
     return this.mapNote(row, this.getTagsForNote(id))
   }
 
+  /** Keep AI index enumeration in listNotes() order without loading summaries, tags or bodies. */
+  public listUnlockedNoteIds(): string[] {
+    return this.prep(
+      `SELECT id FROM notes WHERE is_deleted = 0 AND is_locked = 0
+       ORDER BY is_pinned DESC, updated_at DESC`
+    ).pluck().all() as string[]
+  }
+
+  public countUnlockedNotes(): number {
+    const row = this.prep(
+      `SELECT COUNT(*) AS cnt FROM notes WHERE is_deleted = 0 AND is_locked = 0`
+    ).get() as { cnt: number }
+    return row.cnt
+  }
+
+  /** Recheck access at read time in case a queued note was locked or deleted after enumeration. */
+  public getUnlockedNoteContent(id: string): Pick<Note, 'id' | 'title' | 'contentMd'> | null {
+    const row = this.prep(
+      `SELECT id, title, content_md AS contentMd FROM notes
+       WHERE id = ? AND is_deleted = 0 AND is_locked = 0`
+    ).get(id) as Pick<Note, 'id' | 'title' | 'contentMd'> | undefined
+    return row ?? null
+  }
+
   /** Lightweight metadata-only lookup for plugin writeback tracking (zero content_md or tag join). */
   public getNoteTargetMeta(id: string): {
     id: string
