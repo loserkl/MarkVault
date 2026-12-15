@@ -354,6 +354,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   const [treePageStart, setTreePageStart] = useState(0)
   const [treePageTarget, setTreePageTarget] = useState<string | null>(null)
   const [treeTargetId, setTreeTargetId] = useState<string | null>(null)
+  const [searchCollapsedIds, setSearchCollapsedIds] = useState<Set<string>>(() => new Set())
   const [linkedSource, setLinkedSource] = useState<{ text: string; tabId: string; range: JsonTextMatch } | null>(null)
   const [sourceReveal, setSourceReveal] = useState<{ range: JsonTextMatch; focus: boolean } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -395,11 +396,46 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   } | null>(null)
   const [insertingNodeExample, setInsertingNodeExample] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
+  const chevronHandledPressRef = useRef(false)
+  const chevronResetTimerRef = useRef<number | null>(null)
+  const chevronCleanupRef = useRef<(() => void) | null>(null)
   const tabStatusCacheRef = useRef<
     Map<string, { text: string; status: 'empty' | 'valid' | 'error' }>
   >(new Map())
   const tabStateRef = useRef(tabState)
   tabStateRef.current = tabState
+
+  const clearChevronPressHandled = useCallback(() => {
+    if (chevronResetTimerRef.current !== null) {
+      window.clearTimeout(chevronResetTimerRef.current)
+      chevronResetTimerRef.current = null
+    }
+    chevronCleanupRef.current?.()
+    chevronCleanupRef.current = null
+    chevronHandledPressRef.current = false
+  }, [])
+
+  const markChevronPressHandled = useCallback(() => {
+    clearChevronPressHandled()
+    chevronHandledPressRef.current = true
+    const scheduleClear = () => {
+      chevronCleanupRef.current?.()
+      chevronCleanupRef.current = null
+      if (chevronResetTimerRef.current !== null) {
+        window.clearTimeout(chevronResetTimerRef.current)
+      }
+      chevronResetTimerRef.current = window.setTimeout(() => {
+        chevronResetTimerRef.current = null
+        chevronHandledPressRef.current = false
+      }, 0)
+    }
+    window.addEventListener('mouseup', scheduleClear, { capture: true, once: true })
+    window.addEventListener('blur', scheduleClear, { once: true })
+    chevronCleanupRef.current = () => {
+      window.removeEventListener('mouseup', scheduleClear, true)
+      window.removeEventListener('blur', scheduleClear)
+    }
+  }, [clearChevronPressHandled])
 
   const notify = useCallback(
     (msg: string, kind: 'info' | 'success' | 'error' = 'info') => {
@@ -417,8 +453,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      clearChevronPressHandled()
     }
-  }, [])
+  }, [clearChevronPressHandled])
 
   // Auto-scroll active tab into view & keep editor line gutter aligned on tab switch
   useEffect(() => {
@@ -778,6 +815,15 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       }
       return expanded
     })
+    setSearchCollapsedIds((ids) => {
+      if (ids.size === 0) return ids
+      const expanded = new Set(ids)
+      let changed = false
+      for (let parentId = ranges.get(id)?.parentId; parentId; parentId = ranges.get(parentId)?.parentId) {
+        if (expanded.delete(parentId)) changed = true
+      }
+      return changed ? expanded : ids
+    })
     setSelectedNodeId(id)
     setTreePageTarget(id)
     setTreeTargetId(id)
@@ -1033,6 +1079,10 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, layout, handleCreateTab, handleCloseTab, handleSelectTab, onClose])
 
+  useEffect(() => {
+    setSearchCollapsedIds((prev) => (prev.size === 0 ? prev : new Set()))
+  }, [activeTabId, treeSearch])
+
   const deferredTreeSearch = useDeferredValue(treeSearch)
   const treeSearchReady = isParseCurrent && deferredTreeSearch === treeSearch
   const treeMatchIndex = useMemo(() => treeParsed && layout !== 'code'
@@ -1045,8 +1095,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       return { rows: [] as VisibleJsonTreeRow[], totalMatches: 0, hasMore: false, hasPrevious: false, startIndex: 0 }
     }
     return buildVisibleTreeRows(treeParsed.value, collapsedIds, deferredTreeSearch, filterMatchesOnly,
-      TREE_RENDER_PAGE_SIZE, treePageTarget ?? undefined, treePageStart, treeMatchIndex)
-  }, [treeParsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex])
+      TREE_RENDER_PAGE_SIZE, treePageTarget ?? undefined, treePageStart, treeMatchIndex, searchCollapsedIds)
+  }, [treeParsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex, searchCollapsedIds])
 
   const selectedRow = useMemo(() => {
     if (treeData.rows.length === 0) return null
@@ -1078,6 +1128,17 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     if (!treeSearchReady || !treeMatchIds.length) return
     const wrapped = ((index % treeMatchIds.length) + treeMatchIds.length) % treeMatchIds.length
     const id = treeMatchIds[wrapped]
+    setSearchCollapsedIds((prev) => {
+      if (prev.size === 0) return prev
+      const ranges = readSourceRanges()
+      if (!ranges?.has(id)) return new Set()
+      const next = new Set(prev)
+      let changed = false
+      for (let parentId = ranges.get(id)?.parentId; parentId; parentId = ranges.get(parentId)?.parentId) {
+        if (next.delete(parentId)) changed = true
+      }
+      return changed ? next : prev
+    })
     setSelectedNodeId(id)
     if (!treeData.rows.some((row) => row.id === id)) {
       setTreePageStart(treeData.startIndex)
@@ -1085,7 +1146,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     }
     setTreeTargetId(id)
     revealSourceForNode(id)
-  }, [treeSearchReady, treeMatchIds, setSelectedNodeId, revealSourceForNode, treeData.rows, treeData.startIndex])
+  }, [treeSearchReady, treeMatchIds, readSourceRanges, setSelectedNodeId, revealSourceForNode, treeData.rows, treeData.startIndex])
 
   const previousTreeSearch = useRef('')
   useEffect(() => {
@@ -1381,25 +1442,46 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     [indent, pushAndSetText, notify, isParseCurrent]
   )
 
-  const toggleNodeCollapse = useCallback((id: string) => {
-    setCollapsedIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
+  const toggleNodeCollapse = useCallback(
+    (id: string, currentlyExpanded?: boolean) => {
+      setTreeTargetId(null)
+      setTreePageTarget(null)
+      if (deferredTreeSearch.trim() && treeMatchIndex?.ancestorIds.has(id)) {
+        setSearchCollapsedIds((prev) => {
+          const next = new Set(prev)
+          const shouldCollapse = currentlyExpanded ?? !next.has(id)
+          if (shouldCollapse) next.add(id)
+          else next.delete(id)
+          return next
+        })
+        return
+      }
+      setCollapsedIds((prev) => {
+        const next = new Set(prev)
+        const shouldCollapse = currentlyExpanded ?? !next.has(id)
+        if (shouldCollapse) next.add(id)
+        else next.delete(id)
+        return next
+      })
+    },
+    [deferredTreeSearch, treeMatchIndex, setCollapsedIds]
+  )
 
   const handleExpandDepth = useCallback(
     (maxDepth: number | 'all') => {
       if (!parsed.ok) return
+      setTreeTargetId(null)
+      setTreePageTarget(null)
       if (maxDepth === 'all') {
+        setSearchCollapsedIds((prev) => (prev.size === 0 ? prev : new Set()))
         setCollapsedIds(new Set())
       } else {
-        setCollapsedIds(collectCollapsibleIdsByDepth(parsed.value, maxDepth))
+        const next = collectCollapsibleIdsByDepth(parsed.value, maxDepth)
+        setCollapsedIds(next)
+        setSearchCollapsedIds(deferredTreeSearch.trim() ? new Set(next) : new Set())
       }
     },
-    [parsed]
+    [parsed, deferredTreeSearch, setCollapsedIds]
   )
 
   const commitInlineEdit = useCallback(() => {
@@ -2357,14 +2439,19 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                             data-json-node-id={row.id}
                             data-json-node-match={row.isMatch || undefined}
                             data-json-node-active={isSelected || undefined}
+                            onMouseDown={() => {
+                              clearChevronPressHandled()
+                            }}
                             onClick={() => {
+                              if (chevronHandledPressRef.current) return
                               setSelectedNodeId(row.id)
                               setTreeTargetId(null)
                               revealSourceForNode(row.id)
                             }}
                             onDoubleClick={() => {
+                              if (chevronHandledPressRef.current) return
                               if (row.isExpandable) {
-                                toggleNodeCollapse(row.id)
+                                toggleNodeCollapse(row.id, row.isExpanded)
                               } else if (row.type !== 'object' && row.type !== 'array') {
                                 setEditingNode({
                                   id: row.id,
@@ -2398,10 +2485,24 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                             {row.isExpandable ? (
                               <IconButton size="xs"
                                 type="button"
+                                nativeTooltip
+                                aria-expanded={row.isExpanded}
                                 label={row.isExpanded ? '折叠节点' : '展开节点'}
+                                className="mv-json-chevron-btn w-7 h-7 -my-[2px] -mx-[2px]"
+                                onMouseDown={(e) => {
+                                  if (e.button !== 0) return
+                                  if (!renamingTab) e.preventDefault()
+                                  e.stopPropagation()
+                                  markChevronPressHandled()
+                                  toggleNodeCollapse(row.id, row.isExpanded)
+                                }}
                                 onClick={(e) => {
                                   e.stopPropagation()
-                                  toggleNodeCollapse(row.id)
+                                  if (chevronHandledPressRef.current) return
+                                  toggleNodeCollapse(row.id, row.isExpanded)
+                                }}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation()
                                 }}
                               >
                                 <ChevronRight
@@ -2438,6 +2539,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                 <div
                                   className="flex-1 min-w-[140px] flex flex-wrap items-center gap-1"
                                   onClick={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
                                 >
                                   <input
                                     autoFocus
@@ -2513,6 +2615,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                         e.stopPropagation()
                                         handleExpandNestedJsonNode(row)
                                       }}
+                                      onDoubleClick={(e) => e.stopPropagation()}
                                       title="此字符串内部是合法 JSON，点击原地解析为可展开节点"
                                       className="shrink-0"
                                     >
@@ -2537,6 +2640,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                             {!isEditing && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
                                 className="mv-json-node-actions absolute right-1 top-1/2 -translate-y-1/2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 flex items-center gap-0.5 font-sans transition-opacity"
                               >
                                 <Button variant="plain" size="xs"
@@ -2587,6 +2691,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                 {(row.type === 'object' || row.type === 'array') && (
                                   <IconButton size="xs"
                                     type="button"
+                                    nativeTooltip
                                     label={row.type === 'array' ? '追加数组项' : '新增字段'}
                                     onClick={() =>
                                       setAddingChild({
@@ -2605,6 +2710,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                 {row.type !== 'object' && row.type !== 'array' && (
                                   <IconButton size="xs"
                                     type="button"
+                                    nativeTooltip
                                     label="编辑节点值（或双击）"
                                     onClick={() =>
                                       setEditingNode({

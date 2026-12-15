@@ -800,6 +800,10 @@
   box-shadow: -12px 0 10px var(--mv-bg-popover);
 }
 
+.mv-json-node .mv-json-chevron-btn:enabled:active {
+  transform: none;
+}
+
 /* Refined Tables */
 .markdown-preview .mv-table-scroll,
 .mv-rich-prosemirror .tableWrapper {

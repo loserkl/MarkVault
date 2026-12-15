@@ -1130,7 +1130,8 @@ export function buildVisibleTreeRows(
   maxRows = Infinity,
   targetId?: string,
   pageStart = 0,
-  searchIndex?: JsonTreeMatches
+  searchIndex?: JsonTreeMatches,
+  searchCollapsedIds?: ReadonlySet<string>
 ): VisibleJsonTreePage {
   const query = searchQuery.trim()
   const matches = searchIndex?.query === query ? searchIndex : getJsonTreeMatches(root, query)
@@ -1142,7 +1143,11 @@ export function buildVisibleTreeRows(
   ) => {
     walkJsonTree(root, (node, path) => {
       if (query && filterMatchesOnly && !matchIds.has(node.id) && !ancestorIds.has(node.id)) return 'skip'
-      const expanded = node.childCount > 0 && (ancestorIds.has(node.id) || !collapsedIds.has(node.id))
+      const expanded =
+        node.childCount > 0 &&
+        (query && ancestorIds.has(node.id)
+          ? !searchCollapsedIds?.has(node.id)
+          : !collapsedIds.has(node.id))
       if (!visit(node, path, expanded)) return 'stop'
       return expanded ? 'descend' : 'skip'
     })
@@ -1196,7 +1201,7 @@ export function buildVisibleTreeRows(
   // Edits or folding can shorten the tree while the user is on a later page.
   if (!rows.length && pageSize > 0 && visibleIndex > 0 && startIndex >= visibleIndex) {
     return buildVisibleTreeRows(root, collapsedIds, query, filterMatchesOnly, pageSize,
-      undefined, Math.max(0, visibleIndex - pageSize), matches)
+      undefined, Math.max(0, visibleIndex - pageSize), matches, searchCollapsedIds)
   }
   return { rows, matchIds, totalMatches: matchIds.size, hasMore, hasPrevious: startIndex > 0, startIndex }
 }

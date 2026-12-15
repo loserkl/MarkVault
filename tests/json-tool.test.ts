@@ -369,4 +369,50 @@ describe('JSON Tool Engine (Formatting, Smart Repair, Diagnostics & Node Tree)',
     expect(getQuickJsonStatus('{"ok":1}')).toBe('valid')
     expect(getQuickJsonStatus('{bad}')).toBe('error')
   })
+
+  it('allows manually collapsing and re-expanding search-auto-expanded ancestors on the first toggle', () => {
+    const payload = {
+      billType: '4G',
+      lines: [
+        { amount: 0, price: 0, qty: 1 },
+        { amount: 10, price: 5, qty: 2 }
+      ]
+    }
+    const baseCollapsed = collectCollapsibleIdsByDepth(payload, 1)
+    const matchIndex = getJsonTreeMatches(payload, 'qty')
+
+    // Search auto-expands $.lines and its matched items even though $.lines is in baseCollapsed
+    const autoExpanded = buildVisibleTreeRows(payload, baseCollapsed, 'qty', true, Infinity, undefined, 0, matchIndex)
+    expect(autoExpanded.rows.find((r) => r.id === '$.lines')?.isExpanded).toBe(true)
+    expect(autoExpanded.rows.map((r) => r.id)).toContain('$.lines[0].qty')
+
+    // Explicitly collapsing $.lines during search takes effect immediately on the first click
+    const manuallyCollapsed = buildVisibleTreeRows(
+      payload,
+      baseCollapsed,
+      'qty',
+      true,
+      Infinity,
+      undefined,
+      0,
+      matchIndex,
+      new Set(['$.lines'])
+    )
+    expect(manuallyCollapsed.rows.map((r) => r.id)).toEqual(['$', '$.lines'])
+    expect(manuallyCollapsed.rows.find((r) => r.id === '$.lines')?.isExpanded).toBe(false)
+
+    // Clearing searchCollapsedIds re-expands $.lines immediately
+    const reExpanded = buildVisibleTreeRows(
+      payload,
+      baseCollapsed,
+      'qty',
+      true,
+      Infinity,
+      undefined,
+      0,
+      matchIndex,
+      new Set()
+    )
+    expect(reExpanded.rows.find((r) => r.id === '$.lines')?.isExpanded).toBe(true)
+  })
 })
