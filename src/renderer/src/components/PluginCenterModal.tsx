@@ -1209,7 +1209,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   }
                 />
               ) : (
-                <div className="mv-sheet-grid-2 gap-3">
+                <div className="mv-plugin-center-grid gap-3">
                   {filteredInstalled.map((record) => {
                     const { manifest } = record
                     const badge = getKindBadge(manifest, record.builtin)
@@ -1769,7 +1769,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 }
               />
             ) : (
-            <div className="mv-sheet-grid-2 gap-3">
+            <div className="mv-plugin-center-grid gap-3">
               {filteredCatalog.map(({ manifest: item }) => {
                 const installedRecord = installedById.get(item.id)
                 const installing = busyId === item.id
@@ -1934,7 +1934,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   }
                 }}
                 onDrop={(e) => void handleDropLocalHtml(e, 'create')}
-                className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4"
+                className="flex-1 overflow-y-auto p-6 max-w-4xl space-y-4"
               >
                 <p className="text-caption text-secondary leading-relaxed">
                   将本机 HTML 工具、离线文档、交互式报表或静态单页封装为插件，在应用内独立访问（离线可用，自动支持同目录 CSS / JS / 图片与子页面）
@@ -2025,7 +2025,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 </div>
               </div>
             ) : createMode === 'web-tool' ? (
-              <div className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4">
+              <div className="flex-1 overflow-y-auto p-6 max-w-4xl space-y-4">
                 <p className="text-caption text-secondary leading-relaxed">
                   将常用网页封装为插件，在应用内直接打开
                 </p>

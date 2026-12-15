@@ -40,7 +40,7 @@ const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
 const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', { closed: string; open: string }> = {
   field: {
     closed:
-      'bg-window text-primary border border-separator hover:border-separator-strong mv-field justify-between',
+      'bg-window text-primary border border-separator-strong/80 hover:border-separator-strong mv-field justify-between',
     open: 'bg-window text-primary border border-accent ring-[3px] ring-accent/15 justify-between'
   },
   pill: {

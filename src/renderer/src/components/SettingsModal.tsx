@@ -1594,7 +1594,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => handleSelectNavTab(item.id)}
                         className={`mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.98] select-none ${
                           active
-                            ? 'bg-elevated shadow-control border border-separator text-primary font-medium'
+                            ? 'bg-accent-soft border border-accent/20 text-accent font-medium'
                             : 'border border-transparent text-secondary hover:bg-subtle hover:text-primary'
                         }`}
                       >
@@ -1753,8 +1753,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-8">
-            <div key={tab} className={`mx-auto w-full space-y-5 ${tab === 'sync' || tab === 'storage' ? '' : 'max-w-[700px]'} ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
+          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-5 pt-5">
+            <div key={tab} className={`mx-auto w-full max-w-[960px] space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"

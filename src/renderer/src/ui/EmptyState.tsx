@@ -28,12 +28,12 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
     >
       {icon}
     </div>
-    <div className="space-y-1 max-w-xs">
+    <div className="space-y-1 max-w-sm">
       <div className="text-callout font-semibold text-primary tracking-[-0.01em]">
         {title}
       </div>
       {description && (
-        <p className="text-footnote text-tertiary max-w-[280px] leading-relaxed">{description}</p>
+        <p className="text-footnote text-tertiary max-w-[340px] leading-relaxed [text-wrap:balance]">{description}</p>
       )}
     </div>
     {actions && <div className="pt-1 flex flex-wrap items-center justify-center gap-2">{actions}</div>}

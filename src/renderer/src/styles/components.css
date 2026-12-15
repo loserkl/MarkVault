@@ -129,7 +129,8 @@
 .mv-sheet-grid-2,
 .mv-sheet-grid-3,
 .mv-sheet-grid-4,
-.mv-sheet-grid-5 {
+.mv-sheet-grid-5,
+.mv-plugin-center-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -138,14 +139,21 @@
   .mv-sheet-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mv-sheet-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mv-sheet-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mv-plugin-center-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container sheet-body (min-width: 780px) {
   .mv-sheet-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mv-sheet-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .mv-sheet-grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@container sheet-body (min-width: 920px) {
+  .mv-plugin-center-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @container sheet-body (min-width: 960px) {
   .mv-sheet-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@container sheet-body (min-width: 1280px) {
+  .mv-plugin-center-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .mv-ambient-hero {

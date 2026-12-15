@@ -436,7 +436,7 @@
 
 .mv-document {
   --mv-document-width: var(--mv-doc-max-width);
-  --mv-document-gutter: 36px;
+  --mv-document-gutter: clamp(20px, 2.8cqw, 36px);
   container: editor / inline-size;
 }
 
@@ -786,7 +786,7 @@
 
 .mv-note-tab[aria-selected='true'] {
   background: var(--mv-bg-window);
-  border-color: var(--mv-separator);
+  border-color: color-mix(in srgb, var(--mv-separator-strong) 82%, transparent);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
   z-index: 1;
   color: var(--mv-text-primary);
@@ -871,14 +871,27 @@
 
 .mv-note-card[data-selected='true'],
 .mv-sidebar-note[data-selected='true'] {
-  background: var(--mv-bg-elevated);
-  border-color: var(--mv-separator);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
+  background: color-mix(in srgb, var(--mv-fill-accent) 7.5%, var(--mv-bg-elevated));
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 20%, var(--mv-separator));
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
   color: var(--mv-text-primary);
 }
 
-.mv-sidebar-note[data-selected='true']:hover {
+:root.dark .mv-note-card[data-selected='true'],
+:root.dark .mv-sidebar-note[data-selected='true'] {
+  background: color-mix(in srgb, var(--mv-fill-accent) 13%, var(--mv-bg-elevated));
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 26%, var(--mv-separator));
+}
+
+:root[data-theme='monochrome'] .mv-note-card[data-selected='true'],
+:root[data-theme='monochrome'] .mv-sidebar-note[data-selected='true'] {
   background: var(--mv-bg-elevated);
+  border-color: var(--mv-separator-strong);
+  box-shadow: none;
+}
+
+.mv-sidebar-note[data-selected='true']:hover {
+  background: color-mix(in srgb, var(--mv-fill-accent) 10%, var(--mv-bg-elevated));
 }
 
 .mv-note-card::before {
@@ -1321,15 +1334,15 @@ textarea.mv-document-title {
 }
 
 .mv-pref-input {
-  width: min(180px, 100%);
+  width: min(210px, 100%);
   min-height: 32px;
-  border: 1px solid var(--mv-separator);
+  border: 1px solid color-mix(in srgb, var(--mv-separator-strong) 82%, var(--mv-separator));
   box-shadow: var(--mv-shadow-inset);
   border-radius: var(--mv-radius-md);
   background: var(--mv-bg-window);
   color: var(--mv-text-primary);
-  padding: 4px 8px;
-  font-size: 14px;
+  padding: 4px 10px;
+  font-size: 13.5px;
   outline: none;
   transition: border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
@@ -1446,9 +1459,9 @@ textarea.mv-document-title {
 .mv-v3-inspector .mv-control-track button { min-width: 0; padding-inline: 3px; font-size: 12px; }
 
 .mv-palette-v3 {
-  width: min(760px, 90vw);
-  height: 480px;
-  max-height: 82vh;
+  width: min(820px, 92vw);
+  height: 500px;
+  max-height: 84vh;
   border-radius: 14px;
 }
 

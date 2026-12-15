@@ -539,7 +539,13 @@
   font-size: 12px;
 }
 
-.mv-rich-code-header button[aria-label='选择代码语言'],
+.mv-rich-code-header button[aria-label='选择代码语言'] {
+  font-family: var(--mv-font-sans);
+  color: var(--mv-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .markdown-preview .code-lang {
   font-family: var(--mv-font-mono);
   color: var(--mv-text-secondary);
@@ -602,12 +608,22 @@
 /* Blockquote */
 .markdown-preview blockquote,
 .mv-rich-prosemirror blockquote {
-  border-left: 2.5px solid color-mix(in srgb, var(--mv-fill-accent) 72%, var(--mv-separator-strong));
-  background: var(--mv-bg-subtle);
+  border-left: 2.5px solid color-mix(in srgb, var(--mv-fill-accent) 76%, var(--mv-separator-strong));
+  background: color-mix(in srgb, var(--mv-fill-accent) 4.5%, var(--mv-bg-window));
   margin: 1.15em 0;
   padding: 0.65em 1.1em;
   border-radius: 0 var(--mv-radius-md) var(--mv-radius-md) 0;
   color: var(--mv-text-secondary);
+}
+
+.dark .markdown-preview blockquote,
+.dark .mv-rich-prosemirror blockquote {
+  background: color-mix(in srgb, var(--mv-fill-accent) 8.5%, var(--mv-bg-window));
+}
+
+:root[data-theme='monochrome'] .markdown-preview blockquote,
+:root[data-theme='monochrome'] .mv-rich-prosemirror blockquote {
+  background: var(--mv-bg-subtle);
 }
 
 .markdown-preview blockquote > p:first-child { margin-top: 0; }
@@ -802,7 +818,7 @@
   font-size: 0.92em;
   border-radius: var(--mv-radius-lg);
   overflow: hidden;
-  border: 1px solid var(--mv-separator);
+  border: 1px solid color-mix(in srgb, var(--mv-separator-strong) 72%, var(--mv-separator));
   box-shadow: var(--mv-shadow-xs);
 }
 
@@ -812,8 +828,8 @@
   padding: 8px 12px;
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid var(--mv-separator);
-  border-right: 1px solid var(--mv-separator);
+  border-bottom: 1px solid color-mix(in srgb, var(--mv-separator-strong) 56%, var(--mv-separator));
+  border-right: 1px solid color-mix(in srgb, var(--mv-separator-strong) 56%, var(--mv-separator));
 }
 
 .markdown-preview th:last-child,
@@ -1240,7 +1256,7 @@
   width: 100%;
   margin: 1.25em 0;
   font-size: 0.92em;
-  border: 1px solid var(--mv-separator);
+  border: 1px solid color-mix(in srgb, var(--mv-separator-strong) 72%, var(--mv-separator));
   border-radius: var(--mv-radius-lg);
   overflow: hidden;
   table-layout: auto;

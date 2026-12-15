@@ -62,7 +62,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="默认新建位置">
         <SegmentedControl label="默认新建位置" value={newNoteLocation} onChange={setNewNoteLocation} options={[{ value: 'current', label: '当前文件夹' }, { value: 'root', label: '根目录' }]} />
       </PreferenceRow>
-      <PreferenceRow label="语言"><Select controlSize="sm"  disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
+      <PreferenceRow label="语言"><Select controlSize="sm" className="w-[160px]" disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
     </>
   )
 }
