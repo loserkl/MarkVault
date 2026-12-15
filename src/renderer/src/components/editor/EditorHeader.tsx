@@ -70,7 +70,7 @@ const TypographyPopoverContent: React.FC<{
     fontSize !== 15 ||
     lineHeight !== '1.75' ||
     paraSpacing !== 'standard' ||
-    docWidth !== 'standard' ||
+    docWidth !== 'wide' ||
     firstLineIndent
 
   const handleReset = () => {
@@ -78,7 +78,7 @@ const TypographyPopoverContent: React.FC<{
     onFontSizeChange(15)
     setLineHeight('1.75')
     setParaSpacing('standard')
-    setDocWidth('standard')
+    setDocWidth('wide')
     setFirstLineIndent(false)
   }
 

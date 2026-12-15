@@ -22,13 +22,16 @@ it('validates persisted choices and numbers and reads the legacy outline key', (
   expect(getPref('showInspector')).toBe(false)
 })
 
-it('uses ice blue and labeled navigation by default while respecting saved choices', () => {
+it('uses ice blue, wide document width, and labeled navigation by default while respecting saved choices', () => {
   installStorage()
   expect(getPref('accent')).toBe('ice')
+  expect(getPref('docWidth')).toBe('wide')
   expect(getPref('railLabels')).toBe(true)
   setPref('accent', 'indigo')
+  setPref('docWidth', 'standard')
   setPref('railLabels', false)
   expect(getPref('accent')).toBe('indigo')
+  expect(getPref('docWidth')).toBe('standard')
   expect(getPref('railLabels')).toBe(false)
 })
 

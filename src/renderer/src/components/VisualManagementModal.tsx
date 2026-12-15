@@ -1131,7 +1131,9 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                 </div>
 
                 <div className="grid mv-sheet-grid-3 gap-2">
-                  {shortcuts.items.map((item) => (
+                  {shortcuts.items
+                    .filter((item) => item.accelerator.trim().length > 0)
+                    .map((item) => (
                     <div
                       key={item.id}
                       className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-subtle/60 border border-separator/50 text-caption"

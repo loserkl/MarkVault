@@ -189,6 +189,14 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(pluginShortcutId('builtin.json-workbench')).toBe('openJsonTool')
     expect(() => manager.updateItem(id, { accelerator, enabled: true })).toThrow()
     manager.refreshPluginBindings([plugin])
+    // Enabled plugins appear in GlobalShortcutsState even before a shortcut is recorded
+    expect(manager.getState().items.find((i) => i.id === id)).toMatchObject({
+      id,
+      label: '打开 示例网站',
+      accelerator: '',
+      enabled: false,
+      registered: false
+    })
     expect(() => manager.updateItem(id, { accelerator: 'Alt+Shift+K', enabled: true })).toThrow(/已被/)
     manager.updateItem(id, { accelerator, enabled: true })
     expect(() => manager.applyPrefixPreset('Control+Alt')).toThrow(/示例网站/)
@@ -201,8 +209,19 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(reopened.getEntry(id)).toMatchObject({ accelerator, registered: true })
     reopened.refreshPluginBindings([{ ...plugin, enabled: false }])
     expect(registered.has(accelerator)).toBe(false)
+    expect(reopened.getState().items.some((i) => i.id === id)).toBe(false)
     reopened.refreshPluginBindings([plugin])
     expect(registered.has(accelerator)).toBe(true)
+    // Clearing a plugin shortcut unregisters it while keeping the enabled plugin visible
+    const cleared = reopened.updateItem(id, { accelerator: '', enabled: false })
+    expect(registered.has(accelerator)).toBe(false)
+    expect(cleared.items.find((i) => i.id === id)).toMatchObject({
+      id,
+      accelerator: '',
+      enabled: false,
+      registered: false
+    })
+    reopened.updateItem(id, { accelerator, enabled: true })
     reopened.resetDefaults()
     expect(registered.has(accelerator)).toBe(false)
     reopened.destroy()

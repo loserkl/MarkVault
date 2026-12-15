@@ -11,12 +11,16 @@ import {
   Zap
 } from 'lucide-react'
 import type {
+  GlobalShortcutEntry,
   GlobalShortcutId,
   GlobalShortcutPrefix,
   GlobalShortcutsState
 } from '@shared/types'
+import { isPluginShortcutId } from '@shared/pluginShortcuts'
 import { Button, Kbd, Switch, Tooltip, formatShortcut } from '../ui'
 import { keyboardEventToAccelerator } from '../utils/hotkeyAccelerator'
+
+const SYSTEM_SHORTCUT_IDS = new Set<GlobalShortcutId>(['toggleWidget', 'quickSearch', 'newNote'])
 
 interface GlobalShortcutsPanelProps {
   state: GlobalShortcutsState
@@ -91,6 +95,30 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
         setRecordingId(null)
         return
       }
+      if (
+        (event.key === 'Backspace' || event.key === 'Delete') &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        isPluginShortcutId(recordingId)
+      ) {
+        const targetId = recordingId
+        setRecordingId(null)
+        setBusyId(targetId)
+        void window.api
+          .updateGlobalShortcut(targetId, { accelerator: '', enabled: false })
+          .then((next) => {
+            onStateChange(next)
+          })
+          .catch((err) => {
+            onToast?.(err instanceof Error ? err.message : String(err), 'error')
+          })
+          .finally(() => {
+            setBusyId(null)
+          })
+        return
+      }
       const accel = keyboardEventToAccelerator(event, isMac)
       if (!accel) return
       const targetId = recordingId
@@ -154,15 +182,29 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
 
   const isMac = state.platform === 'darwin'
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  const filteredItems = normalizedQuery
-    ? state.items.filter((item) =>
-        [item.label, item.description, item.accelerator, formatShortcut(item.accelerator, isMac)].some(
-          (val) => val.toLocaleLowerCase().includes(normalizedQuery)
-        )
-      )
-    : state.items
+  const matchesQuery = (item: GlobalShortcutEntry) =>
+    !normalizedQuery ||
+    [item.label, item.description, item.accelerator, item.accelerator ? formatShortcut(item.accelerator, isMac) : ''].some(
+      (val) => val.toLocaleLowerCase().includes(normalizedQuery)
+    )
+  const filteredItems = state.items.filter(matchesQuery)
+  const compactItems = filteredItems.filter((item) => item.accelerator.trim().length > 0)
+  const systemItems = filteredItems.filter((item) => SYSTEM_SHORTCUT_IDS.has(item.id))
+  const pluginItems = filteredItems
+    .filter((item) => !SYSTEM_SHORTCUT_IDS.has(item.id))
+    .sort((a, b) => {
+      const aBound = a.accelerator.trim().length > 0 ? 1 : 0
+      const bBound = b.accelerator.trim().length > 0 ? 1 : 0
+      if (aBound !== bBound) return bBound - aBound
+      const aEnabled = a.enabled ? 1 : 0
+      const bEnabled = b.enabled ? 1 : 0
+      return bEnabled - aEnabled
+    })
+  const totalPluginItems = state.items.filter((item) => !SYSTEM_SHORTCUT_IDS.has(item.id))
+  const boundPluginCount = totalPluginItems.filter((item) => item.accelerator.trim().length > 0).length
 
-  if (normalizedQuery && filteredItems.length === 0) return null
+  if (compact && normalizedQuery && compactItems.length === 0) return null
+  if (!compact && normalizedQuery && filteredItems.length === 0) return null
 
   const activeCount = state.items.filter((i) => i.enabled && i.registered).length
   const issueCount = state.items.filter((i) => i.enabled && !i.registered).length
@@ -300,7 +342,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           )}
         </div>
         <dl className="mv-card grid gap-x-4 px-3 mv-sheet-grid-2">
-          {filteredItems.map((item) => (
+          {compactItems.map((item) => (
             <div key={item.id} className="flex min-h-8 items-center justify-between gap-2 border-b border-separator/75 py-1 text-footnote last:border-b-0 sm:[&:nth-last-child(2):nth-child(odd)]:border-b-0">
               <dt className="flex min-w-0 items-center gap-1.5 truncate">
                 <span className="truncate text-primary">{item.label}</span>
@@ -509,76 +551,127 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       </div>
 
       {/* Global Shortcuts Binding List */}
-      <div className="space-y-2">
-        <div className="px-1 flex items-center justify-between gap-2">
-          <span className="text-caption font-semibold text-secondary tracking-wide">快捷键绑定</span>
-          <span className="text-caption text-tertiary">点击右侧键帽即可录制新组合</span>
-        </div>
-        <div className="mv-settings-group overflow-hidden">
-          {filteredItems.map((item) => {
-            const isRecording = recordingId === item.id
-            return (
-              <div
-                key={item.id}
-                data-hotkey-recording={isRecording ? 'true' : undefined}
-                className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 transition-colors hover:bg-chrome"
-              >
-                <div className="min-w-0 flex-1 basis-[200px]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                        !item.enabled
+      {(() => {
+        const renderShortcutRow = (item: GlobalShortcutEntry) => {
+          const isRecording = recordingId === item.id
+          const hasBinding = item.accelerator.trim().length > 0
+          return (
+            <div
+              key={item.id}
+              data-hotkey-recording={isRecording ? 'true' : undefined}
+              className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 transition-colors hover:bg-chrome"
+            >
+              <div className="min-w-0 flex-1 basis-[200px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                      !hasBinding
+                        ? 'bg-tertiary/30'
+                        : !item.enabled
                           ? 'bg-tertiary/40'
                           : item.registered
                             ? 'bg-success'
                             : 'bg-warning'
-                      }`}
-                    />
-                    <span className="text-body font-medium text-primary">{item.label}</span>
-                    {!item.enabled ? (
-                      <span className="rounded-full bg-subtle px-2 py-0.5 text-caption text-tertiary">
-                        已关闭
-                      </span>
-                    ) : !item.registered ? (
-                      <span className="rounded-full bg-warning-soft px-2 py-0.5 text-caption font-medium text-warning">
-                        {item.error || '被占用'}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-0.5 pl-3.5 text-footnote text-tertiary">{item.description}</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Button
-                    variant={isRecording ? 'primary' : 'secondary'}
-                    size="xs"
-                    disabled={busyId === item.id}
-                    icon={<Keyboard size={12} strokeWidth={1.75} />}
-                    onClick={() => setRecordingId(isRecording ? null : item.id)}
-                  >
-                    {isRecording ? '请按下组合键（Esc 取消）' : formatShortcut(item.accelerator, isMac)}
-                  </Button>
-                  <Button
-                    variant="plain"
-                    size="xs"
-                    title={`立即测试触发「${item.label}」`}
-                    icon={<Play size={12} strokeWidth={1.75} />}
-                    onClick={() => void handleTest(item.id, item.label)}
-                  >
-                    测试
-                  </Button>
-                  <Switch
-                    ariaLabel={`启用${item.label}全局快捷键`}
-                    checked={item.enabled}
-                    disabled={busyId === item.id}
-                    onChange={(checked) => void handleToggleEnabled(item.id, checked)}
+                    }`}
                   />
+                  <span className="text-body font-medium text-primary">{item.label}</span>
+                  {!hasBinding ? (
+                    <span className="rounded-full bg-subtle px-2 py-0.5 text-caption text-tertiary">
+                      未设置
+                    </span>
+                  ) : !item.enabled ? (
+                    <span className="rounded-full bg-subtle px-2 py-0.5 text-caption text-tertiary">
+                      已关闭
+                    </span>
+                  ) : !item.registered ? (
+                    <span className="rounded-full bg-warning-soft px-2 py-0.5 text-caption font-medium text-warning">
+                      {item.error || '被占用'}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-0.5 pl-3.5 text-footnote text-tertiary">{item.description}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  variant={isRecording ? 'primary' : 'secondary'}
+                  size="xs"
+                  disabled={busyId === item.id}
+                  icon={<Keyboard size={12} strokeWidth={1.75} />}
+                  className={!isRecording && !hasBinding ? 'text-secondary' : undefined}
+                  onClick={() => setRecordingId(isRecording ? null : item.id)}
+                >
+                  {isRecording
+                    ? isPluginShortcutId(item.id) && hasBinding
+                      ? '请按下组合键（Backspace 清除）'
+                      : '请按下组合键（Esc 取消）'
+                    : hasBinding
+                      ? formatShortcut(item.accelerator, isMac)
+                      : '录制快捷键'}
+                </Button>
+                <Button
+                  variant="plain"
+                  size="xs"
+                  title={`立即测试触发「${item.label}」`}
+                  icon={<Play size={12} strokeWidth={1.75} />}
+                  onClick={() => void handleTest(item.id, item.label)}
+                >
+                  测试
+                </Button>
+                <Switch
+                  ariaLabel={`启用${item.label}全局快捷键`}
+                  checked={item.enabled}
+                  disabled={busyId === item.id}
+                  onChange={(checked) => {
+                    if (checked && !hasBinding) {
+                      setRecordingId(item.id)
+                      return
+                    }
+                    void handleToggleEnabled(item.id, checked)
+                  }}
+                />
+              </div>
+            </div>
+          )
+        }
+
+        return (
+          <>
+            {systemItems.length > 0 && (
+              <div className="space-y-2">
+                <div className="px-1 flex items-center justify-between gap-2">
+                  <span className="text-caption font-semibold text-secondary tracking-wide">系统快捷键</span>
+                  <span className="text-caption text-tertiary">点击右侧键帽即可录制新组合</span>
+                </div>
+                <div className="mv-settings-group overflow-hidden">
+                  {systemItems.map(renderShortcutRow)}
                 </div>
               </div>
-            )
-          })}
-        </div>
-      </div>
+            )}
+
+            {pluginItems.length > 0 && (
+              <div className="space-y-2">
+                <div className="px-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-caption font-semibold text-secondary tracking-wide">
+                      已启用插件快捷键
+                    </span>
+                    <span className="text-caption text-tertiary tabular-nums">
+                      已绑定 {boundPluginCount}/{totalPluginItems.length}
+                    </span>
+                  </div>
+                  <span className="text-caption text-tertiary">
+                    仅展示插件中心已启用的插件，录制时按 Backspace 可清除
+                  </span>
+                </div>
+                <div className="mv-settings-group overflow-hidden">
+                  {pluginItems.map(renderShortcutRow)}
+                </div>
+              </div>
+            )}
+          </>
+        )
+      })()}
     </section>
   )
 }

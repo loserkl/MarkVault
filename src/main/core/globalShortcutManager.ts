@@ -330,16 +330,21 @@ export class GlobalShortcutManager {
     const definitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
     const disabled = new Set<GlobalShortcutId>()
     for (const { manifest, enabled } of plugins) {
-      if (!enabled && !isPluginShortcutId(pluginShortcutId(manifest.id))) disabled.add(pluginShortcutId(manifest.id))
       const id = pluginShortcutId(manifest.id)
+      if (!enabled && !isPluginShortcutId(id)) disabled.add(id)
       if (enabled && isPluginShortcutId(id)) {
         definitions.set(id, {
-          id, label: `打开 ${manifest.name}`, description: '在独立窗口打开插件',
-          defaultKey: '', defaultAccelerator: ''
+          id,
+          label: `打开 ${manifest.name}`,
+          description: manifest.description?.trim() || '独立窗口直接呼出插件（不唤醒主窗口）',
+          defaultKey: '',
+          defaultAccelerator: ''
         })
       }
     }
-    const key = JSON.stringify([...definitions.values()].map(({ id, label }) => [id, label]).sort())
+    const key = JSON.stringify(
+      [...definitions.values()].map(({ id, label, description }) => [id, label, description])
+    )
     if (key === this.pluginCatalogKey && disabled.size === this.disabledBuiltinShortcuts.size &&
         [...disabled].every(id => this.disabledBuiltinShortcuts.has(id))) return
     this.disabledBuiltinShortcuts = disabled
@@ -636,7 +641,18 @@ export class GlobalShortcutManager {
     )
     const engine: GlobalShortcutEngine = this.isTapActive() ? 'event-tap' : 'electron'
 
-    const entries = Array.from(this.configuredDefinitions()).filter(def=>!this.layoutDefinitions.has(def.id)).map(def=>this.createEntry(def))
+    const entries: GlobalShortcutEntry[] = []
+    const seen = new Set<GlobalShortcutId>()
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      if (this.disabledBuiltinShortcuts.has(def.id)) continue
+      seen.add(def.id)
+      entries.push(this.createEntry(def))
+    }
+    for (const def of this.pluginDefinitions.values()) {
+      if (seen.has(def.id)) continue
+      seen.add(def.id)
+      entries.push(this.createEntry(def))
+    }
     return {
       items: entries,
       paused: this.isPaused(),
@@ -681,6 +697,11 @@ export class GlobalShortcutManager {
     if(this.layoutDefinitions.has(id))throw new Error('请在窗口管理面板修改分屏快捷键')
     if (!this.getDefinition(id)) {
       throw new Error(`未知全局快捷键项：${id}`)
+    }
+    if (patch.accelerator === '' && isPluginShortcutId(id)) {
+      this.items.delete(id)
+      this.saveToDisk()
+      return this.syncRegistrations(false)
     }
     const prev = this.items.get(id) ?? { accelerator: '', enabled: false }
     const nextAccelerator =

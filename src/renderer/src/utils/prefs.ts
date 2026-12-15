@@ -30,7 +30,7 @@ const strings = (raw: string | null): string[] => {
 const readers = {
   accent: choices(ACCENTS, 'ice'),
   density: choices(DENSITIES, 'standard'),
-  docWidth: choices(DOC_WIDTHS, 'standard'),
+  docWidth: choices(DOC_WIDTHS, 'wide'),
   docZoom: number(CONTENT_ZOOM.min, CONTENT_ZOOM.max, CONTENT_ZOOM.normal),
   homeZoom: number(CONTENT_ZOOM.min, CONTENT_ZOOM.max, CONTENT_ZOOM.normal),
   lineHeight: choices(LINE_HEIGHTS, '1.75'),
