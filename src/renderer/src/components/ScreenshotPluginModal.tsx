@@ -1,3 +1,4 @@
+import { ImagePlus, Plus } from 'lucide-react'
 import { BUILTIN_PLUGIN_GUIDES, PAGE_GUIDES } from '../data/pageGuides'
 import { shortcut } from '../data/shortcuts'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -516,6 +517,24 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     },
     [onToast]
   )
+
+  async function stashImage(dataUrl: string | null) {
+    if (!dataUrl) return
+    const opened = await window.api.openPluginWindow('builtin.universal-box', { handoff: {
+      id: crypto.randomUUID(), sourcePluginId:'builtin.screenshot-pin', createdAt:Date.now(),
+      kind: 'universal-box-stash', itemKind: 'image', dataUrl
+    }}).catch(() => false)
+    if (!opened) onToast?.('请先安装并开启「万能收纳盒」', 'info')
+  }
+
+  async function beautify(dataUrl: string | null) {
+    if (!dataUrl) return
+    const opened = await window.api.openPluginWindow('builtin.screenshot-beautifier', { handoff: {
+      id: crypto.randomUUID(), sourcePluginId:'builtin.screenshot-pin', createdAt: Date.now(),
+      kind: 'image-beautify-transfer', dataUrl
+    }}).catch(() => false)
+    if (!opened) onToast?.('请先安装并开启「截图美化」', 'info')
+  }
 
   const handleSaveCurrent = useCallback(async () => {
     const dataUrl = exportCompositeDataUrl()
@@ -1151,6 +1170,8 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" onClick={() => void stashImage(exportCompositeDataUrl())}>收入收纳盒</Button>
+                <Button size="sm" icon={<ImagePlus size={14}/>} onClick={() => void beautify(exportCompositeDataUrl())}>去美化</Button>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1523,6 +1544,12 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                           {item.width}×{item.height}
                         </span>
                         <div className="flex shrink-0 items-center gap-0.5">
+                          <IconButton size="xs" label="收入万能收纳盒" onClick={() => void stashImage(item.dataUrl)}>
+                            <Plus strokeWidth={1.75}/>
+                          </IconButton>
+                          <IconButton size="xs" label="去美化" onClick={() => void beautify(item.dataUrl)}>
+                            <ImagePlus strokeWidth={1.75}/>
+                          </IconButton>
                           <IconButton
                             size="xs"
                             label="复制到剪贴板"

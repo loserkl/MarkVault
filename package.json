@@ -6,7 +6,7 @@
   "author": "Xuesong Tang",
   "license": "MIT",
   "scripts": {
-    "build:hotkey-helper": "node scripts/build-mac-hotkey-helper.mjs && node scripts/build-mac-ocr-helper.mjs",
+    "build:hotkey-helper": "node scripts/build-mac-hotkey-helper.mjs && node scripts/build-mac-ocr-helper.mjs && node scripts/build-mac-window-mgr-helper.mjs",
     "dev": "npm run build:hotkey-helper && node scripts/run-dev.mjs",
     "build": "npm run typecheck && npm run build:hotkey-helper && electron-vite build && node scripts/check-css.mjs --built",
     "preview": "electron-vite preview",

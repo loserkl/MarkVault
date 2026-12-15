@@ -7,7 +7,6 @@ import type {
   PluginNoteInsertOptions,
   PluginToAiTaskPreset
 } from '@shared/workbenchTypes'
-import hljs from '@shared/hljsCore'
 import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
 import { copyTextToClipboard, readTextFromClipboard } from '../../utils/clipboardWrite'
 import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
@@ -252,8 +251,20 @@ export const CodeBlockViewer: React.FC<{
       return code.split('\n')
     }, [code, useSinglePreWrap])
 
+    // Non-code tools share this layout. Load the syntax grammars only when
+    // the current viewer actually needs them, leaving plain output usable.
+    const [hljs, setHighlighter] = useState<typeof import('@shared/hljsCore').default>()
+    const needsHighlight = !!code && !isLargeOutput && !!language && language !== 'plaintext' && totalLineCount <= MAX_HIGHLIGHT_LINES
+    useEffect(() => {
+      if (!needsHighlight || hljs) return
+      let live = true
+      void import('@shared/hljsCore').then(module => {
+        if (live) setHighlighter(() => module.default)
+      }).catch(() => undefined)
+      return () => { live = false }
+    }, [needsHighlight, hljs])
     const highlightedLines = useMemo(() => {
-      if (!code || isLargeOutput) return null
+      if (!needsHighlight || !hljs) return null
       const safeLang = language && hljs.getLanguage(language) ? language : 'plaintext'
       if (safeLang === 'plaintext' || totalLineCount > MAX_HIGHLIGHT_LINES) {
         return null
@@ -280,7 +291,7 @@ export const CodeBlockViewer: React.FC<{
       } catch {
         return null
       }
-    }, [code, language, isLargeOutput, totalLineCount])
+    }, [code, language, needsHighlight, hljs, totalLineCount])
 
     useEffect(() => {
       if (!useVirtualizedRows) return

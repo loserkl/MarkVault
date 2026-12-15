@@ -129,6 +129,7 @@ export interface ScreenshotServiceDeps {
     fileName: string,
     requestId?: string
   ) => Promise<{ ok: boolean; status?: string; relPath?: string; error?: string }>
+  onBeautify?: (dataUrl: string) => boolean
   onEditInWorkbench?: (payload: { pinId?: string; dataUrl: string; width: number; height: number }) => void
   onOpenManager?: () => void
   onCaptureStarted?: () => void
@@ -857,7 +858,7 @@ export class ScreenshotService {
     return buf.length > 0 ? buf : null
   }
 
-  private resolveImageDataUrl(dataUrlOrRef: string): string | null {
+  resolveImageDataUrl(dataUrlOrRef: string): string | null {
     if (dataUrlOrRef && dataUrlOrRef.startsWith('data:image/')) {
       return dataUrlOrRef
     }
@@ -1489,6 +1490,22 @@ export class ScreenshotService {
    * Serve the active capture session's frozen frame over custom capture-frame:// protocol
    * without reading 20MB+ into Node heap or structured-cloning across IPC.
    */
+  async captureRulerFrame(display: Electron.Display): Promise<Buffer> {
+    if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+      throw new Error('缺少屏幕录制权限')
+    }
+    const { width, height } = display.bounds
+    const sf = display.scaleFactor || 1
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: Math.round(width * sf), height: Math.round(height * sf) }
+    })
+    const selected = findCaptureDisplaySource(sources, display.id, screen.getAllDisplays().length)
+    if (!selected || selected.thumbnail.isEmpty()) throw new Error('未找到当前屏幕')
+    const size = selected.thumbnail.getSize()
+    return wrapBgraAsBmp(selected.thumbnail.toBitmap(),size.width,size.height)
+  }
+
   getCaptureFrameResource(
     sessionId: string
   ): { filePath?: string; buffer?: Buffer; mime: string } | null {
@@ -1995,6 +2012,13 @@ export class ScreenshotService {
       }
       this.deps.onInsertMarkdownToMain(`\n![截图](${saved.relPath})\n`)
       return { ok: true, action: 'insert' }
+    }
+
+    if (input.action === 'beautify') {
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+      const ok = !!this.deps.onBeautify?.(input.dataUrl)
+      if (!ok) this.deps.onNotify?.('截图已保留在历史中', '请先在插件中心安装并开启「截图美化」')
+      return { ok, action: 'beautify' }
     }
 
     if (input.action === 'workbench') {

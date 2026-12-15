@@ -82,7 +82,11 @@ export interface OcrWorkbenchResponse {
 
 export interface BackgroundClipboardEntry {
   id: string
-  kind: 'text' | 'image'
+  kind: 'text' | 'image' | 'file'
+  filePaths?: string[]
+  sourceApp?: string
+  tags?: string[]
+  alias?: string
   value: string
   fingerprint: string
   savedAt: number
@@ -91,8 +95,15 @@ export interface BackgroundClipboardEntry {
   height?: number
 }
 
+export interface ClipboardPrivacyConfig {
+  ignoredApps: string[]
+  ignoreConcealedTypes: boolean
+  pauseUntil?: number | null
+}
+
 export interface BackgroundClipboardState {
   monitoring: boolean
+  privacy?: ClipboardPrivacyConfig
   items: BackgroundClipboardEntry[]
 }
 
@@ -215,7 +226,12 @@ export interface DocumentDiffHandoffFile {
   parentDir: string
 }
 
+interface TransferBase { id: string; sourcePluginId: string; createdAt: number }
 export type PluginHandoffPayload =
+  | (TransferBase & { kind: 'ocr-image-data'; dataUrl: string })
+  | (TransferBase & { kind: 'image-beautify-transfer'; dataUrl?: string; filePath?: string; width?: number; height?: number; label?: string })
+  | (TransferBase & { kind: 'text-card-transfer'; title?: string; text: string; footer?: string })
+  | (TransferBase & { kind: 'universal-box-stash'; itemKind: 'text' | 'url' | 'image' | 'file' | 'code' | 'color'; title?: string; text?: string; dataUrl?: string; filePaths?: string[] })
   | {
       id: string
       kind: 'document-diff-files'

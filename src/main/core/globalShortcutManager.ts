@@ -261,7 +261,9 @@ export class GlobalShortcutManager {
     { registered: boolean; conflictWith: string | null; error: string | null }
   >()
   private readonly lastTriggerAt = new Map<GlobalShortcutId, number>()
+  private layoutDefinitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
   private pluginDefinitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+  private disabledBuiltinShortcuts = new Set<GlobalShortcutId>()
   private pluginCatalogKey = ''
   private lastTriggered: GlobalShortcutLastTrigger | null = null
   private highPriorityEnabled: boolean
@@ -326,7 +328,9 @@ export class GlobalShortcutManager {
 
   refreshPluginBindings(plugins: readonly InstalledPluginRecord[]): void {
     const definitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+    const disabled = new Set<GlobalShortcutId>()
     for (const { manifest, enabled } of plugins) {
+      if (!enabled && !isPluginShortcutId(pluginShortcutId(manifest.id))) disabled.add(pluginShortcutId(manifest.id))
       const id = pluginShortcutId(manifest.id)
       if (enabled && isPluginShortcutId(id)) {
         definitions.set(id, {
@@ -336,18 +340,56 @@ export class GlobalShortcutManager {
       }
     }
     const key = JSON.stringify([...definitions.values()].map(({ id, label }) => [id, label]).sort())
-    if (key === this.pluginCatalogKey) return
+    if (key === this.pluginCatalogKey && disabled.size === this.disabledBuiltinShortcuts.size &&
+        [...disabled].every(id => this.disabledBuiltinShortcuts.has(id))) return
+    this.disabledBuiltinShortcuts = disabled
     this.pluginCatalogKey = key
     this.pluginDefinitions = definitions
     this.syncRegistrations()
   }
 
+  // Layout accelerators are owned by their plugin. They participate in the same
+  // conflict checks, pause and event tap, without writing global-shortcuts.json.
+  setLayoutBindings(bindings: Record<string,string>): void {
+    const prepared = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+    const keys = new Set<string>()
+    for(const def of this.configuredDefinitions()){
+      if(this.layoutDefinitions.has(def.id))continue
+      const item=this.items.get(def.id)
+      if(item?.enabled)keys.add(acceleratorKeyForPlatform(item.accelerator,this.platform))
+    }
+    for(const [action, raw] of Object.entries(bindings)){
+      const id:GlobalShortcutId='plugin:layout.' + action as GlobalShortcutId
+      if(this.pluginDefinitions.has(id))throw new Error('已存在同名快捷键')
+      const accelerator=normalizeGlobalAccelerator(raw)
+      const key=acceleratorKeyForPlatform(accelerator,this.platform)
+      if(keys.has(key))throw new Error('快捷键冲突：'+accelerator)
+      keys.add(key)
+      prepared.set(id,{id,label:'窗口管理 · '+action,description:'窗口分屏',defaultKey:'',defaultAccelerator:accelerator})
+    }
+    if(!prepared.size&&!this.layoutDefinitions.size)return
+    const previous=this.layoutDefinitions
+    const replace=(next:Map<GlobalShortcutId,GlobalShortcutDefinition>)=>{
+      for(const id of this.layoutDefinitions.keys()){this.items.delete(id);this.lastTriggerAt.delete(id)}
+      this.layoutDefinitions=next
+      for(const [id,def] of next)this.items.set(id,{enabled:true,accelerator:def.defaultAccelerator})
+      this.syncRegistrations()
+    }
+    replace(prepared)
+    const blocked=[...prepared.keys()].find(id=>!this.statusMap.get(id)?.registered)
+    if(blocked&&!this.isPaused()){
+      replace(previous)
+      throw new Error('系统无法注册 '+prepared.get(blocked)?.defaultAccelerator+'，请更换组合键')
+    }
+  }
+
   private getDefinition(id: GlobalShortcutId): GlobalShortcutDefinition | undefined {
-    return DEFINITION_MAP.get(id) ?? this.pluginDefinitions.get(id)
+    return DEFINITION_MAP.get(id) ?? this.pluginDefinitions.get(id) ?? this.layoutDefinitions.get(id)
   }
 
   private *configuredDefinitions(): IterableIterator<GlobalShortcutDefinition> {
-    yield* GLOBAL_SHORTCUT_DEFINITIONS
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) if (!this.disabledBuiltinShortcuts.has(def.id)) yield def
+    yield* this.layoutDefinitions.values()
     for (const def of this.pluginDefinitions.values()) {
       if (this.items.has(def.id)) yield def
     }
@@ -362,6 +404,7 @@ export class GlobalShortcutManager {
         items: {}
       }
       for (const [id, item] of this.items.entries()) {
+        if (this.layoutDefinitions.has(id)) continue
         payload.items[id] = { accelerator: item.accelerator, enabled: item.enabled }
       }
       const tmp = `${this.filePath}.tmp`
@@ -380,7 +423,7 @@ export class GlobalShortcutManager {
 
   private dispatchTrigger(id: GlobalShortcutId, engine: GlobalShortcutEngine): void {
     const def = this.getDefinition(id)
-    if (this.isPaused() || !def || !this.items.get(id)?.enabled) return
+    if (this.isPaused() || this.disabledBuiltinShortcuts.has(id) || !def || !this.items.get(id)?.enabled) return
     const now = Date.now()
     const prev = this.lastTriggerAt.get(id) ?? 0
     if (now - prev < 180) return
@@ -593,7 +636,7 @@ export class GlobalShortcutManager {
     )
     const engine: GlobalShortcutEngine = this.isTapActive() ? 'event-tap' : 'electron'
 
-    const entries = Array.from(this.configuredDefinitions(), (def) => this.createEntry(def))
+    const entries = Array.from(this.configuredDefinitions()).filter(def=>!this.layoutDefinitions.has(def.id)).map(def=>this.createEntry(def))
     return {
       items: entries,
       paused: this.isPaused(),
@@ -635,6 +678,7 @@ export class GlobalShortcutManager {
   }
 
   updateItem(id: GlobalShortcutId, patch: GlobalShortcutUpdatePatch): GlobalShortcutsState {
+    if(this.layoutDefinitions.has(id))throw new Error('请在窗口管理面板修改分屏快捷键')
     if (!this.getDefinition(id)) {
       throw new Error(`未知全局快捷键项：${id}`)
     }
@@ -679,7 +723,7 @@ export class GlobalShortcutManager {
     }))
     const presetKeys = new Set(bindings.filter((item) => item.enabled)
       .map(({ accelerator }) => acceleratorKeyForPlatform(accelerator, this.platform)))
-    for (const def of this.pluginDefinitions.values()) {
+    for (const def of [...this.pluginDefinitions.values(),...this.layoutDefinitions.values()]) {
       const item = this.items.get(def.id)
       if (item?.enabled && presetKeys.has(acceleratorKeyForPlatform(item.accelerator, this.platform))) {
         throw new Error(`该前缀与「${def.label}」的快捷键冲突`)
@@ -692,6 +736,7 @@ export class GlobalShortcutManager {
 
   resetDefaults(): GlobalShortcutsState {
     this.items.clear()
+    for(const [id,def] of this.layoutDefinitions)this.items.set(id,{enabled:true,accelerator:def.defaultAccelerator})
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
       this.items.set(def.id, {
         accelerator: def.defaultAccelerator,

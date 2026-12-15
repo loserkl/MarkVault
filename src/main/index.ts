@@ -2,6 +2,23 @@
  * Electron 主进程入口：窗口生命周期、托盘、全局快捷键与 IPC 路由调度。
  * 作者：Xuesong Tang
  */
+import { parseImageDimensions } from './core/imageDimensions'
+import type { KeepAwakeService } from './plugins/keepAwakeService'
+import { awakeLabel, type AwakeRequest } from '../shared/keepAwake'
+import { PluginJsonStore } from './plugins/pluginJsonStore'
+import type { TextCardZip } from './plugins/textCardZip'
+import type { SmartLedgerService } from './plugins/smartLedgerService'
+import type { UniversalBoxService } from './plugins/universalBoxService'
+import type { BoxChange } from '../shared/universalBox'
+import type { LedgerPatch } from '../shared/smartLedgerTypes'
+import type { StickyNotesService } from './plugins/stickyNotesService'
+import type { StickyAction,StickyState } from '../shared/stickyNotes'
+import type { FileShelfService } from './plugins/fileShelfService'
+import type { ShelfAction, ShelfPrefs, ShelfView } from '../shared/shelfWindow'
+import type { ScreenRulerService } from './plugins/screenRulerService'
+import type {RulerAction} from '../shared/rulerWindow'
+import type { WindowManagerService } from './plugins/windowManagerService'
+import { layoutLabels, type LayoutAction, type LayoutKey } from '../shared/windowManagerLayout'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -23,6 +40,7 @@ import {
   net,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
   protocol,
   safeStorage,
   screen,
@@ -133,7 +151,10 @@ import { MemoryManager, type MemoryPolicyProfile } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
 import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
+import { PluginRuntimeRegistry } from './plugins/pluginRuntimeRegistry'
+import { defaultWindowSpec, STANDALONE_PLUGIN_WINDOW_SPECS, NON_PREWARM_PLUGIN_IDS } from './plugins/pluginWindowSpecs'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
+import { nativeClipboardHooks } from './plugins/clipboardPrivacy'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
 import {
   readSystemClipboardTextWithRetry,
@@ -150,7 +171,7 @@ import {
   removeVaultRecoveryDraft,
   saveVaultRecoveryDraft
 } from './core/recoveryDrafts'
-import { copyFileToClipboard } from './core/fileClipboard'
+import { copyFilePathsToClipboard, copyFileToClipboard } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
 import {
@@ -394,6 +415,10 @@ function requireUpdateService(): HotUpdateService {
   if (!updateService) throw new Error('更新服务尚未初始化')
   return updateService
 }
+const pluginRuntimeRegistry = new PluginRuntimeRegistry(Object.keys(STANDALONE_PLUGIN_WINDOW_SPECS), id => {
+  const entry = standalonePluginWindows.get(id)
+  return entry && !entry.win.isDestroyed() ? 1 : 0
+})
 let clipboardHistoryService: ClipboardHistoryService | null = null
 let ocrSessionStore: OcrSessionStore | null = null
 const memoryTrimCapableWebContents = new Set<number>()
@@ -825,33 +850,33 @@ function resolveStandalonePluginLabel(pluginId: string): string {
   return pluginStore?.getPluginManifest(pluginId)?.name || pluginId
 }
 
-const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
-const CLIPBOARD_HISTORY_MIN_SIZE = { width: 340, height: 380 }
-const STANDALONE_WORKBENCH_DEFAULT_SIZE = { width: 1120, height: 740 }
 const preferredPluginWindowSizes = new Map<string, { width: number; height: number }>()
 
-function getStandalonePluginMinSize(pluginId: string): { width: number; height: number } {
-  return pluginId === 'builtin.clipboard-history'
-    ? CLIPBOARD_HISTORY_MIN_SIZE
-    : STANDALONE_PLUGIN_MIN_SIZE
+function getStandalonePluginMinSize(pluginId: string) {
+  return STANDALONE_PLUGIN_WINDOW_SPECS[pluginId]?.minSize ?? defaultWindowSpec.minSize
 }
 
-function computeStandalonePluginBounds(pluginId: string) {
+function computeStandalonePluginBounds(pluginId: string, popupSize?: { width: number; height: number }) {
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
   const wa = display.workArea
-  if (pluginId === 'builtin.clipboard-history') {
-    const width = Math.min(400, Math.max(340, wa.width - 48))
-    const height = Math.min(560, Math.max(380, wa.height - 48))
-    const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - width - 16, Math.round(cursor.x - width * 0.35)))
-    const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
-    return { x, y, width, height, minWidth: 340, minHeight: 380 }
+  if (pluginId === WARM_STANDBY_PLUGIN_ID) {
+    // Only the host listeners are needed until the first switch. Allocate
+    // the full backing surface when a real plugin claims this window.
+    const shellSize = { width: 64, height: 64 }
+    return fitWindowToWorkArea(wa, shellSize, shellSize)
   }
-  const defaultSize = pluginId === FOLDER_SEARCH_PLUGIN_ID || pluginId === WIFI_PASSWORD_PLUGIN_ID
-    ? { width: 690, height: 500 }
-    : STANDALONE_WORKBENCH_DEFAULT_SIZE
-  const preferred = preferredPluginWindowSizes.get(pluginId) ?? defaultSize
-  const base = fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
+  const spec = STANDALONE_PLUGIN_WINDOW_SPECS[pluginId] ?? defaultWindowSpec
+  if (spec.compactPopup) {
+    const { width, height, minWidth, minHeight } = fitWindowToWorkArea(wa, popupSize ?? spec.defaultSize, spec.minSize, 48)
+    const mx = Math.min(16, Math.floor((wa.width - width) / 2))
+    const my = Math.min(16, Math.floor((wa.height - height) / 2))
+    const x = Math.max(wa.x + mx, Math.min(wa.x + wa.width - width - mx, Math.round(cursor.x - width * 0.35)))
+    const y = Math.max(wa.y + my, Math.min(wa.y + wa.height - height - my, Math.round(cursor.y + 18)))
+    return { x, y, width, height, minWidth, minHeight }
+  }
+  const preferred = preferredPluginWindowSizes.get(pluginId) ?? spec.defaultSize
+  const base = fitWindowToWorkArea(wa, preferred, spec.minSize, 48)
   // Gently cascade newly created independent plugin windows when other plugins are open on the same display
   let openSiblings = 0
   for (const entry of standalonePluginWindows.values()) {
@@ -870,8 +895,8 @@ function computeStandalonePluginBounds(pluginId: string) {
   }
   if (openSiblings === 0) return base
   const step = (openSiblings % 6) * 28
-  const maxX = Math.max(wa.x + 16, wa.x + wa.width - base.width - 16)
-  const maxY = Math.max(wa.y + 16, wa.y + wa.height - base.height - 16)
+  const maxX = Math.max(wa.x, wa.x + wa.width - base.width - 16)
+  const maxY = Math.max(wa.y, wa.y + wa.height - base.height - 16)
   return {
     ...base,
     x: Math.min(maxX, base.x + step),
@@ -986,11 +1011,9 @@ function showStandalonePluginWindowOnActiveSpace(
     const workArea = targetDisplay.workArea
     if (entry.pluginId === 'builtin.clipboard-history' && entry.openedFromBackground && !entry.pinned) {
       // Win+V ergonomics: pop open right near the user's cursor, clamped safely inside workArea
-      const width = Math.min(currentBounds.width, workArea.width - 32)
-      const height = Math.min(currentBounds.height, workArea.height - 32)
-      const x = Math.max(workArea.x + 16, Math.min(workArea.x + workArea.width - width - 16, Math.round(cursor.x - width * 0.35)))
-      const y = Math.max(workArea.y + 16, Math.min(workArea.y + workArea.height - height - 16, Math.round(cursor.y + 18)))
-      entry.win.setBounds({ x, y, width, height }, false)
+      const { minWidth, minHeight, ...bounds } = computeStandalonePluginBounds(entry.pluginId, currentBounds)
+      entry.win.setMinimumSize(minWidth, minHeight)
+      entry.win.setBounds(bounds, false)
     } else if (
       currentDisplay.id !== targetDisplay.id ||
       currentBounds.width > workArea.width ||
@@ -1402,6 +1425,10 @@ function hideStandalonePluginWindow(
 }
 
 function closeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  if (STANDALONE_PLUGIN_WINDOW_SPECS[entry.pluginId]?.destroyOnClose) {
+    setImmediate(() => destroyStandalonePluginWindow(entry))
+    return
+  }
   if (isWebToolEntry(entry) && !isWebToolKeepAlive(entry.pluginId)) {
     destroyStandalonePluginWindow(entry)
     return
@@ -1441,6 +1468,11 @@ function destroyStandalonePluginWindow(
   entry: StandalonePluginWindowEntry,
   options?: { silent?: boolean }
 ): void {
+  if(entry.pluginId===shelfId && standalonePluginWindows.get(shelfId)===entry)stopShelf(true)
+  if(!entry.win.isDestroyed()){
+    const timer=closingToolWindows.get(entry.win)
+    if(timer){clearTimeout(timer);closingToolWindows.delete(entry.win)}
+  }
   clearStandalonePluginIdleTimer(entry)
   destroyEntryWebToolView(entry)
   entry.pendingEditPayload = null
@@ -1731,7 +1763,8 @@ function createStandalonePluginEntry(
       return
     }
     const { width, height } = win.getBounds()
-    if (width >= STANDALONE_PLUGIN_MIN_SIZE.width && height >= STANDALONE_PLUGIN_MIN_SIZE.height) {
+    const minimum = getStandalonePluginMinSize(entry.pluginId)
+    if (width >= minimum.width && height >= minimum.height) {
       preferredPluginWindowSizes.set(entry.pluginId, { width, height })
     }
   })
@@ -1747,6 +1780,7 @@ function createStandalonePluginEntry(
     closeStandalonePluginWindow(entry)
   })
   win.on('closed', () => {
+    if(entry.pluginId===shelfId && standalonePluginWindows.get(shelfId)===entry)stopShelf(true)
     destroyEntryWebToolView(entry)
     if (intentPrewarmEntry === entry) {
       intentPrewarmEntry = null
@@ -1888,7 +1922,7 @@ function resolveResidentFrequentPluginIds(
   if (policy === 'eco') {
     return []
   }
-  const activelyUsed = frequentPluginIds.filter((id) => (openCounts[id] ?? 0) > 0 && !isWebToolPlugin(id))
+  const activelyUsed = frequentPluginIds.filter((id) => (openCounts[id] ?? 0) > 0 && !isWebToolPlugin(id) && !NON_PREWARM_PLUGIN_IDS.has(id))
   if (policy === 'balanced') {
     return activelyUsed.slice(0, 1)
   }
@@ -1903,8 +1937,18 @@ function startStandalonePluginPrewarm(): void {
   if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
     screenshotService?.prewarmCaptureOverlay()
   }
-  prewarmStandalonePluginStandby()
-  refreshFrequentPluginWindows(pluginStore.getPluginUsage())
+  warmUsedPluginWindows()
+}
+
+function warmUsedPluginWindows(): void {
+  const usage = pluginStore.getPluginUsage()
+  const policy = configStore.getMemoryPolicy()
+  // Fresh balanced profiles wait for an actual hover/keyboard intent. Returning
+  // users keep their existing ready shell and resident frequently used tools.
+  if (policy === 'performance' || resolveResidentFrequentPluginIds(usage, policy).length) {
+    prewarmStandalonePluginStandby()
+  }
+  refreshFrequentPluginWindows(usage)
 }
 
 function prewarmPluginOnIntent(id: string): void {
@@ -1916,7 +1960,7 @@ function prewarmPluginOnIntent(id: string): void {
     return
   }
   const normalized = normalizeStandalonePluginId(id)
-  if (normalized === 'builtin.screenshot-pin' || isWebToolPlugin(normalized)) {
+  if (normalized === 'builtin.screenshot-pin' || NON_PREWARM_PLUGIN_IDS.has(normalized) || isWebToolPlugin(normalized)) {
     return
   }
   if (normalized !== '__plugin-center__' && !pluginStore?.isPluginEnabled(normalized)) {
@@ -1936,6 +1980,9 @@ function prewarmPluginOnIntent(id: string): void {
   const standby = standalonePluginWindows.get(WARM_STANDBY_PLUGIN_ID)
   if (standby && !standby.win.isDestroyed()) {
     scheduleStandalonePluginRecycling(standby, policy === 'performance' ? 300_000 : 120_000)
+    // A shared renderer may later belong to a different plugin. Loading a
+    // private chunk there would keep it parsed after its owner was disabled.
+    if (pluginRuntimeRegistry.hasRuntime(normalized)) return
     if (standby.standbyMounted && !standby.win.webContents.isLoading()) {
       const kind =
         normalized === '__plugin-center__'
@@ -1947,7 +1994,7 @@ function prewarmPluginOnIntent(id: string): void {
   }
 
   // A single hover should never create both a spare renderer and a dedicated one.
-  if (policy !== 'performance' || normalized === '__plugin-center__') {
+  if (policy !== 'performance' || normalized === '__plugin-center__' || pluginRuntimeRegistry.hasRuntime(normalized)) {
     prewarmStandalonePluginStandby()
     return
   }
@@ -2042,7 +2089,43 @@ function publishPluginUsage(): void {
   if (center && !center.win.isDestroyed()) center.win.webContents.send('plugins:usage-changed', usage)
 }
 
+function teardownPluginRuntime(pluginId: string, reason: 'disable' | 'uninstall'): void {
+  const windowId = pluginId === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : pluginId
+  if (frequentStandalonePluginIds.delete(windowId) && standalonePrewarmTimer) {
+    clearTimeout(standalonePrewarmTimer)
+    standalonePrewarmTimer = null
+  }
+  const entry = standalonePluginWindows.get(windowId)
+  if (entry) {
+    if (intentPrewarmEntry === entry) intentPrewarmEntry = null
+    // Detach now, destroy after the invoking frame has received its reply.
+    standalonePluginWindows.delete(windowId)
+    if (!entry.win.isDestroyed()) cancelWorkbenchJob(entry.win.webContents.id)
+    setImmediate(() => destroyStandalonePluginWindow(entry, { silent: true }))
+  }
+  if (pluginId === 'builtin.screenshot-pin') {
+    screenshotService?.setKeepCaptureWarm(false)
+    screenshotService?.cancelInteractiveCapture()
+    screenshotService?.destroyWarmCaptureWindow()
+    screenshotService?.closeAllPins()
+  }
+  if (reason === 'uninstall') preferredPluginWindowSizes.delete(windowId)
+  const cleanup = reason === 'uninstall'
+    ? pluginRuntimeRegistry.notifyUninstalled(pluginId)
+    : pluginRuntimeRegistry.notifyDisabled(pluginId)
+  void cleanup.catch(() => console.error('插件资源回收失败', pluginId))
+}
+
+function syncPluginRuntime(id: string, wasEnabled: boolean): void {
+  const enabled = pluginStore.isPluginEnabled(id)
+  if (wasEnabled && !enabled) teardownPluginRuntime(id, 'disable')
+  if (!wasEnabled && enabled) {
+    void pluginRuntimeRegistry.notifyEnabled(id).catch(() => console.error('插件启动失败', id))
+  }
+}
+
 function publishPluginCatalogChange(): void {
+  refreshTrayMenu()
   const plugins = pluginStore.listPlugins()
   globalShortcutManager?.refreshPluginBindings(plugins)
   for (const entry of standalonePluginWindows.values()) {
@@ -2091,8 +2174,12 @@ function openStandalonePluginWindow(
     fromWorkspace?: boolean
     initialText?: string | null
     handoff?: PluginHandoffPayload | null
+    targetCaptured?: boolean
   }
 ): boolean {
+  const normalizedId = normalizeStandalonePluginId(rawPluginId)
+  const requiredId = normalizedId === 'builtin.screenshot-pin:manager' ? 'builtin.screenshot-pin' : normalizedId
+  if (requiredId !== '__plugin-center__' && !pluginStore?.isPluginEnabled(requiredId)) return false
   if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
     void screenshotService?.triggerGlobalCapture()
     return true
@@ -2100,6 +2187,14 @@ function openStandalonePluginWindow(
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
+  // A warm window can steal foreground before the helper has read it.
+  if (pluginId === wmId && !options?.targetCaptured && openedFromBackground && !BrowserWindow.getFocusedWindow()) {
+    const wm = getOrCreateWM()
+    void wm.capture().then(() => {
+      if (windowMgr === wm && !isQuitting) openStandalonePluginWindow(pluginId, { ...options, targetCaptured: true })
+    })
+    return true
+  }
   const nextInitialText = typeof options?.initialText === 'string' ? options.initialText : null
   const nextHandoff = options?.handoff ?? null
   const invocationContext =
@@ -2241,6 +2336,7 @@ function toggleStandalonePluginWindow(
   options?: { fromWorkspace?: boolean; initialText?: string | null }
 ): boolean {
   if (rawPluginId === 'builtin.screenshot-pin') {
+    if (!pluginStore?.isPluginEnabled(rawPluginId)) return false
     void screenshotService?.triggerGlobalCapture()
     return true
   }
@@ -2251,6 +2347,12 @@ function toggleStandalonePluginWindow(
     }
   }
   const existing = standalonePluginWindows.get(pluginId)
+  if (existing && pluginId===shelfId && shelfCompact) {
+    placeShelf(false,true)
+    broadcastShelf(shelfView())
+    shelfWindow?.focus()
+    return true
+  }
   if (existing && shouldHideStandalonePluginOnRepeatShortcut(existing)) {
     dismissStandalonePluginOnRepeatShortcut(existing)
     return true
@@ -2741,6 +2843,451 @@ async function clearMemoryCaches(): Promise<void> {
   await memoryManager.release('deep', 'manual', 'caches')
 }
 
+// Each entry is emitted separately in electron.vite.config.ts. Keep first-use
+// loading synchronous for native drag gestures and foreground-window capture.
+// Names are compile-time literals only, never derived from IPC or a manifest.
+interface PluginServiceModules {
+  smartLedgerService: typeof import('./plugins/smartLedgerService')
+  universalBoxService: typeof import('./plugins/universalBoxService')
+  fileShelfService: typeof import('./plugins/fileShelfService')
+  stickyNotesService: typeof import('./plugins/stickyNotesService')
+  screenRulerService: typeof import('./plugins/screenRulerService')
+  windowManagerService: typeof import('./plugins/windowManagerService')
+  keepAwakeService: typeof import('./plugins/keepAwakeService')
+}
+function loadPluginService<K extends keyof PluginServiceModules>(name: K): PluginServiceModules[K] {
+  return require(path.join(__dirname, name + '.js'))
+}
+
+const privatePluginIds = ['builtin.screenshot-beautifier', 'builtin.life-progress']
+const privateData = new Map<string, PluginJsonStore<unknown>>()
+function getPluginDataStore(id: string) {
+  let store = privateData.get(id)
+  if (!store) {
+    store = new PluginJsonStore<unknown>(app.getPath('userData'), id.slice('builtin.'.length), () => null)
+    privateData.set(id, store)
+  }
+  return store
+}
+function releasePluginData(id: string) {
+  const bytes = privateData.get(id)?.getApproxBytes() ?? 0
+  privateData.get(id)?.unload()
+  privateData.delete(id)
+  return bytes
+}
+for (const id of privatePluginIds) {
+  pluginRuntimeRegistry.register(id, {
+    onDisable: () => {
+      releasePluginData(id)
+    },
+    trimMemory: () => releasePluginData(id),
+    getMemoryStats: () => ({
+      active: privateData.has(id),
+      windowCount: 0,
+      approxBytes: privateData.get(id)?.getApproxBytes() ?? 0
+    })
+  })
+}
+
+let cardZip: TextCardZip | undefined
+pluginRuntimeRegistry.register('builtin.text-card', {
+  onDisable: () => {
+    cardZip?.disable()
+    cardZip = undefined
+  },
+  isActive: () => !!cardZip?.active
+})
+
+let keepAwake: KeepAwakeService | null = null
+const awakeId = 'builtin.keep-awake'
+function getOrCreateKeepAwakeService() {
+  if (keepAwake) return keepAwake
+  const prefs = getPluginDataStore(awakeId).load() as { stopOnBattery?: boolean } | null
+  keepAwake = new (loadPluginService('keepAwakeService').KeepAwakeService)(
+    {
+      start: (mode) => powerSaveBlocker.start(mode),
+      stop: (id) => powerSaveBlocker.stop(id),
+      watch: (cb) => {
+        powerMonitor.on('on-battery', cb)
+        return () => {
+          powerMonitor.off('on-battery', cb)
+        }
+      },
+      changed: (state) => {
+        updateTrayPresentation()
+        for (const entry of standalonePluginWindows.values()) {
+          if (entry.pluginId === awakeId && !entry.win.isDestroyed())
+            entry.win.webContents.send('keep-awake:changed', state)
+        }
+      },
+      notify: (body) => showOsNotification('防止休眠', body, undefined, true)
+    },
+    prefs?.stopOnBattery !== false
+  )
+  return keepAwake
+}
+pluginRuntimeRegistry.register(awakeId, {
+  onDisable: () => {
+    keepAwake?.stop()
+    keepAwake = null
+    releasePluginData(awakeId)
+  },
+  getMemoryStats: () => ({
+    active: !!keepAwake?.state().active,
+    windowCount: 0,
+    approxBytes: privateData.get(awakeId)?.getApproxBytes() ?? 0
+  })
+})
+
+const boxPluginId = 'builtin.universal-box'
+let universalBox: UniversalBoxService | undefined
+function getOrCreateBoxService() {
+  return (universalBox ??= new (loadPluginService('universalBoxService').UniversalBoxService)(app.getPath('userData'), (bytes) => {
+    const image = nativeImage.createFromBuffer(bytes)
+    if (image.isEmpty()) throw new Error('无法识别图片')
+    const { width, height } = image.getSize()
+    const scale = Math.min(1, 192 / Math.max(width, height))
+    const thumb = image.resize({
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale))
+    })
+    return 'data:image/jpeg;base64,' + thumb.toJPEG(78).toString('base64')
+  }))
+}
+pluginRuntimeRegistry.register(boxPluginId, {
+  onDisable: () => {
+    universalBox?.cleanupTransfers()
+    universalBox?.unload()
+    universalBox = undefined
+  },
+  onUninstall: () => loadPluginService('universalBoxService').UniversalBoxService.clearTemporaryFiles(app.getPath('userData')),
+  trimMemory: () => {
+    const bytes = universalBox?.bytes() ?? 0
+    universalBox?.unload()
+    return bytes
+  },
+  getMemoryStats: () => ({
+    active: !!universalBox?.bytes(),
+    windowCount: 0,
+    approxBytes: universalBox?.bytes() ?? 0
+  })
+})
+
+let ledger: SmartLedgerService | undefined
+function getOrCreateLedgerService() {
+  return (ledger ??= new (loadPluginService('smartLedgerService').SmartLedgerService)(app.getPath('userData')))
+}
+pluginRuntimeRegistry.register('builtin.smart-ledger', {
+  onDisable: () => {
+    ledger?.unload()
+    ledger = undefined
+  },
+  trimMemory: () => {
+    const bytes = ledger?.bytes() ?? 0
+    ledger?.unload()
+    return bytes
+  },
+  getMemoryStats: () => ({ active: !!ledger?.bytes(), windowCount: 0, approxBytes: ledger?.bytes() ?? 0 })
+})
+
+function createToolWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
+  const win = new BrowserWindow({
+    ...options,
+    frame: false,
+    show: false,
+    skipTaskbar: true,
+    acceptFirstMouse: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  void win.loadURL(getRendererEntryBaseUrl() + '#' + hash).catch(() => {
+    if (!win.isDestroyed()) win.destroy()
+  })
+  return win
+}
+function cursorArea(rect?: Electron.Rectangle) {
+  return (rect ? screen.getDisplayMatching(rect) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()))
+    .workArea
+}
+const stickyId = 'builtin.sticky-notes'
+let sticky: StickyNotesService | undefined
+let stickyTimer: ReturnType<typeof setTimeout> | undefined
+function getOrCreateSticky() {
+  return (sticky ??= new (loadPluginService('stickyNotesService').StickyNotesService)(app.getPath('userData'), {
+    create: (id, bounds) =>
+      createToolWindow('sticky?id=' + id, { ...bounds, resizable: true, hasShadow: true, title: '桌面便签' }),
+    area: cursorArea,
+    failure: () => showOsNotification('桌面便签', '保存失败，请检查磁盘空间'),
+    changed: (s) => {
+      const manager = standalonePluginWindows.get(stickyId)
+      if (manager && !manager.win.isDestroyed()) manager.win.webContents.send('sticky:changed', s)
+    }
+  }))
+}
+function restoreStickyWindows() {
+  if (!pluginStore.isPluginEnabled(stickyId)) return
+  const pref = new PluginJsonStore(app.getPath('userData'), 'sticky-restore', () => false)
+  if (!pref.load()) return
+  stickyTimer = setTimeout(() => {
+    if (pluginStore.isPluginEnabled(stickyId)) getOrCreateSticky().restore()
+  }, 1800)
+}
+pluginRuntimeRegistry.register(stickyId, {
+  onDisable: () => {
+    clearTimeout(stickyTimer)
+    try {
+      sticky?.disable()
+    } finally {
+      sticky = undefined
+    }
+  },
+  getMemoryStats: () => ({
+    active: !!sticky?.count,
+    windowCount: sticky?.count ?? 0,
+    approxBytes: sticky?.bytes() ?? 0
+  })
+})
+
+const shelfId = 'builtin.file-shelf'
+let shelf: FileShelfService | undefined
+let shelfWindow: BrowserWindow | undefined
+let shelfPrefs: PluginJsonStore<ShelfPrefs> | undefined
+let shelfCompact = false
+const closingToolWindows = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
+const closingShelves = new Map<BrowserWindow, ReturnType<typeof setTimeout>>()
+function shelfSettings() {
+  return (shelfPrefs ??= new PluginJsonStore<ShelfPrefs>(app.getPath('userData'), 'file-shelf-prefs', () => ({
+    left: false,
+    autoCollapse: false,
+    autoRemove: false,
+    grouped: false
+  })))
+}
+function getOrCreateShelf() {
+  return (shelf ??= new (loadPluginService('fileShelfService').FileShelfService)(app.getPath('userData'), {
+    getIcon: (file) => app.getFileIcon(file, { size: 'normal' }),
+    fallback: () => createMarkVaultTrayIcon().resize({ width: 32, height: 32 }),
+    changed: (state) => {
+      if (shelf) broadcastShelf({ ...state, prefs: shelfSettings().load(), compact: shelfCompact })
+    }
+  }))
+}
+function shelfView(): ShelfView {
+  return { ...getOrCreateShelf().state(), prefs: shelfSettings().load(), compact: shelfCompact }
+}
+function broadcastShelf(view: ShelfView) {
+  for (const w of [shelfWindow, standalonePluginWindows.get(shelfId)?.win]) {
+    if (w && !w.isDestroyed()) w.webContents.send('shelf:changed', view)
+  }
+}
+function placeShelf(compact: boolean, here = false) {
+  const win = shelfWindow
+  if (!win || win.isDestroyed()) return
+  const pref = shelfSettings().load()
+  const area = cursorArea(here ? undefined : win.getBounds())
+  const width = compact ? 28 : Math.min(330, area.width),
+    height = Math.min(360, area.height)
+  shelfCompact = compact
+  const y = Math.max(
+    area.y,
+    Math.min(area.y + area.height - height, pref.y ?? Math.round(area.y + (area.height - height) / 2))
+  )
+  win.setBounds({ x: pref.left ? area.x : area.x + area.width - width, y, width, height }, false)
+}
+function releaseShelfWindow(delayed = false) {
+  const win = shelfWindow
+  shelfWindow = undefined
+  shelfCompact = false
+  if (!win || win.isDestroyed()) return
+  if (!delayed) {
+    win.destroy()
+    return
+  }
+  win.hide()
+  closingShelves.set(
+    win,
+    setTimeout(() => {
+      closingShelves.delete(win)
+      if (!win.isDestroyed()) win.destroy()
+    }, 80)
+  )
+}
+function openShelfWindow() {
+  if (!shelfWindow || shelfWindow.isDestroyed()) {
+    const win = createToolWindow('shelf', {
+      width: 330,
+      height: 360,
+      resizable: false,
+      alwaysOnTop: true,
+      title: '中转托盘'
+    })
+    shelfWindow = win
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) win.show()
+    })
+    win.on('moved', () => {
+      if (shelfWindow !== win || shelfCompact) return
+      const b = win.getBounds(),
+        area = cursorArea(b)
+      const pref = shelfSettings().load()
+      const left = b.x + b.width / 2 < area.x + area.width / 2
+      if (pref.y !== b.y || left !== pref.left) {
+        shelfSettings().save({ ...pref, y: b.y, left })
+        placeShelf(false)
+        broadcastShelf(shelfView())
+      }
+    })
+    win.on('closed', () => {
+      if (shelfWindow === win) {
+        shelfWindow = undefined
+        shelfCompact = false
+      }
+    })
+  }
+  placeShelf(false, true)
+  shelfWindow.show()
+}
+function stopShelf(onClose = false) {
+  releaseShelfWindow()
+  for (const [w, timer] of closingShelves) {
+    clearTimeout(timer)
+    if (!w.isDestroyed()) w.destroy()
+  }
+  closingShelves.clear()
+  try {
+    if (onClose) shelf?.close()
+    else shelf?.unload()
+  } catch {
+    console.warn('中转站临时文件清理未完成')
+  } finally {
+    shelf = undefined
+    shelfPrefs?.unload()
+    shelfPrefs = undefined
+  }
+}
+pluginRuntimeRegistry.register(shelfId, {
+  onDisable: () => stopShelf(),
+  onBeforeQuit: () => stopShelf(true),
+  onUninstall: () => loadPluginService('fileShelfService').FileShelfService.cleanStaging(app.getPath('userData')),
+  trimMemory: () => shelf?.trim() ?? 0,
+  getMemoryStats: () => ({
+    active: !!shelf,
+    windowCount: shelfWindow ? 1 : 0,
+    approxBytes: (shelf?.bytes() ?? 0) + (shelfPrefs?.getApproxBytes() ?? 0)
+  })
+})
+
+const rulerId = 'builtin.screen-ruler'
+let ruler: ScreenRulerService | undefined
+function getOrCreateRuler() {
+  return (ruler ??= new (loadPluginService('screenRulerService').ScreenRulerService)(app.getPath('userData'), {
+    create: createToolWindow,
+    cursor: () => screen.getCursorScreenPoint(),
+    display: (b) =>
+      b ? screen.getDisplayMatching(b) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()),
+    capture: (display) => {
+      if (!screenshotService) throw new Error('截图服务尚未就绪')
+      return screenshotService.captureRulerFrame(display)
+    },
+    notify: (s) => {
+      const panel = standalonePluginWindows.get(rulerId)
+      if (panel && !panel.win.isDestroyed()) panel.win.webContents.send('ruler:changed', s)
+    }
+  }))
+}
+pluginRuntimeRegistry.register(rulerId, {
+  onDisable: () => {
+    ruler?.disable()
+    ruler = undefined
+  },
+  getMemoryStats: () => ({
+    active: !!ruler?.count,
+    windowCount: ruler?.count ?? 0,
+    approxBytes: ruler?.bytes() ?? 0
+  })
+})
+
+const wmId = 'builtin.window-manager'
+let windowMgr: WindowManagerService | undefined
+function wmPreference() {
+  return new PluginJsonStore(app.getPath('userData'), 'window-manager-enabled', () => false)
+}
+function getOrCreateWM() {
+  const windows = process.platform === 'win32'
+  return (windowMgr ??= new (loadPluginService('windowManagerService').WindowManagerService)({
+    root: app.getPath('userData'),
+    bin: app.isPackaged
+      ? path.join(process.resourcesPath, 'bin')
+      : path.join(app.getAppPath(), windows ? 'native/windows' : 'build/mac'),
+    trusted: () =>
+      windows || (process.platform === 'darwin' && systemPreferences.isTrustedAccessibilityClient(false)),
+    bindings: (map) => globalShortcutManager?.setLayoutBindings(map),
+    displays: () => screen.getAllDisplays(),
+    display: (r) => screen.getDisplayMatching(r),
+    fromNative: (r) => (windows ? screen.screenToDipRect(null, r) : r),
+    toNative: (r) => (windows ? screen.dipToScreenRect(null, r) : r),
+    own: (r) => {
+      const win = mainWindow
+      if (!win || win.isDestroyed()) throw new Error('请先打开 MarkVault 主窗口')
+      if (win.isFullScreen()) throw new Error('请先退出主窗口全屏模式')
+      if (r) {
+        if (win.isMinimized()) win.restore()
+        if (win.isMaximized()) win.unmaximize()
+        const [minWidth, minHeight] = win.getMinimumSize()
+        const area = screen.getDisplayMatching(r).workArea
+        const width = Math.min(area.width, Math.max(minWidth, r.width))
+        const height = Math.min(area.height, Math.max(minHeight, r.height))
+        win.setBounds({
+          width,
+          height,
+          x: Math.max(area.x, Math.min(r.x, area.x + area.width - width)),
+          y: Math.max(area.y, Math.min(r.y, area.y + area.height - height))
+        })
+        if (!win.isVisible()) win.showInactive()
+      }
+      return win.getBounds()
+    },
+    permission: async () => {
+      if (process.platform === 'darwin')
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+    }
+  }))
+}
+function restoreWindowShortcuts() {
+  if (!pluginStore?.isPluginEnabled(wmId)) return
+  try {
+    if (wmPreference().load() === true) getOrCreateWM().restoreBindings()
+  } catch {
+    console.warn('窗口管理快捷键配置读取失败')
+  }
+}
+pluginRuntimeRegistry.register(wmId, {
+  onEnable: restoreWindowShortcuts,
+  onDisable: () => {
+    windowMgr?.disable()
+    windowMgr = undefined
+  },
+  getMemoryStats: () => ({ active: !!windowMgr, windowCount: 0, approxBytes: windowMgr?.bytes ?? 0 })
+})
+async function applyForegroundLayout(key: LayoutKey) {
+  if (!pluginStore?.isPluginEnabled(wmId)) return
+  const wm = getOrCreateWM()
+  try {
+    if (BrowserWindow.getFocusedWindow()) throw new Error('请先聚焦需要排布的外部窗口')
+    await wm.capture()
+    if (windowMgr === wm) await wm.act({ type: 'apply', key, own: false })
+  } catch (e) {
+    if (windowMgr === wm) showOsNotification('窗口管理', e instanceof Error ? e.message : '无法调整此窗口')
+  }
+}
+
 function buildTrayContextMenu(): Menu {
   const counts = activeDb
     ? activeDb.getReminderBadgeCounts()
@@ -2755,7 +3302,12 @@ function buildTrayContextMenu(): Menu {
   const directTrayPlugins = orderedPlugins.slice(0, 6)
   const overflowTrayPlugins = orderedPlugins.slice(6)
 
+  const awake = keepAwake?.state()
   const menuTemplate: Electron.MenuItemConstructorOptions[] = [
+    ...(awake?.active ? [{
+      label: '防止休眠运行中（' + (awake.until === null ? '' : '剩余 ') + awakeLabel(awake.until) + '）· 点击停止',
+      click: () => { keepAwake?.stop() }
+    }] : []),
     {
       label: widgetOpen ? '隐藏桌面小工具' : '打开桌面小工具',
       click: () => toggleWidgetWindow()
@@ -2808,10 +3360,16 @@ function buildTrayContextMenu(): Menu {
       : []),
     { type: 'separator' },
     {
+      visible: pluginStore?.isPluginEnabled('builtin.screenshot-pin') ?? false,
       label: '立即区域截图（标注 / 复制 / 贴屏）',
       accelerator: screenshotService?.getConfig().capturePinShortcut || 'Alt+Shift+A',
       click: () => void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
     },
+    ...(pluginStore?.isPluginEnabled(wmId) ? [{
+      label: '窗口分屏',
+      submenu: (['left-half', 'right-half', 'maximize', 'center', 'next-display', 'restore'] as const)
+        .map(key => ({ label: layoutLabels[key], click: () => void applyForegroundLayout(key) }))
+    }] : []),
     ...(screenshotService && screenshotService.getPinCount() > 0
       ? [
           {
@@ -2912,10 +3470,10 @@ function updateTrayPresentation(): void {
   if (process.platform === 'darwin') {
     appTray.setTitle(trayFocusBadgeText ? ` ${trayFocusBadgeText}` : counts.dueCount ? ` ${counts.dueCount}` : '')
   }
-  const trayActionHint =
+  const trayActionHint = (keepAwake?.state().active ? '防止休眠运行中 · ' : '') + (
     process.platform === 'win32'
       ? '左键小工具 · 双击主窗口 · 右键菜单'
-      : '左键切换小工具，右键菜单'
+      : '左键切换小工具，右键菜单')
   appTray.setToolTip(
     trayFocusBadgeText
       ? `MarkVault · 专注计时 ${trayFocusBadgeText}（${trayActionHint}）`
@@ -3097,6 +3655,15 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
     toggleStandalonePluginWindow('builtin.clipboard-history')
   } else if (isPluginShortcutId(id)) {
     const pluginId = id.slice('plugin:'.length)
+    if (id.startsWith('plugin:layout.')) {
+      const key = id.slice('plugin:layout.'.length)
+      if (Object.hasOwn(layoutLabels, key)) void applyForegroundLayout(key as LayoutKey)
+      return
+    }
+    if (pluginId===rulerId && pluginStore.isPluginEnabled(rulerId)) {
+      void getOrCreateRuler().toggle().then(opened=>{if(!opened)toggleStandalonePluginWindow(pluginId)})
+      return
+    }
     if (pluginStore.isPluginEnabled(pluginId)) toggleStandalonePluginWindow(pluginId)
   }
 }
@@ -4760,6 +5327,9 @@ function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
   ) {
     return true
   }
+  if (frame === event.sender.mainFrame && ruler?.owner(event.sender)) return true
+  if (frame === event.sender.mainFrame && shelfWindow && !shelfWindow.isDestroyed() && event.sender===shelfWindow.webContents) return true
+  if (frame === event.sender.mainFrame && sticky?.owner(event.sender)) return true
   if (screenshotService?.isOwnedWebContents(event.sender, frame)) {
     return true
   }
@@ -4773,6 +5343,10 @@ function registerIpcHandlers(): void {
   const handle = (channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void => {
     ipcMain.handle(channel, (event, ...args) => {
       if (!isAppRenderer(event)) throw new Error('此页面无权访问 MarkVault')
+      if(ruler?.owner(event.sender)&&!['app:get-config','ruler:action','ruler:state'].includes(channel))throw new Error('标尺不可执行此操作')
+      if(shelfWindow&&!shelfWindow.isDestroyed()&&event.sender===shelfWindow.webContents&&
+        !['shelf:action','workbench:file-shelf-add-paths','app:get-config'].includes(channel))throw new Error('中转托盘不可执行此操作')
+      if (sticky?.owner(event.sender) && !['sticky:state','sticky:action','app:get-config'].includes(channel)) throw new Error('便签不可执行此操作')
       return listener(event, ...args)
     })
   }
@@ -6530,7 +7104,9 @@ function registerIpcHandlers(): void {
         repeatShortcutBehavior?: PluginRepeatShortcutBehavior
       }
     ) => {
+      const wasEnabled = pluginStore.isPluginEnabled(id)
       const next = pluginStore.setPluginState(id, patch)
+      syncPluginRuntime(id, wasEnabled)
       publishPluginCatalogChange()
       return next
     }
@@ -6626,7 +7202,9 @@ function registerIpcHandlers(): void {
     resolveLocalHtmlTargetInput(typeof rawInput === 'string' ? rawInput : '')
   )
   handle('plugins:install-manifest', (_e, manifest: PluginManifest) => {
+    const wasEnabled = pluginStore.isPluginEnabled(manifest.id)
     const installed = pluginStore.installManifest(manifest)
+    syncPluginRuntime(installed.installed.manifest.id, wasEnabled)
     publishPluginCatalogChange()
     return installed
   })
@@ -6646,22 +7224,21 @@ function registerIpcHandlers(): void {
   handle('plugins:uninstall', (_e, id: string) => {
     const next = pluginStore.uninstallPlugin(id)
     configStore.clearWebToolCredentialsForPlugin(id)
-    const openEntry = standalonePluginWindows.get(id)
-    if (openEntry && !openEntry.win.isDestroyed()) {
-      destroyStandalonePluginWindow(openEntry, { silent: true })
-    }
+    teardownPluginRuntime(id, 'uninstall')
     publishPluginCatalogChange()
     return next
   })
   handle('plugins:batch-action', (_e, pluginIds: string[], action: PluginBatchAction) => {
+    const before = new Map(pluginStore.listPlugins().map(p => [p.manifest.id, p.enabled]))
     const res = pluginStore.batchPluginAction(pluginIds, action)
-    if (res.uninstalledIds && res.uninstalledIds.length > 0) {
-      for (const id of res.uninstalledIds) {
-        configStore.clearWebToolCredentialsForPlugin(id)
-        const openEntry = standalonePluginWindows.get(id)
-        if (openEntry && !openEntry.win.isDestroyed()) {
-          destroyStandalonePluginWindow(openEntry, { silent: true })
-        }
+    for (const id of res.uninstalledIds ?? []) {
+      configStore.clearWebToolCredentialsForPlugin(id)
+      teardownPluginRuntime(id, 'uninstall')
+    }
+    if (action.type === 'enable' || action.type === 'disable') {
+      for (const { manifest, enabled } of res.plugins) {
+        const prev = before.get(manifest.id)
+        if (prev !== undefined && prev !== enabled) syncPluginRuntime(manifest.id, prev)
       }
     }
     if (res.affected > 0) {
@@ -6730,7 +7307,8 @@ function registerIpcHandlers(): void {
   })
   const requireWorkbench = (sender: Electron.WebContents, ids: string[]) => {
     const entry = findStandalonePluginEntryBySender(sender)
-    if (!entry || entry.hidden || !ids.includes(entry.pluginId)) throw new Error('此工具当前不可用')
+    if (!entry || entry.hidden || !ids.includes(entry.pluginId) || !pluginStore.isPluginEnabled(entry.pluginId)) throw new Error('此工具当前不可用')
+    return entry.pluginId
   }
   const runWorkbenchJob = async <T>(
     sender: Electron.WebContents,
@@ -6758,6 +7336,328 @@ function registerIpcHandlers(): void {
     }
     return entry.win
   }
+  handle('workbench:plugin-data-read', (e) =>
+    getPluginDataStore(requireWorkbench(e.sender, privatePluginIds)).load()
+  )
+  handle('workbench:plugin-data-write', (e, data: unknown) => {
+    const id = requireWorkbench(e.sender, privatePluginIds)
+    if (!data || typeof data !== 'object') throw new Error('插件数据无效')
+    getPluginDataStore(id).save(data)
+  })
+  handle('workbench:keep-awake-state', (e) => {
+    requireWorkbench(e.sender, [awakeId])
+    return getOrCreateKeepAwakeService().state()
+  })
+  handle('workbench:keep-awake-start', (e, request: AwakeRequest) => {
+    requireWorkbench(e.sender, [awakeId])
+    return getOrCreateKeepAwakeService().start(request)
+  })
+  handle('workbench:keep-awake-stop', (e) => {
+    requireWorkbench(e.sender, [awakeId])
+    return getOrCreateKeepAwakeService().stop()
+  })
+  handle('workbench:keep-awake-prefs', (e, stopOnBattery: boolean) => {
+    requireWorkbench(e.sender, [awakeId])
+    if (typeof stopOnBattery !== 'boolean') throw new Error('偏好无效')
+    getPluginDataStore(awakeId).save({ stopOnBattery })
+    return getOrCreateKeepAwakeService().setPrefs(stopOnBattery)
+  })
+  handle('workbench:save-card-zip', async (e, pages: Uint8Array[]) => {
+    requireWorkbench(e.sender, ['builtin.text-card'])
+    if (
+      !Array.isArray(pages) ||
+      !pages.length ||
+      pages.length > 500 ||
+      pages.some((p) => !(p instanceof Uint8Array)) ||
+      pages.reduce((sum, p) => sum + p.byteLength, 0) > 128 * 1024 * 1024
+    )
+      throw new Error('卡片过多，请分段导出')
+    const { filePath, canceled } = await dialog.showSaveDialog({
+      defaultPath: '文字卡片.zip',
+      filters: [{ name: 'ZIP', extensions: ['zip'] }]
+    })
+    if (!filePath || canceled) return false
+    requireWorkbench(e.sender, ['builtin.text-card'])
+    const { TextCardZip } = await import('./plugins/textCardZip')
+    requireWorkbench(e.sender, ['builtin.text-card'])
+    cardZip ??= new TextCardZip()
+    await cardZip.save(pages, filePath)
+    return true
+  })
+
+  const requireBox = (sender: Electron.WebContents) => {
+    requireWorkbench(sender, [boxPluginId])
+    return getOrCreateBoxService()
+  }
+  handle('workbench:box-state', (e) => requireBox(e.sender).state())
+  handle('workbench:box-apply', (e, change: BoxChange) => requireBox(e.sender).apply(change))
+  handle('workbench:box-image', (e, id: string) => requireBox(e.sender).image(id))
+  handle('workbench:box-file-action', async (e, id: string, action: 'open' | 'reveal' | 'copy') => {
+    const box = requireBox(e.sender)
+    if (!['copy', 'open', 'reveal'].includes(action)) throw new Error('不支持的文件操作')
+    const { path: file } = box.file(id)
+    if (action === 'copy') {
+      const write = () => {
+        requireWorkbench(e.sender, [boxPluginId])
+        return copyFilePathsToClipboard([file])
+      }
+      if (clipboardHistoryService) await clipboardHistoryService.runWithClipboardWriteLock(write)
+      else await write()
+    } else if (action === 'reveal') shell.showItemInFolder(file)
+    else {
+      const target = fs.realpathSync(file)
+      if (
+        !canDirectOpenSearchEntry({ path: target, kind: 'file' }, process.platform === 'darwin') ||
+        /\.(?:lnk|url|desktop|webloc|hta|js|jse|wsf|wsh)$/i.test(target)
+      ) {
+        throw new Error('请在所在文件夹中确认后打开')
+      }
+      const error = await shell.openPath(target)
+      if (error) throw new Error(error)
+    }
+    return true
+  })
+  ipcMain.on('workbench:box-drag', (e, id: string) => {
+    if (!isAppRenderer(e)) return
+    try {
+      const { path: file, item } = requireBox(e.sender).file(id)
+      const icon = item.thumbnail
+        ? nativeImage.createFromDataURL(item.thumbnail).resize({ width: 32 })
+        : createMarkVaultTrayIcon()
+      e.sender.startDrag({ file, icon })
+    } catch {
+      /* A disappeared reference cannot start a native drag. */
+    }
+  })
+  handle('workbench:box-export', async (e) => {
+    requireWorkbench(e.sender, [boxPluginId])
+    const { canceled, filePath } = await dialog.showSaveDialog({
+      defaultPath: '万能收纳盒.json',
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (canceled || !filePath) return false
+    const backup = requireBox(e.sender).exportJson()
+    const tmp = filePath + '.tmp.' + randomUUID()
+    try {
+      await fs.promises.writeFile(tmp, backup, { flag: 'wx', mode: 0o600 })
+      requireWorkbench(e.sender, [boxPluginId])
+      await fs.promises.rename(tmp, filePath)
+    } catch (error) {
+      await fs.promises.rm(tmp, { force: true }).catch(() => undefined)
+      throw error
+    }
+    return true
+  })
+  handle('workbench:box-import', async (e) => {
+    requireWorkbench(e.sender, [boxPluginId])
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (canceled || !filePaths.length) return null
+    requireWorkbench(e.sender, [boxPluginId])
+    const stat = await fs.promises.lstat(filePaths[0])
+    if (!stat.isFile() || stat.size > loadPluginService('universalBoxService').MAX_BOX_BACKUP) throw new Error('请选择不超过 128 MiB 的收纳盒备份')
+    const raw = await fs.promises.readFile(filePaths[0], 'utf8')
+    return requireBox(e.sender).importJson(raw)
+  })
+
+  handle('workbench:ledger-read', (e, year: number, end?: number) => {
+    requireWorkbench(e.sender, ['builtin.smart-ledger'])
+    return getOrCreateLedgerService().read(year, end)
+  })
+  handle('workbench:ledger-backup', (e) => {
+    requireWorkbench(e.sender, ['builtin.smart-ledger'])
+    return getOrCreateLedgerService().backup()
+  })
+  handle('workbench:ledger-apply', (e, change: LedgerPatch) => {
+    requireWorkbench(e.sender, ['builtin.smart-ledger'])
+    getOrCreateLedgerService().apply(change)
+  })
+
+  function stickySender(sender: Electron.WebContents) {
+    const owner = sticky?.owner(sender)
+    if (!owner) requireWorkbench(sender, [stickyId])
+    if (!pluginStore.isPluginEnabled(stickyId)) throw new Error('桌面便签已停用')
+    return owner
+  }
+  handle('sticky:state', (e) => {
+    const id = stickySender(e.sender)
+    return getOrCreateSticky().state(id)
+  })
+  handle('sticky:action', async (e, a: StickyAction) => {
+    const id = stickySender(e.sender)
+    if (id && (!('id' in a) || a.id !== id || !['copy', 'note', 'update', 'archive', 'delete'].includes(a.type)))
+      throw new Error('不可操作其他便签')
+    const service = getOrCreateSticky()
+    if (a.type === 'note' || a.type === 'copy') {
+      const current = service.state(id).notes.find((n) => n.id === a.id)
+      if (!current) throw new Error('便签已移除')
+      if (a.type === 'copy') {
+        const write = () => writeSystemClipboardText(current.text)
+        if (
+          !(await (clipboardHistoryService ? clipboardHistoryService.runWithClipboardWriteLock(write) : write()))
+        )
+          throw new Error('复制失败')
+      } else
+        await runDbWrite(() => {
+          const note = requireDb().createNote({
+            title: current.text.split('\n')[0].trim().slice(0, 60) || '桌面便签',
+            contentMd: current.text
+          })
+          activeSync?.notifyLocalChange()
+          notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
+        })
+    } else {
+      service.act(a)
+      if (a.type === 'restore')
+        new PluginJsonStore(app.getPath('userData'), 'sticky-restore', () => false).save(a.enabled === true)
+    }
+    return service.state(id)
+  })
+
+  function requireShelf(sender: Electron.WebContents) {
+    if (!shelfWindow || shelfWindow.isDestroyed() || shelfWindow.webContents !== sender)
+      requireWorkbench(sender, [shelfId])
+    if (!pluginStore.isPluginEnabled(shelfId)) throw new Error('中转站已停用')
+    return getOrCreateShelf()
+  }
+  handle('workbench:file-shelf-add-paths', (e, paths: string[]) => {
+    requireShelf(e.sender).addPaths(paths)
+    const view = shelfView()
+    broadcastShelf(view)
+    return view
+  })
+  handle('shelf:attachments', (e, ids: string[]) => {
+    requireWorkbench(e.sender, [shelfId])
+    return requireShelf(e.sender).attachments(ids)
+  })
+  handle('shelf:action', async (e, a: ShelfAction) => {
+    const service = requireShelf(e.sender)
+    switch (a.type) {
+      case 'stage':
+        service.stage(a.value, a.kind)
+        break
+      case 'clear':
+        service.clear()
+        break
+      case 'undo':
+        service.undo()
+        break
+      case 'remove':
+        service.remove(a.ids)
+        break
+      case 'copy': {
+        const paths = service.paths(a.ids)
+        if (!paths.length) throw new Error('文件不存在')
+        const write = () => {
+          requireShelf(e.sender)
+          return copyFilePathsToClipboard(paths)
+        }
+        if (clipboardHistoryService) await clipboardHistoryService.runWithClipboardWriteLock(write)
+        else await write()
+        break
+      }
+      case 'zip':
+        await service.zip(a.ids)
+        break
+      case 'save-zip': {
+        const result = await dialog.showSaveDialog({
+          defaultPath: '中转文件.zip',
+          filters: [{ name: 'ZIP', extensions: ['zip'] }]
+        })
+        if (result.filePath && !result.canceled && service === shelf) await service.zip(a.ids, result.filePath)
+        break
+      }
+      case 'dock':
+        openShelfWindow()
+        break
+      case 'undock':
+        releaseShelfWindow(true)
+        break
+      case 'close': {
+        const last = shelfView()
+        releaseShelfWindow(true)
+        return last
+      }
+      case 'collapse':
+        if (shelfSettings().load().autoCollapse) placeShelf(true)
+        break
+      case 'expand':
+        placeShelf(false)
+        break
+      case 'prefs': {
+        const p = { ...shelfSettings().load() }
+        for (const k of ['left', 'autoCollapse', 'autoRemove', 'grouped'] as const)
+          if (typeof a.patch[k] === 'boolean') p[k] = a.patch[k]!
+        shelfSettings().save(p)
+        placeShelf(false)
+        break
+      }
+    }
+    if (shelf !== service) throw new Error('中转站已关闭')
+    const view = shelfView()
+    if (a.type !== 'state') broadcastShelf(view)
+    return view
+  })
+  ipcMain.on('shelf:drag', (e, ids: string[]) => {
+    if (!isAppRenderer(e)) return
+    try {
+      const service = requireShelf(e.sender)
+      const files = service.paths(ids)
+      if (files.length) {
+        e.sender.startDrag({ file: files[0], files, icon: service.icon(files[0]) })
+        if (service === shelf && shelfSettings().load().autoRemove) service.removeDragged(files)
+      }
+      if (service === shelf) broadcastShelf(shelfView())
+    } catch {
+      if (shelf) broadcastShelf(shelfView())
+    }
+  })
+
+  function requireRuler(sender: Electron.WebContents) {
+    if (!ruler?.owner(sender)) requireWorkbench(sender, [rulerId])
+    if (!pluginStore.isPluginEnabled(rulerId)) throw new Error('标尺已停用')
+    return getOrCreateRuler()
+  }
+  handle('ruler:state', (e) => requireRuler(e.sender).state())
+  handle('ruler:action', async (e, a: RulerAction) => {
+    const service = requireRuler(e.sender)
+    if (a.type === 'copy') {
+      if (typeof a.value !== 'string' || a.value.length > 1024) throw new Error('读数无效')
+      const write = () => writeSystemClipboardText(a.value)
+      if (!(await (clipboardHistoryService ? clipboardHistoryService.runWithClipboardWriteLock(write) : write())))
+        throw new Error('复制失败')
+    } else if (a.type === 'pin' || a.type === 'copy-image') {
+      if (
+        !service.owner(e.sender) ||
+        !a.value.startsWith('data:image/png;base64,') ||
+        a.value.length > 32 * 1024 * 1024
+      )
+        throw new Error('图片无效或过大')
+      const ok =
+        a.type === 'pin'
+          ? screenshotService?.pinImage({ dataUrl: a.value })
+          : await screenshotService?.copyDataUrlToClipboard(a.value)
+      if (!ok) throw new Error('导出失败')
+    } else await service.act(a)
+    if (ruler !== service) throw new Error('标尺已关闭')
+    return service.state()
+  })
+
+  handle('workbench:window-layout', async (e, action?: LayoutAction) => {
+    requireWorkbench(e.sender, [wmId])
+    const wm = getOrCreateWM()
+    if (action) {
+      await wm.act(action)
+      if (windowMgr !== wm) throw new Error('窗口管理已停用')
+      if (action.type === 'settings' && action.patch.bindings) {
+        wmPreference().save(Object.keys(action.patch.bindings).length > 0)
+      }
+    }
+    return wm.state()
+  })
+
   handle('workbench:wifi-current', (e) =>
     runWorkbenchJob(e.sender, [WIFI_PASSWORD_PLUGIN_ID], async (signal) => {
       const { getCurrentWifi } = await import('./plugins/wifiService')
@@ -7175,6 +8075,18 @@ function registerIpcHandlers(): void {
       return res
     }
   )
+  handle('workbench:beautify-size', (e, header: Uint8Array) => {
+    requireWorkbench(e.sender, ['builtin.screenshot-beautifier'])
+    if (!(header instanceof Uint8Array) || header.length > 1024 * 1024) throw new Error('图片头无效')
+    return parseImageDimensions(Buffer.from(header), '')
+  })
+  handle('workbench:read-beautify-image', async (e, file: string) => {
+    requireWorkbench(e.sender, ['builtin.screenshot-beautifier'])
+    if (typeof file !== 'string' || !path.isAbsolute(file) || !/\.(png|webp|jpe?g)$/i.test(file)) throw new Error('图片路径无效')
+    const stat = await fs.promises.lstat(file)
+    if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error('无法打开图片或文件超过 20 MiB')
+    return new Uint8Array(await fs.promises.readFile(file))
+  })
   handle('workbench:read-ocr-image-file', async (e, filePath: string): Promise<{ name: string; dataUrl: string }> => {
     requireWorkbench(e.sender, ['builtin.ocr-tool'])
     if (typeof filePath !== 'string' || !filePath.trim()) {
@@ -7274,6 +8186,7 @@ function registerIpcHandlers(): void {
         'builtin.log-analyzer',
         'builtin.api-client',
         'builtin.data-compare',
+        'builtin.smart-ledger',
         'builtin.json-workbench',
         'builtin.folder-search'
       ])
@@ -7355,8 +8268,10 @@ function registerIpcHandlers(): void {
     return extractDocxTextForWorkbench(bytes)
   })
   handle('workbench:read-clipboard', async (e, imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => {
-    requireWorkbench(e.sender, [
+    const sourceId = requireWorkbench(e.sender, [
       'builtin.clipboard-history',
+      'builtin.screenshot-beautifier',
+      'builtin.universal-box',
       'builtin.ocr-tool',
       'builtin.qr-tool',
       'builtin.image-studio',
@@ -7375,23 +8290,31 @@ function registerIpcHandlers(): void {
     const fingerprint = readRes.rawFp
     if (image.isEmpty()) return null
     const size = image.getSize()
-    const maxDimension = imageOnly ? 3200 : 1800
+    const beauty = sourceId === 'builtin.screenshot-beautifier' || sourceId === 'builtin.universal-box'
+    if (beauty && (size.width * size.height > 16_000_000 || Math.max(size.width, size.height) > 8192)) {
+      throw new Error('截图超过 1600 万像素或单边超过 8192 像素')
+    }
+    const maxDimension = beauty ? 8192 : imageOnly ? 3200 : 1800
     if (Math.max(size.width, size.height) > maxDimension) {
       const scale = maxDimension / Math.max(size.width, size.height)
       image = image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) })
     }
     let data = image.toPNG()
-    if (data.length > 1_000_000 && !imageOnly) {
+    if (data.length > 1_000_000 && !imageOnly && !beauty) {
       const dimensions = image.getSize()
       const scale = Math.min(1, 900 / Math.max(dimensions.width, dimensions.height))
       data = image.resize({ width: Math.max(1, Math.round(dimensions.width * scale)), height: Math.max(1, Math.round(dimensions.height * scale)) }).toPNG()
     }
-    if (data.length > (imageOnly ? 10 * 1024 * 1024 : 1_300_000)) return null
+    if (data.length > (beauty ? 20 * 1024 * 1024 : imageOnly ? 10 * 1024 * 1024 : 1_300_000)) return null
     return { kind: 'image', value: 'data:image/png;base64,' + data.toString('base64'), fingerprint }
   })
   handle('workbench:write-image', async (e, dataUrl: string) => {
-    requireWorkbench(e.sender, [
+    const sourceId = requireWorkbench(e.sender, [
       'builtin.clipboard-history',
+      'builtin.screenshot-beautifier',
+      'builtin.universal-box',
+      'builtin.text-card',
+      'builtin.life-progress',
       'builtin.qr-tool',
       'builtin.diagram-tool',
       'builtin.ocr-tool',
@@ -7400,7 +8323,7 @@ function registerIpcHandlers(): void {
     ])
     if (
       typeof dataUrl !== 'string' ||
-      dataUrl.length > 8 * 1024 * 1024 ||
+      dataUrl.length > (['builtin.screenshot-beautifier','builtin.text-card','builtin.universal-box'].includes(sourceId) ? 28 : 8) * 1024 * 1024 ||
       !/^data:image\/(?:png|jpeg|webp);base64,/.test(dataUrl)
     ) {
       throw new Error('图片格式无效')
@@ -7423,38 +8346,64 @@ function registerIpcHandlers(): void {
     clipboardHistoryService?.recordImageDataUrl(dataUrl)
     return true
   })
-  handle('clipboard-history:get-state', async () => {
+  // Read-only hydration is also used by the hidden, prewarmed clipboard window.
+  const isClipboardRenderer = (sender: Electron.WebContents) =>
+    findStandalonePluginEntryBySender(sender)?.pluginId === 'builtin.clipboard-history' &&
+    pluginStore.isPluginEnabled('builtin.clipboard-history')
+  handle('clipboard-history:privacy', (e, config) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
+    if (!clipboardHistoryService || !config || !Array.isArray(config.ignoredApps)) throw new Error('隐私设置无效')
+    return clipboardHistoryService.setPrivacy(config)
+  })
+  handle('clipboard-history:labels', (e, id: string, alias: string, tags: string[]) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
+    if (!clipboardHistoryService) throw new Error('剪贴板历史已停用')
+    return clipboardHistoryService.setLabels(id, alias, tags)
+  })
+  handle('clipboard-history:copy-selection', (e, text: string) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
+    return clipboardHistoryService?.copySelection(text) ?? false
+  })
+  handle('clipboard-history:get-state', async (e) => {
+    if (!isClipboardRenderer(e.sender)) return { monitoring: false, items: [] }
     await clipboardHistoryService?.awaitPendingSync(120)
     return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
   })
-  handle('clipboard-history:get-image', (_e, id: string) => {
+  handle('clipboard-history:get-image', (e, id: string) => {
+    if (!isClipboardRenderer(e.sender)) return null
     if (typeof id !== 'string' || !id) {
       return null
     }
     return clipboardHistoryService?.getFullImageDataUrl(id) ?? null
   })
   ipcMain.on('clipboard-history:subscribe', (e, subscribed: boolean) => {
-    if (!isAppRenderer(e)) {
+    if (!isAppRenderer(e) || !isClipboardRenderer(e.sender)) {
       return
     }
-    setClipboardHistorySubscribed(e.sender.id, Boolean(subscribed))
+    if (clipboardHistoryService) setClipboardHistorySubscribed(e.sender.id, Boolean(subscribed))
   })
-  handle('clipboard-history:set-monitoring', (_e, enabled: boolean) => {
+  handle('clipboard-history:set-monitoring', (e, enabled: boolean) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
     return clipboardHistoryService?.setMonitoring(Boolean(enabled)) ?? { monitoring: false, items: [] }
   })
-  handle('clipboard-history:toggle-pin', (_e, id: string) => {
+  handle('clipboard-history:toggle-pin', (e, id: string) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
     return clipboardHistoryService?.togglePin(id) ?? { monitoring: false, items: [] }
   })
-  handle('clipboard-history:delete', (_e, id: string) => {
+  handle('clipboard-history:delete', (e, id: string) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
     return clipboardHistoryService?.deleteItem(id) ?? { monitoring: false, items: [] }
   })
-  handle('clipboard-history:clear-unpinned', () => {
+  handle('clipboard-history:clear-unpinned', (e) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
     return clipboardHistoryService?.clearUnpinned() ?? { monitoring: false, items: [] }
   })
-  handle('clipboard-history:update-text', (_e, id: string, text: string) => {
+  handle('clipboard-history:update-text', (e, id: string, text: string) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
     return clipboardHistoryService?.updateText(id, text) ?? { monitoring: false, items: [] }
   })
-  handle('clipboard-history:capture-now', async () => {
+  handle('clipboard-history:capture-now', async (e) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history'])
     await clipboardHistoryService?.captureNow()
     return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
   })
@@ -7492,6 +8441,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle(
     'clipboard-history:copy-item',
     async (e, id: string, overrideText?: string, closeWindow = false) => {
+      requireWorkbench(e.sender, ['builtin.clipboard-history'])
       const ok = (await clipboardHistoryService?.copyItem(id, overrideText)) ?? false
       if (ok && closeWindow) {
         const entry = findStandalonePluginEntryBySender(e.sender)
@@ -7508,6 +8458,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       overrideText?: string,
       options?: { closeWindow?: boolean; autoPaste?: boolean }
     ): Promise<ClipboardPasteResult> => {
+      requireWorkbench(e.sender, ['builtin.clipboard-history'])
       if (clipboardPasteInFlight) {
         return { ok: true, pasted: false }
       }
@@ -7613,6 +8564,9 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         workspace && !workspace.isDestroyed() && workspace.webContents === e.sender &&
         workspace.isVisible() && !workspace.isMinimized()
       )
+      if (pluginId === 'builtin.text-card' && typeof options?.initialText === 'string' && options.initialText.length > 512 * 1024) {
+        throw new Error('文字超过单次制卡上限，请分段制作')
+      }
       const initialText =
         typeof options?.initialText === 'string' && options.initialText.length <= 512 * 1024
           ? options.initialText
@@ -7625,7 +8579,51 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           name: String(f.name || path.basename(f.path)).slice(0, 260),
           parentDir: String(f.parentDir || path.dirname(f.path)).slice(0, 4096)
         })
-        if (
+        const source = findStandalonePluginEntryBySender(e.sender)
+        const base = {
+          id: String(rawHandoff.id || randomUUID()).slice(0, 80),
+          sourcePluginId: source?.pluginId ?? 'workspace',
+          createdAt: Date.now()
+        }
+        const safeImage = (data?: string) => typeof data === 'string' && data.length < 28 * 1024 * 1024 &&
+          /^data:image\/(png|jpeg|webp);base64,/.test(data) ? data : undefined
+        const safePath = (val: unknown): val is string => typeof val === 'string' && val.length <= 4096 &&
+          !val.includes('\0') && path.isAbsolute(val)
+        if (rawHandoff.kind === 'text-card-transfer' && typeof rawHandoff.text === 'string' && rawHandoff.text.length > 512 * 1024) {
+          throw new Error('文字超过单次制卡上限，请分段制作')
+        }
+        if (rawHandoff.kind === 'text-card-transfer' && pluginId === 'builtin.text-card' &&
+            typeof rawHandoff.text === 'string' && rawHandoff.text.length <= 512 * 1024) {
+          handoff = { ...base, kind: rawHandoff.kind, text: rawHandoff.text,
+            title: String(rawHandoff.title ?? '').slice(0, 200), footer: String(rawHandoff.footer ?? '').slice(0, 200) }
+        } else if (rawHandoff.kind === 'ocr-image-data' && pluginId === 'builtin.ocr-tool') {
+          const dataUrl = safeImage(rawHandoff.dataUrl)
+          if (dataUrl) handoff = { ...base, kind: rawHandoff.kind, dataUrl }
+        } else if (rawHandoff.kind === 'image-beautify-transfer' && pluginId === 'builtin.screenshot-beautifier') {
+          const reference = rawHandoff.dataUrl
+          const image = source?.pluginId === 'builtin.screenshot-pin:manager' && typeof reference === 'string' && reference.startsWith('capture-frame://history/')
+            ? screenshotService?.resolveImageDataUrl(reference) ?? undefined : reference
+          handoff = { ...base, kind: rawHandoff.kind, dataUrl: safeImage(image),
+            filePath: safePath(rawHandoff.filePath) ? rawHandoff.filePath : undefined,
+            label: String(rawHandoff.label ?? '').slice(0, 200), width: Number(rawHandoff.width) || undefined,
+            height: Number(rawHandoff.height) || undefined }
+        } else if (rawHandoff.kind === 'universal-box-stash' &&
+            ['builtin.universal-box', 'builtin.file-shelf'].includes(pluginId) &&
+            ['text','url','image','file','code','color'].includes(rawHandoff.itemKind)) {
+          if (rawHandoff.filePaths && (!Array.isArray(rawHandoff.filePaths) ||
+              rawHandoff.filePaths.length > 256 || !rawHandoff.filePaths.every(safePath))) {
+            throw new Error('请检查文件路径，每次最多转交 256 个文件')
+          }
+          if (rawHandoff.text != null && (typeof rawHandoff.text !== 'string' || rawHandoff.text.length > 1_000_000)) {
+            throw new Error('文本过长，请分批收纳')
+          }
+          handoff = { ...base, kind: rawHandoff.kind, itemKind: rawHandoff.itemKind,
+            title: String(rawHandoff.title ?? '').slice(0, 200), text: rawHandoff.text ?? '',
+            dataUrl: safeImage(source?.pluginId === 'builtin.screenshot-pin:manager' &&
+              typeof rawHandoff.dataUrl === 'string' && rawHandoff.dataUrl.startsWith('capture-frame://history/')
+              ? screenshotService?.resolveImageDataUrl(rawHandoff.dataUrl) ?? undefined : rawHandoff.dataUrl),
+            filePaths: rawHandoff.filePaths }
+        } else if (
           (rawHandoff.kind === 'document-diff-files' || rawHandoff.kind === 'data-compare-files') &&
           Array.isArray(rawHandoff.files) &&
           rawHandoff.files.length === 2 &&
@@ -7775,11 +8773,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           if (!activeDb || activeDb.isClosed()) return
           activeDb.deleteAttachmentIfUnreferenced(attachmentId)
         },
-        sendToRenderer: (request) => {
-          if (!mainWindow || mainWindow.isDestroyed()) return false
-          mainWindow.webContents.send('plugin:insert-text', request)
-          return true
-        }
+        sendToRenderer: sendConfirmedInsertToMainWindow
       })
     }
   )
@@ -7831,6 +8825,17 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('plugin-window:close', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry) return false
+    if (STANDALONE_PLUGIN_WINDOW_SPECS[entry.pluginId]?.destroyOnClose) {
+      // Let the close invocation settle before disposing the renderer.
+      entry.hidden = true
+      entry.win.hide()
+      clearTimeout(closingToolWindows.get(entry.win))
+      closingToolWindows.set(entry.win,setTimeout(() => {
+        closingToolWindows.delete(entry.win)
+        if (entry.hidden && !entry.win.isDestroyed()) destroyStandalonePluginWindow(entry)
+      }, 80))
+      return true
+    }
     if (isWebToolEntry(entry) && !isWebToolKeepAlive(entry.pluginId)) {
       setImmediate(() => {
         if (!entry.win.isDestroyed()) destroyStandalonePluginWindow(entry)
@@ -8439,6 +9444,9 @@ app.whenReady().then(async () => {
       }
       return res
     },
+    onBeautify: dataUrl => openStandalonePluginWindow('builtin.screenshot-beautifier', {
+      handoff: { kind:'image-beautify-transfer', id:randomUUID(), createdAt:Date.now(), sourcePluginId:'builtin.screenshot-pin', dataUrl }
+    }),
     onEditInWorkbench: (payload) => {
       openStandalonePluginWindow('builtin.screenshot-pin:manager', { editPayload: payload })
     },
@@ -8756,6 +9764,7 @@ app.whenReady().then(async () => {
     },
     trimScreenshotHistory: (mode) =>
       screenshotService?.trimHistoryForMemoryPressure(mode) ?? 0,
+    trimPluginRuntimes: (mode) => pluginRuntimeRegistry.trimAll(mode),
     trimClipboardHistory: (mode) =>
       clipboardHistoryService?.trimForMemoryPressure(mode) ?? 0,
     notifyRendererTrim: (mode) => {
@@ -8954,7 +9963,7 @@ app.whenReady().then(async () => {
       }
       const resource = isHistoryRequest
         ? screenshotService?.getHistoryImageResource(resourceId)
-        : screenshotService?.getCaptureFrameResource(resourceId)
+        : ruler?.resource(resourceId) ?? screenshotService?.getCaptureFrameResource(resourceId)
       if (!resource) {
         return new Response('Capture frame not found', { status: 404 })
       }
@@ -9020,18 +10029,34 @@ app.whenReady().then(async () => {
   })
 
   ocrSessionStore = new OcrSessionStore(app.getPath('userData'))
-  clipboardHistoryService = new ClipboardHistoryService(
-    app.getPath('userData'),
-    (state) => {
-      broadcastClipboardHistoryState(state)
-    },
-    {
-      maxItems: initialHistoryRetention.clipboardMaxItems,
-      maxTotalChars: initialHistoryRetention.clipboardMaxTotalChars,
+  const ensureClipboardHistoryService = () => {
+    if (clipboardHistoryService || !pluginStore.isPluginEnabled('builtin.clipboard-history')) return
+    const retention = configStore.getHistoryRetentionConfig()
+    clipboardHistoryService = new ClipboardHistoryService(app.getPath('userData'), broadcastClipboardHistoryState, {
+      clipboardHooks: nativeClipboardHooks,
+      maxItems: retention.clipboardMaxItems,
+      maxTotalChars: retention.clipboardMaxTotalChars,
       softKeepImages: memoryManager?.getPolicyProfile().clipboardSoftKeepImages
-    }
-  )
-  clipboardHistoryService.start()
+    })
+    clipboardHistoryService.start()
+  }
+  pluginRuntimeRegistry.register('builtin.clipboard-history', {
+    onEnable: ensureClipboardHistoryService,
+    onDisable: () => {
+      clipboardHistoryService?.stop()
+      clipboardHistoryService?.unloadMemory()
+      clipboardHistoryService = null
+      clipboardSubscriberCounts.clear()
+      clipboardPrevExternalPid = null
+    },
+    getMemoryStats: () => ({
+      active: !!clipboardHistoryService, windowCount: 0,
+      approxBytes: clipboardHistoryService?.getMemoryStats().inMemoryBytes ?? 0
+    })
+  })
+  if (pluginStore.isPluginEnabled('builtin.clipboard-history')) {
+    await pluginRuntimeRegistry.notifyEnabled('builtin.clipboard-history')
+  }
 
   registerIpcHandlers()
 
@@ -9047,8 +10072,10 @@ app.whenReady().then(async () => {
 
   createWindow()
   setupAppTray()
+  restoreStickyWindows()
 
   globalShortcutManager.refreshPluginBindings(pluginStore.listPlugins())
+  restoreWindowShortcuts()
   setTimeout(startStandalonePluginPrewarm, 1_600).unref()
   hotHealthFallbackTimer = setTimeout(() => {
     confirmHotBundleBootHealthy()
@@ -9083,6 +10110,9 @@ app.whenReady().then(async () => {
   }
 
   const repositionWidget = () => {
+    placeShelf(shelfCompact)
+    ruler?.reposition()
+    sticky?.reposition()
     screenshotService?.repositionAllPinsOnDisplayChange()
     clampWindowToDisplay(mainWindow, { width: 960, height: 620 }, 16)
     for (const entry of standalonePluginWindows.values()) {
@@ -9120,8 +10150,7 @@ app.whenReady().then(async () => {
   }
   const restoreFrequentPlugins = (): void => {
     if (memoryManager?.getOsMemoryPressure() === 'normal') {
-      prewarmStandalonePluginStandby()
-      refreshFrequentPluginWindows(pluginStore.getPluginUsage())
+      warmUsedPluginWindows()
     }
   }
   powerMonitor.on('suspend', () => {
@@ -9205,7 +10234,7 @@ app.on('before-quit', (event) => {
     }
 
     pluginStore?.flushPluginUsage()
-    clipboardHistoryService?.stop()
+    await pluginRuntimeRegistry.shutdownAll().catch(() => console.error('部分插件关闭失败'))
 
     for (const controller of activeAiStreams.values()) {
       try {

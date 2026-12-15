@@ -1,3 +1,4 @@
+import { ImagePlus } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -2092,6 +2093,9 @@ export default function ScreenCaptureOverlay() {
                 <Download strokeWidth={1.75} />
               </IconButton>
 
+              <IconButton size="sm" label="美化截图" onClick={() => void handleComplete('beautify')}>
+                <ImagePlus strokeWidth={1.75} />
+              </IconButton>
               <IconButton
                 size="sm"
                 danger

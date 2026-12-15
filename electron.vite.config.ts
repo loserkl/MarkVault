@@ -11,7 +11,15 @@ export default defineConfig({
         input: {
           bootstrap: resolve('src/main/bootstrap.ts'),
           index: resolve('src/main/index.ts'),
-          syncWorker: resolve('src/main/sync/syncWorker.ts')
+          syncWorker: resolve('src/main/sync/syncWorker.ts'),
+          smartLedgerService: resolve('src/main/plugins/smartLedgerService.ts'),
+          universalBoxService: resolve('src/main/plugins/universalBoxService.ts'),
+          fileShelfService: resolve('src/main/plugins/fileShelfService.ts'),
+          stickyNotesService: resolve('src/main/plugins/stickyNotesService.ts'),
+          screenRulerService: resolve('src/main/plugins/screenRulerService.ts'),
+          windowManagerService: resolve('src/main/plugins/windowManagerService.ts'),
+          keepAwakeService: resolve('src/main/plugins/keepAwakeService.ts'),
+          fileShelfZipWorker: resolve('src/main/plugins/fileShelfZipWorker.ts')
         }
       }
     },

@@ -159,6 +159,7 @@ export interface MemoryManagerDeps {
   disposeIdleSyncWorker?: () => Promise<boolean> | boolean
   triggerMainGc?: () => boolean
   trimScreenshotHistory: (mode: MemoryReleaseMode) => number
+  trimPluginRuntimes?: (mode: MemoryReleaseMode) => number
   trimClipboardHistory?: (mode: MemoryReleaseMode) => number
   notifyRendererTrim: (mode: MemoryReleaseMode) => void
   dispatchRendererTrim?: (
@@ -733,6 +734,13 @@ export class MemoryManager {
       }
 
       // 5. Reclaim directory search cache separately; leave defaultSession HTTP cache for explicit user cleanup
+      if (cleanCaches) {
+        const released = this.deps.trimPluginRuntimes?.(mode) ?? 0
+        if (released) {
+          mainReloadableBytesEvicted += released
+          actions.push('释放插件可重建缓存')
+        }
+      }
       if (cleanCaches || target === 'chromium') {
         const clearHttpCache = mode === 'deep' && reason === 'manual'
         try {

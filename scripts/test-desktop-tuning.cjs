@@ -59,7 +59,7 @@ const CANDIDATE_INPUTS = [
 
 function parseCliArgs(argv) {
   const opts = {
-    mode: 'all', // all | bench | perf | visual
+    mode: 'all', // all | bench | perf | visual | plugins
     runs: 2,
     coldRuns: 0,
     workloads: new Set(['A', 'B', 'C']),
@@ -928,6 +928,12 @@ async function runElectronChild() {
     })
   }
 
+  if (phase === 'plugin_resources') {
+    const { desktopCapturer } = require('electron')
+    systemPreferences.getMediaAccessStatus = () => 'denied'
+    desktopCapturer.getSources = async () => { throw new Error('Screen capture blocked in resource test') }
+  }
+
   // Load isolated entry
   require(entry)
   await app.whenReady()
@@ -1019,7 +1025,13 @@ async function runElectronChild() {
     }
   }
 
+  const installedForRun = new Set()
   const openStandalonePlugin = async (pluginId) => {
+    // The isolated test profile starts with only the five default plugins.
+    if (['builtin.api-client', 'builtin.folder-search'].includes(pluginId) && !installedForRun.has(pluginId)) {
+      await evalMain(id => window.api.installPluginManifest({id}), pluginId)
+      installedForRun.add(pluginId)
+    }
     if (!mainWin.isDestroyed() && !mainWin.isVisible()) mainWin.show()
     const t0 = nowNs()
     vlog('openStandalonePlugin:start', pluginId)
@@ -1081,6 +1093,15 @@ async function runElectronChild() {
   }
 
   // Opt-in D: measure the real workspace keyboard path, including focus, not just module fetch.
+  if (phase === 'plugin_resources') {
+    const { measurePlugins } = require('./plugin-resource-check.cjs')
+    finish(await measurePlugins({
+      payload, evalMain, userDataDir, waitFor, BrowserWindow,
+      memory: () => collectProcessMemorySnapshot(app, BrowserWindow)
+    }))
+    return
+  }
+
   if (phase === 'perf_workspace_open') {
     await waitFor('splash dismissed', () => evalMain(() => !document.getElementById('mv-boot-splash')))
     const dialogs = [
@@ -1772,6 +1793,14 @@ function runParent() {
       exportGitRefSource(opts.compareRef, baseSrcDir)
     }
 
+    if (opts.mode === 'plugins') {
+      const { runPluginComparison } = require('./plugin-resource-check.cjs')
+      report.pluginRuns = runPluginComparison({
+        tempRoot, candSrcDir, baseSrcDir, opts,
+        buildIsolatedElectronApp, createIsolatedBundle, runElectronPhase
+      })
+    }
+
     // Workload C: Pure-function microbenchmarks (interleaved if compareRef specified)
     if ((opts.mode === 'all' || opts.mode === 'bench') && opts.workloads.has('C')) {
       console.log('[Tuning Harness] Running Workload C microbenchmarks...')
@@ -1907,6 +1936,7 @@ function runParent() {
       fs.writeFileSync(outJson, JSON.stringify(sanitized, null, 2))
       console.log(`[Tuning Harness] Report written to ${outJson}`)
     }
+    if (opts.mode === 'plugins') require('./plugin-resource-check.cjs').checkPluginBaseline(report.pluginRuns)
     console.log('\n=== Tuning Harness Summary ===')
     console.log(JSON.stringify(sanitized, null, 2))
   } catch (err) {

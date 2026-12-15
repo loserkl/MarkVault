@@ -115,6 +115,16 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
   it.each([
     { id: 'builtin.link-extract', category: 'text', icon: 'code' },
     { id: 'builtin.task-filter', category: 'text', icon: 'table' },
+    { id: 'builtin.keep-awake', category: 'format', icon: 'coffee' },
+    { id: 'builtin.life-progress', category: 'format', icon: 'hourglass' },
+    { id: 'builtin.text-card', category: 'text', icon: 'quote' },
+    { id: 'builtin.screenshot-beautifier', category: 'format', icon: 'image-plus' },
+    { id: 'builtin.smart-ledger', category: 'data', icon: 'wallet' },
+    { id: 'builtin.universal-box', category: 'data', icon: 'package' },
+    { id: 'builtin.sticky-notes', category: 'text', icon: 'sticky-note' },
+    { id: 'builtin.file-shelf', category: 'format', icon: 'inbox' },
+    { id: 'builtin.screen-ruler', category: 'format', icon: 'ruler' },
+    { id: 'builtin.window-manager', category: 'format', icon: 'layout-grid' },
     { id: 'builtin.wifi-password', category: 'format', icon: 'wifi' }
   ])('lists and installs $id from Plugin Center without changing existing plugins', ({ id, category, icon }) => {
     const dir = makeTempDir()
@@ -132,6 +142,29 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(reloaded.listPlugins()).toEqual(plugins)
     expect(reloaded.uninstallPlugin(id)).toEqual(initial)
     expect(new PluginStore(dir).listPlugins()).toEqual(initial)
+  })
+
+  it('ignores retired optional plugins in saved lists and usage without removing private data', () => {
+    const dir = makeTempDir()
+    const retired = 'builtin.retired-tool'
+    const kept = 'builtin.life-progress'
+    const plugins = path.join(dir, 'plugins')
+    const data = path.join(dir, 'plugin-data', 'retired-tool.json')
+    fs.mkdirSync(plugins)
+    fs.mkdirSync(path.dirname(data))
+    fs.writeFileSync(data, '{"events":[1]}')
+    fs.writeFileSync(path.join(plugins, 'state.json'), JSON.stringify({
+      version: 1,
+      installedOptionalBuiltins: [retired, kept],
+      states: { [retired]: { enabled: true, pinned: true } },
+      order: [retired, kept]
+    }))
+    fs.writeFileSync(path.join(plugins, 'usage.json'), JSON.stringify({ [retired]: 100 }))
+    const store = new PluginStore(dir)
+    expect(store.listPlugins().map(p => p.manifest.id)).toEqual([kept, ...DEFAULT_INSTALLED_BUILTIN_IDS])
+    expect(store.isPluginEnabled(retired)).toBe(false)
+    expect(store.getPluginUsage().frequentPluginIds).not.toContain(retired)
+    expect(fs.readFileSync(data, 'utf8')).toBe('{"events":[1]}')
   })
 
   it('ships with 5 core builtin plugins installed and pinned by default, supports optional workbench install/uninstall & registries', () => {

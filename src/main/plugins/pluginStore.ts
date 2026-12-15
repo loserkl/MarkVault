@@ -43,7 +43,17 @@ const VALID_ICONS = new Set<PluginIconName>([
   'sparkles',
   'camera',
   'folder-search',
-  'wifi'
+  'wifi',
+  'ruler',
+  'inbox',
+  'layout-grid',
+  'coffee',
+  'sticky-note',
+  'wallet',
+  'hourglass',
+  'package',
+  'quote',
+  'image-plus'
 ])
 
 const VALID_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])

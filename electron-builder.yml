@@ -33,6 +33,8 @@ mac:
       to: bin/markvault-hotkey-tap
     - from: build/mac/markvault-ocr
       to: bin/markvault-ocr
+    - from: build/mac/markvault-window-mgr
+      to: bin/markvault-window-mgr
   target:
     - target: dmg
       arch:
@@ -51,6 +53,8 @@ win:
   extraResources:
     - from: native/windows/markvault-ocr.ps1
       to: bin/markvault-ocr.ps1
+    - from: native/windows/markvault-window-mgr.ps1
+      to: bin/markvault-window-mgr.ps1
   icon: build/icon.png
   executableName: MarkVault
   artifactName: ${productName}-${version}-win-${arch}.${ext}

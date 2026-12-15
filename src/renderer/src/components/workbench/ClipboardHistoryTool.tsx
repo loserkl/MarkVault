@@ -8,6 +8,8 @@ import {
   Code2,
   Copy,
   Download,
+  Ellipsis,
+  Files,
   ExternalLink,
   FilePlus2,
   FileText,
@@ -23,10 +25,13 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
-import type { BackgroundClipboardEntry } from '@shared/workbenchTypes'
+import type { BackgroundClipboardEntry, BackgroundClipboardState, ClipboardPrivacyConfig } from '@shared/workbenchTypes'
+import { defaultClipboardPrivacy, searchClipboard } from '@shared/clipboardEnhanced'
+import { ClipboardItemActions, ClipboardMergeBar, ClipboardPrivacyPanel } from './ClipboardActions'
 import {
   Button,
   FilterChip,
+  hasOpenPortalMenu,
   IconButton,
   Kbd,
   MenuItem,
@@ -53,8 +58,8 @@ import {
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
-type SmartKind = 'image' | 'url' | 'color' | 'json' | 'code' | 'text'
-type FilterMode = 'all' | 'pinned' | 'text' | 'image' | 'url' | 'color' | 'json'
+type SmartKind = 'file' | 'image' | 'url' | 'color' | 'json' | 'code' | 'text'
+type FilterMode = 'file' | 'tag' | 'all' | 'pinned' | 'text' | 'image' | 'url' | 'color' | 'json'
 type ViewStyle = 'winv' | 'split'
 
 const AUTO_CLOSE_KEY = 'mv:clipboard:autoCloseOnCopy'
@@ -69,7 +74,7 @@ const COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([^)]+\)|hs
 const URL_RE = /^https?:\/\/[^\s]+$/i
 
 function classifyItem(item: BackgroundClipboardEntry): SmartKind {
-  if (item.kind === 'image') return 'image'
+  if (item.kind !== 'text') return item.kind
   const t = item.value.trim()
   if (!t) return 'text'
   if (URL_RE.test(t)) return 'url'
@@ -90,6 +95,8 @@ function classifyItem(item: BackgroundClipboardEntry): SmartKind {
 
 function smartKindLabel(kind: SmartKind): string {
   switch (kind) {
+    case 'file':
+      return '文件'
     case 'image':
       return '图片'
     case 'url':
@@ -107,6 +114,8 @@ function smartKindLabel(kind: SmartKind): string {
 
 function smartKindIcon(kind: SmartKind): React.ReactNode {
   switch (kind) {
+    case 'file':
+      return <Files size={15} className="text-accent" />
     case 'image':
       return <ImageIcon className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
     case 'url':
@@ -137,6 +146,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const isStandalone = Boolean(standaloneCtx?.standalone)
   const revealSeq = standaloneCtx?.revealSeq ?? 0
 
+  const [privacy, setPrivacy] = useState(defaultClipboardPrivacy)
+  const [queue, setQueue] = useState<string[] | null>(null)
+  const [context, setContext] = useState<{ item: BackgroundClipboardEntry; x: number; y: number } | null>(null)
+  const paused = Boolean(privacy.pauseUntil)
   const [monitoring, setMonitoring] = useState(true)
   const [items, setItems] = useState<BackgroundClipboardEntry[]>([])
   const [nowTick, setNowTick] = useState(() => Date.now())
@@ -246,6 +259,8 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     pastingRef.current = false
     pendingRevealSelectFirstRef.current = true
     setSettingsOpen(false)
+    setContext(null)
+    setQueue(null)
     setViewMenuOpen(false)
     setQuery('')
     setFilterMode('all')
@@ -312,9 +327,11 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     hasInitialSyncRef.current = true
     let live = true
     let receivedUpdate = false
-    const applyState = (state: { monitoring: boolean; items: BackgroundClipboardEntry[] }) => {
+    const applyState = (state: BackgroundClipboardState) => {
       if (!live) return
       setMonitoring(state.monitoring)
+      setPrivacy(state.privacy ?? defaultClipboardPrivacy)
+      setQueue(current => current?.filter(id => state.items.some(i => i.id === id)) ?? null)
       setItems(state.items)
       const selectFirst = pendingRevealSelectFirstRef.current
       pendingRevealSelectFirstRef.current = false
@@ -370,10 +387,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     let url = 0
     let color = 0
     let json = 0
+    let file = 0
+    let tag = 0
     for (const { item, smartKind } of classified) {
       if (item.pinned) pinned++
       if (item.kind === 'text') text++
+      else if (item.kind === 'file') file++
       else image++
+      if (item.tags?.length) tag++
       if (smartKind === 'url') url++
       else if (smartKind === 'color') color++
       else if (smartKind === 'json') json++
@@ -384,6 +405,8 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         ['pinned', '置顶', pinned],
         ['text', '文本', text],
         ['image', '图片', image],
+        ['file', '文件', file],
+        ['tag', '标签', tag],
         ['url', '链接', url],
         ['color', '颜色', color],
         ['json', 'JSON', json]
@@ -395,15 +418,15 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     const kw = query.trim().toLowerCase()
     return classified.filter(({ item, smartKind }) => {
       if (filterMode === 'pinned' && !item.pinned) return false
+      if (filterMode === 'file' && item.kind !== 'file') return false
+      if (filterMode === 'tag' && !item.tags?.length) return false
       if (filterMode === 'image' && item.kind !== 'image') return false
       if (filterMode === 'text' && item.kind !== 'text') return false
       if (filterMode === 'url' && smartKind !== 'url') return false
       if (filterMode === 'color' && smartKind !== 'color') return false
       if (filterMode === 'json' && smartKind !== 'json') return false
       if (!kw) return true
-      return item.kind === 'text'
-        ? item.value.toLowerCase().includes(kw) || smartKindLabel(smartKind).toLowerCase().includes(kw)
-        : '图片 image png'.includes(kw)
+      return searchClipboard(item, kw) || smartKindLabel(smartKind).toLowerCase().includes(kw)
     })
   }, [classified, filterMode, query])
 
@@ -663,6 +686,22 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [tool])
 
+  const changePrivacy = (config: ClipboardPrivacyConfig) => {
+    void window.api.setClipboardPrivacy(config).then(state => setPrivacy(state.privacy ?? defaultClipboardPrivacy))
+      .catch(err => setError(formatWorkbenchError(err, '修改隐私设置失败')))
+  }
+  const pause = (minutes: number) => changePrivacy({
+    ...privacy, pauseUntil: minutes ? Date.now() + minutes * 60000 : null
+  })
+  const finishQueue = useCallback(() => {
+    setQueue(null)
+    searchRef.current?.focus()
+  }, [])
+  const choose = useCallback((item: BackgroundClipboardEntry) => {
+    if (item.kind !== 'text') return
+    setQueue(prev => prev?.includes(item.id) ? prev.filter(id => id !== item.id) : [...(prev ?? []), item.id])
+  }, [])
+
   const toggleMonitoring = async () => {
     try {
       const next = await window.api.setClipboardHistoryMonitoring(!monitoring)
@@ -698,7 +737,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       const next = await window.api.clearClipboardHistoryUnpinned()
       setItems(next.items)
       if (selected && !selected.pinned) selectEntry(next.items[0] ?? null)
-      tool.onToast('已清空未置顶的剪贴板记录', 'info')
+      tool.onToast('已保留置顶和带标签的条目', 'info')
     } catch (err) {
       setError(formatWorkbenchError(err, '清空失败'))
     }
@@ -730,10 +769,25 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   // ↑/↓ move selection, Enter instant copy (+ auto-close), ⇧Enter insert to note, ⌘1–⌘9 instant pick
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return
+      if (e.isComposing || e.keyCode === 229 || hasOpenPortalMenu() || e.defaultPrevented) return
       const target = e.target as HTMLElement | null
+      if (target?.tagName === 'INPUT' && target !== searchRef.current) return
       const inTextarea = target?.tagName === 'TEXTAREA'
       const mod = e.metaKey || e.ctrlKey
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault()
+        if (queue) finishQueue()
+        else setQueue([])
+        return
+      }
+      if (queue && !inTextarea) {
+        if (e.key === 'Enter' && selected && !target?.closest('button, a')) {
+          e.preventDefault()
+          choose(selected)
+          return
+        }
+        if (mod) return
+      }
       if (mod && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
         const hit = visible[Number(e.key) - 1]
         if (hit) {
@@ -780,7 +834,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [visible, effectiveChosenId, selected, draft, selectEntry, copyEntry, tool])
+  }, [visible, effectiveChosenId, selected, draft, selectEntry, copyEntry, tool, queue, choose, finishQueue])
 
   const applyTransform = (fn: (text: string) => string, label: string) => {
     if (!selected || selected.kind !== 'text') return
@@ -890,9 +944,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             <Clipboard className="w-5 h-5 opacity-50" strokeWidth={1.75} />
           </div>
           <p className="text-footnote font-medium text-secondary">
-            {items.length ? '没有匹配的剪贴板条目' : '后台已自动监听系统剪贴板'}
+            {items.length ? '没有匹配的剪贴板条目' : paused || !monitoring ? '已暂停记录' : '后台已自动监听系统剪贴板'}
           </p>
-          <p>在任意软件复制文字或截图，这里都会自动归档</p>
+          {monitoring && !paused && <p>复制文字、文件或截图，自动归档到这里</p>}
         </div>
       ) : (
         visible.map(({ item, smartKind }, index) => {
@@ -914,7 +968,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               data-composite-row
               data-active={active ? 'true' : undefined}
               data-copied={justCopied ? 'true' : undefined}
+              onContextMenu={e => {
+                e.preventDefault()
+                if (!queue) setContext({ item, x: e.clientX, y: e.clientY })
+              }}
+              aria-disabled={!!queue && item.kind !== 'text'}
+              title={queue && item.kind !== 'text' ? '仅支持合并文本' : undefined}
               onClick={() => {
+                if (queue) return choose(item)
                 if (clickCopiesImmediately) {
                   if (!(autoCloseOnCopy && isStandalone)) {
                     selectEntry(item)
@@ -925,10 +986,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 }
               }}
               onDoubleClick={() => {
-                if (!clickCopiesImmediately) void copyEntry(item)
+                if (!queue && !clickCopiesImmediately) void copyEntry(item)
               }}
-              className="mv-clip-card group pl-3 pr-2.5 py-2.5 cursor-pointer flex items-start gap-2.5 overflow-hidden"
+              className={`mv-clip-card group pl-3 pr-2.5 py-2.5 cursor-pointer flex items-start gap-2.5 overflow-hidden ${queue && item.kind !== 'text' ? 'opacity-50' : ''}`}
             >
+              {queue && item.kind === 'text' && <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-accent/40 bg-accent-soft text-caption font-semibold text-accent">
+                {queue.includes(item.id) && queue.indexOf(item.id) + 1}
+              </span>}
               {item.kind === 'image' ? (
                 <div className="mv-clip-thumb mv-thumb-checker relative h-16 w-24 rounded-lg border border-separator/70 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
                   <img
@@ -967,6 +1031,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                     ? `图片截图${item.width && item.height ? ` · ${item.width} × ${item.height}` : ''}`
                     : item.value.trim().slice(0, 260) || '(空白文本)'}
                 </div>
+                {item.kind === 'file' && item.filePaths && <p className="truncate text-caption text-secondary" title={item.filePaths.join('\n')}>
+                  {item.filePaths.length} 项 · {item.filePaths[0].replace(/[\\/][^\\/]+$/, '')}
+                </p>}
+                {(item.alias || item.tags?.length || item.sourceApp) && <p className="truncate text-caption text-secondary">
+                  {item.alias && <b className="mr-1 text-accent">{item.alias}</b>}
+                  {item.tags?.map(t => '#' + t).join(' ')} {item.sourceApp}
+                </p>}
                 <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-tertiary">
                   {item.pinned && (
                     <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-accent-soft text-accent font-medium">
@@ -989,7 +1060,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                       已复制
                     </span>
                   )}
-                  {index < 9 && (
+                  {!queue && index < 9 && (
                     <span className="ml-auto shrink-0 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
                       <Kbd keys={`⌘${index + 1}`} />
                     </span>
@@ -997,7 +1068,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 </div>
               </div>
 
-              <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/95 p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
+              {!queue && <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/95 p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
                 <IconButton
                   size="xs"
                   label="仅复制（保持窗口打开）"
@@ -1024,6 +1095,11 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 >
                   <Pin className={`w-3.5 h-3.5 ${item.pinned ? 'fill-current' : ''}`} strokeWidth={1.75} />
                 </IconButton>
+                <IconButton label="更多操作" size="xs" onClick={e => {
+                  e.stopPropagation()
+                  const bounds = e.currentTarget.getBoundingClientRect()
+                  setContext({ item, x: bounds.left, y: bounds.bottom })
+                }}><Ellipsis size={14} /></IconButton>
                 <IconButton
                   size="xs"
                   danger
@@ -1035,7 +1111,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 >
                   <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
-              </div>
+              </div>}
             </div>
           )
         })
@@ -1059,7 +1135,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         badge={
           selected ? (
             <span className="text-caption text-tertiary font-normal tabular-nums">
-              {selected.kind === 'text'
+              {selected.kind === 'file' ? `${selected.filePaths?.length} 项` : selected.kind === 'text'
                 ? `${draft.length} 字 · ${draft.split('\n').length} 行`
                 : selected.width && selected.height
                   ? `${selected.width} × ${selected.height}`
@@ -1072,6 +1148,11 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       {!selected ? (
         <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
           选择左侧条目即可编辑、格式化或保存
+        </div>
+      ) : selected.kind === 'file' ? (
+        <div className="mv-thin-scroll space-y-1 overflow-y-auto p-2">
+          {selected.filePaths?.map(p => <Button key={p} variant="plain" className="w-full justify-start" title={p}
+            icon={<Files size={14} />} onClick={() => void window.api.showItemInFolder(p)}><span className="truncate">{p}</span></Button>)}
         </div>
       ) : selected.kind === 'image' ? (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1193,7 +1274,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       preventEscInEditable={viewStyle === 'split'}
       title="剪贴板历史"
       subtitle={isStandalone && (viewStyle === 'winv' || isCompactHeader) ? undefined : '后台自动记录 · 快捷键随时呼出'}
-      onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
+      onPrimary={() => !queue && !hasOpenPortalMenu() && selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
       onFind={() => searchRef.current?.focus()}
       headerActions={
         <div className="flex items-center gap-1 shrink-0">
@@ -1267,8 +1348,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   )}
                 </>
               )}
+              <ClipboardPrivacyPanel privacy={privacy} change={changePrivacy} />
               <MenuSeparator />
+              {paused ? <MenuItem label="结束隐私暂停" onSelect={() => pause(0)} /> : <>
+                <MenuItem label="隐私暂停 5 分钟" onSelect={() => pause(5)} />
+                <MenuItem label="隐私暂停 15 分钟" onSelect={() => pause(15)} />
+              </>}
+              <MenuItem label={queue ? '退出多选' : '多选合并'} shortcut="CommandOrControl+Shift+M"
+                onSelect={() => queue ? finishQueue() : setQueue([])} />
               <MenuItem
+                disabled={paused}
                 icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="立即同步剪贴板"
                 onSelect={() => void captureNow()}
@@ -1292,9 +1381,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               )}
               <MenuItem
                 icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="清空未置顶条目"
+                label="清空未置顶且无标签条目"
                 danger
-                disabled={!items.some((i) => !i.pinned)}
+                disabled={!items.some((i) => !i.pinned && !i.tags?.length)}
                 onSelect={() => void clearUnpinned()}
               />
             </div>
@@ -1302,22 +1391,22 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        isStandalone && viewStyle === 'winv' ? (
+        queue ? null : isStandalone && viewStyle === 'winv' ? (
           <div className="w-full flex items-center justify-between gap-2 text-caption text-tertiary">
             <Button
               variant="plain"
               size="xs"
-              onClick={() => void toggleMonitoring()}
+              onClick={() => paused ? pause(0) : void toggleMonitoring()}
               className="h-5 px-1.5 -ml-1.5 text-caption inline-flex items-center gap-1.5"
               title="点击切换后台自动记录状态"
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${monitoring ? 'bg-success' : 'bg-tertiary/50'}`}
+                className={`w-1.5 h-1.5 rounded-full ${monitoring && !paused ? 'bg-success' : 'bg-tertiary/50'}`}
                 aria-hidden="true"
               />
-              <span>{monitoring ? '记录中' : '已暂停'}</span>
+              <span>{paused ? '隐私暂停' : monitoring ? '记录中' : '已暂停'}</span>
             </Button>
-            <div className="flex items-center gap-1.5 truncate">
+            <div className="hidden min-[500px]:flex items-center gap-1.5 truncate">
               <span>Enter 粘贴</span>
               <span aria-hidden="true">·</span>
               <span>⌘1–9</span>
@@ -1336,7 +1425,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         )
       }
       actions={
-        isStandalone && viewStyle === 'winv' ? (
+        queue ? null : isStandalone && viewStyle === 'winv' ? (
           selected ? (
             <>
               <Button
@@ -1357,10 +1446,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   onClick={() =>
                     selected.kind === 'image'
                       ? void handleInsertSelectedImageToNote(selected)
-                      : tool.onInsertToNote(draft || selected.value)
+                      : tool.onInsertToNote(selected.filePaths?.join('\n') || draft || selected.value)
                   }
                 >
-                  {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
+                  <span className="max-w-[110px] truncate">{tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}</span>
                 </Button>
               )}
               <Button
@@ -1384,10 +1473,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 onClick={() =>
                   selected?.kind === 'image'
                     ? void handleInsertSelectedImageToNote(selected)
-                    : tool.onInsertToNote(draft)
+                    : tool.onInsertToNote(selected?.filePaths?.join('\n') || draft)
                 }
               >
-                {tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}
+                <span className="max-w-[110px] truncate">{tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}</span>
               </Button>
             )}
             {(tool.canCreateNote ?? tool.hasActiveNote) && (
@@ -1448,10 +1537,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           </div>
         )}
 
-        {viewStyle === 'winv' ? (
+        {context && <ClipboardItemActions item={context.item} point={context} tool={tool} close={() => setContext(null)}
+          startQueue={() => setQueue([context.item.id])} />}
+        {viewStyle === 'winv' || queue ? (
           <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
             {filterBar}
             {renderCardList(true)}
+            {queue && <ClipboardMergeBar ids={queue} items={items} tool={tool} finish={finishQueue} />}
           </div>
         ) : (
           <SplitPane

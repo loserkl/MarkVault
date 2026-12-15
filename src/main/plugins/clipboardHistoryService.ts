@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { clipboard, ClipboardItem, nativeImage } from 'electron'
-import type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
+import { clipboardLabels, fileClipboardFormat, ignoreClipboardSource, normalizeClipboardPrivacy } from '../../shared/clipboardEnhanced'
+import { isConcealedClipboard, type ClipboardHooks } from './clipboardPrivacy'
+import type { BackgroundClipboardEntry, BackgroundClipboardState, ClipboardPrivacyConfig } from '../../shared/workbenchTypes'
 import {
   clipboardItemsHaveMime,
   clipboardItemsMayCarryImage,
@@ -43,6 +45,7 @@ const SAFE_FINGERPRINT_RE = /^[a-f0-9]{16,128}$/i
 
 interface PersistedClipboardFile {
   version: 1
+  privacy?: ClipboardPrivacyConfig
   monitoring: boolean
   items: BackgroundClipboardEntry[]
 }
@@ -61,6 +64,13 @@ export class ClipboardHistoryService {
   private readonly blobDir: string
   private readonly onChanged: (state: BackgroundClipboardState) => void
   private readonly platform: NodeJS.Platform
+  private privacy = normalizeClipboardPrivacy()
+  private readonly hooks?: ClipboardHooks
+  private sourceController = new AbortController()
+  private pauseTimer: NodeJS.Timeout | null = null
+  private lastFilesSignature = ''
+  private skippedTextFingerprint = ''
+  private seeding = false
   private monitoring = true
   private items: BackgroundClipboardEntry[] = []
   private maxItems = DEFAULT_MAX_ITEMS
@@ -69,8 +79,11 @@ export class ClipboardHistoryService {
   private readonly blobMeta = new Map<string, { ext: 'png' | 'jpg'; byteLength: number }>()
   private readonly retentionCharsByFingerprint = new Map<string, number>()
   private lastPersistedImageFingerprints = new Set<string>()
+  // Unknown disk contents are never equivalent to a successfully loaded empty history.
+  private indexReadFailed = false
   private dirty = false
-  private tmpSeq = 0
+  private static tmpSeq = 0
+  private revision = 0
   private lastEvictedBytes = 0
   private timer: NodeJS.Timeout | null = null
   private unchangedPollStreak = 0
@@ -100,12 +113,14 @@ export class ClipboardHistoryService {
       maxTotalChars?: number
       softKeepImages?: number
       platform?: NodeJS.Platform
+      clipboardHooks?: ClipboardHooks
     }
   ) {
     this.filePath = path.join(userDataDir, 'clipboard-history.json')
     this.blobDir = path.join(userDataDir, 'clipboard-blobs')
     this.onChanged = onChanged
     this.platform = initialCapacity?.platform ?? process.platform
+    this.hooks = initialCapacity?.clipboardHooks
     if (typeof initialCapacity?.maxItems === 'number' || typeof initialCapacity?.maxTotalChars === 'number') {
       this.setHistoryCapacity(
         initialCapacity.maxItems ?? this.maxItems,
@@ -119,16 +134,17 @@ export class ClipboardHistoryService {
   }
 
   start(): void {
+    if (this.indexReadFailed) return
     this.stopped = false
-    void this.seedInitialFingerprint().finally(() => {
-      if (!this.stopped && this.monitoring) {
-        this.startPolling()
-      }
-    })
+    this.restartMonitoring()
   }
 
   stop(): void {
+    if (this.stopped) return
     this.stopped = true
+    this.sourceController.abort()
+    if (this.pauseTimer) clearTimeout(this.pauseTimer)
+    this.pauseTimer = null
     this.stopPolling()
     this.lastConvertedPng = null
     let saved = !this.dirty
@@ -144,9 +160,28 @@ export class ClipboardHistoryService {
     }
   }
 
+  /** Release a stopped instance without scheduling a write of its empty state. */
+  unloadMemory(): void {
+    if (!this.stopped) this.stop()
+    this.items = []
+    this.privacy = normalizeClipboardPrivacy()
+    this.lastFilesSignature = ''
+    this.skippedTextFingerprint = ''
+    this.blobMeta.clear()
+    this.retentionCharsByFingerprint.clear()
+    this.lastPersistedImageFingerprints.clear()
+    this.suppressFingerprints.clear()
+    this.lastTextSnapshot = this.lastFingerprint = this.lastQuickImageSignature = ''
+    this.lastConvertedPng = null
+    this.diskBlobStatsCache = null
+    this.pendingSyncPromise = null
+    this.pollInFlightPromise = null
+  }
+
   getState(): BackgroundClipboardState {
     return {
       monitoring: this.monitoring,
+      privacy: this.privacy,
       items: this.items
     }
   }
@@ -284,24 +319,61 @@ export class ClipboardHistoryService {
     return evictedBytes
   }
 
-  setMonitoring(enabled: boolean): BackgroundClipboardState {
-    if (this.monitoring === enabled) {
-      return this.getState()
-    }
-    this.monitoring = enabled
-    if (enabled) {
-      void this.seedInitialFingerprint().finally(() => {
-        if (!this.stopped && this.monitoring) {
-          this.startPolling()
-        }
-      })
-    } else {
-      this.stopPolling()
-    }
+  private publish(): BackgroundClipboardState {
     this.scheduleSave()
     const state = this.getState()
     this.onChanged(state)
     return state
+  }
+
+  setMonitoring(enabled: boolean): BackgroundClipboardState {
+    if (this.indexReadFailed) throw new Error('剪贴板历史读取失败，原文件已保留。请修复后重新启用插件')
+    if (this.monitoring === enabled) return this.getState()
+    this.monitoring = enabled
+    this.restartMonitoring()
+    return this.publish()
+  }
+
+  setPrivacy(config: ClipboardPrivacyConfig): BackgroundClipboardState {
+    if (this.indexReadFailed) throw new Error('剪贴板历史读取失败，原文件已保留。请修复后重新启用插件')
+    this.privacy = normalizeClipboardPrivacy(config)
+    this.restartMonitoring()
+    return this.publish()
+  }
+
+  private restartMonitoring() {
+    this.stopPolling()
+    this.sourceController.abort()
+    this.sourceController = new AbortController()
+    const { signal } = this.sourceController
+    this.seeding = false
+    if (this.pauseTimer) clearTimeout(this.pauseTimer)
+    this.pauseTimer = null
+    this.lastTextSnapshot = this.lastFingerprint = this.lastQuickImageSignature = this.lastFilesSignature = this.skippedTextFingerprint = ''
+    if (this.stopped) return
+    if (this.privacy.pauseUntil) {
+      const delay = Math.max(0, this.privacy.pauseUntil - Date.now())
+      this.pauseTimer = setTimeout(() => {
+        if (!this.stopped) this.setPrivacy({ ...this.privacy, pauseUntil: null })
+      }, Math.min(delay, 0x7fffffff))
+      this.pauseTimer.unref?.()
+      return
+    }
+    if (!this.monitoring) return
+    // Baseline the current clipboard on resume; never backfill content copied during a pause.
+    this.seeding = true
+    void this.pollOnce(false, true).finally(() => {
+      if (signal.aborted) return
+      this.seeding = false
+      if (!this.stopped && this.monitoring) this.startPolling()
+    })
+  }
+
+  setLabels(id: string, alias: string, tags: string[]) {
+    if (!this.hasItem(id)) throw new Error('该条目已不存在')
+    const labels = clipboardLabels(alias, tags)
+    this.items = this.items.map(item => item.id === id ? { ...item, ...labels } : item)
+    return this.publish()
   }
 
   togglePin(id: string): BackgroundClipboardState {
@@ -342,7 +414,8 @@ export class ClipboardHistoryService {
   }
 
   clearUnpinned(): BackgroundClipboardState {
-    this.items = this.items.filter((i) => i.pinned)
+    if (this.indexReadFailed) throw new Error('剪贴板历史读取失败，未清空任何文件')
+    this.items = this.items.filter((i) => i.pinned || i.tags?.length)
     if (
       this.lastConvertedPng &&
       !this.items.some((i) => i.kind === 'image' && i.fingerprint === this.lastConvertedPng?.fingerprint)
@@ -413,10 +486,43 @@ export class ClipboardHistoryService {
     }
   }
 
+  async copySelection(text: string): Promise<boolean> {
+    if (typeof text !== 'string' || !text || text.length > 8_000_000) throw new Error('复制内容为空或过长')
+    return this.runWithClipboardWriteLock(async () => {
+      const ok = await writeSystemClipboardText(text, { platform: this.platform })
+      if (ok && !this.stopped) {
+        const fp = this.hashText(text)
+        this.suppressFingerprints = new Set([fp, this.hashText(text.replace(/\r?\n/g, '\r\n'))])
+        this.suppressUntil = Date.now() + 5000
+        this.lastTextSnapshot = text.length <= MAX_TEXT_CHARS ? text : ''
+        this.lastFingerprint = fp
+        this.lastQuickImageSignature = this.lastFilesSignature = ''
+        this.lastClipboardEmpty = false
+      }
+      return ok
+    })
+  }
+
   async copyItem(id: string, overrideText?: string): Promise<boolean> {
     const target = this.items.find((i) => i.id === id)
     if (!target) {
       return false
+    }
+    if (target.kind === 'file') {
+      const paths = target.filePaths
+      const hooks = this.hooks
+      if (!paths?.length || !hooks) return false
+      return this.runWithClipboardWriteLock(async () => {
+        await hooks.writeFiles(paths)
+        if (this.stopped) return false
+        this.lastTextSnapshot = this.lastQuickImageSignature = ''
+        this.suppressFingerprints = new Set([target.fingerprint])
+        this.suppressUntil = Date.now() + 5000
+        this.lastFingerprint = target.fingerprint
+        this.lastClipboardEmpty = false
+        this.promoteUsedItem(id)
+        return true
+      })
     }
     if (target.kind === 'image') {
       const resolved = await this.resolveCopyablePngBuffer(target)
@@ -522,6 +628,7 @@ export class ClipboardHistoryService {
   /** Record a PNG/JPEG dataUrl directly (e.g. immediately after MarkVault's own screenshot copy). */
   recordImageDataUrl(dataUrl: string, width?: number, height?: number): BackgroundClipboardEntry | null {
     try {
+      if (this.stopped || !this.monitoring || this.pauseTimer || ignoreClipboardSource('MarkVault', this.privacy.ignoredApps)) return null
       if (!dataUrl || !dataUrl.startsWith('data:image/')) {
         return null
       }
@@ -662,7 +769,7 @@ export class ClipboardHistoryService {
     if (!filePath || buffer.length === 0) {
       return false
     }
-    const tmp = `${filePath}.${process.pid}.${++this.tmpSeq}.tmp`
+    const tmp = `${filePath}.${process.pid}.${++ClipboardHistoryService.tmpSeq}.tmp`
     try {
       fs.mkdirSync(this.blobDir, { recursive: true })
       const existing = this.verifyBlobReadableSync(filePath, buffer.length)
@@ -725,7 +832,7 @@ export class ClipboardHistoryService {
 
   private pruneOrphanBlobsSync(persistedOnly = false): void {
     try {
-      if (!fs.existsSync(this.blobDir)) {
+      if (this.indexReadFailed || !fs.lstatSync(this.blobDir, { throwIfNoEntry: false })?.isDirectory()) {
         return
       }
       const protectedFingerprints = new Set<string>(this.lastPersistedImageFingerprints)
@@ -737,7 +844,7 @@ export class ClipboardHistoryService {
         }
       }
       for (const name of fs.readdirSync(this.blobDir)) {
-        if (name.endsWith('.tmp')) continue
+        if (!/^[a-f0-9]{16,128}\.(png|jpg)$/i.test(name)) continue
         const dotIdx = name.lastIndexOf('.')
         const fp = dotIdx > 0 ? name.slice(0, dotIdx) : name
         if (!protectedFingerprints.has(fp)) {
@@ -758,6 +865,7 @@ export class ClipboardHistoryService {
 
   private async pruneOrphanBlobsAsync(persistedOnly = false): Promise<void> {
     try {
+      if (this.indexReadFailed || !(await fs.promises.lstat(this.blobDir)).isDirectory()) return
       let names: string[]
       try {
         names = await fs.promises.readdir(this.blobDir)
@@ -773,7 +881,8 @@ export class ClipboardHistoryService {
         }
       }
       for (const name of names) {
-        if (name.endsWith('.tmp')) continue
+        if (this.stopped) return
+        if (!/^[a-f0-9]{16,128}\.(png|jpg)$/i.test(name)) continue
         const dotIdx = name.lastIndexOf('.')
         const fp = dotIdx > 0 ? name.slice(0, dotIdx) : name
         if (!protectedFingerprints.has(fp)) {
@@ -822,7 +931,7 @@ export class ClipboardHistoryService {
   }
 
   private scheduleNextPoll(): void {
-    if (this.timer || this.stopped || !this.monitoring || this.writeLockCount > 0) {
+    if (this.timer || this.stopped || this.pauseTimer || this.seeding || !this.monitoring || this.writeLockCount > 0) {
       return
     }
     const baseDelay = this.computeNextPollDelayMs()
@@ -887,7 +996,7 @@ export class ClipboardHistoryService {
     skipQuickSignature?: string,
     preloadedItems?: Electron.ClipboardItem[]
   ) {
-    return readSystemClipboardImage(skipFingerprint, skipQuickSignature, preloadedItems)
+    return readSystemClipboardImage(skipFingerprint, skipQuickSignature, preloadedItems, !this.hooks)
   }
 
   private buildThumbnailDataUrl(img: Electron.NativeImage, format: 'png' | 'jpg'): string {
@@ -1037,81 +1146,82 @@ export class ClipboardHistoryService {
     }
   }
 
-  private async seedInitialFingerprint(): Promise<void> {
-    try {
-      const fastFormats = getAvailableClipboardFormatsFast()
-      const text = await clipboard.readText()
-      const obviouslyRich = this.isObviouslyRichText(text)
-      let preloadedItems: Electron.ClipboardItem[] | null = null
-      if (!obviouslyRich && fastFormats === null) {
-        preloadedItems = await this.readClipboardItemsOnce()
+  private async fileSignature(entries: Electron.ClipboardItem[], formats: string[], text: string) {
+    const hash = createHash('sha256').update(JSON.stringify(formats)).update(text)
+    for (const entry of entries.slice(0, 50)) {
+      for (const type of entry.types.filter(fileClipboardFormat)) {
+        const blob = await entry.getType(type)
+        if (blob instanceof Blob) hash.update(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer()))
       }
-      const hasImage =
-        fastFormats !== null
-          ? formatsMayCarryClipboardImage(fastFormats)
-          : preloadedItems !== null
-            ? clipboardItemsMayCarryImage(preloadedItems)
-            : await this.hasClipboardImage()
-      const preferText =
-        obviouslyRich || (await this.shouldPreferTextOverImage(text, fastFormats, preloadedItems))
-      const shouldCheckImage =
-        (hasImage || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) && !preferText
-      if (shouldCheckImage) {
-        const imageResult = await this.readClipboardImage(undefined, undefined, preloadedItems ?? undefined)
-        if (imageResult.status === 'image') {
-          this.lastFingerprint = imageResult.rawFp
-          this.lastQuickImageSignature = imageResult.quickSignature ?? ''
-          this.lastTextSnapshot = ''
-          this.lastClipboardEmpty = false
-          return
-        }
-      }
-      if (text) {
-        this.lastQuickImageSignature = ''
-        this.lastClipboardEmpty = false
-        if (text.length <= MAX_TEXT_CHARS) {
-          this.lastTextSnapshot = text
-          this.lastFingerprint = this.hashText(text)
-        } else {
-          this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
-        }
-      } else {
-        this.lastClipboardEmpty = true
-      }
-    } catch {
-      // ignore
     }
+    return hash.digest('hex')
   }
 
-  private async pollOnce(force: boolean): Promise<BackgroundClipboardEntry | null> {
-    if (!force && this.writeLockCount > 0) {
+  private async pollOnce(force: boolean, seed = false): Promise<BackgroundClipboardEntry | null> {
+    const { signal } = this.sourceController
+    if (this.stopped || this.pauseTimer || (this.seeding && !seed) || (!force && (!this.monitoring || this.writeLockCount > 0))) {
       return null
     }
     try {
-      const fastFormats = getAvailableClipboardFormatsFast()
-      if (!force && fastFormats !== null && fastFormats.length === 0) {
-        this.lastClipboardEmpty = true
-        return null
-      }
       const text = await clipboard.readText()
-      // Zero-cost fast path: unchanged non-image plain text avoids native pasteboard image probes
+      if (signal.aborted) return null
       if (!force && text && text === this.lastTextSnapshot && !IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
         this.lastClipboardEmpty = false
         return null
       }
-
-      // Single-read optimization: inspect `text/rtf` + image MIME types + image blobs from ONE
-      // `clipboard.read()` call instead of 3 separate Win32 OpenClipboard() locks per tick!
+      // Paused or excluded text is never cached verbatim. Avoid re-probing unchanged private text.
+      if (!force && text && this.skippedTextFingerprint && this.hashText(text) === this.skippedTextFingerprint) return null
+      this.skippedTextFingerprint = ''
+      const fastFormats = getAvailableClipboardFormatsFast()
+      const preloadedItems = await this.readClipboardItemsOnce()
+      if (signal.aborted || (!preloadedItems && !fastFormats && this.privacy.ignoreConcealedTypes)) return null
+      const formats = [...new Set([...(fastFormats ?? []), ...(preloadedItems ?? []).flatMap(entry => entry.types)])]
       const obviouslyRich = this.isObviouslyRichText(text)
-      let preloadedItems: Electron.ClipboardItem[] | null = null
-      if (!obviouslyRich && fastFormats === null) {
-        preloadedItems = await this.readClipboardItemsOnce()
-        if (!force && !text && preloadedItems !== null && preloadedItems.length === 0) {
-          this.lastClipboardEmpty = true
-          return null
-        }
+      let observedSource: string | undefined
+      const sourceForChange = async () => {
+        if (seed || signal.aborted) return null
+        if (observedSource !== undefined) return observedSource
+        if (this.privacy.ignoreConcealedTypes && await isConcealedClipboard(formats, preloadedItems ?? [])) return null
+        if (signal.aborted) return null
+        const name = (await this.hooks?.source(signal))?.trim().slice(0, 120) ?? ''
+        const ignored = this.privacy.ignoredApps
+        if (signal.aborted || (ignored.length && !name) || ignoreClipboardSource(name, ignored)) return null
+        observedSource = name
+        return observedSource
       }
 
+      // File references can advertise a filename as text and an image preview as well.
+      // Hash only the OS reference list here, never the bytes of any referenced file.
+      if (this.hooks && formats.some(fileClipboardFormat)) {
+        const signature = await this.fileSignature(preloadedItems ?? [], formats, text)
+        if (signal.aborted || (!force && signature === this.lastFilesSignature)) return null
+        this.lastFilesSignature = signature
+        this.lastTextSnapshot = this.lastQuickImageSignature = ''
+        const sourceApp = await sourceForChange()
+        if (sourceApp === null || signal.aborted) return null
+        const filePaths = [...new Set(await this.hooks.readFiles(signal))].slice(0, 50)
+        if (signal.aborted) return null
+        if (filePaths.length) {
+          const fingerprint = createHash('sha256').update('f:').update(JSON.stringify(filePaths)).digest('hex')
+          this.lastClipboardEmpty = false
+          if (!force && (fingerprint === this.lastFingerprint || this.isSuppressed(fingerprint))) return null
+          this.lastFingerprint = fingerprint
+          return this.recordEntry({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, kind: 'file', sourceApp, filePaths,
+            value: filePaths.map(p => path.basename(p)).join('、'), savedAt: Date.now(), pinned: false, fingerprint
+          })
+        }
+        // A regular web URL may also carry text/uri-list. Do not resolve local URLs as image bytes.
+        if (/^file:/i.test(text.trim())) return null
+        if (!text && !formatsMayCarryClipboardImage(formats.filter(type => !fileClipboardFormat(type)))) return null
+      } else {
+        this.lastFilesSignature = ''
+      }
+      if (!force && !text && !formats.length) {
+        this.lastClipboardEmpty = true
+        this.lastFingerprint = this.lastQuickImageSignature = this.lastTextSnapshot = ''
+        return null
+      }
       const preferText =
         obviouslyRich || (await this.shouldPreferTextOverImage(text, fastFormats, preloadedItems))
       let shouldCheckImage = false
@@ -1135,6 +1245,7 @@ export class ClipboardHistoryService {
           force ? undefined : this.lastQuickImageSignature || undefined,
           preloadedItems ?? undefined
         )
+        if (signal.aborted) return null
         if (imageResult.status === 'unchanged') {
           this.lastClipboardEmpty = false
           if (imageResult.quickSignature) {
@@ -1151,6 +1262,10 @@ export class ClipboardHistoryService {
             this.lastTextSnapshot = ''
             return null
           }
+          this.lastFingerprint = rawFp
+          this.lastTextSnapshot = ''
+          const sourceApp = await sourceForChange()
+          if (sourceApp === null || signal.aborted) return null
           const encoded = this.encodeImageForHistory(img)
           if (encoded) {
             this.lastFingerprint = rawFp
@@ -1160,7 +1275,7 @@ export class ClipboardHistoryService {
             }
             return this.recordEntry({
               id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-              kind: 'image',
+              kind: 'image', sourceApp,
               value: encoded.thumbnailDataUrl,
               fingerprint: encoded.fingerprint,
               savedAt: Date.now(),
@@ -1177,25 +1292,27 @@ export class ClipboardHistoryService {
         this.lastQuickImageSignature = ''
         this.lastClipboardEmpty = false
         if (text.length > MAX_TEXT_CHARS) {
-          this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
+          this.lastTextSnapshot = ''
           return null
         }
         if (!force && text === this.lastTextSnapshot) {
           return null
         }
         const fp = this.hashText(text)
-        if (!force && fp === this.lastFingerprint) {
-          this.lastTextSnapshot = text
-          return null
-        }
-        this.lastTextSnapshot = text
+        if (signal.aborted || (!force && fp === this.lastFingerprint)) return null
         this.lastFingerprint = fp
+        this.lastTextSnapshot = ''
+        this.skippedTextFingerprint = fp
+        const sourceApp = await sourceForChange()
+        if (sourceApp === null || signal.aborted) return null
+        this.skippedTextFingerprint = ''
+        this.lastTextSnapshot = text
         if (!force && this.isSuppressed(fp)) {
           return null
         }
         return this.recordEntry({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          kind: 'text',
+          kind: 'text', sourceApp,
           value: text,
           fingerprint: fp,
           savedAt: Date.now(),
@@ -1210,9 +1327,10 @@ export class ClipboardHistoryService {
   }
 
   private recordEntry(entry: BackgroundClipboardEntry): BackgroundClipboardEntry {
+    if (this.stopped) return entry
     const existing = this.items.find((i) => i.fingerprint === entry.fingerprint)
     const merged: BackgroundClipboardEntry = existing
-      ? { ...existing, savedAt: Date.now() }
+      ? { ...existing, sourceApp: entry.sourceApp || existing.sourceApp, savedAt: Date.now() }
       : entry
     const next = [merged, ...this.items.filter((i) => i.fingerprint !== entry.fingerprint)]
     this.items = this.sortAndTrim(next)
@@ -1224,22 +1342,23 @@ export class ClipboardHistoryService {
   private sortAndTrim(entries: BackgroundClipboardEntry[]): BackgroundClipboardEntry[] {
     const ordered = [
       ...entries.filter((i) => i.pinned).sort((a, b) => b.savedAt - a.savedAt),
-      ...entries.filter((i) => !i.pinned).sort((a, b) => b.savedAt - a.savedAt)
+      ...entries.filter((i) => !i.pinned && i.tags?.length).sort((a, b) => b.savedAt - a.savedAt),
+      ...entries.filter((i) => !i.pinned && !i.tags?.length).sort((a, b) => b.savedAt - a.savedAt)
     ]
     const kept: BackgroundClipboardEntry[] = []
     let chars = 0
     for (const item of ordered) {
-      if (kept.length >= this.maxItems) {
+      if (kept.length >= this.maxItems && !item.pinned && !item.tags?.length) {
         break
       }
       const itemChars = this.getEntryRetentionChars(item)
-      if (chars + itemChars > this.maxTotalChars && !item.pinned) {
+      if (chars + itemChars > this.maxTotalChars && !item.pinned && !item.tags?.length) {
         continue
       }
       chars += itemChars
       kept.push(item)
     }
-    return kept
+    return kept.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.savedAt - a.savedAt)
   }
 
   private offloadInlineImageToDisk(item: BackgroundClipboardEntry): BackgroundClipboardEntry {
@@ -1301,10 +1420,19 @@ export class ClipboardHistoryService {
 
   private loadFromDisk(): void {
     try {
-      if (!fs.existsSync(this.filePath)) {
+      const stat = fs.lstatSync(this.filePath, { throwIfNoEntry: false })
+      if (!stat) {
+        // A missing index with surviving image originals needs recovery too.
+        if (fs.lstatSync(this.blobDir, { throwIfNoEntry: false })?.isDirectory() &&
+            fs.readdirSync(this.blobDir).some(file => /^[a-f0-9]{16,128}\.(png|jpg)$/i.test(file))) {
+          throw new Error('剪贴板历史索引缺失')
+        }
         return
       }
+      if (!stat.isFile()) throw new Error('剪贴板历史索引不是普通文件')
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedClipboardFile>
+      if (raw.version !== 1 || !Array.isArray(raw.items)) throw new Error('无法识别剪贴板历史索引')
+      this.privacy = normalizeClipboardPrivacy(raw.privacy)
       if (typeof raw.monitoring === 'boolean') {
         this.monitoring = raw.monitoring
       }
@@ -1314,12 +1442,15 @@ export class ClipboardHistoryService {
           (i): i is BackgroundClipboardEntry =>
             Boolean(i) &&
             typeof i.id === 'string' &&
-            (i.kind === 'text' || i.kind === 'image') &&
+            (i.kind === 'text' || i.kind === 'image' || (i.kind === 'file' &&
+              Array.isArray(i.filePaths) && i.filePaths.length > 0 && i.filePaths.length <= 50 &&
+              i.filePaths.every(p => typeof p === 'string' && path.isAbsolute(p) && !p.includes('\0')))) &&
             typeof i.value === 'string' &&
             typeof i.fingerprint === 'string' &&
             typeof i.savedAt === 'number' &&
             typeof i.pinned === 'boolean'
         )
+        if (parsedValid.length !== raw.items.length) throw new Error('剪贴板历史索引包含无效条目')
         this.lastPersistedImageFingerprints = new Set(
           parsedValid.filter((i) => i.kind === 'image').map((i) => i.fingerprint)
         )
@@ -1336,11 +1467,18 @@ export class ClipboardHistoryService {
         }
       }
     } catch {
-      // ignore corrupted file
+      // Leave the index and all originals intact. Do not monitor with unknown
+      // privacy preferences. Re-enabling constructs a fresh instance and retries.
+      this.indexReadFailed = true
+      this.monitoring = false
+      this.stopped = true
+      console.warn('[ClipboardHistory] 无法读取历史索引，已暂停监控并保留原文件')
     }
   }
 
   private scheduleSave(): void {
+    if (this.stopped) return
+    this.revision++
     this.dirty = true
     if (this.saveTimer) {
       clearTimeout(this.saveTimer)
@@ -1359,7 +1497,7 @@ export class ClipboardHistoryService {
     let unpinnedImages = 0
     for (const item of this.items) {
       const itemChars = this.getEntryRetentionChars(item)
-      if (item.kind === 'image' && !item.pinned) {
+      if (item.kind === 'image' && !item.pinned && !item.tags?.length) {
         if (unpinnedImages >= MAX_PERSIST_UNPINNED_IMAGES) {
           continue
         }
@@ -1376,6 +1514,7 @@ export class ClipboardHistoryService {
       payload: {
         version: 1,
         monitoring: this.monitoring,
+        privacy: this.privacy,
         items: persisted
       }
     }
@@ -1402,12 +1541,18 @@ export class ClipboardHistoryService {
   }
 
   private async saveToDiskAsync(): Promise<boolean> {
-    const tmp = `${this.filePath}.${process.pid}.${++this.tmpSeq}.tmp`
+    const revision = this.revision
+    const tmp = `${this.filePath}.${process.pid}.${++ClipboardHistoryService.tmpSeq}.tmp`
     try {
       const { payload, persisted } = this.buildPersistedPayload()
       await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true })
       await fs.promises.writeFile(tmp, JSON.stringify(payload), 'utf8')
-      await fs.promises.rename(tmp, this.filePath)
+      if (this.stopped || revision !== this.revision) {
+        await fs.promises.unlink(tmp)
+        return false
+      }
+      // Commit synchronously after the generation check so stop() cannot race a rename.
+      fs.renameSync(tmp, this.filePath)
       this.lastPersistedImageFingerprints = new Set(
         persisted.filter((i) => i.kind === 'image').map((i) => i.fingerprint)
       )
@@ -1424,7 +1569,8 @@ export class ClipboardHistoryService {
   }
 
   private saveToDiskSync(): boolean {
-    const tmp = `${this.filePath}.${process.pid}.${++this.tmpSeq}.tmp`
+    this.revision++
+    const tmp = `${this.filePath}.${process.pid}.${++ClipboardHistoryService.tmpSeq}.tmp`
     try {
       const { payload, persisted } = this.buildPersistedPayload()
       fs.mkdirSync(path.dirname(this.filePath), { recursive: true })

@@ -262,7 +262,8 @@ async function decodeBufferToNativeImage(raw: Buffer): Promise<Electron.NativeIm
 export async function readSystemClipboardImage(
   skipFingerprint?: string,
   skipQuickSignature?: string,
-  preloadedItems?: Electron.ClipboardItem[]
+  preloadedItems?: Electron.ClipboardItem[],
+  allowLocalFileUri = true
 ): Promise<ClipboardImageReadResult> {
   const items = preloadedItems ?? (await clipboard.read())
   for (const item of items) {
@@ -296,7 +297,7 @@ export async function readSystemClipboardImage(
     }
 
     // 2. Check single local image file URI (WeChat / DingTalk / Snipaste / Finder) — 0 subprocesses for PNG/JPG
-    if (item.types.includes('text/uri-list')) {
+    if (allowLocalFileUri && item.types.includes('text/uri-list')) {
       try {
         const blob = await item.getType('text/uri-list')
         if (blob instanceof Blob && blob.size > 0 && blob.size < 16_384) {

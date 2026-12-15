@@ -1,0 +1,161 @@
+import { useMemo, useState } from 'react'
+import { ArrowLeft, ChevronRight, X } from 'lucide-react'
+import { clipboardTransforms, mergeClipboardText, privacySuggestions } from '@shared/clipboardEnhanced'
+import type { BackgroundClipboardEntry, ClipboardPrivacyConfig, PluginHandoffPayload } from '@shared/workbenchTypes'
+import { Button, DropdownSelect, IconButton, MenuItem, MenuSeparator, Popover, Switch, TextField } from '../../ui'
+import { formatWorkbenchError, type WorkbenchToolProps } from './WorkbenchLayout'
+
+type Item = BackgroundClipboardEntry
+
+export function ClipboardPrivacyPanel({ privacy, change }: {
+  privacy: ClipboardPrivacyConfig
+  change: (privacy: ClipboardPrivacyConfig) => void
+}) {
+  const [name, setName] = useState('')
+  const ignored = privacy.ignoredApps
+  function toggle(app: string) {
+    change({ ...privacy, ignoredApps: ignored.includes(app) ? ignored.filter(i => i !== app) : [...ignored, app] })
+  }
+  return <details className="px-2 py-1.5 text-footnote">
+    <summary className="cursor-pointer">隐私排除应用 · {ignored.length}</summary>
+    <div className="mt-2 space-y-2">
+      <div className="flex items-center justify-between text-caption">
+        忽略系统隐私标记
+        <Switch ariaLabel="忽略系统隐私标记" checked={privacy.ignoreConcealedTypes}
+          onChange={ignoreConcealedTypes => change({ ...privacy, ignoreConcealedTypes })} />
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {[...new Set([...privacySuggestions, ...ignored])].map(app =>
+          <Button key={app} pressed={ignored.includes(app)} variant="plain" size="xs" className="max-w-full"
+            onClick={() => toggle(app)}><span className="truncate">{app}</span></Button>)}
+      </div>
+      <form className="flex gap-1" onSubmit={e => {
+        e.preventDefault()
+        if (name.trim() && !ignored.includes(name.trim())) toggle(name.trim())
+        setName('')
+      }}>
+        <TextField controlSize="sm" className="flex-1" maxLength={120} placeholder="应用名称" value={name} onChange={e => setName(e.target.value)} />
+        <Button type="submit" disabled={!name.trim() || ignored.length >= 100}>添加</Button>
+      </form>
+      <p className="text-caption text-tertiary">按复制时检测到的前台应用匹配。切换应用可能影响识别。</p>
+    </div>
+  </details>
+}
+
+export function ClipboardMergeBar({ items, ids, tool, finish }: {
+  items: Item[]; ids: string[]; tool: WorkbenchToolProps; finish: () => void
+}) {
+  const [separator, setSeparator] = useState('\n')
+  const [custom, setCustom] = useState('')
+  const [dedupe, setDedupe] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const text = useMemo(() => mergeClipboardText(items, ids, separator === 'custom' ? custom : separator, dedupe),
+    [items, ids, separator, custom, dedupe])
+  async function send(toNote: boolean) {
+    if (busy || !text) return
+    setBusy(true)
+    try {
+      if (toNote) {
+        if (await tool.onInsertToNote(text) === false) return
+      } else {
+        if (!await window.api.copyClipboardSelection(text)) throw new Error('合并复制失败')
+        tool.onToast('已合并复制', 'success')
+      }
+      finish()
+    } catch (err) { tool.onToast(formatWorkbenchError(err), 'error') }
+    finally { setBusy(false) }
+  }
+  return <div className="shrink-0 space-y-2 border-t border-separator bg-elevated p-2.5 text-caption">
+    <div className="flex items-center gap-2">
+      <DropdownSelect size="sm" className="w-24" menuWidthClass="w-32" ariaLabel="分隔符" value={separator} onChange={setSeparator}
+        options={['换行', '空行', '逗号', 'Tab', '自定义'].map((label, i) => ({ label, value: ['\n', '\n\n', ',', '\t', 'custom'][i] }))} />
+      {separator === 'custom' && <TextField aria-label="自定义分隔符" className="w-16" controlSize="sm" value={custom} maxLength={50}
+        onChange={e => setCustom(e.target.value)} />}
+      <span className="ml-auto">去重</span><Switch ariaLabel="去重" checked={dedupe} onChange={setDedupe} />
+      <IconButton label="退出多选" onClick={finish} size="xs"><X size={13} /></IconButton>
+    </div>
+    <div className="truncate text-secondary">{text ? text.slice(0, 160).replace(/\n/g, ' ↵ ').replace(/\t/g, ' ⇥ ') : '按顺序选择文本，图片和文件不参与合并'}</div>
+    <div className="flex items-center gap-2">
+      <span className="mr-auto tabular-nums">已选 {ids.length} 条</span>
+      <Button disabled={busy || !text || !tool.hasActiveNote} onClick={() => void send(true)}>插入笔记</Button>
+      <Button variant="primary" loading={busy} disabled={!text} onClick={() => void send(false)}>合并复制</Button>
+    </div>
+  </div>
+}
+
+export function ClipboardItemActions({ item, point, tool, close, startQueue }: {
+  item: Item; point: { x: number; y: number }; tool: WorkbenchToolProps; close: () => void; startQueue: () => void
+}) {
+  const [page, setPage] = useState<'main' | 'clean' | 'label'>('main')
+  const [alias, setAlias] = useState(item.alias ?? '')
+  const [tags, setTags] = useState(item.tags?.join('，') ?? '')
+  const report = (error: unknown) => tool.onToast(formatWorkbenchError(error), 'error')
+  const base = { id: crypto.randomUUID(), sourcePluginId: tool.pluginId, createdAt: Date.now() }
+  async function copy(text: string) {
+    if (!text) throw new Error('没有可复制的内容')
+    if (!await window.api.copyClipboardSelection(text)) throw new Error('复制失败')
+    tool.onToast('已复制', 'success')
+  }
+  async function send(id: string) {
+    const dataUrl = item.kind === 'image' ? await window.api.getClipboardHistoryImage(item.id) : undefined
+    if (item.kind === 'image' && !dataUrl) throw new Error('无法读取原图')
+    if (id === 'pin' && dataUrl) {
+      if (!await window.api.pinScreenshotImage({ dataUrl })) throw new Error('未能贴屏')
+      return
+    }
+    let handoff: PluginHandoffPayload | undefined
+    if (id === 'builtin.text-card') handoff = { ...base, kind: 'text-card-transfer', text: item.value }
+    if (id === 'builtin.json-workbench') handoff = { ...base, kind: 'json-response-snippet', title: '剪贴板', jsonText: item.value }
+    if (id === 'builtin.ocr-tool' && dataUrl) handoff = { ...base, kind: 'ocr-image-data', dataUrl }
+    if (id === 'builtin.screenshot-beautifier' && dataUrl) handoff = { ...base, kind: 'image-beautify-transfer', dataUrl }
+    if (id === 'builtin.universal-box' || id === 'builtin.file-shelf') {
+      handoff = { ...base, kind: 'universal-box-stash', itemKind: item.kind, title: item.alias,
+        text: item.kind === 'text' ? item.value : undefined, dataUrl: dataUrl ?? undefined, filePaths: item.filePaths }
+    }
+    const ok = await window.api.openPluginWindow(id, handoff ? { handoff } : { initialText: item.value })
+    if (!ok) throw new Error('请先在插件中心安装并启用目标工具')
+  }
+  const target = (label: string, id: string) => <MenuItem label={label} onSelect={() => void send(id).catch(report)} />
+  const navigate = (label: string, next: typeof page) =>
+    <Button variant="plain" className="w-full justify-between" onClick={() => setPage(next)}>
+      {label}<ChevronRight size={14} />
+    </Button>
+  return <Popover open point={point} label="剪贴板条目操作" onClose={close}>
+    {page !== 'main' && <Button variant="plain" icon={<ArrowLeft size={13} />} onClick={() => setPage('main')}>返回</Button>}
+    {page === 'clean' ? Object.entries(clipboardTransforms).map(([label, transform]) =>
+      <MenuItem key={label} label={label} onSelect={() => {
+        try { void copy(transform(item.value)).catch(report) } catch { report('无法格式化，请检查文本') }
+      }} />) : page === 'label' ?
+      <form className="space-y-2 p-2" onSubmit={e => {
+        e.preventDefault()
+        const values = tags.split(/[,，、\s]+/).filter(Boolean)
+        if (values.length > 5 || values.some(v => v.length > 32)) return report('最多 5 个标签，每个不超过 32 字')
+        void window.api.setClipboardLabels(item.id, alias, values).then(close).catch(report)
+      }}>
+        <TextField autoFocus label="速搜别名" value={alias} maxLength={80} onChange={e => setAlias(e.target.value)} />
+        <TextField label="标签 · 最多 5 个" value={tags} placeholder="用逗号分隔" onChange={e => setTags(e.target.value)} />
+        <Button className="w-full" type="submit" variant="primary">保存</Button>
+      </form> : <>
+        {navigate('标签与别名', 'label')}
+        {item.kind === 'text' && <>
+          {navigate('整理并复制', 'clean')}
+          <MenuItem label="多选合并" onSelect={startQueue} />
+          <MenuSeparator />
+          {target('发往文字卡片', 'builtin.text-card')}
+          {target('发往 SQL 转义', 'builtin.sql-escape')}
+          {target('发往 JSON 工具', 'builtin.json-workbench')}
+        </>}
+        {item.kind === 'file' && item.filePaths && <>
+          <MenuItem label="复制路径" onSelect={() => void copy(item.filePaths!.join('\n')).catch(report)} />
+          <MenuItem label="打开所在文件夹" onSelect={() => void window.api.showItemInFolder(item.filePaths![0]).catch(report)} />
+          {target('送往文件中转站', 'builtin.file-shelf')}
+        </>}
+        {item.kind === 'image' && <>
+          {target('去美化', 'builtin.screenshot-beautifier')}
+          {target('识别文字 · OCR', 'builtin.ocr-tool')}
+          {target('贴屏', 'pin')}
+        </>}
+        {target('收入万能收纳盒', 'builtin.universal-box')}
+      </>}
+  </Popover>
+}

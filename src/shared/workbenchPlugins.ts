@@ -26,6 +26,16 @@ export const EVERYDAY_PLUGINS = [
 ] as const satisfies readonly Pick<PluginManifest, 'id' | 'name' | 'shortName' | 'description' | 'icon' | 'category'>[]
 
 export const WORKBENCH_PLUGIN_MANIFESTS = [
+  { id: 'builtin.keep-awake', name: '防止休眠', shortName: '防休眠', description: '保持屏幕常亮或后台运行，支持定时与电池保护', icon: 'coffee', category: 'format' },
+  { id: 'builtin.life-progress', name: '人生进度条', shortName: '人生进度', description: '今日、今年与人生周历进度可视化与里程碑', icon: 'hourglass', category: 'format' },
+  { id: 'builtin.text-card', name: '文字卡片', shortName: '文字卡片', description: '金句、摘要与代码排成高清分享卡片，支持自动分页', icon: 'quote', category: 'text' },
+  { id: 'builtin.screenshot-beautifier', name: '截图美化', shortName: '截图美化', description: '为截图添加渐变背景、圆角阴影、窗口外壳与比例裁切', icon: 'image-plus', category: 'format' },
+  { id: 'builtin.smart-ledger', name: '智能记账', shortName: '智能记账', description: '自然语言极速记账、预算追踪与离线多维统计', icon: 'wallet', category: 'data' },
+  { id: 'builtin.universal-box', name: '万能收纳盒', shortName: '收纳盒', description: '收纳常用文本、链接、图片、文件引用、代码与色卡', icon: 'package', category: 'data' },
+  { id: 'builtin.sticky-notes', name: '桌面便签', shortName: '桌面便签', description: '多窗彩色便签，支持置顶、折叠、透明度与转存笔记', icon: 'sticky-note', category: 'text' },
+  { id: 'builtin.file-shelf', name: '文件中转站', shortName: '中转站', description: '跨应用临时文件暂存托盘，支持多文件原生拖出与打包', icon: 'inbox', category: 'format' },
+  { id: 'builtin.screen-ruler', name: '屏幕标尺', shortName: '屏幕标尺', description: '桌面标尺、冻结测距、边缘吸附与放大镜取色', icon: 'ruler', category: 'format' },
+  { id: 'builtin.window-manager', name: '窗口管理', shortName: '窗口管理', description: '跨屏分屏排布、窗口居中最大化、布局快照与一键复原', icon: 'layout-grid', category: 'format' },
   { id: FOLDER_SEARCH_PLUGIN_ID, name: '文件搜索', shortName: '文件搜索', description: '按名称或路径查找文件和文件夹，支持全局快捷键', icon: 'folder-search', category: 'data' },
   { id: 'builtin.api-client', name: 'API 接口调试', shortName: 'API', description: 'HTTP 请求与接口联调', icon: 'code', category: 'developer' },
   { id: 'builtin.sql-workbench', name: 'SQL 工作台', shortName: 'SQL', description: 'SQL 格式化与批量生成', icon: 'database', category: 'data' },

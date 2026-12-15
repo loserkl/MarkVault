@@ -2864,6 +2864,13 @@ export default function App() {
 
   const handleOpenPluginWithSelection = useCallback(
     (pluginId: string, text: string) => {
+      if (pluginId === 'builtin.universal-box') {
+        void window.api.openPluginWindow(pluginId, { handoff: {
+          id: crypto.randomUUID(), sourcePluginId:'workspace', createdAt:Date.now(),
+          kind:'universal-box-stash', itemKind:'text', text
+        }}).then(ok => { if (!ok) toast({kind:'error', message:'请启用万能收纳盒'}) })
+        return
+      }
       handleOpenPlugin(pluginId, { initialText: text })
     },
     [handleOpenPlugin]

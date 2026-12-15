@@ -17,6 +17,9 @@ const isWidgetMode = routeHash === '#widget'
 const isAlertMode = routeHash === '#alert'
 const isPinMode = routeHash === '#pin'
 const isCaptureMode = routeHash === '#capture'
+const isStickyMode = routeHash === '#sticky'
+const isShelfMode = routeHash === '#shelf'
+const isRulerMode = routeHash === '#ruler'
 const isPluginMode = routeHash === '#plugin'
 const routeOptions = new URLSearchParams(routeParameters)
 const root = document.documentElement
@@ -36,7 +39,7 @@ const unsubscribeTheme = window.api.onThemeChanged((next) => {
 })
 // Unified multi-window memory trim listener: every auxiliary renderer window (Standalone Plugin,
 // Desktop Widget, Alert, Screen Pin, Capture Overlay) reclaims registered JS LRU caches + Blink decoded images!
-const isAuxiliaryRenderer = isWidgetMode || isAlertMode || isPinMode || isCaptureMode || isPluginMode
+const isAuxiliaryRenderer = isRulerMode || isShelfMode || isStickyMode || isWidgetMode || isAlertMode || isPinMode || isCaptureMode || isPluginMode
 const unsubscribeAuxMemoryTrim =
   isAuxiliaryRenderer && window.api.onMemoryTrim
     ? (() => {
@@ -98,13 +101,16 @@ if (isWidgetMode) {
   root.dataset.alert = 'true'
 } else if (isPinMode) {
   root.dataset.pin = 'true'
-} else if (isCaptureMode) {
+} else if (isCaptureMode || isRulerMode) {
   root.dataset.capture = 'true'
 } else if (isPluginMode) {
   root.dataset.plugin = 'true'
 }
 
 // Strict lazy entry split: Standalone Plugin, Desktop Widget, Floating Alert, Pinned Screenshot & Capture Overlay NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!
+const StickyNoteWindow = React.lazy(() => import('./components/sticky/StickyNoteWindow'))
+const ShelfWindow = React.lazy(() => import('./components/shelf/ShelfWindow'))
+const ScreenRulerOverlay = React.lazy(() => import('./components/ruler/ScreenRulerOverlay'))
 const MainApp = React.lazy(() => import('./App'))
 const DesktopWidget = React.lazy(() => import('./components/widget/WidgetShell'))
 const FloatingAlertBanner = React.lazy(() => import('./components/FloatingAlertBanner'))
@@ -150,6 +156,9 @@ if (isPluginMode) {
     .catch((error) => reportWindowRenderError(error instanceof Error ? error.message : String(error)))
 } else {
   renderWindow(
+    isStickyMode ? <StickyNoteWindow /> :
+    isShelfMode ? <ShelfWindow /> :
+    isRulerMode ? <ScreenRulerOverlay /> :
     isAlertMode ? (
       <FeatureBoundary fallback={<div className="h-full w-full" />}>
         <FloatingAlertBanner />

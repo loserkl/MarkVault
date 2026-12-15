@@ -765,6 +765,16 @@ export type PluginIconName =
   | 'camera'
   | 'folder-search'
   | 'wifi'
+  | 'ruler'
+  | 'inbox'
+  | 'layout-grid'
+  | 'coffee'
+  | 'sticky-note'
+  | 'wallet'
+  | 'hourglass'
+  | 'package'
+  | 'quote'
+  | 'image-plus'
 
 export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
 
@@ -956,7 +966,7 @@ export interface ScreenshotState {
   config: ScreenshotConfig
 }
 
-export type CaptureAction = 'copy' | 'pin' | 'save' | 'insert' | 'workbench'
+export type CaptureAction = 'beautify' | 'copy' | 'pin' | 'save' | 'insert' | 'workbench'
 
 export interface CaptureDetectedWindow {
   ownerName: string

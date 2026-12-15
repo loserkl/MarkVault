@@ -2085,7 +2085,20 @@ async function runElectronChild() {
     if (!clipboardImageId) {
       return { clipboardImageReadbackOk: true, clipboardImageId: null, clipboardImageSha256: null }
     }
-    const dataUrl = await evalJs(async (id) => window.api.getClipboardHistoryImage(id), clipboardImageId)
+    // Older builds allow workspace reads. Current versions isolate clipboard data
+    // to the clipboard renderer, including this synthetic fixture.
+    let dataUrl
+    if (await evalJs(() => typeof window.api.setClipboardPrivacy === 'function')) {
+      await evalJs(() => window.api.openPluginWindow('builtin.clipboard-history'))
+      const clipWindow = await waitFor('clipboard history renderer', () =>
+        BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.isVisible() &&
+          (w.getTitle().includes('剪贴板历史') || w.webContents.getURL().includes('builtin.clipboard-history'))))
+      dataUrl = await clipWindow.webContents.executeJavaScript(
+        'window.api.getClipboardHistoryImage(' + JSON.stringify(clipboardImageId) + ')', true)
+      void clipWindow.webContents.executeJavaScript('window.api.closePluginWindow()', true).catch(() => {})
+    } else {
+      dataUrl = await evalJs(async (id) => window.api.getClipboardHistoryImage(id), clipboardImageId)
+    }
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
       return {
         clipboardImageReadbackOk: false,

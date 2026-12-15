@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
-import type { CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
+import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -103,7 +103,67 @@ import type {
   WikiLinkPreview
 } from '../shared/types'
 
+import type { AwakeRequest, AwakeState } from '../shared/keepAwake'
+
+import type { LedgerPatch, LedgerData } from '../shared/smartLedgerTypes'
+import type { BoxChange, BoxState } from '../shared/universalBox'
+
+import type {StickyAction,StickyState} from '../shared/stickyNotes'
+
+import type {ShelfAction,ShelfView} from '../shared/shelfWindow'
+
+import type {RulerState,RulerAction} from '../shared/rulerWindow'
+
+import type { LayoutAction, LayoutState } from '../shared/windowManagerLayout'
+
 export const api = {
+  boxState: (): Promise<BoxState> => ipcRenderer.invoke('workbench:box-state'),
+  boxApply: (change: BoxChange): Promise<BoxState> => ipcRenderer.invoke('workbench:box-apply', change),
+  boxImage: (id: string): Promise<string> => ipcRenderer.invoke('workbench:box-image', id),
+  boxFileAction: (id: string, action: 'open' | 'reveal' | 'copy'): Promise<boolean> =>
+    ipcRenderer.invoke('workbench:box-file-action', id, action),
+  startBoxDrag: (id: string): void => ipcRenderer.send('workbench:box-drag', id),
+  boxExport: (): Promise<boolean> => ipcRenderer.invoke('workbench:box-export'),
+  boxImport: (): Promise<BoxState | null> => ipcRenderer.invoke('workbench:box-import'),
+  readPluginData: <T>(): Promise<T | null> => ipcRenderer.invoke('workbench:plugin-data-read'),
+  writePluginData: (data: unknown): Promise<void> => ipcRenderer.invoke('workbench:plugin-data-write', data),
+  keepAwakeState: (): Promise<AwakeState> => ipcRenderer.invoke('workbench:keep-awake-state'),
+  startKeepAwake: (request: AwakeRequest): Promise<AwakeState> => ipcRenderer.invoke('workbench:keep-awake-start', request),
+  stopKeepAwake: (): Promise<AwakeState> => ipcRenderer.invoke('workbench:keep-awake-stop'),
+  keepAwakePrefs: (protect: boolean): Promise<AwakeState> => ipcRenderer.invoke('workbench:keep-awake-prefs', protect),
+  onKeepAwakeChanged: (callback: (state: AwakeState) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, state: AwakeState) => callback(state)
+    ipcRenderer.on('keep-awake:changed', listener)
+    return () => { ipcRenderer.off('keep-awake:changed', listener) }
+  },
+  saveCardZip: (pages: Uint8Array[]): Promise<boolean> => ipcRenderer.invoke('workbench:save-card-zip', pages),
+  readLedger: (year:number,end?:number):Promise<LedgerData> => ipcRenderer.invoke('workbench:ledger-read',year,end),
+  backupLedger: ():Promise<LedgerData> => ipcRenderer.invoke('workbench:ledger-backup'),
+  applyLedger: (change:LedgerPatch):Promise<void> => ipcRenderer.invoke('workbench:ledger-apply',change),
+  stickyState: ():Promise<StickyState> => ipcRenderer.invoke('sticky:state'),
+  stickyAction: (action:StickyAction):Promise<StickyState> => ipcRenderer.invoke('sticky:action',action),
+  onStickyChanged: (cb:(state:StickyState)=>void)=>{
+    const listener=(_:Electron.IpcRendererEvent,state:StickyState)=>cb(state)
+    ipcRenderer.on('sticky:changed',listener)
+    return ()=>{ipcRenderer.off('sticky:changed',listener)}
+  },
+  shelfAction:(action:ShelfAction):Promise<ShelfView>=>ipcRenderer.invoke('shelf:action',action),
+  addShelfPaths:(paths:string[]):Promise<ShelfView>=>ipcRenderer.invoke('workbench:file-shelf-add-paths',paths),
+  shelfAttachments:(ids:string[]):Promise<PluginInsertWithAttachmentsPayload>=>ipcRenderer.invoke('shelf:attachments',ids),
+  startFileShelfDrag:(ids:string[]):void=>ipcRenderer.send('shelf:drag',ids),
+  onShelfChanged:(cb:(state:ShelfView)=>void)=>{
+    const listener=(_:Electron.IpcRendererEvent,state:ShelfView)=>cb(state)
+    ipcRenderer.on('shelf:changed',listener)
+    return ()=>{ipcRenderer.off('shelf:changed',listener)}
+  },
+  rulerState:():Promise<RulerState>=>ipcRenderer.invoke('ruler:state'),
+  rulerAction:(action:RulerAction):Promise<RulerState>=>ipcRenderer.invoke('ruler:action',action),
+  onRulerChanged:(cb:(state:RulerState)=>void)=>{
+    const listener=(_:Electron.IpcRendererEvent,state:RulerState)=>cb(state)
+    ipcRenderer.on('ruler:changed',listener)
+    return ()=>{ipcRenderer.off('ruler:changed',listener)}
+  },
+  windowLayout: (action?: LayoutAction): Promise<LayoutState> => ipcRenderer.invoke('workbench:window-layout', action),
   getCurrentWifi: (): Promise<CurrentWifiInfo> => ipcRenderer.invoke('workbench:wifi-current'),
   openWifiPage: (page: WifiPage): Promise<boolean> => ipcRenderer.invoke('workbench:wifi-open', page),
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
@@ -148,6 +208,8 @@ export const api = {
     ipcRenderer.invoke('plugin-window:insert-with-attachments', payload),
   readWorkbenchComparableFile: (filePath: string): Promise<{ name: string; content: string }> =>
     ipcRenderer.invoke('workbench:read-comparable-file', filePath),
+  beautifySize: (header: Uint8Array): Promise<{width:number;height:number}|null> => ipcRenderer.invoke('workbench:beautify-size',header),
+  readBeautifyImage: (file: string): Promise<Uint8Array> => ipcRenderer.invoke('workbench:read-beautify-image', file),
   readWorkbenchOcrImageFile: (filePath: string): Promise<{ name: string; dataUrl: string }> =>
     ipcRenderer.invoke('workbench:read-ocr-image-file', filePath),
   readWorkbenchDataFile: (
@@ -183,6 +245,11 @@ export const api = {
   writeWorkbenchImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('workbench:write-image', dataUrl),
   getClipboardHistoryState: (): Promise<BackgroundClipboardState> =>
     ipcRenderer.invoke('clipboard-history:get-state'),
+  setClipboardPrivacy: (privacy: ClipboardPrivacyConfig): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:privacy', privacy),
+  setClipboardLabels: (id: string, alias: string, tags: string[]): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:labels', id, alias, tags),
+  copyClipboardSelection: (text: string): Promise<boolean> => ipcRenderer.invoke('clipboard-history:copy-selection', text),
   setClipboardHistoryMonitoring: (enabled: boolean): Promise<BackgroundClipboardState> =>
     ipcRenderer.invoke('clipboard-history:set-monitoring', enabled),
   toggleClipboardHistoryPin: (id: string): Promise<BackgroundClipboardState> =>

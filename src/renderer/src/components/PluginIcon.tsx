@@ -13,6 +13,16 @@ import {
   Table as TableIcon,
   Terminal,
   Wand2,
+  Ruler,
+  Inbox,
+  LayoutGrid,
+  Coffee,
+  StickyNote,
+  Wallet,
+  Hourglass,
+  Package,
+  Quote,
+  ImagePlus,
   Wifi
 } from 'lucide-react'
 import type { PluginIconName } from '@shared/types'
@@ -32,6 +42,16 @@ function colorClassFor(icon: PluginIconName): string {
     case 'code':
     case 'sparkles':
     case 'camera':
+    case 'ruler':
+    case 'inbox':
+    case 'layout-grid':
+    case 'coffee':
+    case 'sticky-note':
+    case 'wallet':
+    case 'hourglass':
+    case 'package':
+    case 'quote':
+    case 'image-plus':
     case 'wifi':
     case 'folder-search':
       return 'text-accent'
@@ -81,6 +101,26 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
       return <FolderSearch className={cls} strokeWidth={2} />
     case 'wifi':
       return <Wifi className={cls} strokeWidth={2} />
+    case 'ruler':
+      return <Ruler className={cls} strokeWidth={1.75} />
+    case 'inbox':
+      return <Inbox className={cls} strokeWidth={1.75} />
+    case 'layout-grid':
+      return <LayoutGrid className={cls} strokeWidth={1.75} />
+    case 'coffee':
+      return <Coffee className={cls} strokeWidth={1.75} />
+    case 'sticky-note':
+      return <StickyNote className={cls} strokeWidth={1.75} />
+    case 'wallet':
+      return <Wallet className={cls} strokeWidth={1.75} />
+    case 'hourglass':
+      return <Hourglass className={cls} strokeWidth={1.75} />
+    case 'package':
+      return <Package className={cls} strokeWidth={1.75} />
+    case 'quote':
+      return <Quote className={cls} strokeWidth={1.75} />
+    case 'image-plus':
+      return <ImagePlus className={cls} strokeWidth={1.75} />
     default:
       return <Wand2 className={cls} strokeWidth={2} />
   }

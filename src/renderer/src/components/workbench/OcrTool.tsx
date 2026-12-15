@@ -546,12 +546,17 @@ export default function OcrTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     const incoming = tool.handoff
-    if (!incoming || incoming.kind !== 'ocr-image-file') return
+    if (!incoming || (incoming.kind !== 'ocr-image-file' && incoming.kind !== 'ocr-image-data')) return
     if (incoming.id === lastHandledHandoffIdRef.current) return
     lastHandledHandoffIdRef.current = incoming.id
     tool.onConsumeHandoff?.(incoming.id)
-    setSourceImageName(incoming.file.name)
     setHandoffSourcePluginId(incoming.sourcePluginId)
+    if (incoming.kind === 'ocr-image-data') {
+      setSourceImageName('剪贴板图片')
+      void replaceImage(async () => incoming.dataUrl)
+      return
+    }
+    setSourceImageName(incoming.file.name)
     void replaceImage(async () => {
       const loaded = await window.api.readWorkbenchOcrImageFile(incoming.file.path)
       setSourceImageName(loaded.name || incoming.file.name)
