@@ -50,6 +50,8 @@ import {
   Minimize2,
   MoreHorizontal,
   PanelLeft,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Play,
   Plus,
@@ -179,6 +181,8 @@ export interface AiAssistantPanelProps {
   onCreateNoteFromAi: (title: string, markdown: string) => Promise<void>
   onSelectNote?: (noteId: string, headingText?: string) => void
   onAddTag?: (tagName: string) => void
+  isWideDrawer?: boolean
+  onToggleDrawerWidth?: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -204,6 +208,7 @@ interface UiMessage {
   taskKind?: AiTaskKind
   model?: string
   elapsedMs?: number
+  thinkingMs?: number
   usage?: AiTokenUsage
   selectionTarget?: AiSelectionTarget
   selectionText?: string
@@ -645,6 +650,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onCreateNoteFromAi,
   onSelectNote,
   onAddTag,
+  isWideDrawer = false,
+  onToggleDrawerWidth,
   onToast
 }) => {
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
@@ -1090,6 +1097,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const wideInputRef = useRef<HTMLTextAreaElement | null>(null)
   const activeReqIdRef = useRef<string | null>(null)
   const activeAssistantIdRef = useRef<string | null>(null)
+  const thinkingStartedAtRef = useRef<Map<string, number>>(new Map())
   const clearBufferedDeltaRef = useRef<() => void>(() => undefined)
   const isNearBottomRef = useRef(true)
   const lastHandledSelectionIdRef = useRef(0)
@@ -1229,6 +1237,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
           resetBufferedDelta()
         }
+        if (!thinkingStartedAtRef.current.has(targetMsgId)) {
+          thinkingStartedAtRef.current.set(targetMsgId, Date.now())
+        }
         bufferedTargetId = targetMsgId
         bufferedReasoning += ev.reasoningDelta
         if (deltaRafId === null) {
@@ -1237,6 +1248,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       } else if (ev.type === 'delta' && ev.delta) {
         if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
           resetBufferedDelta()
+        }
+        const thinkStart = thinkingStartedAtRef.current.get(targetMsgId)
+        if (thinkStart !== undefined) {
+          thinkingStartedAtRef.current.delete(targetMsgId)
+          const thinkDuration = Math.max(100, Date.now() - thinkStart)
+          messagesRef.current = messagesRef.current.map((m) =>
+            m.id === targetMsgId && m.thinkingMs === undefined
+              ? { ...m, thinkingMs: thinkDuration }
+              : m
+          )
         }
         bufferedTargetId = targetMsgId
         bufferedDelta += ev.delta
@@ -1263,6 +1284,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         setMessages(next)
       } else if (ev.type === 'done') {
         flushDelta()
+        const leftoverStart = thinkingStartedAtRef.current.get(targetMsgId)
+        let leftoverThinkMs: number | undefined
+        if (leftoverStart !== undefined) {
+          thinkingStartedAtRef.current.delete(targetMsgId)
+          leftoverThinkMs = Math.max(100, Date.now() - leftoverStart)
+        }
         const next = messagesRef.current.map((m) =>
           m.id === targetMsgId
             ? {
@@ -1270,6 +1297,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 content: ev.fullText && !m.content ? ev.fullText : m.content,
                 reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
                 elapsedMs: ev.elapsedMs ?? m.elapsedMs,
+                thinkingMs: m.thinkingMs ?? leftoverThinkMs,
                 usage: ev.usage ?? m.usage,
                 streaming: false
               }
@@ -2618,7 +2646,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         isWide ? 'px-6 py-5' : 'px-4 py-4'
       }`}
     >
-      <div className={isWide ? 'max-w-3xl mx-auto space-y-5 min-h-full flex flex-col' : 'space-y-4 min-h-full flex flex-col'}>
+      <div className={isWide ? 'max-w-3xl mx-auto space-y-6 min-h-full flex flex-col' : 'space-y-5 min-h-full flex flex-col'}>
         {messages.length === 0 ? (
           isConfigured ? (
             <div className="my-auto py-6 space-y-4 mv-view-enter">
@@ -2865,7 +2893,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                      <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle/90 border border-hairline text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
                         {msg.content}
                       </div>
                       {!streamingReqId && (
@@ -3011,6 +3039,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     <AiMarkdownRenderer
                       text={msg.content}
                       reasoning={msg.reasoning}
+                      thinkingMs={msg.thinkingMs}
                       streaming={msg.streaming}
                       canInsert={canInsert}
                       onInsertCode={onInsertToNote}
@@ -3891,6 +3920,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             >
               <History className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
+            {onToggleDrawerWidth && (
+              <IconButton
+                size="xs"
+                label={isWideDrawer ? '恢复标准侧栏宽度' : '加宽 AI 侧栏'}
+                active={isWideDrawer}
+                onClick={onToggleDrawerWidth}
+              >
+                {isWideDrawer ? (
+                  <PanelRightClose className="w-3.5 h-3.5" strokeWidth={1.75} />
+                ) : (
+                  <PanelRightOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )}
+              </IconButton>
+            )}
             <IconButton
               size="xs"
               label="展开宽屏 AI 工作室"

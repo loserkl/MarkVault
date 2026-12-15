@@ -1,15 +1,20 @@
 import { useEffect, useState, type RefObject } from 'react'
+import type { AiModelTier } from '@shared/types'
+import { isAiConfigured, runAiStream } from '../services/ai/aiClient'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 
 interface OfflineBridgeOptions {
   pluginId: string
+  pluginName?: string
   initialText?: string | null
   onInsertToNote?: (markdown: string) => void | Promise<boolean | void>
   onCreateNoteWithText?: (title: string, markdown: string) => void | Promise<boolean | void>
+  onRequestAiConsent?: (pluginName: string, promptPreview: string) => Promise<boolean>
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
 const MAX_STORAGE_VALUE_CHARS = 128 * 1024
+const VALID_SDK_TIERS = new Set<AiModelTier>(['main', 'fast', 'reasoning', 'vision'])
 
 function detectTheme(): 'light' | 'dark' {
   if (typeof document === 'undefined') return 'light'
@@ -24,7 +29,7 @@ export function useOfflineAppBridge(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   options: OfflineBridgeOptions
 ): { theme: 'light' | 'dark' } {
-  const { pluginId, initialText, onInsertToNote, onCreateNoteWithText, onToast } = options
+  const { pluginId, pluginName, initialText, onInsertToNote, onCreateNoteWithText, onRequestAiConsent, onToast } = options
   const [theme, setTheme] = useState<'light' | 'dark'>(detectTheme)
 
   // Track MarkVault dark/light theme changes and push into the offline plugin iframe
@@ -163,6 +168,109 @@ export function useOfflineAppBridge(
         return
       }
 
+      if (action === 'getCurrentNote') {
+        try {
+          const note = (await window.api?.getActiveNoteForPluginSdk?.()) ?? null
+          reply({ ok: true, note })
+        } catch {
+          reply({ ok: false, note: null })
+        }
+        return
+      }
+
+      if (action === 'searchNotes') {
+        const query = typeof payload.query === 'string' ? payload.query.trim().slice(0, 120) : ''
+        const rawLimit = typeof payload.limit === 'number' ? payload.limit : 10
+        const limit = Math.max(1, Math.min(20, Math.round(rawLimit)))
+        if (!query || !window.api?.searchNotes) {
+          reply({ ok: true, items: [] })
+          return
+        }
+        try {
+          const hits = await window.api.searchNotes(query)
+          const items = hits
+            .filter((h) => !h.note.isLocked)
+            .slice(0, limit)
+            .map((h) => ({
+              id: h.note.id,
+              title: h.note.title,
+              snippet: h.snippet,
+              updatedAt: h.note.updatedAt
+            }))
+          reply({ ok: true, items })
+        } catch {
+          reply({ ok: false, items: [] })
+        }
+        return
+      }
+
+      if (action === 'aiAsk') {
+        const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim().slice(0, 12000) : ''
+        if (!prompt) {
+          reply({ ok: false, error: 'AI 提问内容不能为空' })
+          return
+        }
+        const cfg = await window.api?.getAiConfig?.().catch(() => null)
+        if (!isAiConfigured(cfg)) {
+          reply({ ok: false, error: '请先在主窗口「设置 → AI 模型」配置可用模型' })
+          return
+        }
+        const safeId = pluginId.replace(/[^a-zA-Z0-9._-]/g, '_')
+        const consentKey = `mv:pluginAiConsent:${safeId}`
+        let consented = false
+        try {
+          consented = localStorage.getItem(consentKey) === '1'
+        } catch {
+          consented = false
+        }
+        if (!consented) {
+          if (!onRequestAiConsent) {
+            reply({ ok: false, error: '当前环境未授权扩展调用内置 AI 模型' })
+            return
+          }
+          const allowed = await onRequestAiConsent(
+            pluginName || pluginId,
+            prompt.replace(/\s+/g, ' ').slice(0, 140)
+          )
+          if (!allowed) {
+            reply({ ok: false, error: '用户取消了扩展调用内置 AI 模型的请求' })
+            return
+          }
+          try {
+            localStorage.setItem(consentKey, '1')
+          } catch {
+            // ignore storage limit
+          }
+        }
+        const sysPrompt =
+          typeof payload.systemPrompt === 'string' && payload.systemPrompt.trim()
+            ? payload.systemPrompt.trim().slice(0, 2000)
+            : '你是 MarkVault 扩展助手，请根据用户请求给出简洁、准确、结构化的结果。'
+        const reqTier =
+          typeof payload.tier === 'string' && VALID_SDK_TIERS.has(payload.tier as AiModelTier)
+            ? (payload.tier as AiModelTier)
+            : 'main'
+        try {
+          const handle = runAiStream({
+            messages: [
+              { role: 'system', content: sysPrompt },
+              { role: 'user', content: prompt }
+            ],
+            surface: 'plugin-sdk',
+            tier: reqTier,
+            maxOutputTokens: 4096
+          })
+          const result = await handle.promise
+          reply({ ok: true, text: result.fullText, model: cfg?.model ?? '' })
+        } catch (err) {
+          reply({
+            ok: false,
+            error: err instanceof Error ? err.message : 'AI 调用失败'
+          })
+        }
+        return
+      }
+
       if (action === 'storageGet') {
         const key = typeof payload.key === 'string' ? payload.key.trim().slice(0, 64) : ''
         if (!key) {
@@ -199,7 +307,7 @@ export function useOfflineAppBridge(
 
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [iframeRef, initialText, onCreateNoteWithText, onInsertToNote, onToast, pluginId])
+  }, [iframeRef, initialText, onCreateNoteWithText, onInsertToNote, onRequestAiConsent, onToast, pluginId, pluginName])
 
   return { theme }
 }

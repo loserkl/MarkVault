@@ -1063,6 +1063,39 @@ export interface PluginManifest {
   aiAppGenerated?: boolean
   /** Original remote URL when installed from online source */
   sourceUrl?: string
+  /** Transient embedded HTML source used during .mvext.json bundle export or remote catalog distribution */
+  bundledHtmlSource?: string
+}
+
+export interface MarkVaultExtensionBundle {
+  format: 'markvault-extension'
+  schemaVersion: 1
+  exportedAt: number
+  manifest: PluginManifest
+  htmlSource?: string
+}
+
+export interface AiExtensionSnapshot {
+  id: string
+  savedAt: number
+  version: string
+  summary: string
+  manifest: PluginManifest
+  htmlSource?: string
+}
+
+export interface PluginSdkNoteSnapshot {
+  id: string
+  title: string
+  contentMd: string
+  tags: string[]
+}
+
+export interface PluginSdkSearchHit {
+  id: string
+  title: string
+  snippet: string
+  updatedAt: number
 }
 
 export type LocalHtmlTargetResolution =

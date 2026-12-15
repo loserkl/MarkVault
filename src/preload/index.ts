@@ -12,6 +12,7 @@ import type {
   AiChatMessage,
   AiConfig,
   AiConfigUpdate,
+  AiExtensionSnapshot,
   AiConversationRecord,
   AiConversationSummary,
   AiFetchModelsResult,
@@ -80,6 +81,7 @@ import type {
   PluginMove,
   PluginRegistrySource,
   PluginRepeatShortcutBehavior,
+  PluginSdkNoteSnapshot,
   PluginUsageSnapshot,
   PublishTheme,
   RecoveryDraftEntry,
@@ -892,6 +894,10 @@ export const api = {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } | null> => ipcRenderer.invoke('plugins:install-dialog'),
+  installPluginFromFile: (
+    filePath: string
+  ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
+    ipcRenderer.invoke('plugins:install-file', filePath),
   pickLocalHtmlFile: (defaultPath?: string): Promise<LocalHtmlTargetResolution | null> =>
     ipcRenderer.invoke('plugins:pick-local-html-file', defaultPath),
   resolveLocalHtmlTarget: (rawInput: string): Promise<LocalHtmlTargetResolution> =>
@@ -907,6 +913,18 @@ export const api = {
     ipcRenderer.invoke('plugins:install-ai-html-app', params),
   readAiHtmlAppSource: (pluginId: string): Promise<string | null> =>
     ipcRenderer.invoke('plugins:read-ai-html-app-source', pluginId),
+  listAiExtensionSnapshots: (pluginId: string): Promise<AiExtensionSnapshot[]> =>
+    ipcRenderer.invoke('plugins:list-ai-snapshots', pluginId),
+  restoreAiExtensionSnapshot: (
+    pluginId: string,
+    snapshotId: string
+  ): Promise<{
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+    htmlSource: string | null
+  }> => ipcRenderer.invoke('plugins:restore-ai-snapshot', pluginId, snapshotId),
+  getActiveNoteForPluginSdk: (): Promise<PluginSdkNoteSnapshot | null> =>
+    ipcRenderer.invoke('plugins:get-active-note-for-sdk'),
   stageOfflineAppPreview: (htmlSource: string): Promise<string> =>
     ipcRenderer.invoke('plugins:stage-offline-preview', htmlSource),
   installPluginFromUrl: (

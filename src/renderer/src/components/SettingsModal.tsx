@@ -41,6 +41,7 @@ import {
   WifiOff,
   Plus,
   Check,
+  Star,
   X,
   Cpu,
   Globe
@@ -3022,323 +3023,353 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {aiSubTab === 'models' && (
-                    <>
-                      <SettingsGroup title="模型档案">
-                        <div className="p-3.5 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-caption text-tertiary">
-                              支持多组服务商并存，在 AI 面板顶栏一键切换
-                            </span>
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="xs"
-                              icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                              onClick={handleStartNewAiProfile}
-                            >
-                              新增档案
-                            </Button>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {(savedAiCfg?.profiles ?? []).map((prof) => {
-                              const isSelected = editingProfileId === prof.id
-                              const isDefault = savedAiCfg?.activeProfileId === prof.id
-                              const isLocal =
-                                prof.provider === 'ollama' ||
-                                prof.provider === 'lmstudio' ||
-                                /^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(prof.baseUrl)
-                              return (
-                                <div
-                                  key={prof.id}
-                                  className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition-[color,background-color,border-color] ${
-                                    isSelected
-                                      ? 'bg-accent-soft/60 border-accent/60'
-                                      : 'bg-window hover:bg-subtle border-separator'
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    data-composite-row
-                                    onClick={() => savedAiCfg && loadProfileIntoDraft(savedAiCfg, prof)}
-                                    className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
-                                  >
-                                    <div className="flex items-center gap-1.5 min-w-0">
-                                      {isLocal ? (
-                                        <Cpu className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
-                                      ) : (
-                                        <Globe className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                                      )}
-                                      <span className="text-footnote font-semibold text-primary truncate">
-                                        {prof.name}
-                                      </span>
-                                      {isDefault && (
-                                        <span className="px-1.5 py-0.5 rounded-sm bg-ink text-on-ink text-micro leading-none shrink-0">
-                                          默认
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-caption text-tertiary truncate">
-                                      {prof.model || '未填模型名'}
-                                      {prof.savedModels && prof.savedModels.length > 1
-                                        ? ` · ${prof.savedModels.length} 个快切`
-                                        : ''}
-                                    </div>
-                                  </button>
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    {!isDefault && (
-                                      <Button
-                                        type="button"
-                                        size="xs"
-                                        variant="plain"
-                                        onClick={() => void handleActivateAiProfile(prof.id)}
-                                      >
-                                        启用
-                                      </Button>
-                                    )}
-                                    {(savedAiCfg?.profiles?.length ?? 0) > 1 && (
-                                      <IconButton
-                                        size="xs"
-                                        label={`删除档案「${prof.name}」`}
-                                        onClick={() => void handleDeleteAiProfile(prof)}
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5 text-danger" strokeWidth={1.75} />
-                                      </IconButton>
-                                    )}
-                                  </div>
-                                </div>
-                              )
-                            })}
-                            {editingProfileId === '__new__' && (
-                              <div className="rounded-xl border border-accent bg-accent-soft/60 px-3 py-2 flex items-center justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="text-footnote font-semibold text-primary truncate">
-                                    {aiProfileName.trim() || '新建模型档案'}
-                                  </div>
-                                  <div className="text-caption text-accent">正在新建 · 保存后生效</div>
-                                </div>
-                                <Button type="button" size="xs" variant="plain" onClick={handleDiscardAiDraft}>
-                                  取消
-                                </Button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </SettingsGroup>
-
-                      <SettingsGroup title="连接与模型">
-                        <div data-guide-section="接口与密钥" className="p-4 space-y-3.5">
-                          <div data-guide-section="AI 服务商" className="space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-footnote font-medium text-secondary">服务商预设</span>
-                              <span className="text-caption text-tertiary truncate">
-                                {getAiProviderPreset(aiCfg.provider).hint}
-                              </span>
-                            </div>
-                            <div
-                              data-guide-target="ai-provider-grid"
-                              className="flex flex-wrap gap-1.5"
-                            >
-                              {AI_PROVIDER_PRESETS.map((preset) => {
-                                const selected = aiCfg.provider === preset.id
-                                return (
-                                  <button
-                                    data-composite-row
-                                    key={preset.id}
-                                    type="button"
-                                    onClick={() => handleSelectAiProvider(preset.id)}
-                                    className={`px-2.5 py-1 rounded-lg border text-caption font-medium transition-[color,background-color,border-color,transform] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
-                                      selected
-                                        ? 'bg-ink text-on-ink border-ink shadow-xs'
-                                        : 'bg-window hover:bg-subtle border-separator text-secondary hover:text-primary'
-                                    }`}
-                                  >
-                                    {preset.label}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <TextField
-                              label="档案名称"
-                              value={aiProfileName}
-                              onChange={(e) => setAiProfileName(e.target.value)}
-                              placeholder="配置名称"
-                            />
-                            <div className="sm:col-span-2 space-y-1">
-                              <label className="block text-footnote font-medium text-secondary">
-                                接口地址 (Base URL)
-                              </label>
-                              <div className="flex items-center gap-2">
-                                <div className="flex-1 min-w-0">
-                                  <TextField
-                                    value={aiCfg.baseUrl}
-                                    onChange={(e) => handleAiBaseUrlChange(e.target.value)}
-                                    onPaste={(e) => {
-                                      const pasted = e.clipboardData.getData('text').trim()
-                                      const { url, apiKey } = parseAiPasteInput(pasted)
-                                      if (url && apiKey) {
-                                        e.preventDefault()
-                                        handleAiBaseUrlChange(url)
-                                        setAiKeyInput(apiKey)
-                                        setClearAiKey(false)
-                                        setTimeout(() => {
-                                          void handleFetchAiModels({
-                                            urlOverride: url,
-                                            apiKeyOverride: apiKey,
-                                            silent: true
-                                          })
-                                        }, 30)
-                                      } else if (url) {
-                                        setTimeout(() => {
-                                          void handleFetchAiModels({ urlOverride: url, silent: true })
-                                        }, 50)
-                                      }
-                                    }}
-                                    placeholder="粘贴地址，支持同贴 API Key"
-                                  />
-                                </div>
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="md"
-                                  loading={fetchingAiModels}
-                                  icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                                  onClick={() => void handleFetchAiModels()}
-                                >
-                                  获取模型
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
-
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="block text-footnote font-medium text-secondary">
-                            模型名称 (Model)
-                          </label>
-                          {aiModels.length > 0 && (
-                            <span className="text-caption text-success tabular-nums">
-                              已发现 {aiModels.length} 个模型
-                            </span>
-                          )}
-                        </div>
-
-                        {aiModels.length > 0 && (
-                          <DropdownSelect
-                            ariaLabel="从已获取的模型列表中选择"
-                            searchable
-                            searchPlaceholder="搜索模型名称…"
-                            value={aiCfg.model}
-                            options={aiModels.map((m) => ({
-                              value: m.id,
-                              label: m.id,
-                              hint: m.ownedBy
-                            }))}
-                            placeholder="选择模型…"
-                            menuWidthClass="w-80"
-                            onChange={(val) => {
-                              setAiCfg({ ...aiCfg, model: val })
-                              if (val && !aiSavedModels.includes(val)) {
-                                setAiSavedModels((prev) => [...prev, val].slice(0, 24))
-                              }
-                            }}
-                          />
-                        )}
-
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0">
-                            <TextField
-                              value={aiCfg.model}
-                              onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                              placeholder={
-                                aiModels.length > 0
-                                  ? '或手动输入模型 ID'
-                                  : '输入模型名，或点「获取模型」'
-                              }
-                            />
-                          </div>
-                          {aiCfg.model.trim() && !aiSavedModels.includes(aiCfg.model.trim()) && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => {
-                                const m = aiCfg.model.trim()
-                                if (m && !aiSavedModels.includes(m)) {
-                                  setAiSavedModels((prev) => [...prev, m].slice(0, 24))
-                                }
-                              }}
-                              icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            >
-                              加入快切
-                            </Button>
-                          )}
-                        </div>
-
-                          {(() => {
-                            const presetRecs = getAiProviderPreset(aiCfg.provider).recommendedModels
-                            if (presetRecs.length === 0) return null
+                    <SettingsGroup title="模型档案与连接">
+                      {/* Compact single-strip profile switcher */}
+                      <div className="px-4 py-2.5 border-b border-hairline bg-chrome/40 flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
+                          <span className="text-caption font-medium text-tertiary shrink-0 mr-0.5">
+                            档案：
+                          </span>
+                          {(savedAiCfg?.profiles ?? []).map((prof) => {
+                            const isSelected = editingProfileId === prof.id
+                            const isDefault = savedAiCfg?.activeProfileId === prof.id
+                            const isLocal =
+                              prof.provider === 'ollama' ||
+                              prof.provider === 'lmstudio' ||
+                              /^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(prof.baseUrl)
                             return (
-                              <div className="space-y-1.5 pt-0.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-caption text-tertiary">
-                                    推荐模型（点击即选并加入快切）：
-                                  </span>
+                              <div
+                                key={prof.id}
+                                className={`inline-flex items-center gap-1 rounded-lg border pl-2 pr-1 py-0.5 text-caption transition-[color,background-color,border-color] ${
+                                  isSelected
+                                    ? 'bg-accent-soft/70 border-accent/60 text-primary font-medium'
+                                    : 'bg-window hover:bg-subtle border-separator text-secondary'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  data-composite-row
+                                  onClick={() => savedAiCfg && loadProfileIntoDraft(savedAiCfg, prof)}
+                                  className="inline-flex items-center gap-1.5 min-w-0 max-w-[180px] focus:outline-none"
+                                  title={`${prof.name} · ${prof.model || '未填模型'}`}
+                                >
+                                  {isLocal ? (
+                                    <Cpu className="w-3 h-3 text-success shrink-0" strokeWidth={1.75} />
+                                  ) : (
+                                    <Globe className="w-3 h-3 text-secondary shrink-0" strokeWidth={1.75} />
+                                  )}
+                                  <span className="truncate">{prof.name}</span>
+                                  {isDefault && (
+                                    <span className="px-1 py-px rounded-sm bg-ink text-on-ink text-micro leading-none shrink-0">
+                                      默认
+                                    </span>
+                                  )}
+                                </button>
+                                {!isDefault && (
                                   <Button
                                     type="button"
                                     size="xs"
                                     variant="plain"
-                                    onClick={() => {
-                                      setAiSavedModels((prev) =>
-                                        Array.from(
-                                          new Set([...prev, ...presetRecs.map((r) => r.id)])
-                                        ).slice(0, 24)
-                                      )
-                                    }}
+                                    className="px-1 py-0 h-5 text-micro"
+                                    onClick={() => void handleActivateAiProfile(prof.id)}
                                   >
-                                    全部加入快切
+                                    启用
                                   </Button>
+                                )}
+                                {(savedAiCfg?.profiles?.length ?? 0) > 1 && (
+                                  <IconButton
+                                    size="xs"
+                                    label={`删除档案「${prof.name}」`}
+                                    onClick={() => void handleDeleteAiProfile(prof)}
+                                  >
+                                    <Trash2 className="w-3 h-3 text-danger" strokeWidth={1.75} />
+                                  </IconButton>
+                                )}
+                              </div>
+                            )
+                          })}
+                          {editingProfileId === '__new__' && (
+                            <div className="inline-flex items-center gap-1.5 rounded-lg border border-accent bg-accent-soft/60 px-2 py-0.5 text-caption">
+                              <span className="font-medium text-primary truncate max-w-[140px]">
+                                {aiProfileName.trim() || '新建档案'}
+                              </span>
+                              <Button type="button" size="xs" variant="plain" onClick={handleDiscardAiDraft}>
+                                取消
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={handleStartNewAiProfile}
+                        >
+                          新增档案
+                        </Button>
+                      </div>
+
+                      <div data-guide-section="接口与密钥" className="p-4 space-y-3">
+                        <div data-guide-section="AI 服务商" className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-footnote font-medium text-secondary">服务商预设</span>
+                            <span className="text-caption text-tertiary truncate">
+                              {getAiProviderPreset(aiCfg.provider).hint}
+                            </span>
+                          </div>
+                          <div
+                            data-guide-target="ai-provider-grid"
+                            className="flex flex-wrap gap-1.5"
+                          >
+                            {AI_PROVIDER_PRESETS.map((preset) => {
+                              const selected = aiCfg.provider === preset.id
+                              return (
+                                <button
+                                  data-composite-row
+                                  key={preset.id}
+                                  type="button"
+                                  onClick={() => handleSelectAiProvider(preset.id)}
+                                  className={`px-2.5 py-1 rounded-lg border text-caption font-medium transition-[color,background-color,border-color,transform] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
+                                    selected
+                                      ? 'bg-ink text-on-ink border-ink shadow-xs'
+                                      : 'bg-window hover:bg-subtle border-separator text-secondary hover:text-primary'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <TextField
+                            label="档案名称"
+                            value={aiProfileName}
+                            onChange={(e) => setAiProfileName(e.target.value)}
+                            placeholder="配置名称"
+                          />
+                          <div className="sm:col-span-2 space-y-1">
+                            <label className="block text-footnote font-medium text-secondary">
+                              接口地址 (Base URL)
+                            </label>
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 min-w-0">
+                                <TextField
+                                  value={aiCfg.baseUrl}
+                                  onChange={(e) => handleAiBaseUrlChange(e.target.value)}
+                                  onPaste={(e) => {
+                                    const pasted = e.clipboardData.getData('text').trim()
+                                    const { url, apiKey } = parseAiPasteInput(pasted)
+                                    if (url && apiKey) {
+                                      e.preventDefault()
+                                      handleAiBaseUrlChange(url)
+                                      setAiKeyInput(apiKey)
+                                      setClearAiKey(false)
+                                      setTimeout(() => {
+                                        void handleFetchAiModels({
+                                          urlOverride: url,
+                                          apiKeyOverride: apiKey,
+                                          silent: true
+                                        })
+                                      }, 30)
+                                    } else if (url) {
+                                      setTimeout(() => {
+                                        void handleFetchAiModels({ urlOverride: url, silent: true })
+                                      }, 50)
+                                    }
+                                  }}
+                                  placeholder="粘贴地址，支持同贴 API Key"
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="md"
+                                loading={fetchingAiModels}
+                                icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                                onClick={() => void handleFetchAiModels()}
+                              >
+                                获取模型
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="block text-footnote font-medium text-secondary">
+                              模型名称 (Model)
+                            </label>
+                            {aiModels.length > 0 && (
+                              <span className="text-caption text-success tabular-nums">
+                                已发现 {aiModels.length} 个模型
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="flex-1 min-w-0">
+                                <TextField
+                                  value={aiCfg.model}
+                                  onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                                  placeholder={
+                                    aiModels.length > 0
+                                      ? '选择或输入模型 ID'
+                                      : '输入模型名，或点「获取模型」'
+                                  }
+                                />
+                              </div>
+                              {aiCfg.model.trim() && !aiSavedModels.includes(aiCfg.model.trim()) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    const m = aiCfg.model.trim()
+                                    if (m && !aiSavedModels.includes(m)) {
+                                      setAiSavedModels((prev) => [...prev, m].slice(0, 24))
+                                    }
+                                  }}
+                                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                                >
+                                  固定
+                                </Button>
+                              )}
+                            </div>
+
+                            {aiModels.length > 0 ? (
+                              <DropdownSelect
+                                ariaLabel="从已获取的模型列表中选择"
+                                searchable
+                                searchPlaceholder="搜索模型名称…"
+                                value={aiCfg.model}
+                                options={aiModels.map((m) => ({
+                                  value: m.id,
+                                  label: m.id,
+                                  hint: m.ownedBy
+                                }))}
+                                placeholder="从拉取结果中选择…"
+                                menuWidthClass="w-80"
+                                onChange={(val) => {
+                                  setAiCfg({ ...aiCfg, model: val })
+                                  if (val && !aiSavedModels.includes(val)) {
+                                    setAiSavedModels((prev) => [...prev, val].slice(0, 24))
+                                  }
+                                }}
+                              />
+                            ) : (
+                              <div className="flex items-center text-caption text-tertiary px-1 truncate">
+                                点击「获取模型」可从接口自动拉取全部可用模型
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Merged unified chip bar: recommended + pinned quick-switch models */}
+                          {(() => {
+                            const presetRecs = getAiProviderPreset(aiCfg.provider).recommendedModels
+                            const recById = new Map(presetRecs.map((r) => [r.id, r]))
+                            const unifiedIds = Array.from(
+                              new Set([
+                                ...aiSavedModels,
+                                ...presetRecs.map((r) => r.id)
+                              ])
+                            )
+                            if (unifiedIds.length === 0) return null
+                            const hasUnpinnedPreset = presetRecs.some(
+                              (r) => !aiSavedModels.includes(r.id)
+                            )
+                            return (
+                              <div className="space-y-1.5 pt-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-caption text-tertiary">
+                                    常用与推荐模型（点击选用，星标固定到 AI 顶栏快切）：
+                                  </span>
+                                  {hasUnpinnedPreset && (
+                                    <Button
+                                      type="button"
+                                      size="xs"
+                                      variant="plain"
+                                      onClick={() => {
+                                        setAiSavedModels((prev) =>
+                                          Array.from(
+                                            new Set([...prev, ...presetRecs.map((r) => r.id)])
+                                          ).slice(0, 24)
+                                        )
+                                      }}
+                                    >
+                                      全部固定
+                                    </Button>
+                                  )}
                                 </div>
                                 <div className="flex flex-wrap gap-1.5">
-                                  {presetRecs.map((rec) => {
-                                    const active = aiCfg.model.trim() === rec.id
-                                    const primaryCap = rec.capabilities.find(
+                                  {unifiedIds.map((modelId) => {
+                                    const active = aiCfg.model.trim() === modelId
+                                    const pinned = aiSavedModels.includes(modelId)
+                                    const rec = recById.get(modelId)
+                                    const primaryCap = rec?.capabilities.find(
                                       (c) => c === 'reasoning' || c === 'vision' || c === 'fast'
                                     )
                                     return (
-                                      <button
-                                        key={rec.id}
-                                        type="button"
-                                        data-composite-row
-                                        title={rec.note}
-                                        onClick={() => {
-                                          setAiCfg({ ...aiCfg, model: rec.id })
-                                          setAiSavedModels((prev) =>
-                                            prev.includes(rec.id)
-                                              ? prev
-                                              : [...prev, rec.id].slice(0, 24)
-                                          )
-                                        }}
-                                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-caption transition-[color,background-color,border-color] ${
+                                      <div
+                                        key={modelId}
+                                        className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg border text-caption transition-[color,background-color,border-color] ${
                                           active
-                                            ? 'bg-accent-soft border-accent/50 text-primary font-medium'
+                                            ? 'bg-accent-soft border-accent/60 text-primary font-medium'
                                             : 'bg-window border-separator text-secondary hover:text-primary hover:bg-subtle'
                                         }`}
                                       >
-                                        <span>{rec.id}</span>
-                                        {primaryCap && (
-                                          <span className="px-1 py-px rounded-sm bg-subtle text-micro text-tertiary">
-                                            {AI_MODEL_CAPABILITY_LABELS[primaryCap]}
-                                          </span>
-                                        )}
-                                        {rec.contextLabel && (
-                                          <span className="text-micro text-tertiary font-mono">
-                                            {rec.contextLabel}
-                                          </span>
-                                        )}
-                                      </button>
+                                        <button
+                                          type="button"
+                                          data-composite-row
+                                          title={rec?.note || `切换为 ${modelId}`}
+                                          onClick={() => {
+                                            setAiCfg({ ...aiCfg, model: modelId })
+                                          }}
+                                          className="inline-flex items-center gap-1.5 focus:outline-none"
+                                        >
+                                          {active && (
+                                            <Check className="w-3 h-3 text-accent shrink-0" strokeWidth={2} />
+                                          )}
+                                          <span>{modelId}</span>
+                                          {primaryCap && (
+                                            <span className="px-1 py-px rounded-sm bg-subtle text-micro text-tertiary">
+                                              {AI_MODEL_CAPABILITY_LABELS[primaryCap]}
+                                            </span>
+                                          )}
+                                          {rec?.contextLabel && (
+                                            <span className="text-micro text-tertiary font-mono">
+                                              {rec.contextLabel}
+                                            </span>
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          data-composite-row
+                                          aria-label={pinned ? `取消固定 ${modelId}` : `固定到 AI 顶栏 ${modelId}`}
+                                          title={pinned ? '已固定到 AI 顶栏（点击取消）' : '固定到 AI 顶栏快切'}
+                                          onClick={() => {
+                                            if (pinned) {
+                                              if (aiSavedModels.length <= 1) return
+                                              setAiSavedModels((prev) => prev.filter((item) => item !== modelId))
+                                            } else {
+                                              setAiSavedModels((prev) => [...prev, modelId].slice(0, 24))
+                                            }
+                                          }}
+                                          className={`p-0.5 rounded-sm transition-colors ${
+                                            pinned
+                                              ? 'text-accent hover:text-primary'
+                                              : 'text-tertiary/60 hover:text-accent'
+                                          }`}
+                                        >
+                                          <Star
+                                            className={`w-3 h-3 ${pinned ? 'fill-current' : ''}`}
+                                            strokeWidth={1.75}
+                                          />
+                                        </button>
+                                      </div>
                                     )
                                   })}
                                 </div>
@@ -3346,66 +3377,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             )
                           })()}
 
-                        {aiSavedModels.length > 0 && (
-                          <div className="space-y-1 pt-0.5">
-                            <div className="text-caption text-tertiary">
-                              快捷切换模型（将显示在 AI 面板顶栏下拉中）：
+                          {aiModelsNote && (
+                            <div
+                              className={`px-2.5 py-1.5 rounded-md text-caption flex items-center gap-1.5 mv-slide-down ${
+                                aiModelsNote.ok
+                                  ? 'bg-success-soft text-success'
+                                  : 'bg-warning-soft text-primary'
+                              }`}
+                            >
+                              {aiModelsNote.ok ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                              ) : (
+                                <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
+                              )}
+                              <span className="break-all">{aiModelsNote.msg}</span>
                             </div>
-                            <div className="flex flex-wrap gap-1.5">
-                              {aiSavedModels.map((m) => {
-                                const isCur = aiCfg.model.trim() === m
-                                return (
-                                  <span
-                                    key={m}
-                                    className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-md border text-caption ${
-                                      isCur
-                                        ? 'bg-accent-soft border-accent/50 text-primary font-medium'
-                                        : 'bg-subtle border-separator text-secondary'
-                                    }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => setAiCfg({ ...aiCfg, model: m })}
-                                      className="inline-flex items-center gap-1 hover:text-primary"
-                                    >
-                                      {isCur && <Check className="w-3 h-3 text-accent" strokeWidth={2} />}
-                                      <span>{m}</span>
-                                    </button>
-                                    {aiSavedModels.length > 1 && (
-                                      <IconButton
-                                        size="xs"
-                                        label={`移出快切模型 ${m}`}
-                                        onClick={() =>
-                                          setAiSavedModels((prev) => prev.filter((item) => item !== m))
-                                        }
-                                      >
-                                        <X className="w-3 h-3" strokeWidth={1.75} />
-                                      </IconButton>
-                                    )}
-                                  </span>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {aiModelsNote && (
-                          <div
-                            className={`px-2.5 py-1.5 rounded-md text-caption flex items-center gap-1.5 mv-slide-down ${
-                              aiModelsNote.ok
-                                ? 'bg-success-soft text-success'
-                                : 'bg-warning-soft text-primary'
-                            }`}
-                          >
-                            {aiModelsNote.ok ? (
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                            ) : (
-                              <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
-                            )}
-                            <span className="break-all">{aiModelsNote.msg}</span>
-                          </div>
-                        )}
-                      </div>
+                          )}
+                        </div>
 
                       <div className="space-y-1.5">
                         <TextField
@@ -3506,7 +3494,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
                     </div>
                   </SettingsGroup>
-                    </>
                   )}
 
                   {aiSubTab === 'capabilities' && savedAiCfg && (

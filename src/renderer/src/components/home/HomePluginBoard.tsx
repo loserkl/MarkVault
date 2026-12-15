@@ -590,8 +590,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
           <Button
             variant="plain"
             size="sm"
-            className="h-7 px-2 gap-1 text-accent hover:bg-accent-soft/60"
-            icon={<Sparkles size={13} strokeWidth={1.75} aria-hidden="true" />}
+            className="mv-home-plugin-help"
+            icon={<Sparkles size={14} strokeWidth={1.75} className="text-accent" aria-hidden="true" />}
             onClick={() => {
               void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
             }}

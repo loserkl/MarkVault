@@ -182,7 +182,7 @@ export const MARKVAULT_OFFLINE_BRIDGE_JS = `(function(){
   var pending = Object.create(null);
   var initText = '';
   var initListeners = [];
-  function callHost(action, payload) {
+  function callHost(action, payload, timeoutMs) {
     return new Promise(function(resolve) {
       var id = 'mvb_' + (++seq);
       pending[id] = resolve;
@@ -194,7 +194,7 @@ export const MARKVAULT_OFFLINE_BRIDGE_JS = `(function(){
       }
       setTimeout(function(){
         if (pending[id]) { delete pending[id]; resolve({ ok: false, error: 'timeout' }); }
-      }, 6000);
+      }, timeoutMs || 8000);
     });
   }
   window.addEventListener('message', function(ev) {
@@ -217,10 +217,25 @@ export const MARKVAULT_OFFLINE_BRIDGE_JS = `(function(){
     copy: function(text) { return callHost('copy', { text: String(text == null ? '' : text) }).then(function(r){ return Boolean(r && r.ok); }); },
     readClipboard: function() { return callHost('readClipboard', {}).then(function(r){ return (r && typeof r.text === 'string') ? r.text : ''; }); },
     insertToNote: function(markdown) { return callHost('insertToNote', { markdown: String(markdown == null ? '' : markdown) }).then(function(r){ return Boolean(r && r.ok); }); },
-    createNote: function(title, markdown) { return callHost('createNote', { title: String(title || '离线插件输出'), markdown: String(markdown == null ? '' : markdown) }).then(function(r){ return Boolean(r && r.ok); }); },
+    createNote: function(title, markdown) { return callHost('createNote', { title: String(title || 'AI 扩展输出'), markdown: String(markdown == null ? '' : markdown) }).then(function(r){ return Boolean(r && r.ok); }); },
     toast: function(message, kind) { return callHost('toast', { message: String(message || ''), kind: kind || 'info' }); },
     getInitialText: function() { return initText; },
     onInitialText: function(cb) { if (typeof cb === 'function') { initListeners.push(cb); if (initText) { try { cb(initText); } catch (e) {} } } },
+    getCurrentNote: function() { return callHost('getCurrentNote', {}).then(function(r){ return (r && r.ok && r.note) ? r.note : null; }); },
+    searchNotes: function(query, limit) { return callHost('searchNotes', { query: String(query || ''), limit: Number(limit) || 10 }).then(function(r){ return (r && Array.isArray(r.items)) ? r.items : []; }); },
+    ai: {
+      ask: function(prompt, options) {
+        var opts = options && typeof options === 'object' ? options : {};
+        return callHost('aiAsk', {
+          prompt: String(prompt == null ? '' : prompt),
+          systemPrompt: opts.systemPrompt ? String(opts.systemPrompt) : undefined,
+          tier: opts.tier ? String(opts.tier) : undefined
+        }, 60000).then(function(r){
+          if (r && r.ok) return { ok: true, text: String(r.text || ''), model: r.model || '' };
+          return { ok: false, text: '', error: (r && r.error) || 'AI 调用失败' };
+        });
+      }
+    },
     storage: {
       get: function(key) { return callHost('storageGet', { key: String(key) }).then(function(r){ return r ? r.value : null; }); },
       set: function(key, value) { return callHost('storageSet', { key: String(key), value: value == null ? '' : String(value) }).then(function(r){ return Boolean(r && r.ok); }); }
@@ -775,66 +790,122 @@ export function parseAiGeneratedExtension(
 export interface AiExtensionStarter {
   label: string
   subtitle: string
+  icon: PluginIconName
   mode: 'offline' | 'ai'
   prompt: string
 }
+
+export const MARKVAULT_EXTENSION_SDK_DOCS: ReadonlyArray<{
+  name: string
+  desc: string
+  snippet: string
+}> = [
+  {
+    name: 'MarkVault.getCurrentNote()',
+    desc: '读取当前激活且未加锁笔记的标题、正文与标签',
+    snippet: 'const note = await MarkVault.getCurrentNote(); // { id, title, contentMd, tags } | null'
+  },
+  {
+    name: 'MarkVault.searchNotes(query, limit?)',
+    desc: '检索当前笔记库中的匹配笔记摘要',
+    snippet: "const hits = await MarkVault.searchNotes('关键词', 8);"
+  },
+  {
+    name: 'MarkVault.ai.ask(prompt, opts?)',
+    desc: '经用户首次授权后直接复用内置 AI 模型（免填 Key）',
+    snippet: "const res = await MarkVault.ai.ask('总结这段内容', { tier: 'fast' });"
+  },
+  {
+    name: 'MarkVault.insertToNote(md)',
+    desc: '把 Markdown 或表格直接插入当前笔记光标处',
+    snippet: 'await MarkVault.insertToNote(markdownText);'
+  },
+  {
+    name: 'MarkVault.createNote(title, md)',
+    desc: '用产出内容新建一篇独立笔记',
+    snippet: "await MarkVault.createNote('整理结果', markdownText);"
+  },
+  {
+    name: 'MarkVault.copy(text) / readClipboard()',
+    desc: '原生剪贴板读写（无浏览器权限弹窗）',
+    snippet: 'await MarkVault.copy(outputText);'
+  },
+  {
+    name: 'MarkVault.storage.get / set(key, val)',
+    desc: '按插件隔离持久化本地配置或草稿',
+    snippet: "await MarkVault.storage.set('draft', JSON.stringify(state));"
+  },
+  {
+    name: "MarkVault.toast(msg, 'success'|'info'|'error')",
+    desc: '触发 MarkVault 原生轻提示',
+    snippet: "MarkVault.toast('已写入笔记', 'success');"
+  }
+]
 
 export const AI_EXTENSION_STARTERS: readonly AiExtensionStarter[] = [
   {
     label: 'JSON 增强转换台',
     subtitle: '双栏格式化、折叠树、JSONPath 与转 TS/Java 类型',
+    icon: 'braces',
     mode: 'offline',
     prompt:
-      '帮我做一个像 MarkVault 内置 JSON 工具一样的离线插件「JSON 增强转换台」：顶部紧凑工具栏支持格式化、压缩、按键名排序、填入示例、粘贴、清空；左右双栏布局，左侧等宽输入区带实时校验状态，右侧可切换「可折叠节点树（点击复制路径）」「TypeScript 接口生成」「扁平 Key-Value 表格」，支持一键复制与插入当前笔记。'
+      '帮我做一个像 MarkVault 内置 JSON 工具一样的本地 AI 扩展「JSON 增强转换台」：顶部紧凑工具栏支持格式化、压缩、按键名排序、填入示例、粘贴、清空；左右双栏布局，左侧等宽输入区带实时校验状态，右侧可切换「可折叠节点树（点击复制路径）」「TypeScript 接口生成」「扁平 Key-Value 表格」，支持一键复制与插入当前笔记。'
   },
   {
     label: 'XML / YAML 格式化树',
-    subtitle: '离线美化、校验报错定位、互转 JSON 与树形预览',
+    subtitle: '实时美化、校验报错定位、互转 JSON 与树形预览',
+    icon: 'code',
     mode: 'offline',
     prompt:
-      '帮我做一个完全离线的「XML / YAML 格式化工具」插件：类似 JSON 工具的双栏工作台，支持 XML 与缩进 YAML 实时解析、美化缩进、压缩、转为标准 JSON，右侧可切换格式化源码与可折叠节点树，带错误行提示、一键复制和插入当前笔记。'
+      '帮我做一个本地运行的「XML / YAML 格式化工具」AI 扩展：类似 JSON 工具的双栏工作台，支持 XML 与缩进 YAML 实时解析、美化缩进、压缩、转为标准 JSON，右侧可切换格式化源码与可折叠节点树，带错误行提示、一键复制和插入当前笔记。'
   },
   {
     label: 'SQL 美化与参数还原',
-    subtitle: '把 MyBatis / 日志里的 ? 占位符 SQL 离线还原可执行语句',
+    subtitle: '把 MyBatis / 日志里的 ? 占位符一键还原可执行语句',
+    icon: 'database',
     mode: 'offline',
     prompt:
-      '帮我做一个离线的「SQL 美化与参数还原工具」插件：左右分栏，左侧支持粘贴带 ? 占位符的 SQL 以及 Parameters 参数行，离线一键把参数按类型（字符串加引号、数字原样）填入 SQL 并格式化缩进，支持一键复制与插入笔记，底部状态栏显示参数个数和字符数。'
+      '帮我做一个本地运行的「SQL 美化与参数还原工具」AI 扩展：左右分栏，左侧支持粘贴带 ? 占位符的 SQL 以及 Parameters 参数行，本地一键把参数按类型（字符串加引号、数字原样）填入 SQL 并格式化缩进，支持一键复制与插入笔记，底部状态栏显示参数个数和字符数。'
   },
   {
     label: 'CSV 转 Markdown 表格',
-    subtitle: '粘贴 Excel/CSV 离线去重、筛选列并生成对齐表格',
+    subtitle: '粘贴 Excel/CSV 一键去重、筛选列并生成对齐表格',
+    icon: 'table',
     mode: 'offline',
     prompt:
-      '帮我做一个离线的「CSV / 表格清洗与 Markdown 生成器」插件：左侧粘贴 Excel 制表符或 CSV 数据，支持切换分隔符、勾选需要保留的列、一键去重和首行作表头，右侧实时切换「预览表格」和「Markdown 源码」，支持一键复制或直接插入当前笔记。'
+      '帮我做一个本地运行的「CSV / 表格清洗与 Markdown 生成器」AI 扩展：左侧粘贴 Excel 制表符或 CSV 数据，支持切换分隔符、勾选需要保留的列、一键去重和首行作表头，右侧实时切换「预览表格」和「Markdown 源码」，支持一键复制或直接插入当前笔记。'
   },
   {
     label: 'JWT 与时间戳解析台',
     subtitle: '自动识别 JWT/时间戳，实时拆解过期倒计时与日期互转',
+    icon: 'clock',
     mode: 'offline',
     prompt:
-      '帮我做一个离线的「JWT 与时间戳解析台」插件：支持粘贴 JWT Token 离线 Base64Url 解码 Header 与 Payload 并高亮显示签发时间/过期状态倒计时，同时提供秒/毫秒时间戳与北京时间/UTC 实时互转卡片，支持一键复制与插入笔记。'
+      '帮我做一个本地运行的「JWT 与时间戳解析台」AI 扩展：支持粘贴 JWT Token 本地 Base64Url 解码 Header 与 Payload 并高亮显示签发时间/过期状态倒计时，同时提供秒/毫秒时间戳与北京时间/UTC 实时互转卡片，支持一键复制与插入笔记。'
   },
   {
     label: '房贷与收益可视化计算',
     subtitle: '等额本息/本金对比、提前还款省息与分期明细表',
+    icon: 'wallet',
     mode: 'offline',
     prompt:
-      '帮我做一个离线的「房贷与提前还款计算器」插件：顶部切换等额本息/等额本金，左侧输入贷款总额、年限、年利率和提前还款额，右侧实时展示月供、总利息、节省利息指标卡、本金/利息占比条以及前 12 期明细表，支持把测算结果整理为 Markdown 表格插入当前笔记。'
+      '帮我做一个本地运行的「房贷与提前还款计算器」AI 扩展：顶部切换等额本息/等额本金，左侧输入贷款总额、年限、年利率和提前还款额，右侧实时展示月供、总利息、节省利息指标卡、本金/利息占比条以及前 12 期明细表，支持把测算结果整理为 Markdown 表格插入当前笔记。'
   },
   {
     label: '高情商沟通回复助手',
     subtitle: '按对象与立场生成委婉/专业/坚定三档回复',
+    icon: 'quote',
     mode: 'ai',
     prompt:
-      '帮我做一个「高情商回复助手」AI 提示词扩展：提供「对方身份」（老板/同事/客户/朋友）、「沟通立场」（礼貌拒绝/推进催办/感谢致歉/争取资源）下拉选项，输入收到的原消息后生成委婉版、专业版、坚定版三套可直接发送的回复。'
+      '帮我做一个「高情商回复助手」AI 扩展：提供「对方身份」（老板/同事/客户/朋友）、「沟通立场」（礼貌拒绝/推进催办/感谢致歉/争取资源）下拉选项，输入收到的原消息后生成委婉版、专业版、坚定版三套可直接发送的回复。'
   },
   {
     label: '合同与方案风险审查',
     subtitle: '按角色视角排查条款歧义、漏洞并给改写建议',
+    icon: 'file-text',
     mode: 'ai',
     prompt:
-      '帮我做一个「文档与合同风险审查」AI 提示词扩展：可选「审查视角」（乙方保护/甲方保护/产品逻辑评审）和「审查粒度」（严格/聚焦高风险），粘贴条款或方案后输出高/中/低风险表格及可直接替换的修改措辞。'
+      '帮我做一个「文档与合同风险审查」AI 扩展：可选「审查视角」（乙方保护/甲方保护/产品逻辑评审）和「审查粒度」（严格/聚焦高风险），粘贴条款或方案后输出高/中/低风险表格及可直接替换的修改措辞。'
   }
 ]
 
@@ -858,6 +929,7 @@ export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「AI 扩
   - \`MarkVault.toast(msg, 'success' | 'info' | 'error')\` —— 原生提示
   - \`MarkVault.storage.get(key)\` / \`MarkVault.storage.set(key, val)\` —— 持久化本地草稿
   - \`MarkVault.onInitialText(fn)\` —— 接收从笔记选中带入的初始文本
+  - 当扩展需要读取笔记内容、检索库内笔记或调用内置大模型时，还可用 \`await MarkVault.getCurrentNote()\`、\`await MarkVault.searchNotes(query, limit)\`、\`await MarkVault.ai.ask(prompt, { tier })\`
 - 铁律：
   1. **严禁任何外部 CDN/字体/脚本/图片链接**，所有算法逻辑 100% 纯原生 JS 写在 \`<script>\` 内。
   2. 打开时默认预填一段真实好用的示例数据并完成首次渲染，出错时清晰提示，绝不白屏。

@@ -3522,11 +3522,27 @@ export default function App() {
     if (files.length === 0) return
     const paths = files.map((f) => window.api.getPathForFile(f)).filter(Boolean)
     if (paths.length > 0) {
-      try {
-        const res = await window.api.importDroppedPaths(paths, getCurrentTargetFolderId())
-        await handleImportResult(res)
-      } catch {
-        // ImportProgressCard displays the error state from main process
+      const bundlePaths = paths.filter((p) => /\.(?:mvext|mvplugin)\.json$/i.test(p))
+      const notePaths = paths.filter((p) => !/\.(?:mvext|mvplugin)\.json$/i.test(p))
+      for (const bp of bundlePaths) {
+        try {
+          const res = await window.api.installPluginFromFile(bp)
+          setPlugins(res.plugins)
+          toast({ kind: 'success', message: `已安装扩展「${res.installed.manifest.name}」` })
+        } catch (err) {
+          toast({
+            kind: 'error',
+            message: `插件包安装失败：${err instanceof Error ? err.message : String(err)}`
+          })
+        }
+      }
+      if (notePaths.length > 0) {
+        try {
+          const res = await window.api.importDroppedPaths(notePaths, getCurrentTargetFolderId())
+          await handleImportResult(res)
+        } catch {
+          // ImportProgressCard displays the error state from main process
+        }
       }
     }
   }
@@ -4160,7 +4176,7 @@ export default function App() {
                 松开导入到当前目录
               </div>
               <p className="text-caption text-secondary">
-                文档、表格、SQL、文件夹或 ZIP
+                文档、表格、SQL、文件夹、ZIP 或插件包 (.mvext.json)
               </p>
             </div>
           </div>

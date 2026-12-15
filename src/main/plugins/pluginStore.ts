@@ -16,7 +16,9 @@ import {
 } from '../../shared/officialPluginUpgrades'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
+  AiExtensionSnapshot,
   InstalledPluginRecord,
+  MarkVaultExtensionBundle,
   PluginBatchAction,
   PluginBatchActionResult,
   PluginCategory,
@@ -1154,7 +1156,10 @@ export class PluginStore {
     return this.listPlugins()
   }
 
-  installManifest(rawManifest: unknown): {
+  installManifest(
+    rawManifest: unknown,
+    options?: { skipSnapshot?: boolean }
+  ): {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } {
@@ -1194,6 +1199,9 @@ export class PluginStore {
     }
 
     const manifest = normalizeOfficialPluginCopy(validateExternalManifest(rawManifest))
+    if (!options?.skipSnapshot) {
+      this.recordAiSnapshotIfPresent(manifest.id)
+    }
     fs.mkdirSync(this.installedDir, { recursive: true })
     const filePath = this.pluginFilePath(manifest.id)
     const existingExternal = this.ensureExternalsCache().get(manifest.id)
@@ -1241,6 +1249,114 @@ export class PluginStore {
     }
   }
 
+  private aiHistoryPath(id: string): string {
+    const safeId = id.replace(/[^a-zA-Z0-9._-]/g, '_')
+    return path.join(this.rootDir, 'ai-history', `${safeId}.json`)
+  }
+
+  private removeAiHistoryFile(id: string): void {
+    try {
+      const file = this.aiHistoryPath(id)
+      if (fs.existsSync(file)) {
+        fs.unlinkSync(file)
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+
+  /**
+   * Captures the currently installed AI extension version before overwriting so users can
+   * preview or roll back if an AI-assisted iteration breaks layout or logic.
+   */
+  private recordAiSnapshotIfPresent(id: string, summary?: string): void {
+    const existing = this.ensureExternalsCache().get(id)
+    if (!existing) return
+    const prev = existing.manifest
+    const isAiExt =
+      prev.aiAppGenerated || prev.kind === 'ai-tool' || prev.kind === 'script'
+    if (!isAiExt) return
+
+    const htmlSource =
+      prev.kind === 'web-tool' && prev.aiAppGenerated
+        ? this.readAiHtmlAppSource(id) ?? undefined
+        : undefined
+    if (prev.aiAppGenerated && !htmlSource) return
+
+    const cleanManifest: PluginManifest = { ...prev }
+    delete cleanManifest.bundledHtmlSource
+    if (cleanManifest.aiAppGenerated) {
+      delete cleanManifest.webUrl
+    }
+
+    const existingSnaps = this.listAiExtensionSnapshots(id)
+    const latest = existingSnaps[0]
+    if (latest) {
+      const sameHtml = (latest.htmlSource ?? '') === (htmlSource ?? '')
+      const sameManifest = JSON.stringify(latest.manifest) === JSON.stringify(cleanManifest)
+      if (sameHtml && sameManifest) return
+    }
+
+    const snap: AiExtensionSnapshot = {
+      id: `snap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      savedAt: Date.now(),
+      version: cleanManifest.version || '1.0.0',
+      summary: summary || cleanManifest.description || cleanManifest.name,
+      manifest: cleanManifest,
+      ...(htmlSource ? { htmlSource } : {})
+    }
+    const nextSnaps = [snap, ...existingSnaps].slice(0, 10)
+    try {
+      const file = this.aiHistoryPath(id)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const tmp = `${file}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(nextSnaps, null, 2), 'utf8')
+      fs.renameSync(tmp, file)
+    } catch {
+      // Snapshot persistence must never block installation
+    }
+  }
+
+  listAiExtensionSnapshots(id: string): AiExtensionSnapshot[] {
+    if (!id || !/^[a-zA-Z0-9._-]{2,64}$/.test(id)) return []
+    const file = this.aiHistoryPath(id)
+    try {
+      if (!fs.existsSync(file)) return []
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (!Array.isArray(raw)) return []
+      return raw.filter(
+        (item): item is AiExtensionSnapshot =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as AiExtensionSnapshot).id === 'string' &&
+          typeof (item as AiExtensionSnapshot).savedAt === 'number' &&
+          Boolean((item as AiExtensionSnapshot).manifest)
+      )
+    } catch {
+      return []
+    }
+  }
+
+  restoreAiExtensionSnapshot(
+    id: string,
+    snapshotId: string
+  ): {
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+    htmlSource: string | null
+  } {
+    const snap = this.listAiExtensionSnapshots(id).find((s) => s.id === snapshotId)
+    if (!snap) {
+      throw new Error('未找到指定的扩展历史版本')
+    }
+    if (snap.htmlSource && snap.manifest.aiAppGenerated) {
+      const res = this.installAiHtmlApp(snap.manifest, snap.htmlSource)
+      return { ...res, htmlSource: this.readAiHtmlAppSource(id) }
+    }
+    const res = this.installManifest(snap.manifest)
+    return { ...res, htmlSource: null }
+  }
+
   /**
    * Saves an AI-generated single-file interactive HTML app into userData/plugins/ai-apps/<id>/index.html
    * with strict offline CSP (`connect-src 'none'`) and installs it as a local-html web-tool extension.
@@ -1264,6 +1380,7 @@ export class PluginStore {
     if (Buffer.byteLength(trimmedHtml, 'utf8') > 300 * 1024) {
       throw new Error('交互小应用 HTML 文件不能超过 300 KB')
     }
+    this.recordAiSnapshotIfPresent(id)
     const safeHtml = injectOfflineCspIntoHtml(trimmedHtml)
     const appDir = this.aiHtmlAppDir(id)
     fs.mkdirSync(appDir, { recursive: true })
@@ -1273,14 +1390,20 @@ export class PluginStore {
     fs.renameSync(tmpPath, htmlPath)
     const fileUrl = pathToFileURL(htmlPath).href
 
-    return this.installManifest({
-      ...manifestMeta,
-      id,
-      kind: 'web-tool',
-      compatibility: 'web-app',
-      aiAppGenerated: true,
-      webUrl: fileUrl
-    })
+    const cleanMeta = { ...manifestMeta }
+    delete cleanMeta.bundledHtmlSource
+
+    return this.installManifest(
+      {
+        ...cleanMeta,
+        id,
+        kind: 'web-tool',
+        compatibility: 'web-app',
+        aiAppGenerated: true,
+        webUrl: fileUrl
+      },
+      { skipSnapshot: true }
+    )
   }
 
   /** Reads back the HTML source of an AI-generated local HTML app so users can iterate with AI. */
@@ -1370,8 +1493,8 @@ export class PluginStore {
     }
 
     const stat = fs.statSync(filePath)
-    if (stat.size > 256 * 1024) {
-      throw new Error('插件文件过大（最大支持 256 KB）')
+    if (stat.size > 420 * 1024) {
+      throw new Error('插件文件过大（最大支持 420 KB）')
     }
     const text = fs.readFileSync(filePath, 'utf8')
 
@@ -1387,11 +1510,48 @@ export class PluginStore {
     } catch {
       throw new Error('插件文件不是有效的 JSON（如需导入 JS / Boop 脚本或本地网页，请使用 .js / .html 后缀文件）')
     }
+    return this.installBundlePayload(parsed, { allowLocalFileWebUrl: true })
+  }
+
+  private installBundlePayload(
+    parsed: unknown,
+    options?: { allowLocalFileWebUrl?: boolean; sourceUrl?: string }
+  ): { installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] } {
+    const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+    if (!obj) {
+      throw new Error('插件文件内容必须是 JSON 对象')
+    }
     const manifestRaw =
-      parsed && typeof parsed === 'object' && 'manifest' in (parsed as Record<string, unknown>)
-        ? (parsed as { manifest: unknown }).manifest
-        : parsed
-    return this.installManifest(manifestRaw)
+      'manifest' in obj && obj.manifest && typeof obj.manifest === 'object'
+        ? (obj.manifest as Record<string, unknown>)
+        : obj
+    const htmlSource =
+      typeof obj.htmlSource === 'string' && obj.htmlSource.trim()
+        ? obj.htmlSource
+        : typeof manifestRaw.bundledHtmlSource === 'string' && manifestRaw.bundledHtmlSource.trim()
+          ? manifestRaw.bundledHtmlSource
+          : null
+
+    if (htmlSource && (manifestRaw.aiAppGenerated === true || manifestRaw.kind === 'web-tool')) {
+      const validated = validateExternalManifest(
+        {
+          ...manifestRaw,
+          kind: 'web-tool',
+          compatibility: 'web-app',
+          aiAppGenerated: true,
+          webUrl: 'https://markvault.local/bundled',
+          ...(options?.sourceUrl ? { sourceUrl: options.sourceUrl } : {})
+        },
+        { allowLocalFileWebUrl: false }
+      )
+      return this.installAiHtmlApp(validated, htmlSource)
+    }
+
+    const validated = validateExternalManifest(
+      options?.sourceUrl ? { ...manifestRaw, sourceUrl: options.sourceUrl } : manifestRaw,
+      { allowLocalFileWebUrl: options?.allowLocalFileWebUrl ?? true }
+    )
+    return this.installManifest(validated)
   }
 
   async installFromUrl(rawUrl: string): Promise<{
@@ -1399,23 +1559,17 @@ export class PluginStore {
     plugins: InstalledPluginRecord[]
   }> {
     const normalized = normalizeRemotePluginUrl(rawUrl)
-    const text = await fetchRemoteText(normalized)
+    const text = await fetchRemoteText(normalized, 512 * 1024)
     const trimmed = text.trim()
 
-    // Try JSON manifest first
+    // Try JSON manifest / .mvext.json bundle first
     if (trimmed.startsWith('{')) {
       try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>
-        const manifestRaw =
-          'manifest' in parsed && parsed.manifest && typeof parsed.manifest === 'object'
-            ? (parsed.manifest as Record<string, unknown>)
-            : parsed
-        // Remote URLs must NEVER install file:// local HTML plugins
-        const validated = validateExternalManifest(
-          { ...manifestRaw, sourceUrl: normalized },
-          { allowLocalFileWebUrl: false }
-        )
-        return this.installManifest(validated)
+        const parsed = JSON.parse(trimmed) as unknown
+        return this.installBundlePayload(parsed, {
+          allowLocalFileWebUrl: false,
+          sourceUrl: normalized
+        })
       } catch (err) {
         if (!/\.js(\?|$)/i.test(normalized)) {
           throw err instanceof Error ? err : new Error('远程 JSON 插件格式无效')
@@ -1484,15 +1638,39 @@ export class PluginStore {
     const plugins: PluginManifest[] = []
     for (const item of rawList) {
       try {
-        plugins.push(
-          validateExternalManifest(
+        const obj = item as Record<string, unknown>
+        const rawHtml =
+          typeof obj.htmlSource === 'string' && obj.htmlSource.trim()
+            ? obj.htmlSource
+            : typeof obj.bundledHtmlSource === 'string' && obj.bundledHtmlSource.trim()
+              ? obj.bundledHtmlSource
+              : null
+        if (rawHtml && Buffer.byteLength(rawHtml, 'utf8') <= 300 * 1024) {
+          const validated = validateExternalManifest(
             {
-              ...(item as Record<string, unknown>),
+              ...obj,
+              kind: 'web-tool',
+              compatibility: 'web-app',
+              aiAppGenerated: true,
+              webUrl: 'https://markvault.local/bundled',
               sourceUrl: normalized
             },
             { allowLocalFileWebUrl: false }
           )
-        )
+          delete validated.webUrl
+          validated.bundledHtmlSource = rawHtml
+          plugins.push(validated)
+        } else {
+          plugins.push(
+            validateExternalManifest(
+              {
+                ...obj,
+                sourceUrl: normalized
+              },
+              { allowLocalFileWebUrl: false }
+            )
+          )
+        }
       } catch {
         // Skip invalid entry in third-party registry gracefully
       }
@@ -1528,6 +1706,7 @@ export class PluginStore {
       fs.unlinkSync(filePath)
     }
     this.removeAiHtmlAppDir(id)
+    this.removeAiHistoryFile(id)
     this.cachedExternals?.delete(id)
     this.cachedPlugins = null
     const stateFile = this.readStateFile()
@@ -1631,6 +1810,7 @@ export class PluginStore {
           fs.unlinkSync(filePath)
         }
         this.removeAiHtmlAppDir(id)
+        this.removeAiHistoryFile(id)
         this.cachedExternals?.delete(id)
         this.cachedPlugins = null
         removeSet.add(id)
@@ -1715,5 +1895,33 @@ export class PluginStore {
     const target = this.listPlugins().find((p) => p.manifest.id === id)
     if (!target) throw new Error(`未找到插件：${id}`)
     return target.manifest
+  }
+
+  /**
+   * Builds a portable `.mvext.json` extension bundle for sharing with friends.
+   * For AI HTML apps, embeds the standalone `htmlSource` and strips machine-local `file://` URLs.
+   */
+  buildPluginExportBundle(id: string): MarkVaultExtensionBundle {
+    const manifest = this.getPluginManifestForExport(id)
+    const cleanManifest: PluginManifest = { ...manifest }
+    delete cleanManifest.bundledHtmlSource
+
+    let htmlSource: string | undefined
+    if (cleanManifest.kind === 'web-tool' && cleanManifest.aiAppGenerated) {
+      const src = this.readAiHtmlAppSource(id)
+      if (!src) {
+        throw new Error('未找到该 AI 扩展的本地源码，无法打包分享')
+      }
+      htmlSource = src
+      delete cleanManifest.webUrl
+    }
+
+    return {
+      format: 'markvault-extension',
+      schemaVersion: 1,
+      exportedAt: Date.now(),
+      manifest: cleanManifest,
+      ...(htmlSource ? { htmlSource } : {})
+    }
   }
 }

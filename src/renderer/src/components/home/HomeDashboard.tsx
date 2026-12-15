@@ -1286,7 +1286,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 setAskNotesInput('')
                 onAskMyNotes(q)
               }}
-              className="flex items-center gap-2 rounded-xl border border-separator bg-window px-3.5 py-2 shadow-xs focus-within:border-accent/60 transition-colors"
+              className="flex items-center gap-2 rounded-xl border border-separator bg-window px-3.5 py-2 shadow-xs hover:border-separator-strong focus-within:border-accent/60 focus-within:shadow-sm transition-[border-color,box-shadow]"
             >
               <Sparkles size={15} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
               {onAskMyNotes ? (
@@ -1328,6 +1328,16 @@ export const HomeDashboard = memo(function HomeDashboard({
                         七日周报
                       </Button>
                     )}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="plain"
+                      onClick={() => {
+                        void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
+                      }}
+                    >
+                      AI 造插件
+                    </Button>
                   </>
                 )}
               </div>

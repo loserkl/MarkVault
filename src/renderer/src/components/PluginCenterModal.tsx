@@ -1850,7 +1850,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               />
             ) : (
             <div className="mv-plugin-center-grid gap-3">
-              {filteredCatalog.map(({ manifest: item }) => {
+              {filteredCatalog.map(({ manifest: item, isRemote }) => {
                 const installedRecord = installedById.get(item.id)
                 const installing = busyId === item.id
                 const badge = getKindBadge(item, false)
@@ -1892,10 +1892,32 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       {installedRecord ? (
                         installedRecord.enabled ? (
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-success font-medium">
-                              <Check className="w-3.5 h-3.5" strokeWidth={2} />
-                              已安装
-                            </span>
+                            {isRemote && installedRecord.manifest.version !== item.version ? (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                disabled={installing}
+                                onClick={async () => {
+                                  setBusyId(item.id)
+                                  try {
+                                    if (item.bundledHtmlSource && onInstallAiHtmlApp) {
+                                      await onInstallAiHtmlApp(item, item.bundledHtmlSource)
+                                    } else {
+                                      await onInstallManifest(item)
+                                    }
+                                  } finally {
+                                    setBusyId(null)
+                                  }
+                                }}
+                              >
+                                {installing ? '更新中…' : `更新 v${item.version}`}
+                              </Button>
+                            ) : (
+                              <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-caption text-success font-medium">
+                                <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                                已安装
+                              </span>
+                            )}
                             <Button
                               variant="secondary"
                               size="sm"
@@ -1937,7 +1959,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                           onClick={async () => {
                             setBusyId(item.id)
                             try {
-                              await onInstallManifest(item)
+                              if (item.bundledHtmlSource && onInstallAiHtmlApp) {
+                                await onInstallAiHtmlApp(item, item.bundledHtmlSource)
+                              } else {
+                                await onInstallManifest(item)
+                              }
                             } finally {
                               setBusyId(null)
                             }
@@ -2024,6 +2050,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <AiPluginBuilderPanel
                   editingManifest={aiBuilderEditing?.manifest ?? null}
                   editingHtmlSource={aiBuilderEditing?.htmlSource ?? null}
+                  installedPlugins={plugins}
+                  onSelectExistingPlugin={(manifest) => void openAiBuilderForPlugin(manifest)}
+                  onExportPlugin={onExportPlugin}
                   onClearEditing={() => setAiBuilderEditing(null)}
                   onSwitchManualMode={(mode) => setCreateMode(mode)}
                   onInstallManifest={onInstallManifest}

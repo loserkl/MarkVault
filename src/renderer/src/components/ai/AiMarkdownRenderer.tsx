@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Brain, Check, ChevronDown, ChevronRight, Copy } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Brain, Check, ChevronDown, ChevronRight, Copy, Download, Maximize2 } from 'lucide-react'
 import { splitReasoningAndAnswer } from '@shared/aiTextDiff'
+import { Button, CloseButton } from '../../ui'
 import { renderMarkdownChunksWithToc } from '../../utils/markdown'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
@@ -9,12 +11,18 @@ import { renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 interface AiMarkdownRendererProps {
   text: string
   reasoning?: string
+  thinkingMs?: number
   streaming?: boolean
   canInsert?: boolean
   onInsertCode?: (markdownFence: string) => void
   onOpenHtmlAsOfflinePlugin?: (htmlSource: string) => void
   onCopySuccess?: (msg: string) => void
 }
+
+type LightboxContent =
+  | { kind: 'table'; title: string; rows: string[][] }
+  | { kind: 'mermaid'; title: string; svgHtml: string; code: string }
+  | null
 
 function isDarkThemeActive(): boolean {
   return typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
@@ -163,6 +171,12 @@ const AiMarkdownChunk = React.memo<{
         csvBtn.textContent = 'CSV'
         actions.appendChild(csvBtn)
 
+        const expandTblBtn = document.createElement('button')
+        expandTblBtn.type = 'button'
+        expandTblBtn.className = 'code-copy-btn mv-ai-table-expand-btn'
+        expandTblBtn.textContent = '放大'
+        actions.appendChild(expandTblBtn)
+
         bar.appendChild(title)
         bar.appendChild(actions)
 
@@ -218,6 +232,13 @@ const AiMarkdownChunk = React.memo<{
         copyBtn.setAttribute('data-copy-code', encoded)
         actions.appendChild(copyBtn)
 
+        const expandBtn = document.createElement('button')
+        expandBtn.type = 'button'
+        expandBtn.className = 'code-copy-btn mv-ai-mermaid-expand-btn'
+        expandBtn.textContent = '放大'
+        expandBtn.setAttribute('data-mermaid-code', encoded)
+        actions.appendChild(expandBtn)
+
         bar.appendChild(title)
         bar.appendChild(actions)
 
@@ -236,6 +257,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
   ({
     text,
     reasoning = '',
+    thinkingMs,
     streaming = false,
     canInsert = false,
     onInsertCode,
@@ -246,11 +268,45 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
     const [katexTick, setKatexTick] = useState(() => (getLoadedKatex() ? 1 : 0))
     const [thinkExpanded, setThinkExpanded] = useState<boolean | null>(null)
     const [copiedThink, setCopiedThink] = useState(false)
+    const [lightbox, setLightbox] = useState<LightboxContent>(null)
+    const thinkStartRef = useRef<number | null>(null)
+    const [liveThinkMs, setLiveThinkMs] = useState(0)
 
     const parsed = useMemo(
       () => splitReasoningAndAnswer(text, reasoning, streaming),
       [text, reasoning, streaming]
     )
+
+    useEffect(() => {
+      if (parsed.thinkingInProgress) {
+        if (thinkStartRef.current === null) {
+          thinkStartRef.current = Date.now()
+        }
+        const timer = window.setInterval(() => {
+          if (thinkStartRef.current !== null) {
+            setLiveThinkMs(Date.now() - thinkStartRef.current)
+          }
+        }, 200)
+        return () => window.clearInterval(timer)
+      }
+      if (thinkStartRef.current !== null) {
+        setLiveThinkMs(Date.now() - thinkStartRef.current)
+        thinkStartRef.current = null
+      }
+      return undefined
+    }, [parsed.thinkingInProgress])
+
+    useEffect(() => {
+      if (!lightbox) return
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          setLightbox(null)
+        }
+      }
+      window.addEventListener('keydown', onKey, true)
+      return () => window.removeEventListener('keydown', onKey, true)
+    }, [lightbox])
 
     // Throttle markdown re-compilation to ~80ms during active streaming to prevent O(N²) 30fps DOM thrash
     const [throttledAnswer, setThrottledAnswer] = useState(() => parsed.answer)
@@ -401,6 +457,46 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
         return
       }
 
+      const tableExpandBtn = target.closest<HTMLButtonElement>('.mv-ai-table-expand-btn')
+      if (tableExpandBtn) {
+        e.preventDefault()
+        e.stopPropagation()
+        const card = tableExpandBtn.closest('.mv-ai-table-card')
+        const table = card?.querySelector('table')
+        if (table) {
+          const rows = tableElementToMatrix(table)
+          if (rows.length > 0) {
+            const title = card?.querySelector('.mv-ai-block-title')?.textContent?.trim() || '表格预览'
+            setLightbox({ kind: 'table', title, rows })
+          }
+        }
+        return
+      }
+
+      const mermaidExpandBtn = target.closest<HTMLButtonElement>('.mv-ai-mermaid-expand-btn')
+      if (mermaidExpandBtn) {
+        e.preventDefault()
+        e.stopPropagation()
+        const card = mermaidExpandBtn.closest('.mv-ai-mermaid-card')
+        const svg = card?.querySelector('.mermaid-block svg')
+        const rawEncoded = mermaidExpandBtn.getAttribute('data-mermaid-code') ?? ''
+        let code = ''
+        try {
+          code = decodeURIComponent(rawEncoded)
+        } catch {
+          code = rawEncoded
+        }
+        if (svg) {
+          setLightbox({
+            kind: 'mermaid',
+            title: 'Mermaid 图表全屏预览',
+            svgHtml: svg.outerHTML,
+            code
+          })
+        }
+        return
+      }
+
       const insertBtn = target.closest<HTMLButtonElement>(
         '.mv-ai-code-insert-btn, .mv-ai-mermaid-insert-btn'
       )
@@ -457,10 +553,14 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
       }
     }
 
+    const effectiveThinkMs = thinkingMs && thinkingMs > 0 ? thinkingMs : liveThinkMs
+    const thinkSecLabel =
+      effectiveThinkMs >= 100 ? `${(effectiveThinkMs / 1000).toFixed(1)}s` : ''
+
     return (
       <div className="space-y-2.5 select-text">
         {parsed.reasoning && (
-          <div className="rounded-lg border border-separator/80 bg-subtle/60 overflow-hidden">
+          <div className="rounded-xl border border-hairline bg-subtle/70 overflow-hidden">
             <div className="flex items-center justify-between gap-1 pr-1.5">
               <button
                 type="button"
@@ -472,8 +572,8 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
                   <Brain className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
                   <span className="font-medium truncate">
                     {parsed.thinkingInProgress
-                      ? '正在深度思考…'
-                      : `深度思考（${parsed.reasoning.length.toLocaleString()} 字）`}
+                      ? `正在深度思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}…`
+                      : `深度思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}（${parsed.reasoning.length.toLocaleString()} 字）`}
                   </span>
                   {parsed.thinkingInProgress && (
                     <span
@@ -491,6 +591,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
               {!parsed.thinkingInProgress && (
                 <button
                   type="button"
+                  data-composite-row
                   aria-label="复制思考过程"
                   title="复制思考过程"
                   onClick={() => {
@@ -512,7 +613,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
               )}
             </div>
             {effectiveThinkOpen && (
-              <div className="px-3 py-2 border-t border-separator/60 text-caption text-secondary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans">
+              <div className="px-3 py-2 border-t border-hairline text-caption text-secondary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans border-l-2 border-l-accent/40 ml-2 my-1">
                 {parsed.reasoning}
               </div>
             )}
@@ -549,6 +650,149 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
             aria-hidden="true"
             className="inline-block w-1.5 h-3.5 align-middle rounded-xs bg-ink mv-pulse-dot"
           />
+        )}
+
+        {lightbox &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={lightbox.title}
+              className="fixed inset-0 z-modal bg-overlay flex items-center justify-center p-6 mv-backdrop-in"
+              onClick={() => setLightbox(null)}
+            >
+              <div
+                className="w-full max-w-[min(1040px,90vw)] max-h-[86vh] rounded-xl border border-separator bg-window shadow-modal flex flex-col overflow-hidden mv-sheet-in"
+                onClick={(e) => e.stopPropagation()}
+              >
+              <div className="shrink-0 px-4 py-2.5 border-b border-hairline bg-chrome flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Maximize2 className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
+                  <span className="text-callout font-semibold text-primary truncate">
+                    {lightbox.title}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {lightbox.kind === 'table' ? (
+                    <>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                        onClick={() => {
+                          const md = matrixToMarkdownTable(lightbox.rows)
+                          if (md) {
+                            void copyTextToClipboard(md).then((ok) => {
+                              if (ok) onCopySuccess?.('已复制 Markdown 表格')
+                            })
+                          }
+                        }}
+                      >
+                        复制 Markdown
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                        onClick={() => {
+                          const csv = matrixToCsv(lightbox.rows)
+                          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+                          const url = URL.createObjectURL(blob)
+                          const a = document.createElement('a')
+                          a.href = url
+                          a.download = `markvault-table-${Date.now()}.csv`
+                          a.click()
+                          window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+                          onCopySuccess?.('已导出 CSV 表格')
+                        }}
+                      >
+                        导出 CSV
+                      </Button>
+                      {canInsert && onInsertCode && (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          onClick={() => {
+                            const md = matrixToMarkdownTable(lightbox.rows)
+                            if (md) onInsertCode(md)
+                            setLightbox(null)
+                          }}
+                        >
+                          插入笔记
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {lightbox.code && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => {
+                            void copyTextToClipboard(lightbox.code).then((ok) => {
+                              if (ok) onCopySuccess?.('已复制 Mermaid 代码')
+                            })
+                          }}
+                        >
+                          复制代码
+                        </Button>
+                      )}
+                      {canInsert && onInsertCode && lightbox.code && (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          onClick={() => {
+                            onInsertCode(`\`\`\`mermaid\n${lightbox.code.replace(/\n$/, '')}\n\`\`\``)
+                            setLightbox(null)
+                          }}
+                        >
+                          插入笔记
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  <CloseButton size="xs" label="关闭预览" onClick={() => setLightbox(null)} />
+                </div>
+              </div>
+              <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-5 bg-window">
+                {lightbox.kind === 'table' ? (
+                  <table className="w-full border-collapse text-body text-primary">
+                    <thead>
+                      <tr>
+                        {(lightbox.rows[0] ?? []).map((cell, ci) => (
+                          <th
+                            key={ci}
+                            className="text-left font-semibold text-secondary bg-subtle px-3 py-2 border-b border-separator whitespace-nowrap"
+                          >
+                            {cell}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lightbox.rows.slice(1).map((row, ri) => (
+                        <tr key={ri} className="hover:bg-subtle/50">
+                          {row.map((cell, ci) => (
+                            <td key={ci} className="px-3 py-2 border-b border-hairline align-top">
+                              {cell}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div
+                    className="mv-ai-lightbox-mermaid flex items-center justify-center min-h-full"
+                    dangerouslySetInnerHTML={{ __html: lightbox.svgHtml }}
+                  />
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
         )}
       </div>
     )

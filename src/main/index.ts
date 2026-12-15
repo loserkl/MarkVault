@@ -7087,10 +7087,10 @@ function registerIpcHandlers(): void {
       BrowserWindow.fromWebContents(e.sender) ??
       (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined)
     const dialogOpts: Electron.OpenDialogOptions = {
-      title: '安装本地插件 (.mvplugin.json、Boop .js 脚本或本地 .html 文件)',
+      title: '安装本地插件 (.mvext.json、.mvplugin.json、Boop .js 或本地 HTML)',
       properties: ['openFile'],
       filters: [
-        { name: 'MarkVault 插件 / 脚本 / 本地 HTML', extensions: ['json', 'js', 'mjs', 'html', 'htm'] },
+        { name: 'MarkVault 插件 / 扩展包 / 本地 HTML', extensions: ['json', 'mvext.json', 'js', 'mjs', 'html', 'htm'] },
         { name: '本地 HTML 网页', extensions: ['html', 'htm'] },
         { name: '所有文件', extensions: ['*'] }
       ]
@@ -7100,6 +7100,16 @@ function registerIpcHandlers(): void {
       : await dialog.showOpenDialog(dialogOpts)
     if (res.canceled || res.filePaths.length === 0) return null
     const installed = pluginStore.installFromFile(res.filePaths[0])
+    publishPluginCatalogChange()
+    return installed
+  })
+  handle('plugins:install-file', (_e, filePath: string) => {
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      throw new Error('插件文件路径不能为空')
+    }
+    const installed = pluginStore.installFromFile(filePath.trim())
+    const id = installed.installed.manifest.id
+    syncPluginRuntime(id, false)
     publishPluginCatalogChange()
     return installed
   })
@@ -7159,6 +7169,35 @@ function registerIpcHandlers(): void {
   handle('plugins:read-ai-html-app-source', (_e, pluginId: string) =>
     pluginStore.readAiHtmlAppSource(typeof pluginId === 'string' ? pluginId : '')
   )
+  handle('plugins:list-ai-snapshots', (_e, pluginId: string) =>
+    pluginStore.listAiExtensionSnapshots(typeof pluginId === 'string' ? pluginId : '')
+  )
+  handle('plugins:restore-ai-snapshot', (_e, pluginId: string, snapshotId: string) => {
+    const id = typeof pluginId === 'string' ? pluginId : ''
+    const sid = typeof snapshotId === 'string' ? snapshotId : ''
+    const wasEnabled = pluginStore.isPluginEnabled(id)
+    const restored = pluginStore.restoreAiExtensionSnapshot(id, sid)
+    syncPluginRuntime(id, wasEnabled)
+    publishPluginCatalogChange()
+    standalonePluginWindows.get(id)?.webToolView?.reload()
+    return restored
+  })
+  handle('plugins:get-active-note-for-sdk', () => {
+    const avail = getPluginNoteAvailability()
+    if (!avail.activeNoteId || avail.activeNoteLocked || !activeDb || activeDb.isClosed()) {
+      return null
+    }
+    const note = activeDb.getNote(avail.activeNoteId)
+    if (!note || note.isDeleted || note.isLocked) {
+      return null
+    }
+    return {
+      id: note.id,
+      title: note.title,
+      contentMd: note.contentMd.slice(0, 80_000),
+      tags: note.tags.map((t) => t.name)
+    }
+  })
   handle('plugins:stage-offline-preview', (_e, htmlSource: string) => {
     const html = typeof htmlSource === 'string' ? htmlSource.slice(0, 320 * 1024) : ''
     const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -7214,21 +7253,21 @@ function registerIpcHandlers(): void {
   handle('plugins:remove-registry', (_e, id: string) => pluginStore.removeRegistry(id))
   handle('plugins:fetch-registry', (_e, url: string) => pluginStore.fetchRemoteRegistry(url))
   handle('plugins:export-dialog', async (e, id: string) => {
-    const manifest = pluginStore.getPluginManifestForExport(id)
-    const defaultName = `${sanitizeFileName(manifest.id)}.mvplugin.json`
+    const bundle = pluginStore.buildPluginExportBundle(id)
+    const defaultName = `${sanitizeFileName(bundle.manifest.id)}.mvext.json`
     const parentWin =
       BrowserWindow.fromWebContents(e.sender) ??
       (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined)
     const saveOpts: Electron.SaveDialogOptions = {
-      title: '导出插件包',
+      title: '导出 MarkVault 扩展分享包',
       defaultPath: defaultName,
-      filters: [{ name: 'MarkVault 插件包', extensions: ['json'] }]
+      filters: [{ name: 'MarkVault 扩展分享包 (.mvext.json)', extensions: ['mvext.json', 'json'] }]
     }
     const res = parentWin
       ? await dialog.showSaveDialog(parentWin, saveOpts)
       : await dialog.showSaveDialog(saveOpts)
     if (res.canceled || !res.filePath) return null
-    fs.writeFileSync(res.filePath, JSON.stringify(manifest, null, 2), 'utf8')
+    fs.writeFileSync(res.filePath, JSON.stringify(bundle, null, 2), 'utf8')
     return { filePath: res.filePath }
   })
   handle('plugins:open-dir', async () => {

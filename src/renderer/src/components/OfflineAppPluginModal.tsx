@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Download, RotateCw, Sparkles } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import { useOfflineAppBridge } from '../hooks/useOfflineAppBridge'
-import { Button, PluginSheet } from '../ui'
+import { Button, PluginSheet, useConfirm } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
@@ -44,6 +44,7 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
   onExportPlugin,
   onToast
 }) => {
+  const confirm = useConfirm()
   const [hasHtml, setHasHtml] = useState<boolean>(true)
   const [loading, setLoading] = useState(true)
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -74,11 +75,24 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
     }
   }, [checkHtml, open, plugin?.id])
 
+  const handleRequestAiConsent = useCallback(
+    async (name: string, promptPreview: string) =>
+      confirm({
+        title: '允许扩展调用内置 AI？',
+        message: `扩展「${name}」请求使用当前已配置的 AI 模型处理内容（授权后本扩展后续可直接调用）：\n\n「${promptPreview}」`,
+        confirmText: '允许调用',
+        cancelText: '拒绝'
+      }),
+    [confirm]
+  )
+
   const { theme } = useOfflineAppBridge(iframeRef, {
     pluginId: plugin?.id ?? 'offline-app',
+    pluginName: plugin?.name,
     initialText,
     onInsertToNote: hasActiveNote ? onInsertToNote : undefined,
     onCreateNoteWithText: canCreateNote ? onCreateNoteWithText : undefined,
+    onRequestAiConsent: handleRequestAiConsent,
     onToast
   })
 

@@ -1913,6 +1913,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                     }
                   }}
                   onAddTag={note ? handleAiAddTagCur : undefined}
+                  isWideDrawer={outlineWidth >= 480}
+                  onToggleDrawerWidth={() => {
+                    const next = outlineWidth >= 480 ? 380 : 560
+                    setHasCustomWidth(true)
+                    setOutlineWidth(next)
+                  }}
                   onToast={onToast}
                 />
               </FeatureBoundary>
