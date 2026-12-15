@@ -897,6 +897,13 @@ export const api = {
     manifest: PluginManifest
   ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
     ipcRenderer.invoke('plugins:install-manifest', manifest),
+  installAiHtmlAppPlugin: (params: {
+    manifest: PluginManifest
+    htmlSource: string
+  }): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
+    ipcRenderer.invoke('plugins:install-ai-html-app', params),
+  readAiHtmlAppSource: (pluginId: string): Promise<string | null> =>
+    ipcRenderer.invoke('plugins:read-ai-html-app-source', pluginId),
   installPluginFromUrl: (
     url: string
   ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>

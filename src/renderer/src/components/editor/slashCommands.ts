@@ -44,6 +44,10 @@ export type SlashRecipe =
   | 'table'
   | 'tasks'
   | 'flowchart'
+  | 'mindmap'
+  | 'critique'
+  | 'flashcards'
+  | 'brainstorm'
   | 'meeting'
   | 'weekly'
 
@@ -70,6 +74,10 @@ const slashGroups = [
       'ai-table',
       'ai-tasks',
       'ai-flowchart',
+      'ai-mindmap',
+      'ai-critique',
+      'ai-flashcards',
+      'ai-brainstorm',
       'ai-meeting',
       'ai-weekly'
     ]
@@ -95,6 +103,10 @@ const aliases: Record<string, string> = {
   'ai-table': 'ai zn bg biaoge 转表格',
   'ai-tasks': 'ai zn tqdb 待办 清单',
   'ai-flowchart': 'ai zn lct liuchengtu 流程图',
+  'ai-mindmap': 'ai zn swdt daotu 思维导图',
+  'ai-critique': 'ai zn ps pingshen 深度评审 挑刺',
+  'ai-flashcards': 'ai zn sk shanka 知识闪卡 记忆卡',
+  'ai-brainstorm': 'ai zn tnfb 头脑风暴 创意',
   'ai-meeting': 'ai zn hyjy 会议纪要',
   'ai-weekly': 'ai zn zb zhoubao 周报'
 }
@@ -211,6 +223,10 @@ export function createSlashCommands(callbacks: {
       { id: 'table', label: 'AI 转表格', desc: '把零散要点整理为 Markdown 表格' },
       { id: 'tasks', label: 'AI 提取待办', desc: '提取可一键转提醒的待办清单' },
       { id: 'flowchart', label: 'AI 生成流程图', desc: '一句话生成可视化流程图' },
+      { id: 'mindmap', label: 'AI 生成思维导图', desc: '提炼层级结构为 Mermaid 导图' },
+      { id: 'critique', label: 'AI 深度批判评审', desc: '找出逻辑漏洞与可执行改进建议' },
+      { id: 'flashcards', label: 'AI 知识闪卡', desc: '转为 Q&A 记忆闪卡与自测题' },
+      { id: 'brainstorm', label: 'AI 头脑风暴', desc: '发散 8–10 个多维度创意方案' },
       { id: 'meeting', label: 'AI 会议纪要', desc: '整理结论、要点与行动项' },
       { id: 'weekly', label: 'AI 写周报', desc: '汇总本周完成、推进中与下周计划' }
     ] as const).map(({ id, label, desc }): SlashCommandItem => ({

@@ -49,6 +49,10 @@ const SELECTION_CAP_IDS = [
   'write.to-table',
   'write.to-checklist',
   'write.flowchart',
+  'write.mindmap',
+  'write.feynman',
+  'write.code-explain',
+  'write.critique',
   'write.explain'
 ]
 
@@ -58,7 +62,14 @@ const CURSOR_CAP_IDS = [
   'write.outline',
   'write.meeting',
   'write.weekly-report',
-  'write.flowchart'
+  'write.flowchart',
+  'write.mindmap',
+  'write.critique',
+  'write.brainstorm',
+  'write.flashcards',
+  'write.social-post',
+  'write.email',
+  'write.sql-gen'
 ]
 
 export const InlineAiBar: React.FC<InlineAiBarProps> = ({
@@ -152,9 +163,23 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
 
   const capabilities = useMemo<AiCapability[]>(() => {
     const ids = hasSelection ? SELECTION_CAP_IDS : CURSOR_CAP_IDS
-    const list = ids
+    const builtins = ids
       .map((id) => AI_CAPABILITIES.find((c) => c.id === id))
       .filter((c): c is AiCapability => Boolean(c))
+    const customCaps: AiCapability[] = (aiConfig?.customPrompts ?? []).map((cp) => ({
+      id: `custom.${cp.id}`,
+      label: cp.label,
+      description: `自定义指令 · ${cp.instruction.slice(0, 36)}`,
+      icon: 'sparkles',
+      group: 'write',
+      surfaces: ['inline'],
+      input: hasSelection ? 'selection' : 'cursor',
+      output: 'markdown',
+      tier: 'main',
+      prompt: () => cp.instruction,
+      confirm: 'apply'
+    }))
+    const list = [...builtins, ...customCaps]
     const q = query.trim().toLowerCase()
     if (!q) return list
     return list.filter(
@@ -163,7 +188,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
         (c.shortLabel?.toLowerCase().includes(q) ?? false) ||
         c.description.toLowerCase().includes(q)
     )
-  }, [hasSelection, query])
+  }, [aiConfig?.customPrompts, hasSelection, query])
 
   useEffect(() => {
     setSelectedIdx(0)

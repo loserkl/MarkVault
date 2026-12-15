@@ -1,6 +1,6 @@
 // 编辑器的插件菜单可将选中文字交给所选工具处理。
 import React, { useMemo, useRef, useState } from 'react'
-import { ChevronDown, Puzzle, Settings2, Upload } from 'lucide-react'
+import { ChevronDown, Puzzle, Settings2, Sparkles, Upload } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { shortcut } from '../../data/shortcuts'
 import { Button, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../../ui'
@@ -73,6 +73,13 @@ export const PluginToolbarMenu: React.FC<PluginToolbarMenuProps> = React.memo(
           )}
 
           <MenuSeparator />
+          <MenuItem
+            icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+            label="AI 对话生成新扩展…"
+            onSelect={() => {
+              void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
+            }}
+          />
           <MenuItem
             icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label="插件中心（管理与市场）…"

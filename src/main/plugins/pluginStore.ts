@@ -1,7 +1,9 @@
 import { createHash } from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { pathToFileURL } from 'url'
 import { networkGuard } from '../core/networkGuard'
+import { injectOfflineCspIntoHtml } from '../../shared/ai/aiPluginRuntime'
 import { MARKVAULT_AUTHOR } from '../../shared/appInfo'
 import { isHttpWebUrl, isLocalHtmlExtension, isLocalHtmlFileUrl } from '../../shared/localHtmlUrl'
 import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
@@ -359,7 +361,7 @@ export function validateExternalManifest(
       : 'text'
 
   const rawKind = obj.kind ?? 'transform'
-  if (rawKind !== 'transform' && rawKind !== 'script' && rawKind !== 'web-tool') {
+  if (rawKind !== 'transform' && rawKind !== 'script' && rawKind !== 'web-tool' && rawKind !== 'ai-tool') {
     throw new Error(`不支持的外部插件类型：${String(rawKind)}`)
   }
 
@@ -384,6 +386,7 @@ export function validateExternalManifest(
     sampleInput: typeof obj.sampleInput === 'string' ? obj.sampleInput.slice(0, 16000) : undefined,
     outputLanguage:
       typeof obj.outputLanguage === 'string' ? obj.outputLanguage.trim().slice(0, 24) : 'text',
+    aiAppGenerated: obj.aiAppGenerated === true ? true : undefined,
     sourceUrl: typeof obj.sourceUrl === 'string' ? obj.sourceUrl.trim().slice(0, 500) : undefined
   }
 
@@ -417,6 +420,93 @@ export function validateExternalManifest(
       throw new Error('脚本代码长度不能超过 128 KB')
     }
     return { ...base, scriptCode }
+  }
+
+  if (rawKind === 'ai-tool') {
+    const rawAi = obj.aiConfig
+    if (!rawAi || typeof rawAi !== 'object' || Array.isArray(rawAi)) {
+      throw new Error('AI 扩展插件必须包含 aiConfig 配置对象')
+    }
+    const aiObj = rawAi as Record<string, unknown>
+    const systemPrompt = typeof aiObj.systemPrompt === 'string' ? aiObj.systemPrompt.trim() : ''
+    const promptTemplate = typeof aiObj.promptTemplate === 'string' ? aiObj.promptTemplate.trim() : ''
+    if (!systemPrompt && !promptTemplate) {
+      throw new Error('AI 扩展插件必须包含 systemPrompt 或 promptTemplate')
+    }
+    if (systemPrompt.length > 12 * 1024 || promptTemplate.length > 12 * 1024) {
+      throw new Error('AI 扩展提示词长度不能超过 12 KB')
+    }
+    const validTiers = new Set(['main', 'fast', 'reasoning', 'vision', 'embedding'])
+    const tier =
+      typeof aiObj.tier === 'string' && validTiers.has(aiObj.tier)
+        ? (aiObj.tier as NonNullable<PluginManifest['aiConfig']>['tier'])
+        : 'main'
+    const validFormats = new Set(['markdown', 'text', 'json', 'code', 'mermaid'])
+    const outputFormat =
+      typeof aiObj.outputFormat === 'string' && validFormats.has(aiObj.outputFormat)
+        ? (aiObj.outputFormat as NonNullable<PluginManifest['aiConfig']>['outputFormat'])
+        : 'markdown'
+    const fields: NonNullable<NonNullable<PluginManifest['aiConfig']>['fields']> = []
+    if (Array.isArray(aiObj.fields)) {
+      const seenFieldIds = new Set<string>()
+      for (const rawField of aiObj.fields.slice(0, 12)) {
+        if (!rawField || typeof rawField !== 'object') continue
+        const f = rawField as Record<string, unknown>
+        const fid = typeof f.id === 'string' ? f.id.trim() : ''
+        const label = typeof f.label === 'string' ? f.label.trim().slice(0, 32) : ''
+        if (!fid || !/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(fid) || fid === 'input' || !label || seenFieldIds.has(fid)) {
+          continue
+        }
+        seenFieldIds.add(fid)
+        const ftype =
+          f.type === 'select' || f.type === 'textarea' || f.type === 'toggle' ? f.type : 'text'
+        const options =
+          ftype === 'select' && Array.isArray(f.options)
+            ? f.options.map((o) => String(o ?? '').trim()).filter(Boolean).slice(0, 20)
+            : undefined
+        if (ftype === 'select' && (!options || options.length === 0)) continue
+        fields.push({
+          id: fid,
+          label,
+          type: ftype,
+          placeholder: typeof f.placeholder === 'string' ? f.placeholder.trim().slice(0, 100) : undefined,
+          defaultValue:
+            typeof f.defaultValue === 'string'
+              ? f.defaultValue.trim().slice(0, 200)
+              : typeof f.defaultValue === 'boolean'
+                ? String(f.defaultValue)
+                : options?.[0],
+          options,
+          required: Boolean(f.required)
+        })
+      }
+    }
+    const quickFollowUps = Array.isArray(aiObj.quickFollowUps)
+      ? aiObj.quickFollowUps
+          .map((item) => String(item ?? '').trim().slice(0, 48))
+          .filter(Boolean)
+          .slice(0, 6)
+      : undefined
+    return {
+      ...base,
+      aiConfig: {
+        systemPrompt: systemPrompt || `你是「${name}」AI 扩展助手。`,
+        promptTemplate: promptTemplate || '{{input}}',
+        fields,
+        tier,
+        outputFormat,
+        inputLabel:
+          typeof aiObj.inputLabel === 'string' && aiObj.inputLabel.trim()
+            ? aiObj.inputLabel.trim().slice(0, 40)
+            : undefined,
+        inputPlaceholder:
+          typeof aiObj.inputPlaceholder === 'string' && aiObj.inputPlaceholder.trim()
+            ? aiObj.inputPlaceholder.trim().slice(0, 160)
+            : undefined,
+        requiresInput: aiObj.requiresInput === false ? false : true,
+        quickFollowUps
+      }
+    }
   }
 
   // kind === 'web-tool'
@@ -1135,6 +1225,76 @@ export class PluginStore {
     return { installed, plugins }
   }
 
+  private aiHtmlAppDir(id: string): string {
+    const safeId = id.replace(/[^a-zA-Z0-9._-]/g, '_')
+    return path.join(this.rootDir, 'ai-apps', safeId)
+  }
+
+  private removeAiHtmlAppDir(id: string): void {
+    try {
+      const dir = this.aiHtmlAppDir(id)
+      if (fs.existsSync(dir)) {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+
+  /**
+   * Saves an AI-generated single-file interactive HTML app into userData/plugins/ai-apps/<id>/index.html
+   * with strict offline CSP (`connect-src 'none'`) and installs it as a local-html web-tool extension.
+   */
+  installAiHtmlApp(
+    manifestMeta: Omit<PluginManifest, 'kind' | 'webUrl' | 'compatibility'> & {
+      kind?: PluginManifest['kind']
+      webUrl?: string
+      compatibility?: PluginManifest['compatibility']
+    },
+    rawHtml: string
+  ): { installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] } {
+    const id = typeof manifestMeta?.id === 'string' ? manifestMeta.id.trim() : ''
+    if (!id || !/^[a-zA-Z0-9._-]{2,64}$/.test(id) || BUILTIN_ID_SET.has(id) || id.startsWith('builtin.')) {
+      throw new Error('插件 id 无效或与内置插件冲突')
+    }
+    const trimmedHtml = typeof rawHtml === 'string' ? rawHtml.trim() : ''
+    if (!trimmedHtml || trimmedHtml.length < 20) {
+      throw new Error('交互小应用 HTML 内容不能为空')
+    }
+    if (Buffer.byteLength(trimmedHtml, 'utf8') > 300 * 1024) {
+      throw new Error('交互小应用 HTML 文件不能超过 300 KB')
+    }
+    const safeHtml = injectOfflineCspIntoHtml(trimmedHtml)
+    const appDir = this.aiHtmlAppDir(id)
+    fs.mkdirSync(appDir, { recursive: true })
+    const htmlPath = path.join(appDir, 'index.html')
+    const tmpPath = `${htmlPath}.tmp`
+    fs.writeFileSync(tmpPath, safeHtml, 'utf8')
+    fs.renameSync(tmpPath, htmlPath)
+    const fileUrl = pathToFileURL(htmlPath).href
+
+    return this.installManifest({
+      ...manifestMeta,
+      id,
+      kind: 'web-tool',
+      compatibility: 'web-app',
+      aiAppGenerated: true,
+      webUrl: fileUrl
+    })
+  }
+
+  /** Reads back the HTML source of an AI-generated local HTML app so users can iterate with AI. */
+  readAiHtmlAppSource(id: string): string | null {
+    if (!id || !/^[a-zA-Z0-9._-]{2,64}$/.test(id)) return null
+    const htmlPath = path.join(this.aiHtmlAppDir(id), 'index.html')
+    try {
+      if (!fs.existsSync(htmlPath)) return null
+      return fs.readFileSync(htmlPath, 'utf8')
+    } catch {
+      return null
+    }
+  }
+
   /**
    * Resolves a locally customized official plugin update:
    * - 'keep-custom': keeps the user's modified script untouched and dismisses the notice for this version
@@ -1367,6 +1527,7 @@ export class PluginStore {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath)
     }
+    this.removeAiHtmlAppDir(id)
     this.cachedExternals?.delete(id)
     this.cachedPlugins = null
     const stateFile = this.readStateFile()
@@ -1469,6 +1630,7 @@ export class PluginStore {
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath)
         }
+        this.removeAiHtmlAppDir(id)
         this.cachedExternals?.delete(id)
         this.cachedPlugins = null
         removeSet.add(id)

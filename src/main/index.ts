@@ -7135,6 +7135,21 @@ function registerIpcHandlers(): void {
     publishPluginCatalogChange()
     return installed
   })
+  handle(
+    'plugins:install-ai-html-app',
+    (_e, params: { manifest: PluginManifest; htmlSource: string }) => {
+      const wasEnabled = pluginStore.isPluginEnabled(params?.manifest?.id ?? '')
+      const installed = pluginStore.installAiHtmlApp(params.manifest, params.htmlSource)
+      const installedId = installed.installed.manifest.id
+      syncPluginRuntime(installedId, wasEnabled)
+      publishPluginCatalogChange()
+      standalonePluginWindows.get(installedId)?.webToolView?.reload()
+      return installed
+    }
+  )
+  handle('plugins:read-ai-html-app-source', (_e, pluginId: string) =>
+    pluginStore.readAiHtmlAppSource(typeof pluginId === 'string' ? pluginId : '')
+  )
   handle('plugins:install-url', async (_e, url: string) => {
     const installed = await pluginStore.installFromUrl(url)
     publishPluginCatalogChange()

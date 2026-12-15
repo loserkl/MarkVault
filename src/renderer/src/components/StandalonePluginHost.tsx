@@ -48,6 +48,9 @@ const DevToolboxPluginModal = lazy(() =>
 const TransformPluginRunnerModal = lazy(() =>
   import('./TransformPluginRunnerModal').then((m) => ({ default: m.TransformPluginRunnerModal }))
 )
+const AiToolPluginRunnerModal = lazy(() =>
+  import('./AiToolPluginRunnerModal').then((m) => ({ default: m.AiToolPluginRunnerModal }))
+)
 const WebToolPluginModal = lazy(() =>
   import('./WebToolPluginModal').then((m) => ({ default: m.WebToolPluginModal }))
 )
@@ -627,6 +630,27 @@ export const StandalonePluginHost: React.FC = () => {
     [showToast]
   )
 
+  const handleInstallAiHtmlApp = useCallback(
+    async (manifest: PluginManifest, htmlSource: string): Promise<boolean> => {
+      try {
+        const res = await window.api.installAiHtmlAppPlugin({ manifest, htmlSource })
+        setPlugins(res.plugins)
+        showToast(`已安装交互扩展「${res.installed.manifest.name}」`, 'success')
+        return true
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '安装交互扩展失败', 'error')
+        return false
+      }
+    },
+    [showToast]
+  )
+
+  const handleEditPluginWithAi = useCallback((manifest: PluginManifest) => {
+    void window.api.openPluginWindow('center', {
+      initialText: `__ai_builder_edit__:${manifest.id}`
+    })
+  }, [])
+
   const handleUninstallPlugin = useCallback(
     async (pluginId: string) => {
       const target = pluginsRef.current.find((p) => p.manifest.id === pluginId)
@@ -780,6 +804,9 @@ export const StandalonePluginHost: React.FC = () => {
           onInstallFromFile={handleInstallFromFile}
           onInstallFromUrl={handleInstallFromUrl}
           onInstallManifest={handleInstallManifest}
+          onInstallAiHtmlApp={handleInstallAiHtmlApp}
+          initialBuilderDirective={initialText}
+          onConsumeBuilderDirective={() => setInitialText(null)}
           onResolveOfficialUpdate={handleResolveOfficialUpdate}
           onUninstallPlugin={handleUninstallPlugin}
           onBatchPluginAction={handleBatchPluginAction}
@@ -916,6 +943,29 @@ export const StandalonePluginHost: React.FC = () => {
             onOpenPluginCenter={handleOpenPluginCenter}
             onInsertToNote={handleInsertToNote}
             onCreateNoteWithText={handleCreateNoteWithText}
+            onToast={showToast}
+          />
+        )
+      }
+      if (activeRecord.manifest.kind === 'ai-tool') {
+        return (
+          <AiToolPluginRunnerModal
+            key={activeRecord.manifest.id}
+            open
+            plugin={activeRecord.manifest}
+            initialText={initialText}
+            handoff={handoff}
+            onConsumeHandoff={handleConsumeHandoff}
+            plugins={plugins}
+            hasActiveNote={noteAvailability.canInsert}
+            canCreateNote={noteAvailability.canCreate}
+            onClose={handleCloseWindow}
+            onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
+            onOpenPluginCenter={handleOpenPluginCenter}
+            onEditWithAi={handleEditPluginWithAi}
+            onInsertToNote={handleInsertToNote}
+            onCreateNoteWithText={handleCreateNoteWithText}
+            onExportPlugin={(id) => void handleExportPlugin(id)}
             onToast={showToast}
           />
         )

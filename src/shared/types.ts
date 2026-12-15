@@ -1002,8 +1002,33 @@ export type PluginTransformStep =
   | { op: 'base64Encode' }
   | { op: 'base64Decode' }
 
-export type PluginKind = 'builtin-ui' | 'transform' | 'script' | 'web-tool'
+export type PluginKind = 'builtin-ui' | 'transform' | 'script' | 'web-tool' | 'ai-tool'
 export type PluginCompatibility = 'markvault' | 'boop-js' | 'web-app'
+
+export type AiPluginFieldType = 'text' | 'textarea' | 'select' | 'toggle'
+
+export interface AiPluginFieldSpec {
+  id: string
+  label: string
+  type: AiPluginFieldType
+  placeholder?: string
+  defaultValue?: string
+  options?: string[]
+  required?: boolean
+}
+
+export interface AiPluginDefinition {
+  systemPrompt: string
+  promptTemplate: string
+  fields?: AiPluginFieldSpec[]
+  tier?: AiModelTier
+  outputFormat?: 'markdown' | 'text' | 'json' | 'code' | 'mermaid'
+  inputLabel?: string
+  inputPlaceholder?: string
+  requiresInput?: boolean
+  temperature?: number
+  quickFollowUps?: string[]
+}
 
 export interface PluginManifest {
   id: string
@@ -1024,6 +1049,10 @@ export interface PluginManifest {
   scriptCode?: string
   /** HTTP/HTTPS URL or local HTML file URL (file://...) for kind === 'web-tool'. */
   webUrl?: string
+  /** Structured AI prompt + form fields definition for kind === 'ai-tool' */
+  aiConfig?: AiPluginDefinition
+  /** Marks a local HTML web-tool generated inside MarkVault's AI Extension Studio */
+  aiAppGenerated?: boolean
   /** Original remote URL when installed from online source */
   sourceUrl?: string
 }

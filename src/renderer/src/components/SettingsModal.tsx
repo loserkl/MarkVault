@@ -2947,6 +2947,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {/* 2.5 AI Assistant */}
               {tab === 'ai' && aiCfg && (
                 <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-separator bg-sidebar/40 px-3 py-2">
+                    <span className="text-caption text-tertiary mr-1">快速定位：</span>
+                    {(
+                      [
+                        { id: 'mv-ai-sec-profiles', label: '模型档案' },
+                        { id: 'mv-ai-sec-local', label: '本机 Ollama' },
+                        { id: 'mv-ai-sec-routing', label: '5 档模型分工' },
+                        { id: 'mv-ai-sec-features', label: 'AI 功能开关' },
+                        { id: 'mv-ai-sec-privacy', label: '隐私与用量' }
+                      ] as const
+                    ).map((item) => (
+                      <Button
+                        key={item.id}
+                        type="button"
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => {
+                          document
+                            .getElementById(item.id)
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                        }}
+                      >
+                        {item.label}
+                      </Button>
+                    ))}
+                  </div>
+                  <div id="mv-ai-sec-profiles" />
                   <SettingsGroup title="已保存的模型档案">
                     <div className="p-3.5 space-y-3">
                       <div className="flex items-center justify-between gap-2">

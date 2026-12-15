@@ -16,6 +16,7 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
+  Sparkles,
   Trash2,
   Upload,
   X
@@ -61,6 +62,10 @@ import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
 
+const AiPluginBuilderPanel = React.lazy(() =>
+  import('./ai/AiPluginBuilderPanel').then((m) => ({ default: m.AiPluginBuilderPanel }))
+)
+
 type CenterTab = 'installed' | 'catalog' | 'create'
 type InstalledFilter =
   | 'all'
@@ -71,8 +76,8 @@ type InstalledFilter =
   | 'format'
   | 'external'
   | `custom:${string}`
-type CatalogFilter = 'all' | 'developer' | 'data' | 'text' | 'format' | 'web' | 'remote'
-type CreateMode = 'transform' | 'web-tool' | 'local-html'
+type CatalogFilter = 'all' | 'ai' | 'developer' | 'data' | 'text' | 'format' | 'web' | 'remote'
+type CreateMode = 'ai-builder' | 'transform' | 'web-tool' | 'local-html'
 
 interface PluginCenterModalProps extends PluginCardActions {
   open: boolean
@@ -85,6 +90,9 @@ interface PluginCenterModalProps extends PluginCardActions {
   onInstallFromFile: () => Promise<void>
   onInstallFromUrl: (url: string) => Promise<boolean>
   onInstallManifest: (manifest: PluginManifest) => Promise<boolean | void>
+  onInstallAiHtmlApp?: (manifest: PluginManifest, htmlSource: string) => Promise<boolean | void>
+  initialBuilderDirective?: string | null
+  onConsumeBuilderDirective?: () => void
   onResolveOfficialUpdate?: (
     pluginId: string,
     choice: 'keep-custom' | 'install-copy' | 'replace-official'
@@ -102,7 +110,11 @@ export function renderPluginIcon(icon: PluginIconName, className = 'w-4 h-4'): R
 function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cls: string } {
   if (builtin) return { label: '核心内置', cls: 'bg-subtle text-secondary' }
   if (rec.kind === 'builtin-ui') return { label: '官方工具', cls: 'bg-subtle text-secondary' }
+  if (rec.kind === 'ai-tool') return { label: 'AI 扩展', cls: 'bg-accent-soft text-accent' }
   if (rec.kind === 'web-tool') {
+    if (rec.aiAppGenerated) {
+      return { label: 'AI 交互应用', cls: 'bg-accent-soft text-accent' }
+    }
     return isLocalHtmlFileUrl(rec.webUrl)
       ? { label: '本地 HTML', cls: 'bg-accent-soft text-accent' }
       : { label: '在线 Web 插件', cls: 'bg-warning-soft text-warning' }
@@ -223,6 +235,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   onInstallFromFile,
   onInstallFromUrl,
   onInstallManifest,
+  onInstallAiHtmlApp,
+  initialBuilderDirective,
+  onConsumeBuilderDirective,
   onResolveOfficialUpdate,
   onUninstallPlugin,
   onBatchPluginAction,
@@ -284,7 +299,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [loadingRegistries, setLoadingRegistries] = useState(false)
 
   // Custom Plugin Builder state
-  const [createMode, setCreateMode] = useState<CreateMode>('transform')
+  const [createMode, setCreateMode] = useState<CreateMode>('ai-builder')
+  const [aiBuilderEditing, setAiBuilderEditing] = useState<{
+    manifest: PluginManifest
+    htmlSource?: string | null
+  } | null>(null)
   const [customName, setCustomName] = useState('')
   const [customShortName, setCustomShortName] = useState('')
   const [customDesc, setCustomDesc] = useState('')
@@ -316,6 +335,42 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     () => new Map(plugins.map((p) => [p.manifest.id, p] as const)),
     [plugins]
   )
+
+  const openAiBuilderForPlugin = async (manifest: PluginManifest) => {
+    let htmlSource: string | null = null
+    if (manifest.kind === 'web-tool' && manifest.aiAppGenerated) {
+      try {
+        htmlSource = await window.api.readAiHtmlAppSource(manifest.id)
+      } catch {
+        htmlSource = null
+      }
+    }
+    setAiBuilderEditing({ manifest, htmlSource })
+    setCreateMode('ai-builder')
+    setTab('create')
+  }
+
+  useEffect(() => {
+    if (!open || !initialBuilderDirective) return
+    if (initialBuilderDirective === '__ai_builder__') {
+      setAiBuilderEditing(null)
+      setCreateMode('ai-builder')
+      setTab('create')
+      onConsumeBuilderDirective?.()
+      return
+    }
+    if (initialBuilderDirective.startsWith('__ai_builder_edit__:')) {
+      const targetId = initialBuilderDirective.slice('__ai_builder_edit__:'.length).trim()
+      const rec = installedById.get(targetId)
+      if (rec) {
+        void openAiBuilderForPlugin(rec.manifest)
+      } else {
+        setCreateMode('ai-builder')
+        setTab('create')
+      }
+      onConsumeBuilderDirective?.()
+    }
+  }, [initialBuilderDirective, installedById, onConsumeBuilderDirective, open])
   useEffect(() => {
     if (!installedFilter.startsWith('custom:')) return
     const catId = installedFilter.slice('custom:'.length)
@@ -606,6 +661,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     const all = catalogFilter === 'remote' ? remoteItems : [...remoteItems, ...officialItems]
 
     return all.filter(({ manifest, isRemote }) => {
+      if (catalogFilter === 'ai' && manifest.kind !== 'ai-tool') return false
       if (catalogFilter === 'data' && manifest.category !== 'data') return false
       if (catalogFilter === 'developer' && manifest.category !== 'developer') return false
       if (catalogFilter === 'text' && manifest.category !== 'text') return false
@@ -1065,6 +1121,18 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               onClick={() => (onOpenHome ? onOpenHome() : void window.api?.openHomeWindow?.())}
             >
               回到首页
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              onClick={() => {
+                setAiBuilderEditing(null)
+                setCreateMode('ai-builder')
+                setTab('create')
+              }}
+            >
+              AI 造插件
             </Button>
             <Button
               variant="plain"
@@ -1690,6 +1758,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 {(
                   [
                     { id: 'all', label: `全部 (${OPTIONAL_WORKBENCH_CATALOG.length + OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length})` },
+                    { id: 'ai', label: 'AI 扩展' },
                     { id: 'developer', label: '开发' },
                     { id: 'data', label: '数据 / SQL' },
                     { id: 'text', label: '文本' },
@@ -1870,6 +1939,18 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex flex-wrap items-center justify-between gap-2">
               <div data-guide-target="plugin-create-types" className="flex flex-wrap items-center gap-1.5">
                 <Button
+                  variant={createMode === 'ai-builder' ? 'primary' : 'secondary'}
+                  size="sm"
+                  type="button"
+                  icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => setCreateMode('ai-builder')}
+                  className={`h-7 px-3 text-caption ${
+                    createMode === 'ai-builder' ? '' : 'bg-window text-secondary hover:text-primary'
+                  }`}
+                >
+                  AI 对话生成扩展
+                </Button>
+                <Button
                   variant={createMode === 'transform' ? 'primary' : 'secondary'}
                   size="sm"
                   type="button"
@@ -1910,7 +1991,25 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </span>
             </div>
 
-            {createMode === 'local-html' ? (
+            {createMode === 'ai-builder' ? (
+              <React.Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
+                    正在加载 AI 扩展工坊…
+                  </div>
+                }
+              >
+                <AiPluginBuilderPanel
+                  editingManifest={aiBuilderEditing?.manifest ?? null}
+                  editingHtmlSource={aiBuilderEditing?.htmlSource ?? null}
+                  onClearEditing={() => setAiBuilderEditing(null)}
+                  onInstallManifest={onInstallManifest}
+                  onInstallAiHtmlApp={onInstallAiHtmlApp}
+                  onOpenPlugin={openPluginFromCenter}
+                  onToast={onToast}
+                />
+              </React.Suspense>
+            ) : createMode === 'local-html' ? (
               <div
                 onDragOver={(e) => {
                   e.preventDefault()
@@ -2239,8 +2338,17 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           const rec = cardMoreMenu.record
           const m = rec.manifest
           const localHtml = m.kind === 'web-tool' && isLocalHtmlFileUrl(m.webUrl)
+          const canIterateWithAi =
+            m.kind === 'ai-tool' || m.kind === 'script' || Boolean(m.aiAppGenerated)
           return (
             <>
+              {canIterateWithAi && (
+                <MenuItem
+                  icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+                  label="AI 对话改造…"
+                  onSelect={() => void openAiBuilderForPlugin(m)}
+                />
+              )}
               {m.kind === 'web-tool' && (
                 <MenuItem
                   icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}

@@ -42,6 +42,7 @@ import {
   PortalMenu,
   SegmentedControl
 } from '../../ui'
+import { AiToolbarMenu } from './AiToolbarMenu'
 import { PluginToolbarMenu } from './PluginToolbarMenu'
 
 export type EditorViewMode = 'edit' | 'split' | 'preview'
@@ -206,6 +207,8 @@ interface EditorHeaderProps {
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleOutline: () => void
   onToggleAiPanel?: () => void
+  onOpenInlineAi?: (capabilityId?: string) => void
+  onOpenAiPluginBuilder?: () => void
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInstallPluginFromFile?: () => void
@@ -256,6 +259,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onViewModeChange,
   onToggleOutline,
   onToggleAiPanel,
+  onOpenInlineAi,
+  onOpenAiPluginBuilder,
   onOpenPlugin,
   onOpenPluginCenter,
   onInstallPluginFromFile,
@@ -315,9 +320,15 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             </IconButton>
           )}
           {onToggleAiPanel && (
-            <IconButton label="AI 写作助手" shortcut={shortcut('ai')} active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
-              <Sparkles className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
+            <AiToolbarMenu
+              showAiPanel={showAiPanel}
+              canInlineAi={!note.isDeleted && viewMode !== 'preview'}
+              plugins={plugins}
+              onOpenInlineAi={onOpenInlineAi}
+              onToggleAiPanel={onToggleAiPanel}
+              onOpenPlugin={onOpenPlugin}
+              onOpenAiPluginBuilder={onOpenAiPluginBuilder}
+            />
           )}
           {onOpenPlugin && onOpenPluginCenter && (
             <PluginToolbarMenu

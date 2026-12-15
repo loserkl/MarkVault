@@ -731,12 +731,14 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     }
   })
 
-  it('registers all 58 official catalog plugins (35 local + 23 web) and verifies all 10 new local plugins and 4 script bug fixes', async () => {
-    expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(58)
+  it('registers all 64 official catalog plugins (35 local + 23 web + 6 AI extensions) and verifies all 10 new local plugins and 4 script bug fixes', async () => {
+    expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(64)
     const webPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'web-tool')
     const localPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'script' || m.kind === 'transform')
+    const aiPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'ai-tool')
     expect(webPlugins).toHaveLength(23)
     expect(localPlugins).toHaveLength(35)
+    expect(aiPlugins).toHaveLength(6)
 
     const byId = new Map(OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m]))
     for (const expectedId of [

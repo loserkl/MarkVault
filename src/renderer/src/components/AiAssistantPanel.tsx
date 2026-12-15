@@ -1,6 +1,7 @@
 import {
   Button,
   Checkbox,
+  DropdownSelect,
   FilterChip,
   formatShortcut,
   IconButton,
@@ -22,21 +23,29 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  Code2,
   Copy,
   CornerDownLeft,
+  Database,
   Feather,
   FilePlus2,
   FileText,
+  GitFork,
   History,
   Languages,
+  Layers,
+  Lightbulb,
   ListChecks,
   ListTree,
   Lock,
+  Mail,
   Maximize2,
+  Megaphone,
   Minimize2,
   PanelLeft,
   Pencil,
   Plus,
+  Puzzle,
   Quote,
   RefreshCw,
   Replace,
@@ -68,7 +77,7 @@ import type {
   NoteSummary
 } from '@shared/types'
 import { getPluginHandoffCapability } from '@shared/ai/capabilities'
-import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import { AI_PERSONAS_ZH, AI_PROMPTS_ZH } from '@shared/ai/prompts'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import { aiClient } from '../services/ai/aiClient'
 import { AiActionCard } from './ai/AiActionCard'
@@ -251,8 +260,21 @@ const SELECTION_REFINEMENTS: Array<{ id: string; label: string; instruction: str
   }
 ]
 
+type QuickRecipeCategory = 'all' | 'write' | 'organize' | 'think' | 'diagram' | 'dev'
+
+const QUICK_RECIPE_CATEGORIES: ReadonlyArray<{ id: QuickRecipeCategory; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'write', label: '写作' },
+  { id: 'organize', label: '整理' },
+  { id: 'think', label: '思考学习' },
+  { id: 'diagram', label: '图表' },
+  { id: 'dev', label: '研发' }
+]
+
 interface QuickPromptRecipe {
-  id: Exclude<AiTaskKind, 'chat' | 'selection' | 'custom'>
+  id: string
+  taskKind: Exclude<AiTaskKind, 'chat' | 'selection'>
+  category: Exclude<QuickRecipeCategory, 'all'>
   label: string
   subtitle: string
   icon: React.FC<{ className?: string; strokeWidth?: number }>
@@ -294,6 +316,8 @@ function writeCustomAiPrompts(list: readonly CustomAiPrompt[]): void {
 const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'polish',
+    taskKind: 'polish',
+    category: 'write',
     label: '润色文采',
     subtitle: '优化表达质感，保留原意',
     icon: Feather,
@@ -303,6 +327,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   },
   {
     id: 'summary',
+    taskKind: 'summary',
+    category: 'organize',
     label: '提炼摘要',
     subtitle: '浓缩核心观点与关键结论',
     icon: FileText,
@@ -312,6 +338,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   },
   {
     id: 'outline',
+    taskKind: 'outline',
+    category: 'organize',
     label: '大纲梳理',
     subtitle: '重构结构层次与逻辑脉络',
     icon: ListTree,
@@ -321,6 +349,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   },
   {
     id: 'continue',
+    taskKind: 'continue',
+    category: 'write',
     label: '续写灵感',
     subtitle: '承接光标前文自然延伸',
     icon: Wand2,
@@ -330,6 +360,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   },
   {
     id: 'translate',
+    taskKind: 'translate',
+    category: 'write',
     label: '中英雅译',
     subtitle: '自然地道的双语互译润色',
     icon: Languages,
@@ -341,6 +373,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   },
   {
     id: 'tasks',
+    taskKind: 'tasks',
+    category: 'organize',
     label: '提取待办',
     subtitle: '提取可执行任务清单',
     icon: ListChecks,
@@ -349,7 +383,101 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
       `请从《${title}》的引用内容中提取所有具体可落地的行动项，以标准 Markdown 任务清单（- [ ] 事项）格式输出，按优先级排序。`
   },
   {
+    id: 'mindmap',
+    taskKind: 'mermaid',
+    category: 'diagram',
+    label: '画思维导图',
+    subtitle: '提炼层级结构为可视化导图',
+    icon: GitFork,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请把《${title}》的引用内容提炼为清晰易读的 Mermaid 思维导图：\n${AI_PROMPTS_ZH['write.mindmap']}`
+  },
+  {
+    id: 'mermaid',
+    taskKind: 'mermaid',
+    category: 'diagram',
+    label: '画流程图',
+    subtitle: '生成可渲染的 Mermaid 流程图',
+    icon: Workflow,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请根据《${title}》的引用内容提炼核心流程或架构关系，输出可直接渲染的标准 \`\`\`mermaid 代码块（优先使用 flowchart LR 或 flowchart TD），并在图下附 2~3 条简明说明。`
+  },
+  {
+    id: 'review',
+    taskKind: 'review',
+    category: 'think',
+    label: '深度批判评审',
+    subtitle: '挑出逻辑漏洞、盲点与改进点',
+    icon: ShieldCheck,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请针对《${title}》的引用内容进行批判性评审：\n${AI_PROMPTS_ZH['write.critique']}`
+  },
+  {
+    id: 'feynman',
+    taskKind: 'summary',
+    category: 'think',
+    label: '费曼通俗讲解',
+    subtitle: '用生活类比把难懂概念讲透',
+    icon: Lightbulb,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请用费曼学习法讲解《${title}》的核心概念：\n${AI_PROMPTS_ZH['write.feynman']}`
+  },
+  {
+    id: 'flashcards',
+    taskKind: 'custom',
+    category: 'think',
+    label: '提炼知识闪卡',
+    subtitle: '生成 Q&A 记忆卡与 2 道自测题',
+    icon: Layers,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请把《${title}》转化为学习记忆闪卡：\n${AI_PROMPTS_ZH['write.flashcards']}`
+  },
+  {
+    id: 'brainstorm',
+    taskKind: 'custom',
+    category: 'think',
+    label: '头脑风暴',
+    subtitle: '发散 8–10 个落地创意与评估',
+    icon: Sparkles,
+    requiresNote: false,
+    buildPrompt: (title) =>
+      title
+        ? `请围绕《${title}》进行多维度头脑风暴：\n${AI_PROMPTS_ZH['write.brainstorm']}`
+        : `${AI_PROMPTS_ZH['write.brainstorm']}\n\n主题：`
+  },
+  {
+    id: 'social-post',
+    taskKind: 'polish',
+    category: 'write',
+    label: '改写分享文案',
+    subtitle: '转为公众号/小红书高可读文案',
+    icon: Megaphone,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请把《${title}》改写为分享文案：\n${AI_PROMPTS_ZH['write.social-post']}`
+  },
+  {
+    id: 'email',
+    taskKind: 'custom',
+    category: 'write',
+    label: '起草专业邮件',
+    subtitle: '结论先行，礼貌清晰可直接发',
+    icon: Mail,
+    requiresNote: false,
+    buildPrompt: (title) =>
+      title
+        ? `请基于《${title}》的要点起草专业邮件：\n${AI_PROMPTS_ZH['write.email']}`
+        : `${AI_PROMPTS_ZH['write.email']}\n\n要点：`
+  },
+  {
     id: 'proofread',
+    taskKind: 'proofread',
+    category: 'write',
     label: '纠错校对',
     subtitle: '排查错别字、病句与标点',
     icon: SpellCheck2,
@@ -359,6 +487,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   },
   {
     id: 'structure',
+    taskKind: 'structure',
+    category: 'organize',
     label: '结构整理',
     subtitle: '化散为整，转成表格或卡片',
     icon: Table2,
@@ -367,16 +497,20 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
       `请将《${title}》中零散的信息整理为结构清晰的 Markdown 文档：提炼主题小节，并将适合对比或归类的信息整理为 Markdown 表格与要点清单。`
   },
   {
-    id: 'mermaid',
-    label: '画流程图',
-    subtitle: '生成可渲染的 Mermaid 图表',
-    icon: Workflow,
+    id: 'meeting',
+    taskKind: 'meeting',
+    category: 'organize',
+    label: '会议纪要',
+    subtitle: '提炼结论与可执行待办项',
+    icon: ClipboardList,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请根据《${title}》的引用内容提炼核心流程或架构关系，输出可直接渲染的标准 \`\`\`mermaid 代码块（优先使用 flowchart TD 或 sequenceDiagram），并在图下附 2~3 条简明说明。`
+      `请将《${title}》的引用内容整理为结构化会议纪要，包含「背景与议题」「已确认结论」「待办事项（使用 - [ ] 事项 + 时间/负责人 格式，方便一键转提醒）」。`
   },
   {
     id: 'title-tags',
+    taskKind: 'title-tags',
+    category: 'organize',
     label: '起标题/标签',
     subtitle: '推荐标题并一键给笔记打标',
     icon: Tags,
@@ -385,22 +519,39 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
       `请阅读《${title}》的引用内容：1）给出 3 个清晰精准的候选标题；2）给出 3~5 个最贴合的标签，单独一行按「推荐标签：#标签1 #标签2 #标签3」格式输出，方便一键应用。`
   },
   {
-    id: 'review',
-    label: '方案评审',
-    subtitle: '排查边界风险与遗漏项',
-    icon: ShieldCheck,
+    id: 'sequence',
+    taskKind: 'mermaid',
+    category: 'diagram',
+    label: '画时序图',
+    subtitle: '梳理多方交互与接口调用顺序',
+    icon: Workflow,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请作为资深评审专家审阅《${title}》的引用内容，从：1）边界条件与异常分支；2）潜在风险或隐患；3）遗漏项；4）具体可执行的改进建议 四个维度输出简洁评审意见。`
+      `请将《${title}》中的交互流程转为时序图：\n${AI_PROMPTS_ZH['write.sequence']}`
   },
   {
-    id: 'meeting',
-    label: '会议纪要',
-    subtitle: '提炼结论与可执行待办项',
-    icon: ClipboardList,
+    id: 'code-explain',
+    taskKind: 'review',
+    category: 'dev',
+    label: '代码解读优化',
+    subtitle: '分析逻辑、复杂度与边界隐患',
+    icon: Code2,
     requiresNote: true,
     buildPrompt: (title) =>
-      `请将《${title}》的引用内容整理为结构化会议纪要，包含「背景与议题」「已确认结论」「待办事项（使用 - [ ] 事项 + 时间/负责人 格式，方便一键转提醒）」。`
+      `请解读并评审《${title}》中的代码：\n${AI_PROMPTS_ZH['write.code-explain']}`
+  },
+  {
+    id: 'sql-gen',
+    taskKind: 'custom',
+    category: 'dev',
+    label: '自然语言写 SQL',
+    subtitle: '生成规范 SQL 与索引建议',
+    icon: Database,
+    requiresNote: false,
+    buildPrompt: (title) =>
+      title
+        ? `请基于《${title}》的表结构或查询需求编写 SQL：\n${AI_PROMPTS_ZH['write.sql-gen']}`
+        : `${AI_PROMPTS_ZH['write.sql-gen']}\n\n需求：`
   }
 ]
 
@@ -481,6 +632,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [sessionProfileId, setSessionProfileId] = useState<string | null>(null)
   const [sessionModel, setSessionModel] = useState<string | null>(null)
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
+  const [recipeCategory, setRecipeCategory] = useState<QuickRecipeCategory>('all')
+  const [personaId, setPersonaId] = useState<string>('general')
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [includeNoteContext, setIncludeNoteContext] = useState(true)
@@ -1323,6 +1476,23 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         userTask: effectiveTaskText
       })
 
+      const activePersona = AI_PERSONAS_ZH.find((p) => p.id === personaId)
+      if (activePersona?.systemAddon) {
+        const sysIdx = assembledPayload.findIndex((m) => m.role === 'system')
+        if (sysIdx >= 0 && typeof assembledPayload[sysIdx].content === 'string') {
+          assembledPayload = assembledPayload.map((m, idx) =>
+            idx === sysIdx
+              ? { ...m, content: `${m.content}\n\n${activePersona.systemAddon}` }
+              : m
+          )
+        } else {
+          assembledPayload = [
+            { role: 'system', content: activePersona.systemAddon },
+            ...assembledPayload
+          ]
+        }
+      }
+
       let visionDisclosure = ''
       if (options?.imageDataUrl) {
         try {
@@ -1441,6 +1611,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       noteScope,
       onOpenSettings,
       onToast,
+      personaId,
       referencedNotes,
       sessionModel,
       sessionProfileId,
@@ -1621,7 +1792,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         const instruction = `${recipe.label}下方引用材料（保留 Markdown 结构，直接输出结果）：`
         void sendPrompt(instruction, {
           promptLabel: `${recipe.label} · 选中片段（${activeSelection.text.length} 字）`,
-          taskKind: recipe.id,
+          taskKind: recipe.taskKind,
           isolateHistory: true
         })
         return
@@ -1646,7 +1817,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
       void sendPrompt(prompt, {
         promptLabel: `${recipe.label} · 《${note?.title || '当前笔记'}》`,
-        taskKind: recipe.id
+        taskKind: recipe.taskKind
       })
     },
     [activeSelection, includeNoteContext, isNoteLocked, note, onToast, sendPrompt, wideModalOpen]
@@ -1985,6 +2156,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 </FilterChip>
               )}
 
+              <DropdownSelect
+                size="xs"
+                variant="ghost"
+                ariaLabel="切换 AI 专家角色"
+                className="w-auto min-w-[84px]"
+                menuWidthClass="w-44"
+                value={personaId}
+                options={AI_PERSONAS_ZH.map((p) => ({ value: p.id, label: p.label }))}
+                onChange={setPersonaId}
+              />
+
               {note?.isLocked && (
                 <span
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption"
@@ -2298,23 +2480,53 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         {messages.length === 0 ? (
           isConfigured ? (
             <div className="space-y-3 mv-view-enter">
-              <div className="flex items-center justify-between px-0.5">
+              <div className="flex items-center justify-between gap-2 px-0.5">
                 <span className="text-caption font-medium text-tertiary tracking-wide">
-                  常用写作与整理操作
+                  AI 写作与思考能力
                 </span>
-                {conversations.length > 0 && !isWide && (
+                <div className="flex items-center gap-1.5">
                   <Button
                     type="button"
                     size="xs"
-                    variant="link"
-                    onClick={() => setHistoryOpen(true)}
+                    variant="plain"
+                    icon={<Puzzle className="w-3 h-3 text-accent" strokeWidth={1.75} />}
+                    onClick={() => {
+                      void window.api?.openPluginWindow?.('center', {
+                        initialText: '__ai_builder__'
+                      })
+                    }}
                   >
-                    历史对话 ({conversations.length})
+                    AI 造插件
                   </Button>
-                )}
+                  {conversations.length > 0 && !isWide && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="link"
+                      onClick={() => setHistoryOpen(true)}
+                    >
+                      历史 ({conversations.length})
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                {QUICK_RECIPE_CATEGORIES.map((cat) => (
+                  <FilterChip
+                    key={cat.id}
+                    type="button"
+                    active={recipeCategory === cat.id}
+                    onClick={() => setRecipeCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </FilterChip>
+                ))}
               </div>
               <div className={`grid gap-2 mv-stagger ${isWide ? 'grid-cols-4' : 'grid-cols-2'}`}>
-                {QUICK_RECIPES.map((recipe) => {
+                {(recipeCategory === 'all'
+                  ? QUICK_RECIPES.slice(0, 12)
+                  : QUICK_RECIPES.filter((r) => r.category === recipeCategory)
+                ).map((recipe) => {
                   const Icon = recipe.icon
                   return (
                     <button

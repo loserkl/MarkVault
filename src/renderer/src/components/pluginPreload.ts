@@ -96,6 +96,10 @@ export function preloadPluginChunk(pluginId: string, kind?: string | null): void
     trigger(import('./WebToolPluginModal'))
     return
   }
+  if (kind === 'ai-tool') {
+    trigger(import('./AiToolPluginRunnerModal'))
+    return
+  }
   if (kind === 'transform' || kind === 'script') {
     trigger(import('./TransformPluginRunnerModal'))
   }

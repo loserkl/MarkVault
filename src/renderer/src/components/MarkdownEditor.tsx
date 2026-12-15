@@ -539,6 +539,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       translate: 'write.translate',
       table: 'write.to-table',
       flowchart: 'write.flowchart',
+      mindmap: 'write.mindmap',
+      critique: 'write.critique',
+      flashcards: 'write.flashcards',
+      brainstorm: 'write.brainstorm',
       meeting: 'write.meeting',
       weekly: 'write.weekly-report'
     }
@@ -2341,6 +2345,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onViewModeChange={handleViewModeChangeWithScroll}
         onToggleOutline={handleToggleOutline}
         onToggleAiPanel={onToggleAiPanel}
+        onOpenInlineAi={(capId) => {
+          openInlineAiBar(capId)
+        }}
+        onOpenAiPluginBuilder={() => {
+          void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
+        }}
         onOpenPlugin={onOpenPlugin}
         onOpenPluginCenter={onOpenPluginCenter}
         onInstallPluginFromFile={onInstallPluginFromFile}

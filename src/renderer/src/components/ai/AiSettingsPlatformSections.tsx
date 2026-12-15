@@ -223,7 +223,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
   return (
     <div className="space-y-5">
       {/* 1. Quick Start & Local Detection */}
-      <section className="rounded-xl border border-separator bg-window overflow-hidden">
+      <section id="mv-ai-sec-local" className="rounded-xl border border-separator bg-window overflow-hidden">
         <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
@@ -261,7 +261,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
       </section>
 
       {/* 2. Model Routing */}
-      <section className="rounded-xl border border-separator bg-window overflow-hidden">
+      <section id="mv-ai-sec-routing" className="rounded-xl border border-separator bg-window overflow-hidden">
         <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-accent" strokeWidth={1.75} />
@@ -300,7 +300,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
       </section>
 
       {/* 3. Feature Toggles (all default OFF, explicit disclosure) */}
-      <section className="rounded-xl border border-separator bg-window overflow-hidden">
+      <section id="mv-ai-sec-features" className="rounded-xl border border-separator bg-window overflow-hidden">
         <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bot className="w-4 h-4 text-accent" strokeWidth={1.75} />
@@ -493,7 +493,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
       </section>
 
       {/* 4. Privacy & 30-Day Usage */}
-      <section className="rounded-xl border border-separator bg-window overflow-hidden">
+      <section id="mv-ai-sec-privacy" className="rounded-xl border border-separator bg-window overflow-hidden">
         <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Shield className="w-4 h-4 text-accent" strokeWidth={1.75} />
