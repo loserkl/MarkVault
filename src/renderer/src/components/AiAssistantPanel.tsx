@@ -180,7 +180,7 @@ export interface AiAssistantPanelProps {
     markdown: string,
     range: AiSelectionTarget
   ) => AiReplaceOutcome
-  onCreateNoteFromAi: (title: string, markdown: string) => Promise<void>
+  onCreateNoteFromAi: (title: string, markdown: string) => Promise<void | boolean>
   onSelectNote?: (noteId: string, headingText?: string) => void
   onAddTag?: (tagName: string) => void
   isWideDrawer?: boolean
@@ -674,7 +674,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
   const [assistantTask, setAssistantTask] = useState<AssistantTask | null>(null)
-  const closeAssistantTask = useCallback(() => setAssistantTask(null), [])
+  const [inspectingSource, setInspectingSource] = useState(false)
+  const closeAssistantTask = useCallback(() => {
+    setInspectingSource(false)
+    setAssistantTask(null)
+  }, [])
   const [slashQuery, setSlashQuery] = useState('')
   const [slashHighlightIdx, setSlashHighlightIdx] = useState(0)
   const [retryModelMenu, setRetryModelMenu] = useState<{ msgId: string; anchor: HTMLElement } | null>(null)
@@ -1379,6 +1383,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   // Protected note relock enforcement: immediately stop active generation and purge sensitive materials
   useEffect(() => {
     if (!isNoteLocked) return
+    closeAssistantTask()
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) {
       void window.api.abortAiChat(activeReqIdRef.current)
@@ -1394,7 +1399,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     } else {
       setMessages([])
     }
-  }, [isNoteLocked, note?.id, onClearSelectionRequest])
+  }, [closeAssistantTask, isNoteLocked, note?.id, onClearSelectionRequest])
 
   useEffect(() => {
     if (!isNearBottomRef.current) return
@@ -2426,6 +2431,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const renderContextAndAlerts = () => (
     <>
+      {inspectingSource && assistantTask && (
+        <div className="flex items-center px-3 py-1 border-b border-hairline">
+          <Button size="xs" variant="link" onClick={() => setInspectingSource(false)}>
+            {assistantTask === 'research' ? '返回深度研究' : '返回知识整理'}
+          </Button>
+          <IconButton className="ml-auto" size="xs" label="关闭任务" onClick={closeAssistantTask}>
+            <X className="w-3 h-3" />
+          </IconButton>
+        </div>
+      )}
       {/* Only render compact alert strips when strictly relevant — zero cluttered top button rows */}
       {isNoteLocked && (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-warning-soft/50 flex items-center gap-2 text-caption text-warning shrink-0">
@@ -3406,7 +3421,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     const q = slashQuery.trim().toLowerCase()
     const items: Array<{ id: string; label: string; hint: string; run: () => void }> = []
     for (const task of ASSISTANT_TASKS) {
-      items.push({ ...task, run: () => setAssistantTask(task.id) })
+      items.push({ ...task, run: () => { setInspectingSource(false); setAssistantTask(task.id) } })
     }
     if (referencedNotes.length >= 1) {
       items.push({
@@ -3445,6 +3460,19 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       )
       .slice(0, 12)
   }, [customPrompts, handleRecipeClick, handleRunCustomPrompt, referencedNotes.length, sendPrompt, slashQuery])
+
+  const submitComposer = () => {
+    const command = input.trim().toLowerCase()
+    const task = ASSISTANT_TASKS.find((t) => command === '/' + t.id || command === '/' + t.label.toLowerCase())
+    if (task) {
+      setSlashMenuOpen(false)
+      setInput('')
+      setInspectingSource(false)
+      setAssistantTask(task.id)
+      return
+    }
+    void sendPrompt(input)
+  }
 
   const hasCustomOutputPref =
     personaId !== 'general' ||
@@ -3770,7 +3798,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
-                void sendPrompt(input)
+                submitComposer()
               }
             }}
             placeholder={
@@ -3888,7 +3916,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 disabled={(!input.trim() && !pendingImage) || isNoteLocked}
                 aria-label="发送给 AI"
                 className="mv-codex-send-btn"
-                onClick={() => void sendPrompt(input)}
+                onClick={submitComposer}
               >
                 <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
               </Button>
@@ -4200,6 +4228,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       {assistantTask && !isNoteLocked && (
         <React.Suspense fallback={null}>
           <AiTaskSheet
+            key={assistantTask}
+            open={!inspectingSource}
             task={assistantTask}
             config={aiConfig}
             profileId={sessionProfileId ?? undefined}
@@ -4207,7 +4237,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             source={isIncognitoNote ? '' : activeSelection?.text || note?.contentMd || ''}
             onClose={closeAssistantTask}
             onOpenSettings={onOpenSettings}
-            onSelect={onSelectNote}
+            onSelect={onSelectNote && ((id, heading) => {
+              setInspectingSource(true)
+              setWideModalOpen(false)
+              onSelectNote(id, heading)
+            })}
             onCreate={onCreateNoteFromAi}
             onToast={onToast}
           />

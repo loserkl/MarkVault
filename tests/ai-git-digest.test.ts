@@ -89,6 +89,7 @@ describe('Local Git digest', () => {
     expect(git(['status', '--porcelain'])).toBe(status)
     expect((await collectGitDigest([dir], 'yesterday')).commitCount).toBe(3)
     expect((await collectGitDigest([dir], 'today')).commitCount).toBe(1)
+    expect((await collectGitDigest([dir], 'week')).markdown).toMatch(/^# Git 提交周报/)
   })
 
   it('reports skipped roots without exposing paths, secrets or unsafe Markdown', async () => {

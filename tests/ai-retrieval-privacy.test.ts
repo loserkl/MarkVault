@@ -19,7 +19,7 @@ it('ai:retrieve redacts remote queries and renumbers readable citations from a s
       inlineGhost: false, inlineGhostDailyCap: 0, autoTitleTags: false, agentTools: false
     }
   }
-  const ids = ['locked', 'first', 'deleted', 'missing', 'second']
+  const ids = ['locked', 'first', 'deleted', 'missing', 'edited', 'second']
   const handlers = new Map<string, Parameters<RegisterAiIpcDeps['handle']>[1]>()
   const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
     Response.json({ data: [{ index: 0, embedding: [1, 0] }] })
@@ -40,10 +40,11 @@ it('ai:retrieve redacts remote queries and renumbers readable citations from a s
       // Both indexes predate the lock and deletions. Only getNote reflects the current vault.
       searchNotesFts: () => ids.map((id) => ({ id, title: id })),
       getNote: (id) => id === 'missing' ? null : {
-        id, title: id, contentMd: `body-${id}`, isLocked: id === 'locked', isDeleted: id === 'deleted'
+        id, title: id, contentMd: id === 'edited' ? 'new content' : `body-${id}`,
+        isLocked: id === 'locked', isDeleted: id === 'deleted'
       },
-      listUnlockedNoteIds: () => ['first', 'second'],
-      countUnlockedNotes: () => 2,
+      listUnlockedNoteIds: () => ['first', 'second', 'edited'],
+      countUnlockedNotes: () => 3,
       workspaceAdapter: {} as RegisterAiIpcDeps['vault']['workspaceAdapter']
     }
   })
@@ -63,7 +64,12 @@ it('ai:retrieve redacts remote queries and renumbers readable citations from a s
     ])
     expect(result.materialText).toContain('[1] 《first》')
     expect(result.materialText).toContain('[2] 《second》')
-    expect(result.materialText).not.toMatch(/locked|deleted|missing/)
+    expect(result.materialText).not.toMatch(/locked|deleted|missing|body-edited/)
+    const offline: AiRetrieveResult = await handlers.get('ai:retrieve')!({} as IpcMainInvokeEvent, {
+      query, embeddingBaseUrl: ''
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(offline.mode).toBe('fts')
   } finally {
     runtime.onVaultChanged()
     store.close()

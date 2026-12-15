@@ -23,6 +23,15 @@ function citation(noteId: string, snippet: string): AiCitationItem {
 }
 
 describe('Research across notes', () => {
+  it('splits unspaced Chinese questions into useful searches from the original question', () => {
+    const question = '采购退单审批条件'
+    const queries = researchQueries(question)
+    expect(queries[0]).toBe(question)
+    expect(queries.length).toBeGreaterThan(1)
+    expect(queries.length).toBeLessThanOrEqual(4)
+    expect(queries.every((term) => question.includes(term))).toBe(true)
+  })
+
   it('keeps sensitive fields intact so remote redaction sees both the key and its value', async () => {
     const question = 'SQLite 配置 password: ' + 'fixture'.repeat(2) + ' 如何更新'
     const search = vi.fn<Parameters<typeof researchNotes>[1]>(async ({ query }) => ({
@@ -153,7 +162,7 @@ function modelConfig(): AiConfig {
 }
 
 describe('Assistant model selection, collaboration and workflows', () => {
-  const writer: TaskModel = { key: 'a', model: 'writer', profileId: 'a', label: '起草', endpoint: 'A', budget: 1000 }
+  const writer: TaskModel = { key: 'a', model: 'writer', profileId: 'a', label: '起草', endpoint: 'A', baseUrl: 'https://example.invalid', budget: 1000 }
   const reviewer: TaskModel = { ...writer, key: 'b', model: 'critic', profileId: 'b' }
 
   it('excludes embedding and reranking models even when selected in session or tier routes', () => {

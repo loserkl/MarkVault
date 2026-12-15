@@ -226,6 +226,7 @@ export default function App() {
   const [pendingHeadingJump, setPendingHeadingJump] = useState<{
     noteId: string
     heading: string
+    citation?: boolean
     seq: number
   } | null>(null)
   const consumeHeadingJumpCb = useCallback(() => setPendingHeadingJump(null), [])
@@ -782,11 +783,12 @@ export default function App() {
     return false
   }, [])
 
-  const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string; inheritLocked?: boolean }) => {
+  const tryCreateAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string; inheritLocked?: boolean }) => {
     preloadEditor(viewModeRef.current === 'preview' ? 'edit' : viewModeRef.current)
-    if (!(await flushPendingSave())) return
+    if (!(await flushPendingSave())) return false
     const current = selectionRef.current
     const folderId = options.folderId !== undefined ? options.folderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
+    let createdNote = false
     try {
       const wiki = options.wikiTitle ? await window.api.openOrCreateNoteByTitle(options.wikiTitle, folderId) : null
       if (wiki && !wiki.created) {
@@ -799,11 +801,12 @@ export default function App() {
             seq: Date.now()
           })
         }
-        return
+        return true
       }
       const created = wiki?.note ?? (options.copyId
         ? await window.api.duplicateNote(options.copyId)
         : await window.api.createNote({ folderId, title: options.title?.trim() || '无标题笔记', contentMd: options.contentMd ?? '' }))
+      createdNote = true
       const tagNames = new Set(options.tags ?? [])
       if (current.type === 'tag') {
         const tag = (await window.api.listTags()).find((item) => item.id === current.tagId)
@@ -831,8 +834,15 @@ export default function App() {
       const location = created.folderId
       const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== location)
       if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => handleSelectNav(location ? { type: 'folder', folderId: location } : { type: 'all' }) } })
-    } catch (error) { toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` }) }
+    } catch (error) {
+      if (createdNote) toast({ kind: 'warning', message: `笔记已创建，加载失败：${String(error)}` })
+      else toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` })
+    }
+    return createdNote
   }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setViewMode, setActiveNote, setMainView, refreshVaultLists, handleSelectNav, toast])
+  const createAndOpen = useCallback(async (options: Parameters<typeof tryCreateAndOpen>[0]) => {
+    await tryCreateAndOpen(options)
+  }, [tryCreateAndOpen])
   const handleCreateNote = useCallback(
     (folderId?: string | null) =>
       createAndOpen({
@@ -869,13 +879,13 @@ export default function App() {
 
   const handleCreateNoteFromAi = useCallback(
     (title: string, contentMd: string) =>
-      createAndOpen({
+      tryCreateAndOpen({
         title: title.trim() || 'AI 写作整理',
         contentMd,
         inheritLocked: Boolean(activeNoteRef.current?.isLocked),
         message: activeNoteRef.current?.isLocked ? '已另存为受保护新笔记' : '已另存为新笔记'
       }),
-    [createAndOpen]
+    [tryCreateAndOpen]
   )
 
   const [pluginAiHandoff, setPluginAiHandoff] = useState<PluginToAiHandoffPayload | null>(null)
@@ -1233,7 +1243,12 @@ export default function App() {
 
   // Stable sidebar callbacks so React.memo(UnifiedSidebar) never re-renders while typing!
   const handleOpenGlobalSearch = useCallback(() => setSearchOpen(true), [])
-  const handleSelectNoteCb = useCallback((id: string) => void selectNote(id), [selectNote])
+  const handleSelectNoteCb = useCallback((id: string, headingPath?: string) => {
+    void selectNote(id).then((selected) => {
+      if (!selected || !headingPath) return
+      setPendingHeadingJump({ noteId: id, heading: headingPath, citation: true, seq: Date.now() })
+    })
+  }, [selectNote])
   const handleSelectListNote = useCallback((id: string, reuseTab = false) => {
     void (reuseTab ? selectNoteInCurrentTab(id) : selectNote(id)).then((selected) => {
       if (selected && window.innerWidth < 860) setSidebarOpen(false)

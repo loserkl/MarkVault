@@ -20,6 +20,8 @@ import { extractVaultRagKeywords } from '../../shared/aiOutputActions'
 import { getAiCapability } from '../../shared/ai/capabilities'
 import { computeMaterialCharBudget } from '../../shared/ai/tokens'
 import { resolveAiRoute } from '../../shared/ai/routing'
+import { redactSensitiveForAi } from '../../shared/ai/hosts'
+import { RESEARCH_SNIPPET_LIMIT } from '../../shared/ai/research'
 import type { ConfigStore } from '../core/configStore'
 import type { NetworkGuard } from '../core/networkGuard'
 import {
@@ -215,13 +217,28 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
 
   handle('ai:detect-local', async () => detectLocalOllama(aiNetFetch))
   handle('ai:memories', () => listAiMemories(vault.getLocalDir()))
-  handle('ai:validate-sources', (_e, ids: string[]) =>
-    Array.isArray(ids) && ids.length > 0 && ids.length <= 12 && ids.every((id) => {
-      const note = typeof id === 'string' && vault.getNote(id)
-      return Boolean(note && !note.isDeleted && !note.isLocked)
-    })
-  )
   handle('ai:memory-change', (_e, change: MemoryChange) => changeAiMemory(vault.getLocalDir(), change))
+
+  // Rebuild passages from the current vault, masking complete secrets before chunking or truncation.
+  // Cache per operation only. A lock, edit or deletion between preview and generation must take effect.
+  function citationReader(cfg: AiConfig) {
+    const mask = (text: string) => cfg.features?.redactSensitive === false ? text : redactSensitiveForAi(text).text
+    const cache = new Map<string, { title: string; chunks: ReturnType<typeof chunkMarkdownNote> } | null>()
+    return (id: string) => {
+      if (!cache.has(id)) {
+        const note = vault.getNote(id)
+        if (!note || note.isLocked || note.isDeleted) cache.set(id, null)
+        else {
+          const title = mask(note.title)
+          cache.set(id, {
+            title: title.trim() || '无标题笔记',
+            chunks: chunkMarkdownNote(id, title, mask(note.contentMd))
+          })
+        }
+      }
+      return cache.get(id)
+    }
+  }
 
   // ==================== Unified Streaming (`ai:stream-chat` + `ai:run`) ====================
   const startStreamRequest = (
@@ -239,12 +256,15 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       reasoningEffort?: AiReasoningEffort
       enableTools?: boolean
       useMemory?: boolean
+      expectedBaseUrl?: string
+      sources?: AiCitationItem[]
     }
   ) => {
     const cfg = configStore.getAiConfig()
     const cap = params.capability ? getAiCapability(params.capability) : undefined
     const effectiveTier: AiModelTier | undefined = params.tier ?? cap?.tier
     let target
+    let messages: AiChatMessage[]
     try {
       target = resolveAiTarget({
         config: cfg,
@@ -254,6 +274,25 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
         model: params.model,
         temperature: params.temperature
       })
+      if (params.surface === 'assistant-task') {
+        if (params.expectedBaseUrl !== target.baseUrl || (params.profileId ?? 'default') !== target.profileId) {
+          throw new Error('模型配置已变更，请重新选择模型')
+        }
+        if (params.capability === 'kb.research') {
+          const sources = params.sources
+          const read = citationReader(cfg)
+          if (!Array.isArray(sources) || !sources.length || sources.length > 12 || !sources.every((item) => {
+            const note = read(item.noteId)
+            return note && note.title === item.noteTitle && note.chunks.some((chunk) =>
+              chunk.headingPath === item.headingPath && chunk.text.slice(0, RESEARCH_SNIPPET_LIMIT) === item.snippet)
+          })) throw new Error('来源已修改、锁定或删除，请重新检索')
+        }
+      }
+      const preferences = params.surface === 'panel' && params.capability === 'write.chat' &&
+        params.useMemory === true && !params.enableTools
+        ? memoryContext(vault.getLocalDir(), target.baseUrl)
+        : ''
+      messages = mergeConfiguredSystemPrompt(params.messages, [target.systemPrompt, preferences].filter(Boolean).join('\n\n'))
     } catch (err) {
       const errEvt: AiStreamEvent = {
         requestId: params.requestId,
@@ -281,10 +320,6 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     sender.once('destroyed', abortOnSenderGone)
     sender.once('did-start-navigation', abortOnSenderGone)
 
-    const preferences = params.surface === 'panel' && params.useMemory && !params.enableTools
-      ? memoryContext(vault.getLocalDir(), target.baseUrl)
-      : ''
-    const messages = mergeConfiguredSystemPrompt(params.messages, [target.systemPrompt, preferences].filter(Boolean).join('\n\n'))
     const startedAt = Date.now()
     let fullReasoning = ''
     let latestUsage: AiTokenUsage | undefined
@@ -503,6 +538,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       _e,
       params: {
         query: string
+        embeddingBaseUrl?: string
         excludeNoteIds?: string[]
         maxChars?: number
         topK?: number
@@ -526,6 +562,8 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
         .filter((h) => !h.isLocked && !excluded.has(h.id))
 
       const readStore = cfg.features?.semanticIndex ? indexManager.getReadStore() : null
+      const read = citationReader(cfg)
+      const vaultDir = vault.getLocalDir()
       let items: AiCitationItem[] = []
       let mode: 'hybrid' | 'fts' = 'fts'
 
@@ -539,6 +577,9 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
             tier: 'embedding'
           })
           embModel = embTarget.model
+          if (params.embeddingBaseUrl !== undefined && params.embeddingBaseUrl !== embTarget.baseUrl) {
+            throw new Error('检索模型已变更，改用本地全文检索')
+          }
           const vecs = await embedAiTexts({
             target: embTarget,
             texts: [query],
@@ -555,6 +596,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           // Graceful fallback to FTS-only chunks
         }
 
+        if (vault.getLocalDir() !== vaultDir) throw new Error('笔记库已切换，请重新检索')
         const hybridHits = readStore.searchHybrid({
           queryVector,
           model: embModel,
@@ -564,22 +606,17 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
         })
 
         // Index entries can outlive a lock, deletion or sync. Validate before returning any text.
-        const titleById = new Map<string, string | null>()
         for (const hit of hybridHits) {
           const id = hit.chunk.note_id
-          if (!titleById.has(id)) {
-            const note = vault.getNote(id)
-            const readable = note && !note.isLocked && !note.isDeleted
-            titleById.set(id, readable ? note.title.trim() || '无标题笔记' : null)
-          }
-          const title = titleById.get(id)
-          if (!title) continue
+          const note = read(id)
+          const chunk = note?.chunks.find((ch) => ch.contentHash === hit.chunk.content_hash)
+          if (!note || !chunk) continue
           items.push({
             index: items.length + 1,
             noteId: id,
-            noteTitle: title,
-            headingPath: hit.chunk.heading_path,
-            snippet: hit.chunk.text,
+            noteTitle: note.title,
+            headingPath: chunk.headingPath,
+            snippet: chunk.text,
             score: hit.score,
             source: hit.source
           })
@@ -593,10 +630,9 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           .split(/\s+/)
           .filter((t) => t.length >= 1)
         for (const hit of ftsHits.slice(0, 5)) {
-          const note = vault.getNote(hit.id)
-          if (!note || note.isLocked || note.isDeleted || !note.contentMd.trim()) continue
-          const chunks = chunkMarkdownNote(note.id, note.title, note.contentMd)
-          const scored = chunks
+          const note = read(hit.id)
+          if (!note) continue
+          const scored = note.chunks
             .map((ch) => {
               const lower = `${ch.headingPath}\n${ch.text}`.toLowerCase()
               let score = 0
@@ -609,8 +645,8 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           for (const best of scored.slice(0, 2)) {
             items.push({
               index: items.length + 1,
-              noteId: note.id,
-              noteTitle: note.title.trim() || '无标题笔记',
+              noteId: hit.id,
+              noteTitle: note.title,
               headingPath: best.ch.headingPath,
               snippet: best.ch.text,
               score: best.score,
@@ -715,22 +751,20 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     clearAiConversationsDb(vault.getLocalDir(), noteId)
   )
 
+  function invalidateContext() {
+    for (const ctrl of activeAiStreams.values()) ctrl.abort()
+    activeAiStreams.clear()
+    sendToAllWindows('ai:context-invalidated', undefined)
+  }
+
   return {
     indexManager,
-    abortAllStreamsForNoteLock: () => {
-      for (const ctrl of activeAiStreams.values()) {
-        try {
-          ctrl.abort()
-        } catch {
-          // ignore
-        }
-      }
-      activeAiStreams.clear()
-    },
+    abortAllStreamsForNoteLock: invalidateContext,
     onMemoryTrim: () => {
       indexManager.releaseIdleResources()
     },
     onVaultChanged: () => {
+      invalidateContext()
       indexManager.resetForVaultChange()
     }
   }

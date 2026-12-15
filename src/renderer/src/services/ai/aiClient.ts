@@ -1,6 +1,7 @@
 import type {
   AiActionPlan,
   AiChatMessage,
+  AiCitationItem,
   AiConfig,
   AiContentPart,
   AiIndexStatus,
@@ -104,6 +105,8 @@ export function isAiConfigured(cfg: AiConfig | null | undefined): boolean {
 
 export interface RunAiStreamOptions {
   messages: AiChatMessage[]
+  expectedBaseUrl?: string
+  sources?: AiCitationItem[]
   capability?: string
   surface?: string
   tier?: AiModelTier
@@ -173,6 +176,8 @@ export function runAiStream(options: RunAiStreamOptions): RunningAiStreamHandle 
     void starter({
       requestId,
       messages: options.messages,
+      expectedBaseUrl: options.expectedBaseUrl,
+      sources: options.sources,
       capability: options.capability,
       surface: options.surface,
       tier: options.tier,
@@ -223,6 +228,7 @@ export async function runAiJob<T = Record<string, unknown>>(params: {
 
 export async function retrieveAiKnowledge(params: {
   query: string
+  embeddingBaseUrl?: string
   excludeNoteIds?: string[]
   maxChars?: number
   topK?: number

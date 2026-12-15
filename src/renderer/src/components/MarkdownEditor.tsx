@@ -196,13 +196,13 @@ interface MarkdownEditorProps {
   onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
   onExportSqliteBackup: () => void
-  onSelectNote: (noteId: string) => void
+  onSelectNote: (noteId: string, headingPath?: string) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
   showAiPanel?: boolean
   onToggleAiPanel?: () => void
   onOpenAiPanel?: () => void
   onOpenAiSettings?: () => void
-  onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
+  onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void | boolean>
   pluginAiHandoff?: PluginToAiHandoffPayload | null
   onClearPluginAiHandoff?: () => void
   externalAiPromptRequest?: {
@@ -224,7 +224,7 @@ interface MarkdownEditorProps {
   tabsBar?: React.ReactNode
   focusTrigger?: number
   titleFocusTrigger?: number
-  pendingHeadingJump?: { noteId: string; heading: string; seq: number } | null
+  pendingHeadingJump?: { noteId: string; heading: string; citation?: boolean; seq: number } | null
   onConsumeHeadingJump?: () => void
 }
 
@@ -1123,7 +1123,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [headings, isRichMode, viewMode]
   )
 
-  // Execute cross-note section WikiLink jump once the target note is loaded and rendered
+  // Jump to a wiki link or AI citation once the target note is loaded and rendered.
   useEffect(() => {
     if (!pendingHeadingJump || !note || note.id !== pendingHeadingJump.noteId) return
     if (note.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked)) {
@@ -1133,7 +1133,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     }
     const candidateHeadings =
       headings.length > 0 ? headings : extractHeadingsFromMarkdown(note.contentMd)
-    const idx = findMatchingHeadingIndex(candidateHeadings, pendingHeadingJump.heading)
+    const { heading, citation } = pendingHeadingJump
+    let idx = -1
+    if (citation) {
+      // Match the entire path before falling back to the leaf for repeated section names.
+      const stack: TocHeading[] = []
+      idx = candidateHeadings.findIndex((h) => {
+        while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop()
+        stack.push(h)
+        return stack.map((item) => item.text).join(' › ') === heading
+      })
+      if (idx < 0 && (heading === note.title || heading === '正文')) {
+        onConsumeHeadingJump?.()
+        return
+      }
+    }
+    if (idx < 0) idx = findMatchingHeadingIndex(candidateHeadings, citation ? heading.split('›').pop()!.trim() : heading)
     if (idx < 0) {
       onToast(`已打开「${note.title}」，但未找到章节「${pendingHeadingJump.heading}」`, 'info')
       onConsumeHeadingJump?.()
@@ -1299,9 +1314,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [onOpenAiSettings])
 
   const handleCreateNoteFromAiCb = useCallback(
-    async (title: string, md: string) => {
-      await onCreateNoteFromAi?.(title, md)
-    },
+    async (title: string, md: string) => onCreateNoteFromAi ? onCreateNoteFromAi(title, md) : false,
     [onCreateNoteFromAi]
   )
 
@@ -1904,14 +1917,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onAppendToNote={handleAppendMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi}
                   onCreateNoteFromAi={handleCreateNoteFromAiCb}
-                  onSelectNote={(targetNoteId, headingText) => {
-                    onSelectNote(targetNoteId)
-                    if (headingText && targetNoteId === note?.id) {
-                      const leaf = headingText.split('›').pop()?.trim().toLowerCase() || ''
-                      const hIdx = headings.findIndex((h) => h.text.trim().toLowerCase().includes(leaf))
-                      if (hIdx >= 0) handleJumpHeading(headings[hIdx], hIdx)
-                    }
-                  }}
+                  onSelectNote={onSelectNote}
                   onAddTag={note ? handleAiAddTagCur : undefined}
                   isWideDrawer={outlineWidth >= 480}
                   onToggleDrawerWidth={() => {

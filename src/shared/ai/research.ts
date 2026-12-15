@@ -2,6 +2,8 @@ import type { AiCitationItem, AiRetrieveResult } from '../types'
 import { extractVaultRagKeywords } from '../aiOutputActions'
 import { redactSensitiveForAi } from './hosts'
 
+export const RESEARCH_SNIPPET_LIMIT = 950
+
 type Search = (params: { query: string; topK: number; maxChars: number; excludeNoteIds: string[] }) => Promise<AiRetrieveResult>
 
 // Split only the user's own question. Never leak a retrieved title or excerpt into a follow-up query.
@@ -10,8 +12,14 @@ export function researchQueries(question: string): string[] {
   if (!query) return []
   if (redactSensitiveForAi(query).redactedCount) return [query]
   const parts = extractVaultRagKeywords(query)
-    .split(/(?:\s+|以及|相比|和|与|跟|对比|之间|有什么|区别|差异|如何|有哪些|为什么|是否)/u)
+    .split(/(?:\s+|以及|相比|和|与|跟|的|对比|之间|有什么|区别|差异|如何|有哪些|为什么|是否)/u)
     .filter((part) => part.length >= 2 && part.length <= 45)
+  if (parts.length <= 1 && /[\p{Script=Han}]{5}/u.test(query)) {
+    const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+    for (const word of segmenter.segment(parts[0] || query.slice(0, 80))) {
+      if (word.isWordLike && word.segment.length >= 2) parts.push(word.segment)
+    }
+  }
   return [...new Set([query, ...parts])].slice(0, 4)
 }
 
@@ -35,7 +43,7 @@ export async function researchNotes(question: string, search: Search, signal: Ab
   }
   // Give each note one slot before allocating a second passage to any source.
   return [0, 1].flatMap((i) => [...byNote.values()].map((group) => group[i]).filter(Boolean))
-    .slice(0, 12).map((item, i) => ({ ...item, index: i + 1, snippet: item.snippet.slice(0, 950) }))
+    .slice(0, 12).map((item, i) => ({ ...item, index: i + 1, snippet: item.snippet.slice(0, RESEARCH_SNIPPET_LIMIT) }))
 }
 
 export function buildResearchPrompt(question: string, items: AiCitationItem[]): string {

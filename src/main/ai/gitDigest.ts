@@ -203,7 +203,7 @@ export async function collectGitDigest(roots: string[], period: GitDigestPeriod)
   }
   if (digest.commitCount > shown) warnings.push(`明细仅展示 ${shown} 条，汇总包含所有已统计提交。`)
   digest.markdown = [
-    '# Git 提交日报', '',
+    period === 'week' ? '# Git 提交周报' : '# Git 提交日报', '',
     `${timeLabel(startAt)} 至 ${timeLabel(endAt)}（本机时间）`, '',
     `共发现 ${dirs.length} 个仓库，${digest.activeRepositoryCount} 个仓库有开发提交，合计 **${digest.commitCount} 次**。`,
     `文件变更共 ${digest.changedFiles} 次，新增 ${digest.additions} 行，删除 ${digest.deletions} 行。`,

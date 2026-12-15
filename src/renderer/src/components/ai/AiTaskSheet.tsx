@@ -16,6 +16,7 @@ import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { AiCitationsBar } from './AiCitationsBar'
 
 interface Props {
+  open: boolean
   task: AssistantTask
   config: AiConfig | null
   profileId?: string
@@ -23,7 +24,7 @@ interface Props {
   source: string
   onClose: () => void
   onOpenSettings: () => void
-  onCreate: (title: string, markdown: string) => Promise<void>
+  onCreate: (title: string, markdown: string) => Promise<void | boolean>
   onSelect?: (id: string, heading?: string) => void
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -34,8 +35,8 @@ const periods: Array<{ value: GitDigestPeriod; label: string }> = [
 ]
 
 const readImage = (file: File) => new Promise<string>((resolve, reject) => {
-  if (file.size > 12 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/i.test(file.type)) {
-    reject(new Error('请选择不超过 12 MB 的 PNG、JPEG 或 WebP 图片'))
+  if (file.size > 10 * 1024 * 1024 || !/^image\/(png|jpeg)$/i.test(file.type)) {
+    reject(new Error('请选择不超过 10 MB 的 PNG 或 JPEG 图片'))
     return
   }
   const reader = new FileReader()
@@ -70,13 +71,14 @@ function FilingResults({ report, open }: { report: OrganizationReport; open: (id
   )
 }
 
-export default function AiTaskSheet({ task, config, profileId, model, source, onClose, onOpenSettings, onCreate, onSelect, onToast }: Props) {
+export default function AiTaskSheet({ open, task, config, profileId, model, source, onClose, onOpenSettings, onCreate, onSelect, onToast }: Props) {
   const spec = ASSISTANT_TASKS.find((entry) => entry.id === task)!
   const models = useMemo(() => config ? taskModels(config, profileId, model) : null, [config, profileId, model])
   const [primaryId, setPrimary] = useState('')
   const [secondId, setSecond] = useState('')
   const primary = models?.all.find((m) => m.key === primaryId) ?? models?.first
-  const reviewer = models?.all.find((m) => m.key === secondId) ?? models?.second
+  const reviewer = [models?.all.find((m) => m.key === secondId), models?.second, ...(models?.all ?? [])]
+    .find((m) => m && m.key !== primary?.key)
   const choices = models?.all.map((m) => ({ value: m.key, label: m.label, hint: m.endpoint })) ?? []
   const [period, setPeriod] = useState<GitDigestPeriod>(() => new Date().getHours() < 6 ? 'afternoon' : 'today')
   const [report, setReport] = useState<GitDigest | null>(null)
@@ -102,10 +104,17 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
   const canEmbed = embedding && (!config?.features?.localOnly || embedding.isLocal)
   const close = useCallback(() => { active.current?.abort(); onClose() }, [onClose])
   useEffect(() => {
-    const offVault = window.api.onVaultReloaded(close)
-    const offLock = window.api.onLockStateChanged(close)
-    return () => { active.current?.abort(); offVault(); offLock() }
+    const unsubscribe = window.api.onAiContextInvalidated(close)
+    return () => { active.current?.abort(); unsubscribe() }
   }, [close])
+  useEffect(() => window.api.onVaultReloaded((change) => {
+    if (change && citations.some((item) => change.changedNoteIds.includes(item.noteId))) {
+      active.current?.abort()
+      setCitations([])
+      setAnswer('')
+      setError('引用的笔记已变更，请重新检索')
+    }
+  }), [citations])
 
   function clearResult() {
     setAnswer('')
@@ -157,7 +166,9 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
       clearResult()
       setCitations([])
       setOmitted(new Set())
-      const hits = await researchNotes(query, aiClient.retrieveKnowledge, signal)
+      const hits = await researchNotes(query, (params) => aiClient.retrieveKnowledge({
+        ...params, embeddingBaseUrl: canEmbed ? embedding.baseUrl : ''
+      }), signal)
       signal.throwIfAborted()
       if (!hits.length) throw new Error('未找到可用的来源，请缩短问题或换用关键词')
       setCitations(hits)
@@ -168,7 +179,9 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
     void perform('正在本机识别图片', async (signal) => {
       const image = await readImage(file)
       signal.throwIfAborted()
-      const result = await window.api.workbenchOcr(image, 'auto')
+      const cancel = () => void window.api.cancelWorkbenchJob().catch(() => {})
+      signal.addEventListener('abort', cancel, { once: true })
+      const result = await window.api.recognizeAiImage(image).finally(() => signal.removeEventListener('abort', cancel))
       signal.throwIfAborted()
       const text = result.text.trim() || result.table.trim()
       if (!text) throw new Error('图片中未识别出文字')
@@ -197,10 +210,8 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
         })
         setAnswer(result)
       } else if (isResearch) {
-        const valid = await window.api.validateAiSources([...new Set(selected.map((hit) => hit.noteId))])
-        if (!valid) throw new Error('有来源已锁定或删除，请重新检索')
         const result = await run({
-          label: '交叉核对来源', capability: 'kb.research', target: primary,
+          label: '交叉核对来源', capability: 'kb.research', target: primary, sources: selected,
           instruction: '根据问题和引用材料生成一份可追溯的研究报告。',
           material: buildResearchPrompt(query, selected)
         })
@@ -222,11 +233,11 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
   const available = isGit ? Boolean(report?.commitCount) : isResearch ? Boolean(selected.length) : Boolean(query.trim())
   const result = answer || report?.markdown || ''
   const openNote = (id: string, heading?: string) => {
-    if (onSelect) { close(); onSelect(id, heading) }
+    if (!busy) onSelect?.(id, heading)
   }
 
   return (
-    <Sheet open size={task === 'memory' ? 'md' : 'lg'} heightClass="h-[min(76vh,720px)]"
+    <Sheet open={open} size={task === 'memory' ? 'md' : 'lg'} heightClass="h-[min(76vh,720px)]"
       title={spec.label} subtitle={spec.hint} onClose={close} icon={<Sparkles className="w-4 h-4 text-accent" />}
       footer={<>
         {busy && <span role="status" className="mr-auto text-caption text-secondary truncate">{working}</span>}
@@ -237,8 +248,7 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
               onToast('已复制', 'success')
             })}>复制</Button>
             <Button size="sm" variant="secondary" onClick={() => void perform('新建笔记', async () => {
-              await onCreate(title, result)
-              close()
+              if ((await onCreate(title, result)) !== false) close()
             })}>存为笔记</Button>
           </>}
           {usesModel && !primary && <Button size="sm" onClick={() => { close(); onOpenSettings() }}>配置模型</Button>}
@@ -297,7 +307,7 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
               setQuery((prev) => [prev, source].filter(Boolean).join('\n\n'))
             }}>附加选区或当前正文</Button>}
             {isFlow && <>
-              <input hidden type="file" ref={imagePicker} accept="image/png,image/jpeg,image/webp" onChange={(e) => {
+              <input hidden type="file" ref={imagePicker} accept="image/png,image/jpeg" onChange={(e) => {
                 const image = e.target.files?.[0]
                 if (image) extract(image)
                 e.currentTarget.value = ''
@@ -322,6 +332,7 @@ export default function AiTaskSheet({ task, config, profileId, model, source, on
                 <details className="flex-1 min-w-0 text-footnote">
                   <summary className="cursor-pointer text-primary break-words">{hit.noteTitle} · {hit.headingPath}</summary>
                   <p className="whitespace-pre-wrap break-words text-caption text-secondary select-text mt-2">{hit.snippet}</p>
+                  <Button variant="link" size="xs" disabled={busy} onClick={() => openNote(hit.noteId, hit.headingPath)}>查看原文</Button>
                 </details>
               </div>
             ))}

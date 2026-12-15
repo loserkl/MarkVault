@@ -5845,6 +5845,7 @@ function registerIpcHandlers(): void {
   handle('lock:relock-session', () => {
     const db = requireDb()
     lockSessionUnlocked = false
+    aiRuntime?.abortAllStreamsForNoteLock()
     const status = db.getLockStatus(false)
     broadcastLockState()
     return status
@@ -6809,8 +6810,9 @@ function registerIpcHandlers(): void {
   const guardedAiFetch = networkGuard.wrapFetch('ai', (input, init) =>
     net.fetch(typeof input === 'string' ? input : input.toString(), init)
   )
+  // Never forward AI payloads, including loopback-only preferences, through HTTP redirects.
   const aiNetFetch = (input: string, init?: RequestInit): Promise<Response> =>
-    guardedAiFetch(input, init)
+    guardedAiFetch(input, init?.body ? { ...init, redirect: 'error' } : init)
 
   handle('ai:organize', async () => {
     const db = activeDb
@@ -7356,13 +7358,11 @@ function registerIpcHandlers(): void {
     if (!entry || entry.hidden || !ids.includes(entry.pluginId) || !pluginStore.isPluginEnabled(entry.pluginId)) throw new Error('此工具当前不可用')
     return entry.pluginId
   }
-  const runWorkbenchJob = async <T>(
+  const runWindowJob = async <T>(
     sender: Electron.WebContents,
-    ids: string[],
     work: (signal: AbortSignal) => Promise<T>,
     timeoutMs = 60_000
   ) => {
-    requireWorkbench(sender, ids)
     cancelWorkbenchJob(sender.id)
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(new Error('操作超时')), timeoutMs)
@@ -7373,6 +7373,15 @@ function registerIpcHandlers(): void {
       clearTimeout(timeout)
       if (workbenchJobs.get(sender.id) === controller) workbenchJobs.delete(sender.id)
     }
+  }
+  const runWorkbenchJob = <T>(
+    sender: Electron.WebContents,
+    ids: string[],
+    work: (signal: AbortSignal) => Promise<T>,
+    timeoutMs?: number
+  ) => {
+    requireWorkbench(sender, ids)
+    return runWindowJob(sender, work, timeoutMs)
   }
   const requireWifiWindow = (sender: Electron.WebContents) => {
     const entry = findStandalonePluginEntryBySender(sender)
@@ -7727,11 +7736,19 @@ function registerIpcHandlers(): void {
       return sendWorkbenchRequest(input, signal)
     })
   )
-  handle('workbench:ocr', (e, dataUrl: string, language: 'auto' | 'zh' | 'en') =>
-    runWorkbenchJob(e.sender, ['builtin.ocr-tool'], async (signal) => {
+  const recognizeImage = (dataUrl: string, language: 'auto' | 'zh' | 'en') =>
+    async (signal: AbortSignal) => {
       const { recognizeWorkbenchImage } = await import('./plugins/workbenchService')
       return recognizeWorkbenchImage(dataUrl, language, app.getAppPath(), app.isPackaged ? process.resourcesPath : null, signal)
-    })
+    }
+  handle('ai:ocr', (e, dataUrl: string) => {
+    if (!mainWindow || mainWindow.isDestroyed() || e.sender !== mainWindow.webContents) {
+      throw new Error('请在主窗口使用图片识别')
+    }
+    return runWindowJob(e.sender, recognizeImage(dataUrl, 'auto'))
+  })
+  handle('workbench:ocr', (e, dataUrl: string, language: 'auto' | 'zh' | 'en') =>
+    runWorkbenchJob(e.sender, ['builtin.ocr-tool'], recognizeImage(dataUrl, language))
   )
   handle('workbench:ocr-cache-put', (e, key: string, dataUrl: string) => {
     requireWorkbench(e.sender, ['builtin.ocr-tool'])

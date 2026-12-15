@@ -13,6 +13,7 @@ import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../share
 import type {
   AiActionPlan,
   AiChatMessage,
+  AiCitationItem,
   AiConfig,
   AiConfigUpdate,
   AiExtensionSnapshot,
@@ -654,8 +655,13 @@ export const api = {
   // Universal AI Assistant (Multi-Profile OpenAI / Responses / Claude / Ollama + Local History)
   getAiConfig: (): Promise<AiConfig> => ipcRenderer.invoke('ai:get-config'),
   listAiMemories: (): Promise<AiMemory[]> => ipcRenderer.invoke('ai:memories'),
+  recognizeAiImage: (dataUrl: string): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('ai:ocr', dataUrl),
   organizeAiNotes: (): Promise<OrganizationReport> => ipcRenderer.invoke('ai:organize'),
-  validateAiSources: (ids: string[]): Promise<boolean> => ipcRenderer.invoke('ai:validate-sources', ids),
+  onAiContextInvalidated: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('ai:context-invalidated', handler)
+    return () => ipcRenderer.removeListener('ai:context-invalidated', handler)
+  },
   changeAiMemory: (change: MemoryChange): Promise<AiMemory[]> => ipcRenderer.invoke('ai:memory-change', change),
   collectGitDigest: (period: GitDigestPeriod, chooseFolders = false): Promise<GitDigest | null> =>
     ipcRenderer.invoke('ai:git-digest', period, chooseFolders),
@@ -699,6 +705,8 @@ export const api = {
     ipcRenderer.invoke('ai:stream-chat', params),
   runAiStream: (params: {
     useMemory?: boolean
+    expectedBaseUrl?: string
+    sources?: AiCitationItem[]
     requestId: string
     messages: AiChatMessage[]
     temperature?: number
@@ -727,6 +735,7 @@ export const api = {
   > => ipcRenderer.invoke('ai:job', params),
   retrieveAiKnowledge: (params: {
     query: string
+    embeddingBaseUrl?: string
     excludeNoteIds?: string[]
     maxChars?: number
     topK?: number
