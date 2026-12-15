@@ -1069,6 +1069,29 @@ export default function App() {
     [handleDispatchExternalAi, toast]
   )
 
+  const handleOpenAiHubOverview = useCallback(() => handleOpenAiHub('overview'), [handleOpenAiHub])
+
+  const handleAskMyNotesFromHome = useCallback(
+    (q: string) =>
+      handleDispatchExternalAi({
+        prompt: q,
+        label: `问知识库：${q.slice(0, 24)}`,
+        enableKb: true,
+        capabilityId: 'kb.ask'
+      }),
+    [handleDispatchExternalAi]
+  )
+
+  const handleAiDailyReviewFromHome = useCallback(
+    () => void handleAiDailySummary('review'),
+    [handleAiDailySummary]
+  )
+
+  const handleAiWeeklyReportFromHome = useCallback(
+    () => void handleAiDailySummary('weekly'),
+    [handleAiDailySummary]
+  )
+
   useEffect(() => {
     const onVisionAsk = (ev: Event) => {
       const detail = (ev as CustomEvent<{ imageDataUrl: string; prompt: string; label?: string; capabilityId?: string }>).detail
@@ -3697,7 +3720,7 @@ export default function App() {
           homeActive={homeActive && !aiHubOpen}
           onOpenHome={handleOpenHome}
           aiHubActive={aiHubOpen}
-          onOpenAiHub={() => handleOpenAiHub('overview')}
+          onOpenAiHub={handleOpenAiHubOverview}
           notesLoading={notesLoading}
           loadedSelection={loadedSelection}
           loadedFilter={loadedFilter}
@@ -3790,16 +3813,9 @@ export default function App() {
               onOpenAi={handleOpenAiPanel}
               onOpenAiHub={handleOpenAiHub}
               aiConfigured={aiConfigured}
-              onAskMyNotes={(q) =>
-                handleDispatchExternalAi({
-                  prompt: q,
-                  label: `问知识库：${q.slice(0, 24)}`,
-                  enableKb: true,
-                  capabilityId: 'kb.ask'
-                })
-              }
-              onAiDailyReview={() => void handleAiDailySummary('review')}
-              onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
+              onAskMyNotes={handleAskMyNotesFromHome}
+              onAiDailyReview={handleAiDailyReviewFromHome}
+              onAiWeeklyReport={handleAiWeeklyReportFromHome}
               plugins={plugins}
               pluginsLoading={!pluginsLoaded}
               pluginActions={pluginActions}

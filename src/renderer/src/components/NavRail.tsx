@@ -410,34 +410,36 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                             <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                           )}
                         </button>
-                        <span className="group-hover:hidden group-focus-within:hidden px-1.5 py-0.5 rounded-full bg-subtle text-caption tabular-nums text-secondary leading-none shrink-0">
-                          {tag.noteCount ?? 0}
-                        </span>
-                        <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
-                          {onRenameTag && (
-                            <IconButton size="xs"
+                        <div className="relative flex items-center justify-end shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-full bg-subtle text-caption tabular-nums text-secondary leading-none transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
+                            {tag.noteCount ?? 0}
+                          </span>
+                          <div className="absolute right-0 flex items-center gap-0.5 opacity-0 pointer-events-none transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                            {onRenameTag && (
+                              <IconButton size="xs"
+                                type="button"
+                                label={`重命名标签 ${tag.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setRenamingTagId(tag.id)
+                                  setRenameTagText(tag.name)
+                                }}
+                              >
+                                <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                              </IconButton>
+                            )}
+                            <IconButton size="xs" danger
                               type="button"
-                              label={`重命名标签 ${tag.name}`}
+                              label={`删除标签 ${tag.name}`}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                setRenamingTagId(tag.id)
-                                setRenameTagText(tag.name)
+                                setTagMenuOpen(false)
+                                void onDeleteTag(tag.id)
                               }}
                             >
-                              <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                              <Trash2 className="w-3 h-3" strokeWidth={1.75} />
                             </IconButton>
-                          )}
-                          <IconButton size="xs" danger
-                            type="button"
-                            label={`删除标签 ${tag.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setTagMenuOpen(false)
-                              void onDeleteTag(tag.id)
-                            }}
-                          >
-                            <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                          </IconButton>
+                          </div>
                         </div>
                       </div>
                     )

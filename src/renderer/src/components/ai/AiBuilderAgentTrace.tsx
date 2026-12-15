@@ -1,9 +1,8 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   Braces,
   Check,
-  ChevronDown,
   ChevronRight,
   Code2,
   Copy,
@@ -18,6 +17,7 @@ interface AiBuilderAgentTraceProps {
   streaming: boolean
   reasoning?: string
   elapsedMs?: number
+  streamStartAt?: number | null
   continuationHop?: number
   parsedOk?: boolean
   parsedName?: string
@@ -36,6 +36,7 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
     streaming,
     reasoning,
     elapsedMs,
+    streamStartAt,
     continuationHop = 0,
     parsedOk,
     parsedName,
@@ -45,6 +46,21 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
     onInspectConfig,
     onCopySuccess
   }) => {
+    const [liveElapsedMs, setLiveElapsedMs] = useState(0)
+    useEffect(() => {
+      if (!streaming || !streamStartAt) {
+        setLiveElapsedMs(0)
+        return
+      }
+      setLiveElapsedMs(Math.max(0, Date.now() - streamStartAt))
+      const timer = window.setInterval(() => {
+        setLiveElapsedMs(Math.max(0, Date.now() - streamStartAt))
+      }, 250)
+      return () => window.clearInterval(timer)
+    }, [streaming, streamStartAt])
+
+    const effectiveElapsedMs = streaming && streamStartAt ? liveElapsedMs : elapsedMs
+
     const trace = useMemo(
       () =>
         extractBuilderTrace({
@@ -55,9 +71,18 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
           parsedOk,
           parsedName,
           parseError,
-          elapsedMs
+          elapsedMs: effectiveElapsedMs
         }),
-      [continuationHop, elapsedMs, parseError, parsedName, parsedOk, raw, reasoning, streaming]
+      [
+        continuationHop,
+        effectiveElapsedMs,
+        parseError,
+        parsedName,
+        parsedOk,
+        raw,
+        reasoning,
+        streaming
+      ]
     )
 
     const [stepsOverride, setStepsOverride] = useState<boolean | null>(null)
@@ -107,52 +132,54 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
               <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
             )}
             <span className="truncate">{trace.activeSummary}</span>
-            {stepsExpanded ? (
-              <ChevronDown className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-            )}
+            <ChevronRight
+              className="mv-chevron w-3.5 h-3.5 text-tertiary shrink-0"
+              data-open={stepsExpanded ? 'true' : undefined}
+              strokeWidth={1.75}
+            />
           </button>
 
-          {stepsExpanded && (
-            <div className="border-l border-hairline ml-1.5 pl-3 py-0.5 space-y-1">
-              {trace.steps.map((step) => (
-                <div
-                  key={step.id}
-                  className="flex items-baseline gap-2 text-caption leading-snug min-w-0"
-                >
-                  <span className="inline-flex items-center justify-center w-3 h-3 shrink-0 translate-y-px">
-                    {step.status === 'running' ? (
-                      <span
-                        aria-hidden="true"
-                        className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot"
-                      />
-                    ) : step.status === 'error' ? (
-                      <AlertCircle className="w-3 h-3 text-danger" strokeWidth={1.75} />
-                    ) : (
-                      <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                    )}
-                  </span>
-                  <span
-                    className={`shrink-0 ${
-                      step.status === 'running'
-                        ? 'text-primary font-medium'
-                        : step.status === 'error'
-                          ? 'text-danger font-medium'
-                          : 'text-secondary'
-                    }`}
+          <div className="mv-accordion" data-open={stepsExpanded ? 'true' : 'false'}>
+            <div className="mv-accordion-inner">
+              <div className="border-l border-hairline ml-1.5 pl-3 py-0.5 space-y-1">
+                {trace.steps.map((step) => (
+                  <div
+                    key={step.id}
+                    className="flex items-baseline gap-2 text-caption leading-snug min-w-0"
                   >
-                    {step.label}
-                  </span>
-                  {step.detail && (
-                    <span className="text-micro font-mono text-tertiary truncate">
-                      {step.detail}
+                    <span className="inline-flex items-center justify-center w-3 h-3 shrink-0 translate-y-px">
+                      {step.status === 'running' ? (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot"
+                        />
+                      ) : step.status === 'error' ? (
+                        <AlertCircle className="w-3 h-3 text-danger" strokeWidth={1.75} />
+                      ) : (
+                        <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                      )}
                     </span>
-                  )}
-                </div>
-              ))}
+                    <span
+                      className={`shrink-0 ${
+                        step.status === 'running'
+                          ? 'text-primary font-medium'
+                          : step.status === 'error'
+                            ? 'text-danger font-medium'
+                            : 'text-secondary'
+                      }`}
+                    >
+                      {step.label}
+                    </span>
+                    {step.detail && (
+                      <span className="text-micro font-mono text-tertiary truncate">
+                        {step.detail}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* Codex Collapsible File / Code Block Cards */}
@@ -175,9 +202,9 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
               return (
                 <div
                   key={art.id}
-                  className="rounded-xl border border-hairline bg-subtle/40 overflow-hidden"
+                  className="mv-builder-artifact-card rounded-xl overflow-hidden"
                 >
-                  <div className="px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                  <div className="mv-builder-artifact-head px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
                     <button
                       type="button"
                       data-composite-row
@@ -209,11 +236,11 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                       <span className="text-micro text-tertiary tabular-nums shrink-0">
                         {art.lines} 行 · {(Math.max(1, art.bytes) / 1024).toFixed(1)} KB
                       </span>
-                      {showBody ? (
-                        <ChevronDown className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-                      )}
+                      <ChevronRight
+                        className="mv-chevron w-3.5 h-3.5 text-tertiary shrink-0"
+                        data-open={showBody ? 'true' : undefined}
+                        strokeWidth={1.75}
+                      />
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -243,18 +270,20 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                     </div>
                   </div>
 
-                  {showBody && (
-                    <div className="border-t border-hairline bg-window">
-                      {isLiveTail && !isFullExpanded && skippedCount > 0 && (
-                        <div className="px-3 py-1 border-b border-hairline bg-subtle/30 text-micro font-mono text-tertiary">
-                          … 前面已写入 {skippedCount} 行
-                        </div>
-                      )}
-                      <pre className="max-h-72 overflow-auto mv-thin-scroll px-3 py-2 text-micro font-mono text-primary leading-relaxed select-text whitespace-pre">
-                        {displayedCode}
-                      </pre>
+                  <div className="mv-accordion" data-open={showBody ? 'true' : 'false'}>
+                    <div className="mv-accordion-inner">
+                      <div className="border-t border-hairline">
+                        {isLiveTail && !isFullExpanded && skippedCount > 0 && (
+                          <div className="px-3 py-1 border-b border-hairline bg-subtle/30 text-micro font-mono text-tertiary">
+                            … 前面已写入 {skippedCount} 行
+                          </div>
+                        )}
+                        <pre className="max-h-72 overflow-auto mv-thin-scroll px-3 py-2 text-micro font-mono text-primary leading-relaxed select-text whitespace-pre">
+                          {showBody ? displayedCode : ''}
+                        </pre>
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               )
             })}

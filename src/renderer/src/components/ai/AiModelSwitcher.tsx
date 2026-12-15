@@ -10,7 +10,8 @@ import {
   RefreshCw,
   Search,
   Settings2,
-  Shield
+  Shield,
+  X
 } from 'lucide-react'
 import type { AiConfig, AiProfile } from '@shared/types'
 import {
@@ -239,15 +240,26 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
 
           {totalModelCount >= 5 && (
             <div className="px-1.5 pt-1 pb-1.5">
-              <div className="flex items-center gap-1.5 px-2 h-7 rounded-lg border border-separator bg-window">
+              <div className="flex items-center gap-1.5 px-2 h-7 rounded-lg border border-separator bg-window focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-[border-color,box-shadow]">
                 <Search className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索模型或能力（如 推理 / 视觉）…"
-                  className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    data-composite-row
+                    aria-label="清除搜索"
+                    onClick={() => setSearchQuery('')}
+                    className="p-0.5 text-tertiary hover:text-primary transition-colors shrink-0"
+                  >
+                    <X className="w-3 h-3" strokeWidth={2} />
+                  </button>
+                )}
               </div>
             </div>
           )}

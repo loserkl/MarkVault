@@ -1,22 +1,32 @@
 import type { AiChatMessage, AiModelPricing } from '../types'
 import { getAiContentText } from './hosts'
 
-const CJK_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]/
+function isCjkCode(code: number): boolean {
+  return (
+    (code >= 0x4e00 && code <= 0x9fff) ||
+    (code >= 0x3040 && code <= 0x30ff) ||
+    (code >= 0x3000 && code <= 0x303f) ||
+    (code >= 0x3400 && code <= 0x4dbf) ||
+    (code >= 0xac00 && code <= 0xd7af) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xff00 && code <= 0xffef)
+  )
+}
 
 /**
- * Fast, deterministic token estimator tuned for mixed CJK + Latin/Markdown text:
+ * Fast, deterministic single-pass token estimator tuned for mixed CJK + Latin/Markdown text:
  * - CJK ideographs & fullwidth punctuation ~ 1.0 token per char
  * - ASCII / Latin / digits / code ~ 0.25 token per char (4 chars/token)
  */
 export function estimateTokens(text: string): number {
   if (!text) return 0
   let cjk = 0
-  let other = 0
-  for (let i = 0; i < text.length; i++) {
-    if (CJK_RE.test(text[i])) cjk++
-    else other++
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    if (isCjkCode(text.charCodeAt(i))) cjk++
   }
-  return Math.max(1, Math.ceil(cjk * 1.0 + other / 4))
+  const other = len - cjk
+  return Math.max(1, Math.ceil(cjk + other / 4))
 }
 
 export function estimateMessagesTokens(messages: readonly AiChatMessage[]): number {
@@ -198,18 +208,22 @@ export function analyzeTextTokens(text: string): {
     return { chars: 0, cjkChars: 0, latinWords: 0, lines: 0, tokens: 0 }
   }
   let cjkChars = 0
-  for (let i = 0; i < text.length; i++) {
-    if (CJK_RE.test(text[i])) cjkChars++
+  let lines = 1
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i)
+    if (code === 10) lines++
+    else if (isCjkCode(code)) cjkChars++
   }
   const latinMatches = text.match(/[A-Za-z0-9_]+(?:['’-][A-Za-z0-9_]+)*/g)
   const latinWords = latinMatches ? latinMatches.length : 0
-  const lines = text.split(/\r?\n/).length
+  const tokens = Math.max(1, Math.ceil(cjkChars + (len - cjkChars) / 4))
   return {
-    chars: text.length,
+    chars: len,
     cjkChars,
     latinWords,
     lines,
-    tokens: estimateTokens(text)
+    tokens
   }
 }
 

@@ -60,6 +60,8 @@ export class AiIndexStore {
     db.pragma('journal_mode = WAL')
     db.pragma('synchronous = NORMAL')
     db.pragma('temp_store = MEMORY')
+    db.pragma('cache_size = -2000')
+    db.pragma('mmap_size = 0')
     db.exec(`
       CREATE TABLE IF NOT EXISTS ai_chunks (
         id TEXT PRIMARY KEY,
@@ -282,37 +284,43 @@ export class AiIndexStore {
     const db = this.ensureOpen()
     const topK = params.topK ?? 8
 
-    // 1. Collect vector top-30 candidates when a query vector is provided
+    // 1. Collect vector top-30 candidates via streaming cursor so all BLOBs are never resident at once
     const vectorRankedIds: string[] = []
     const vectorScoreById = new Map<string, number>()
     if (params.queryVector && params.queryVector.length > 0) {
-      const rows = params.model
-        ? (db
-            .prepare(
-              `SELECT v.chunk_id, c.note_id, v.vec
-               FROM ai_vectors v
-               JOIN ai_chunks c ON c.id = v.chunk_id
-               WHERE v.model = ?`
-            )
-            .all(params.model) as Array<{ chunk_id: string; note_id: string; vec: Buffer }>)
-        : (db
-            .prepare(
-              `SELECT v.chunk_id, c.note_id, v.vec
-               FROM ai_vectors v
-               JOIN ai_chunks c ON c.id = v.chunk_id`
-            )
-            .all() as Array<{ chunk_id: string; note_id: string; vec: Buffer }>)
+      const iter = (
+        params.model
+          ? db
+              .prepare(
+                `SELECT v.chunk_id, c.note_id, v.vec
+                 FROM ai_vectors v
+                 JOIN ai_chunks c ON c.id = v.chunk_id
+                 WHERE v.model = ?`
+              )
+              .iterate(params.model)
+          : db
+              .prepare(
+                `SELECT v.chunk_id, c.note_id, v.vec
+                 FROM ai_vectors v
+                 JOIN ai_chunks c ON c.id = v.chunk_id`
+              )
+              .iterate()
+      ) as IterableIterator<{ chunk_id: string; note_id: string; vec: Buffer }>
 
-      const scored: Array<{ id: string; sim: number }> = []
-      for (const r of rows) {
+      let topScored: Array<{ id: string; sim: number }> = []
+      for (const r of iter) {
         if (params.excludedNoteIds.has(r.note_id)) continue
         const sim = cosineSimilarityWithInt8(params.queryVector, r.vec)
         if (sim > 0.15) {
-          scored.push({ id: r.chunk_id, sim })
+          topScored.push({ id: r.chunk_id, sim })
+          if (topScored.length >= 64) {
+            topScored.sort((a, b) => b.sim - a.sim)
+            topScored = topScored.slice(0, 30)
+          }
         }
       }
-      scored.sort((a, b) => b.sim - a.sim)
-      for (const s of scored.slice(0, 30)) {
+      topScored.sort((a, b) => b.sim - a.sim)
+      for (const s of topScored.slice(0, 30)) {
         vectorRankedIds.push(s.id)
         vectorScoreById.set(s.id, s.sim)
       }
@@ -394,7 +402,7 @@ export class AiIndexStore {
          JOIN ai_chunks c ON c.id = v.chunk_id
          WHERE v.model = ? AND c.note_id != ?`
       )
-      .all(model, noteId) as Array<{ note_id: string; vec: Buffer }>
+      .iterate(model, noteId) as IterableIterator<{ note_id: string; vec: Buffer }>
 
     const bestByNote = new Map<string, number>()
     for (const cand of candidates) {

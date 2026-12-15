@@ -559,7 +559,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
             <div
               key={item.id}
               data-hotkey-recording={isRecording ? 'true' : undefined}
-              className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 transition-colors hover:bg-chrome"
+              className="min-h-[52px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 transition-colors hover:bg-subtle"
             >
               <div className="min-w-0 flex-1 basis-[200px]">
                 <div className="flex flex-wrap items-center gap-2">

@@ -35,7 +35,7 @@ export function SwitchPreferenceRow({
     <label
       htmlFor={id}
       className={`flex min-h-12 items-start justify-between gap-x-4 gap-y-2 px-4 py-3 select-none transition-colors duration-[var(--mv-dur-fast)] ${
-        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-chrome'
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle'
       }`}
     >
       <div className="min-w-0 flex-1">
@@ -154,7 +154,7 @@ export function EditorPreferences() {
   return (
     <>
       <PreferenceRow label="正文字体"><SegmentedControl label="正文字体" value={fontStyle} onChange={setFontStyle} options={[{ value: 'sans', label: '系统' }, { value: 'serif', label: '衬线' }, { value: 'mono', label: '等宽' }]} /></PreferenceRow>
-      <PreferenceRow label="正文字号"><label className="flex items-center gap-3 text-caption"><Slider aria-label="正文字号" min={13} max={20} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} />{fontSize}px</label></PreferenceRow>
+      <PreferenceRow label="正文字号"><label className="flex items-center gap-3 text-caption"><Slider aria-label="正文字号" min={13} max={20} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} /><span className="w-9 text-right tabular-nums text-secondary">{fontSize}px</span></label></PreferenceRow>
       <PreferenceRow label="行高"><SegmentedControl label="行高" value={height} onChange={setHeight} options={[{ value: '1.45', label: '1.45' }, { value: '1.6', label: '1.6' }, { value: '1.75', label: '1.75' }, { value: '1.9', label: '1.9' }, { value: '2.1', label: '2.1' }]} /></PreferenceRow>
       <PreferenceRow label="段落间距"><SegmentedControl label="段落间距" value={spacing} onChange={setSpacing} options={[{ value: 'compact', label: '紧凑' }, { value: 'standard', label: '标准' }, { value: 'loose', label: '宽松' }]} /></PreferenceRow>
       <PreferenceRow label="正文宽度"><SegmentedControl label="正文宽度" value={width} onChange={setWidth} options={[{ value: 'narrow', label: '窄' }, { value: 'standard', label: '标准' }, { value: 'wide', label: '宽' }, { value: 'full', label: '全宽' }]} /></PreferenceRow>

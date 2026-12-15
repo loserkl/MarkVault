@@ -50,6 +50,8 @@ interface CachedSectionBase {
 
 const MAX_CACHED_MARKDOWN_CHARS = 180_000
 const CHUNK_SPLIT_THRESHOLD_CHARS = 12_000
+const STREAMING_CHUNK_SPLIT_THRESHOLD_CHARS = 1_400
+const STREAMING_SECTION_TARGET_CHARS = 900
 const hljsPreviewCache = new BoundedCache<string, string>(256, 1_536 * 1024)
 const katexPreviewCache = new BoundedCache<string, string>(512, 2_048 * 1024)
 const compiledMarkdownCache = new BoundedCache<string, CompiledMarkdownResult>(28, 1_536 * 1024)
@@ -556,9 +558,12 @@ function getPreviewMarkdownIt(): MarkdownIt {
   return md
 }
 
-export function renderMarkdownWithToc(markdown: string): CompiledMarkdownResult {
+export function renderMarkdownWithToc(
+  markdown: string,
+  options?: { cacheable?: boolean }
+): CompiledMarkdownResult {
   const raw = markdown || ''
-  const cacheable = raw.length <= MAX_CACHED_MARKDOWN_CHARS
+  const cacheable = options?.cacheable !== false && raw.length <= MAX_CACHED_MARKDOWN_CHARS
   const cacheKey = cacheable ? `${getLoadedKatex() ? 1 : 0}\u0000${raw}` : ''
   if (cacheable) {
     const cached = compiledMarkdownCache.get(cacheKey)
@@ -643,7 +648,10 @@ interface RawMarkdownChunk {
   startLine: number
 }
 
-function splitMarkdownIntoSafeChunks(markdown: string): RawMarkdownChunk[] {
+function splitMarkdownIntoSafeChunks(
+  markdown: string,
+  minChunkChars = 0
+): RawMarkdownChunk[] {
   const lines = markdown.split('\n')
   const chunks: RawMarkdownChunk[] = []
   let inFence: { marker: '`' | '~'; length: number } | null = null
@@ -651,9 +659,11 @@ function splitMarkdownIntoSafeChunks(markdown: string): RawMarkdownChunk[] {
   let detailsDepth = 0
   let inAutoToc = false
   let chunkStart = 0
+  let currentChars = 0
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
+    currentChars += line.length + 1
 
     if (!inFence) {
       const openFence = /^\s*(`{3,}|~{3,})/.exec(line)
@@ -711,6 +721,17 @@ function splitMarkdownIntoSafeChunks(markdown: string): RawMarkdownChunk[] {
         startLine: chunkStart
       })
       chunkStart = i
+      currentChars = line.length + 1
+      continue
+    }
+
+    if (minChunkChars > 0 && currentChars >= minChunkChars && trimmed === '' && i + 1 < lines.length) {
+      chunks.push({
+        text: lines.slice(chunkStart, i + 1).join('\n'),
+        startLine: chunkStart
+      })
+      chunkStart = i + 1
+      currentChars = 0
     }
   }
 
@@ -723,9 +744,13 @@ function splitMarkdownIntoSafeChunks(markdown: string): RawMarkdownChunk[] {
   return chunks
 }
 
-function compileMarkdownSectionBase(segment: string, katexKey: string): CachedSectionBase {
+function compileMarkdownSectionBase(
+  segment: string,
+  katexKey: string,
+  cacheable = true
+): CachedSectionBase {
   const cacheKey = `${katexKey}\u0000${segment}`
-  const cached = sectionBaseCache.get(cacheKey)
+  const cached = cacheable ? sectionBaseCache.get(cacheKey) : undefined
   if (cached) return cached
 
   const md = getPreviewMarkdownIt()
@@ -783,7 +808,7 @@ function compileMarkdownSectionBase(segment: string, katexKey: string): CachedSe
     hasMermaid: env.hasMermaid,
     hasMath: env.hasMath
   }
-  if (!renderFailed) {
+  if (cacheable && !renderFailed) {
     const approxBytes = (segment.length + safeHtml.length) * 2 + env.headings.length * 96
     sectionBaseCache.set(cacheKey, entry, approxBytes)
   }
@@ -809,10 +834,16 @@ function hashStringFnv1a(str: string, seed = 0x811c9dc5): number {
  * Unchanged sections hit O(1) caches and return reference-identical HTML strings so React.memo
  * skips DOM replacement for all untouched sections during live editing.
  */
-export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownChunksResult {
+export function renderMarkdownChunksWithToc(
+  markdown: string,
+  options?: { streaming?: boolean; cacheable?: boolean }
+): CompiledMarkdownChunksResult {
   const raw = markdown || ''
-  if (raw.length < CHUNK_SPLIT_THRESHOLD_CHARS || /^\s*\[[^\]]+\]:\s+/m.test(raw)) {
-    const single = renderMarkdownWithToc(raw)
+  const isStreaming = Boolean(options?.streaming)
+  const threshold = isStreaming ? STREAMING_CHUNK_SPLIT_THRESHOLD_CHARS : CHUNK_SPLIT_THRESHOLD_CHARS
+  const cacheable = options?.cacheable ?? !isStreaming
+  if (raw.length < threshold || /^\s*\[[^\]]+\]:\s+/m.test(raw)) {
+    const single = renderMarkdownWithToc(raw, { cacheable })
     return {
       chunks: [{ key: '0', html: single.html, startLine: 0 }],
       headings: single.headings,
@@ -822,9 +853,9 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
     }
   }
 
-  const rawChunks = splitMarkdownIntoSafeChunks(raw)
+  const rawChunks = splitMarkdownIntoSafeChunks(raw, isStreaming ? STREAMING_SECTION_TARGET_CHARS : 0)
   if (rawChunks.length <= 1) {
-    const single = renderMarkdownWithToc(raw)
+    const single = renderMarkdownWithToc(raw, { cacheable })
     return {
       chunks: [{ key: '0', html: single.html, startLine: 0 }],
       headings: single.headings,
@@ -846,7 +877,9 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
 
   for (let i = 0; i < rawChunks.length; i++) {
     const chunk = rawChunks[i]
-    const base = compileMarkdownSectionBase(chunk.text, katexKey)
+    // During streaming, stable prefix chunks benefit from LRU cache while the mutating final chunk skips caching
+    const chunkCacheable = cacheable || i < rawChunks.length - 1
+    const base = compileMarkdownSectionBase(chunk.text, katexKey, chunkCacheable)
     if (base.hasMermaid) hasMermaid = true
     if (base.hasMath) hasMath = true
 
@@ -869,7 +902,7 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
 
     const slugSig = chunkHeadings.map((h) => h.slug || '').join('\u0001')
     const stampedKey = `${katexKey}|${chunk.startLine}|${headingOffset}|${taskOffset}|${slugSig}|${chunk.text}`
-    let finalHtml = stampedChunkCache.get(stampedKey)
+    let finalHtml = chunkCacheable ? stampedChunkCache.get(stampedKey) : undefined
 
     if (finalHtml === undefined) {
       let stamped = base.templateHtml
@@ -905,7 +938,9 @@ export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownC
         )
       }
       finalHtml = stamped
-      stampedChunkCache.set(stampedKey, finalHtml, finalHtml.length * 2)
+      if (chunkCacheable) {
+        stampedChunkCache.set(stampedKey, finalHtml, finalHtml.length * 2)
+      }
     }
 
     hashAcc = hashStringFnv1a(finalHtml, hashAcc ^ (i * 31))

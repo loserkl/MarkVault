@@ -221,7 +221,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const contentScrollRef = useRef<HTMLDivElement | null>(null)
   const searchContainerRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const [headerScrolled, setHeaderScrolled] = useState(false)
   useLayoutEffect(() => {
+    setHeaderScrolled(false)
     if (contentScrollRef.current) {
       contentScrollRef.current.scrollTop = 0
     }
@@ -1765,7 +1767,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Right Panel with Clean Section Header & Pure White Canvas */}
         <div className={`flex-1 min-h-0 min-w-0 flex flex-col bg-window ${isNarrow ? 'rounded-xl' : 'rounded-r-xl'}`}>
-          <div className={`relative z-10 min-h-[58px] shrink-0 px-4 sm:px-7 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}>
+          <div
+            data-scrolled={headerScrolled ? 'true' : undefined}
+            className={`mv-toolbar relative z-10 min-h-[58px] h-auto shrink-0 px-4 sm:px-7 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
+          >
             <div className="flex items-center gap-2.5 min-w-0">
               {isNarrow ? (
                 <div className="w-32 sm:w-36 shrink-0">
@@ -1817,7 +1822,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7">
+          <div
+            ref={contentScrollRef}
+            onScroll={(e) => {
+              const next = e.currentTarget.scrollTop > 4
+              setHeaderScrolled((prev) => (prev === next ? prev : next))
+            }}
+            className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7"
+          >
             <div key={tab} className={`mx-auto w-full max-w-[820px] space-y-6 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-6'}`}>
               {tabLoadErrors[tab] && (
                 <div
@@ -2242,10 +2254,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       data-theme-option={theme}
                       aria-pressed={active}
                       onClick={() => void handleThemeChange(theme)}
-                      className={`mv-keyboard-focus min-w-0 rounded-xl border p-2.5 text-left transition-colors duration-[var(--mv-dur-fast)] ${
+                      className={`mv-keyboard-focus min-w-0 rounded-xl border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-[var(--mv-dur-fast)] ${
                         active
-                          ? 'border-accent bg-accent-soft/70 shadow-xs'
-                          : 'border-separator bg-chrome/60 hover:border-separator-strong hover:bg-subtle/60'
+                          ? 'border-accent bg-accent-soft/70 shadow-xs ring-1 ring-accent/25'
+                          : 'border-separator bg-subtle/40 hover:border-separator-strong hover:bg-subtle/80'
                       }`}
                     >
                       <ThemePreview theme={theme} />
@@ -4263,7 +4275,7 @@ const SwitchSettingsRow: React.FC<{
     <label
       htmlFor={id}
       className={`min-h-[48px] px-4 py-3 flex items-start justify-between gap-x-4 gap-y-2 select-none transition-colors duration-[var(--mv-dur-fast)] ${
-        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-chrome'
+        disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-subtle'
       }`}
     >
       <div className="min-w-0 flex-1">

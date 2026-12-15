@@ -91,7 +91,7 @@ function LinkList({ open = true, note, backlinks, onSelectNote, onOpenWikiLink, 
             {backlinks.length > 0 ? (
               <div className="space-y-1.5">
                 {backlinks.map((item) => (
-                  <button key={item.id} type="button" className="mv-card mv-keyboard-focus block w-full p-2.5 text-left hover:border-accent" onClick={() => onSelectNote(item.id)}>
+                  <button key={item.id} type="button" className="mv-card mv-keyboard-focus block w-full p-2.5 text-left transition-[border-color,box-shadow] duration-[var(--mv-dur-fast)] hover:border-accent hover:shadow-card-hover" onClick={() => onSelectNote(item.id)}>
                     <strong className="block truncate">{item.title}</strong>
                     <span className="block truncate text-caption text-tertiary">{item.summary || '打开笔记'}</span>
                     <span className="text-caption text-tertiary tabular-nums">{formatRelativeTime(item.updatedAt)}</span>
@@ -177,7 +177,7 @@ function NoteInfo({ open = true, note, folders, tags, onChangeFolder, onAddTag, 
       <InfoRow label="创建时间">{formatDateTime(note.createdAt)}</InfoRow>
       <InfoRow label="修改时间"><Tooltip label={formatDateTime(note.updatedAt)}><span>{formatRelativeTime(note.updatedAt)}</span></Tooltip></InfoRow>
       <InfoRow label="设备">{note.updatedBy || '—'}</InfoRow>
-      <InfoRow label="字数 / 阅读">{note.wordCount.toLocaleString()} 字 · 约 {readingMinutes(note.wordCount)} 分钟</InfoRow>
+      <InfoRow label="字数 / 阅读"><span className="tabular-nums">{note.wordCount.toLocaleString()} 字 · 约 {readingMinutes(note.wordCount)} 分钟</span></InfoRow>
       <InfoRow label="版本">{note.revision} · <Button variant="link" size="xs" className="text-caption" onClick={onOpenHistory}>历史版本</Button></InfoRow>
       <div className="my-2 border-t border-separator" />
       <InfoRow label="文件夹">
@@ -224,7 +224,7 @@ function NoteInfo({ open = true, note, folders, tags, onChangeFolder, onAddTag, 
           const value = Number(event.target.value)
           if (Number.isSafeInteger(value) && value >= 0) setGoal(value)
         }} />
-        {!!goal && <><div className="mt-2 h-1 overflow-hidden rounded-full bg-subtle"><div className="h-full rounded-full bg-accent" style={{ width: `${percent}%` }} /></div><p className="mt-1 text-caption text-tertiary">{note.wordCount} / {goal} 字 · {percent}%</p></>}
+        {!!goal && <><div className="mt-2 h-1 overflow-hidden rounded-full bg-subtle"><div className="h-full rounded-full bg-accent transition-[width] duration-[var(--mv-dur-base)]" style={{ width: `${percent}%` }} /></div><p className="mt-1 text-caption text-tertiary tabular-nums">{note.wordCount} / {goal} 字 · {percent}%</p></>}
         <p className="mt-1 text-caption text-tertiary">仅在本机保存</p>
       </InfoRow>
       <InfoRow label="固定"><Switch ariaLabel="固定笔记" disabled={note.isDeleted} checked={note.isPinned} onChange={() => onTogglePin(note)} /></InfoRow>

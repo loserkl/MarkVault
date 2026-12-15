@@ -4,7 +4,7 @@ import type { WikiLinkPreview } from '@shared/types'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
 import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
@@ -65,7 +65,9 @@ import {
   parseMermaidFlowchart,
   serializeFlowchartToMermaid
 } from '../../utils/flowchartCodec'
-import { FlowchartVisualBuilder } from './FlowchartVisualBuilder'
+const FlowchartVisualBuilder = lazy(() =>
+  import('./FlowchartVisualBuilder').then((m) => ({ default: m.FlowchartVisualBuilder }))
+)
 import {
   CODE_LANGUAGES,
   detectCodeLanguage,
@@ -1923,12 +1925,20 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
 
           {editorMode === 'visual' ? (
             <div className="px-3.5 py-3 max-h-[360px] overflow-y-auto mv-thin-scroll">
-              <FlowchartVisualBuilder
-                compact
-                code={draft}
-                onChange={handleVisualChange}
-                onSwitchToSource={() => setEditorMode('code')}
-              />
+              <Suspense
+                fallback={
+                  <div className="py-6 text-center text-caption text-tertiary">
+                    正在加载可视化流程图编辑器…
+                  </div>
+                }
+              >
+                <FlowchartVisualBuilder
+                  compact
+                  code={draft}
+                  onChange={handleVisualChange}
+                  onSwitchToSource={() => setEditorMode('code')}
+                />
+              </Suspense>
             </div>
           ) : (
             <div className="px-3.5 py-3 space-y-2">

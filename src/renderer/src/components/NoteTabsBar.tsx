@@ -341,7 +341,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   setDropTarget(null)
                 }}
                 title={pinned ? `${t.title || '无标题笔记'}（拖动排序 · 右键更多操作）` : undefined}
-                className="mv-note-tab group relative h-7 pl-2.5 pr-1 flex items-center gap-1 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
+                className="mv-note-tab group relative h-7 pl-2.5 pr-1 flex items-center gap-1 max-w-[200px] shrink-0 cursor-pointer"
               >
                 {t.isLocked ? (
                   <Lock

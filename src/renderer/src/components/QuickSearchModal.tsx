@@ -501,6 +501,18 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             : undefined
       }
     : undefined
+  const removeFilterToken = (token: string) => {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const next = query
+      .replace(new RegExp(`(?:^|\\s)${escaped}(?=\\s|$)`, 'g'), ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+    enterGuardRef.current.cancel()
+    setQuery(next ? `${next} ` : '')
+    setActiveIndex(0)
+    inputRef.current?.focus()
+  }
+
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="命令面板与全库搜索" inert={!open} aria-hidden={!open || undefined}
       onMouseDown={(event) => {
@@ -519,7 +531,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         <div className="mv-palette-field flex h-12 shrink-0 items-center gap-2.5">
           {parsed.commandOnly ? <Command size={16} strokeWidth={1.75} className="text-accent shrink-0"/> : <Search size={16} strokeWidth={1.75} className="text-tertiary shrink-0"/>}
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none placeholder:text-tertiary" placeholder="搜笔记或命令，#标签 /目录" value={query} onChange={(event) => { enterGuardRef.current.cancel(); setQuery(event.target.value); setActiveIndex(0) }}/>
-          <div className="hidden max-w-[38%] shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
+          <div className="hidden max-w-[38%] shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} onRemove={() => removeFilterToken(token)} />)}</div>
           {query && (
             <>
               <Button variant="plain" size="xs" type="button" onClick={clearInput}>
@@ -549,7 +561,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24} strokeWidth={1.75} />} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {visibleRows.map((item, index) => <React.Fragment key={item.key}>
-              {index === 0 || visibleRows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
+              {index === 0 || visibleRows[index - 1].group !== item.group ? <h3 className="sticky top-0 z-10 bg-window/95 px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
                 onPointerMove={(event) => {
                   if (event.pointerType !== 'touch' && index !== activeIndex && !isScrollingActive()) setActiveIndex(index)

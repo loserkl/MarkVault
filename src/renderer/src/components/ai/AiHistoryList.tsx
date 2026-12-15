@@ -116,8 +116,10 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
             e.stopPropagation()
             setCtxMenu({ item, point: { x: e.clientX, y: e.clientY } })
           }}
-          className={`group rounded-lg transition-[color,background-color] ${
-            isActive ? 'bg-subtle/90' : 'bg-transparent hover:bg-subtle/60'
+          className={`group rounded-lg border transition-[color,background-color,border-color,box-shadow] ${
+            isActive
+              ? 'bg-elevated border-separator/80 shadow-xs'
+              : 'border-transparent bg-transparent hover:bg-subtle/60'
           }`}
         >
           {isEditing ? (

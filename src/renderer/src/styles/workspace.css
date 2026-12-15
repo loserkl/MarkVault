@@ -923,9 +923,31 @@
 
 .mv-sidebar-note[data-selected='true'] {
   background: var(--mv-bg-selected);
-  border-color: transparent;
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 22%, var(--mv-separator));
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
   color: var(--mv-text-primary);
+}
+
+.mv-sidebar-note:not(.mv-note-card)::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--mv-fill-accent);
+  opacity: 0;
+  transform: scaleY(0.45);
+  transition:
+    opacity 150ms var(--mv-ease-out),
+    transform 180ms var(--mv-ease-apple),
+    background-color 150ms var(--mv-ease-out);
+}
+
+.mv-sidebar-note:not(.mv-note-card)[data-selected='true']::before {
+  opacity: 1;
+  transform: scaleY(1);
 }
 
 .mv-sidebar-note[data-selected='true']:hover {
@@ -1488,7 +1510,7 @@ textarea.mv-document-title {
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-popover);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-popover);
 }
 
 /* Unified responsive inspector overlay / dock matrix (zero !important clashes) */
@@ -1544,8 +1566,12 @@ textarea.mv-document-title {
   background: conic-gradient(var(--mv-fill-accent) var(--goal-progress), var(--mv-bg-subtle-hover) 0);
   display: inline-grid;
   place-items: center;
+  -webkit-mask: radial-gradient(farthest-side, transparent 62%, #000 66%);
+  mask: radial-gradient(farthest-side, transparent 62%, #000 66%);
 }
-.mv-goal-ring::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--mv-bg-window); }
+.mv-goal-ring[data-complete='true'] {
+  background: conic-gradient(var(--mv-fill-success) var(--goal-progress), var(--mv-bg-subtle-hover) 0);
+}
 
 .mv-block-handle { color: var(--mv-text-tertiary); }
 .mv-block-handle button:hover { background: var(--mv-bg-subtle-hover); color: var(--mv-text-primary); }

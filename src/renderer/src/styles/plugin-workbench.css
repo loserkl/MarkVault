@@ -132,6 +132,12 @@
 .mv-plugin-toolbar {
   background: var(--mv-bg-chrome);
   border-bottom: 1px solid var(--mv-separator);
+  transition: box-shadow 180ms var(--mv-ease-out), border-color 180ms var(--mv-ease-out);
+}
+
+.mv-plugin-toolbar[data-scrolled='true'] {
+  box-shadow: var(--mv-toolbar-scroll-shadow);
+  border-bottom-color: var(--mv-separator-strong);
 }
 
 /* Serene recessed gallery canvas behind cards */
@@ -170,7 +176,7 @@
   }
 }
 
-.mv-plugin-description {
+.mv-plugin-description.line-clamp-2 {
   min-height: 2.75em;
 }
 
@@ -252,7 +258,7 @@
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
-.mv-plugin-card:active {
+.mv-plugin-card:active:not(:has(button:active, [role='switch']:active)) {
   background: var(--mv-bg-subtle);
 }
 

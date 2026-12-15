@@ -103,17 +103,48 @@
   box-shadow: var(--mv-btn-primary-shadow);
 }
 
+.mv-btn-destructive {
+  box-shadow: var(--mv-btn-destructive-shadow);
+}
+
 .mv-btn-secondary {
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
+}
+
+.mv-btn-secondary:enabled:hover,
+.mv-dropdown-field:enabled:hover {
+  background-color: var(--mv-bg-elevated-hover);
 }
 
 .mv-btn-secondary:enabled:active {
   box-shadow: none;
 }
 
-:root[data-theme="monochrome"] .mv-btn-secondary {
+.mv-switch-thumb-checked {
+  background-color: var(--mv-switch-thumb);
+}
+
+:root[data-theme="monochrome"] .mv-btn-secondary,
+:root[data-theme="monochrome"] .mv-btn-destructive {
   border-color: var(--mv-separator-strong);
   box-shadow: none;
+}
+
+.mv-ai-scroll-pane {
+  contain: layout style;
+  overscroll-behavior: contain;
+}
+
+.mv-scroll-pill {
+  transition:
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform var(--mv-dur-fast) var(--mv-ease-apple);
+}
+
+.mv-scroll-pill:enabled:active {
+  transform: scale(0.97);
 }
 
 :root[data-theme="monochrome"] .mv-dropdown-dot {

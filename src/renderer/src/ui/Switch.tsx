@@ -26,7 +26,7 @@ export const Switch: React.FC<SwitchProps> = ({ id, checked, onChange, disabled 
       style={{ transitionTimingFunction: 'var(--mv-ease-spring)' }}
       className={`mv-switch-thumb pointer-events-none inline-block h-4 w-4 transform rounded-full shadow-xs transition-[transform,scale] duration-[var(--mv-dur-base)] ${
         checked
-          ? 'translate-x-4 bg-on-accent'
+          ? 'translate-x-4 mv-switch-thumb-checked shadow-control'
           : 'translate-x-0 bg-elevated ring-1 ring-separator-strong/60'
       }`}
     />

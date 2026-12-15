@@ -2,7 +2,7 @@
  * 基于 CodeMirror 6 的源码分屏 Markdown 编辑器组件。
  * 作者：Xuesong Tang
  */
-import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
+import React, { forwardRef, memo, useImperativeHandle, useMemo, useRef } from 'react'
 import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
@@ -74,7 +74,7 @@ interface SplitCodeEditorProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
-export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditorProps>(
+export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeEditorProps>(
   (
     {
       note,
@@ -554,7 +554,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       </>
     )
   }
-)
+))
 SplitCodeEditor.displayName = 'SplitCodeEditor'
 
 export default SplitCodeEditor

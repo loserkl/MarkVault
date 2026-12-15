@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -171,6 +171,14 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     aiConfig?.features?.monthlyBudgetUsd ? String(aiConfig.features.monthlyBudgetUsd) : ''
   )
   const [recentOpen, setRecentOpen] = useState(false)
+  const [hoveredDay, setHoveredDay] = useState<{
+    date: string
+    requests: number
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+    estimatedCostUsd: number
+  } | null>(null)
 
   // Calculator state
   const [calcText, setCalcText] = useState(SAMPLE_ESTIMATE_TEXT)
@@ -271,8 +279,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     [dailySeries]
   )
 
-  // Interactive calculator computation
-  const textStats = useMemo(() => analyzeTextTokens(calcText), [calcText])
+  // Interactive calculator computation (deferred so typing stays 60fps even on huge notes)
+  const deferredCalcText = useDeferredValue(calcText)
+  const textStats = useMemo(() => analyzeTextTokens(deferredCalcText), [deferredCalcText])
   const parsedOutPerTurn = Math.max(50, Number(outputPerTurn) || 0)
   const parsedTurns = Math.max(1, Math.min(50, Number(calcTurns) || 1))
   const parsedDailyCalls = Math.max(1, Math.min(5000, Number(dailyCalls) || 1))
@@ -598,7 +607,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   }}
                   aria-label="月度预算美元上限"
                   placeholder="预算$"
-                  className="w-14 h-5 px-1.5 rounded-sm border border-hairline bg-window text-micro text-primary text-right tabular-nums focus:outline-none focus:border-accent"
+                  className="mv-field w-14 h-5 px-1.5 rounded-sm border border-separator bg-window text-micro text-primary text-right tabular-nums focus:outline-none focus:border-accent"
                 />
               </div>
             </div>
@@ -636,23 +645,31 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
         {/* Daily Token Trend Bar Chart */}
         {dailySeries.length > 0 && (
           <div className="rounded-xl border border-hairline bg-window p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-caption">
+            <div className="flex items-center justify-between gap-2 text-caption">
               <span className="font-medium text-secondary">每日消耗趋势</span>
-              <span className="text-micro text-tertiary tabular-nums">
-                最近 {dailySeries.length} 个活跃日
+              <span className="text-micro text-tertiary tabular-nums truncate">
+                {hoveredDay
+                  ? `${hoveredDay.date} · ${hoveredDay.requests} 次 · 入 ${formatTokenCount(hoveredDay.promptTokens)} / 出 ${formatTokenCount(hoveredDay.completionTokens)} · ${formatCurrencyValue(hoveredDay.estimatedCostUsd, currencyMode, usdRate)}`
+                  : `最近 ${dailySeries.length} 个活跃日`}
               </span>
             </div>
-            <div className="h-24 flex items-end gap-1 pt-2">
+            <div
+              onMouseLeave={() => setHoveredDay(null)}
+              className="h-24 flex items-end gap-1 pt-2"
+            >
               {dailySeries.map((day) => {
                 const heightPct = Math.max(8, Math.round((day.totalTokens / maxDayTokens) * 100))
+                const isHovered = hoveredDay?.date === day.date
                 return (
                   <div
                     key={day.date}
-                    title={`${day.date}｜${day.requests} 次请求｜入 ${formatTokenCount(day.promptTokens)} / 出 ${formatTokenCount(day.completionTokens)}｜${formatCurrencyValue(day.estimatedCostUsd, currencyMode, usdRate)}`}
-                    className="flex-1 min-w-0 h-full flex flex-col justify-end items-center group"
+                    onMouseEnter={() => setHoveredDay(day)}
+                    className="flex-1 min-w-0 h-full flex flex-col justify-end items-center group cursor-default"
                   >
                     <div
-                      className="w-full max-w-6 rounded-t-sm bg-accent/60 group-hover:bg-accent transition-colors"
+                      className={`w-full max-w-6 rounded-t-sm transition-colors ${
+                        isHovered ? 'bg-accent' : 'bg-accent/60 group-hover:bg-accent'
+                      }`}
                       style={{ height: `${heightPct}%` }}
                     />
                   </div>
@@ -831,7 +848,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               value={usdRateDraft}
               onChange={(e) => setUsdRateDraft(e.target.value)}
               aria-label="美元兑换人民币汇率"
-              className="w-16 h-6 px-2 rounded-md border border-separator bg-window text-caption text-primary text-right tabular-nums focus:outline-none focus:border-accent"
+              className="mv-field w-16 h-6 px-2 rounded-md border border-separator bg-window text-caption text-primary text-right tabular-nums focus:outline-none focus:border-accent"
             />
           </div>
         </div>
@@ -957,8 +974,8 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             </div>
             <div className="flex-1 min-h-0 overflow-x-auto mv-thin-scroll">
               <table className="w-full text-left border-collapse text-caption">
-                <thead>
-                  <tr className="border-b border-hairline text-micro text-tertiary">
+                <thead className="sticky top-0 z-10 bg-chrome/90 backdrop-blur-sm">
+                  <tr className="border-b border-separator text-micro text-tertiary">
                     <th className="py-2 px-3 font-medium">模型</th>
                     <th className="py-2 px-2 font-medium text-right">窗口占用</th>
                     <th className="py-2 px-2 font-medium text-right">单次费用</th>
@@ -987,18 +1004,32 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                         </div>
                       </td>
                       <td className="py-2 px-2 text-right">
-                        <span
-                          className={`inline-flex items-center px-1.5 py-px rounded-sm text-micro ${
-                            row.overflow
-                              ? 'bg-danger-soft text-danger font-medium'
-                              : row.ctxPct >= 75
-                                ? 'bg-warning-soft text-warning font-medium'
-                                : 'text-tertiary'
-                          }`}
-                        >
-                          {row.overflow ? '超窗' : `${Math.max(1, row.ctxPct)}%`} /{' '}
-                          {formatTokenCount(row.ctxWindow)}
-                        </span>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <span className="w-10 h-1 rounded-full bg-subtle overflow-hidden shrink-0">
+                            <span
+                              className={`block h-full rounded-full ${
+                                row.overflow
+                                  ? 'bg-danger'
+                                  : row.ctxPct >= 75
+                                    ? 'bg-warning'
+                                    : 'bg-accent'
+                              }`}
+                              style={{ width: `${Math.max(4, Math.min(100, row.ctxPct))}%` }}
+                            />
+                          </span>
+                          <span
+                            className={`inline-flex items-center px-1.5 py-px rounded-sm text-micro ${
+                              row.overflow
+                                ? 'bg-danger-soft text-danger font-medium'
+                                : row.ctxPct >= 75
+                                  ? 'bg-warning-soft text-warning font-medium'
+                                  : 'text-tertiary'
+                            }`}
+                          >
+                            {row.overflow ? '超窗' : `${Math.max(1, row.ctxPct)}%`} /{' '}
+                            {formatTokenCount(row.ctxWindow)}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-2 px-2 text-right text-secondary">
                         {row.source === 'local'

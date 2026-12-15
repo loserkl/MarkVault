@@ -1392,8 +1392,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           </div>
 
         {selectedRows.length >= 2 && !isTrashView && (
-          <div className="mv-batch-bar" role="toolbar" aria-label="批量操作" aria-busy={batchBusy}>
-            <span className="min-w-0 flex-1 truncate text-caption">{batchBusy ? '处理中…' : `已选 ${selectedRows.length} 篇`}</span>
+          <div className="mv-batch-bar mv-slide-down" role="toolbar" aria-label="批量操作" aria-busy={batchBusy}>
+            <span className="min-w-0 flex-1 truncate text-caption tabular-nums">{batchBusy ? '处理中…' : `已选 ${selectedRows.length} 篇`}</span>
             <IconButton size="xs" label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} /></IconButton>
             <IconButton size="xs" label="批量加标签" disabled={batchBusy} onClick={(event) => {
               setBatchTag('')

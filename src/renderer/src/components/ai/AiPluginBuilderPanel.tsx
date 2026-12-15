@@ -58,6 +58,7 @@ import { executeSandboxedScriptPlugin } from '../../utils/pluginRuntime'
 import {
   Button,
   DropdownSelect,
+  formatShortcut,
   IconButton,
   MenuItem,
   MenuSeparator,
@@ -72,6 +73,7 @@ import { AiBuilderAgentTrace } from './AiBuilderAgentTrace'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { AiModelSwitcher } from './AiModelSwitcher'
 import { AiPluginThreadRail, type AiPluginThreadRailItem } from './AiPluginThreadRail'
+import { AiScrollToBottomPill } from './AiScrollToBottomPill'
 import { PluginIcon } from '../PluginIcon'
 import { SplitPane } from '../workbench/SplitPane'
 
@@ -284,7 +286,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [streamingRaw, setStreamingRaw] = useState('')
   const [streamingReasoning, setStreamingReasoning] = useState('')
   const [streamingThinkingMs, setStreamingThinkingMs] = useState(0)
-  const [streamingElapsedMs, setStreamingElapsedMs] = useState(0)
+  const [streamStartedAt, setStreamStartedAt] = useState<number | null>(null)
   const [continuationHop, setContinuationHop] = useState(0)
   const [builderError, setBuilderError] = useState('')
   const [pendingImages, setPendingImages] = useState<PendingBuilderImage[]>([])
@@ -330,12 +332,17 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const streamRef = useRef<RunningAiStreamHandle | null>(null)
   const testStreamRef = useRef<RunningAiStreamHandle | null>(null)
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
+  const isNearBottomRef = useRef(true)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const reasoningStartRef = useRef<number | null>(null)
   const streamStartRef = useRef<number | null>(null)
   const lastRawFlushRef = useRef<number>(0)
+  const lastReasonFlushRef = useRef<number>(0)
+  const lastTestFlushRef = useRef<number>(0)
   const lastEditSigRef = useRef<string | null>(null)
+  const pasteShortcut = formatShortcut('Mod+V')
 
   const configured = isAiConfigured(aiConfig)
 
@@ -437,23 +444,42 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     }
   }, [draft])
 
+  const hasStreamingReasoning = Boolean(streamingReasoning)
   useEffect(() => {
-    if (!streaming) return
-    if (!streamStartRef.current) streamStartRef.current = Date.now()
+    if (!streaming || !hasStreamingReasoning) return
+    if (!reasoningStartRef.current) reasoningStartRef.current = Date.now()
     const timer = window.setInterval(() => {
-      if (streamStartRef.current) {
-        setStreamingElapsedMs(Date.now() - streamStartRef.current)
-      }
       if (reasoningStartRef.current) {
         setStreamingThinkingMs(Date.now() - reasoningStartRef.current)
       }
     }, 250)
     return () => window.clearInterval(timer)
-  }, [streaming])
+  }, [streaming, hasStreamingReasoning])
 
   useEffect(() => {
-    chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: 'smooth' })
-  }, [turns, streamingPreviewText, streamingReasoning, streamingRaw])
+    if (!isNearBottomRef.current) return
+    chatScrollRef.current?.scrollTo({
+      top: chatScrollRef.current.scrollHeight,
+      behavior: streaming ? 'auto' : 'smooth'
+    })
+  }, [turns, streamingPreviewText, streamingReasoning, streamingRaw, streaming])
+
+  const handleChatScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+    isNearBottomRef.current = near
+    const shouldShow = !near && el.scrollHeight > el.clientHeight + 96
+    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow))
+  }, [])
+
+  const handleScrollChatToBottom = useCallback(() => {
+    isNearBottomRef.current = true
+    setShowScrollBottom(false)
+    chatScrollRef.current?.scrollTo({
+      top: chatScrollRef.current.scrollHeight,
+      behavior: 'smooth'
+    })
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -472,7 +498,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setStreamingRaw('')
     setStreamingReasoning('')
     setStreamingThinkingMs(0)
-    setStreamingElapsedMs(0)
+    setStreamStartedAt(null)
     setContinuationHop(0)
   }, [])
 
@@ -500,7 +526,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           onDelta: (delta) => {
             chunkAcc += delta
             const now = Date.now()
-            if (now - lastRawFlushRef.current >= 75 || delta.includes('\n')) {
+            if (now - lastRawFlushRef.current >= 75) {
               lastRawFlushRef.current = now
               const merged = initialAccumulated
                 ? stitchAiBuilderContinuation(initialAccumulated, chunkAcc)
@@ -512,7 +538,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           onReasoning: (rDelta) => {
             if (!reasoningStartRef.current) reasoningStartRef.current = Date.now()
             reasonAcc += rDelta
-            setStreamingReasoning(reasonAcc)
+            const now = Date.now()
+            if (now - lastReasonFlushRef.current >= 75) {
+              lastReasonFlushRef.current = now
+              setStreamingReasoning(reasonAcc)
+            }
           },
           onDone: ({ fullText, fullReasoning, elapsedMs }) => {
             const finalChunk = (fullText || chunkAcc).trim()
@@ -591,7 +621,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             setStreamingRaw('')
             setStreamingReasoning('')
             setStreamingThinkingMs(0)
-            setStreamingElapsedMs(0)
+            setStreamStartedAt(null)
             setContinuationHop(0)
             streamRef.current = null
           },
@@ -604,7 +634,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             setStreamingRaw('')
             setStreamingReasoning('')
             setStreamingThinkingMs(0)
-            setStreamingElapsedMs(0)
+            setStreamStartedAt(null)
             setContinuationHop(0)
             streamRef.current = null
           }
@@ -618,12 +648,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     (turn: BuilderTurn) => {
       if (streaming || !turn.rawContent) return
       setBuilderError('')
-      streamStartRef.current = Date.now()
+      const now = Date.now()
+      streamStartRef.current = now
       lastRawFlushRef.current = 0
       setStreaming(true)
       setStreamingPreviewText(turn.text)
       setStreamingRaw(turn.rawContent)
-      setStreamingElapsedMs(0)
+      setStreamStartedAt(now)
       const tail = turn.rawContent.slice(-700)
       const messages: AiChatMessage[] = [
         { role: 'system', content: AI_EXTENSION_BUILDER_SYSTEM_PROMPT },
@@ -722,14 +753,15 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         setComposer('')
         if (imagesForSend.length > 0) setPendingImages([])
       }
-      streamStartRef.current = Date.now()
+      const startedAt = Date.now()
+      streamStartRef.current = startedAt
       lastRawFlushRef.current = 0
       setStreaming(true)
       setStreamingPreviewText('')
       setStreamingRaw('')
       setStreamingReasoning('')
       setStreamingThinkingMs(0)
-      setStreamingElapsedMs(0)
+      setStreamStartedAt(startedAt)
       setContinuationHop(0)
       reasoningStartRef.current = null
 
@@ -878,7 +910,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         handlers: {
           onDelta: (delta) => {
             acc += delta
-            setTestOutput(acc)
+            const now = Date.now()
+            if (now - lastTestFlushRef.current >= 60) {
+              lastTestFlushRef.current = now
+              setTestOutput(acc)
+            }
           },
           onDone: ({ fullText }) => {
             setTestOutput((fullText || acc).trim())
@@ -1198,6 +1234,31 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     )
   }, [draft?.manifest.name, editingManifest?.name, turns])
 
+  const handleClearAllThreadsAction = useCallback(() => {
+    void handleClearAllBuilderThreads()
+  }, [handleClearAllBuilderThreads])
+
+  const handleInspectConfigTab = useCallback(() => {
+    setPreviewTab('config')
+  }, [])
+
+  const handleCopyTraceToast = useCallback(
+    (msg: string) => {
+      onToast?.(msg, 'success')
+    },
+    [onToast]
+  )
+
+  const liveActiveMeta = useMemo(
+    () => ({
+      title: activeLiveTitle,
+      streaming,
+      turnCount: turns.length,
+      badge: goalMode === 'offline' ? '本地工具' : 'AI 助手'
+    }),
+    [activeLiveTitle, goalMode, streaming, turns.length]
+  )
+
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
       <input
@@ -1219,12 +1280,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             title="对话列表"
             items={builderRailItems}
             activeId={activeThreadId}
-            liveActive={{
-              title: activeLiveTitle,
-              streaming,
-              turnCount: turns.length,
-              badge: goalMode === 'offline' ? '本地工具' : 'AI 助手'
-            }}
+            liveActive={liveActiveMeta}
             disabledSwitch={streaming}
             emptyHint="每次与 AI 共创扩展的记录会留存于此，可随时切换迭代"
             onNew={handleResetBuilder}
@@ -1235,7 +1291,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             onCopyThread={handleCopyBuilderThread}
             onExportThread={handleExportBuilderThread}
             onDuplicateThread={handleDuplicateBuilderThread}
-            onClearAll={() => void handleClearAllBuilderThreads()}
+            onClearAll={handleClearAllThreadsAction}
             onToast={onToast}
           />
         )}
@@ -1307,7 +1363,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             {/* Chat stream or focused starter list */}
             <div
               ref={chatScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4"
+              onScroll={handleChatScroll}
+              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-4 space-y-4"
             >
               {turns.length === 0 ? (
                 <div className="space-y-4">
@@ -1384,7 +1441,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       className={`flex ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
                       {turn.role === 'user' ? (
-                        <div className="max-w-[88%] rounded-xl rounded-br-sm px-3.5 py-2 bg-subtle/80 text-footnote text-primary leading-relaxed space-y-1.5 select-text">
+                        <div className="max-w-[88%] rounded-xl rounded-br-sm border border-hairline bg-subtle/80 shadow-xs px-3.5 py-2 text-footnote text-primary leading-relaxed space-y-1.5 select-text">
                           {turn.imageCount && turn.imageCount > 0 && (
                             <div className="inline-flex items-center gap-1 px-1.5 py-px rounded-sm bg-window text-micro text-secondary">
                               <ImagePlus className="w-2.5 h-2.5" strokeWidth={1.75} />
@@ -1415,15 +1472,15 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                               parsedOk={Boolean(turn.parsedDraft)}
                               parsedName={turn.parsedDraft?.manifest.name}
                               parseError={turn.parseError}
-                              onInspectConfig={() => setPreviewTab('config')}
-                              onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                              onInspectConfig={handleInspectConfigTab}
+                              onCopySuccess={handleCopyTraceToast}
                             />
                           )}
                           {turn.text && (
                             <AiMarkdownRenderer
                               text={turn.text}
                               streaming={false}
-                              onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                              onCopySuccess={handleCopyTraceToast}
                             />
                           )}
                           {turn.parsedDraft && (
@@ -1485,15 +1542,15 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         streaming
                         reasoning={streamingReasoning}
                         continuationHop={continuationHop}
-                        elapsedMs={streamingElapsedMs}
-                        onInspectConfig={() => setPreviewTab('config')}
-                        onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                        streamStartAt={streamStartedAt}
+                        onInspectConfig={handleInspectConfigTab}
+                        onCopySuccess={handleCopyTraceToast}
                       />
                       {streamingPreviewText && (
                         <AiMarkdownRenderer
                           text={streamingPreviewText}
                           streaming
-                          onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                          onCopySuccess={handleCopyTraceToast}
                         />
                       )}
                     </div>
@@ -1528,7 +1585,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             )}
 
             {/* Floating Codex Composer with Bottom-Docked Model & Reasoning */}
-            <div className="shrink-0 mv-codex-dock px-4 pb-3 pt-2">
+            <div className="relative shrink-0 mv-codex-dock px-4 pb-3 pt-2">
+              <AiScrollToBottomPill
+                visible={showScrollBottom}
+                streaming={streaming}
+                onClick={handleScrollChatToBottom}
+                className="absolute -top-9 inset-x-0 z-10"
+              />
               <div className="mv-codex-composer rounded-xl px-3.5 pt-3 pb-2.5 flex flex-col gap-2">
                 {pendingImages.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1572,10 +1635,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }}
                   placeholder={
                     draft
-                      ? '继续提需求（支持 ⌘V 粘贴参考截图），例如：加个历史记录、美化排版…'
+                      ? `继续提需求（支持 ${pasteShortcut} 粘贴参考截图），例如：加个历史记录、美化排版…`
                       : goalMode === 'offline'
-                        ? '描述你想做的工具扩展（或 ⌘V 贴参考图），例如：XML/YAML 格式化器、科学计算器…'
-                        : '描述你想做的 AI 助手扩展（或 ⌘V 贴参考图），例如：合同审查助手、高情商回复工具…'
+                        ? `描述你想做的工具扩展（或 ${pasteShortcut} 贴参考图），例如：XML/YAML 格式化器、科学计算器…`
+                        : `描述你想做的 AI 助手扩展（或 ${pasteShortcut} 贴参考图），例如：合同审查助手、高情商回复工具…`
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
@@ -1583,7 +1646,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   <div className="flex items-center gap-1 min-w-0 flex-wrap">
                     <IconButton
                       size="xs"
-                      label="添加参考截图（支持 ⌘V 粘贴）"
+                      label={`添加参考截图（支持 ${pasteShortcut} 粘贴）`}
                       onClick={() => imageInputRef.current?.click()}
                     >
                       <ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />

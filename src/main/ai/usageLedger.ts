@@ -1,11 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { AiModelPricing, AiUsageEntry, AiUsageSummary } from '../../shared/types'
-import { estimateCostWithDefaults } from '../../shared/ai/tokens'
+import { resolveModelPricing } from '../../shared/ai/tokens'
 
 const LEDGER_PREFIX = 'ai-usage-'
 const LEDGER_EXT = '.jsonl'
 const MAX_MONTHS_RETAINED = 12
+const MAX_CACHED_LEDGER_FILES = 24
+
+const ledgerFileCache = new Map<string, { mtimeMs: number; size: number; entries: AiUsageEntry[] }>()
 
 function monthKeyFromTs(ts: number): string {
   const d = new Date(ts)
@@ -51,6 +54,7 @@ export function recordAiUsage(storeDir: string, entry: AiUsageEntry): void {
     const filePath = path.join(storeDir, fileName)
     const isNewFile = !fs.existsSync(filePath)
     fs.appendFileSync(filePath, `${JSON.stringify(entry)}\n`, 'utf8')
+    ledgerFileCache.delete(filePath)
     if (isNewFile) {
       pruneOldLedgerFiles(storeDir)
     }
@@ -69,19 +73,40 @@ export function readAiUsageEntries(storeDir: string, days = 30): AiUsageEntry[] 
   for (const name of files) {
     const monthPart = name.slice(LEDGER_PREFIX.length, -LEDGER_EXT.length)
     if (monthPart < cutoffMonth) continue
+    const filePath = path.join(storeDir, name)
     try {
-      const raw = fs.readFileSync(path.join(storeDir, name), 'utf8')
-      for (const line of raw.split('\n')) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-        try {
-          const parsed = JSON.parse(trimmed) as AiUsageEntry
-          if (typeof parsed.ts === 'number' && parsed.ts >= cutoff) {
-            entries.push(parsed)
+      const stat = fs.statSync(filePath)
+      let fileEntries: AiUsageEntry[]
+      const cached = ledgerFileCache.get(filePath)
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        fileEntries = cached.entries
+      } else {
+        const raw = fs.readFileSync(filePath, 'utf8')
+        fileEntries = []
+        for (const line of raw.split('\n')) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          try {
+            const parsed = JSON.parse(trimmed) as AiUsageEntry
+            if (typeof parsed.ts === 'number') {
+              fileEntries.push(parsed)
+            }
+          } catch {
+            // skip corrupt line
           }
-        } catch {
-          // skip corrupt line
         }
+        if (ledgerFileCache.size >= MAX_CACHED_LEDGER_FILES) {
+          const oldestKey = ledgerFileCache.keys().next().value
+          if (oldestKey) ledgerFileCache.delete(oldestKey)
+        }
+        ledgerFileCache.set(filePath, {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          entries: fileEntries
+        })
+      }
+      for (const parsed of fileEntries) {
+        if (parsed.ts >= cutoff) entries.push(parsed)
       }
     } catch {
       // skip unreadable file
@@ -102,8 +127,10 @@ export function clearAiUsageLedger(storeDir: string): number {
   const files = listLedgerFiles(storeDir)
   let removed = 0
   for (const name of files) {
+    const filePath = path.join(storeDir, name)
+    ledgerFileCache.delete(filePath)
     try {
-      fs.unlinkSync(path.join(storeDir, name))
+      fs.unlinkSync(filePath)
       removed++
     } catch {
       // ignore cleanup errors
@@ -155,6 +182,15 @@ export function summarizeAiUsage(
     { surface: string; requests: number; totalTokens: number; estimatedCostUsd: number }
   >()
 
+  const pricingCache = new Map<string, AiModelPricing>()
+  const resolveCachedPricing = (model: string): AiModelPricing => {
+    const cached = pricingCache.get(model)
+    if (cached) return cached
+    const resolved = resolveModelPricing(model, pricingTable).pricing
+    pricingCache.set(model, resolved)
+    return resolved
+  }
+
   for (const e of entries) {
     totalRequests++
     if (!e.ok) failedRequests++
@@ -165,7 +201,10 @@ export function summarizeAiUsage(
     const pTok = Math.max(0, Number(e.promptTokens) || 0)
     const cTok = Math.max(0, Number(e.completionTokens) || 0)
     const tTok = Math.max(0, Number(e.totalTokens) || pTok + cTok)
-    const cost = estimateCostWithDefaults(e.model || '', pTok, cTok, pricingTable).costUsd
+    const unitPricing = resolveCachedPricing(e.model || '')
+    const cost =
+      (pTok / 1_000_000) * Math.max(0, unitPricing.inputPerMillion) +
+      (cTok / 1_000_000) * Math.max(0, unitPricing.outputPerMillion)
     totalPromptTokens += pTok
     totalCompletionTokens += cTok
     totalTokens += tTok

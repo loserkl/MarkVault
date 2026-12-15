@@ -71,7 +71,7 @@ export function SlashMenu<T extends SlashMetadata>({ menu, groups, onSelect, onH
           const active = idx === activeIdx
           return <button key={cmd.id} ref={active ? activeRef : null} type="button" role="option" aria-selected={active} data-active={active}
             onClick={() => onSelect(cmd)} onMouseEnter={() => onHoverIdx(idx)} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left">
-            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-accent-soft text-accent' : 'bg-subtle text-secondary'}`}>{renderIcon(cmd)}</span>
+            <span className="mv-palette-icon-badge">{renderIcon(cmd)}</span>
             <span className="min-w-0 flex-1"><span className="block truncate text-body font-medium">{cmd.label}</span><span className="block truncate text-caption text-tertiary">{cmd.desc}</span></span>
             {slashHints[cmd.id] && <span className="shrink-0 font-mono text-caption text-tertiary">{slashHints[cmd.id]}</span>}
           </button>

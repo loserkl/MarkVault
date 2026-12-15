@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   ArrowUp,
+  ArrowUpRight,
   BookOpen,
   Calculator,
   Check,
@@ -194,6 +195,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [loadingConvDetail, setLoadingConvDetail] = useState(false)
   const [localStorageVersion, setLocalStorageVersion] = useState(0)
   const [copiedConv, setCopiedConv] = useState(false)
+  const [headerScrolled, setHeaderScrolled] = useState(false)
+  const [hoveredMiniDay, setHoveredMiniDay] = useState<{
+    date: string
+    requests: number
+    totalTokens: number
+    estimatedCostUsd: number
+  } | null>(null)
   const [convCtxMenu, setConvCtxMenu] = useState<{
     item: UnifiedConversationItem
     point: { x: number; y: number }
@@ -228,6 +236,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   }, [])
 
   useEffect(() => {
+    setHeaderScrolled(false)
+  }, [tab])
+
+  useEffect(() => {
     if (!active) return
     let alive = true
     void window.api?.getAiConfig?.().then((cfg) => {
@@ -236,7 +248,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     void aiClient.getIndexStatus().then((st) => {
       if (alive) setIndexStatus(st)
     })
-    void loadUsage(usageDays)
     void loadConversations()
 
     const unsubCfg = window.api?.onAiConfigChanged?.((cfg) => {
@@ -250,7 +261,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       unsubCfg?.()
       unsubIdx?.()
     }
-  }, [active, loadConversations, loadUsage, usageDays])
+  }, [active, loadConversations])
+
+  useEffect(() => {
+    if (!active) return
+    void loadUsage(usageDays)
+  }, [active, loadUsage, usageDays])
+
+  const handleTabScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const next = e.currentTarget.scrollTop > 4
+    setHeaderScrolled((prev) => (prev === next ? prev : next))
+  }, [])
 
   const configured = isAiConfigured(aiConfig)
   const aiExtensions = useMemo(
@@ -531,7 +552,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     <div className="flex-1 min-h-0 h-full w-full flex flex-col bg-window overflow-hidden">
       {/* Unified Codex Top Chrome */}
       <header
-        className={`mv-tabs titlebar-drag shrink-0 h-11 px-4 border-b border-hairline bg-window flex items-center justify-between gap-3 ${
+        data-scrolled={headerScrolled ? 'true' : undefined}
+        className={`mv-tabs mv-toolbar titlebar-drag shrink-0 h-10 px-4 border-b border-hairline bg-window flex items-center justify-between gap-3 ${
           isMac ? 'mv-tabs-mac-collapsed' : ''
         }`}
       >
@@ -594,7 +616,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       {/* Main Content Stage on Studio Mat */}
       <div className="flex-1 min-h-0 mv-codex-canvas flex flex-col overflow-hidden">
         {tab === 'overview' && (
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
+          <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
             <div className="max-w-6xl mx-auto p-6 space-y-5">
               {/* 4 Overview KPI Cards */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -602,11 +624,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('tokens')}
-                  className="mv-codex-stage rounded-xl p-4 text-left hover:border-accent/40 transition-colors space-y-1.5"
+                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
                     <span>近 {usageDays} 天 Tokens</span>
-                    <Coins className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    <span className="inline-flex items-center gap-1">
+                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
+                      <Coins className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    </span>
                   </div>
                   <div className="text-title font-semibold text-primary tabular-nums">
                     {formatTokenCount(usage?.totalTokens ?? 0)}
@@ -621,11 +646,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('tokens')}
-                  className="mv-codex-stage rounded-xl p-4 text-left hover:border-accent/40 transition-colors space-y-1.5"
+                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
                     <span>预估累计费用</span>
-                    <Calculator className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    <span className="inline-flex items-center gap-1">
+                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
+                      <Calculator className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    </span>
                   </div>
                   <div className="text-title font-semibold text-primary tabular-nums">
                     ${(usage?.estimatedCostUsd ?? 0).toFixed((usage?.estimatedCostUsd ?? 0) >= 1 ? 2 : 3)}
@@ -639,11 +667,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('conversations')}
-                  className="mv-codex-stage rounded-xl p-4 text-left hover:border-accent/40 transition-colors space-y-1.5"
+                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
                     <span>全平台 AI 对话</span>
-                    <MessageSquare className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    <span className="inline-flex items-center gap-1">
+                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
+                      <MessageSquare className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    </span>
                   </div>
                   <div className="text-title font-semibold text-primary tabular-nums">
                     {unifiedConversations.length}
@@ -658,11 +689,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('extensions')}
-                  className="mv-codex-stage rounded-xl p-4 text-left hover:border-accent/40 transition-colors space-y-1.5"
+                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
                     <span>AI 扩展与知识库</span>
-                    <Puzzle className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    <span className="inline-flex items-center gap-1">
+                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
+                      <Puzzle className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                    </span>
                   </div>
                   <div className="text-title font-semibold text-primary tabular-nums">
                     {aiExtensions.length} 个扩展
@@ -803,7 +837,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 <div className="lg:col-span-6 space-y-4">
                   {/* Mini Token Trend Preview */}
                   <div className="mv-codex-stage rounded-xl p-4 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-footnote font-semibold text-primary">Token 趋势速览</span>
                       <Button size="xs" variant="link" onClick={() => setTab('tokens')}>
                         详细报表与计算 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
@@ -811,28 +845,46 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     </div>
                     {dailyMiniSeries.length > 0 ? (
                       <div className="space-y-1.5">
-                        <div className="h-20 flex items-end gap-1.5">
+                        <div
+                          onMouseLeave={() => setHoveredMiniDay(null)}
+                          className="h-20 flex items-end gap-1.5"
+                        >
                           {dailyMiniSeries.map((d) => {
                             const hPct = Math.max(10, Math.round((d.totalTokens / maxDailyMini) * 100))
+                            const isHovered = hoveredMiniDay?.date === d.date
                             return (
                               <div
                                 key={d.date}
-                                title={`${d.date}：${formatTokenCount(d.totalTokens)} tokens`}
-                                className="flex-1 h-full flex flex-col justify-end"
+                                onMouseEnter={() => setHoveredMiniDay(d)}
+                                className="flex-1 h-full flex flex-col justify-end cursor-default"
                               >
                                 <div
-                                  className="w-full rounded-t-sm bg-accent/70"
+                                  className={`w-full rounded-t-sm transition-colors ${
+                                    isHovered ? 'bg-accent' : 'bg-accent/70'
+                                  }`}
                                   style={{ height: `${hPct}%` }}
                                 />
                               </div>
                             )
                           })}
                         </div>
-                        <div className="flex items-center justify-between text-micro text-tertiary tabular-nums">
-                          <span>共 {usage?.totalRequests ?? 0} 次请求</span>
-                          <span>
-                            合计 {formatTokenCount(usage?.totalTokens ?? 0)} tokens
-                          </span>
+                        <div className="flex items-center justify-between text-micro text-tertiary tabular-nums min-h-4">
+                          {hoveredMiniDay ? (
+                            <span className="text-primary font-medium truncate">
+                              {hoveredMiniDay.date} · {hoveredMiniDay.requests} 次 ·{' '}
+                              {formatTokenCount(hoveredMiniDay.totalTokens)} tok · $
+                              {hoveredMiniDay.estimatedCostUsd.toFixed(
+                                hoveredMiniDay.estimatedCostUsd >= 0.01 ? 2 : 4
+                              )}
+                            </span>
+                          ) : (
+                            <>
+                              <span>共 {usage?.totalRequests ?? 0} 次请求</span>
+                              <span>
+                                合计 {formatTokenCount(usage?.totalTokens ?? 0)} tokens
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     ) : (
@@ -896,7 +948,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         )}
 
         {tab === 'tokens' && (
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
+          <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
             <div className="max-w-6xl mx-auto p-6">
               <AiTokenCalculatorTab
                 aiConfig={aiConfig}
@@ -957,8 +1009,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                           e.stopPropagation()
                           setConvCtxMenu({ item: c, point: { x: e.clientX, y: e.clientY } })
                         }}
-                        className={`group rounded-lg transition-colors ${
-                          isActive ? 'bg-subtle/90' : 'bg-transparent hover:bg-subtle/60'
+                        className={`group rounded-lg border transition-[color,background-color,border-color,box-shadow] ${
+                          isActive
+                            ? 'bg-elevated border-separator/80 shadow-xs'
+                            : 'border-transparent bg-transparent hover:bg-subtle/60'
                         }`}
                       >
                         <div className="flex items-start gap-1 px-2.5 py-2">
@@ -992,7 +1046,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             </div>
                           </button>
 
-                          <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                             <IconButton
                               size="xs"
                               label={c.pinned ? '取消置顶' : '置顶对话'}
@@ -1124,7 +1178,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4 select-text">
+                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-5 space-y-4 select-text">
                     {loadingConvDetail ? (
                       <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
                     ) : selectedTurns.length === 0 ? (
@@ -1133,7 +1187,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                       selectedTurns.map((t) =>
                         t.role === 'user' ? (
                           <div key={t.id} className="flex justify-end">
-                            <div className="max-w-lg rounded-xl rounded-br-sm px-3.5 py-2 bg-subtle/80 text-footnote text-primary leading-relaxed whitespace-pre-wrap break-words">
+                            <div className="max-w-lg rounded-xl rounded-br-sm border border-hairline bg-subtle/80 shadow-xs px-3.5 py-2 text-footnote text-primary leading-relaxed whitespace-pre-wrap break-words">
                               {t.content}
                             </div>
                           </div>
@@ -1157,7 +1211,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         )}
 
         {tab === 'extensions' && (
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
+          <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
             <div className="max-w-6xl mx-auto p-6 space-y-5">
               {/* Installed AI Extensions */}
               <section className="mv-codex-stage rounded-xl p-5 space-y-4">

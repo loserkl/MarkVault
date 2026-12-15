@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   AtSign,
@@ -54,7 +54,9 @@ import { usePref } from '../utils/prefs'
 import {
   Button,
   DropdownSelect,
+  formatShortcut,
   IconButton,
+  Kbd,
   MenuItem,
   MenuSeparator,
   PluginSheet,
@@ -69,6 +71,7 @@ import {
 import { AiMarkdownRenderer } from './ai/AiMarkdownRenderer'
 import { AiModelSwitcher } from './ai/AiModelSwitcher'
 import { AiPluginThreadRail, type AiPluginThreadRailItem } from './ai/AiPluginThreadRail'
+import { AiScrollToBottomPill } from './ai/AiScrollToBottomPill'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { SplitPane } from './workbench/SplitPane'
@@ -211,15 +214,25 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
   const [loadingNotes, setLoadingNotes] = useState(false)
 
   const streamRef = useRef<RunningAiStreamHandle | null>(null)
+  const streamFlushTimerRef = useRef<number | null>(null)
+  const pendingDeltaRef = useRef<{ output: string; reasoning: string } | null>(null)
   const lastPluginIdRef = useRef<string | null>(null)
   const outputScrollRef = useRef<HTMLDivElement | null>(null)
+  const isNearBottomRef = useRef(true)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const reasoningStartRef = useRef<number | null>(null)
+  const pasteShortcut = formatShortcut('Mod+V')
 
   const configured = isAiConfigured(aiConfig)
   const aiDef = plugin?.aiConfig
 
   const stopStream = useCallback(() => {
+    if (streamFlushTimerRef.current !== null) {
+      window.clearTimeout(streamFlushTimerRef.current)
+      streamFlushTimerRef.current = null
+    }
+    pendingDeltaRef.current = null
     if (streamRef.current) {
       streamRef.current.abort()
       streamRef.current = null
@@ -287,19 +300,28 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
     onConsumeHandoff?.(handoff.id)
   }, [handoff, onConsumeHandoff, open])
 
-  // Persist draft input per plugin
+  // Debounced persist draft input per plugin (avoids sync localStorage writes on every keystroke)
   useEffect(() => {
     if (!plugin?.id) return
-    try {
-      localStorage.setItem(`mv:aiPluginDraft:${plugin.id}`, input)
-    } catch {
-      // ignore storage quota errors
+    const pluginId = plugin.id
+    const flush = () => {
+      try {
+        localStorage.setItem(`mv:aiPluginDraft:${pluginId}`, input)
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    const timer = window.setTimeout(flush, 300)
+    return () => {
+      window.clearTimeout(timer)
+      flush()
     }
   }, [input, plugin?.id])
 
   // Live reasoning timer while thinking is streaming
+  const hasStreamingReasoning = Boolean(streamingReasoning)
   useEffect(() => {
-    if (!running || !streamingReasoning) return
+    if (!running || !hasStreamingReasoning) return
     if (!reasoningStartRef.current) reasoningStartRef.current = Date.now()
     const timer = window.setInterval(() => {
       if (reasoningStartRef.current) {
@@ -307,15 +329,33 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
       }
     }, 250)
     return () => window.clearInterval(timer)
-  }, [running, streamingReasoning])
+  }, [running, hasStreamingReasoning])
 
-  // Scroll output timeline smoothly while streaming or when turns grow
+  // Scroll output timeline smoothly only while following bottom
   useEffect(() => {
+    if (!isNearBottomRef.current) return
     outputScrollRef.current?.scrollTo({
       top: outputScrollRef.current.scrollHeight,
       behavior: running ? 'auto' : 'smooth'
     })
   }, [turns.length, streamingOutput, streamingReasoning, running])
+
+  const handleOutputScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+    isNearBottomRef.current = near
+    const shouldShow = !near && el.scrollHeight > el.clientHeight + 96
+    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow))
+  }, [])
+
+  const handleScrollOutputToBottom = useCallback(() => {
+    isNearBottomRef.current = true
+    setShowScrollBottom(false)
+    outputScrollRef.current?.scrollTo({
+      top: outputScrollRef.current.scrollHeight,
+      behavior: 'smooth'
+    })
+  }, [])
 
   // Fetch unlocked notes for `@ 引用笔记` Popover
   useEffect(() => {
@@ -359,7 +399,8 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
     return () => stopStream()
   }, [open, stopStream])
 
-  const tokenEstimate = useMemo(() => estimateTokens(input), [input])
+  const deferredInput = useDeferredValue(input)
+  const tokenEstimate = useMemo(() => estimateTokens(deferredInput), [deferredInput])
 
   const activeThreadTitle = useMemo(() => {
     const saved = threads.find((t) => t.id === activeThreadId)
@@ -828,14 +869,39 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
         handlers: {
           onDelta: (delta) => {
             accText += delta
-            setStreamingOutput(accText)
+            pendingDeltaRef.current = { output: accText, reasoning: accReason }
+            if (streamFlushTimerRef.current === null) {
+              streamFlushTimerRef.current = window.setTimeout(() => {
+                streamFlushTimerRef.current = null
+                const snap = pendingDeltaRef.current
+                if (snap) {
+                  setStreamingOutput(snap.output)
+                  if (snap.reasoning) setStreamingReasoning(snap.reasoning)
+                }
+              }, 50)
+            }
           },
           onReasoning: (rDelta) => {
             if (!reasoningStartRef.current) reasoningStartRef.current = Date.now()
             accReason += rDelta
-            setStreamingReasoning(accReason)
+            pendingDeltaRef.current = { output: accText, reasoning: accReason }
+            if (streamFlushTimerRef.current === null) {
+              streamFlushTimerRef.current = window.setTimeout(() => {
+                streamFlushTimerRef.current = null
+                const snap = pendingDeltaRef.current
+                if (snap) {
+                  setStreamingReasoning(snap.reasoning)
+                  if (snap.output) setStreamingOutput(snap.output)
+                }
+              }, 50)
+            }
           },
           onDone: ({ fullText, fullReasoning, elapsedMs }) => {
+            if (streamFlushTimerRef.current !== null) {
+              window.clearTimeout(streamFlushTimerRef.current)
+              streamFlushTimerRef.current = null
+            }
+            pendingDeltaRef.current = null
             const text = (fullText || accText).trim()
             const finalReasoning = (fullReasoning || accReason).trim() || undefined
             const computedThinkingMs = reasoningStartRef.current
@@ -883,6 +949,11 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
             })
           },
           onError: (err) => {
+            if (streamFlushTimerRef.current !== null) {
+              window.clearTimeout(streamFlushTimerRef.current)
+              streamFlushTimerRef.current = null
+            }
+            pendingDeltaRef.current = null
             reasoningStartRef.current = null
             setErrorMsg(err || 'AI 调用失败，请稍后重试')
             setStreamingOutput('')
@@ -934,6 +1005,37 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
       onToast?.('已从剪贴板粘贴内容', 'info')
     }
   }, [onToast])
+
+  const handleClearAllThreadsAction = useCallback(() => {
+    void handleClearAllThreads()
+  }, [handleClearAllThreads])
+
+  const handleInsertMarkdownCode = useCallback(
+    (code: string) => {
+      void onInsertToNote?.(code)
+      onToast?.('已插入代码块到当前笔记', 'success')
+    },
+    [onInsertToNote, onToast]
+  )
+
+  const handleRunnerCopyToast = useCallback(
+    (msg: string) => {
+      onToast?.(msg, 'success')
+    },
+    [onToast]
+  )
+
+  const liveActiveMeta = useMemo(
+    () => ({
+      title: activeThreadTitle,
+      streaming: running,
+      turnCount: turns.length,
+      badge: resolveCurrentModelName(aiConfig, sessionModel) || undefined
+    }),
+    [activeThreadTitle, aiConfig, running, sessionModel, turns.length]
+  )
+
+  const canModifyNote = Boolean(hasActiveNote && onInsertToNote)
 
   if (!open || !plugin) return null
 
@@ -1085,12 +1187,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
               title="对话列表"
               items={threadRailItems}
               activeId={activeThreadId}
-              liveActive={{
-                title: activeThreadTitle,
-                streaming: running,
-                turnCount: turns.length,
-                badge: resolveCurrentModelName(aiConfig, sessionModel) || undefined
-              }}
+              liveActive={liveActiveMeta}
               disabledSwitch={running}
               emptyHint="运行或追问后将自动保存对话，可随时回看或切换模型重跑"
               onNew={handleNewThread}
@@ -1101,7 +1198,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
               onCopyThread={handleCopyThreadById}
               onExportThread={handleExportThreadById}
               onDuplicateThread={handleDuplicateThreadById}
-              onClearAll={() => void handleClearAllThreads()}
+              onClearAll={handleClearAllThreadsAction}
               onToast={onToast}
             />
           )}
@@ -1232,7 +1329,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                       variant={pendingImages.length > 0 ? 'secondary' : 'plain'}
                       icon={<ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />}
                       onClick={() => imageInputRef.current?.click()}
-                      title="添加图片或截图进行多模态识图（支持直接在输入框内 ⌘V 粘贴）"
+                      title={`添加图片或截图进行多模态识图（支持直接在输入框内 ${pasteShortcut} 粘贴）`}
                     >
                       识图{pendingImages.length > 0 ? ` (${pendingImages.length})` : ''}
                     </Button>
@@ -1330,7 +1427,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                     }}
                     placeholder={
                       aiDef?.inputPlaceholder ||
-                      '粘贴文本或 ⌘V 粘贴截图，按 ⌘↵ 运行 AI 扩展…'
+                      `粘贴文本或 ${pasteShortcut} 粘贴截图，按 ${formatShortcut('Mod+Enter')} 运行 AI 扩展…`
                     }
                     className="flex-1 w-full min-h-32 resize-none rounded-xl border border-hairline bg-window px-3.5 py-2.5 text-body text-primary placeholder:text-tertiary leading-relaxed focus:outline-none focus:border-accent/60 select-text mv-thin-scroll"
                   />
@@ -1365,7 +1462,8 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                         }
                         onClick={() => void handleRun()}
                       >
-                        运行 AI 扩展 (⌘↵)
+                        <span>运行 AI 扩展</span>
+                        <Kbd keys="Mod+Enter" inverted className="ml-0.5" />
                       </Button>
                     )}
                   </div>
@@ -1485,7 +1583,8 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                   {/* Multi-Turn Conversation Timeline */}
                   <div
                     ref={outputScrollRef}
-                    className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-5 select-text"
+                    onScroll={handleOutputScroll}
+                    className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-4 space-y-5 select-text"
                   >
                     {errorMsg && (
                       <div className="rounded-xl border border-danger/30 bg-danger-soft/40 px-3.5 py-2.5 text-caption text-danger">
@@ -1548,7 +1647,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                                 }}
                                 className="flex justify-end"
                               >
-                                <div className="max-w-lg rounded-xl rounded-br-sm px-3.5 py-2 bg-subtle/80 text-footnote text-primary leading-relaxed space-y-1.5">
+                                <div className="max-w-lg rounded-xl rounded-br-sm border border-hairline bg-subtle/80 shadow-xs px-3.5 py-2 text-footnote text-primary leading-relaxed space-y-1.5">
                                   {(turn.noteTitles?.length || turn.imageCount) && (
                                     <div className="flex flex-wrap items-center gap-1 text-micro text-secondary">
                                       {turn.noteTitles?.map((nt) => (
@@ -1612,12 +1711,9 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                                 reasoning={turn.reasoning}
                                 thinkingMs={turn.thinkingMs}
                                 streaming={false}
-                                canInsert={Boolean(hasActiveNote && onInsertToNote)}
-                                onInsertCode={(code) => {
-                                  void onInsertToNote?.(code)
-                                  onToast?.('已插入代码块到当前笔记', 'success')
-                                }}
-                                onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                                canInsert={canModifyNote}
+                                onInsertCode={handleInsertMarkdownCode}
+                                onCopySuccess={handleRunnerCopyToast}
                               />
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-micro text-tertiary">
                                 <div className="flex items-center gap-2 min-w-0">
@@ -1687,12 +1783,9 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                                 reasoning={streamingReasoning}
                                 thinkingMs={streamingThinkingMs || undefined}
                                 streaming
-                                canInsert={Boolean(hasActiveNote && onInsertToNote)}
-                                onInsertCode={(code) => {
-                                  void onInsertToNote?.(code)
-                                  onToast?.('已插入代码块到当前笔记', 'success')
-                                }}
-                                onCopySuccess={(msg) => onToast?.(msg, 'success')}
+                                canInsert={canModifyNote}
+                                onInsertCode={handleInsertMarkdownCode}
+                                onCopySuccess={handleRunnerCopyToast}
                               />
                             )}
                           </div>
@@ -1702,8 +1795,14 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                   </div>
 
                   {/* Floating Codex Follow-Up Composer */}
-                  {(turns.length > 0 || aiDef?.requiresInput === false) && (
-                    <div className="shrink-0 mv-codex-dock px-3.5 pb-3 pt-1.5 space-y-2">
+                  {(turns.length > 0 || aiDef?.requiresInput === false) ? (
+                    <div className="relative shrink-0 mv-codex-dock px-3.5 pb-3 pt-1.5 space-y-2">
+                      <AiScrollToBottomPill
+                        visible={showScrollBottom}
+                        streaming={running}
+                        onClick={handleScrollOutputToBottom}
+                        className="absolute -top-9 inset-x-0 z-10"
+                      />
                       {quickFollowUps.length > 0 && !running && turns.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {quickFollowUps.map((q) => (
@@ -1787,7 +1886,16 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                         </div>
                       </div>
                     </div>
-                  )}
+                  ) : showScrollBottom ? (
+                    <div className="relative shrink-0 h-0">
+                      <AiScrollToBottomPill
+                        visible={showScrollBottom}
+                        streaming={running}
+                        onClick={handleScrollOutputToBottom}
+                        className="absolute -top-10 inset-x-0 z-10"
+                      />
+                    </div>
+                  ) : null}
                 </div>
               </div>
             }

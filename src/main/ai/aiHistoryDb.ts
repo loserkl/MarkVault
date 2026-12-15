@@ -50,6 +50,8 @@ function getOrOpenAiDb(storeDir: string): Database.Database {
   const db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   db.pragma('synchronous = NORMAL')
+  db.pragma('cache_size = -2000')
+  db.pragma('mmap_size = 0')
   db.exec(`
     CREATE TABLE IF NOT EXISTS ai_conversations (
       id TEXT PRIMARY KEY,
@@ -361,16 +363,49 @@ export function updateAiConversationMetaDb(
   patch: { title?: string; pinned?: boolean }
 ): AiConversationSummary | null {
   const db = getOrOpenAiDb(storeDir)
-  const cur = getAiConversationDb(storeDir, id)
-  if (!cur) return null
-  const updated: AiConversationRecord = {
-    ...cur,
-    title: patch.title !== undefined && patch.title.trim() ? patch.title.trim().slice(0, 80) : cur.title,
-    pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : cur.pinned,
-    updatedAt: Date.now()
+  const row = db
+    .prepare(
+      `SELECT id, title, note_id, note_title, pinned, model, message_count, preview, created_at, updated_at
+       FROM ai_conversations
+       WHERE id = ?`
+    )
+    .get(id) as Record<string, unknown> | undefined
+  if (!row) return null
+
+  const curSummary = rowToSummary(row)
+  const nextTitle =
+    patch.title !== undefined && patch.title.trim() ? patch.title.trim().slice(0, 80) : curSummary.title
+  const nextPinned = patch.pinned !== undefined ? Boolean(patch.pinned) : curSummary.pinned
+  const nextUpdatedAt = Date.now()
+
+  const tx = db.transaction(() => {
+    db.prepare('UPDATE ai_conversations SET title = ?, pinned = ?, updated_at = ? WHERE id = ?').run(
+      nextTitle,
+      nextPinned ? 1 : 0,
+      nextUpdatedAt,
+      id
+    )
+    if (nextTitle !== curSummary.title) {
+      const ftsRow = db
+        .prepare('SELECT body FROM ai_conversations_fts WHERE conv_id = ?')
+        .get(id) as { body?: string } | undefined
+      const body = ftsRow?.body ?? ''
+      db.prepare('DELETE FROM ai_conversations_fts WHERE conv_id = ?').run(id)
+      db.prepare('INSERT INTO ai_conversations_fts (conv_id, title, body) VALUES (?, ?, ?)').run(
+        id,
+        nextTitle,
+        body
+      )
+    }
+  })
+  tx()
+
+  return {
+    ...curSummary,
+    title: nextTitle,
+    pinned: nextPinned,
+    updatedAt: nextUpdatedAt
   }
-  upsertConversationRow(db, updated)
-  return summarizeConversation(updated)
 }
 
 export function deleteAiConversationDb(storeDir: string, id: string): boolean {

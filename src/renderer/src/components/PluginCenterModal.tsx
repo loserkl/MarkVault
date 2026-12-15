@@ -38,8 +38,8 @@ import {
   Checkbox,
   EmptyState,
   FilterChip,
-  formatShortcut,
   IconButton,
+  Kbd,
   MenuItem,
   MenuSeparator,
   PluginSheet,
@@ -50,7 +50,6 @@ import {
   StandalonePluginContext,
   Switch
 } from '../ui'
-import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { usePluginCustomCategories } from '../hooks/usePluginCustomCategories'
@@ -257,6 +256,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
   const [urlInstallerOpen, setUrlInstallerOpen] = useState(false)
+  const [toolbarScrolled, setToolbarScrolled] = useState(false)
+  const [customPreview, setCustomPreview] = useState<
+    { ok: true; output: string; stepCount: number } | { ok: false; error: string }
+  >({ ok: true, output: '', stepCount: 0 })
   const lastClickedIdRef = useRef<string | null>(null)
   const installedSearchRef = useRef<HTMLInputElement>(null)
   const standaloneCtx = useContext(StandalonePluginContext)
@@ -706,32 +709,54 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     })
   }, [catalogSearch, catalogFilter, remotePlugins])
 
-  const customPreview = useMemo(() => {
+  useEffect(() => {
+    setToolbarScrolled(false)
+  }, [tab])
+
+  useEffect(() => {
     if (tab !== 'create' || createMode !== 'transform') {
-      return { ok: true as const, output: '', stepCount: 0 }
+      setCustomPreview({ ok: true, output: '', stepCount: 0 })
+      return
     }
-    try {
-      const steps = JSON.parse(debouncedStepsText) as PluginTransformStep[]
-      if (!Array.isArray(steps) || steps.length === 0) {
-        return { ok: false as const, error: 'steps 必须是至少包含 1 个步骤的 JSON 数组' }
-      }
-      const dummyManifest: PluginManifest = {
-        id: 'custom.preview',
-        name: '预览',
-        version: '1.0.0',
-        author: '自定义',
-        description: '',
-        icon: 'wand',
-        category: 'text',
-        kind: 'transform',
-        steps
-      }
-      return executeTransformPlugin(dummyManifest, debouncedSample)
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : String(err)
-      }
+    let alive = true
+    void import('../utils/pluginRuntime')
+      .then(({ executeTransformPlugin }) => {
+        if (!alive) return
+        try {
+          const steps = JSON.parse(debouncedStepsText) as PluginTransformStep[]
+          if (!Array.isArray(steps) || steps.length === 0) {
+            setCustomPreview({ ok: false, error: 'steps 必须是至少包含 1 个步骤的 JSON 数组' })
+            return
+          }
+          const dummyManifest: PluginManifest = {
+            id: 'custom.preview',
+            name: '预览',
+            version: '1.0.0',
+            author: '自定义',
+            description: '',
+            icon: 'wand',
+            category: 'text',
+            kind: 'transform',
+            steps
+          }
+          setCustomPreview(executeTransformPlugin(dummyManifest, debouncedSample))
+        } catch (err) {
+          setCustomPreview({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }
+      })
+      .catch((err) => {
+        if (alive) {
+          setCustomPreview({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }
+      })
+    return () => {
+      alive = false
     }
   }, [tab, createMode, debouncedStepsText, debouncedSample])
 
@@ -1122,7 +1147,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       onClose={onClose}
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
-        <div className="mv-plugin-toolbar shrink-0 px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+        <div
+          data-scrolled={toolbarScrolled ? 'true' : undefined}
+          className="mv-plugin-toolbar shrink-0 px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <SegmentedControl<CenterTab>
               label="插件中心导航"
@@ -1273,7 +1301,13 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             )}
 
-            <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5">
+            <div
+              onScroll={(e) => {
+                const next = e.currentTarget.scrollTop > 4
+                setToolbarScrolled((prev) => (prev === next ? prev : next))
+              }}
+              className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5"
+            >
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
@@ -1378,9 +1412,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                                 </span>
                               )}
                               {manifest.shortcut && (
-                                <span className="shrink-0 px-1.5 py-[1px] rounded-sm bg-subtle border border-separator/70 text-caption font-mono text-secondary">
-                                  {formatShortcut(manifest.shortcut, isMac)}
-                                </span>
+                                <Kbd keys={manifest.shortcut} isMac={isMac} className="shrink-0" />
                               )}
                             </div>
                             <p
@@ -1610,7 +1642,13 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 2: Online Plugin Market — Search First, URL/Registry Install Collapsible */}
         {tab === 'catalog' && (
-          <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5 space-y-4">
+          <div
+            onScroll={(e) => {
+              const next = e.currentTarget.scrollTop > 4
+              setToolbarScrolled((prev) => (prev === next ? prev : next))
+            }}
+            className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5 space-y-4"
+          >
             {/* Primary Hero Search Row (default auto-focused cursor) */}
             <div className="flex items-center gap-2.5 flex-wrap">
               <div className="flex-1 min-w-[240px]" data-catalog-primary-search>
@@ -1686,7 +1724,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       if (e.key === 'Enter') void handleInstallDirectUrl()
                     }}
                     placeholder="插件链接 (.json / .js)"
-                    className="flex-1 min-w-0 h-7 px-2.5 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                    className="mv-field flex-1 min-w-0 h-7 px-2.5 rounded-md bg-window border border-separator-strong/90 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                   />
                   <Button
                     variant="primary"
@@ -1707,14 +1745,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     value={registryName}
                     onChange={(e) => setRegistryName(e.target.value)}
                     placeholder="源名称"
-                    className="w-28 h-7 px-2 rounded-md bg-window border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent select-text"
+                    className="mv-field w-28 h-7 px-2 rounded-md bg-window border border-separator-strong/90 text-caption text-primary focus:outline-none focus:border-accent select-text"
                   />
                   <input
                     type="text"
                     value={registryUrl}
                     onChange={(e) => setRegistryUrl(e.target.value)}
                     placeholder="插件源地址"
-                    className="flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+                    className="mv-field flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator-strong/90 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
                   />
                   <Button
                     variant="secondary"

@@ -57,6 +57,8 @@
   --mv-bg-sidebar: #f8f9fa;
   --mv-bg-list: #fbfbfc;
   --mv-bg-elevated: #ffffff;
+  --mv-bg-elevated-hover: color-mix(in srgb, var(--mv-text-primary) 3.5%, var(--mv-bg-elevated));
+  --mv-bg-canvas: #f6f7f9;
   --mv-bg-chrome: #f8f9fa;
   --mv-bg-popover: rgba(255, 255, 255, 0.98);
   --mv-bg-subtle: rgba(15, 23, 42, 0.042);
@@ -65,6 +67,7 @@
   --mv-bg-hud: rgba(24, 24, 27, 0.94);
   --mv-bg-home: #ffffff;
   --mv-text-hud: #fafafa;
+  --mv-switch-thumb: #ffffff;
 
   --mv-text-on-ink: #ffffff;
   --mv-text-on-danger: #ffffff;
@@ -100,6 +103,7 @@
   --mv-shadow-control: 0 1px 2px rgba(15, 23, 42, 0.055), 0 0.5px 0 rgba(15, 23, 42, 0.04);
   --mv-shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.045);
   --mv-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(15, 23, 42, 0.18), 0 2px 6px -2px rgba(15, 23, 42, 0.12);
+  --mv-btn-destructive-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 2px rgba(217, 45, 32, 0.24);
   --mv-shadow-floating-bar: 0 10px 28px -6px rgba(15, 23, 42, 0.12), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
   --mv-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.042), 0 4px 12px -4px rgba(15, 23, 42, 0.055);
   --mv-shadow-card-hover: 0 8px 22px -6px rgba(15, 23, 42, 0.095), 0 2px 5px -1px rgba(15, 23, 42, 0.045);
@@ -186,12 +190,15 @@
   --mv-bg-home: #15161a;
   --mv-bg-window: #1b1c20;
   --mv-bg-elevated: #222329;
+  --mv-bg-elevated-hover: color-mix(in srgb, #ffffff 6%, var(--mv-bg-elevated));
+  --mv-bg-canvas: #141417;
   --mv-bg-popover: rgba(36, 37, 43, 0.98);
   --mv-bg-subtle: rgba(255, 255, 255, 0.052);
   --mv-bg-subtle-hover: rgba(255, 255, 255, 0.092);
   --mv-bg-overlay: rgba(0, 0, 0, 0.56);
   --mv-bg-hud: rgba(30, 30, 34, 0.96);
   --mv-text-hud: #f4f4f5;
+  --mv-switch-thumb: #ffffff;
 
   --mv-text-on-ink: #111113;
   --mv-text-on-danger: #18181b;
@@ -225,6 +232,7 @@
   --mv-shadow-control: 0 1px 2px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --mv-shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.30);
   --mv-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.38);
+  --mv-btn-destructive-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.36);
   --mv-shadow-floating-bar: 0 10px 28px -6px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.075);
   --mv-shadow-card: 0 2px 6px -1px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.055);
   --mv-shadow-card-hover: 0 10px 26px -6px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.09);
@@ -296,6 +304,7 @@
   --mv-fill-danger-hover: #912018;
   --mv-fill-warning: #914008;
   --mv-fill-success: #146637;
+  --mv-bg-canvas: color-mix(in srgb, var(--mv-bg-chrome) 72%, var(--mv-bg-shell));
   --mv-bg-subtle: color-mix(in srgb, var(--mv-text-primary) 4.2%, transparent);
   --mv-bg-subtle-hover: color-mix(in srgb, var(--mv-text-primary) 7.8%, transparent);
   --mv-hairline: color-mix(in srgb, var(--mv-text-primary) 6%, transparent);
@@ -305,6 +314,7 @@
 :root:is(
   [data-theme="midnight"], [data-theme="pine"], [data-theme="ember"], [data-theme="inkGold"]
 ) {
+  --mv-bg-canvas: color-mix(in srgb, var(--mv-bg-sidebar) 78%, var(--mv-bg-shell));
   --mv-bg-subtle: color-mix(in srgb, var(--mv-text-primary) 5.5%, transparent);
   --mv-bg-subtle-hover: color-mix(in srgb, var(--mv-text-primary) 10%, transparent);
   --mv-hairline: color-mix(in srgb, var(--mv-text-primary) 7%, transparent);
@@ -601,9 +611,12 @@
   --mv-bg-list: #080808;
   --mv-bg-chrome: #0d0d0d;
   --mv-bg-elevated: #141414;
+  --mv-bg-elevated-hover: var(--mv-bg-subtle);
+  --mv-bg-canvas: var(--mv-bg-window);
   --mv-bg-popover: #151515;
   --mv-bg-home: #000;
   --mv-bg-hud: #161616;
+  --mv-switch-thumb: var(--mv-text-on-accent);
   --mv-bg-overlay: rgb(0 0 0 / 72%);
   --mv-bg-subtle: rgb(255 255 255 / 8%);
   --mv-bg-subtle-hover: rgb(255 255 255 / 14%);
@@ -640,6 +653,7 @@
   --mv-glass-blur: none;
   --mv-overlay-blur: none;
   --mv-btn-primary-shadow: none;
+  --mv-btn-destructive-shadow: none;
   --mv-ambient-hero: none;
   --mv-spotlight-fill: none;
   --mv-toolbar-scroll-shadow: none;

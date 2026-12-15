@@ -221,6 +221,32 @@
   }
 }
 
+@keyframes mv-pop-in-left {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 4px 0;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-pop-out-left {
+  from {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    scale: 0.965;
+    translate: 3px 0;
+  }
+}
+
 .mv-animate-in {
   animation: mv-pop-in 165ms var(--mv-ease-apple) backwards;
 }
@@ -233,6 +259,10 @@
   animation-name: mv-pop-in-right;
 }
 
+.mv-animate-in[data-side='left'] {
+  animation-name: mv-pop-in-left;
+}
+
 .mv-animate-out {
   animation: mv-pop-out 135ms var(--mv-ease-out) both;
 }
@@ -243,6 +273,10 @@
 
 .mv-animate-out[data-side='right'] {
   animation-name: mv-pop-out-right;
+}
+
+.mv-animate-out[data-side='left'] {
+  animation-name: mv-pop-out-left;
 }
 
 .mv-backdrop-in {

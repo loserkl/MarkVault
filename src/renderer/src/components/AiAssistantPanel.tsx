@@ -12,6 +12,8 @@ import {
   Sheet,
   useConfirm
 } from '../ui'
+import { usePresence } from '../hooks/usePresence'
+import { AiScrollToBottomPill } from './ai/AiScrollToBottomPill'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { usePref, useStoredBool } from '../utils/prefs'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -28,6 +30,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ClipboardList,
   Code2,
@@ -718,6 +721,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [historyScope, setHistoryScope] = useState<'note' | 'all'>(() => (note?.id ? 'note' : 'all'))
   const [historySearch, setHistorySearch] = useState('')
   const [wideModalOpen, setWideModalOpen] = useState(false)
+  const wideStudioPresence = usePresence(wideModalOpen)
+  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [wideSidebarOpen, setWideSidebarOpen] = usePref('aiWideSidebarOpen')
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null)
   const [editingUserDraft, setEditingUserDraft] = useState('')
@@ -2489,17 +2494,59 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return null
   }, [messages])
 
+  const extractedMetaCacheRef = useRef<
+    Map<string, { content: string; value: { tasks: string[]; tags: string[] } }>
+  >(new Map())
   const extractedMetaByMsgId = useMemo(() => {
     const map = new Map<string, { tasks: string[]; tags: string[] }>()
+    const cache = extractedMetaCacheRef.current
+    const activeIds = new Set<string>()
     for (const m of messages) {
       if (m.role !== 'assistant' || m.streaming || m.error || !m.content.trim()) continue
-      map.set(m.id, {
+      activeIds.add(m.id)
+      const cached = cache.get(m.id)
+      if (cached && cached.content === m.content) {
+        map.set(m.id, cached.value)
+        continue
+      }
+      const computed = {
         tasks: extractAiChecklistTasks(m.content),
         tags: extractAiSuggestedTags(m.content)
-      })
+      }
+      cache.set(m.id, { content: m.content, value: computed })
+      map.set(m.id, computed)
+    }
+    for (const k of cache.keys()) {
+      if (!activeIds.has(k)) cache.delete(k)
     }
     return map
   }, [messages])
+
+  const handleStreamScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+    isNearBottomRef.current = near
+    const shouldShow = !near && el.scrollHeight > el.clientHeight + 96
+    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow))
+  }, [])
+
+  const handleScrollToBottom = useCallback(() => {
+    isNearBottomRef.current = true
+    setShowScrollBottom(false)
+    const target = wideModalOpen ? wideScrollRef.current : scrollRef.current
+    target?.scrollTo({ top: target.scrollHeight, behavior: 'smooth' })
+  }, [wideModalOpen])
+
+  const handleAiCopySuccess = useCallback(
+    (msg: string) => onToast(msg, 'success'),
+    [onToast]
+  )
+
+  const handleOpenHtmlAsOfflinePlugin = useCallback((html: string) => {
+    void window.api?.openPluginWindow?.('center', {
+      initialText: `__ai_builder_html__:${html}`
+    })
+  }, [])
 
   const renderContextAndAlerts = () => (
     <>
@@ -2746,11 +2793,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const renderConversationStream = (isWide: boolean) => (
     <div
       ref={isWide ? wideScrollRef : scrollRef}
-      onScroll={(e) => {
-        const el = e.currentTarget
-        isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-      }}
-      className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll ${
+      onScroll={handleStreamScroll}
+      className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane ${
         isWide ? 'px-6 py-5' : 'px-4 py-4'
       }`}
     >
@@ -3017,7 +3061,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="max-w-[88%] px-3.5 py-2 rounded-xl rounded-br-sm bg-subtle/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                      <div className="max-w-[88%] px-3.5 py-2 rounded-xl rounded-br-sm border border-hairline bg-subtle/80 shadow-xs text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
                         {msg.content}
                       </div>
                       {!streamingReqId && (
@@ -3076,6 +3120,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   {msg.usedMaterial && (
                     <button
                       type="button"
+                      aria-expanded={matOpen}
                       onClick={() =>
                         setExpandedMaterialIds((prev) => {
                           const next = new Set(prev)
@@ -3087,7 +3132,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       className="inline-flex items-center gap-0.5 text-caption text-secondary hover:text-primary shrink-0"
                     >
                       <span>所用材料 ({msg.usedMaterial.charCount} 字)</span>
-                      {matOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+                      <ChevronRight
+                        className="mv-chevron w-3 h-3"
+                        data-open={matOpen ? 'true' : undefined}
+                        strokeWidth={1.75}
+                      />
                     </button>
                   )}
                 </div>
@@ -3110,20 +3159,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   </div>
                 )}
 
-                {msg.usedMaterial && matOpen && (
-                  <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
-                    <div className="text-primary font-medium">
-                      {msg.usedMaterial.sourceLabel} · {msg.usedMaterial.scopeLabel} · {msg.usedMaterial.endpointLabel}
+                {msg.usedMaterial && (
+                  <div className="mv-accordion" data-open={matOpen ? 'true' : 'false'}>
+                    <div className="mv-accordion-inner">
+                      <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
+                        <div className="text-primary font-medium">
+                          {msg.usedMaterial.sourceLabel} · {msg.usedMaterial.scopeLabel} · {msg.usedMaterial.endpointLabel}
+                        </div>
+                        <div className="text-tertiary">
+                          附带历史消息：{msg.usedMaterial.historyCount} 条
+                          {msg.usedMaterial.truncatedNote ? ` · ${msg.usedMaterial.truncatedNote}` : ''}
+                        </div>
+                        {msg.usedMaterial.excerpt && (
+                          <pre className="max-h-32 overflow-auto mv-thin-scroll p-2 rounded-md bg-subtle/70 font-mono text-caption text-primary whitespace-pre-wrap break-words select-text">
+                            {msg.usedMaterial.excerpt}
+                          </pre>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-tertiary">
-                      附带历史消息：{msg.usedMaterial.historyCount} 条
-                      {msg.usedMaterial.truncatedNote ? ` · ${msg.usedMaterial.truncatedNote}` : ''}
-                    </div>
-                    {msg.usedMaterial.excerpt && (
-                      <pre className="max-h-32 overflow-auto mv-thin-scroll p-2 rounded-md bg-subtle/70 font-mono text-caption text-primary whitespace-pre-wrap break-words select-text">
-                        {msg.usedMaterial.excerpt}
-                      </pre>
-                    )}
                   </div>
                 )}
 
@@ -3167,12 +3220,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       streaming={msg.streaming}
                       canInsert={canInsert}
                       onInsertCode={onInsertToNote}
-                      onOpenHtmlAsOfflinePlugin={(html) => {
-                        void window.api?.openPluginWindow?.('center', {
-                          initialText: `__ai_builder_html__:${html}`
-                        })
-                      }}
-                      onCopySuccess={(m) => onToast(m, 'success')}
+                      onOpenHtmlAsOfflinePlugin={handleOpenHtmlAsOfflinePlugin}
+                      onCopySuccess={handleAiCopySuccess}
                     />
 
                     {!msg.streaming && msg.citations && msg.citations.length > 0 && (
@@ -3558,10 +3607,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const renderComposerDock = (isWide: boolean) => (
     <div
-      className={`${
+      className={`relative ${
         isWide ? 'px-6 pb-4 pt-2' : 'px-3 pb-2.5 pt-1.5'
       } mv-codex-dock shrink-0 space-y-1.5`}
     >
+      <AiScrollToBottomPill
+        visible={showScrollBottom}
+        streaming={Boolean(streamingReqId)}
+        onClick={handleScrollToBottom}
+        className="absolute -top-9 inset-x-0 z-10"
+      />
       <div className={isWide ? 'max-w-3xl mx-auto space-y-1.5' : 'space-y-1.5'}>
         {/* Floating / Slash Command Palette right above the Agent Composer */}
         {slashMenuOpen && (
@@ -4015,7 +4070,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         className="relative h-full w-full min-w-0 bg-window flex flex-col select-none"
       >
         {isDragOverNote && (
-          <div className="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
+          <div className="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
             <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
             <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
             <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
@@ -4181,12 +4236,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               onToast={onToast}
             />
           </div>
-        ) : (
+        ) : !wideModalOpen ? (
           <>
             {renderContextAndAlerts()}
             {renderConversationStream(false)}
             {renderComposerDock(false)}
           </>
+        ) : (
+          <div className="flex-1 min-h-0 flex items-center justify-center px-4 text-center text-caption text-tertiary">
+            已在宽屏 AI 工作室中展开对话
+          </div>
         )}
       </aside>
 
@@ -4239,49 +4298,51 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         }
       >
-        <div className="flex h-full min-h-0 overflow-hidden bg-window">
-          {wideSidebarOpen && (
-            <div className="w-60 shrink-0 border-r border-hairline bg-chrome/50 min-h-0 flex flex-col">
-              <AiHistoryList
-                conversations={conversations}
-                activeConversationId={activeConversationId}
-                liveThread={liveThread}
-                currentNoteId={note?.id ?? null}
-                scope={historyScope}
-                search={historySearch}
-                onScopeChange={setHistoryScope}
-                onSearchChange={setHistorySearch}
-                onSelect={(id) => void handleSelectConversation(id)}
-                onNewChat={handleNewChat}
-                onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
-                onRename={(id, title) => void handleRenameConversation(id, title)}
-                onDelete={(id) => void handleDeleteConversation(id)}
-                onExport={(id) => void handleExportConversationById(id)}
-                onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
-                onClearAll={() => void handleClearFilteredConversations()}
-                onToast={onToast}
-              />
-            </div>
-          )}
-          <div
-            onDragEnter={handlePanelDragEnter}
-            onDragOver={handlePanelDragOver}
-            onDragLeave={handlePanelDragLeave}
-            onDrop={handlePanelDrop}
-            className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-list/40 dark:bg-sidebar/20"
-          >
-            {isDragOverNote && (
-              <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
-                <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
-                <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
-                <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
+        {wideStudioPresence.present && (
+          <div className="flex h-full min-h-0 overflow-hidden bg-window">
+            {wideSidebarOpen && (
+              <div className="w-60 shrink-0 border-r border-hairline bg-chrome/50 min-h-0 flex flex-col">
+                <AiHistoryList
+                  conversations={conversations}
+                  activeConversationId={activeConversationId}
+                  liveThread={liveThread}
+                  currentNoteId={note?.id ?? null}
+                  scope={historyScope}
+                  search={historySearch}
+                  onScopeChange={setHistoryScope}
+                  onSearchChange={setHistorySearch}
+                  onSelect={(id) => void handleSelectConversation(id)}
+                  onNewChat={handleNewChat}
+                  onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
+                  onRename={(id, title) => void handleRenameConversation(id, title)}
+                  onDelete={(id) => void handleDeleteConversation(id)}
+                  onExport={(id) => void handleExportConversationById(id)}
+                  onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
+                  onClearAll={() => void handleClearFilteredConversations()}
+                  onToast={onToast}
+                />
               </div>
             )}
-            {renderContextAndAlerts()}
-            {renderConversationStream(true)}
-            {renderComposerDock(true)}
+            <div
+              onDragEnter={handlePanelDragEnter}
+              onDragOver={handlePanelDragOver}
+              onDragLeave={handlePanelDragLeave}
+              onDrop={handlePanelDrop}
+              className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-window"
+            >
+              {isDragOverNote && (
+                <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
+                  <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
+                  <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
+                  <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
+                </div>
+              )}
+              {renderContextAndAlerts()}
+              {renderConversationStream(true)}
+              {renderComposerDock(true)}
+            </div>
           </div>
-        </div>
+        )}
       </Sheet>
 
       <input

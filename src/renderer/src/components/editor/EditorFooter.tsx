@@ -219,7 +219,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               <>
                 <span className="opacity-45">·</span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="mv-goal-ring" role="progressbar" aria-label="写作目标完成度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={goalPct} style={{ '--goal-progress': `${goalPct}%` } as React.CSSProperties} />
+                  <span className="mv-goal-ring" data-complete={goalPct >= 100 ? 'true' : undefined} role="progressbar" aria-label="写作目标完成度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={goalPct} style={{ '--goal-progress': `${goalPct}%` } as React.CSSProperties} />
                   <span className={goalPct >= 100 ? 'text-success font-medium' : 'text-accent font-medium'}>
                     {goalPct}%
                   </span>

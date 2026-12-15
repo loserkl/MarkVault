@@ -16,7 +16,7 @@ import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../serv
 import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import { AiDiffViewer } from './AiDiffViewer'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
-import { Button, IconButton } from '../../ui'
+import { Button, IconButton, Kbd } from '../../ui'
 
 export interface InlineAiContext {
   noteId: string
@@ -466,7 +466,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
           )
         )}
 
-        <IconButton size="xs" label="关闭 (Esc)" onClick={onClose}>
+        <IconButton size="xs" label="关闭" shortcut="Esc" onClick={onClose}>
           <X className="w-3.5 h-3.5" strokeWidth={1.75} />
         </IconButton>
       </div>
@@ -476,7 +476,11 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
         <div className="p-2 max-h-[220px] overflow-y-auto mv-thin-scroll space-y-1.5">
           <div className="px-1 text-caption text-tertiary flex items-center justify-between">
             <span>{hasSelection ? '快捷改写' : '快捷生成'}</span>
-            <span>↑↓ · Enter · Esc</span>
+            <span className="inline-flex items-center gap-1">
+              <Kbd keys="↑↓" />
+              <Kbd keys="Enter" />
+              <Kbd keys="Esc" />
+            </span>
           </div>
           <div className="grid grid-cols-2 gap-1">
             {(query.trim() ? capabilities : capabilities.slice(0, 8)).map((cap, idx) => {
@@ -550,12 +554,21 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <span className="text-caption text-tertiary">
-              {status === 'streaming'
-                ? '生成中 · Esc 停止'
-                : status === 'preview'
-                  ? 'Enter 接受 · 支持撤销'
-                  : activePromptLabel}
+            <span className="inline-flex items-center gap-1 text-caption text-tertiary">
+              {status === 'streaming' ? (
+                <>
+                  <span>生成中 ·</span>
+                  <Kbd keys="Esc" />
+                  <span>停止</span>
+                </>
+              ) : status === 'preview' ? (
+                <>
+                  <Kbd keys="Enter" />
+                  <span>接受 · 支持撤销</span>
+                </>
+              ) : (
+                activePromptLabel
+              )}
             </span>
 
             <div className="flex items-center gap-1.5">
@@ -564,12 +577,16 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
                   <Button
                     size="xs"
                     variant="primary"
+                    shortcut="Enter"
                     icon={<Check className="w-3 h-3" strokeWidth={2} />}
                     onClick={handleAcceptOutput}
                   >
-                    {hasSelection && lastCapabilityId !== 'write.explain' && lastCapabilityId !== 'write.flowchart'
-                      ? '接受并替换 (Enter)'
-                      : '插入正文 (Enter)'}
+                    <span>
+                      {hasSelection && lastCapabilityId !== 'write.explain' && lastCapabilityId !== 'write.flowchart'
+                        ? '接受并替换'
+                        : '插入正文'}
+                    </span>
+                    <Kbd keys="Enter" inverted className="ml-0.5" />
                   </Button>
                   <Button
                     size="xs"

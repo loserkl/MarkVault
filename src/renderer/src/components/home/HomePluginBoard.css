@@ -104,13 +104,15 @@
   transition:
     color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out);
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-home-plugin-filter-manage:hover {
   color: var(--mv-text-primary);
-  border-color: var(--mv-separator);
+  border-color: var(--mv-separator-strong);
   background: var(--mv-bg-subtle);
+  box-shadow: var(--mv-shadow-control);
 }
 
 .mv-home-plugin-count {
@@ -178,7 +180,8 @@
   transition:
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform 130ms var(--mv-ease-apple);
 }
 
 .mv-home-plugin-card:hover {
@@ -186,9 +189,10 @@
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
-.mv-home-plugin-card:active {
+.mv-home-plugin-card:active:not(:has(button:active)) {
   background: var(--mv-bg-subtle);
   box-shadow: none;
+  transform: scale(0.988);
 }
 
 .mv-home-plugin-card[data-batch-selected='true'] {
@@ -394,5 +398,8 @@
   .mv-home-plugin-filter,
   .mv-home-plugin-icon {
     transition: none;
+  }
+  .mv-home-plugin-card:active:not(:has(button:active)) {
+    transform: none;
   }
 }

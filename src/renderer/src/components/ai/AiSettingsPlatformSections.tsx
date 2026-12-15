@@ -232,8 +232,8 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
     <div className="space-y-4">
       {/* 1. Quick Start & Local Detection (only when rendered standalone) */}
       {showLocal && (
-        <section id="mv-ai-sec-local" className="rounded-xl border border-separator bg-window overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
+        <section id="mv-ai-sec-local" className="mv-settings-group overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">
@@ -259,8 +259,8 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
 
       {/* 2. Model Routing */}
       {showCapabilities && (
-        <section id="mv-ai-sec-routing" className="rounded-xl border border-separator bg-window overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
+        <section id="mv-ai-sec-routing" className="mv-settings-group overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Zap className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">模型分工</span>
@@ -300,8 +300,8 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
 
       {/* 3. Feature Toggles (all default OFF, concise 1-line copy) */}
       {showCapabilities && (
-        <section id="mv-ai-sec-features" className="rounded-xl border border-separator bg-window overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
+        <section id="mv-ai-sec-features" className="mv-settings-group overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Bot className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">AI 功能开关</span>
@@ -494,8 +494,8 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
 
       {/* 4. Privacy & 30-Day Usage */}
       {showPrivacy && (
-        <section id="mv-ai-sec-privacy" className="rounded-xl border border-separator bg-window overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-hairline bg-sidebar/60 flex items-center justify-between gap-2">
+        <section id="mv-ai-sec-privacy" className="mv-settings-group overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">隐私保护与用量统计</span>

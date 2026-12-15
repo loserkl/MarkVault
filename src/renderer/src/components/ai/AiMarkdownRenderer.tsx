@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Brain, Check, ChevronDown, ChevronRight, Copy, Download, Maximize2 } from 'lucide-react'
+import { Brain, Check, ChevronRight, Copy, Download, Maximize2 } from 'lucide-react'
 import { splitReasoningAndAnswer } from '@shared/aiTextDiff'
 import { Button, CloseButton } from '../../ui'
 import { renderMarkdownChunksWithToc } from '../../utils/markdown'
@@ -349,8 +349,11 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
           versionKey: ''
         }
       }
-      return renderMarkdownChunksWithToc(effectiveAnswer)
-    }, [effectiveAnswer, katexTick])
+      return renderMarkdownChunksWithToc(effectiveAnswer, {
+        streaming,
+        cacheable: !streaming
+      })
+    }, [effectiveAnswer, katexTick, streaming])
 
     // Lazy-load KaTeX when math expressions appear
     useEffect(() => {
@@ -580,11 +583,11 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
                     className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
                   />
                 )}
-                {effectiveThinkOpen ? (
-                  <ChevronDown className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-                ) : (
-                  <ChevronRight className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-                )}
+                <ChevronRight
+                  className="mv-chevron w-3 h-3 text-tertiary shrink-0"
+                  data-open={effectiveThinkOpen ? 'true' : undefined}
+                  strokeWidth={1.75}
+                />
               </button>
               {!parsed.thinkingInProgress && (
                 <button
@@ -610,11 +613,13 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
                 </button>
               )}
             </div>
-            {effectiveThinkOpen && (
-              <div className="border-l-2 border-separator/80 pl-3 ml-1.5 py-0.5 text-caption text-tertiary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans">
-                {parsed.reasoning}
+            <div className="mv-accordion" data-open={effectiveThinkOpen ? 'true' : 'false'}>
+              <div className="mv-accordion-inner">
+                <div className="border-l-2 border-separator/80 pl-3 ml-1.5 py-0.5 text-caption text-tertiary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans">
+                  {parsed.reasoning}
+                </div>
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -661,7 +666,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
               onClick={() => setLightbox(null)}
             >
               <div
-                className="w-full max-w-[min(1040px,90vw)] max-h-[86vh] rounded-xl border border-separator bg-window shadow-modal flex flex-col overflow-hidden mv-sheet-in"
+                className="mv-sheen w-full max-w-[min(1040px,90vw)] max-h-[86vh] rounded-xl border border-separator bg-window shadow-modal flex flex-col overflow-hidden mv-sheet-in"
                 onClick={(e) => e.stopPropagation()}
               >
               <div className="shrink-0 px-4 py-2.5 border-b border-hairline bg-chrome flex items-center justify-between gap-2">
@@ -762,7 +767,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
                         {(lightbox.rows[0] ?? []).map((cell, ci) => (
                           <th
                             key={ci}
-                            className="text-left font-semibold text-secondary bg-subtle px-3 py-2 border-b border-separator whitespace-nowrap"
+                            className="sticky top-0 z-10 text-left font-semibold text-secondary bg-chrome px-3 py-2 border-b border-separator whitespace-nowrap"
                           >
                             {cell}
                           </th>

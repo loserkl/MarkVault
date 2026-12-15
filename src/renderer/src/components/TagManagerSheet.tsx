@@ -97,7 +97,7 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
       <div
         key={tag.id}
         data-guide-target="tag-row"
-        className="group flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-chrome"
+        className="group flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-subtle"
       >
         {isEditing ? (
           <form

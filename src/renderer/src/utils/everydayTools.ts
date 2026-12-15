@@ -1,7 +1,6 @@
 import TurndownService from 'turndown'
 import { parseOfficeHtmlToMarkdown } from './officeRichPaste'
 import { formatJsonPath, getJsonSourceRanges, type JsonPathSegment } from './jsonTool'
-import { parseDelimited } from './workbenchData'
 
 export const EVERYDAY_TEXT_LIMIT = 250_000
 const OUTPUT_LIMIT = 1_000_000
@@ -199,104 +198,12 @@ export function extractJsonFields(
   }
 }
 
-export type TablePasteAlign = 'left' | 'center' | 'right'
-export type TablePasteFormat = 'markdown' | 'html' | 'csv' | 'tsv'
-
-export interface TablePasteOptions {
-  align?: TablePasteAlign
-  format?: TablePasteFormat
-  trimCells?: boolean
-  skipEmptyRows?: boolean
-}
-
-export function makePastedTable(
-  source: string,
-  mode: string,
-  header: boolean,
-  options: TablePasteOptions = {}
-) {
-  if (!source.trim()) throw new Error('请粘贴 Excel、CSV 或制表符文本')
-  let delimiter = mode === 'tsv' ? '\t' : ','
-  if (mode === 'auto') {
-    let inQuotes = false
-    for (const char of source) {
-      if (char === '"') inQuotes = !inQuotes
-      if (inQuotes) continue
-      if (char === '\t') {
-        delimiter = '\t'
-        break
-      }
-      if (char === '\r' || char === '\n') break
-    }
-  }
-  const trimCells = options.trimCells ?? true
-  const skipEmptyRows = options.skipEmptyRows ?? true
-  const align = options.align ?? 'left'
-  const format = options.format ?? 'markdown'
-
-  let rows = parseDelimited(source, delimiter)
-  if (trimCells) {
-    rows = rows.map((row) => row.map((cell) => cell.trim()))
-  }
-  if (skipEmptyRows) {
-    rows = rows.filter((row) => row.some((cell) => cell.trim().length > 0))
-  }
-  const columns = rows.reduce((width, row) => Math.max(row.length, width), 0)
-  if (!columns) throw new Error('没有可转换的单元格')
-  if (columns > 100 || columns * rows.length > 50_000) throw new Error('表格过大，请分批粘贴')
-
-  const padRow = (row: string[]) => Array.from({ length: columns }, (_, index) => row[index] ?? '')
-  const headings = padRow(header ? rows[0] : Array.from({ length: columns }, (_, index) => '列 ' + (index + 1)))
-  const data = (header ? rows.slice(1) : rows).map(padRow)
-
-  let text = ''
-  if (format === 'markdown') {
-    const formatRow = (row: string[]) =>
-      '| ' +
-      row
-        .map((cell) =>
-          cell
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/[\\|*_[\]~\x60]/g, '\\$&')
-            .replace(/\r\n?|\n/g, '<br>')
-        )
-        .join(' | ') +
-      ' |'
-    const sepCell = align === 'center' ? ':---:' : align === 'right' ? '---:' : '---'
-    const separator = '| ' + Array.from({ length: columns }, () => sepCell).join(' | ') + ' |'
-    text = [formatRow(headings), separator, ...data.map(formatRow)].join('\n')
-  } else if (format === 'html') {
-    const escHtml = (s: string) =>
-      s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/\r\n?|\n/g, '<br>')
-    const alignAttr = align === 'left' ? '' : ` style="text-align:${align}"`
-    const thead = `  <thead>\n    <tr>${headings.map((h) => `<th${alignAttr}>${escHtml(h)}</th>`).join('')}</tr>\n  </thead>`
-    const tbody = `  <tbody>\n${data
-      .map((row) => `    <tr>${row.map((c) => `<td${alignAttr}>${escHtml(c)}</td>`).join('')}</tr>`)
-      .join('\n')}\n  </tbody>`
-    text = `<table>\n${thead}\n${tbody}\n</table>`
-  } else if (format === 'csv') {
-    const escCsv = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s)
-    text = [headings, ...data].map((row) => row.map(escCsv).join(',')).join('\n')
-  } else {
-    const escTsv = (s: string) => s.replace(/\t/g, ' ').replace(/\r\n?|\n/g, ' ')
-    text = [headings, ...data].map((row) => row.map(escTsv).join('\t')).join('\n')
-  }
-
-  if (text.length > OUTPUT_LIMIT) throw new Error('输出表格过大，请分批粘贴')
-  return {
-    text,
-    headers: headings,
-    rows: data,
-    detectedDelimiter: delimiter === '\t' ? 'TSV' : 'CSV',
-    status: data.length + ' 行数据 · ' + columns + ' 列 · ' + (delimiter === '\t' ? 'Tab 分隔' : '逗号分隔')
-  }
-}
+export {
+  makePastedTable,
+  type TablePasteAlign,
+  type TablePasteFormat,
+  type TablePasteOptions
+} from './smartTablePaste'
 
 export interface RedactOptions {
   phone?: boolean

@@ -865,7 +865,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     if (!editorHandleRef) return
     editorHandleRef.current = {
       insertMarkdown: (markdown) => {
-        if (!note || note.isDeleted) return false
+        const cur = noteRef.current
+        if (!cur || cur.isDeleted) return false
         commitFocusedNodeViewDraft()
         if (isRichMode && richRef.current) {
           richRef.current.insertMarkdownBlock(markdown)
@@ -875,11 +876,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           splitRef.current.insertTextAtCursor(markdown)
           return true
         }
-        onChangeContent(`${note.contentMd}${markdown}`)
+        onChangeContent(`${cur.contentMd}${markdown}`)
         return true
       },
       getSelectedText: () => {
-        if (!note || note.isDeleted) return null
+        const cur = noteRef.current
+        if (!cur || cur.isDeleted) return null
         if (isRichMode) return richRef.current?.getSelectedText() ?? null
         if (viewMode === 'split') return splitRef.current?.getSelectedText() ?? null
         return null
@@ -890,7 +892,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     return () => {
       editorHandleRef.current = null
     }
-  }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode, captureCurrentScrollRatio, openInlineAiBar])
+  }, [editorHandleRef, isRichMode, note?.id, note?.isDeleted, onChangeContent, viewMode, captureCurrentScrollRatio, openInlineAiBar])
 
   useEffect(() => {
     if (showAiPanel) {
@@ -1318,13 +1320,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [onCreateNoteFromAi]
   )
 
-  const getLiveMarkdown = () => {
+  const getLiveMarkdown = useCallback(() => {
     commitFocusedNodeViewDraft()
     const editor = viewMode === 'edit' ? richRef.current : viewMode === 'split' ? splitRef.current : null
-    return editor?.getMarkdown() ?? note?.contentMd ?? ''
-  }
+    return editor?.getMarkdown() ?? noteRef.current?.contentMd ?? ''
+  }, [viewMode])
 
-  const handleCopyMarkdown = async () => {
+  const handleCopyMarkdown = useCallback(async () => {
     try {
       const markdown = getLiveMarkdown()
       if (!markdown.trim()) {
@@ -1340,31 +1342,36 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     } catch {
       onToast('复制 Markdown 正文失败，请重试', 'error')
     }
-  }
+  }, [getLiveMarkdown, onToast])
 
-  const handleCopyRichText = async (theme: PublishTheme = 'apple') => {
-    if (!note) return
-    const liveMd = getLiveMarkdown()
-    const [{ renderMarkdownWithToc }, { getLoadedKatex, loadKatex }] = await Promise.all([
-      import('../utils/markdown'),
-      import('../utils/katexLoader')
-    ])
-    let compiled = renderMarkdownWithToc(liveMd)
-    if (compiled.hasMath && !getLoadedKatex()) {
-      await loadKatex()
-      compiled = renderMarkdownWithToc(liveMd)
-    }
-    await window.api.writeStyledClipboard(compiled.html, liveMd, theme, note.title)
-    const labelMap: Record<PublishTheme, string> = {
-      apple: '已复制为富文本（Apple 极简排版）',
-      wechat: '已复制到剪贴板（可直接粘贴到公众号 / 飞书）',
-      editorial: '已复制为富文本（纸墨杂志排版）'
-    }
-    onToast(labelMap[theme], 'success')
-  }
+  const handleCopyRichText = useCallback(
+    async (theme: PublishTheme = 'apple') => {
+      const cur = noteRef.current
+      if (!cur) return
+      const liveMd = getLiveMarkdown()
+      const [{ renderMarkdownWithToc }, { getLoadedKatex, loadKatex }] = await Promise.all([
+        import('../utils/markdown'),
+        import('../utils/katexLoader')
+      ])
+      let compiled = renderMarkdownWithToc(liveMd)
+      if (compiled.hasMath && !getLoadedKatex()) {
+        await loadKatex()
+        compiled = renderMarkdownWithToc(liveMd)
+      }
+      await window.api.writeStyledClipboard(compiled.html, liveMd, theme, cur.title)
+      const labelMap: Record<PublishTheme, string> = {
+        apple: '已复制为富文本（Apple 极简排版）',
+        wechat: '已复制到剪贴板（可直接粘贴到公众号 / 飞书）',
+        editorial: '已复制为富文本（纸墨杂志排版）'
+      }
+      onToast(labelMap[theme], 'success')
+    },
+    [getLiveMarkdown, onToast]
+  )
 
-  const handlePolishTypography = () => {
-    if (!note || note.isDeleted) return
+  const handlePolishTypography = useCallback(() => {
+    const cur = noteRef.current
+    if (!cur || cur.isDeleted) return
     const liveMd = getLiveMarkdown()
     const res = polishMarkdownTypography(liveMd)
     if (res.changeCount === 0 || res.content === liveMd) {
@@ -1374,18 +1381,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     if (isRichMode && richRef.current) {
       richRef.current.replaceFullMarkdown(res.content)
     } else {
-      onChangeContent(res.content, note.id)
+      onChangeContent(res.content, cur.id)
     }
     onToast(`已完成中英智能排版（优化 ${res.changeCount} 处间距与空行，支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
-  }
+  }, [getLiveMarkdown, isRichMode, onChangeContent, onToast])
 
-  const handleSubmitTag = async (overrideName?: string) => {
-    if (!note) return
-    const trimmed = (overrideName ?? tagInput).trim()
-    if (trimmed) await onAddTag(note.id, trimmed)
-    setTagInput('')
-    setAddingTag(false)
-  }
+  const handleSubmitTag = useCallback(
+    async (overrideName?: string) => {
+      const cur = noteRef.current
+      if (!cur) return
+      const trimmed = (overrideName ?? tagInput).trim()
+      if (trimmed) await onAddTag(cur.id, trimmed)
+      setTagInput('')
+      setAddingTag(false)
+    },
+    [onAddTag, tagInput]
+  )
 
   const formatNow = () => {
     const d = new Date()
@@ -1402,37 +1413,39 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const handleInsertMarkdownFromAi = useCallback(
     (markdown: string) => {
-      if (!note || note.isDeleted) return
+      const cur = noteRef.current
+      if (!cur || cur.isDeleted) return
       const block = `\n\n${markdown.trim()}\n\n`
       if (isRichMode && richRef.current) {
         richRef.current.insertMarkdownBlock(block)
       } else if (splitRef.current) {
         splitRef.current.insertTextAtCursor(block)
       } else {
-        onChangeContent(`${note.contentMd.trimEnd()}${block}`)
+        onChangeContent(`${cur.contentMd.trimEnd()}${block}`)
       }
       onToast('已插入到当前笔记', 'success')
     },
-    [isRichMode, note, onChangeContent, onToast]
+    [isRichMode, onChangeContent, onToast]
   )
 
   const handleAppendMarkdownFromAi = useCallback(
     (markdown: string) => {
-      if (!note || note.isDeleted) return
+      const cur = noteRef.current
+      if (!cur || cur.isDeleted) return
       const trimmed = markdown.trim()
       if (!trimmed) return
       const base = (
-        isRichMode && richRef.current ? richRef.current.getMarkdown() : note.contentMd
+        isRichMode && richRef.current ? richRef.current.getMarkdown() : cur.contentMd
       ).trimEnd()
       const nextMd = base ? `${base}\n\n${trimmed}\n` : `${trimmed}\n`
       if (isRichMode && richRef.current) {
         richRef.current.replaceFullMarkdown(nextMd)
       } else {
-        onChangeContent(nextMd, note.id)
+        onChangeContent(nextMd, cur.id)
       }
       onToast(`已追加到当前笔记末尾（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
     },
-    [isRichMode, note, onChangeContent, onToast]
+    [isRichMode, onChangeContent, onToast]
   )
 
   const handleAskAiWithSelection = useCallback(
@@ -1513,6 +1526,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const handleReplaceSelectionFromAi = useCallback(
     (messageId: string, markdown: string, range: AiReplacementTarget): AiReplaceOutcome => {
+      const cur = noteRef.current
       const activeMode: 'rich' | 'split' | 'preview' =
         viewMode === 'preview' ? 'preview' : isRichMode ? 'rich' : 'split'
       const liveSliceAtRange =
@@ -1525,8 +1539,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       const conflict = verifyAiReplacementPreflight({
         messageId,
         appliedMessageIds: appliedAiMsgIdsRef.current,
-        activeNote: note
-          ? { id: note.id, revision: note.revision, isDeleted: note.isDeleted, isLocked: note.isLocked }
+        activeNote: cur
+          ? { id: cur.id, revision: cur.revision, isDeleted: cur.isDeleted, isLocked: cur.isLocked }
           : null,
         isLockedRedacted: isAiNoteLocked,
         activeMode,
@@ -1561,7 +1575,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       onToast(fallbackMsg, 'error')
       return { status: 'unavailable', message: fallbackMsg }
     },
-    [isAiNoteLocked, isRichMode, note, onToast, viewMode]
+    [isAiNoteLocked, isRichMode, onToast, viewMode]
   )
 
   const isRichModeRef = useRef(isRichMode)
@@ -1787,6 +1801,24 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handleDuplicateNoteCur = useCallback(() => {
     if (noteRef.current) void onDuplicateNote(noteRef.current.id)
   }, [onDuplicateNote])
+  const handleClearAiExternalPrompt = useCallback(() => {
+    setLocalSidebarHandoff(null)
+    onClearExternalAiPromptRequest?.()
+  }, [onClearExternalAiPromptRequest])
+  const handleToggleAiDrawerWidth = useCallback(() => {
+    const next = outlineWidth >= 480 ? 380 : 560
+    setHasCustomWidth(true)
+    setOutlineWidth(next)
+  }, [outlineWidth, setOutlineWidth])
+  const handleOpenInlineAiFromHeader = useCallback(
+    (capId?: string) => {
+      openInlineAiBar(capId)
+    },
+    [openInlineAiBar]
+  )
+  const handleOpenAiBuilderFromHeader = useCallback(() => {
+    void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
+  }, [])
   const handleSaveAsTemplateCur = useCallback(() => {
     if (noteRef.current && onSaveAsTemplate && !noteRef.current.isLocked) {
       void onSaveAsTemplate(noteRef.current.id)
@@ -1903,10 +1935,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   selectionRequest={aiSelectionRequest}
                   recipeRequest={aiRecipeRequest}
                   externalPromptRequest={localSidebarHandoff ?? externalAiPromptRequest}
-                  onClearExternalPromptRequest={() => {
-                    setLocalSidebarHandoff(null)
-                    onClearExternalAiPromptRequest?.()
-                  }}
+                  onClearExternalPromptRequest={handleClearAiExternalPrompt}
                   pluginHandoff={pluginAiHandoff}
                   onClearPluginHandoff={onClearPluginAiHandoff}
                   getCursorContext={handleGetEditorCursorContext}
@@ -1920,11 +1949,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onSelectNote={onSelectNote}
                   onAddTag={note ? handleAiAddTagCur : undefined}
                   isWideDrawer={outlineWidth >= 480}
-                  onToggleDrawerWidth={() => {
-                    const next = outlineWidth >= 480 ? 380 : 560
-                    setHasCustomWidth(true)
-                    setOutlineWidth(next)
-                  }}
+                  onToggleDrawerWidth={handleToggleAiDrawerWidth}
                   onToast={onToast}
                 />
               </FeatureBoundary>
@@ -2031,6 +2056,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       }
     })
   }, [])
+
+  const autoTagContentMd = aiFlags.autoTitleTags && note && !note.isDeleted ? note.contentMd : ''
 
   // Memoize document heading so RichMarkdownEditor & PreviewPane React.memo are NOT broken on activeFormat/cursor updates
   const documentHeading = useMemo(() => {
@@ -2182,7 +2209,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                 enabled={aiFlags.autoTitleTags}
                 noteId={note.id}
                 noteTitle={note.title}
-                contentMd={note.contentMd}
+                contentMd={autoTagContentMd}
                 existingTags={note.tags.map((t) => t.name)}
                 isLocked={isAiNoteLocked}
                 onApplyTitle={(nextTitle) => {
@@ -2202,7 +2229,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [
     note?.id,
     note?.title,
-    note?.contentMd,
+    autoTagContentMd,
     note?.isDeleted,
     note?.folderId,
     note?.updatedAt,
@@ -2357,12 +2384,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onViewModeChange={handleViewModeChangeWithScroll}
         onToggleOutline={handleToggleOutline}
         onToggleAiPanel={onToggleAiPanel}
-        onOpenInlineAi={(capId) => {
-          openInlineAiBar(capId)
-        }}
-        onOpenAiPluginBuilder={() => {
-          void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
-        }}
+        onOpenInlineAi={handleOpenInlineAiFromHeader}
+        onOpenAiPluginBuilder={handleOpenAiBuilderFromHeader}
         onOpenPlugin={onOpenPlugin}
         onOpenPluginCenter={onOpenPluginCenter}
         onInstallPluginFromFile={onInstallPluginFromFile}

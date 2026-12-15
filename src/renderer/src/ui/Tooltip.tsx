@@ -246,7 +246,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
               top: '0px',
               visibility: 'hidden'
             }}
-            className={`fixed z-tooltip pointer-events-none w-max max-w-[min(320px,calc(100vw-16px))] px-2.5 py-1 rounded-lg bg-elevated text-primary text-caption font-medium leading-4 tracking-[0.005em] shadow-popover border border-separator-strong/90 flex items-center gap-1.5 mv-animate-in ${
+            className={`fixed z-tooltip pointer-events-none w-max max-w-[min(320px,calc(100vw-16px))] px-2.5 py-1 rounded-lg bg-elevated text-primary text-caption font-medium leading-4 tracking-[0.005em] shadow-popover mv-sheen border border-separator-strong/90 flex items-center gap-1.5 mv-animate-in ${
               singleLine ? 'whitespace-nowrap' : ''
             }`}
           >
