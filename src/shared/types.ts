@@ -605,7 +605,13 @@ export type AiProviderPreset =
   | 'qwen'
   | 'zhipu'
   | 'moonshot'
+  | 'siliconflow'
+  | 'openrouter'
+  | 'doubao'
+  | 'xai'
+  | 'groq'
   | 'ollama'
+  | 'lmstudio'
   | 'custom'
 
 export type AiModelTier = 'main' | 'fast' | 'reasoning' | 'vision' | 'embedding'

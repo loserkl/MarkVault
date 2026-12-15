@@ -6919,6 +6919,14 @@ function registerIpcHandlers(): void {
             dueAt: r.remindAt
           }))
         },
+        listFolders: () => {
+          if (!activeDb || activeDb.isClosed()) return []
+          return activeDb.listFolders().map((f) => ({
+            id: f.id,
+            name: f.name,
+            parentId: f.parentId
+          }))
+        },
         listTags: () => {
           if (!activeDb || activeDb.isClosed()) return []
           return activeDb.listTags().map((t) => ({ name: t.name, count: t.noteCount ?? 0 }))

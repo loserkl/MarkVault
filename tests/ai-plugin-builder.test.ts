@@ -13,7 +13,15 @@ import {
   renderAiPluginPrompt
 } from '../src/shared/ai/aiPluginRuntime'
 import { AI_CAPABILITIES } from '../src/shared/ai/capabilities'
-import { AI_PERSONAS_ZH } from '../src/shared/ai/prompts'
+import {
+  AI_OUTPUT_LANGS_ZH,
+  AI_OUTPUT_STYLES_ZH,
+  AI_PERSONAS_ZH,
+  AI_PROMPTS_ZH
+} from '../src/shared/ai/prompts'
+import { AI_PROVIDER_PRESETS, getAiProviderPreset, inferModelMeta } from '../src/shared/aiPresets'
+import { suggestAiFollowUps } from '../src/shared/aiOutputActions'
+import { AI_WORKSPACE_TOOLS } from '../src/main/ai/aiTools'
 import { OFFICIAL_PLUGIN_CATALOG } from '../src/renderer/src/utils/officialPluginCatalog'
 
 describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => {
@@ -268,5 +276,42 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
     expect(noteListSrc).toContain('application/x-markvault-notes')
     expect(sidebarSrc).toContain('application/x-markvault-note')
     expect(sidebarSrc).toContain('application/x-markvault-notes')
+  })
+
+  it('provides expanded AI provider presets, model capability inference, output styles, and smart follow-ups', () => {
+    expect(AI_PROVIDER_PRESETS.length).toBeGreaterThanOrEqual(15)
+    for (const pid of ['deepseek', 'openai', 'anthropic', 'gemini', 'siliconflow', 'openrouter', 'doubao', 'xai', 'groq', 'ollama', 'lmstudio'] as const) {
+      const preset = getAiProviderPreset(pid)
+      expect(preset.id).toBe(pid)
+      expect(preset.recommendedModels.length).toBeGreaterThanOrEqual(2)
+    }
+
+    const r1Meta = inferModelMeta('deepseek-reasoner')
+    expect(r1Meta.capabilities).toContain('reasoning')
+    const gemMeta = inferModelMeta('gemini-2.5-pro')
+    expect(gemMeta.capabilities).toContain('vision')
+    expect(gemMeta.contextLabel).toBe('1M')
+    const localMeta = inferModelMeta('qwen3:8b', true)
+    expect(localMeta.capabilities).toContain('local')
+    expect(localMeta.capabilities).toContain('reasoning')
+
+    expect(AI_PERSONAS_ZH.length).toBeGreaterThanOrEqual(8)
+    expect(AI_OUTPUT_STYLES_ZH.length).toBe(5)
+    expect(AI_OUTPUT_LANGS_ZH.length).toBe(4)
+    expect(AI_PROMPTS_ZH['write.compare-notes']).toContain('表格')
+    expect(AI_WORKSPACE_TOOLS.some((t) => t.name === 'list_folders')).toBe(true)
+
+    const codeFollowUps = suggestAiFollowUps('```ts\nexport const add = (a: number, b: number) => a + b\n```')
+    expect(codeFollowUps).toHaveLength(3)
+    expect(codeFollowUps.some((f) => f.id === 'code-test')).toBe(true)
+
+    const tableFollowUps = suggestAiFollowUps('| 方案 | 耗时 |\n| --- | --- |\n| A | 10ms |')
+    expect(tableFollowUps).toHaveLength(3)
+    expect(tableFollowUps.some((f) => f.id === 'to-tasks')).toBe(true)
+
+    const multiNoteFollowUps = suggestAiFollowUps('这是一段较长的分析说明，涵盖了多个核心要点和实施路径建议。', {
+      hasMultiNotes: true
+    })
+    expect(multiNoteFollowUps[0]?.id).toBe('compare')
   })
 })

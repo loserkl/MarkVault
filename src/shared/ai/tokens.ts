@@ -34,16 +34,11 @@ export function estimateMessagesTokens(messages: readonly AiChatMessage[]): numb
 }
 
 const KNOWN_CONTEXT_WINDOWS: ReadonlyArray<[RegExp, number]> = [
-  [/gemini-2\.|gemini-1\.5|gemini-2\.5/i, 1_000_000],
-  [/claude-(?:3|sonnet-4|opus-4|haiku-4|4)/i, 200_000],
-  [/gpt-4\.1|gpt-5|o1|o3|o4/i, 128_000],
-  [/gpt-4o|gpt-4-turbo/i, 128_000],
+  [/gemini-2\.|gemini-1\.5|gemini-2\.5|gpt-4\.1|qwen-turbo/i, 1_000_000],
+  [/claude-(?:3|sonnet-4|opus-4|haiku-4|4)|\bo3\b|\bo4-mini\b/i, 200_000],
+  [/gpt-5|gpt-4o|gpt-4-turbo|\bo1\b|grok-3|kimi-k2|moonshot-v1-128k|moonshot-v1-auto|qwq|qwen-long|qwen-plus|qwen2\.5-.*128k|qwen3|glm-4\.5|glm-4|glm-z1|doubao.*thinking|llama-3\.3|gemma-?3/i, 128_000],
   [/deepseek-(?:chat|reasoner|v3|r1)/i, 64_000],
-  [/qwen-long|qwen2\.5-.*128k|qwen3/i, 128_000],
-  [/qwen-plus|qwen-max|qwen-turbo/i, 32_000],
-  [/glm-4/i, 128_000],
-  [/moonshot-v1-128k|kimi/i, 128_000],
-  [/moonshot-v1-32k/i, 32_000],
+  [/qwen-max|moonshot-v1-32k|doubao|grok-2/i, 32_000],
   [/moonshot-v1-8k/i, 8_192],
   [/llama3|qwen2\.5|mistral|gemma/i, 32_000]
 ]

@@ -71,6 +71,8 @@ export const AI_PROMPTS_ZH = {
     '请逐段解析下方代码的核心逻辑、设计意图与时间/空间复杂度，指出潜在边界 Bug 或性能隐患，并给出更清晰或更稳健的重构建议。',
   'write.sql-gen':
     '请根据下方业务描述或表结构编写清晰规范的 SQL 查询语句（用 ```sql 代码块输出），并附带关键字段注释、索引建议及 NULL/边界注意事项。',
+  'write.compare-notes':
+    '请对比分析所引用的多篇笔记：1）用 Markdown 表格提炼核心维度异同与互补关系；2）指出存在冲突、重复或待补全的观点；3）综合成一份结构化的融合结论与后续行动建议。',
 
   // ---- Knowledge Base ----
   'kb.ask':
@@ -183,5 +185,103 @@ export const AI_PERSONAS_ZH: readonly AiPersonaPreset[] = [
     hint: '严谨审查条款歧义、责任边界与沟通风险',
     systemAddon:
       '你当前以「文档与合规审查顾问」身份协助用户：对模糊措辞、权责失衡与潜在风险保持高度敏感，给出稳妥修改建议（同时注明仅供参考，不构成正式法律意见）。'
+  },
+  {
+    id: 'engineer',
+    label: '全栈工程师',
+    hint: '给出可直接运行的代码、排查路径与最佳实践',
+    systemAddon:
+      '你当前以「资深全栈工程师」身份协助用户：代码必须完整、类型严谨、可直接落地，主动说明边界条件、性能权衡与自测验证要点。'
+  },
+  {
+    id: 'analyst',
+    label: '数据分析师',
+    hint: '擅长指标拆解、对比表格、异常归因与量化结论',
+    systemAddon:
+      '你当前以「资深数据分析师」身份协助用户：善于把零散信息提炼为结构化指标、对比表格与量化洞察，清晰区分事实数据与推断假设。'
+  }
+]
+
+export type AiOutputStyleId = 'balanced' | 'concise' | 'detailed' | 'structured' | 'teaching'
+
+export interface AiOutputStylePreset {
+  id: AiOutputStyleId
+  label: string
+  shortLabel: string
+  hint: string
+  systemAddon: string
+}
+
+export const AI_OUTPUT_STYLES_ZH: readonly AiOutputStylePreset[] = [
+  {
+    id: 'balanced',
+    label: '均衡清晰（默认）',
+    shortLabel: '均衡',
+    hint: '兼顾结构感、可读性与适度细节',
+    systemAddon: ''
+  },
+  {
+    id: 'concise',
+    label: '极简要点',
+    shortLabel: '极简',
+    hint: '结论先行，短句清单，30 秒读完',
+    systemAddon:
+      '【输出风格要求：极简要点】请严格控制篇幅：先给 1 句核心结论，再用 3~6 条简短要点列出关键事实或行动项，删除所有铺垫、背景复述与冗余修饰。'
+  },
+  {
+    id: 'detailed',
+    label: '深度详尽',
+    shortLabel: '深度',
+    hint: '分层剖析原理、具体案例、对比与风险',
+    systemAddon:
+      '【输出风格要求：深度详尽】请展开充分、系统的阐述：按清晰小标题分层次剖析底层原理、关键步骤、具体实例/代码及容易忽略的边界与风险，确保读者看完即可落地。'
+  },
+  {
+    id: 'structured',
+    label: '表格与可视化',
+    shortLabel: '表格化',
+    hint: '优先用 Markdown 表格、对比维度与流程图呈现',
+    systemAddon:
+      '【输出风格要求：表格与可视化】请优先使用 Markdown 对比表格、分步清单和（适合流程/结构时）标准 Mermaid 代码块来组织答案，尽量减少大段纯文字。'
+  },
+  {
+    id: 'teaching',
+    label: '通俗讲解',
+    shortLabel: '通俗',
+    hint: '善用生活类比与由浅入深的拆解方式',
+    systemAddon:
+      '【输出风格要求：通俗讲解】请假设读者第一次接触该主题：先用直观类比讲清核心直觉，再由浅入深拆解要点，避免堆砌未解释的晦涩术语，并附 2 条常见误区提醒。'
+  }
+]
+
+export type AiOutputLangId = 'auto' | 'zh' | 'en' | 'bilingual'
+
+export interface AiOutputLangPreset {
+  id: AiOutputLangId
+  label: string
+  shortLabel: string
+  systemAddon: string
+}
+
+export const AI_OUTPUT_LANGS_ZH: readonly AiOutputLangPreset[] = [
+  { id: 'auto', label: '跟随提问语言', shortLabel: '自动', systemAddon: '' },
+  {
+    id: 'zh',
+    label: '简体中文',
+    shortLabel: '中文',
+    systemAddon: '【输出语言要求】请统一使用自然流畅的简体中文作答（专有名词与代码标识符除外）。'
+  },
+  {
+    id: 'en',
+    label: 'English',
+    shortLabel: 'EN',
+    systemAddon: '【Output Language】Please write your entire response in clear, natural, idiomatic English.'
+  },
+  {
+    id: 'bilingual',
+    label: '中英对照',
+    shortLabel: '双语',
+    systemAddon:
+      '【输出语言要求：中英对照】请采用清晰的中英双语对照排版（中文为主，关键结论或对应段落紧附地道英文表达），方便学习与双语笔记沉淀。'
   }
 ]

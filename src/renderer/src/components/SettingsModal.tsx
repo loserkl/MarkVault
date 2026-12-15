@@ -68,7 +68,12 @@ import {
   NETWORK_SOURCE_LABELS,
   type NetworkAuditSnapshot
 } from '@shared/networkAuditTypes'
-import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
+import {
+  AI_MODEL_CAPABILITY_LABELS,
+  AI_PROVIDER_PRESETS,
+  getAiProviderPreset,
+  parseAiPasteInput
+} from '@shared/aiPresets'
 import { MARKVAULT_AUTHOR } from '@shared/appInfo'
 import {
   CORE_THEME_MODES,
@@ -1246,7 +1251,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       getAiProviderPreset('ollama')
     setEditingProfileId('__new__')
     setAiProfileName(suggestedPreset.label)
-    setAiSavedModels(suggestedPreset.defaultModel ? [suggestedPreset.defaultModel] : [])
+    const seededModels = suggestedPreset.recommendedModels.slice(0, 3).map((m) => m.id)
+    setAiSavedModels(
+      seededModels.length > 0
+        ? seededModels
+        : suggestedPreset.defaultModel
+          ? [suggestedPreset.defaultModel]
+          : []
+    )
     setAiCfg({
       ...savedAiCfg,
       provider: suggestedPreset.id,
@@ -1307,7 +1319,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAiProfileName(meta.label)
     }
     const nextModel = provider === 'custom' ? aiCfg.model : meta.defaultModel
-    if (nextModel && !aiSavedModels.includes(nextModel)) {
+    if (provider !== 'custom') {
+      const seeded = meta.recommendedModels.slice(0, 3).map((m) => m.id)
+      const nextSaved = Array.from(new Set([nextModel, ...seeded].filter(Boolean))).slice(0, 24)
+      setAiSavedModels(nextSaved)
+    } else if (nextModel && !aiSavedModels.includes(nextModel)) {
       setAiSavedModels((prev) => [nextModel, ...prev].slice(0, 24))
     }
     setAiCfg({
@@ -2996,6 +3012,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           const isDefault = savedAiCfg?.activeProfileId === prof.id
                           const isLocal =
                             prof.provider === 'ollama' ||
+                            prof.provider === 'lmstudio' ||
                             /^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(prof.baseUrl)
                           return (
                             <div
@@ -3233,6 +3250,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           )}
                         </div>
 
+                          {(() => {
+                            const presetRecs = getAiProviderPreset(aiCfg.provider).recommendedModels
+                            if (presetRecs.length === 0) return null
+                            return (
+                              <div className="space-y-1.5 pt-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-caption text-tertiary">
+                                    推荐模型（点击即选并加入快切）：
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="plain"
+                                    onClick={() => {
+                                      setAiSavedModels((prev) =>
+                                        Array.from(
+                                          new Set([...prev, ...presetRecs.map((r) => r.id)])
+                                        ).slice(0, 24)
+                                      )
+                                    }}
+                                  >
+                                    全部加入快切
+                                  </Button>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {presetRecs.map((rec) => {
+                                    const active = aiCfg.model.trim() === rec.id
+                                    const primaryCap = rec.capabilities.find(
+                                      (c) => c === 'reasoning' || c === 'vision' || c === 'fast'
+                                    )
+                                    return (
+                                      <button
+                                        key={rec.id}
+                                        type="button"
+                                        data-composite-row
+                                        title={rec.note}
+                                        onClick={() => {
+                                          setAiCfg({ ...aiCfg, model: rec.id })
+                                          setAiSavedModels((prev) =>
+                                            prev.includes(rec.id)
+                                              ? prev
+                                              : [...prev, rec.id].slice(0, 24)
+                                          )
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-caption transition-[color,background-color,border-color] ${
+                                          active
+                                            ? 'bg-accent-soft border-accent/50 text-primary font-medium'
+                                            : 'bg-window border-separator text-secondary hover:text-primary hover:bg-subtle'
+                                        }`}
+                                      >
+                                        <span>{rec.id}</span>
+                                        {primaryCap && (
+                                          <span className="px-1 py-px rounded-sm bg-subtle text-micro text-tertiary">
+                                            {AI_MODEL_CAPABILITY_LABELS[primaryCap]}
+                                          </span>
+                                        )}
+                                        {rec.contextLabel && (
+                                          <span className="text-micro text-tertiary font-mono">
+                                            {rec.contextLabel}
+                                          </span>
+                                        )}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            )
+                          })()}
+
                         {aiSavedModels.length > 0 && (
                           <div className="space-y-1 pt-0.5">
                             <div className="text-caption text-tertiary">
@@ -3297,7 +3383,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="space-y-1.5">
                         <TextField
                           label={
-                            aiCfg.provider === 'custom' || aiCfg.provider === 'ollama'
+                            aiCfg.provider === 'custom' ||
+                            aiCfg.provider === 'ollama' ||
+                            aiCfg.provider === 'lmstudio'
                               ? 'API Key（选填）'
                               : 'API Key'
                           }
@@ -3332,8 +3420,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }
                           }}
                           placeholder={
-                            aiCfg.provider === 'ollama'
-                              ? '本地 Ollama 通常留空'
+                            aiCfg.provider === 'ollama' || aiCfg.provider === 'lmstudio'
+                              ? '本地服务通常留空'
                               : aiCfg.provider === 'custom'
                                 ? aiCfg.hasApiKey && !clearAiKey
                                   ? '已保存，留空不变'

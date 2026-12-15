@@ -41,6 +41,7 @@ export interface AgentWorkspaceAdapter {
   getNote: (noteId: string) => AgentToolNoteDetail | null
   listReminders: () => AgentToolReminderSummary[]
   listTags: () => Array<{ name: string; count: number }>
+  listFolders?: () => Array<{ id: string; name: string; parentId?: string | null }>
   createNote: (params: { title: string; contentMd: string; tags?: string[] }) => { id: string; title: string }
   appendToNote: (params: { noteId: string; appendMd: string }) => { prevContent: string } | null
   restoreNoteContent: (noteId: string, contentMd: string) => boolean
@@ -82,6 +83,11 @@ export const AI_WORKSPACE_TOOLS: readonly AiToolDefinition[] = [
   {
     name: 'list_tags',
     description: '列出知识库中已有标签及使用次数',
+    parameters: { type: 'object', properties: {} }
+  },
+  {
+    name: 'list_folders',
+    description: '列出知识库中的目录结构（id、名称、父目录）',
     parameters: { type: 'object', properties: {} }
   },
   {
@@ -297,6 +303,20 @@ function runReadTool(
     return {
       trace: { id: traceId, name, kind: 'read', summary: `查看了 ${tags.length} 个标签`, resultCount: tags.length },
       toolResponse: JSON.stringify({ tags })
+    }
+  }
+
+  if (name === 'list_folders') {
+    const folders = (workspace.listFolders?.() ?? []).slice(0, 50)
+    return {
+      trace: {
+        id: traceId,
+        name,
+        kind: 'read',
+        summary: `查看了 ${folders.length} 个目录`,
+        resultCount: folders.length
+      },
+      toolResponse: JSON.stringify({ folders })
     }
   }
 

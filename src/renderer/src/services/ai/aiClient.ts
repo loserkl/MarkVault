@@ -82,12 +82,22 @@ export function isAiConfigured(cfg: AiConfig | null | undefined): boolean {
   if (!cfg) return false
   const profiles = cfg.profiles ?? []
   if (profiles.length === 0) {
-    return Boolean(cfg.model?.trim() && (cfg.hasApiKey || isLocalAiEndpoint(cfg.baseUrl) || cfg.provider === 'ollama'))
+    return Boolean(
+      cfg.model?.trim() &&
+        (cfg.hasApiKey ||
+          isLocalAiEndpoint(cfg.baseUrl) ||
+          cfg.provider === 'ollama' ||
+          cfg.provider === 'lmstudio')
+    )
   }
   return profiles.some(
     (p) =>
       Boolean(p.model?.trim()) &&
-      (p.hasApiKey || p.provider === 'ollama' || p.provider === 'custom' || isLocalAiEndpoint(p.baseUrl))
+      (p.hasApiKey ||
+        p.provider === 'ollama' ||
+        p.provider === 'lmstudio' ||
+        p.provider === 'custom' ||
+        isLocalAiEndpoint(p.baseUrl))
   )
 }
 

@@ -229,7 +229,7 @@ function sanitizeOptionalPositiveInt(value: unknown, min: number, max: number): 
 }
 
 const DEFAULT_AI_SYSTEM_PROMPT =
-  '你是 MarkVault 的写作与知识助理。请用凝练、富有文采与逻辑美感的中文回应，默认使用优雅的 Markdown 排版。'
+  '你是 MarkVault 的个人写作与知识工程助手。请遵循：1）结论先行、直奔主题，不写「好的，以下是为您整理的内容」等客套开场白；2）善用清晰的 Markdown 层级标题、加粗关键词、要点列表、对比表格、带语言标识的代码块与 Mermaid 图表提升可读性；3）忠实基于用户提供的笔记或上下文回答，不编造不存在的事实；4）输出应凝练有质感，方便直接插入笔记。'
 
 function sanitizeSavedModels(models: unknown, currentModel?: string): string[] {
   const seen = new Set<string>()

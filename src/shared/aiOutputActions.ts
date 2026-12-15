@@ -190,3 +190,124 @@ export function buildVaultKnowledgeMaterial(
       truncatedCount > 0 ? `${truncatedCount} 篇引用笔记已按上下文预算截断` : undefined
   }
 }
+
+export interface AiFollowUpSuggestion {
+  id: string
+  label: string
+  prompt: string
+}
+
+/**
+ * Deterministically derives 3 contextual next-step follow-up actions from the latest AI reply
+ * (zero extra tokens spent) so users can refine, visualize, or convert any answer in 1 click.
+ */
+export function suggestAiFollowUps(
+  replyText: string,
+  options?: { hasMultiNotes?: boolean }
+): AiFollowUpSuggestion[] {
+  const clean = (replyText || '').trim()
+  if (clean.length < 24) return []
+
+  const hasMermaid = /```mermaid\b/i.test(clean)
+  const hasCode = /```(?!mermaid\b)[a-z0-9_+-]*\n/i.test(clean)
+  const hasTable = /^\|.+\|\s*\n\|\s*:?-{2,}/m.test(clean)
+  const hasChecklist = /^\s*[-*]\s+\[\s\]\s+/m.test(clean)
+
+  const out: AiFollowUpSuggestion[] = []
+  const push = (item: AiFollowUpSuggestion) => {
+    if (out.length < 3 && !out.some((x) => x.id === item.id)) out.push(item)
+  }
+
+  if (options?.hasMultiNotes) {
+    push({
+      id: 'compare',
+      label: '对比异同并融合',
+      prompt: '请结合前面引用的多篇笔记，用 Markdown 表格对比各篇核心观点异同，并综合成一份融合结论。'
+    })
+  }
+
+  if (hasCode) {
+    push({
+      id: 'code-edge',
+      label: '查边界与隐患',
+      prompt: '请检查上面代码可能存在的边界条件、异常输入或性能隐患，并给出更稳健的改进版本。'
+    })
+    push({
+      id: 'code-test',
+      label: '补充测试用例',
+      prompt: '请为上面代码补充覆盖正常路径与关键边界场景的单元测试用例。'
+    })
+    push({
+      id: 'code-explain',
+      label: '通俗讲清原理',
+      prompt: '请用简洁清晰的分步说明解释上面代码的核心原理与关键设计取舍。'
+    })
+    return out
+  }
+
+  if (hasMermaid) {
+    push({
+      id: 'diagram-steps',
+      label: '转为分步说明',
+      prompt: '请把上面的流程图/图表拆解为清晰的分步操作说明与关键注意事项。'
+    })
+    push({
+      id: 'diagram-table',
+      label: '整理成对比表',
+      prompt: '请将上面图表中的关键阶段、输入输出与责任项整理为 Markdown 表格。'
+    })
+    push({
+      id: 'diagram-optimize',
+      label: '找瓶颈与优化',
+      prompt: '请审视上面流程中容易卡壳或出错的环节，提出 3 条具体优化建议。'
+    })
+    return out
+  }
+
+  if (hasTable) {
+    if (!hasChecklist) {
+      push({
+        id: 'to-tasks',
+        label: '提取待办清单',
+        prompt: '请把上面表格/内容中最关键的执行项提炼为标准 Markdown 任务清单（- [ ] 格式）。'
+      })
+    }
+    push({
+      id: 'risks',
+      label: '补充风险与对策',
+      prompt: '请基于上述内容补充 3~5 条最容易被忽略的潜在风险及对应缓解措施。'
+    })
+    push({
+      id: 'translate-en',
+      label: '输出英文版',
+      prompt: '请将上面内容翻译为地道、专业、可直接用于文档或邮件的英文版本，保持原有 Markdown 格式。'
+    })
+    return out
+  }
+
+  if (clean.length > 260) {
+    push({
+      id: 'tldr',
+      label: '压缩成 3 条要点',
+      prompt: '请将上面回答提炼成 1 句核心结论 + 3 条最关键的精简要点，去掉所有次要细节。'
+    })
+  } else {
+    push({
+      id: 'expand',
+      label: '展开具体示例',
+      prompt: '请对上面回答展开补充具体实例、落地步骤与常见误区。'
+    })
+  }
+  push({
+    id: 'to-table',
+    label: '整理成表格',
+    prompt: '请将上面内容的核心信息重新梳理为清晰易读的 Markdown 对比表格。'
+  })
+  push({
+    id: 'to-mermaid',
+    label: '画成流程图',
+    prompt: '请把上面内容的核心结构或流程转化为标准 Mermaid 流程图代码块（```mermaid）。'
+  })
+
+  return out
+}

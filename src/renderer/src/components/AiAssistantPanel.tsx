@@ -3,9 +3,11 @@ import {
   Checkbox,
   DropdownSelect,
   FilterChip,
-  formatShortcut,
   IconButton,
-  SegmentedControl,
+  MenuSection,
+  MenuSeparator,
+  Popover,
+  PortalMenu,
   Sheet
 } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
@@ -14,6 +16,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowUp,
   AtSign,
   BellPlus,
@@ -32,6 +35,7 @@ import {
   FileText,
   GitFork,
   History,
+  ImagePlus,
   Languages,
   Layers,
   Lightbulb,
@@ -44,12 +48,14 @@ import {
   Minimize2,
   PanelLeft,
   Pencil,
+  Play,
   Plus,
   Quote,
   RefreshCw,
   Replace,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   SpellCheck2,
   Square,
@@ -76,7 +82,15 @@ import type {
   NoteSummary
 } from '@shared/types'
 import { getPluginHandoffCapability } from '@shared/ai/capabilities'
-import { AI_PERSONAS_ZH, AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import {
+  AI_OUTPUT_LANGS_ZH,
+  AI_OUTPUT_STYLES_ZH,
+  AI_PERSONAS_ZH,
+  AI_PROMPTS_ZH,
+  type AiOutputLangId,
+  type AiOutputStyleId
+} from '@shared/ai/prompts'
+import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import { aiClient } from '../services/ai/aiClient'
 import { AiActionCard } from './ai/AiActionCard'
@@ -89,6 +103,7 @@ import {
   extractAiChecklistTasks,
   extractAiSuggestedTags,
   extractVaultRagKeywords,
+  suggestAiFollowUps,
   type CustomAiPrompt,
   type VaultRefNote
 } from '@shared/aiOutputActions'
@@ -633,6 +648,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
   const [recipeCategory, setRecipeCategory] = useState<QuickRecipeCategory>('all')
   const [personaId, setPersonaId] = useState<string>('general')
+  const [outputStyle, setOutputStyle] = useState<AiOutputStyleId>('balanced')
+  const [outputLang, setOutputLang] = useState<AiOutputLangId>('auto')
+  const [tempPreset, setTempPreset] = useState<'default' | 'precise' | 'balanced' | 'creative'>('default')
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false)
+  const [styleMenuAnchor, setStyleMenuAnchor] = useState<HTMLElement | null>(null)
+  const [pendingImage, setPendingImage] = useState<{ dataUrl: string; name: string } | null>(null)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
+  const [slashMenuOpen, setSlashMenuOpen] = useState(false)
+  const [slashQuery, setSlashQuery] = useState('')
+  const [slashHighlightIdx, setSlashHighlightIdx] = useState(0)
+  const [retryModelMenu, setRetryModelMenu] = useState<{ msgId: string; anchor: HTMLElement } | null>(null)
   const [moreRecipesOpen, setMoreRecipesOpen] = useState(false)
   const [dragOverCount, setDragOverCount] = useState(0)
   const [atHighlightIdx, setAtHighlightIdx] = useState(0)
@@ -817,29 +843,73 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [note, onToast, referencedNotes, wideModalOpen]
   )
 
-  const hasDroppableNote = (dt: DataTransfer | null): boolean => {
+  const handleAttachImageFile = useCallback(
+    (file: File | null | undefined) => {
+      if (!file) return
+      if (!file.type.startsWith('image/')) {
+        onToast('仅支持附加图片文件（PNG / JPG / WebP）', 'info')
+        return
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        onToast('图片体积不能超过 15 MB', 'info')
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+        if (!dataUrl) return
+        setPendingImage({ dataUrl, name: file.name || '粘贴截图.png' })
+        onToast('已附加图片，可直接提问识图', 'success')
+        requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
+      }
+      reader.readAsDataURL(file)
+    },
+    [onToast, wideModalOpen]
+  )
+
+  const handleComposerPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]
+        if (it.type && it.type.startsWith('image/')) {
+          const file = it.getAsFile()
+          if (file) {
+            e.preventDefault()
+            handleAttachImageFile(file)
+            return
+          }
+        }
+      }
+    },
+    [handleAttachImageFile]
+  )
+
+  const hasDroppablePayload = (dt: DataTransfer | null): boolean => {
     if (!dt) return false
     const types = Array.from(dt.types || [])
     return (
       types.includes('application/x-markvault-note') ||
-      types.includes('application/x-markvault-notes')
+      types.includes('application/x-markvault-notes') ||
+      types.includes('Files')
     )
   }
 
   const handlePanelDragEnter = useCallback((e: React.DragEvent) => {
-    if (!hasDroppableNote(e.dataTransfer)) return
+    if (!hasDroppablePayload(e.dataTransfer)) return
     e.preventDefault()
     setDragOverCount((c) => c + 1)
   }, [])
 
   const handlePanelDragOver = useCallback((e: React.DragEvent) => {
-    if (!hasDroppableNote(e.dataTransfer)) return
+    if (!hasDroppablePayload(e.dataTransfer)) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'copy'
   }, [])
 
   const handlePanelDragLeave = useCallback((e: React.DragEvent) => {
-    if (!hasDroppableNote(e.dataTransfer)) return
+    if (!hasDroppablePayload(e.dataTransfer)) return
     e.preventDefault()
     setDragOverCount((c) => Math.max(0, c - 1))
   }, [])
@@ -857,7 +927,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const handlePanelDrop = useCallback(
     (e: React.DragEvent) => {
-      if (!hasDroppableNote(e.dataTransfer)) return
+      if (!hasDroppablePayload(e.dataTransfer)) return
       e.preventDefault()
       setDragOverCount(0)
       const ids: string[] = []
@@ -880,14 +950,39 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
       if (ids.length > 0) {
         void handleAttachNoteIds(ids)
+        return
+      }
+      const files = e.dataTransfer.files
+      if (files && files.length > 0) {
+        for (let i = 0; i < files.length; i++) {
+          if (files[i].type.startsWith('image/')) {
+            handleAttachImageFile(files[i])
+            return
+          }
+        }
       }
     },
-    [handleAttachNoteIds]
+    [handleAttachImageFile, handleAttachNoteIds]
   )
 
   const handleComposerInputChange = useCallback(
     (nextVal: string) => {
       setInput(nextVal)
+      const slashMatch = /^\/([^\s/]{0,20})$/.exec(nextVal)
+      if (slashMatch) {
+        setSlashMenuOpen(true)
+        setSlashQuery(slashMatch[1] ?? '')
+        setSlashHighlightIdx(0)
+        if (inlineAtActive) {
+          setInlineAtActive(false)
+          setRefPickerOpen(false)
+          setRefQuery('')
+        }
+        return
+      } else if (slashMenuOpen) {
+        setSlashMenuOpen(false)
+        setSlashQuery('')
+      }
       const match = /(?:^|\s)@([^\s@]{0,24})$/.exec(nextVal)
       if (match) {
         setInlineAtActive(true)
@@ -900,7 +995,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         setRefQuery('')
       }
     },
-    [inlineAtActive]
+    [inlineAtActive, slashMenuOpen]
   )
 
   const handleSelectInlineAtNote = useCallback(
@@ -1395,9 +1490,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         forceKb?: boolean
         imageDataUrl?: string
         capabilityId?: string
+        profileIdOverride?: string
+        modelOverride?: string
       }
     ) => {
-      const trimmed = promptText.trim()
+      const effectiveImageDataUrl = options?.imageDataUrl ?? pendingImage?.dataUrl
+      const trimmed =
+        promptText.trim() || (effectiveImageDataUrl ? '请仔细分析这张图片的核心内容与关键信息。' : '')
       if (!trimmed || activeReqIdRef.current) return
 
       if (
@@ -1435,10 +1534,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
             : null
 
+      const resolvedProfileId = options?.profileIdOverride ?? sessionProfileId ?? aiConfig?.activeProfileId
       const activeProf =
-        aiConfig?.profiles?.find((p) => p.id === (sessionProfileId || aiConfig?.activeProfileId)) ??
+        aiConfig?.profiles?.find((p) => p.id === resolvedProfileId) ??
         aiConfig?.profiles?.[0]
-      const effectiveModelName = sessionModel || activeProf?.model || aiConfig?.model || ''
+      const effectiveModelName =
+        options?.modelOverride?.trim() || sessionModel || activeProf?.model || aiConfig?.model || ''
       const dynamicBudget = computeMaterialCharBudget({
         model: effectiveModelName,
         contextWindow: activeProf?.contextWindow,
@@ -1469,7 +1570,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
       const useKbRetrieval = Boolean(options?.forceKb || vaultRagEnabled)
       if (materialRes.status === 'no-material') {
-        if (referencedNotes.length === 0 && !useKbRetrieval && !options?.imageDataUrl) {
+        if (referencedNotes.length === 0 && !useKbRetrieval && !effectiveImageDataUrl) {
           setMaterialNotice(materialRes.reason)
           onToast(materialRes.reason, 'info')
           return
@@ -1601,7 +1702,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           ? collectedVaultRefs.map((r) => ({ id: r.id, title: r.title, source: r.source }))
           : undefined
 
-      if (materialRes.status === 'no-material' && !combinedText && !options?.imageDataUrl) {
+      if (materialRes.status === 'no-material' && !combinedText && !effectiveImageDataUrl) {
         setMaterialNotice(materialRes.reason)
         onToast(materialRes.reason, 'info')
         return
@@ -1647,26 +1748,29 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       })
 
       const activePersona = AI_PERSONAS_ZH.find((p) => p.id === personaId)
-      if (activePersona?.systemAddon) {
+      const activeStyle = AI_OUTPUT_STYLES_ZH.find((s) => s.id === outputStyle)
+      const activeLang = AI_OUTPUT_LANGS_ZH.find((l) => l.id === outputLang)
+      const systemAddons = [
+        activePersona?.systemAddon,
+        activeStyle?.systemAddon,
+        activeLang?.systemAddon
+      ].filter((s): s is string => Boolean(s && s.trim()))
+      if (systemAddons.length > 0) {
+        const addonBlock = systemAddons.join('\n\n')
         const sysIdx = assembledPayload.findIndex((m) => m.role === 'system')
         if (sysIdx >= 0 && typeof assembledPayload[sysIdx].content === 'string') {
           assembledPayload = assembledPayload.map((m, idx) =>
-            idx === sysIdx
-              ? { ...m, content: `${m.content}\n\n${activePersona.systemAddon}` }
-              : m
+            idx === sysIdx ? { ...m, content: `${m.content}\n\n${addonBlock}` } : m
           )
         } else {
-          assembledPayload = [
-            { role: 'system', content: activePersona.systemAddon },
-            ...assembledPayload
-          ]
+          assembledPayload = [{ role: 'system', content: addonBlock }, ...assembledPayload]
         }
       }
 
       let visionDisclosure = ''
-      if (options?.imageDataUrl) {
+      if (effectiveImageDataUrl) {
         try {
-          const prepared = await aiClient.prepareVisionImagePart(options.imageDataUrl)
+          const prepared = await aiClient.prepareVisionImagePart(effectiveImageDataUrl)
           visionDisclosure = `1 张图片 (${prepared.width}×${prepared.height}, 约 ${prepared.sizeKb} KB)`
           const lastIdx = assembledPayload.length - 1
           if (lastIdx >= 0 && assembledPayload[lastIdx].role === 'user') {
@@ -1729,19 +1833,32 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }
       ])
       setInput('')
+      if (!options?.imageDataUrl && pendingImage) setPendingImage(null)
+      setSlashMenuOpen(false)
       activeReqIdRef.current = reqId
       activeAssistantIdRef.current = assistantMsgId
       setStreamingReqId(reqId)
 
-      const enableTools = Boolean(agentModeEnabled && aiConfig?.features?.agentTools && !options?.imageDataUrl)
+      const enableTools = Boolean(
+        agentModeEnabled && aiConfig?.features?.agentTools && !effectiveImageDataUrl
+      )
+      const sessionTempOverride =
+        tempPreset === 'precise'
+          ? 0.2
+          : tempPreset === 'balanced'
+            ? 0.7
+            : tempPreset === 'creative'
+              ? 1.0
+              : undefined
       try {
         const starter = window.api.runAiStream ?? window.api.streamAiChat
         await starter({
           requestId: reqId,
           messages: assembledPayload,
-          profileId: sessionProfileId ?? undefined,
-          model: sessionModel ?? undefined,
-          tier: options?.imageDataUrl ? 'vision' : undefined,
+          profileId: options?.profileIdOverride ?? sessionProfileId ?? undefined,
+          model: options?.modelOverride ?? sessionModel ?? undefined,
+          temperature: sessionTempOverride,
+          tier: effectiveImageDataUrl ? 'vision' : undefined,
           capability:
             options?.capabilityId ??
             (enableTools ? 'agent.workspace' : retrievedCitations.length > 0 ? 'kb.ask' : `write.${taskKind}`),
@@ -1781,10 +1898,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       noteScope,
       onOpenSettings,
       onToast,
+      outputLang,
+      outputStyle,
+      pendingImage,
       personaId,
       referencedNotes,
       sessionModel,
       sessionProfileId,
+      tempPreset,
       vaultRagEnabled
     ]
   )
@@ -1879,13 +2000,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [activeSelection, aiConfig, isNoteLocked, sendPrompt, wideModalOpen])
 
   const handleRegenerate = useCallback(
-    (assistantMsgId: string) => {
+    (assistantMsgId: string, override?: { profileId?: string; model?: string }) => {
       if (activeReqIdRef.current) return
       const idx = messages.findIndex((m) => m.id === assistantMsgId)
       if (idx < 0) return
       const targetMsg = messages[idx]
       const rawPrompt = targetMsg.rawPrompt
       if (!rawPrompt) return
+      if (override?.profileId) setSessionProfileId(override.profileId)
+      if (override?.model) setSessionModel(override.model)
       const prevIsUser = idx > 0 && messages[idx - 1].role === 'user'
       const historySlice = messages.slice(0, prevIsUser ? idx - 1 : idx)
       void sendPrompt(rawPrompt, {
@@ -1896,11 +2019,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           targetMsg.selectionTarget && targetMsg.selectionText
             ? { target: targetMsg.selectionTarget, text: targetMsg.selectionText }
             : null,
-        historySlice
+        historySlice,
+        profileIdOverride: override?.profileId,
+        modelOverride: override?.model
       })
     },
     [messages, sendPrompt]
   )
+
+  const handleContinueReply = useCallback(() => {
+    if (activeReqIdRef.current) return
+    void sendPrompt('请紧接上一条回答的末尾自然继续展开，不要重复前文已输出的内容。', {
+      promptLabel: '继续生成'
+    })
+  }, [sendPrompt])
 
   const handleRefineSelection = useCallback(
     (msg: UiMessage, refinement: { label: string; instruction: string }) => {
@@ -2874,6 +3006,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       streaming={msg.streaming}
                       canInsert={canInsert}
                       onInsertCode={onInsertToNote}
+                      onOpenHtmlAsOfflinePlugin={(html) => {
+                        void window.api?.openPluginWindow?.('center', {
+                          initialText: `__ai_builder_html__:${html}`
+                        })
+                      }}
                       onCopySuccess={(m) => onToast(m, 'success')}
                     />
 
@@ -3146,17 +3283,43 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         </>
                       )}
                     </Button>
-                    {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
+                    {msg.id === lastAssistantId && !streamingReqId && (
                       <Button
                         variant="plain"
                         size="xs"
                         type="button"
-                        onClick={() => handleRegenerate(msg.id)}
-                        title="使用相同提示词重新生成"
+                        onClick={handleContinueReply}
+                        title="紧接当前回答继续生成"
                       >
-                        <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
-                        <span>重写</span>
+                        <Play className="w-3 h-3" strokeWidth={1.75} />
+                        <span>继续</span>
                       </Button>
+                    )}
+                    {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
+                      <>
+                        <Button
+                          variant="plain"
+                          size="xs"
+                          type="button"
+                          onClick={() => handleRegenerate(msg.id)}
+                          title="使用相同提示词重新生成"
+                        >
+                          <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+                          <span>重写</span>
+                        </Button>
+                        <Button
+                          variant="plain"
+                          size="xs"
+                          type="button"
+                          onClick={(e) =>
+                            setRetryModelMenu({ msgId: msg.id, anchor: e.currentTarget })
+                          }
+                          title="切换其他模型重新回答，对比效果"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />
+                          <span>换模型</span>
+                        </Button>
+                      </>
                     )}
                     {!streamingReqId && (
                       <IconButton
@@ -3169,6 +3332,33 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     )}
                   </div>
                 )}
+
+                {/* Contextual Smart Follow-up Chips on latest completed reply (zero extra tokens) */}
+                {!msg.streaming &&
+                  !msg.error &&
+                  msg.id === lastAssistantId &&
+                  !msg.selectionTarget &&
+                  !streamingReqId &&
+                  (() => {
+                    const followUps = suggestAiFollowUps(msg.content, {
+                      hasMultiNotes: referencedNotes.length >= 1
+                    })
+                    if (followUps.length === 0) return null
+                    return (
+                      <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                        {followUps.map((f) => (
+                          <FilterChip
+                            key={f.id}
+                            type="button"
+                            onClick={() => void sendPrompt(f.prompt, { promptLabel: f.label })}
+                          >
+                            <Sparkles className="w-2.5 h-2.5 text-accent shrink-0" strokeWidth={2} />
+                            <span>{f.label}</span>
+                          </FilterChip>
+                        ))}
+                      </div>
+                    )
+                  })()}
               </div>
             )
           })
@@ -3177,6 +3367,76 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     </div>
   )
 
+  const slashCandidates = useMemo(() => {
+    const q = slashQuery.trim().toLowerCase()
+    const items: Array<{ id: string; label: string; hint: string; run: () => void }> = []
+    if (referencedNotes.length >= 1) {
+      items.push({
+        id: 'compare-notes',
+        label: '对比综合多篇笔记',
+        hint: '表格对比异同 + 融合结论',
+        run: () =>
+          void sendPrompt(AI_PROMPTS_ZH['write.compare-notes'], {
+            promptLabel: '对比综合多篇笔记'
+          })
+      })
+    }
+    for (const cp of customPrompts) {
+      items.push({
+        id: `custom:${cp.id}`,
+        label: cp.label,
+        hint: cp.instruction.slice(0, 30),
+        run: () => handleRunCustomPrompt(cp)
+      })
+    }
+    for (const recipe of QUICK_RECIPES) {
+      items.push({
+        id: recipe.id,
+        label: recipe.label,
+        hint: recipe.id,
+        run: () => handleRecipeClick(recipe)
+      })
+    }
+    if (!q) return items.slice(0, 12)
+    return items
+      .filter(
+        (it) =>
+          it.label.toLowerCase().includes(q) ||
+          it.id.toLowerCase().includes(q) ||
+          it.hint.toLowerCase().includes(q)
+      )
+      .slice(0, 12)
+  }, [customPrompts, handleRecipeClick, handleRunCustomPrompt, referencedNotes.length, sendPrompt, slashQuery])
+
+  const hasCustomOutputPref = outputStyle !== 'balanced' || outputLang !== 'auto' || tempPreset !== 'default'
+  const activeStyleMeta = AI_OUTPUT_STYLES_ZH.find((s) => s.id === outputStyle)
+  const activeLangMeta = AI_OUTPUT_LANGS_ZH.find((l) => l.id === outputLang)
+  const outputPrefShortBadge = [
+    outputStyle !== 'balanced' ? activeStyleMeta?.shortLabel : '',
+    outputLang !== 'auto' ? activeLangMeta?.shortLabel : '',
+    tempPreset === 'precise' ? '严谨' : tempPreset === 'creative' ? '灵动' : ''
+  ]
+    .filter(Boolean)
+    .join('·')
+
+  const retryModelGroups = useMemo(() => {
+    const profiles = aiConfig?.profiles ?? []
+    const localOnly = Boolean(aiConfig?.features?.localOnly)
+    return profiles
+      .map((profile) => {
+        const local = isLocalAiEndpoint(profile.baseUrl)
+        if (localOnly && !local) return null
+        const preset = getAiProviderPreset(profile.provider)
+        const recIds =
+          profile.provider === 'custom' ? [] : preset.recommendedModels.map((r) => r.id)
+        const models = Array.from(
+          new Set([profile.model, ...(profile.savedModels ?? []), ...recIds].filter(Boolean))
+        ).slice(0, 12)
+        return { profile, local, models }
+      })
+      .filter((g): g is NonNullable<typeof g> => Boolean(g && g.models.length > 0))
+  }, [aiConfig?.features?.localOnly, aiConfig?.profiles])
+
   const renderComposerDock = (isWide: boolean) => (
     <div
       className={`${
@@ -3184,37 +3444,44 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       } border-t border-separator/80 bg-sidebar/90 shrink-0 space-y-2`}
     >
       <div className={isWide ? 'max-w-3xl mx-auto space-y-2' : 'space-y-2'}>
-        {messages.length > 0 && !streamingReqId && !isNoteLocked && (
-          <div className="flex items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {customPrompts.map((cp) => (
-              <FilterChip
-                key={cp.id}
-                type="button"
-                onClick={() => handleRunCustomPrompt(cp)}
-                className="shrink-0"
-                title={cp.instruction}
+        {/* Floating / Slash Command Palette right above the Agent Composer */}
+        {slashMenuOpen && (
+          <div className="rounded-xl border border-separator bg-window p-1.5 space-y-0.5 shadow-popover mv-animate-in">
+            <div className="px-2 py-1 flex items-center justify-between text-caption text-tertiary">
+              <span>快捷指令（输入关键词筛选，回车执行）</span>
+              <IconButton
+                size="xs"
+                label="关闭指令菜单"
+                onClick={() => setSlashMenuOpen(false)}
               >
-                <Sparkles className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
-                <span>{cp.label}</span>
-              </FilterChip>
-            ))}
-            {QUICK_RECIPES.map((recipe) => {
-              const Icon = recipe.icon
-              return (
-                <FilterChip
-                  key={recipe.id}
-                  type="button"
-                  onClick={() => handleRecipeClick(recipe)}
-                  className="shrink-0"
-                >
-                  <Icon className="w-3 h-3 opacity-80" strokeWidth={1.75} />
-                  <span>{recipe.label}</span>
-                </FilterChip>
-              )
-            })}
+                <X className="w-3 h-3" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+            <div className="max-h-48 overflow-y-auto mv-thin-scroll space-y-0.5">
+              {slashCandidates.length === 0 ? (
+                <div className="py-2 text-center text-caption text-tertiary">暂无匹配指令</div>
+              ) : (
+                slashCandidates.map((item, idx) => (
+                  <Button
+                    key={item.id}
+                    type="button"
+                    size="xs"
+                    variant={idx === slashHighlightIdx ? 'secondary' : 'plain'}
+                    onClick={() => {
+                      setSlashMenuOpen(false)
+                      setInput('')
+                      item.run()
+                    }}
+                    className="w-full justify-between"
+                  >
+                    <span className="truncate font-medium">/{item.label}</span>
+                    <span className="truncate text-micro text-tertiary max-w-[48%]">{item.hint}</span>
+                  </Button>
+                ))
+              )}
+            </div>
           </div>
         )}
-
         {/* Floating @ Note Mention Picker right above the Agent Composer */}
         {refPickerOpen && (
           <div className="rounded-xl border border-separator bg-window p-2 space-y-1.5 shadow-popover mv-animate-in">
@@ -3295,9 +3562,27 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               : 'border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15'
           }`}
         >
-          {/* Context Pills inside Composer (Current Note + Dragged / @-Referenced Notes) */}
-          {(note || referencedNotes.length > 0) && !isNoteLocked && (
+          {/* Context Pills inside Composer (Current Note + Dragged / @-Referenced Notes + Attached Image) */}
+          {(note || referencedNotes.length > 0 || pendingImage) && !isNoteLocked && (
             <div className="flex items-center flex-wrap gap-1">
+              {pendingImage && (
+                <span className="inline-flex items-center gap-1.5 max-w-[200px] rounded-md border border-accent/30 bg-accent-soft/50 pl-1 pr-1.5 py-0.5 text-caption text-primary">
+                  <img
+                    src={pendingImage.dataUrl}
+                    alt={pendingImage.name}
+                    className="w-5 h-5 rounded-sm object-cover shrink-0 border border-separator/70"
+                  />
+                  <span className="truncate">{pendingImage.name}</span>
+                  <button
+                    type="button"
+                    aria-label="移除附加图片"
+                    className="text-tertiary hover:text-primary shrink-0"
+                    onClick={() => setPendingImage(null)}
+                  >
+                    <X className="w-3 h-3" strokeWidth={2} />
+                  </button>
+                </span>
+              )}
               {note &&
                 (includeNoteContext ? (
                   <span className="inline-flex items-center gap-1 max-w-[220px] rounded-md border border-separator bg-sidebar/70 px-1.5 py-0.5 text-caption text-primary">
@@ -3382,8 +3667,34 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             value={input}
             disabled={isNoteLocked}
             onChange={(e) => handleComposerInputChange(e.target.value)}
+            onPaste={handleComposerPaste}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (slashMenuOpen) {
+                if (e.key === 'ArrowDown' && slashCandidates.length > 0) {
+                  e.preventDefault()
+                  setSlashHighlightIdx((i) => (i + 1) % slashCandidates.length)
+                  return
+                }
+                if (e.key === 'ArrowUp' && slashCandidates.length > 0) {
+                  e.preventDefault()
+                  setSlashHighlightIdx((i) => (i - 1 + slashCandidates.length) % slashCandidates.length)
+                  return
+                }
+                if (e.key === 'Enter' && slashCandidates[slashHighlightIdx]) {
+                  e.preventDefault()
+                  const picked = slashCandidates[slashHighlightIdx]
+                  setSlashMenuOpen(false)
+                  setInput('')
+                  picked.run()
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setSlashMenuOpen(false)
+                  return
+                }
+              }
               if (refPickerOpen && inlineAtActive) {
                 if (e.key === 'ArrowDown' && refCandidates.length > 0) {
                   e.preventDefault()
@@ -3422,7 +3733,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 ? '受保护笔记已锁定，解锁后可继续提问'
                 : activeSelection
                   ? '对选中段落输入指令…'
-                  : '输入问题、敲 @ 引用笔记，或直接拖入笔记…'
+                  : '输入问题、/ 指令、@ 引用笔记，或粘贴截图/拖入笔记…'
             }
             className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[132px] mv-thin-scroll select-text disabled:opacity-50"
           />
@@ -3439,6 +3750,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 }}
               >
                 <AtSign className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+              <IconButton
+                size="xs"
+                label="附加图片识图（也可直接粘贴截图）"
+                active={Boolean(pendingImage)}
+                disabled={isNoteLocked}
+                onClick={() => imageInputRef.current?.click()}
+              >
+                <ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
               <FilterChip
                 type="button"
@@ -3470,6 +3790,32 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 options={AI_PERSONAS_ZH.map((p) => ({ value: p.id, label: p.label }))}
                 onChange={setPersonaId}
               />
+              {hasCustomOutputPref ? (
+                <FilterChip
+                  type="button"
+                  active
+                  title="调整输出风格、语言与创造力"
+                  onClick={(e) => {
+                    setStyleMenuAnchor(e.currentTarget)
+                    setStyleMenuOpen((v) => !v)
+                  }}
+                >
+                  <SlidersHorizontal className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>{outputPrefShortBadge}</span>
+                </FilterChip>
+              ) : (
+                <IconButton
+                  size="xs"
+                  label="输出风格与语言偏好"
+                  active={styleMenuOpen}
+                  onClick={(e) => {
+                    setStyleMenuAnchor(e.currentTarget)
+                    setStyleMenuOpen((v) => !v)
+                  }}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              )}
             </div>
 
             {streamingReqId ? (
@@ -3482,7 +3828,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 variant="primary"
                 size="sm"
                 type="button"
-                disabled={!input.trim() || isNoteLocked}
+                disabled={(!input.trim() && !pendingImage) || isNoteLocked}
                 aria-label="发送给 AI"
                 onClick={() => void sendPrompt(input)}
               >
@@ -3531,7 +3877,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <div className="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
             <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
             <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
-            <div className="text-caption text-secondary">支持拖入单篇或多篇笔记</div>
+            <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
           </div>
         )}
         {/* Minimal Single Top Bar */}
@@ -3688,7 +4034,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
                 <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
                 <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
-                <div className="text-caption text-secondary">支持拖入单篇或多篇笔记</div>
+                <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
               </div>
             )}
             {renderContextAndAlerts()}
@@ -3697,6 +4043,149 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
       </Sheet>
+
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) handleAttachImageFile(f)
+          e.target.value = ''
+        }}
+      />
+
+      {/* Compact Output Preferences Popover (Style + Language + Creativity) */}
+      <Popover
+        open={styleMenuOpen}
+        anchorEl={styleMenuAnchor}
+        align="right"
+        widthClass="w-72"
+        label="AI 输出偏好设置"
+        onClose={() => setStyleMenuOpen(false)}
+      >
+        <div className="p-2.5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-caption font-semibold text-primary">输出风格与偏好</span>
+            {hasCustomOutputPref && (
+              <Button
+                type="button"
+                size="xs"
+                variant="plain"
+                onClick={() => {
+                  setOutputStyle('balanced')
+                  setOutputLang('auto')
+                  setTempPreset('default')
+                }}
+              >
+                恢复默认
+              </Button>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-caption text-tertiary">回答风格</div>
+            <div className="flex flex-wrap gap-1">
+              {AI_OUTPUT_STYLES_ZH.map((st) => (
+                <FilterChip
+                  key={st.id}
+                  type="button"
+                  active={outputStyle === st.id}
+                  title={st.hint}
+                  onClick={() => setOutputStyle(st.id)}
+                >
+                  {st.shortLabel}
+                </FilterChip>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-caption text-tertiary">输出语言</div>
+            <div className="flex flex-wrap gap-1">
+              {AI_OUTPUT_LANGS_ZH.map((lg) => (
+                <FilterChip
+                  key={lg.id}
+                  type="button"
+                  active={outputLang === lg.id}
+                  onClick={() => setOutputLang(lg.id)}
+                >
+                  {lg.shortLabel}
+                </FilterChip>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-caption text-tertiary">创造力（本次会话）</div>
+            <div className="flex flex-wrap gap-1">
+              {(
+                [
+                  { id: 'default', label: '跟随档案' },
+                  { id: 'precise', label: '严谨 0.2' },
+                  { id: 'balanced', label: '均衡 0.7' },
+                  { id: 'creative', label: '灵动 1.0' }
+                ] as const
+              ).map((tp) => (
+                <FilterChip
+                  key={tp.id}
+                  type="button"
+                  active={tempPreset === tp.id}
+                  onClick={() => setTempPreset(tp.id)}
+                >
+                  {tp.label}
+                </FilterChip>
+              ))}
+            </div>
+          </div>
+        </div>
+      </Popover>
+
+      {/* Retry With Another Model Menu */}
+      <PortalMenu
+        open={Boolean(retryModelMenu)}
+        anchorEl={retryModelMenu?.anchor ?? null}
+        align="left"
+        widthClass="w-72"
+        onClose={() => setRetryModelMenu(null)}
+      >
+        <MenuSection title="切换模型重新生成" />
+        {retryModelGroups.map((group, gIdx) => (
+          <React.Fragment key={group.profile.id}>
+            {gIdx > 0 && <MenuSeparator />}
+            <MenuSection title={group.profile.name} />
+            {group.models.map((modelId) => {
+              const meta = inferModelMeta(modelId, group.local)
+              return (
+                <button
+                  key={`${group.profile.id}:${modelId}`}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetMsgId = retryModelMenu?.msgId
+                    setRetryModelMenu(null)
+                    if (targetMsgId) {
+                      handleRegenerate(targetMsgId, {
+                        profileId: group.profile.id,
+                        model: modelId
+                      })
+                    }
+                  }}
+                  className="mv-menu-row w-full text-left flex items-center justify-between gap-2 text-primary hover:bg-subtle focus-visible:bg-subtle"
+                >
+                  <span className="truncate">{modelId}</span>
+                  {meta.capabilities.includes('reasoning') && (
+                    <span className="px-1 py-px rounded-sm bg-accent-soft text-accent text-micro shrink-0">
+                      推理
+                    </span>
+                  )}
+                </button>
+              )
+            })}
+          </React.Fragment>
+        ))}
+      </PortalMenu>
     </>
   )
 }

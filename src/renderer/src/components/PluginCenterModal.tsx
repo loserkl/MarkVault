@@ -369,6 +369,35 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         setTab('create')
       }
       onConsumeBuilderDirective?.()
+      return
+    }
+    if (initialBuilderDirective.startsWith('__ai_builder_html__:')) {
+      const rawHtml = initialBuilderDirective.slice('__ai_builder_html__:'.length).trim()
+      if (rawHtml) {
+        const titleMatch = rawHtml.match(/<title[^>]*>([^<]{1,40})<\/title>/i)
+        const name = titleMatch?.[1]?.trim() || 'AI 对话离线工具'
+        setAiBuilderEditing({
+          manifest: {
+            id: `ext.app-chat-${Date.now().toString(36)}`,
+            name,
+            shortName: name.slice(0, 6),
+            version: '1.0.0',
+            author: 'AI 离线扩展',
+            description: '从 AI 对话一键转化的离线工具插件',
+            icon: 'sparkles',
+            category: 'developer',
+            kind: 'web-tool',
+            compatibility: 'web-app',
+            aiAppGenerated: true
+          },
+          htmlSource: rawHtml
+        })
+      } else {
+        setAiBuilderEditing(null)
+      }
+      setCreateMode('ai-builder')
+      setTab('create')
+      onConsumeBuilderDirective?.()
     }
   }, [initialBuilderDirective, installedById, onConsumeBuilderDirective, open])
   useEffect(() => {

@@ -193,7 +193,10 @@ export function resolveAiTarget(params: {
 
   const parsedHost = URL.parse(baseUrl)?.hostname ?? ''
   const allowKeyless =
-    provider === 'custom' || provider === 'ollama' || isLocalOrLanHostname(parsedHost)
+    provider === 'custom' ||
+    provider === 'ollama' ||
+    provider === 'lmstudio' ||
+    isLocalOrLanHostname(parsedHost)
   if (!allowKeyless && !apiKey) {
     throw new Error('尚未配置 AI API Key，请先在「设置 → AI 模型」中填写')
   }
