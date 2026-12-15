@@ -1,4 +1,4 @@
-import type { AiChatMessage } from '../../../shared/types'
+import type { AiChatMessage, AiReasoningEffort } from '../../../shared/types'
 import { getAiContentText } from '../../../shared/ai/hosts'
 import { appendPathPreservingQuery, normalizeAiBaseUrl, validateAiBaseUrl } from './types'
 
@@ -35,6 +35,7 @@ export function buildResponsesBody(params: {
   messages: AiChatMessage[]
   stream: boolean
   maxTokens?: number
+  reasoningEffort?: AiReasoningEffort
 }): Record<string, unknown> {
   const systemParts: string[] = []
   const inputItems: Array<{ role: string; content: string }> = []
@@ -55,6 +56,9 @@ export function buildResponsesBody(params: {
   }
   if (typeof params.maxTokens === 'number' && params.maxTokens > 0) {
     body.max_output_tokens = Math.round(params.maxTokens)
+  }
+  if (params.reasoningEffort && params.reasoningEffort !== 'auto') {
+    body.reasoning = { effort: params.reasoningEffort }
   }
   if (systemParts.length > 0) {
     body.instructions = systemParts.join('\n\n')

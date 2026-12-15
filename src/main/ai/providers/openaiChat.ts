@@ -1,4 +1,4 @@
-import type { AiChatMessage, AiContentPart } from '../../../shared/types'
+import type { AiChatMessage, AiContentPart, AiReasoningEffort } from '../../../shared/types'
 import { getAiContentText } from '../../../shared/ai/hosts'
 import {
   appendPathPreservingQuery,
@@ -41,11 +41,18 @@ function serializeOpenAiContent(content: string | AiContentPart[]): unknown {
   })
 }
 
+export function supportsOpenAiReasoningEffort(model: string): boolean {
+  return /(?:^|\/)(?:o1|o3|o4|gpt-5|gpt-6|codex)|(?:reasoning|reasoner|deepseek-r1|\br1\b|qwq|qwen3|gemini-2\.5|grok-3-mini|glm-z1|thinking|luna)/i.test(
+    model.trim()
+  )
+}
+
 export function buildOpenAiChatBody(params: {
   model: string
   messages: AiChatMessage[]
   temperature?: number
   maxTokens?: number
+  reasoningEffort?: AiReasoningEffort
   stream: boolean
   responseFormat?: 'json_object'
   tools?: AiToolDefinition[]
@@ -88,6 +95,13 @@ export function buildOpenAiChatBody(params: {
   }
   if (typeof params.maxTokens === 'number' && params.maxTokens > 0) {
     body.max_tokens = Math.round(params.maxTokens)
+  }
+  if (
+    params.reasoningEffort &&
+    params.reasoningEffort !== 'auto' &&
+    supportsOpenAiReasoningEffort(params.model)
+  ) {
+    body.reasoning_effort = params.reasoningEffort
   }
   if (params.responseFormat === 'json_object') {
     body.response_format = { type: 'json_object' }

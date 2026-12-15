@@ -9,6 +9,7 @@ import type {
   AiModelTier,
   AiProfileInput,
   AiProviderPreset,
+  AiReasoningEffort,
   AiRetrieveResult,
   AiStreamEvent,
   AiTokenUsage
@@ -52,7 +53,8 @@ export interface AiIpcVaultBridge {
   isNoteLocked: (noteId: string) => boolean
   searchNotesFts: (query: string, limit?: number) => Array<{ id: string; title: string; isLocked?: boolean }>
   getNote: (noteId: string) => IndexableNote | null
-  listUnlockedNotes: () => IndexableNote[]
+  listUnlockedNoteIds: () => string[]
+  countUnlockedNotes: () => number
   workspaceAdapter: AgentWorkspaceAdapter
 }
 
@@ -87,7 +89,8 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     getLocalDir: () => vault.getLocalDir(),
     getAiConfig: () => configStore.getAiConfig(),
     getDecryptedKey: (pid) => configStore.getDecryptedAiApiKey(pid),
-    listUnlockedNotes: () => vault.listUnlockedNotes(),
+    listUnlockedNoteIds: () => vault.listUnlockedNoteIds(),
+    countUnlockedNotes: () => vault.countUnlockedNotes(),
     getNoteById: (id) => vault.getNote(id),
     fetchFn: aiNetFetch,
     onStatusChanged: (status) => {
@@ -218,6 +221,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       capability?: string
       surface?: string
       maxOutputTokens?: number
+      reasoningEffort?: AiReasoningEffort
       enableTools?: boolean
     }
   ) => {
@@ -305,6 +309,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           messages,
           workspace: vault.workspaceAdapter,
           redactSensitive: Boolean(cfg.features?.redactSensitive),
+          reasoningEffort: params.reasoningEffort,
           signal: controller.signal,
           fetchFn: aiNetFetch,
           usageDir: vault.getLocalDir(),
@@ -348,6 +353,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           surface: params.surface || 'panel',
           redactSensitive: Boolean(cfg.features?.redactSensitive),
           maxOutputTokens: params.maxOutputTokens,
+          reasoningEffort: params.reasoningEffort,
           signal: controller.signal,
           fetchFn: aiNetFetch,
           usageDir: vault.getLocalDir(),
@@ -517,6 +523,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           const vecs = await embedAiTexts({
             target: embTarget,
             texts: [query],
+            redactSensitive: cfg.features?.redactSensitive ?? true,
             fetchFn: aiNetFetch,
             usageDir: vault.getLocalDir(),
             surface: 'retrieve'
@@ -537,24 +544,27 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
           topK
         })
 
-        const titleById = new Map<string, string>()
-        items = hybridHits.map((hit, idx) => {
-          let title = titleById.get(hit.chunk.note_id)
-          if (!title) {
-            const note = vault.getNote(hit.chunk.note_id)
-            title = note?.title?.trim() || '无标题笔记'
-            titleById.set(hit.chunk.note_id, title)
+        // Index entries can outlive a lock, deletion or sync. Validate before returning any text.
+        const titleById = new Map<string, string | null>()
+        for (const hit of hybridHits) {
+          const id = hit.chunk.note_id
+          if (!titleById.has(id)) {
+            const note = vault.getNote(id)
+            const readable = note && !note.isLocked && !note.isDeleted
+            titleById.set(id, readable ? note.title.trim() || '无标题笔记' : null)
           }
-          return {
-            index: idx + 1,
-            noteId: hit.chunk.note_id,
+          const title = titleById.get(id)
+          if (!title) continue
+          items.push({
+            index: items.length + 1,
+            noteId: id,
             noteTitle: title,
             headingPath: hit.chunk.heading_path,
             snippet: hit.chunk.text,
             score: hit.score,
             source: hit.source
-          }
-        })
+          })
+        }
       }
 
       // Fallback when semantic index is off or empty: heading-aware chunking over top FTS5 notes

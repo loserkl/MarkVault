@@ -10,8 +10,12 @@ import {
   buildOfflineAppDocument,
   injectOfflineCspIntoHtml,
   parseAiGeneratedExtension,
-  renderAiPluginPrompt
+  renderAiPluginPrompt,
+  stitchAiBuilderContinuation
 } from '../src/shared/ai/aiPluginRuntime'
+import { buildOpenAiChatBody } from '../src/main/ai/providers/openaiChat'
+import { buildResponsesBody } from '../src/main/ai/providers/openaiResponses'
+import { buildAnthropicBody } from '../src/main/ai/providers/anthropic'
 import { AI_CAPABILITIES } from '../src/shared/ai/capabilities'
 import {
   AI_OUTPUT_LANGS_ZH,
@@ -313,5 +317,77 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
       hasMultiNotes: true
     })
     expect(multiNoteFollowUps[0]?.id).toBe('compare')
+  })
+
+  it('detects truncated HTML upgrades, stitches continuations cleanly, and inherits manifest on HTML-only upgrades', () => {
+    const truncatedReply = [
+      '已按要求升级科学计算器：',
+      '```json',
+      '{"kind":"html-app","name":"科学计算器","description":"实时公式计算","icon":"code","category":"developer"}',
+      '```',
+      '```html',
+      '<!DOCTYPE html><html><head><title>Calc</title></head><body><div class="mv-app"><header class="mv-toolbar">Calc'
+    ].join('\n')
+
+    const rTrunc = parseAiGeneratedExtension(truncatedReply)
+    expect(rTrunc.ok).toBe(false)
+    if (!rTrunc.ok) {
+      expect(rTrunc.truncated).toBe(true)
+    }
+
+    const contChunk = '<header class="mv-toolbar">Calc</header><main>42</main></div></body></html>\n```'
+    const stitched = stitchAiBuilderContinuation(truncatedReply, contChunk)
+    const rFixed = parseAiGeneratedExtension(stitched)
+    expect(rFixed.ok).toBe(true)
+    if (rFixed.ok) {
+      expect(rFixed.draft.htmlSource).toContain('<main>42</main>')
+      expect(rFixed.draft.htmlSource).not.toContain('Calc<header class="mv-toolbar">Calc')
+
+      // HTML-only upgrade without repeating JSON block automatically preserves existing manifest
+      const htmlOnlyUpgrade = '已优化按钮排版：\n```html\n<!DOCTYPE html><html><body><div class="mv-app">v2</div></body></html>\n```'
+      const rUpgrade = parseAiGeneratedExtension(htmlOnlyUpgrade, { existingDraft: rFixed.draft })
+      expect(rUpgrade.ok).toBe(true)
+      if (rUpgrade.ok) {
+        expect(rUpgrade.draft.manifest.id).toBe(rFixed.draft.manifest.id)
+        expect(rUpgrade.draft.htmlSource).toContain('v2')
+      }
+    }
+  })
+
+  it('serializes Codex-style reasoningEffort cleanly across OpenAI Chat, Responses, and Anthropic', () => {
+    const chatReasoning = buildOpenAiChatBody({
+      model: 'o4-mini',
+      messages: [{ role: 'user', content: 'hi' }],
+      reasoningEffort: 'high',
+      stream: true
+    })
+    expect(chatReasoning.reasoning_effort).toBe('high')
+
+    const chatStandard = buildOpenAiChatBody({
+      model: 'gpt-4o',
+      messages: [{ role: 'user', content: 'hi' }],
+      reasoningEffort: 'high',
+      stream: true
+    })
+    expect(chatStandard.reasoning_effort).toBeUndefined()
+
+    const respBody = buildResponsesBody({
+      model: 'gpt-5-codex',
+      messages: [{ role: 'user', content: 'hi' }],
+      reasoningEffort: 'medium',
+      stream: true
+    })
+    expect(respBody.reasoning).toEqual({ effort: 'medium' })
+
+    const claudeBody = buildAnthropicBody({
+      model: 'claude-sonnet-4-20250514',
+      messages: [{ role: 'user', content: 'hi' }],
+      temperature: 0.7,
+      reasoningEffort: 'high',
+      stream: true
+    })
+    expect(claudeBody.thinking).toEqual({ type: 'enabled', budget_tokens: 12288 })
+    expect(claudeBody.temperature).toBeUndefined()
+    expect(Number(claudeBody.max_tokens)).toBeGreaterThan(12288)
   })
 })

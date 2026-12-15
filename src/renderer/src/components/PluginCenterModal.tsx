@@ -113,7 +113,7 @@ function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cl
   if (rec.kind === 'ai-tool') return { label: 'AI 扩展', cls: 'bg-accent-soft text-accent' }
   if (rec.kind === 'web-tool') {
     if (rec.aiAppGenerated) {
-      return { label: '离线插件', cls: 'bg-success-soft text-success' }
+      return { label: 'AI 扩展', cls: 'bg-accent-soft text-accent' }
     }
     return isLocalHtmlFileUrl(rec.webUrl)
       ? { label: '本地 HTML', cls: 'bg-accent-soft text-accent' }
@@ -375,15 +375,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       const rawHtml = initialBuilderDirective.slice('__ai_builder_html__:'.length).trim()
       if (rawHtml) {
         const titleMatch = rawHtml.match(/<title[^>]*>([^<]{1,40})<\/title>/i)
-        const name = titleMatch?.[1]?.trim() || 'AI 对话离线工具'
+        const name = titleMatch?.[1]?.trim() || 'AI 扩展工具'
         setAiBuilderEditing({
           manifest: {
             id: `ext.app-chat-${Date.now().toString(36)}`,
             name,
             shortName: name.slice(0, 6),
             version: '1.0.0',
-            author: 'AI 离线扩展',
-            description: '从 AI 对话一键转化的离线工具插件',
+            author: 'AI 扩展插件',
+            description: '从 AI 对话一键转化的扩展插件',
             icon: 'sparkles',
             category: 'developer',
             kind: 'web-tool',
@@ -1969,7 +1969,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     onClick={() => setCreateMode('ai-builder')}
                     className="h-7 px-3 text-caption bg-window text-secondary hover:text-primary"
                   >
-                    AI 造离线插件
+                    AI 扩展插件
                   </Button>
                   <Button
                     variant={createMode === 'transform' ? 'primary' : 'secondary'}
@@ -2017,7 +2017,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               <React.Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-                    正在加载 AI 离线插件工坊…
+                    正在加载 AI 扩展工坊…
                   </div>
                 }
               >

@@ -114,7 +114,7 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
           {canInlineAi && onOpenInlineAi && (
             <>
               <MenuSeparator />
-              <MenuSection title="当前笔记快捷能力" />
+              <MenuSection title="快捷写作" />
               <MenuItem
                 icon={<Feather className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="润色文采"
@@ -122,12 +122,12 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
               />
               <MenuItem
                 icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="提炼核心摘要"
+                label="提炼摘要"
                 onSelect={() => runInline('write.summary')}
               />
               <MenuItem
                 icon={<Workflow className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="生成可视化流程图"
+                label="生成流程图"
                 onSelect={() => runInline('write.flowchart')}
               />
               <MenuItem
@@ -166,7 +166,7 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
               <MenuSeparator />
               <MenuItem
                 icon={<Plus className="w-3.5 h-3.5 text-accent" strokeWidth={2} />}
-                label="AI 对话造离线插件…"
+                label="AI 扩展插件工坊…"
                 onSelect={() => {
                   setOpen(false)
                   onOpenAiPluginBuilder()

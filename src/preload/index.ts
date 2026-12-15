@@ -20,6 +20,7 @@ import type {
   AiModelTier,
   AiProfileInput,
   AiProviderPreset,
+  AiReasoningEffort,
   AiRetrieveResult,
   AiStreamEvent,
   AiUsageSummary,
@@ -681,6 +682,7 @@ export const api = {
     capability?: string
     surface?: string
     maxOutputTokens?: number
+    reasoningEffort?: AiReasoningEffort
     enableTools?: boolean
   }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
     ipcRenderer.invoke('ai:stream-chat', params),
@@ -694,6 +696,7 @@ export const api = {
     capability?: string
     surface?: string
     maxOutputTokens?: number
+    reasoningEffort?: AiReasoningEffort
     enableTools?: boolean
   }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
     ipcRenderer.invoke('ai:run', params),

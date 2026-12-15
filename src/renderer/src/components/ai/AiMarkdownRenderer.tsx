@@ -103,7 +103,7 @@ const AiMarkdownChunk = React.memo<{
         const htmlBtn = document.createElement('button')
         htmlBtn.type = 'button'
         htmlBtn.className = 'code-copy-btn mv-ai-code-offline-btn'
-        htmlBtn.textContent = '做成离线插件'
+        htmlBtn.textContent = '存为 AI 扩展'
         htmlBtn.setAttribute('data-offline-html', encoded)
         wrap.insertBefore(htmlBtn, wrap.firstChild)
       }

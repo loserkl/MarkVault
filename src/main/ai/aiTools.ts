@@ -4,6 +4,7 @@ import type {
   AiChatMessage,
   AiPendingActionItem,
   AiPendingActionKind,
+  AiReasoningEffort,
   AiTokenUsage,
   AiToolCall,
   AiToolTraceItem
@@ -338,6 +339,7 @@ export async function runAgentToolLoop(params: {
   messages: AiChatMessage[]
   workspace: AgentWorkspaceAdapter
   redactSensitive?: boolean
+  reasoningEffort?: AiReasoningEffort
   signal?: AbortSignal
   fetchFn?: AiFetchFn
   usageDir?: string
@@ -364,6 +366,7 @@ export async function runAgentToolLoop(params: {
       capability: 'agent.workspace',
       surface: 'panel',
       redactSensitive: params.redactSensitive,
+      reasoningEffort: params.reasoningEffort,
       tools: [...AI_WORKSPACE_TOOLS],
       signal: params.signal,
       fetchFn: params.fetchFn,

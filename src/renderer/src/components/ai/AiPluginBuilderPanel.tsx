@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -17,6 +18,7 @@ import type {
   AiChatMessage,
   AiConfig,
   AiModelTier,
+  AiReasoningEffort,
   PluginCategory,
   PluginIconName,
   PluginManifest
@@ -26,6 +28,7 @@ import {
   AI_EXTENSION_STARTERS,
   parseAiGeneratedExtension,
   renderAiPluginPrompt,
+  stitchAiBuilderContinuation,
   type AiGeneratedExtensionDraft
 } from '@shared/ai/aiPluginRuntime'
 import { useOfflineAppBridge } from '../../hooks/useOfflineAppBridge'
@@ -53,6 +56,7 @@ interface BuilderTurn {
   rawContent: string
   parsedDraft?: AiGeneratedExtensionDraft
   parseError?: string
+  truncated?: boolean
 }
 
 interface AiPluginBuilderPanelProps {
@@ -96,9 +100,21 @@ const TIER_OPTIONS: Array<{ value: AiModelTier; label: string }> = [
 
 function stripCodeFencesForChatDisplay(raw: string): string {
   const cleaned = raw
-    .replace(/```(?:json|html|markvault-plugin|javascript|js)?\s*\n[\s\S]*?```/gi, '')
+    // Strip all closed fenced code blocks
+    .replace(/```[^\n]*\n[\s\S]*?```/g, '')
+    // Strip any trailing unclosed fenced code block (during streaming or truncation!)
+    .replace(/```[^\n]*[\s\S]*$/g, '')
+    // Strip bare HTML documents that escaped without fences
+    .replace(/(?:<!doctype\s+html|<html\b)[\s\S]*$/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
     .trim()
-  return cleaned || '已生成插件，可直接在右侧交互试跑，或继续提修改意见。'
+  return cleaned
+}
+
+function estimateCodeBytesInReply(raw: string): number {
+  const idx = raw.indexOf('```')
+  if (idx < 0) return 0
+  return Math.max(0, raw.length - idx)
 }
 
 function buildDraftFromExisting(
@@ -142,11 +158,14 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 }) => {
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
   const [sessionModel, setSessionModel] = useState<{ profileId: string; model: string } | null>(null)
+  const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
   const [goalMode, setGoalMode] = useState<BuilderGoalMode>('offline')
   const [turns, setTurns] = useState<BuilderTurn[]>([])
   const [composer, setComposer] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [streamingPreviewText, setStreamingPreviewText] = useState('')
+  const [streamingCodeBytes, setStreamingCodeBytes] = useState(0)
+  const [continuationHop, setContinuationHop] = useState(0)
   const [builderError, setBuilderError] = useState('')
 
   const [draft, setDraft] = useState<AiGeneratedExtensionDraft | null>(() =>
@@ -249,14 +268,143 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     streamRef.current = null
     setStreaming(false)
     setStreamingPreviewText('')
+    setStreamingCodeBytes(0)
+    setContinuationHop(0)
   }, [])
+
+  const runBuilderStreamPipeline = useCallback(
+    (
+      baseMessages: AiChatMessage[],
+      initialAccumulated: string,
+      hop: number,
+      currentDraftSnapshot: AiGeneratedExtensionDraft | null,
+      replaceTurnId?: string
+    ) => {
+      let chunkAcc = ''
+      setContinuationHop(hop)
+      streamRef.current = aiClient.runStream({
+        capability: 'plugin.ai-builder',
+        tier: 'main',
+        profileId: sessionModel?.profileId,
+        model: sessionModel?.model,
+        messages: baseMessages,
+        temperature: 0.3,
+        maxOutputTokens: 16384,
+        reasoningEffort,
+        handlers: {
+          onDelta: (delta) => {
+            chunkAcc += delta
+            const merged = initialAccumulated
+              ? stitchAiBuilderContinuation(initialAccumulated, chunkAcc)
+              : chunkAcc
+            setStreamingPreviewText(stripCodeFencesForChatDisplay(merged))
+            setStreamingCodeBytes(estimateCodeBytesInReply(merged))
+          },
+          onDone: ({ fullText }) => {
+            const finalChunk = (fullText || chunkAcc).trim()
+            const full = initialAccumulated
+              ? stitchAiBuilderContinuation(initialAccumulated, finalChunk)
+              : finalChunk
+            const parsed = parseAiGeneratedExtension(full, {
+              preserveId: editingManifest?.id || currentDraftSnapshot?.manifest.id,
+              existingDraft: currentDraftSnapshot
+            })
+
+            // Automatically seamlessly continue up to 2 times if long HTML got truncated mid-stream!
+            if (!parsed.ok && parsed.truncated && hop < 2 && finalChunk.length > 40) {
+              const tail = full.slice(-600)
+              const contMessages: AiChatMessage[] = [
+                ...baseMessages,
+                { role: 'assistant', content: finalChunk },
+                {
+                  role: 'user',
+                  content: `上次代码在以下位置被截断，请紧接最后一个字符原样续写剩余 HTML 直到 </html> 和闭合 \`\`\`，禁止重复前文或添加解释：\n\n${tail}`
+                }
+              ]
+              runBuilderStreamPipeline(
+                contMessages,
+                full,
+                hop + 1,
+                currentDraftSnapshot,
+                replaceTurnId
+              )
+              return
+            }
+
+            const humanText = stripCodeFencesForChatDisplay(full)
+            const assistantTurn: BuilderTurn = {
+              id: replaceTurnId || `a-${Date.now()}`,
+              role: 'assistant',
+              text:
+                humanText ||
+                (parsed.ok
+                  ? `已更新「${parsed.draft.manifest.name}」，可直接在右侧体验。`
+                  : '代码生成未完整闭合。'),
+              rawContent: full,
+              parsedDraft: parsed.ok ? parsed.draft : undefined,
+              parseError: parsed.ok ? undefined : parsed.error,
+              truncated: !parsed.ok ? parsed.truncated : false
+            }
+            setTurns((prev) =>
+              replaceTurnId
+                ? prev.map((t) => (t.id === replaceTurnId ? assistantTurn : t))
+                : [...prev, assistantTurn]
+            )
+            if (parsed.ok) {
+              setDraft(parsed.draft)
+              setPreviewTab('try')
+              setBuilderError('')
+              onToast?.(`已更新「${parsed.draft.manifest.name}」，可在右侧直接体验`, 'success')
+            } else {
+              // Error is already cleanly shown inside the assistant bubble — never duplicate!
+              setBuilderError('')
+            }
+            setStreaming(false)
+            setStreamingPreviewText('')
+            setStreamingCodeBytes(0)
+            setContinuationHop(0)
+            streamRef.current = null
+          },
+          onError: (err) => {
+            setBuilderError(err || '生成失败，请检查模型连接后重试')
+            setStreaming(false)
+            setStreamingPreviewText('')
+            setStreamingCodeBytes(0)
+            setContinuationHop(0)
+            streamRef.current = null
+          }
+        }
+      })
+    },
+    [editingManifest?.id, onToast, reasoningEffort, sessionModel]
+  )
+
+  const handleContinueTruncatedTurn = useCallback(
+    (turn: BuilderTurn) => {
+      if (streaming || !turn.rawContent) return
+      setBuilderError('')
+      setStreaming(true)
+      setStreamingPreviewText(turn.text)
+      setStreamingCodeBytes(estimateCodeBytesInReply(turn.rawContent))
+      const tail = turn.rawContent.slice(-700)
+      const messages: AiChatMessage[] = [
+        { role: 'system', content: AI_EXTENSION_BUILDER_SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: `上次生成的 AI 扩展插件 HTML 代码在以下位置被截断，请紧接最后一个字符原样续写剩余代码直到 </html> 和闭合 \`\`\`，禁止重复前文：\n\n${tail}`
+        }
+      ]
+      runBuilderStreamPipeline(messages, turn.rawContent, 1, draft, turn.id)
+    },
+    [draft, runBuilderStreamPipeline, streaming]
+  )
 
   const sendMessage = useCallback(
     (rawText: string, explicitMode?: BuilderGoalMode) => {
       const prompt = rawText.trim()
       if (!prompt || streaming) return
       if (!configured) {
-        setBuilderError('尚未配置 AI 模型，请先前往主窗口「设置 → AI 模型」接入云端模型或本机 Ollama。')
+        setBuilderError('尚未配置 AI 模型，请先前往主窗口「设置 → AI 模型」接入云端模型或本机服务。')
         onToast?.('请先在设置中配置 AI 模型', 'info')
         return
       }
@@ -267,6 +415,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       setComposer('')
       setStreaming(true)
       setStreamingPreviewText('')
+      setStreamingCodeBytes(0)
+      setContinuationHop(0)
 
       const userTurn: BuilderTurn = {
         id: `u-${Date.now()}`,
@@ -299,11 +449,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           2
         )
         const htmlBlock = draft.htmlSource
-          ? `\n\n当前离线插件 HTML 源码：\n\`\`\`html\n${draft.htmlSource.slice(0, 32000)}\n\`\`\``
+          ? `\n\n当前扩展 HTML 源码：\n\`\`\`html\n${draft.htmlSource.slice(0, 28000)}\n\`\`\``
           : ''
         messages.push({
           role: 'system',
-          content: `当前已有插件草稿，请在此基础上按用户的新要求升级并输出更新后的完整方案：\n\`\`\`json\n${snapshotMeta}\n\`\`\`${htmlBlock}`
+          content: `当前已有 AI 扩展插件草稿，请在此基础上按用户的新要求升级，保持代码精炼（复用内置 .mv-* 类名，不要写冗长重复 CSS）并确保完整闭合 </html>：\n\`\`\`json\n${snapshotMeta}\n\`\`\`${htmlBlock}`
         })
       }
 
@@ -314,8 +464,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         if (i === recent.length - 1 && t.role === 'user') {
           const modeHint =
             mode === 'offline'
-              ? '\n\n（请生成 kind: "html-app" 的 100% 离线工具插件：使用内置 .mv-app / .mv-toolbar / .mv-split / .mv-pane / .mv-btn / .mv-editor / .mv-status 类名，像 MarkVault 内置 JSON 工具一样纯白精致、自带示例数据、支持实时解析校验，并接入 window.MarkVault.copy / readClipboard / insertToNote / storage。）'
-              : '\n\n（请生成 kind: "ai-tool" 的 AI 提示词扩展，包含实用参数表单 fields、高质量 systemPrompt 与 promptTemplate。）'
+              ? '\n\n（请生成 kind: "html-app" 的本地交互工具扩展：复用内置 .mv-app / .mv-toolbar / .mv-split / .mv-pane / .mv-btn / .mv-editor / .mv-status 类名，纯白精致、自带示例数据、接入 window.MarkVault.copy / insertToNote，保持代码精炼完整闭合。）'
+              : '\n\n（请生成 kind: "ai-tool" 的 AI 助手扩展，包含实用参数表单 fields、高质量 systemPrompt 与 promptTemplate。）'
           messages.push({ role: 'user', content: `${t.rawContent}${modeHint}` })
         } else {
           messages.push({
@@ -325,54 +475,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         }
       }
 
-      let acc = ''
-      streamRef.current = aiClient.runStream({
-        capability: 'plugin.ai-builder',
-        tier: 'main',
-        profileId: sessionModel?.profileId,
-        model: sessionModel?.model,
-        messages,
-        temperature: 0.35,
-        handlers: {
-          onDelta: (delta) => {
-            acc += delta
-            setStreamingPreviewText(stripCodeFencesForChatDisplay(acc))
-          },
-          onDone: ({ fullText }) => {
-            const full = (fullText || acc).trim()
-            const parsed = parseAiGeneratedExtension(full, {
-              preserveId: editingManifest?.id || draft?.manifest.id
-            })
-            const assistantTurn: BuilderTurn = {
-              id: `a-${Date.now()}`,
-              role: 'assistant',
-              text: stripCodeFencesForChatDisplay(full),
-              rawContent: full,
-              parsedDraft: parsed.ok ? parsed.draft : undefined,
-              parseError: parsed.ok ? undefined : parsed.error
-            }
-            setTurns((prev) => [...prev, assistantTurn])
-            if (parsed.ok) {
-              setDraft(parsed.draft)
-              setPreviewTab('try')
-              onToast?.(`已生成「${parsed.draft.manifest.name}」，可在右侧直接试跑`, 'success')
-            } else {
-              setBuilderError(parsed.error)
-            }
-            setStreaming(false)
-            setStreamingPreviewText('')
-            streamRef.current = null
-          },
-          onError: (err) => {
-            setBuilderError(err || '生成失败，请检查模型连接后重试')
-            setStreaming(false)
-            setStreamingPreviewText('')
-            streamRef.current = null
-          }
-        }
-      })
+      runBuilderStreamPipeline(messages, '', 0, draft)
     },
-    [configured, draft, editingManifest?.id, goalMode, onToast, sessionModel, streaming, turns]
+    [configured, draft, goalMode, onToast, runBuilderStreamPipeline, streaming, turns]
   )
 
   const handleRunTestBench = useCallback(async () => {
@@ -439,7 +544,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         let ok = false
         if (draft.extensionKind === 'html-app') {
           if (!draft.htmlSource?.trim()) {
-            onToast?.('离线插件源码为空，无法安装', 'error')
+            onToast?.('扩展源码为空，无法安装', 'error')
             return
           }
           if (onInstallAiHtmlApp) {
@@ -527,11 +632,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                 value={goalMode}
                 onChange={setGoalMode}
                 options={[
-                  { value: 'offline', label: '离线工具插件' },
-                  { value: 'ai', label: 'AI 提示词扩展' }
+                  { value: 'offline', label: '本地工具' },
+                  { value: 'ai', label: 'AI 助手' }
                 ]}
               />
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 {aiConfig && (
                   <AiModelSwitcher
                     aiConfig={aiConfig}
@@ -550,6 +655,21 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     }}
                   />
                 )}
+                <DropdownSelect
+                  size="xs"
+                  variant="ghost"
+                  ariaLabel="推理强度"
+                  className="w-auto min-w-[66px]"
+                  menuWidthClass="w-36"
+                  value={reasoningEffort}
+                  options={[
+                    { value: 'auto', label: '推理·自动' },
+                    { value: 'low', label: '推理·低' },
+                    { value: 'medium', label: '推理·中' },
+                    { value: 'high', label: '推理·高' }
+                  ]}
+                  onChange={(v) => setReasoningEffort(v as AiReasoningEffort)}
+                />
                 {(turns.length > 0 || draft) && (
                   <Button
                     size="xs"
@@ -584,13 +704,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   <div className="space-y-1">
                     <div className="text-headline font-semibold text-primary">
                       {goalMode === 'offline'
-                        ? '像 JSON 工具一样，用对话做出离线插件'
-                        : '用对话定制专属 AI 提示词扩展'}
+                        ? '像 JSON 工具一样，用对话做出 AI 扩展插件'
+                        : '用对话定制专属 AI 助手扩展'}
                     </div>
                     <p className="text-caption text-secondary leading-relaxed">
                       {goalMode === 'offline'
-                        ? 'AI 帮你写出完整界面与本地算法，安装后断网秒开、不再消耗 Token，支持复制、粘贴与一键插入笔记。'
-                        : 'AI 自动生成参数表单与提示词模板，每次使用时调用模型流式处理，适合周报、翻译、审查等场景。'}
+                        ? 'AI 帮你写出原生交互界面与本地算法，安装后秒开运行、支持复制粘贴与一键插入笔记。'
+                        : 'AI 自动生成参数表单与提示词模板，每次使用时调用模型流式处理，适合周报、翻译与审查。'}
                     </p>
                   </div>
 
@@ -649,20 +769,57 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                           </div>
                         )}
                         {turn.parseError && (
-                          <div className="text-caption text-danger">{turn.parseError}</div>
+                          <div className="pt-1 space-y-1.5">
+                            <div className="text-caption text-danger">{turn.parseError}</div>
+                            {!streaming && (
+                              <div className="flex items-center gap-1.5">
+                                {turn.truncated && (
+                                  <Button
+                                    size="xs"
+                                    variant="primary"
+                                    icon={<Play className="w-3 h-3" strokeWidth={1.75} />}
+                                    onClick={() => handleContinueTruncatedTurn(turn)}
+                                  >
+                                    继续补全代码
+                                  </Button>
+                                )}
+                                <Button
+                                  size="xs"
+                                  variant="secondary"
+                                  icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+                                  onClick={() => {
+                                    const lastUser = [...turns]
+                                      .reverse()
+                                      .find((t) => t.role === 'user')
+                                    if (lastUser) sendMessage(lastUser.rawContent)
+                                  }}
+                                >
+                                  重新生成
+                                </Button>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
                   ))}
                   {streaming && (
                     <div className="flex justify-start">
-                      <div className="max-w-[90%] rounded-xl border border-separator bg-sidebar/30 px-3.5 py-2.5 text-caption text-secondary space-y-1">
+                      <div className="max-w-[90%] rounded-xl border border-separator bg-sidebar/30 px-3.5 py-2.5 text-caption text-secondary space-y-1.5">
                         <div className="flex items-center gap-1.5 text-accent font-medium">
-                          <Sparkles className="w-3.5 h-3.5 animate-pulse" strokeWidth={1.75} />
-                          <span>正在编写插件界面与离线逻辑…</span>
+                          <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" strokeWidth={1.75} />
+                          <span>
+                            {continuationHop > 0
+                              ? `代码较长，正在自动续写补全（第 ${continuationHop}/2 次）…`
+                              : streamingCodeBytes > 0
+                                ? `正在编写扩展界面与逻辑（${(streamingCodeBytes / 1024).toFixed(1)} KB）…`
+                                : '正在构思扩展方案…'}
+                          </span>
                         </div>
                         {streamingPreviewText && (
-                          <div className="whitespace-pre-wrap break-words">{streamingPreviewText}</div>
+                          <div className="whitespace-pre-wrap break-words text-primary">
+                            {streamingPreviewText}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -711,10 +868,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }}
                   placeholder={
                     draft
-                      ? '继续提需求，例如：加个树形折叠视图、支持压缩、加个导出按钮…'
+                      ? '继续提需求，例如：加个历史记录、美化排版、加个导出按钮…'
                       : goalMode === 'offline'
-                        ? '描述你想做的离线工具，例如：类似 JSON 工具的 XML/YAML 格式化器、SQL 参数还原工具…'
-                        : '描述你想做的 AI 扩展，例如：帮我做一个合同审查助手、高情商回复工具…'
+                        ? '描述你想做的工具扩展，例如：XML/YAML 格式化器、SQL 参数还原、科学计算器…'
+                        : '描述你想做的 AI 助手扩展，例如：合同审查助手、高情商回复工具…'
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
@@ -776,7 +933,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     实时交互预览区
                   </div>
                   <p className="text-caption text-secondary leading-relaxed">
-                    在左侧描述你想要的工具，生成的离线插件会直接在这里以 MarkVault 原生风格运行，试用满意再一键安装。
+                    在左侧描述你想要的工具，生成的 AI 扩展插件会直接在这里以 MarkVault 原生风格运行，试用满意再一键安装。
                   </p>
                 </div>
               </div>
@@ -789,14 +946,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     <span className="text-footnote font-semibold text-primary truncate">
                       {draft.manifest.name}
                     </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-caption font-medium shrink-0 ${
-                        draft.extensionKind === 'html-app'
-                          ? 'bg-success-soft text-success'
-                          : 'bg-accent-soft text-accent'
-                      }`}
-                    >
-                      {draft.extensionKind === 'html-app' ? '离线插件' : 'AI 扩展'}
+                    <span className="px-2 py-0.5 rounded-full text-caption font-medium shrink-0 bg-accent-soft text-accent">
+                      AI 扩展
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -837,7 +988,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         />
                       ) : (
                         <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-                          正在准备离线预览…
+                          正在加载实时预览…
                         </div>
                       )
                     ) : (
@@ -993,7 +1144,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                           <div className="flex items-center justify-between text-caption">
                             <span className="font-semibold text-primary flex items-center gap-1.5">
                               <Code2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                              <span>离线插件单页源码</span>
+                              <span>AI 扩展单页源码</span>
                             </span>
                             <span className="text-tertiary tabular-nums">
                               {Math.max(1, Math.round((draft.htmlSource?.length ?? 0) / 1024))} KB
@@ -1075,7 +1226,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
                     <span className="truncate">
                       {draft.extensionKind === 'html-app'
-                        ? '100% 离线运行 · 断网秒开 · 不耗 Token'
+                        ? '本地沙箱运行 · 秒开 · 不耗 Token'
                         : '独立窗口运行 · 支持追问微调'}
                     </span>
                   </div>

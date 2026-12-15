@@ -15,6 +15,7 @@ import { AI_CAPABILITIES, type AiCapability } from '../../../../shared/ai/capabi
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
 import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import { AiDiffViewer } from './AiDiffViewer'
+import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { Button, IconButton } from '../../ui'
 
 export interface InlineAiContext {
@@ -418,12 +419,12 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
           disabled={!configured}
           placeholder={
             !configured
-              ? '连接一个模型即可使用行内 AI'
+              ? '连接模型即可使用行内 AI'
               : status === 'preview'
-                ? '输入追问继续调整，或直接按 Enter / Tab 接受…'
+                ? '继续微调，或按 Enter 接受…'
                 : hasSelection
-                  ? '对选中内容下达指令（如：改得更简洁、转成表格）…'
-                  : '告诉 AI 写什么（如：写一段项目总结、画审批流程图）…'
+                  ? '对选中内容下达指令…'
+                  : '告诉 AI 写什么…'
           }
           className="flex-1 min-w-0 bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text"
         />
@@ -470,46 +471,46 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
         </IconButton>
       </div>
 
-      {/* Capability Suggestions List (Idle State) */}
+      {/* Compact 2-Column Capability Grid (Idle State) */}
       {configured && status === 'idle' && (
-        <div className="p-1.5 max-h-[240px] overflow-y-auto mv-thin-scroll">
-          <div className="px-2 py-1 text-caption text-tertiary flex items-center justify-between">
-            <span>{hasSelection ? '基于选中文本快速处理' : '在当前光标处生成'}</span>
-            <span>↑↓ 选择 · Enter 执行 · Esc 关闭</span>
+        <div className="p-2 max-h-[220px] overflow-y-auto mv-thin-scroll space-y-1.5">
+          <div className="px-1 text-caption text-tertiary flex items-center justify-between">
+            <span>{hasSelection ? '快捷改写' : '快捷生成'}</span>
+            <span>↑↓ · Enter · Esc</span>
           </div>
-          {capabilities.map((cap, idx) => {
-            const active = idx === selectedIdx
-            return (
-              <button
-                key={cap.id}
-                type="button"
-                data-composite-row
-                onMouseEnter={() => setSelectedIdx(idx)}
-                onClick={() =>
-                  void executePrompt({
-                    capabilityId: cap.id,
-                    instruction: cap.prompt({ noteTitle: context.noteTitle }),
-                    label: cap.label
-                  })
-                }
-                className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors ${
-                  active ? 'bg-subtle text-primary' : 'text-secondary hover:bg-subtle/60'
-                }`}
-              >
-                <div className="flex items-center gap-2 min-w-0">
+          <div className="grid grid-cols-2 gap-1">
+            {(query.trim() ? capabilities : capabilities.slice(0, 8)).map((cap, idx) => {
+              const active = idx === selectedIdx
+              return (
+                <button
+                  key={cap.id}
+                  type="button"
+                  data-composite-row
+                  title={cap.description}
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onClick={() =>
+                    void executePrompt({
+                      capabilityId: cap.id,
+                      instruction: cap.prompt({ noteTitle: context.noteTitle }),
+                      label: cap.label
+                    })
+                  }
+                  className={`px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors ${
+                    active ? 'bg-subtle text-primary' : 'text-secondary hover:bg-subtle/60'
+                  }`}
+                >
                   {cap.id === 'write.flowchart' ? (
                     <Workflow className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
                   ) : (
                     <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
                   )}
-                  <span className="text-footnote font-medium text-primary shrink-0">
+                  <span className="text-footnote font-medium text-primary truncate">
                     {cap.label}
                   </span>
-                  <span className="text-caption text-tertiary truncate">{cap.description}</span>
-                </div>
-              </button>
-            )
-          })}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -532,31 +533,28 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
               />
             </div>
           ) : (
-            <div className="max-h-[240px] overflow-y-auto mv-thin-scroll rounded-lg border border-hairline bg-sidebar/50 px-3 py-2.5 text-footnote text-secondary leading-relaxed whitespace-pre-wrap select-text">
+            <div className="max-h-[260px] overflow-y-auto mv-thin-scroll rounded-lg border border-hairline bg-sidebar/40 px-3 py-2.5">
               {flowchartNodeCount !== null && (
                 <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-caption font-medium">
                   <Workflow className="w-3 h-3" strokeWidth={1.75} />
-                  <span>已生成可视化流程图（{flowchartNodeCount} 个步骤）</span>
+                  <span>已生成流程图（{flowchartNodeCount} 步）</span>
                 </div>
               )}
-              <div>
-                {outputText || (status === 'streaming' ? '正在构思…' : '')}
-                {status === 'streaming' && (
-                  <span
-                    aria-hidden="true"
-                    className="inline-block w-[2px] h-3.5 ml-0.5 align-middle bg-accent animate-pulse"
-                  />
-                )}
-              </div>
+              <AiMarkdownRenderer
+                text={outputText}
+                streaming={status === 'streaming'}
+                canInsert={false}
+                onCopySuccess={(m) => onToast(m, 'success')}
+              />
             </div>
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <span className="text-caption text-tertiary">
               {status === 'streaming'
-                ? '正在生成 · 可按 Esc 停止'
+                ? '生成中 · Esc 停止'
                 : status === 'preview'
-                  ? '尚未修改正文 · 接受后支持一次撤销还原'
+                  ? 'Enter 接受 · 支持撤销'
                   : activePromptLabel}
             </span>
 

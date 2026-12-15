@@ -4,6 +4,7 @@ import {
   DropdownSelect,
   FilterChip,
   IconButton,
+  MenuItem,
   MenuSection,
   MenuSeparator,
   Popover,
@@ -22,6 +23,7 @@ import {
   BellPlus,
   BookOpen,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   ChevronUp,
@@ -46,6 +48,7 @@ import {
   Maximize2,
   Megaphone,
   Minimize2,
+  MoreHorizontal,
   PanelLeft,
   Pencil,
   Play,
@@ -74,6 +77,7 @@ import type {
   AiConfig,
   AiConversationRecord,
   AiConversationSummary,
+  AiReasoningEffort,
   AiStoredMessage,
   AiStreamEvent,
   AiTokenUsage,
@@ -648,6 +652,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
   const [recipeCategory, setRecipeCategory] = useState<QuickRecipeCategory>('all')
   const [personaId, setPersonaId] = useState<string>('general')
+  const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
   const [outputStyle, setOutputStyle] = useState<AiOutputStyleId>('balanced')
   const [outputLang, setOutputLang] = useState<AiOutputLangId>('auto')
   const [tempPreset, setTempPreset] = useState<'default' | 'precise' | 'balanced' | 'creative'>('default')
@@ -659,6 +664,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [slashQuery, setSlashQuery] = useState('')
   const [slashHighlightIdx, setSlashHighlightIdx] = useState(0)
   const [retryModelMenu, setRetryModelMenu] = useState<{ msgId: string; anchor: HTMLElement } | null>(null)
+  const [msgMoreMenu, setMsgMoreMenu] = useState<{ msg: UiMessage; anchor: HTMLElement } | null>(null)
   const [moreRecipesOpen, setMoreRecipesOpen] = useState(false)
   const [dragOverCount, setDragOverCount] = useState(0)
   const [atHighlightIdx, setAtHighlightIdx] = useState(0)
@@ -1858,6 +1864,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           profileId: options?.profileIdOverride ?? sessionProfileId ?? undefined,
           model: options?.modelOverride ?? sessionModel ?? undefined,
           temperature: sessionTempOverride,
+          reasoningEffort,
           tier: effectiveImageDataUrl ? 'vision' : undefined,
           capability:
             options?.capabilityId ??
@@ -1902,6 +1909,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       outputStyle,
       pendingImage,
       personaId,
+      reasoningEffort,
       referencedNotes,
       sessionModel,
       sessionProfileId,
@@ -2612,17 +2620,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         isWide ? 'px-6 py-5' : 'px-4 py-4'
       }`}
     >
-      <div className={isWide ? 'max-w-3xl mx-auto space-y-5' : 'space-y-4'}>
+      <div className={isWide ? 'max-w-3xl mx-auto space-y-5 min-h-full flex flex-col' : 'space-y-4 min-h-full flex flex-col'}>
         {messages.length === 0 ? (
           isConfigured ? (
-            <div className="pt-6 pb-2 space-y-4 mv-view-enter">
+            <div className="my-auto py-6 space-y-4 mv-view-enter">
               <div className="text-center space-y-1.5 px-2">
                 <div className="w-9 h-9 mx-auto rounded-xl border border-separator bg-window flex items-center justify-center shadow-xs">
                   <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
                 </div>
                 <div className="text-body font-semibold text-primary">有什么可以帮你？</div>
                 <p className="text-caption text-tertiary leading-relaxed">
-                  拖入左侧笔记，或敲 @ 引用多篇笔记
+                  拖入笔记、粘贴截图，或敲 / 指令 · @ 引用
                 </p>
               </div>
 
@@ -3135,48 +3143,29 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </div>
                   )}
 
-                {/* Message Action Toolbar */}
+                {/* Clean Single-Row Message Action Toolbar */}
                 {!msg.streaming && !msg.error && msg.content.trim() && (
                   <div className="flex items-center flex-wrap gap-1 pt-0.5">
                     {onReplaceSelection && msg.selectionTarget && (
-                      <>
-                        <Button
-                          variant={msg.applied ? 'plain' : 'primary'}
-                          size="xs"
-                          type="button"
-                          disabled={msg.applied || isNoteLocked}
-                          onClick={() => handleApplyReplace(msg)}
-                        >
-                          {msg.applied ? (
-                            <>
-                              <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                              <span className="text-success">已替换</span>
-                            </>
-                          ) : (
-                            <>
-                              <Replace className="w-3 h-3" strokeWidth={2} />
-                              <span>替换选中</span>
-                            </>
-                          )}
-                        </Button>
-                        {msg.selectionText && (
-                          <Button
-                            variant={diffOpen ? 'secondary' : 'plain'}
-                            size="xs"
-                            type="button"
-                            onClick={() =>
-                              setExpandedDiffIds((prev) => {
-                                const next = new Set(prev)
-                                if (next.has(msg.id)) next.delete(msg.id)
-                                else next.add(msg.id)
-                                return next
-                              })
-                            }
-                          >
-                            {diffOpen ? '收起差异' : '差异对照'}
-                          </Button>
+                      <Button
+                        variant={msg.applied ? 'plain' : 'primary'}
+                        size="xs"
+                        type="button"
+                        disabled={msg.applied || isNoteLocked}
+                        onClick={() => handleApplyReplace(msg)}
+                      >
+                        {msg.applied ? (
+                          <>
+                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                            <span className="text-success">已替换</span>
+                          </>
+                        ) : (
+                          <>
+                            <Replace className="w-3 h-3" strokeWidth={2} />
+                            <span>替换选中</span>
+                          </>
                         )}
-                      </>
+                      </Button>
                     )}
                     {canInsert && (
                       <Button
@@ -3187,18 +3176,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       >
                         <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
                         <span>插入笔记</span>
-                      </Button>
-                    )}
-                    {canInsert && onAppendToNote && (
-                      <Button
-                        variant="plain"
-                        size="xs"
-                        type="button"
-                        onClick={() => onAppendToNote(msg.content)}
-                        title="追加到当前笔记末尾"
-                      >
-                        <ArrowDownToLine className="w-3 h-3" strokeWidth={1.75} />
-                        <span>追加文末</span>
                       </Button>
                     )}
                     {(() => {
@@ -3226,7 +3203,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                               ) : (
                                 <>
                                   <BellPlus className="w-3 h-3" strokeWidth={1.75} />
-                                  <span>转为提醒 ({aiTasks.length})</span>
+                                  <span>转提醒 ({aiTasks.length})</span>
                                 </>
                               )}
                             </Button>
@@ -3248,7 +3225,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                               ) : (
                                 <>
                                   <Tag className="w-3 h-3" strokeWidth={1.75} />
-                                  <span>应用标签 ({aiTags.length})</span>
+                                  <span>加标签 ({aiTags.length})</span>
                                 </>
                               )}
                             </Button>
@@ -3256,15 +3233,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         </>
                       )
                     })()}
-                    <Button
-                      variant="plain"
-                      size="xs"
-                      type="button"
-                      onClick={() => void handleSaveAsNewNote(msg.content)}
-                    >
-                      <FilePlus2 className="w-3 h-3" strokeWidth={1.75} />
-                      <span>{note?.isLocked ? '存为受保护笔记' : '存为新笔记'}</span>
-                    </Button>
                     <Button
                       variant="plain"
                       size="xs"
@@ -3283,18 +3251,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         </>
                       )}
                     </Button>
-                    {msg.id === lastAssistantId && !streamingReqId && (
-                      <Button
-                        variant="plain"
-                        size="xs"
-                        type="button"
-                        onClick={handleContinueReply}
-                        title="紧接当前回答继续生成"
-                      >
-                        <Play className="w-3 h-3" strokeWidth={1.75} />
-                        <span>继续</span>
-                      </Button>
-                    )}
                     {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
                       <>
                         <Button
@@ -3324,10 +3280,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     {!streamingReqId && (
                       <IconButton
                         size="xs"
-                        label="删除此条回复"
-                        onClick={() => handleDeleteMessage(msg.id)}
+                        label="更多回复操作"
+                        onClick={(e) => setMsgMoreMenu({ msg, anchor: e.currentTarget })}
                       >
-                        <Trash2 className="w-3 h-3 text-tertiary" strokeWidth={1.75} />
+                        <MoreHorizontal className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />
                       </IconButton>
                     )}
                   </div>
@@ -3408,15 +3364,22 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       .slice(0, 12)
   }, [customPrompts, handleRecipeClick, handleRunCustomPrompt, referencedNotes.length, sendPrompt, slashQuery])
 
-  const hasCustomOutputPref = outputStyle !== 'balanced' || outputLang !== 'auto' || tempPreset !== 'default'
+  const hasCustomOutputPref =
+    personaId !== 'general' ||
+    outputStyle !== 'balanced' ||
+    outputLang !== 'auto' ||
+    tempPreset !== 'default'
+  const activePersonaMeta = AI_PERSONAS_ZH.find((p) => p.id === personaId)
   const activeStyleMeta = AI_OUTPUT_STYLES_ZH.find((s) => s.id === outputStyle)
   const activeLangMeta = AI_OUTPUT_LANGS_ZH.find((l) => l.id === outputLang)
   const outputPrefShortBadge = [
+    personaId !== 'general' ? activePersonaMeta?.label : '',
     outputStyle !== 'balanced' ? activeStyleMeta?.shortLabel : '',
     outputLang !== 'auto' ? activeLangMeta?.shortLabel : '',
     tempPreset === 'precise' ? '严谨' : tempPreset === 'creative' ? '灵动' : ''
   ]
     .filter(Boolean)
+    .slice(0, 2)
     .join('·')
 
   const retryModelGroups = useMemo(() => {
@@ -3780,21 +3743,27 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   <span>助手</span>
                 </FilterChip>
               )}
+              {/* Codex-style lightweight Reasoning Effort selector */}
               <DropdownSelect
                 size="xs"
                 variant="ghost"
-                ariaLabel="专家角色"
-                className="w-auto min-w-[68px]"
-                menuWidthClass="w-40"
-                value={personaId}
-                options={AI_PERSONAS_ZH.map((p) => ({ value: p.id, label: p.label }))}
-                onChange={setPersonaId}
+                ariaLabel="推理强度"
+                className="w-auto min-w-[54px]"
+                menuWidthClass="w-36"
+                value={reasoningEffort}
+                options={[
+                  { value: 'auto', label: '推理' },
+                  { value: 'low', label: '推理·低' },
+                  { value: 'medium', label: '推理·中' },
+                  { value: 'high', label: '推理·高' }
+                ]}
+                onChange={(v) => setReasoningEffort(v as AiReasoningEffort)}
               />
               {hasCustomOutputPref ? (
                 <FilterChip
                   type="button"
                   active
-                  title="调整输出风格、语言与创造力"
+                  title="调整角色、输出风格、语言与创造力"
                   onClick={(e) => {
                     setStyleMenuAnchor(e.currentTarget)
                     setStyleMenuOpen((v) => !v)
@@ -3838,25 +3807,34 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
 
-        {/* Whisper-quiet pre-send disclosure caption */}
+        {/* Whisper-quiet compact disclosure line (full detail on hover) */}
         <div
           data-testid={isWide ? undefined : 'ai-presend-disclosure'}
-          className="px-1 flex items-center justify-between gap-1.5 text-caption text-tertiary tabular-nums"
+          className="px-1 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums"
           title={preSendPreview}
         >
           <span className="min-w-0 truncate">
-            {preSendPreview.endsWith(` · ${endpointBadge.label}`)
-              ? preSendPreview.slice(0, -(` · ${endpointBadge.label}`).length)
-              : preSendPreview}
-          </span>
-          {preSendPreview.endsWith(` · ${endpointBadge.label}`) && (
-            <span
-              className="max-w-[52%] shrink-0 truncate whitespace-nowrap text-tertiary"
-              title={endpointBadge.label}
-            >
-              {endpointBadge.label}
+            {reasoningEffort !== 'auto' && (
+              <span className="inline-flex items-center gap-0.5 text-accent mr-1.5">
+                <Brain className="w-3 h-3" strokeWidth={1.75} />
+                <span>
+                  {reasoningEffort === 'low' ? '轻度推理' : reasoningEffort === 'high' ? '深度推理' : '均衡推理'}
+                </span>
+              </span>
+            )}
+            <span>
+              {note && includeNoteContext && !isNoteLocked
+                ? `${noteScope === 'full' ? '全文' : '当前节'} · ${noteBodyLength.toLocaleString()} 字`
+                : referencedNotes.length > 0
+                  ? `已挂载 ${referencedNotes.length} 篇笔记`
+                  : vaultRagEnabled
+                    ? '知识库检索'
+                    : '自由对话'}
             </span>
-          )}
+          </span>
+          <span className="max-w-[56%] shrink-0 truncate whitespace-nowrap text-tertiary" title={endpointBadge.label}>
+            {endpointBadge.label}
+          </span>
         </div>
       </div>
     </div>
@@ -4056,7 +4034,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }}
       />
 
-      {/* Compact Output Preferences Popover (Style + Language + Creativity) */}
+      {/* Compact Output & Persona Tuning Popover */}
       <Popover
         open={styleMenuOpen}
         anchorEl={styleMenuAnchor}
@@ -4074,6 +4052,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 size="xs"
                 variant="plain"
                 onClick={() => {
+                  setPersonaId('general')
                   setOutputStyle('balanced')
                   setOutputLang('auto')
                   setTempPreset('default')
@@ -4082,6 +4061,23 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 恢复默认
               </Button>
             )}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-caption text-tertiary">专家角色</div>
+            <div className="flex flex-wrap gap-1">
+              {AI_PERSONAS_ZH.map((p) => (
+                <FilterChip
+                  key={p.id}
+                  type="button"
+                  active={personaId === p.id}
+                  title={p.hint}
+                  onClick={() => setPersonaId(p.id)}
+                >
+                  {p.label}
+                </FilterChip>
+              ))}
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -4141,6 +4137,60 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
       </Popover>
+
+      {/* Overflow Menu for Secondary Reply Actions */}
+      <PortalMenu
+        open={Boolean(msgMoreMenu)}
+        anchorEl={msgMoreMenu?.anchor ?? null}
+        align="right"
+        widthClass="w-44"
+        onClose={() => setMsgMoreMenu(null)}
+      >
+        {msgMoreMenu && (
+          <>
+            {msgMoreMenu.msg.id === lastAssistantId && (
+              <MenuItem
+                icon={<Play className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="继续生成"
+                onSelect={() => handleContinueReply()}
+              />
+            )}
+            {canInsert && onAppendToNote && (
+              <MenuItem
+                icon={<ArrowDownToLine className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="追加到文末"
+                onSelect={() => onAppendToNote(msgMoreMenu.msg.content)}
+              />
+            )}
+            <MenuItem
+              icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label={note?.isLocked ? '存为受保护笔记' : '存为新笔记'}
+              onSelect={() => void handleSaveAsNewNote(msgMoreMenu.msg.content)}
+            />
+            {msgMoreMenu.msg.selectionText && (
+              <MenuItem
+                icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label={expandedDiffIds.has(msgMoreMenu.msg.id) ? '收起差异对照' : '查看差异对照'}
+                onSelect={() =>
+                  setExpandedDiffIds((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(msgMoreMenu.msg.id)) next.delete(msgMoreMenu.msg.id)
+                    else next.add(msgMoreMenu.msg.id)
+                    return next
+                  })
+                }
+              />
+            )}
+            <MenuSeparator />
+            <MenuItem
+              danger
+              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="删除此条回复"
+              onSelect={() => handleDeleteMessage(msgMoreMenu.msg.id)}
+            />
+          </>
+        )}
+      </PortalMenu>
 
       {/* Retry With Another Model Menu */}
       <PortalMenu

@@ -207,6 +207,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const confirm = useConfirm()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [aiSubTab, setAiSubTab] = useState<'models' | 'capabilities' | 'privacy'>('models')
+  const [detectingOllama, setDetectingOllama] = useState(false)
   const [globalShortcuts, setGlobalShortcuts] = useGlobalShortcuts(open && tab === 'shortcuts')
   const [editorFontSize] = usePref('fontSize')
   const [defaultEditorView] = usePref('defaultView')
@@ -748,6 +750,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       expandKey?: SettingsSearchItem['expandKey']
     }) => {
       setTab(target.tab)
+      if (target.tab === 'ai') {
+        if (target.sectionTitle === '写作风格与人格') setAiSubTab('privacy')
+        else setAiSubTab('models')
+      }
       if (target.expandKey === 'advancedSync') setAdvancedOpen(true)
       if (target.expandKey === 'moreLightThemes') setMoreLightOpen(true)
       if (target.expandKey === 'moreDarkThemes') setMoreDarkOpen(true)
@@ -2960,231 +2966,252 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </SettingsGroup>
               ))}
 
-              {/* 2.5 AI Assistant */}
+              {/* 2.5 AI Assistant — Clean 3-Tab Layout */}
               {tab === 'ai' && aiCfg && (
-                <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-separator bg-sidebar/40 px-3 py-2">
-                    <span className="text-caption text-tertiary mr-1">快速定位：</span>
-                    {(
-                      [
-                        { id: 'mv-ai-sec-profiles', label: '模型档案' },
-                        { id: 'mv-ai-sec-local', label: '本机 Ollama' },
-                        { id: 'mv-ai-sec-routing', label: '5 档模型分工' },
-                        { id: 'mv-ai-sec-features', label: 'AI 功能开关' },
-                        { id: 'mv-ai-sec-privacy', label: '隐私与用量' }
-                      ] as const
-                    ).map((item) => (
+                <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <SegmentedControl<'models' | 'capabilities' | 'privacy'>
+                      size="sm"
+                      value={aiSubTab}
+                      onChange={setAiSubTab}
+                      options={[
+                        { value: 'models', label: '模型配置' },
+                        { value: 'capabilities', label: '能力与分工' },
+                        { value: 'privacy', label: '写作与隐私' }
+                      ]}
+                    />
+                    {aiSubTab === 'models' && (
                       <Button
-                        key={item.id}
                         type="button"
                         size="xs"
                         variant="secondary"
-                        onClick={() => {
-                          document
-                            .getElementById(item.id)
-                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                        loading={detectingOllama}
+                        icon={<Cpu className="w-3.5 h-3.5 text-success" strokeWidth={1.75} />}
+                        onClick={async () => {
+                          setDetectingOllama(true)
+                          try {
+                            const res = await window.api.detectLocalAi?.()
+                            if (res?.ok && res.models.length > 0) {
+                              const existingLocal = (savedAiCfg?.profiles ?? []).find(
+                                (p) => p.provider === 'ollama'
+                              )
+                              const updated = await window.api.upsertAiProfile({
+                                id: existingLocal?.id,
+                                name: existingLocal?.name || '本地 Ollama',
+                                provider: 'ollama',
+                                baseUrl: res.baseUrl,
+                                model: existingLocal?.model || res.models[0].id,
+                                savedModels: res.models.slice(0, 12).map((m) => m.id),
+                                activate: !savedAiCfg?.hasApiKey
+                              })
+                              setSavedAiCfg(updated)
+                              const localProf = updated.profiles?.find((p) => p.provider === 'ollama')
+                              if (localProf) loadProfileIntoDraft(updated, localProf)
+                              onToast(`已识别本机 Ollama（${res.models.length} 个模型）`, 'success')
+                            } else {
+                              onToast(res?.message || '未检测到运行中的本机 Ollama', 'info')
+                            }
+                          } finally {
+                            setDetectingOllama(false)
+                          }
                         }}
                       >
-                        {item.label}
+                        检测本机 Ollama
                       </Button>
-                    ))}
+                    )}
                   </div>
-                  <div id="mv-ai-sec-profiles" />
-                  <SettingsGroup title="已保存的模型档案">
-                    <div className="p-3.5 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-caption text-secondary">
-                          可同时保存多组服务商与密钥，在 AI 助手顶部一键切换，互不覆盖。
-                        </p>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={handleStartNewAiProfile}
-                        >
-                          新增档案
-                        </Button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {(savedAiCfg?.profiles ?? []).map((prof) => {
-                          const isSelected = editingProfileId === prof.id
-                          const isDefault = savedAiCfg?.activeProfileId === prof.id
-                          const isLocal =
-                            prof.provider === 'ollama' ||
-                            prof.provider === 'lmstudio' ||
-                            /^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(prof.baseUrl)
-                          return (
-                            <div
-                              key={prof.id}
-                              className={`rounded-xl border p-2.5 flex items-start justify-between gap-2 transition-[color,background-color,border-color] ${
-                                isSelected
-                                  ? 'bg-accent-soft/60 border-accent/60'
-                                  : 'bg-window hover:bg-subtle border-separator'
-                              }`}
+
+                  {aiSubTab === 'models' && (
+                    <>
+                      <SettingsGroup title="模型档案">
+                        <div className="p-3.5 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-caption text-tertiary">
+                              支持多组服务商并存，在 AI 面板顶栏一键切换
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={handleStartNewAiProfile}
                             >
-                              <button
-                                type="button"
-                                data-composite-row
-                                onClick={() => savedAiCfg && loadProfileIntoDraft(savedAiCfg, prof)}
-                                className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
-                              >
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  {isLocal ? (
-                                    <Cpu className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
-                                  ) : (
-                                    <Globe className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                                  )}
-                                  <span className="text-footnote font-semibold text-primary truncate">
-                                    {prof.name}
-                                  </span>
-                                  {isDefault && (
-                                    <span className="px-1.5 py-0.5 rounded-sm bg-ink text-on-ink text-caption leading-none shrink-0">
-                                      当前
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-caption text-secondary truncate">
-                                  {prof.model || '未填模型名'}
-                                  {prof.savedModels && prof.savedModels.length > 1
-                                    ? ` · ${prof.savedModels.length} 个快切模型`
-                                    : ''}
-                                </div>
-                              </button>
-                              <div className="flex items-center gap-1 shrink-0">
-                                {!isDefault && (
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    variant="plain"
-                                    onClick={() => void handleActivateAiProfile(prof.id)}
-                                  >
-                                    启用
-                                  </Button>
-                                )}
-                                {(savedAiCfg?.profiles?.length ?? 0) > 1 && (
-                                  <IconButton
-                                    size="xs"
-                                    label={`删除档案「${prof.name}」`}
-                                    onClick={() => void handleDeleteAiProfile(prof)}
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5 text-danger" strokeWidth={1.75} />
-                                  </IconButton>
-                                )}
-                              </div>
-                            </div>
-                          )
-                        })}
-                        {editingProfileId === '__new__' && (
-                          <div className="rounded-xl border border-accent bg-accent-soft/60 p-2.5 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-footnote font-semibold text-primary truncate">
-                                {aiProfileName.trim() || '新建模型档案'}
-                              </div>
-                              <div className="text-caption text-accent">正在新建 · 保存后生效</div>
-                            </div>
-                            <Button type="button" size="xs" variant="plain" onClick={handleDiscardAiDraft}>
-                              取消
+                              新增档案
                             </Button>
                           </div>
-                        )}
-                      </div>
-                    </div>
-                  </SettingsGroup>
-
-                  <SettingsGroup title="AI 服务商">
-                    <div className="p-3.5 space-y-3">
-                      <TextField
-                        label="档案名称"
-                        value={aiProfileName}
-                        onChange={(e) => setAiProfileName(e.target.value)}
-                        placeholder="配置名称"
-                      />
-                      <div data-guide-target="ai-provider-grid" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                        {AI_PROVIDER_PRESETS.map((preset) => {
-                          const selected = aiCfg.provider === preset.id
-                          return (
-                            <button
-                              data-composite-row
-                              key={preset.id}
-                              type="button"
-                              onClick={() => handleSelectAiProvider(preset.id)}
-                              className={`text-left px-3 py-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
-                                selected
-                                  ? 'bg-ink text-on-ink border-ink shadow-xs'
-                                  : 'bg-window hover:bg-subtle border-separator text-primary'
-                              }`}
-                            >
-                              <div className="text-footnote font-semibold truncate">
-                                {preset.label}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {(savedAiCfg?.profiles ?? []).map((prof) => {
+                              const isSelected = editingProfileId === prof.id
+                              const isDefault = savedAiCfg?.activeProfileId === prof.id
+                              const isLocal =
+                                prof.provider === 'ollama' ||
+                                prof.provider === 'lmstudio' ||
+                                /^https?:\/\/(?:localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(prof.baseUrl)
+                              return (
+                                <div
+                                  key={prof.id}
+                                  className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition-[color,background-color,border-color] ${
+                                    isSelected
+                                      ? 'bg-accent-soft/60 border-accent/60'
+                                      : 'bg-window hover:bg-subtle border-separator'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    data-composite-row
+                                    onClick={() => savedAiCfg && loadProfileIntoDraft(savedAiCfg, prof)}
+                                    className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      {isLocal ? (
+                                        <Cpu className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
+                                      ) : (
+                                        <Globe className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                                      )}
+                                      <span className="text-footnote font-semibold text-primary truncate">
+                                        {prof.name}
+                                      </span>
+                                      {isDefault && (
+                                        <span className="px-1.5 py-0.5 rounded-sm bg-ink text-on-ink text-micro leading-none shrink-0">
+                                          默认
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-caption text-tertiary truncate">
+                                      {prof.model || '未填模型名'}
+                                      {prof.savedModels && prof.savedModels.length > 1
+                                        ? ` · ${prof.savedModels.length} 个快切`
+                                        : ''}
+                                    </div>
+                                  </button>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {!isDefault && (
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="plain"
+                                        onClick={() => void handleActivateAiProfile(prof.id)}
+                                      >
+                                        启用
+                                      </Button>
+                                    )}
+                                    {(savedAiCfg?.profiles?.length ?? 0) > 1 && (
+                                      <IconButton
+                                        size="xs"
+                                        label={`删除档案「${prof.name}」`}
+                                        onClick={() => void handleDeleteAiProfile(prof)}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5 text-danger" strokeWidth={1.75} />
+                                      </IconButton>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                            {editingProfileId === '__new__' && (
+                              <div className="rounded-xl border border-accent bg-accent-soft/60 px-3 py-2 flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-footnote font-semibold text-primary truncate">
+                                    {aiProfileName.trim() || '新建模型档案'}
+                                  </div>
+                                  <div className="text-caption text-accent">正在新建 · 保存后生效</div>
+                                </div>
+                                <Button type="button" size="xs" variant="plain" onClick={handleDiscardAiDraft}>
+                                  取消
+                                </Button>
                               </div>
-                              <div
-                                className={`text-caption truncate mt-0.5 ${
-                                  selected ? 'opacity-75' : 'text-tertiary'
-                                }`}
-                              >
-                                {preset.defaultModel || '自定义模型'}
-                              </div>
-                            </button>
-                          )
-                        })}
-                      </div>
-                      <p className="text-caption text-secondary px-0.5">
-                        {getAiProviderPreset(aiCfg.provider).hint}
-                      </p>
-                    </div>
-                  </SettingsGroup>
-
-                  <SettingsGroup title="接口与密钥">
-                    <div className="p-4 space-y-3.5">
-                      <div className="space-y-1">
-                        <label className="block text-footnote font-medium text-secondary">
-                          接口地址 (Base URL)
-                        </label>
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 min-w-0">
-                            <TextField
-                              value={aiCfg.baseUrl}
-                              onChange={(e) => handleAiBaseUrlChange(e.target.value)}
-                              onPaste={(e) => {
-                                const pasted = e.clipboardData.getData('text').trim()
-                                const { url, apiKey } = parseAiPasteInput(pasted)
-                                if (url && apiKey) {
-                                  e.preventDefault()
-                                  handleAiBaseUrlChange(url)
-                                  setAiKeyInput(apiKey)
-                                  setClearAiKey(false)
-                                  setTimeout(() => {
-                                    void handleFetchAiModels({
-                                      urlOverride: url,
-                                      apiKeyOverride: apiKey,
-                                      silent: true
-                                    })
-                                  }, 30)
-                                } else if (url) {
-                                  setTimeout(() => {
-                                    void handleFetchAiModels({ urlOverride: url, silent: true })
-                                  }, 50)
-                                }
-                              }}
-                              placeholder="粘贴接口地址，支持同贴密钥"
-                            />
+                            )}
                           </div>
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="md"
-                            loading={fetchingAiModels}
-                            icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void handleFetchAiModels()}
-                          >
-                            获取模型
-                          </Button>
                         </div>
-                        <p className="text-caption text-tertiary">
-                          自动补全路径并拉取模型，兼容 Ollama
-                        </p>
-                      </div>
+                      </SettingsGroup>
+
+                      <SettingsGroup title="连接与模型">
+                        <div data-guide-section="接口与密钥" className="p-4 space-y-3.5">
+                          <div data-guide-section="AI 服务商" className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-footnote font-medium text-secondary">服务商预设</span>
+                              <span className="text-caption text-tertiary truncate">
+                                {getAiProviderPreset(aiCfg.provider).hint}
+                              </span>
+                            </div>
+                            <div
+                              data-guide-target="ai-provider-grid"
+                              className="flex flex-wrap gap-1.5"
+                            >
+                              {AI_PROVIDER_PRESETS.map((preset) => {
+                                const selected = aiCfg.provider === preset.id
+                                return (
+                                  <button
+                                    data-composite-row
+                                    key={preset.id}
+                                    type="button"
+                                    onClick={() => handleSelectAiProvider(preset.id)}
+                                    className={`px-2.5 py-1 rounded-lg border text-caption font-medium transition-[color,background-color,border-color,transform] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
+                                      selected
+                                        ? 'bg-ink text-on-ink border-ink shadow-xs'
+                                        : 'bg-window hover:bg-subtle border-separator text-secondary hover:text-primary'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <TextField
+                              label="档案名称"
+                              value={aiProfileName}
+                              onChange={(e) => setAiProfileName(e.target.value)}
+                              placeholder="配置名称"
+                            />
+                            <div className="sm:col-span-2 space-y-1">
+                              <label className="block text-footnote font-medium text-secondary">
+                                接口地址 (Base URL)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <TextField
+                                    value={aiCfg.baseUrl}
+                                    onChange={(e) => handleAiBaseUrlChange(e.target.value)}
+                                    onPaste={(e) => {
+                                      const pasted = e.clipboardData.getData('text').trim()
+                                      const { url, apiKey } = parseAiPasteInput(pasted)
+                                      if (url && apiKey) {
+                                        e.preventDefault()
+                                        handleAiBaseUrlChange(url)
+                                        setAiKeyInput(apiKey)
+                                        setClearAiKey(false)
+                                        setTimeout(() => {
+                                          void handleFetchAiModels({
+                                            urlOverride: url,
+                                            apiKeyOverride: apiKey,
+                                            silent: true
+                                          })
+                                        }, 30)
+                                      } else if (url) {
+                                        setTimeout(() => {
+                                          void handleFetchAiModels({ urlOverride: url, silent: true })
+                                        }, 50)
+                                      }
+                                    }}
+                                    placeholder="粘贴地址，支持同贴 API Key"
+                                  />
+                                </div>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="md"
+                                  loading={fetchingAiModels}
+                                  icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                                  onClick={() => void handleFetchAiModels()}
+                                >
+                                  获取模型
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
 
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -3479,45 +3506,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
                     </div>
                   </SettingsGroup>
+                    </>
+                  )}
 
-                  <SettingsGroup title="写作风格与人格">
-                    <SettingsRow
-                      label="创造力温度"
-                      description="严谨适合校对与总结，灵动适合续写与构思"
-                      control={
-                        <SegmentedControl<string>
-                          value={
-                            aiCfg.temperature <= 0.45
-                              ? '0.3'
-                              : aiCfg.temperature >= 0.9
-                                ? '1.0'
-                                : '0.7'
-                          }
-                          onChange={(v) => setAiCfg({ ...aiCfg, temperature: Number(v) })}
-                          options={[
-                            { value: '0.3', label: '严谨 0.3' },
-                            { value: '0.7', label: '均衡 0.7' },
-                            { value: '1.0', label: '灵动 1.0' }
-                          ]}
-                        />
-                      }
-                    />
-                    <div className="px-4 py-3 space-y-2.5">
-                      <div className="text-body font-medium text-primary">系统提示词 (System Prompt)</div>
-                      <textarea
-                        rows={3}
-                        value={aiCfg.systemPrompt}
-                        onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
-                        placeholder="自定义回答风格…"
-                        className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
-                      />
-                    </div>
-                  </SettingsGroup>
-
-                  {savedAiCfg && (
+                  {aiSubTab === 'capabilities' && savedAiCfg && (
                     <React.Suspense fallback={null}>
                       <AiSettingsPlatformSections
                         aiConfig={savedAiCfg}
+                        section="capabilities"
                         onConfigUpdated={(next) => {
                           setSavedAiCfg(next)
                           if (editingProfileId !== '__new__') {
@@ -3532,36 +3528,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </React.Suspense>
                   )}
 
-                  {/* Unified Sticky Bottom Action Bar for AI Form */}
-                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      loading={testingAi}
-                      data-guide-target="ai-test-connection"
-                      icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                      onClick={() => void handleTestAi()}
-                    >
-                      测试连接
-                    </Button>
-                    <div className="flex items-center gap-2">
-                      {isAiDirty && (
-                        <Button
-                          type="button"
-                          variant="plain"
-                          size="sm"
-                          disabled={savingAi}
-                          onClick={handleDiscardAiDraft}
-                        >
-                          放弃修改
-                        </Button>
+                  {aiSubTab === 'privacy' && (
+                    <>
+                      <div data-guide-section="写作风格与人格">
+                      <SettingsGroup title="写作风格与默认指令">
+                        <SettingsRow
+                          label="创造力温度"
+                          description="严谨适合校对与总结，灵动适合续写与构思"
+                          control={
+                            <SegmentedControl<string>
+                              value={
+                                aiCfg.temperature <= 0.45
+                                  ? '0.3'
+                                  : aiCfg.temperature >= 0.9
+                                    ? '1.0'
+                                    : '0.7'
+                              }
+                              onChange={(v) => setAiCfg({ ...aiCfg, temperature: Number(v) })}
+                              options={[
+                                { value: '0.3', label: '严谨 0.3' },
+                                { value: '0.7', label: '均衡 0.7' },
+                                { value: '1.0', label: '灵动 1.0' }
+                              ]}
+                            />
+                          }
+                        />
+                        <div className="px-4 py-3 space-y-2">
+                          <div className="text-body font-medium text-primary">系统提示词 (System Prompt)</div>
+                          <textarea
+                            rows={3}
+                            value={aiCfg.systemPrompt}
+                            onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
+                            placeholder="自定义回答风格…"
+                            className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
+                          />
+                        </div>
+                      </SettingsGroup>
+                      </div>
+
+                      {savedAiCfg && (
+                        <React.Suspense fallback={null}>
+                          <AiSettingsPlatformSections
+                            aiConfig={savedAiCfg}
+                            section="privacy"
+                            onConfigUpdated={(next) => {
+                              setSavedAiCfg(next)
+                              if (editingProfileId !== '__new__') {
+                                const prof =
+                                  next.profiles?.find((p) => p.id === editingProfileId) ??
+                                  next.profiles?.find((p) => p.id === next.activeProfileId)
+                                if (prof) loadProfileIntoDraft(next, prof)
+                              }
+                            }}
+                            onToast={onToast}
+                          />
+                        </React.Suspense>
                       )}
-                      <Button type="submit" variant="primary" size="sm" loading={savingAi}>
-                        保存修改
+                    </>
+                  )}
+
+                  {/* Unified Sticky Bottom Action Bar for AI Form */}
+                  {(aiSubTab === 'models' || aiSubTab === 'privacy') && (
+                    <div className="sticky bottom-0 z-10 -mx-4 md:-mx-7 px-4 md:px-7 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        loading={testingAi}
+                        data-guide-target="ai-test-connection"
+                        icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                        onClick={() => void handleTestAi()}
+                      >
+                        测试连接
                       </Button>
+                      <div className="flex items-center gap-2">
+                        {isAiDirty && (
+                          <Button
+                            type="button"
+                            variant="plain"
+                            size="sm"
+                            disabled={savingAi}
+                            onClick={handleDiscardAiDraft}
+                          >
+                            放弃修改
+                          </Button>
+                        )}
+                        <Button type="submit" variant="primary" size="sm" loading={savingAi}>
+                          保存修改
+                        </Button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </form>
               )}
 

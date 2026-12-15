@@ -1,4 +1,4 @@
-import type { AiChatMessage, AiContentPart, AiProviderPreset } from '../../../shared/types'
+import type { AiChatMessage, AiContentPart, AiProviderPreset, AiReasoningEffort } from '../../../shared/types'
 import { getAiContentText } from '../../../shared/ai/hosts'
 import {
   appendPathPreservingQuery,
@@ -57,6 +57,7 @@ export function buildAnthropicBody(params: {
   messages: AiChatMessage[]
   temperature?: number
   maxTokens?: number
+  reasoningEffort?: AiReasoningEffort
   stream: boolean
   tools?: AiToolDefinition[]
 }): Record<string, unknown> {
@@ -137,10 +138,22 @@ export function buildAnthropicBody(params: {
     chatItems.unshift({ role: 'user', content: '请继续。' })
   }
 
-  const maxTokens =
+  const thinkingBudget =
+    params.reasoningEffort &&
+    params.reasoningEffort !== 'auto' &&
+    /claude-(?:3-7|sonnet-4|opus-4|4)/i.test(params.model)
+      ? params.reasoningEffort === 'low'
+        ? 2048
+        : params.reasoningEffort === 'high'
+          ? 12288
+          : 6144
+      : 0
+
+  const baseMaxTokens =
     typeof params.maxTokens === 'number' && Number.isFinite(params.maxTokens) && params.maxTokens > 0
       ? Math.round(params.maxTokens)
       : 4096
+  const maxTokens = thinkingBudget > 0 ? Math.max(baseMaxTokens, thinkingBudget + 4096) : baseMaxTokens
 
   const body: Record<string, unknown> = {
     model: params.model,
@@ -148,7 +161,9 @@ export function buildAnthropicBody(params: {
     messages: chatItems,
     stream: params.stream
   }
-  if (typeof params.temperature === 'number') {
+  if (thinkingBudget > 0) {
+    body.thinking = { type: 'enabled', budget_tokens: thinkingBudget }
+  } else if (typeof params.temperature === 'number') {
     body.temperature = Math.max(0, Math.min(1, params.temperature))
   }
   if (systemParts.length > 0) {

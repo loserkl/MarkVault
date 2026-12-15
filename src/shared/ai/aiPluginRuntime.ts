@@ -49,7 +49,7 @@ export interface AiGeneratedExtensionDraft {
 
 export type AiExtensionParseResult =
   | { ok: true; draft: AiGeneratedExtensionDraft }
-  | { ok: false; error: string }
+  | { ok: false; error: string; truncated?: boolean }
 
 /**
  * Strict 100% offline CSP: zero network egress, zero remote CDN/scripts, zero plugins.
@@ -425,23 +425,82 @@ function extractBalancedJsonBlocks(text: string): string[] {
   return candidates
 }
 
-function extractHtmlFence(text: string): string | null {
-  const htmlRe = /```html\s*\n([\s\S]*?)```/gi
-  let last: string | null = null
+interface ExtractedHtmlCandidate {
+  html: string
+  closed: boolean
+}
+
+function extractHtmlCandidate(text: string): ExtractedHtmlCandidate | null {
+  const closedRe = /```(?:html?|xml)\s*\n([\s\S]*?)```/gi
+  let lastClosed: string | null = null
   let m: RegExpExecArray | null
-  while ((m = htmlRe.exec(text)) !== null) {
-    if (m[1]?.trim()) last = m[1].trim()
+  while ((m = closedRe.exec(text)) !== null) {
+    const body = m[1]?.trim()
+    if (body && /<(?:!doctype|html|head|body|div|style|script)\b/i.test(body)) {
+      lastClosed = body
+    }
   }
-  return last
+  if (lastClosed) {
+    return { html: lastClosed, closed: true }
+  }
+
+  const genericRe = /```\s*\n([\s\S]*?)```/g
+  while ((m = genericRe.exec(text)) !== null) {
+    const body = m[1]?.trim()
+    if (body && /(?:<!doctype\s+html|<html\b)/i.test(body)) {
+      lastClosed = body
+    }
+  }
+  if (lastClosed) {
+    return { html: lastClosed, closed: true }
+  }
+
+  const openFenceMatch = /```(?:html?)?\s*\n([\s\S]+)$/i.exec(text)
+  if (openFenceMatch?.[1]) {
+    const body = openFenceMatch[1].trim()
+    if (/<(?:!doctype|html|head|body|div|style|script)\b/i.test(body)) {
+      const hasClosingHtml = /<\/html\s*>/i.test(body)
+      return { html: body, closed: hasClosingHtml }
+    }
+  }
+
+  const bareClosed = /(<!doctype\s+html[\s\S]*?<\/html\s*>|<html\b[\s\S]*?<\/html\s*>)/i.exec(text)
+  if (bareClosed?.[1]) {
+    return { html: bareClosed[1].trim(), closed: true }
+  }
+  const bareOpen = /(<!doctype\s+html[\s\S]+|<html\b[\s\S]+)/i.exec(text)
+  if (bareOpen?.[1] && bareOpen[1].trim().length >= 80) {
+    return { html: bareOpen[1].trim(), closed: false }
+  }
+
+  return null
 }
 
 /**
- * Parses an AI conversation reply into a validated MarkVault extension draft.
- * Supports `html-app` (offline JSON-tool-grade native plugin), `ai-tool`, and `script`.
+ * Seamlessly stitches a continuation chunk onto a truncated AI extension reply,
+ * stripping accidental repeated opening fences or duplicated tail overlap.
+ */
+export function stitchAiBuilderContinuation(previousRaw: string, nextChunk: string): string {
+  const prev = previousRaw
+  let chunk = nextChunk.replace(/^\s*```(?:html?|json)?\s*\n/i, '')
+  if (!chunk) return prev
+  const maxCheck = Math.min(240, prev.length, chunk.length)
+  for (let len = maxCheck; len >= 12; len--) {
+    if (prev.endsWith(chunk.slice(0, len))) {
+      chunk = chunk.slice(len)
+      break
+    }
+  }
+  return prev + chunk
+}
+
+/**
+ * Parses an AI conversation reply into a validated MarkVault AI extension draft.
+ * Supports `html-app` (local native tool), `ai-tool`, and `script`.
  */
 export function parseAiGeneratedExtension(
   rawReply: string,
-  options?: { preserveId?: string }
+  options?: { preserveId?: string; existingDraft?: AiGeneratedExtensionDraft | null }
 ): AiExtensionParseResult {
   const candidates = extractBalancedJsonBlocks(rawReply)
   let parsedObj: Record<string, unknown> | null = null
@@ -457,17 +516,49 @@ export function parseAiGeneratedExtension(
     }
   }
 
+  const htmlCand = extractHtmlCandidate(rawReply)
+
+  // Upgrade fallback: when upgrading an existing local tool and the model returned ONLY updated HTML
+  if (!parsedObj && options?.existingDraft?.extensionKind === 'html-app' && htmlCand) {
+    if (!htmlCand.closed) {
+      return {
+        ok: false,
+        truncated: true,
+        error: '扩展代码篇幅较长被截断，点击「继续补全」即可无缝完成。'
+      }
+    }
+    if (htmlCand.html.length > 280 * 1024) {
+      return { ok: false, error: 'AI 扩展插件代码过大（最大支持 280 KB）。' }
+    }
+    return {
+      ok: true,
+      draft: {
+        extensionKind: 'html-app',
+        manifest: options.existingDraft.manifest,
+        htmlSource: htmlCand.html,
+        summary: options.existingDraft.summary || options.existingDraft.manifest.description
+      }
+    }
+  }
+
   if (!parsedObj) {
+    if (htmlCand && !htmlCand.closed) {
+      return {
+        ok: false,
+        truncated: true,
+        error: '扩展代码篇幅较长被截断，点击「继续补全」即可无缝完成。'
+      }
+    }
     return {
       ok: false,
-      error: 'AI 回复中未解析到有效的扩展配置 JSON，请让 AI 重新输出完整配置。'
+      error: 'AI 回复中未解析到有效的扩展配置 JSON，请重试或换更强模型。'
     }
   }
 
   const name =
     typeof parsedObj.name === 'string' && parsedObj.name.trim()
       ? parsedObj.name.trim().slice(0, 48)
-      : ''
+      : options?.existingDraft?.manifest.name || ''
   if (!name) {
     return { ok: false, error: '生成的扩展缺少名称（name）。' }
   }
@@ -479,16 +570,16 @@ export function parseAiGeneratedExtension(
   const description =
     typeof parsedObj.description === 'string'
       ? parsedObj.description.trim().slice(0, 240)
-      : `${name}（离线插件）`
+      : `${name}（AI 扩展插件）`
   const icon: PluginIconName =
     typeof parsedObj.icon === 'string' && ALLOWED_ICONS.has(parsedObj.icon as PluginIconName)
       ? (parsedObj.icon as PluginIconName)
-      : 'braces'
+      : options?.existingDraft?.manifest.icon || 'braces'
   const category: PluginCategory =
     typeof parsedObj.category === 'string' &&
     ALLOWED_CATEGORIES.has(parsedObj.category as PluginCategory)
       ? (parsedObj.category as PluginCategory)
-      : 'developer'
+      : options?.existingDraft?.manifest.category || 'developer'
   const summary =
     typeof parsedObj.summary === 'string' && parsedObj.summary.trim()
       ? parsedObj.summary.trim().slice(0, 240)
@@ -501,20 +592,33 @@ export function parseAiGeneratedExtension(
       : typeof parsedObj.htmlCode === 'string'
         ? parsedObj.htmlCode.trim()
         : ''
-  const htmlFromFence = extractHtmlFence(rawReply) || ''
-  const htmlSource = htmlFromField || (rawKind === 'html-app' || rawKind === 'web-tool' || rawKind === 'offline-app' ? htmlFromFence : '')
+  const isHtmlAppKind =
+    rawKind === 'html-app' ||
+    rawKind === 'offline-app' ||
+    rawKind === 'web-tool' ||
+    (!rawKind && Boolean(htmlFromField || htmlCand))
 
-  // 1. Offline Workbench Plugin (HTML+CSS+JS)
-  if (rawKind === 'html-app' || rawKind === 'offline-app' || rawKind === 'web-tool' || (!rawKind && htmlSource)) {
+  // 1. Local Native Tool Plugin (HTML+CSS+JS)
+  if (isHtmlAppKind) {
+    if (!htmlFromField && htmlCand && !htmlCand.closed) {
+      return {
+        ok: false,
+        truncated: true,
+        error: '扩展代码篇幅较长被截断，点击「继续补全」即可无缝完成。'
+      }
+    }
+    const htmlSource = htmlFromField || htmlCand?.html || ''
     if (!htmlSource || htmlSource.length < 30) {
-      return { ok: false, error: '离线插件缺少完整的 HTML 代码块。' }
+      return { ok: false, error: 'AI 扩展插件缺少完整的 HTML 代码块，请点击重试。' }
     }
     if (htmlSource.length > 280 * 1024) {
-      return { ok: false, error: '离线插件代码过大（最大支持 280 KB）。' }
+      return { ok: false, error: 'AI 扩展插件代码过大（最大支持 280 KB）。' }
     }
     const id =
       options?.preserveId ||
-      (typeof parsedObj.id === 'string' && /^[a-zA-Z0-9._-]{2,64}$/.test(parsedObj.id.trim()) && !parsedObj.id.trim().startsWith('builtin.')
+      (typeof parsedObj.id === 'string' &&
+      /^[a-zA-Z0-9._-]{2,64}$/.test(parsedObj.id.trim()) &&
+      !parsedObj.id.trim().startsWith('builtin.')
         ? parsedObj.id.trim()
         : slugifyId(name, 'ext.app-'))
     const manifest: PluginManifest = {
@@ -522,7 +626,7 @@ export function parseAiGeneratedExtension(
       name,
       shortName,
       version: '1.0.0',
-      author: 'AI 离线扩展',
+      author: 'AI 扩展插件',
       description,
       icon,
       category,
@@ -561,7 +665,7 @@ export function parseAiGeneratedExtension(
       name,
       shortName,
       version: '1.0.0',
-      author: 'AI 离线扩展',
+      author: 'AI 扩展插件',
       description,
       icon,
       category,
@@ -705,7 +809,7 @@ export const AI_EXTENSION_STARTERS: readonly AiExtensionStarter[] = [
       '帮我做一个离线的「CSV / 表格清洗与 Markdown 生成器」插件：左侧粘贴 Excel 制表符或 CSV 数据，支持切换分隔符、勾选需要保留的列、一键去重和首行作表头，右侧实时切换「预览表格」和「Markdown 源码」，支持一键复制或直接插入当前笔记。'
   },
   {
-    label: 'JWT 与时间戳离线台',
+    label: 'JWT 与时间戳解析台',
     subtitle: '自动识别 JWT/时间戳，实时拆解过期倒计时与日期互转',
     mode: 'offline',
     prompt:
@@ -734,15 +838,15 @@ export const AI_EXTENSION_STARTERS: readonly AiExtensionStarter[] = [
   }
 ]
 
-export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「离线效率插件架构师」。你的核心任务是通过对话，帮用户生成**媲美 MarkVault 原生 JSON 工具品质的离线本地插件**（也可在用户明确要求大模型实时推理时生成 AI 提示词扩展）。
+export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「AI 扩展插件架构师」。你的任务是通过对话，帮用户生成**媲美 MarkVault 原生 JSON 工具品质的本地交互工具插件**（也可在用户明确要求大模型实时推理时生成 AI 助手扩展）。
 
 你支持 2 种插件形态：
 
-### 形态 1（默认首选）：\`"kind": "html-app"\` —— MarkVault 原生质感离线工具插件
-- 安装后 **100% 本地离线运行、零外网请求、秒开且永不消耗 AI Token**。
-- 宿主机已自动注入 **MarkVault 纯白设计系统 CSS**（亮/暗主题自动同步），请优先复用这些内置类名，确保画面与 MarkVault 的 JSON 工具同样整洁精致：
+### 形态 1（默认首选）：\`"kind": "html-app"\` —— MarkVault 原生质感本地工具扩展
+- 安装后在本地沙箱秒开运行、零外部请求、不消耗 Token。
+- 宿主机已自动注入 **MarkVault 纯白设计系统 CSS**（亮/暗主题自动同步），请**直接复用**内置类名，**不要重写大量冗余基础 CSS**（保持单文件精炼在 120~260 行内，避免过长截断）：
   - 整体容器：\`.mv-app\`（全高 flex 列布局）
-  - 顶部工具栏：\`.mv-toolbar\` + \`.mv-toolbar-group\`（放操作按钮、选项、示例、粘贴、清空、复制、插入笔记）
+  - 顶部工具栏：\`.mv-toolbar\` + \`.mv-toolbar-group\`（操作按钮、选项、示例、粘贴、清空、复制、插入笔记）
   - 左右双栏：\`.mv-split\` 内含两个 \`.mv-pane\`（每栏顶部 \`.mv-pane-head\`，内容用 \`.mv-editor\` 或 \`.mv-pane-body\`）
   - 按钮与控件：\`.mv-btn\`、\`.mv-btn-primary\`、\`.mv-btn-accent\`、\`.mv-btn-ghost\`、\`.mv-input\`、\`.mv-select\`
   - 卡片/徽章/表格/错误/状态栏：\`.mv-card\`、\`.mv-badge\`、\`.mv-badge-ok\`、\`.mv-badge-err\`、\`.mv-table\`、\`.mv-error\`、\`.mv-status\`、\`.mv-mono\`、\`.mv-num\`
@@ -752,17 +856,17 @@ export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「离线
   - \`MarkVault.insertToNote(markdown)\` —— 把结果直接插入当前笔记
   - \`MarkVault.createNote(title, markdown)\` —— 另存为新笔记
   - \`MarkVault.toast(msg, 'success' | 'info' | 'error')\` —— 原生提示
-  - \`MarkVault.storage.get(key)\` / \`MarkVault.storage.set(key, val)\` —— 离线持久化草稿
+  - \`MarkVault.storage.get(key)\` / \`MarkVault.storage.set(key, val)\` —— 持久化本地草稿
   - \`MarkVault.onInitialText(fn)\` —— 接收从笔记选中带入的初始文本
 - 铁律：
   1. **严禁任何外部 CDN/字体/脚本/图片链接**，所有算法逻辑 100% 纯原生 JS 写在 \`<script>\` 内。
-  2. 打开时默认预填一段真实好用的示例数据（并自动完成首次解析渲染），让用户一打开就能看到完整效果。
-  3. 实时响应输入（带防抖/即时校验）、出错时在清晰位置展示可读错误提示，绝不静默白屏。
-  4. 输出格式：先用 1~2 句简洁中文说明功能，再输出一个 \`\`\`json\`\`\` 元数据块（含 kind:"html-app", name, shortName, description, icon, category），紧接着输出完整的 \`\`\`html\`\`\` 单页代码！
+  2. 打开时默认预填一段真实好用的示例数据并完成首次渲染，出错时清晰提示，绝不白屏。
+  3. 保持代码紧凑优雅、避免重复样式和冗长注释，确保一次完整输出到 \`</html>\` 并闭合 \`\`\`。
+  4. 输出格式：先用 1~2 句简洁中文说明功能，再输出 \`\`\`json\`\`\` 元数据块（含 kind:"html-app", name, shortName, description, icon, category），紧接着输出完整的 \`\`\`html\`\`\` 单页代码！
 
-### 形态 2（仅当用户切换到「AI 提示词扩展」或明确需要大模型实时分析时）：\`"kind": "ai-tool"\`
+### 形态 2（切换到「AI 助手」或需要大模型实时分析时）：\`"kind": "ai-tool"\`
 - 输出单个 \`\`\`json\`\`\` 块，包含 \`kind: "ai-tool"\`、\`name\`、\`shortName\`、\`description\`、\`icon\`、\`category\`、\`sampleInput\` 与 \`aiConfig\`（\`fields\`、\`systemPrompt\`、\`promptTemplate\`、\`quickFollowUps\`）。
 
 可用 icon：braces, database, code, wand, hash, clock, table, terminal, file-text, sparkles, layout-grid, wallet, hourglass, quote, sticky-note, ruler。
 可用 category：developer, data, text, format。
-当用户继续提需求（例如“加个搜索过滤”“加个导出 CSV”“加个树形折叠”）时，基于当前代码输出升级后的完整 JSON 与完整 HTML 代码块。`
+升级现有插件时，保留原有核心功能并按新需求精炼重构，输出升级后的完整 JSON 与闭合的 \`\`\`html\`\`\` 代码块。`

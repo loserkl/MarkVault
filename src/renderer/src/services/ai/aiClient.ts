@@ -6,6 +6,7 @@ import type {
   AiIndexStatus,
   AiModelOption,
   AiModelTier,
+  AiReasoningEffort,
   AiRetrieveResult,
   AiStreamEvent,
   AiTokenUsage,
@@ -110,6 +111,7 @@ export interface RunAiStreamOptions {
   model?: string
   temperature?: number
   maxOutputTokens?: number
+  reasoningEffort?: AiReasoningEffort
   enableTools?: boolean
   handlers?: AiStreamHandlers
 }
@@ -178,6 +180,7 @@ export function runAiStream(options: RunAiStreamOptions): RunningAiStreamHandle 
       model: options.model,
       temperature: options.temperature,
       maxOutputTokens: options.maxOutputTokens,
+      reasoningEffort: options.reasoningEffort,
       enableTools: options.enableTools
     }).catch((err) => {
       activeStreams.delete(requestId)

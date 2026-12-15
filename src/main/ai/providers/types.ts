@@ -3,6 +3,7 @@ import type {
   AiFetchModelsResult,
   AiModelOption,
   AiProviderPreset,
+  AiReasoningEffort,
   AiTokenUsage,
   AiToolCall
 } from '../../../shared/types'
@@ -546,6 +547,7 @@ export interface StreamAiParams {
   model: string
   temperature: number
   maxOutputTokens?: number
+  reasoningEffort?: AiReasoningEffort
   responseFormat?: 'json_object'
   tools?: AiToolDefinition[]
   messages: AiChatMessage[]

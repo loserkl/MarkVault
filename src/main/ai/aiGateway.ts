@@ -3,12 +3,13 @@ import type {
   AiConfig,
   AiFetchModelsResult,
   AiModelTier,
-  AiProfile,
   AiProviderPreset,
+  AiReasoningEffort,
   AiTokenUsage,
   AiToolCall
 } from '../../shared/types'
-import { isLocalAiEndpoint, isLocalOrLanHostname, redactSensitiveForAi } from '../../shared/ai/hosts'
+import { redactSensitiveForAi } from '../../shared/ai/hosts'
+import { resolveAiRoute } from '../../shared/ai/routing'
 import {
   buildAiAuthHeaders,
   buildModelsDiscoveryCandidates,
@@ -164,39 +165,15 @@ export function resolveAiTarget(params: {
   temperature?: number
 }): ResolvedAiTarget {
   const { config } = params
-  const profiles: AiProfile[] = config.profiles ?? []
-
-  // Tier routing lookup (fallback to routing.main -> activeProfile)
-  const tierRef = params.tier ? config.routing?.[params.tier] ?? config.routing?.main : undefined
-
-  const wantedProfileId = params.profileId || tierRef?.profileId || config.activeProfileId
-  const targetProfile =
-    (wantedProfileId ? profiles.find((p) => p.id === wantedProfileId) : undefined) ??
-    profiles.find((p) => p.id === config.activeProfileId) ??
-    profiles[0]
-
-  const provider = targetProfile?.provider ?? config.provider
-  const baseUrl = targetProfile?.baseUrl ?? config.baseUrl
-  const model =
-    params.model?.trim() ||
-    (!params.profileId && tierRef?.model?.trim()) ||
-    targetProfile?.model ||
-    config.model
+  const { profile: targetProfile, provider, baseUrl, model, isLocal, allowKeyless } = resolveAiRoute(config, params)
   const temperature = params.temperature ?? targetProfile?.temperature ?? config.temperature
   const systemPrompt = targetProfile?.systemPrompt ?? config.systemPrompt
   const apiKey = params.getDecryptedKey(targetProfile?.id)
-  const isLocal = isLocalAiEndpoint(baseUrl)
 
   if (config.features?.localOnly && !isLocal) {
     throw new Error('已开启「仅使用本机模型」隐私模式，已拦截远端 AI 请求。请切换到本地 Ollama 或在设置中关闭此限制。')
   }
 
-  const parsedHost = URL.parse(baseUrl)?.hostname ?? ''
-  const allowKeyless =
-    provider === 'custom' ||
-    provider === 'ollama' ||
-    provider === 'lmstudio' ||
-    isLocalOrLanHostname(parsedHost)
   if (!allowKeyless && !apiKey) {
     throw new Error('尚未配置 AI API Key，请先在「设置 → AI 模型」中填写')
   }
@@ -358,10 +335,29 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
         messages: params.messages,
         temperature: params.temperature,
         maxTokens: params.maxOutputTokens ?? 4096,
+        reasoningEffort: params.reasoningEffort,
         stream: true,
         tools: params.tools
       })
     )
+    if (!res.ok && params.reasoningEffort && params.reasoningEffort !== 'auto') {
+      const errText = await res.text().catch(() => '')
+      if (res.status === 400 && /thinking|budget_tokens/i.test(errText)) {
+        res = await sendPostWithRetry(
+          endpoint,
+          buildAnthropicBody({
+            model,
+            messages: params.messages,
+            temperature: params.temperature,
+            maxTokens: params.maxOutputTokens ?? 4096,
+            stream: true,
+            tools: params.tools
+          })
+        )
+      } else {
+        throw new Error(humanizeAiHttpError(res.status, errText, endpoint))
+      }
+    }
   } else if (preferResponses) {
     res = await sendPostWithRetry(
       endpoint,
@@ -369,15 +365,33 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
         model,
         messages: params.messages,
         stream: true,
-        maxTokens: params.maxOutputTokens
+        maxTokens: params.maxOutputTokens,
+        reasoningEffort: params.reasoningEffort
       })
     )
+    if (!res.ok && params.reasoningEffort && params.reasoningEffort !== 'auto') {
+      const errText = await res.text().catch(() => '')
+      if (res.status === 400 && /reasoning|effort/i.test(errText)) {
+        res = await sendPostWithRetry(
+          endpoint,
+          buildResponsesBody({
+            model,
+            messages: params.messages,
+            stream: true,
+            maxTokens: params.maxOutputTokens
+          })
+        )
+      } else {
+        throw new Error(humanizeAiHttpError(res.status, errText, endpoint))
+      }
+    }
   } else {
     const chatBody = buildOpenAiChatBody({
       model,
       messages: params.messages,
       temperature: params.temperature,
       maxTokens: params.maxOutputTokens,
+      reasoningEffort: params.reasoningEffort,
       stream: true,
       responseFormat: params.responseFormat,
       tools: params.tools
@@ -386,11 +400,28 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '')
-      if (res.status === 400 && /temperature/i.test(errText)) {
+      if (
+        res.status === 400 &&
+        params.reasoningEffort &&
+        params.reasoningEffort !== 'auto' &&
+        /reasoning_effort|reasoning|unknown.*param|unrecognized|extra_forbidden/i.test(errText)
+      ) {
+        const retryBody = buildOpenAiChatBody({
+          model,
+          messages: params.messages,
+          temperature: params.temperature,
+          maxTokens: params.maxOutputTokens,
+          stream: true,
+          responseFormat: params.responseFormat,
+          tools: params.tools
+        })
+        res = await sendPostWithRetry(endpoint, retryBody)
+      } else if (res.status === 400 && /temperature/i.test(errText)) {
         const retryBody = buildOpenAiChatBody({
           model,
           messages: params.messages,
           maxTokens: params.maxOutputTokens,
+          reasoningEffort: params.reasoningEffort,
           stream: true,
           responseFormat: params.responseFormat,
           tools: params.tools
@@ -402,6 +433,7 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
           messages: params.messages,
           temperature: params.temperature,
           maxTokens: params.maxOutputTokens,
+          reasoningEffort: params.reasoningEffort,
           stream: true,
           tools: params.tools
         })
@@ -414,7 +446,8 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
             model,
             messages: params.messages,
             stream: true,
-            maxTokens: params.maxOutputTokens
+            maxTokens: params.maxOutputTokens,
+            reasoningEffort: params.reasoningEffort
           })
         )
         if (fallbackRes.ok) {
@@ -799,6 +832,7 @@ export async function testAiConnection(params: {
 export async function embedAiTexts(params: {
   target: ResolvedAiTarget
   texts: string[]
+  redactSensitive: boolean
   signal?: AbortSignal
   fetchFn?: AiFetchFn
   usageDir?: string
@@ -807,11 +841,14 @@ export async function embedAiTexts(params: {
   const started = Date.now()
   const release = await defaultAiLimiter.acquire(params.target.profileId, params.signal)
   try {
+    const texts = params.redactSensitive && !params.target.isLocal
+      ? params.texts.map((text) => redactSensitiveForAi(text).text)
+      : params.texts
     const vectors = isOllamaEndpoint(params.target.baseUrl, params.target.provider)
       ? await embedOllamaNative({
           baseUrl: params.target.baseUrl,
           model: params.target.model,
-          texts: params.texts,
+          texts,
           signal: params.signal,
           fetchFn: params.fetchFn
         })
@@ -819,13 +856,13 @@ export async function embedAiTexts(params: {
           baseUrl: params.target.baseUrl,
           apiKey: params.target.apiKey,
           model: params.target.model,
-          texts: params.texts,
+          texts,
           signal: params.signal,
           fetchFn: params.fetchFn
         })
 
     if (params.usageDir) {
-      const approxChars = params.texts.reduce((acc, s) => acc + s.length, 0)
+      const approxChars = texts.reduce((acc, s) => acc + s.length, 0)
       const approxTokens = Math.max(1, Math.ceil(approxChars / 2))
       recordAiUsage(params.usageDir, {
         ts: Date.now(),
@@ -856,6 +893,7 @@ export async function runGatewayStream(params: {
   surface?: string
   redactSensitive?: boolean
   maxOutputTokens?: number
+  reasoningEffort?: AiReasoningEffort
   responseFormat?: 'json_object'
   tools?: AiToolDefinition[]
   signal?: AbortSignal
@@ -887,6 +925,7 @@ export async function runGatewayStream(params: {
       model: params.target.model,
       temperature: params.target.temperature,
       maxOutputTokens: params.maxOutputTokens ?? params.target.maxOutputTokens,
+      reasoningEffort: params.reasoningEffort,
       responseFormat: params.responseFormat,
       tools: params.tools,
       messages: safeMessages,

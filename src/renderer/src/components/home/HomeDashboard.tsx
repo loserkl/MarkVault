@@ -1276,6 +1276,64 @@ export const HomeDashboard = memo(function HomeDashboard({
             </section>
           </div>
 
+          {/* 3.5 Unified Home AI Quick Command Strip (Ask Notes + Daily Review + Weekly Report) */}
+          {aiConfigured && (onAskMyNotes || onAiDailyReview || onAiWeeklyReport) && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const q = askNotesInput.trim()
+                if (!q || !onAskMyNotes) return
+                setAskNotesInput('')
+                onAskMyNotes(q)
+              }}
+              className="flex items-center gap-2 rounded-xl border border-separator bg-window px-3.5 py-2 shadow-xs focus-within:border-accent/60 transition-colors"
+            >
+              <Sparkles size={15} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
+              {onAskMyNotes ? (
+                <input
+                  type="text"
+                  value={askNotesInput}
+                  onChange={(e) => setAskNotesInput(e.target.value)}
+                  placeholder="问问我的笔记，或让 AI 整理总结…"
+                  aria-label="问问我的笔记"
+                  className="min-w-0 flex-1 bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text"
+                />
+              ) : (
+                <span className="flex-1 text-footnote text-tertiary">AI 工作台快捷入口</span>
+              )}
+              <div className="flex items-center gap-1 shrink-0">
+                {askNotesInput.trim() ? (
+                  <Button type="submit" size="xs" variant="primary">
+                    提问
+                  </Button>
+                ) : (
+                  <>
+                    {onAiDailyReview && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="plain"
+                        onClick={onAiDailyReview}
+                      >
+                        今日回顾
+                      </Button>
+                    )}
+                    {onAiWeeklyReport && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="plain"
+                        onClick={onAiWeeklyReport}
+                      >
+                        七日周报
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </form>
+          )}
+
           {/* 4. Subtle Flat Overview Divider Toggle */}
           <div className="mv-home-footer-bar" role="region" aria-label="今日概览开关">
             <span className="mv-home-footer-rule" aria-hidden="true" />
@@ -1307,56 +1365,8 @@ export const HomeDashboard = memo(function HomeDashboard({
                 aria-hidden="true"
               />
             </Button>
-            {aiConfigured && onAiDailyReview && (
-              <Button
-                size="sm"
-                variant="plain"
-                icon={<Sparkles size={13} strokeWidth={1.75} className="text-accent" />}
-                onClick={onAiDailyReview}
-              >
-                今日回顾
-              </Button>
-            )}
-            {aiConfigured && onAiWeeklyReport && (
-              <Button
-                size="sm"
-                variant="plain"
-                icon={<Sparkles size={13} strokeWidth={1.75} className="text-accent" />}
-                onClick={onAiWeeklyReport}
-              >
-                七日周报
-              </Button>
-            )}
             <span className="mv-home-footer-rule" aria-hidden="true" />
           </div>
-
-          {aiConfigured && onAskMyNotes && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                const q = askNotesInput.trim()
-                if (!q) return
-                setAskNotesInput('')
-                onAskMyNotes(q)
-              }}
-              className="mt-3 flex items-center gap-2 rounded-xl border border-separator bg-window px-3.5 py-2 shadow-xs focus-within:border-accent/60 transition-colors"
-            >
-              <Sparkles size={15} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
-              <input
-                type="text"
-                value={askNotesInput}
-                onChange={(e) => setAskNotesInput(e.target.value)}
-                placeholder="问问我的笔记…（检索知识库并附原文引用）"
-                aria-label="问问我的笔记"
-                className="min-w-0 flex-1 bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text"
-              />
-              {askNotesInput.trim() && (
-                <Button type="submit" size="xs" variant="primary">
-                  提问
-                </Button>
-              )}
-            </form>
-          )}
 
           {/* 5. On-Demand Overview (Loaded & Rendered ONLY when Expanded; Zero Duplicate Reminders) */}
           {overviewOpen && (

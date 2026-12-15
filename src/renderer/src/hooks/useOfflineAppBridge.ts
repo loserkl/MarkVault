@@ -137,7 +137,7 @@ export function useOfflineAppBridge(
       if (action === 'createNote') {
         const title = typeof payload.title === 'string' && payload.title.trim()
           ? payload.title.trim().slice(0, 80)
-          : '离线插件输出'
+          : 'AI 扩展输出'
         const md = typeof payload.markdown === 'string' ? payload.markdown : ''
         if (!onCreateNoteWithText || !md.trim()) {
           onToast?.('当前无法新建笔记，请先打开笔记库', 'info')

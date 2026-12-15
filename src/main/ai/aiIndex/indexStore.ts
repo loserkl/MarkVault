@@ -138,34 +138,34 @@ export class AiIndexStore {
     noteTitle: string,
     contentMd: string,
     model: string
-  ): { allChunks: NoteChunk[]; toEmbed: NoteChunk[]; unchangedChunkIds: string[] } {
+  ): { allChunks: NoteChunk[]; toEmbed: NoteChunk[]; unchangedChunkIds: string[]; needsCommit: boolean } {
     const allChunks = chunkMarkdownNote(noteId, noteTitle, contentMd)
     const db = this.ensureOpen()
     const existingRows = db
       .prepare(
-        `SELECT c.id, c.content_hash, v.model
+        `SELECT c.id, c.content_hash, c.start_offset, c.end_offset, v.model
          FROM ai_chunks c
          LEFT JOIN ai_vectors v ON v.chunk_id = c.id
          WHERE c.note_id = ?`
       )
-      .all(noteId) as Array<{ id: string; content_hash: string; model: string | null }>
+      .all(noteId) as Array<Pick<IndexedChunkRow, 'id' | 'content_hash' | 'start_offset' | 'end_offset'> & {
+        model: string | null
+      }>
+    const existingById = new Map(existingRows.map((row) => [row.id, row]))
 
-    const existingHashById = new Map<string, { hash: string; hasVec: boolean }>()
-    for (const r of existingRows) {
-      existingHashById.set(r.id, { hash: r.content_hash, hasVec: r.model === model })
-    }
-
+    let needsCommit = allChunks.length !== existingRows.length
     const toEmbed: NoteChunk[] = []
     const unchangedChunkIds: string[] = []
     for (const ch of allChunks) {
-      const prev = existingHashById.get(ch.id)
-      if (prev && prev.hash === ch.contentHash && prev.hasVec) {
+      const prev = existingById.get(ch.id)
+      if (prev && prev.content_hash === ch.contentHash && prev.model === model) {
+        if (prev.start_offset !== ch.start || prev.end_offset !== ch.end) needsCommit = true
         unchangedChunkIds.push(ch.id)
       } else {
         toEmbed.push(ch)
       }
     }
-    return { allChunks, toEmbed, unchangedChunkIds }
+    return { allChunks, toEmbed, unchangedChunkIds, needsCommit: needsCommit || toEmbed.length > 0 }
   }
 
   /**

@@ -616,6 +616,8 @@ export type AiProviderPreset =
 
 export type AiModelTier = 'main' | 'fast' | 'reasoning' | 'vision' | 'embedding'
 
+export type AiReasoningEffort = 'auto' | 'low' | 'medium' | 'high'
+
 export interface AiModelRef {
   profileId: string
   model: string

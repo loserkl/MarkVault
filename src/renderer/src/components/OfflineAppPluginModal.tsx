@@ -142,12 +142,12 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
       <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         {loading && reloadSeq === 0 ? (
           <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-            正在加载离线工具…
+            正在加载扩展…
           </div>
         ) : !hasHtml ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <AlertCircle className="w-7 h-7 text-warning" strokeWidth={1.75} />
-            <div className="text-body font-medium text-primary">未找到该离线插件的本地源码文件</div>
+            <div className="text-body font-medium text-primary">未找到该 AI 扩展插件的本地源码</div>
             {onEditWithAi && (
               <Button size="sm" variant="primary" onClick={() => onEditWithAi(plugin)}>
                 在 AI 工坊重新生成

@@ -1,6 +1,8 @@
 import type { AiConfig, AiIndexStatus } from '../../../shared/types'
 import { estimateCostUsd, estimateTokens } from '../../../shared/ai/tokens'
-import { embedAiTexts, resolveAiTarget } from '../aiGateway'
+import { redactSensitiveForAi } from '../../../shared/ai/hosts'
+import { resolveAiRoute } from '../../../shared/ai/routing'
+import { embedAiTexts, resolveAiTarget, type ResolvedAiTarget } from '../aiGateway'
 import type { AiFetchFn } from '../providers/types'
 import { AiIndexStore } from './indexStore'
 
@@ -16,7 +18,8 @@ export interface AiIndexManagerDeps {
   getLocalDir: () => string
   getAiConfig: () => AiConfig
   getDecryptedKey: (profileId?: string) => string
-  listUnlockedNotes: () => IndexableNote[]
+  listUnlockedNoteIds: () => string[]
+  countUnlockedNotes: () => number
   getNoteById: (id: string) => IndexableNote | null
   fetchFn?: AiFetchFn
   onStatusChanged?: (status: AiIndexStatus) => void
@@ -25,6 +28,7 @@ export interface AiIndexManagerDeps {
 const IDLE_CLOSE_MS = 60_000
 const NOTE_DEBOUNCE_MS = 5_000
 const EMBED_BATCH_SIZE = 32
+const PROGRESS_INTERVAL_MS = 250
 
 /**
  * Lazy background manager for semantic vault indexing:
@@ -41,6 +45,7 @@ export class AiIndexManager {
   private controller: AbortController | null = null
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private noteRequests = new Map<string, AbortController>()
   private runningPromise: Promise<void> | null = null
 
   constructor(private readonly deps: AiIndexManagerDeps) {}
@@ -92,7 +97,7 @@ export class AiIndexManager {
     const cfg = this.deps.getAiConfig()
     const enabled = Boolean(cfg.features?.semanticIndex)
     const dir = this.deps.getLocalDir()
-    const totalNotes = this.deps.listUnlockedNotes().length
+    const totalNotes = this.deps.countUnlockedNotes()
     if (!enabled && (!this.store || this.storeDir !== dir)) {
       const probe = new AiIndexStore(dir)
       const exists = probe.existsOnDisk()
@@ -132,21 +137,16 @@ export class AiIndexManager {
     isLocal: boolean
   } {
     const cfg = this.deps.getAiConfig()
-    const notes = this.deps.listUnlockedNotes()
+    const noteIds = this.deps.listUnlockedNoteIds()
     let tokens = 0
-    for (const n of notes) {
-      tokens += estimateTokens(n.contentMd)
+    for (const id of noteIds) {
+      const note = this.deps.getNoteById(id)
+      if (note && !note.isLocked && !note.isDeleted) tokens += estimateTokens(note.contentMd)
     }
-    const embRef = cfg.routing?.embedding ?? cfg.routing?.main
-    const profile =
-      cfg.profiles?.find((p) => p.id === (embRef?.profileId ?? cfg.activeProfileId)) ??
-      cfg.profiles?.[0]
-    const model = embRef?.model || profile?.model || cfg.model
-    const baseUrl = profile?.baseUrl || cfg.baseUrl
+    const { profile, model, isLocal } = resolveAiRoute(cfg, { tier: 'embedding' })
     const cost = estimateCostUsd(model, tokens, 0, cfg.features?.modelPricing)
-    const isLocal = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]|10\.|192\.168\.)/i.test(baseUrl)
     return {
-      noteCount: notes.length,
+      noteCount: noteIds.length,
       estimatedTokens: tokens,
       estimatedCostUsd: cost,
       model,
@@ -160,6 +160,10 @@ export class AiIndexManager {
   }
 
   public pause(): void {
+    for (const request of this.noteRequests.values()) request.abort()
+    this.noteRequests.clear()
+    for (const timer of this.debounceTimers.values()) clearTimeout(timer)
+    this.debounceTimers.clear()
     if (this.controller) {
       this.controller.abort()
       this.controller = null
@@ -171,6 +175,7 @@ export class AiIndexManager {
   }
 
   public purgeNote(noteId: string): void {
+    this.noteRequests.get(noteId)?.abort()
     const timer = this.debounceTimers.get(noteId)
     if (timer) {
       clearTimeout(timer)
@@ -185,6 +190,7 @@ export class AiIndexManager {
   }
 
   public scheduleNoteUpdate(noteId: string): void {
+    this.noteRequests.get(noteId)?.abort()
     const cfg = this.deps.getAiConfig()
     if (!cfg.features?.semanticIndex) return
     const prev = this.debounceTimers.get(noteId)
