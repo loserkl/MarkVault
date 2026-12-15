@@ -116,7 +116,6 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
       setSource(text)
       setExcludedColIndices([])
       setDismissedError('')
-      tool.onToast('已粘贴并实时转换表格', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }

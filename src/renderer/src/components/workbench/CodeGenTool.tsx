@@ -93,7 +93,6 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
   const formatInputJson = () => {
     try {
       setRawJson(JSON.stringify(JSON.parse(rawJson), null, 2))
-      tool.onToast('已格式化 JSON', 'info')
     } catch {
       tool.onToast('JSON 语法有误，无法格式化', 'error')
     }
@@ -108,7 +107,6 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
       }
       setRawJson(txt)
       setDismissedError('')
-      tool.onToast('已粘贴 JSON', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }

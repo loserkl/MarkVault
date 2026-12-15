@@ -365,7 +365,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   }, [])
 
   const copyText = useCallback(
-    async (text: string, label: string, key: string) => {
+    async (text: string, label: string, key: string, announce = false) => {
       if (!text) return
       try {
         const ok = await copyTextToClipboard(text)
@@ -379,7 +379,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
           copyTimerRef.current = null
           setCopiedId((prev) => (prev === key ? null : prev))
         }, 1300)
-        onToast?.(`已复制${label}`, 'success')
+        if (announce) onToast?.(`已复制${label}`, 'success')
       } catch {
         onToast?.('复制失败', 'error')
       }
@@ -627,12 +627,12 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     <PluginSheet
       pluginId="builtin.dev-toolbox"
       onPrimary={() => {
-        if (tab === 'codec' && codecOutput) void copyText(codecOutput, '编解码结果', 'codec-out')
-        else if (tab === 'timestamp' && hasValidTsRows) void copyText(tsBatchText, '全部转换结果', 'ts-all')
+        if (tab === 'codec' && codecOutput) void copyText(codecOutput, '编解码结果', 'codec-out', true)
+        else if (tab === 'timestamp' && hasValidTsRows) void copyText(tsBatchText, '全部转换结果', 'ts-all', true)
         else if (tab === 'regex') {
           const output = regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n')
-          if (output) void copyText(output, regexMode === 'replace' ? '替换结果' : '正则提取结果', 'regex-copy')
-        } else if (tab === 'diff' && unifiedDiffText) void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')
+          if (output) void copyText(output, regexMode === 'replace' ? '替换结果' : '正则提取结果', 'regex-copy', true)
+        } else if (tab === 'diff' && unifiedDiffText) void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy', true)
       }}
       open={open}
       title="开发工具箱"

@@ -540,8 +540,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     setEditingNode(null)
     setAddingChild(null)
     setNodeExampleTarget(null)
-    notify(`已在新标签打开「${baseTitle}」`, 'success')
-  }, [open, diskLoading, handoff, indent, notify, onConsumeHandoff])
+  }, [open, diskLoading, handoff, indent, onConsumeHandoff])
 
   // Debounced persist of all tabs to localStorage (+ immediate flush on close/unmount)
   const lastSaved = useRef(initialTabs)
@@ -999,7 +998,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       setEditingNode(null)
       setAddingChild(null)
       setTabCtxMenu(null)
-      notify('已复制当前 JSON 页签', 'success')
     },
     [notify]
   )
@@ -1301,7 +1299,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
         return
       }
       pushAndSetText(res.text, true)
-      notify(opts?.sortKeys ? '已格式化并按 Key 升序排列' : 'JSON 已格式化', 'success')
     },
     [rawText, indent, pushAndSetText, notify]
   )
@@ -1315,7 +1312,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       return
     }
     pushAndSetText(res.text)
-    notify('已压缩为单行 JSON', 'success')
   }, [rawText, pushAndSetText, notify])
 
   const handleRepair = useCallback(() => {
@@ -1340,7 +1336,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     if (!diag.ok || diag.stats.nodeCount <= 260) {
       setCollapsedIds(new Set())
     }
-    notify('已去除转义并解析为结构化 JSON', 'success')
   }, [rawText, indent, pushAndSetText, setCollapsedIds, notify])
 
   const handleEscape = useCallback(() => {
@@ -1349,8 +1344,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     const min = minifyJson(rawText)
     const source = min.ok ? min.text : rawText
     pushAndSetText(escapeJsonString(source))
-    notify('已转换为转义 JSON 字符串', 'success')
-  }, [rawText, pushAndSetText, notify])
+  }, [rawText, pushAndSetText])
 
   const handleUnicodeDecode = useCallback(() => {
     if (!rawText.trim()) return
@@ -1360,7 +1354,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       return
     }
     pushAndSetText(decoded)
-    notify('已将 Unicode 转义解码为可读文本', 'success')
   }, [rawText, pushAndSetText, notify])
 
   const handleDedupeArrays = useCallback(() => {
@@ -1388,7 +1381,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       const formatted = formatJson(clip, indent)
       if (formatted.ok) {
         pushAndSetText(formatted.text, true)
-        notify('已粘贴并自动格式化', 'success')
         return
       }
       const repaired = repairRelaxedJson(clip, indent)
@@ -1413,8 +1405,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           notify('复制失败', 'error')
           return
         }
-        if (idKey) flashCopied(idKey)
-        notify(`已复制${label}`, 'success')
+        if (idKey) {
+          flashCopied(idKey)
+        } else {
+          notify(`已复制${label}`, 'success')
+        }
       } catch {
         notify('复制失败', 'error')
       }
@@ -1430,14 +1425,13 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   }, [parsed, layout, rawText.length])
 
   const applyTreeMutation = useCallback(
-    (nextRoot: unknown, toastMsg: string) => {
+    (nextRoot: unknown) => {
       if (!isParseCurrent) {
         notify('正在更新节点树，请稍后再编辑', 'info')
         return
       }
       const nextText = JSON.stringify(nextRoot, null, getIndentString(indent))
       pushAndSetText(nextText)
-      notify(toastMsg, 'success')
     },
     [indent, pushAndSetText, notify, isParseCurrent]
   )
@@ -1489,7 +1483,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     const nextVal = parseTypedInputValue(editingNode.draft)
     const nextRoot = setValueAtPath(parsed.value, editingNode.path, nextVal)
     setEditingNode(null)
-    applyTreeMutation(nextRoot, '已更新节点值')
+    applyTreeMutation(nextRoot)
   }, [editingNode, parsed, applyTreeMutation])
 
   const commitAddChild = useCallback(() => {
@@ -1508,7 +1502,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       return next
     })
     setAddingChild(null)
-    applyTreeMutation(nextRoot, '已添加子节点')
+    applyTreeMutation(nextRoot)
   }, [addingChild, parsed, applyTreeMutation])
 
   const handleExpandNestedJsonNode = useCallback(
@@ -1522,7 +1516,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           next.delete(row.id)
           return next
         })
-        applyTreeMutation(nextRoot, `已解析内嵌 JSON 节点 ${row.jsonPath}`)
+        applyTreeMutation(nextRoot)
       } catch {
         notify('内嵌 JSON 解析失败', 'error')
       }
@@ -2084,7 +2078,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                       const formatted = formatJson(text, indent)
                       if (formatted.ok) {
                         pushAndSetText(formatted.text, true)
-                        notify('已粘贴并自动格式化', 'success')
                         return true
                       }
                       const repaired = repairRelaxedJson(text, indent)
@@ -2316,13 +2309,19 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                         size="xs"
                         variant="secondary"
                         disabled={!liveNodeExample?.ready}
-                        icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                        icon={
+                          copiedId === `example:${nodeExampleTarget.id}` ? (
+                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                          ) : (
+                            <Copy className="w-3 h-3" strokeWidth={1.75} />
+                          )
+                        }
                         onClick={() => {
                           if (!liveNodeExample?.ready) return
                           void handleCopyText(liveNodeExample.markdown, '节点示例', `example:${nodeExampleTarget.id}`)
                         }}
                       >
-                        复制示例
+                        {copiedId === `example:${nodeExampleTarget.id}` ? '已复制' : '复制示例'}
                       </Button>
                       <Button
                         size="xs"
@@ -2734,7 +2733,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                     onClick={() => {
                                       if (!parsed.ok) return
                                       const nextRoot = deleteNodeAtPath(parsed.value, row.path)
-                                      applyTreeMutation(nextRoot, `已删除节点 ${row.jsonPath}`)
+                                      applyTreeMutation(nextRoot)
                                     }}
                                     className="!w-6 !h-6 !p-0 rounded-sm flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
                                   >
@@ -2844,9 +2843,14 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                         void handleCopyText(selectedRow.jsonPath, ' JSONPath', 'inspector-path')
                       }
                       title="点击复制 JSONPath"
-                      className="font-mono text-footnote text-primary hover:text-accent truncate transition-colors"
+                      className="font-mono text-footnote text-primary hover:text-accent truncate transition-colors inline-flex items-center gap-1.5 min-w-0"
                     >
-                      {highlightMatch(selectedRow.jsonPath, deferredTreeSearch, selectedRow.isMatch)}
+                      <span className="truncate">
+                        {highlightMatch(selectedRow.jsonPath, deferredTreeSearch, selectedRow.isMatch)}
+                      </span>
+                      {copiedId === 'inspector-path' && (
+                        <span className="shrink-0 font-sans text-caption text-success font-medium">已复制</span>
+                      )}
                     </button>
                   </div>
 

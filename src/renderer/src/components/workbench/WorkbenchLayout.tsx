@@ -785,7 +785,6 @@ export function PasteClipboardButton({
           setPasted(false)
         }
       }, 1200)
-      onToast?.('已粘贴剪贴板内容', 'success')
     } catch {
       if (mountedRef.current) {
         onToast?.('读取剪贴板失败，请直接使用 Cmd/Ctrl+V 粘贴', 'error')
@@ -853,7 +852,6 @@ export function useUndoableClear(
       return
     }
     setUndoSnapshot(value)
-    onToast?.('已清空内容（可点击撤销恢复）', 'info')
     if (timerRef.current !== null) {
       window.clearTimeout(timerRef.current)
     }
@@ -873,8 +871,7 @@ export function useUndoableClear(
       window.clearTimeout(timerRef.current)
       timerRef.current = null
     }
-    onToast?.('已恢复刚刚清空的内容', 'success')
-  }, [undoSnapshot, onChange, onToast])
+  }, [undoSnapshot, onChange])
 
   const undoButton =
     undoSnapshot !== null ? (

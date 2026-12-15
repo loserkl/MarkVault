@@ -82,7 +82,6 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
       }
       setSource(text)
       setDismissedError('')
-      tool.onToast('已粘贴并自动脱敏敏感信息', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }

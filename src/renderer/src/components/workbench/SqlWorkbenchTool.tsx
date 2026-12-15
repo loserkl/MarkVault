@@ -676,7 +676,6 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
                 onClick={() => {
                   setSql(output)
                   setMode('format')
-                  tool.onToast('已回填到左侧 SQL 输入', 'info')
                 }}
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />

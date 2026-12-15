@@ -175,7 +175,6 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
         return
       }
       setSampleText(txt)
-      tool.onToast('已粘贴测试文本', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }

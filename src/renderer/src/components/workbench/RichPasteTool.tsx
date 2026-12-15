@@ -109,7 +109,6 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       const srcM = /SourceURL:(https?:\/\/[^\s]+)/i.exec(html)
       setSourceUrl(srcM ? srcM[1] : '')
       setDismissedError('')
-      tool.onToast('已捕获富文本 HTML 并转为干净 Markdown', 'success')
       return
     }
     if (plain && plain.trim()) {
@@ -133,7 +132,6 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
               const srcM = /SourceURL:(https?:\/\/[^\s]+)/i.exec(html)
               setSourceUrl(srcM ? srcM[1] : '')
               setDismissedError('')
-              tool.onToast('已读取富文本 HTML 并转换', 'success')
               return
             }
           }
@@ -148,7 +146,6 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       setRawHtml(text)
       setSourceUrl('')
       setDismissedError('')
-      tool.onToast('已读取剪贴板文本并整理', 'success')
     } catch {
       tool.onToast('读取剪贴板失败，可直接在左侧框内按 Cmd/Ctrl+V 粘贴', 'error')
     }

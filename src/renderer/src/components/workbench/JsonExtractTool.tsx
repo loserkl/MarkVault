@@ -120,7 +120,6 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
       if (paths.length > 0) {
         setQueries(paths.slice(0, 3).join('\n'))
       }
-      tool.onToast('已粘贴 JSON 并自动识别可用路径', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }
@@ -130,7 +129,6 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
     try {
       const parsed = JSON.parse(source.replace(/^\uFEFF/, ''))
       setSource(JSON.stringify(parsed, null, 2))
-      tool.onToast('已格式化 JSON 原文', 'success')
     } catch {
       tool.onToast('当前 JSON 格式有误，无法格式化', 'error')
     }

@@ -1019,7 +1019,6 @@ export function createCodeBlockCardExtension(
                 const view = getMountedEditorView(this.editor)
                 if (view) {
                   view.dispatch(tr)
-                  onToast?.('代码已格式化', 'success')
                 }
               }
               return true

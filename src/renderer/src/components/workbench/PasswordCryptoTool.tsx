@@ -166,7 +166,6 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
     try {
       const out = await encryptAesGcm(aesInput, aesPassphrase)
       setAesResult({ mode: 'encrypt', value: out, fingerprint: fp })
-      tool.onToast('已完成 AES-256-GCM 离线加密', 'success')
     } catch (err) {
       setAesResult(null)
       setError(formatWorkbenchError(err, '加密失败'))
@@ -183,7 +182,6 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
       const out = await decryptAesGcm(aesInput, aesPassphrase)
       setAesResult({ mode: 'decrypt', value: out, fingerprint: fp })
       setShowPlaintext(true)
-      tool.onToast('已完成 AES-256-GCM 解密', 'success')
     } catch (err) {
       setAesResult(null)
       setError(formatWorkbenchError(err, '解密失败（口令错误或密文损坏，已清空旧结果）'))
@@ -516,7 +514,6 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                           onClick={() => {
                             setAesInput(aesResult.value)
                             setAesResult(null)
-                            tool.onToast('已将结果回填至左侧输入区', 'info')
                           }}
                         >
                           回填左侧

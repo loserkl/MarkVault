@@ -245,15 +245,14 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     })
   }
 
-  const applyInputTransform = (fn: (s: string) => string, label: string) => {
+  const applyInputTransform = (fn: (s: string) => string, _label: string) => {
     if (!rawInput.trim()) return
     setPrevInputUndo(rawInput)
     setRawInput(fn(rawInput))
-    onToast?.(`已${label}`, 'info')
   }
 
   const copyText = useCallback(
-    async (text: string, label: string, key: string): Promise<boolean> => {
+    async (text: string, label: string, key: string, announce = false): Promise<boolean> => {
       if (!text) return false
       try {
         const ok = await copyTextToClipboard(text)
@@ -264,7 +263,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
         setCopiedKey(key)
         if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
         copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
-        onToast?.(`已复制${label}`, 'success')
+        if (announce) onToast?.(`已复制${label}`, 'success')
         return true
       } catch {
         onToast?.('复制失败', 'error')
@@ -298,7 +297,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           return
         }
       }
-      onToast?.('已从剪贴板粘贴并实时转换', 'success')
     } catch {
       onToast?.(`读取剪贴板失败，请直接在左侧按 ${formatShortcut('Mod+V')} 粘贴`, 'error')
     }
@@ -387,7 +385,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       pluginId="builtin.sql-escape"
       onPrimary={() => {
         if (!result.output) return
-        void copyText(result.output, '转换结果', 'main')
+        void copyText(result.output, '转换结果', 'main', true)
       }}
       open={open}
       title="SQL IN / 列转义工具"

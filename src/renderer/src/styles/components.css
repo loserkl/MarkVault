@@ -364,18 +364,52 @@ body.mv-modal-resizing iframe { pointer-events: none !important; }
   scale: 1.15 0.94;
 }
 
-/* Toast auto-dismiss whisper hairline (pauses smoothly on hover/focus) */
+/* Refined graphite HUD toast surface + subtle inset progress hairline */
+.mv-toast-card {
+  background: var(--mv-bg-hud);
+  color: var(--mv-text-hud);
+  box-shadow:
+    var(--mv-shadow-floating-bar),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.mv-toast-card[data-kind='error'] {
+  box-shadow:
+    var(--mv-shadow-floating-bar),
+    inset 0 0 0 1px color-mix(in srgb, #f87171 42%, rgba(255, 255, 255, 0.10)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.mv-toast-card[data-kind='warning'] {
+  box-shadow:
+    var(--mv-shadow-floating-bar),
+    inset 0 0 0 1px color-mix(in srgb, #fbbf24 36%, rgba(255, 255, 255, 0.10)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.mv-toast-icon[data-kind='success'] { color: #4ade80; }
+.mv-toast-icon[data-kind='info'] { color: #60a5fa; }
+.mv-toast-icon[data-kind='warning'] { color: #fbbf24; }
+.mv-toast-icon[data-kind='error'] { color: #f87171; }
+
+:root[data-theme='monochrome'] .mv-toast-icon {
+  color: currentColor;
+  opacity: 0.85;
+}
+
 .mv-toast-progress {
   position: absolute;
-  inset: auto 0 0;
+  inset: auto 8px 0;
   height: 1.5px;
+  border-radius: 999px;
   transform-origin: left center;
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--mv-toast-accent, var(--mv-fill-accent)) 35%, transparent),
     var(--mv-toast-accent, var(--mv-fill-accent))
   );
-  opacity: 0.72;
+  opacity: 0.58;
   pointer-events: none;
   animation: mv-toast-countdown var(--mv-toast-dur, 4000ms) linear forwards;
 }

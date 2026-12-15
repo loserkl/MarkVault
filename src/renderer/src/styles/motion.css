@@ -36,8 +36,8 @@
 @keyframes mv-toast-enter {
   from {
     opacity: 0;
-    scale: 0.93;
-    translate: 0 14px;
+    scale: 0.96;
+    translate: 0 8px;
   }
   to {
     opacity: 1;
@@ -49,8 +49,8 @@
 @keyframes mv-toast-enter-top {
   from {
     opacity: 0;
-    scale: 0.94;
-    translate: 0 -10px;
+    scale: 0.96;
+    translate: 0 -6px;
   }
   to {
     opacity: 1;
@@ -361,7 +361,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
 }
 
 .mv-toast-in {
-  animation: mv-toast-enter var(--mv-dur-base) var(--mv-ease-spring) both;
+  animation: mv-toast-enter 180ms var(--mv-ease-apple) both;
 }
 
 .mv-toast-stack[data-placement='top-center'] .mv-toast-in {

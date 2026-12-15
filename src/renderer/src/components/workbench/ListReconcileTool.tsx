@@ -103,7 +103,6 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
       if (side === 'left') setLeft(text)
       else setRight(text)
       setDismissedError('')
-      tool.onToast(`已粘贴到${side === 'left' ? '清单 A' : '清单 B'}`, 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }

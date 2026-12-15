@@ -1,9 +1,7 @@
 // 鼠标悬停或键盘聚焦提示时暂停计时，离开后继续。
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react'
-import { CloseButton } from './ControlButtons'
-import { Button } from './Button'
+import { AlertCircle, Check, Info, TriangleAlert, X } from 'lucide-react'
 import { getPref } from '../utils/prefs'
 import {
   resolveToastDurationMs,
@@ -37,10 +35,10 @@ type ShowToastFn = (input: string | ToastInput) => void
 
 const ToastContext = createContext<ShowToastFn>(() => {})
 const kinds = {
-  info: { Icon: Info, color: 'text-accent', accentVar: 'var(--mv-fill-accent)' },
-  success: { Icon: CheckCircle2, color: 'text-success', accentVar: 'var(--mv-fill-success)' },
-  warning: { Icon: TriangleAlert, color: 'text-warning', accentVar: 'var(--mv-fill-warning)' },
-  error: { Icon: AlertCircle, color: 'text-danger', accentVar: 'var(--mv-fill-danger)' }
+  info: { Icon: Info, accentVar: '#60a5fa' },
+  success: { Icon: Check, accentVar: '#4ade80' },
+  warning: { Icon: TriangleAlert, accentVar: '#fbbf24' },
+  error: { Icon: AlertCircle, accentVar: '#f87171' }
 }
 
 function Toast({
@@ -58,7 +56,9 @@ function Toast({
   const remaining = useRef(duration)
   const started = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const { Icon, color, accentVar } = kinds[item.kind ?? 'info']
+  const kind = item.kind ?? 'info'
+  const persistent = Boolean(item.action || kind === 'error' || kind === 'warning')
+  const { Icon, accentVar } = kinds[kind]
   const pause = useCallback(() => {
     if (timer.current === null) {
       return
@@ -82,7 +82,9 @@ function Toast({
 
   return (
     <div
-      role={item.kind === 'error' ? 'alert' : 'status'}
+      role={kind === 'error' ? 'alert' : 'status'}
+      data-kind={kind}
+      onClick={persistent ? undefined : () => dismiss(item.id)}
       onMouseEnter={pause}
       onMouseLeave={(event) => {
         if (!event.currentTarget.contains(document.activeElement)) {
@@ -102,24 +104,46 @@ function Toast({
           '--mv-toast-accent': accentVar
         } as React.CSSProperties
       }
-      className={`mv-toast-card titlebar-no-drag relative overflow-hidden pointer-events-auto ${
+      className={`mv-toast-card titlebar-no-drag relative overflow-hidden pointer-events-auto select-none ${
         placement === 'top-center' ? 'max-w-[min(24rem,calc(100vw-2rem))]' : 'max-w-md'
       } ${
-        compact ? 'py-1 pl-2.5 pr-1 text-caption' : 'py-1.5 pl-3 pr-1.5 text-footnote'
-      } rounded-xl mv-glass border border-separator-strong/80 text-primary flex items-center gap-2 ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
+        compact
+          ? `min-h-[28px] py-1 pl-2.5 ${persistent ? 'pr-1.5' : 'pr-3'} text-caption`
+          : `min-h-[34px] py-1.5 pl-3 ${persistent ? 'pr-2' : 'pr-3.5'} text-footnote`
+      } ${
+        persistent ? '' : 'cursor-pointer'
+      } rounded-lg font-medium tracking-[-0.005em] leading-snug flex items-center gap-2 ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
-      <Icon size={compact ? 14 : 15} strokeWidth={1.75} className={`shrink-0 ${color}`} />
+      <Icon
+        size={compact ? 13 : 14}
+        strokeWidth={kind === 'success' ? 2.4 : 2}
+        data-kind={kind}
+        className="mv-toast-icon shrink-0"
+      />
       <span className="break-words min-w-0" title={item.message}>{item.message}</span>
       {item.action && (
-        <Button size="xs" variant="plain" onClick={() => {
-          dismiss(item.id)
-          item.action?.onClick()
-        }} className="ml-1">
+        <button
+          type="button"
+          onClick={() => {
+            dismiss(item.id)
+            item.action?.onClick()
+          }}
+          className="ml-0.5 shrink-0 px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-hud-text text-caption font-medium transition-colors"
+        >
           {item.action.label}
-        </Button>
+        </button>
       )}
-      <CloseButton label="关闭通知" onClick={() => dismiss(item.id)} />
-      <span aria-hidden="true" className="mv-toast-progress" />
+      {persistent && (
+        <button
+          type="button"
+          aria-label="关闭通知"
+          onClick={() => dismiss(item.id)}
+          className="ml-0.5 shrink-0 w-5 h-5 rounded-md inline-flex items-center justify-center text-hud-text/60 hover:text-hud-text hover:bg-white/12 transition-colors"
+        >
+          <X className="w-3 h-3" strokeWidth={2} />
+        </button>
+      )}
+      {persistent && <span aria-hidden="true" className="mv-toast-progress" />}
     </div>
   )
 }

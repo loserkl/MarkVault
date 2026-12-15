@@ -67,7 +67,6 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
       }
       setSource(text)
       setSourceLabel('输入文本')
-      tool.onToast('已粘贴文本并实时统计', 'success')
     } catch {
       tool.onToast('读取剪贴板失败', 'error')
     }
