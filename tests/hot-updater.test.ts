@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import Module from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildUpdateSignaturePayload,
@@ -21,6 +23,7 @@ import {
 } from '../src/main/core/hotUpdateState'
 import { HotUpdateService, type UpdateHttpFetcher } from '../src/main/core/updateService'
 import { ConfigStore } from '../src/main/core/configStore'
+import { resolveUnpdfEntryPath } from '../src/main/core/converter'
 
 const tmpDirs: string[] = []
 
@@ -723,5 +726,67 @@ describe('ConfigStore Update Preferences', () => {
     expect(legacyStore.getUpdatePrefs()).toEqual({ autoCheckEnabled: false, customFeedUrl: '' })
 
     expect(() => store.updateUpdatePrefs({ customFeedUrl: 'file:///etc/passwd' })).toThrow(/http\/https/)
+  })
+})
+
+describe('Hot-Bundle External Dependency Safety', () => {
+  it('resolves unpdf ESM entry via explicit/NODE_PATH directories and loads extractText/getDocumentProxy', async () => {
+    const repoNodeModules = path.resolve(process.cwd(), 'node_modules')
+    const entryPath = resolveUnpdfEntryPath([repoNodeModules])
+    expect(entryPath).toBeTruthy()
+    expect(entryPath!.replace(/\\/g, '/')).toMatch(/\/unpdf\/dist\/index\.mjs$/)
+    expect(fs.existsSync(entryPath!)).toBe(true)
+
+    const mod = (await import(pathToFileURL(entryPath!).href)) as {
+      extractText?: unknown
+      getDocumentProxy?: unknown
+    }
+    expect(typeof mod.extractText).toBe('function')
+    expect(typeof mod.getDocumentProxy).toBe('function')
+  })
+
+  it('guards against unverified runtime dependencies or bare ESM external imports in hot bundles', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>
+    }
+    // Every runtime dependency externalized into app.asar MUST be explicitly handled for hot bundles
+    // (CJS via bootstrap/worker NODE_PATH + _nodeModulePaths; ESM via file:// URL fallback).
+    // Adding a brand-new dependency here requires a full installer release (bump CURRENT_RUNTIME_ABI).
+    const knownExternalDeps = new Set(['better-sqlite3', 'unpdf'])
+    const actualDeps = Object.keys(pkg.dependencies ?? {})
+    for (const dep of actualDeps) {
+      expect(
+        knownExternalDeps.has(dep),
+        `Unexpected runtime dependency "${dep}" in package.json — hot bundles cannot load new externalized packages without a full release & ABI bump`
+      ).toBe(true)
+    }
+
+    const outMainDir = path.resolve(process.cwd(), 'out/main')
+    if (fs.existsSync(outMainDir)) {
+      const builtins = new Set(Module.builtinModules.flatMap((m) => [m, `node:${m}`]))
+      builtins.add('electron')
+      const walkJs = (dir: string): string[] => {
+        const files: string[] = []
+        for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, d.name)
+          if (d.isDirectory()) files.push(...walkJs(full))
+          else if (d.name.endsWith('.js') || d.name.endsWith('.mjs')) files.push(full)
+        }
+        return files
+      }
+      for (const file of walkJs(outMainDir)) {
+        const src = fs.readFileSync(file, 'utf8')
+        const bareImports = [...src.matchAll(/(?<![.\w$])import\(\s*["']([^"']+)["']\s*\)/g)]
+          .map((m) => m[1])
+          .filter((spec) => !spec.startsWith('.') && !builtins.has(spec))
+        // Only converter's guarded primary `import('unpdf')` (which falls back to resolveUnpdfEntryPath) is allowed
+        for (const spec of bareImports) {
+          expect(
+            spec === 'unpdf' && path.basename(file).startsWith('converter'),
+            `Unguarded bare ESM import("${spec}") in ${path.relative(process.cwd(), file)} will fail with ERR_MODULE_NOT_FOUND inside hot bundles`
+          ).toBe(true)
+        }
+      }
+    }
   })
 })

@@ -6,7 +6,7 @@ import Database from 'better-sqlite3'
 import { ulid } from 'ulid'
 import { afterEach, describe, expect, it } from 'vitest'
 import { VaultDatabase, verifySqliteFile } from '../src/main/core/database'
-import { SyncWorkerClient, resolveSyncWorkerPath } from '../src/main/sync/workerClient'
+import { SyncWorkerClient, collectWorkerNodePaths, resolveSyncWorkerPath } from '../src/main/sync/workerClient'
 import { sha256String } from '../src/main/core/pathUtils'
 
 const tempDirs: string[] = []
@@ -101,5 +101,52 @@ describe('SyncWorker Offload: Non-Blocking Snapshot & Merge on 10,000 Notes', ()
     const total = (verifyConn.prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 0`).get() as { c: number }).c
     verifyConn.close()
     expect(total).toBeGreaterThanOrEqual(10_050)
+  })
+
+  it('boots SyncWorker from an isolated hot-bundle directory outside node_modules (including CJK paths)', async () => {
+    const builtWorker = resolveSyncWorkerPath()
+    expect(builtWorker, 'out/main/syncWorker.js must exist (run npm run build first)').toBeTruthy()
+    const builtMainDir = path.dirname(builtWorker!)
+    const builtChunksDir = path.join(builtMainDir, 'chunks')
+
+    // Copy syncWorker.js + chunks into a temp dir with NO ancestor node_modules and a CJK path segment
+    const root = makeTempDir('mv-hot-worker-')
+    const hotMainDir = path.join(root, '松哥的软件', 'updates', 'bundles', '0.2.6', 'main')
+    fs.mkdirSync(path.join(hotMainDir, 'chunks'), { recursive: true })
+    fs.copyFileSync(builtWorker!, path.join(hotMainDir, 'syncWorker.js'))
+    if (fs.existsSync(builtChunksDir)) {
+      for (const file of fs.readdirSync(builtChunksDir)) {
+        fs.copyFileSync(path.join(builtChunksDir, file), path.join(hotMainDir, 'chunks', file))
+      }
+    }
+
+    const db = new VaultDatabase(path.join(root, 'vault'), 'WinFriend')
+    db.close()
+    bulkInsertNotes(db.paths.workingDb, 3, '热更新本地')
+
+    const remoteDbPath = path.join(root, 'remote.sqlite')
+    fs.copyFileSync(db.paths.workingDb, remoteDbPath)
+    bulkInsertNotes(remoteDbPath, 2, '热更新远端')
+
+    const snapPath = path.join(root, 'snap.sqlite')
+    const mergedPath = path.join(root, 'merged.sqlite')
+
+    expect(collectWorkerNodePaths().some((p) => fs.existsSync(path.join(p, 'better-sqlite3')))).toBe(true)
+
+    const client = new SyncWorkerClient(path.join(hotMainDir, 'syncWorker.js'))
+    try {
+      await client.snapshot(db.paths.workingDb, snapPath)
+      const report = await client.merge({
+        localDbPath: snapPath,
+        remoteDbPath,
+        baseDbPath: null,
+        outputDbPath: mergedPath
+      })
+      expect(verifySqliteFile(snapPath, true, true).ok).toBe(true)
+      expect(verifySqliteFile(mergedPath, true, true).ok).toBe(true)
+      expect(report.insertedNotes).toBe(2)
+    } finally {
+      await client.dispose()
+    }
   })
 })

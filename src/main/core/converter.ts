@@ -8,6 +8,7 @@ import path from 'path'
 import os from 'os'
 import { Readable } from 'stream'
 import { execFile } from 'child_process'
+import { createRequire } from 'node:module'
 import { pathToFileURL } from 'url'
 import { promisify } from 'util'
 import mammoth from 'mammoth'
@@ -3237,6 +3238,67 @@ export async function importExcelOrCsvFiles(
 /**
  * Import PDF (.pdf) documents by extracting structured page text into Markdown.
  */
+/**
+ * Resolve `unpdf`'s ESM entry when running from an extracted hot-update bundle
+ * outside app.asar (Node's ESM bare-specifier resolver ignores NODE_PATH, so
+ * `import('unpdf')` throws ERR_MODULE_NOT_FOUND unless resolved to a file:// URL).
+ */
+export function resolveUnpdfEntryPath(extraSearchDirs: string[] = []): string | null {
+  const candidates: string[] = []
+  const seen = new Set<string>()
+  const addDir = (dir?: string | null): void => {
+    if (!dir) return
+    const trimmed = dir.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    candidates.push(trimmed)
+  }
+
+  for (const dir of extraSearchDirs) addDir(dir)
+  for (const dir of (process.env.NODE_PATH || '').split(path.delimiter)) addDir(dir)
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resourcesPath) {
+    addDir(path.join(resourcesPath, 'app.asar.unpacked', 'node_modules'))
+    addDir(path.join(resourcesPath, 'app.asar', 'node_modules'))
+  }
+
+  // Prefer explicit candidate dirs first when caller passed custom dirs, then CJS resolver (honors NODE_PATH)
+  for (const dir of extraSearchDirs) {
+    const trimmed = dir.trim()
+    if (!trimmed) continue
+    const entry = path.join(trimmed, 'unpdf', 'dist', 'index.mjs')
+    if (fs.existsSync(entry)) return entry
+  }
+
+  try {
+    const baseFile = typeof __filename === 'string' ? __filename : path.join(process.cwd(), 'package.json')
+    const req = createRequire(baseFile)
+    return req.resolve('unpdf')
+  } catch {
+    // fall through to explicit candidate search
+  }
+
+  for (const dir of candidates) {
+    const entry = path.join(dir, 'unpdf', 'dist', 'index.mjs')
+    if (fs.existsSync(entry)) return entry
+  }
+
+  return null
+}
+
+async function loadUnpdf(): Promise<typeof import('unpdf')> {
+  try {
+    return await import('unpdf')
+  } catch (primaryErr) {
+    const entryPath = resolveUnpdfEntryPath()
+    if (!entryPath) {
+      throw primaryErr
+    }
+    const entryUrl = pathToFileURL(entryPath).href
+    return (await import(/* @vite-ignore */ entryUrl)) as typeof import('unpdf')
+  }
+}
+
 export async function importPdfFiles(
   db: VaultDatabase,
   filePaths: string[],
@@ -3250,7 +3312,7 @@ export async function importPdfFiles(
   const total = filePaths.length
   const maybeYield = createYieldClock()
 
-  const { extractText, getDocumentProxy } = await import('unpdf')
+  const { extractText, getDocumentProxy } = await loadUnpdf()
 
   for (let i = 0; i < filePaths.length; i++) {
     const filePath = filePaths[i]

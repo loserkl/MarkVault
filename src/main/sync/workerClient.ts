@@ -1,4 +1,5 @@
 import fs from 'fs'
+import Module, { createRequire } from 'node:module'
 import path from 'path'
 import { Worker } from 'worker_threads'
 import type { MergeReport } from '../../shared/types'
@@ -18,6 +19,96 @@ export function resolveSyncWorkerPath(): string | null {
   }
   return null
 }
+
+/**
+ * Collect node_modules search directories needed by SyncWorker when running from
+ * a hot-update bundle outside app.asar (where no ancestor node_modules exists).
+ */
+export function collectWorkerNodePaths(extraPaths: string[] = []): string[] {
+  const result: string[] = []
+  const seen = new Set<string>()
+  const add = (dir?: string | null): void => {
+    if (!dir) return
+    const trimmed = dir.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    result.push(trimmed)
+  }
+
+  for (const dir of extraPaths) {
+    add(dir)
+  }
+
+  for (const dir of (process.env.NODE_PATH || '').split(path.delimiter)) {
+    add(dir)
+  }
+
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resourcesPath) {
+    const unpacked = path.join(resourcesPath, 'app.asar.unpacked', 'node_modules')
+    if (fs.existsSync(unpacked)) add(unpacked)
+    const asar = path.join(resourcesPath, 'app.asar', 'node_modules')
+    if (fs.existsSync(asar)) add(asar)
+  }
+
+  try {
+    const baseFile = typeof __filename === 'string' ? __filename : path.join(process.cwd(), 'package.json')
+    const req = createRequire(baseFile)
+    const pkgPath = req.resolve('better-sqlite3/package.json')
+    add(path.dirname(path.dirname(pkgPath)))
+  } catch {
+    // ignore if running in an environment without better-sqlite3
+  }
+
+  const globalPaths = (Module as typeof Module & { globalPaths?: string[] }).globalPaths
+  if (Array.isArray(globalPaths)) {
+    for (const dir of globalPaths) {
+      add(dir)
+    }
+  }
+
+  return result
+}
+
+/**
+ * Electron's worker_threads runtime inherits process.env.NODE_PATH but starts
+ * with Module.globalPaths = [] instead of running Module._initPaths(). When
+ * SyncWorker runs from an extracted hot-update bundle (<userData>/updates/bundles/<ver>/main/),
+ * top-level require('better-sqlite3') fails unless module lookup paths are
+ * initialized BEFORE loading syncWorker.js. Passing paths via workerData avoids
+ * any escaping issues with Windows backslashes, spaces, or non-ASCII paths.
+ */
+const SYNC_WORKER_BOOTSTRAP_SOURCE = `
+'use strict';
+const Module = require('node:module');
+const path = require('node:path');
+const { workerData } = require('node:worker_threads');
+const extraPaths = Array.isArray(workerData && workerData.nodePaths)
+  ? workerData.nodePaths.filter((p) => typeof p === 'string' && p.length > 0)
+  : [];
+if (extraPaths.length > 0) {
+  const current = (process.env.NODE_PATH || '').split(path.delimiter).filter(Boolean);
+  const merged = Array.from(new Set([...extraPaths, ...current]));
+  process.env.NODE_PATH = merged.join(path.delimiter);
+}
+if (typeof Module._initPaths === 'function') {
+  Module._initPaths();
+}
+if (extraPaths.length > 0 && typeof Module._nodeModulePaths === 'function') {
+  const origNodeModulePaths = Module._nodeModulePaths;
+  Module._nodeModulePaths = function markvaultNodeModulePaths(from) {
+    const base = origNodeModulePaths.call(this, from);
+    const merged = Array.isArray(base) ? base.slice() : [];
+    for (let i = 0; i < extraPaths.length; i++) {
+      if (!merged.includes(extraPaths[i])) {
+        merged.push(extraPaths[i]);
+      }
+    }
+    return merged;
+  };
+}
+require(workerData.scriptPath);
+`
 
 /**
  * Manages a background Node worker_threads Worker that executes heavy SQLite
@@ -94,7 +185,11 @@ export class SyncWorkerClient {
       throw new Error('SyncWorker bundle (syncWorker.js) not found')
     }
 
-    const w = new Worker(scriptPath)
+    const nodePaths = collectWorkerNodePaths()
+    const w = new Worker(SYNC_WORKER_BOOTSTRAP_SOURCE, {
+      eval: true,
+      workerData: { scriptPath, nodePaths }
+    })
     w.on('message', (msg: SyncWorkerResponse) => {
       if (this.worker !== w) return
       const entry = this.pending.get(msg.id)
