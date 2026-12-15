@@ -1,4 +1,5 @@
 import type { IpcMainInvokeEvent } from 'electron'
+import type { MemoryChange } from '../../shared/ai/assistantTasks'
 import type {
   AiActionPlan,
   AiChatMessage,
@@ -34,6 +35,9 @@ import type { AiFetchFn } from './providers/types'
 import { summarizeAiUsage } from './usageLedger'
 import {
   clearAiConversationsDb,
+  changeAiMemory,
+  listAiMemories,
+  memoryContext,
   deleteAiConversationDb,
   getAiConversationDb,
   listAiConversationsDb,
@@ -210,6 +214,14 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
   )
 
   handle('ai:detect-local', async () => detectLocalOllama(aiNetFetch))
+  handle('ai:memories', () => listAiMemories(vault.getLocalDir()))
+  handle('ai:validate-sources', (_e, ids: string[]) =>
+    Array.isArray(ids) && ids.length > 0 && ids.length <= 12 && ids.every((id) => {
+      const note = typeof id === 'string' && vault.getNote(id)
+      return Boolean(note && !note.isDeleted && !note.isLocked)
+    })
+  )
+  handle('ai:memory-change', (_e, change: MemoryChange) => changeAiMemory(vault.getLocalDir(), change))
 
   // ==================== Unified Streaming (`ai:stream-chat` + `ai:run`) ====================
   const startStreamRequest = (
@@ -226,6 +238,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       maxOutputTokens?: number
       reasoningEffort?: AiReasoningEffort
       enableTools?: boolean
+      useMemory?: boolean
     }
   ) => {
     const cfg = configStore.getAiConfig()
@@ -268,7 +281,10 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     sender.once('destroyed', abortOnSenderGone)
     sender.once('did-start-navigation', abortOnSenderGone)
 
-    const messages = mergeConfiguredSystemPrompt(params.messages, target.systemPrompt)
+    const preferences = params.surface === 'panel' && params.useMemory && !params.enableTools
+      ? memoryContext(vault.getLocalDir(), target.baseUrl)
+      : ''
+    const messages = mergeConfiguredSystemPrompt(params.messages, [target.systemPrompt, preferences].filter(Boolean).join('\n\n'))
     const startedAt = Date.now()
     let fullReasoning = ''
     let latestUsage: AiTokenUsage | undefined

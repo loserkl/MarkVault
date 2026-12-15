@@ -19,6 +19,7 @@ import {
   ArrowDownToLine,
   ArrowLeftRight,
   ArrowUp,
+  ArrowUpRight,
   AtSign,
   BellPlus,
   BookOpen,
@@ -100,6 +101,7 @@ import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import { aiClient } from '../services/ai/aiClient'
 import { resolvePanelRoute } from '../services/ai/panelRoute'
+import { ASSISTANT_TASKS, type AssistantTask } from '@shared/ai/assistantTasks'
 import { AiActionCard } from './ai/AiActionCard'
 import { AiCitationsBar } from './ai/AiCitationsBar'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
@@ -630,6 +632,8 @@ function fromStoredMessages(list: AiStoredMessage[]): UiMessage[] {
   }))
 }
 
+const AiTaskSheet = React.lazy(() => import('./ai/AiTaskSheet'))
+
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   open = true,
   note,
@@ -669,6 +673,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [pendingImage, setPendingImage] = useState<{ dataUrl: string; name: string } | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
+  const [assistantTask, setAssistantTask] = useState<AssistantTask | null>(null)
+  const closeAssistantTask = useCallback(() => setAssistantTask(null), [])
   const [slashQuery, setSlashQuery] = useState('')
   const [slashHighlightIdx, setSlashHighlightIdx] = useState(0)
   const [retryModelMenu, setRetryModelMenu] = useState<{ msgId: string; anchor: HTMLElement } | null>(null)
@@ -703,6 +709,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [conversationCreatedAt, setConversationCreatedAt] = useState<number>(() => Date.now())
   const [conversationPinned, setConversationPinned] = useState(false)
   const [conversations, setConversations] = useState<AiConversationSummary[]>([])
+  const [recentThreads, setRecentThreads] = useState<AiConversationSummary[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyScope, setHistoryScope] = useState<'note' | 'all'>(() => (note?.id ? 'note' : 'all'))
   const [historySearch, setHistorySearch] = useState('')
@@ -1062,10 +1069,31 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         query: historySearch.trim() || undefined
       })
       setConversations(list)
+      if (!historySearch.trim() && !(historyScope === 'note' && note?.id)) {
+        setRecentThreads(list.slice(0, 8))
+      } else {
+        const recent = await window.api.listAiConversations({ noteId: null })
+        setRecentThreads(recent.slice(0, 8))
+      }
     } catch {
       // ignore history read errors cleanly
     }
   }, [historyScope, historySearch, note?.id])
+
+  const liveThread = useMemo(() => {
+    if (!streamingReqId && messages.length === 0) return null
+    const firstUser = messages.find((m) => m.role === 'user')?.content?.trim() ?? ''
+    const title =
+      conversationTitle ||
+      (firstUser ? firstUser.replace(/\s+/g, ' ').slice(0, 28) : '正在进行的对话')
+    return {
+      id: activeConversationId,
+      title,
+      streaming: Boolean(streamingReqId),
+      messageCount: messages.length,
+      model: sessionModel || aiConfig?.model
+    }
+  }, [activeConversationId, aiConfig?.model, conversationTitle, messages, sessionModel, streamingReqId])
 
   useEffect(() => {
     if (!isPanelVisible) return
@@ -1890,6 +1918,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           requestId: reqId,
           messages: assembledPayload,
           ...route.request,
+          useMemory: taskKind === 'chat' && !options?.isolateHistory && !options?.materialOverride &&
+            !isIncognitoNote && !effectiveImageDataUrl && !useKbRetrieval && !route.request.enableTools,
           temperature: sessionTempOverride,
           reasoningEffort,
           surface: 'panel'
@@ -1914,6 +1944,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       activeSelection,
       agentModeEnabled,
       aiConfig,
+      isIncognitoNote,
       getCursorContext,
       includeNoteContext,
       isNoteLocked,
@@ -2649,52 +2680,68 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       <div className={isWide ? 'max-w-3xl mx-auto space-y-6 min-h-full flex flex-col' : 'space-y-5 min-h-full flex flex-col'}>
         {messages.length === 0 ? (
           isConfigured ? (
-            <div className="my-auto py-6 space-y-4 mv-view-enter">
-              <div className="text-center space-y-1.5 px-2">
-                <div className="w-9 h-9 mx-auto rounded-xl border border-separator bg-window flex items-center justify-center shadow-xs">
-                  <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
+            <div className="my-auto py-6 space-y-5 mv-view-enter">
+              <div className="text-center space-y-2 px-2">
+                <div className="w-10 h-10 mx-auto rounded-xl bg-subtle/80 flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-primary" strokeWidth={1.75} />
                 </div>
-                <div className="text-body font-semibold text-primary">有什么可以帮你？</div>
+                <div className="text-callout font-semibold tracking-[-0.01em] text-primary">
+                  有什么可以帮你？
+                </div>
                 <p className="text-caption text-tertiary leading-relaxed">
                   拖入笔记、粘贴截图，或敲 / 指令 · @ 引用
                 </p>
               </div>
 
-              {/* Clean, compact 6 quick actions (zero verbose card wall) */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {/* Codex-style calm matte action rows */}
+              <div className="space-y-1.5">
                 {QUICK_RECIPES.filter((r) =>
-                  ['polish', 'summary', 'mermaid', 'mindmap', 'review', 'tasks'].includes(r.id)
+                  ['polish', 'summary', 'mermaid', 'tasks'].includes(r.id)
                 ).map((recipe) => {
                   const Icon = recipe.icon
                   return (
-                    <FilterChip
+                    <button
                       key={recipe.id}
                       type="button"
-                      active={false}
+                      data-composite-row
                       disabled={isNoteLocked}
                       title={previewForTask(recipe.taskKind)?.badge.label}
                       onClick={() => handleRecipeClick(recipe)}
+                      className="group mv-codex-starter w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-left disabled:opacity-50"
                     >
-                      <Icon className="w-3 h-3 text-secondary" strokeWidth={1.75} />
-                      <span>{recipe.label}</span>
-                    </FilterChip>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                        <span className="text-footnote font-medium text-primary truncate">
+                          {recipe.label}
+                        </span>
+                        <span className="text-caption text-tertiary truncate">
+                          {recipe.subtitle}
+                        </span>
+                      </span>
+                      <ArrowUpRight
+                        className="w-3.5 h-3.5 text-tertiary opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                        strokeWidth={1.75}
+                      />
+                    </button>
                   )
                 })}
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="plain"
-                  onClick={() => setMoreRecipesOpen((v) => !v)}
-                  icon={
-                    moreRecipesOpen ? (
-                      <ChevronUp className="w-3 h-3" strokeWidth={1.75} />
-                    ) : (
-                      <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
-                    )
-                  }
-                >
-                  {moreRecipesOpen ? '收起' : '更多'}
-                </Button>
+                <div className="flex justify-center pt-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="plain"
+                    onClick={() => setMoreRecipesOpen((v) => !v)}
+                    icon={
+                      moreRecipesOpen ? (
+                        <ChevronUp className="w-3 h-3" strokeWidth={1.75} />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
+                      )
+                    }
+                  >
+                    {moreRecipesOpen ? '收起技能' : '更多写作技能'}
+                  </Button>
+                </div>
               </div>
 
               {moreRecipesOpen && (
@@ -2893,7 +2940,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle/90 border border-hairline text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                      <div className="max-w-[88%] px-3.5 py-2 rounded-xl rounded-br-sm bg-subtle/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
                         {msg.content}
                       </div>
                       {!streamingReqId && (
@@ -3198,9 +3245,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     )}
                     {canInsert && (
                       <Button
-                        variant="secondary"
+                        variant="plain"
                         size="xs"
                         type="button"
+                        className="text-primary font-medium"
                         onClick={() => onInsertToNote(msg.content)}
                       >
                         <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
@@ -3330,16 +3378,18 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     })
                     if (followUps.length === 0) return null
                     return (
-                      <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                      <div className="flex items-center flex-wrap gap-1.5 pt-1">
                         {followUps.map((f) => (
-                          <FilterChip
+                          <button
                             key={f.id}
                             type="button"
+                            data-composite-row
                             onClick={() => void sendPrompt(f.prompt, { promptLabel: f.label })}
+                            className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
                           >
-                            <Sparkles className="w-2.5 h-2.5 text-accent shrink-0" strokeWidth={2} />
+                            <ArrowUpRight className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
                             <span>{f.label}</span>
-                          </FilterChip>
+                          </button>
                         ))}
                       </div>
                     )
@@ -3355,6 +3405,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const slashCandidates = useMemo(() => {
     const q = slashQuery.trim().toLowerCase()
     const items: Array<{ id: string; label: string; hint: string; run: () => void }> = []
+    for (const task of ASSISTANT_TASKS) {
+      items.push({ ...task, run: () => setAssistantTask(task.id) })
+    }
     if (referencedNotes.length >= 1) {
       items.push({
         id: 'compare-notes',
@@ -3432,10 +3485,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const renderComposerDock = (isWide: boolean) => (
     <div
       className={`${
-        isWide ? 'px-6 py-3.5' : 'p-3'
-      } border-t border-separator/80 bg-sidebar/90 shrink-0 space-y-2`}
+        isWide ? 'px-6 pb-4 pt-2' : 'px-3 pb-2.5 pt-1.5'
+      } mv-codex-dock shrink-0 space-y-1.5`}
     >
-      <div className={isWide ? 'max-w-3xl mx-auto space-y-2' : 'space-y-2'}>
+      <div className={isWide ? 'max-w-3xl mx-auto space-y-1.5' : 'space-y-1.5'}>
         {/* Floating / Slash Command Palette right above the Agent Composer */}
         {slashMenuOpen && (
           <div className="rounded-xl border border-separator bg-window p-1.5 space-y-0.5 shadow-popover mv-animate-in">
@@ -3546,12 +3599,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         )}
 
-        {/* Unified Agent Composer Box: Context Pills + Textarea + Minimal Tool Strip */}
+        {/* Floating Codex Composer Card: Context Pills + Textarea + Minimal Tool Strip */}
         <div
-          className={`rounded-xl bg-window border transition-[color,background-color,border-color,box-shadow] p-2.5 space-y-2 shadow-xs ${
+          className={`rounded-xl px-3.5 pt-3 pb-2.5 space-y-2 ${
             isDragOverNote
-              ? 'border-accent ring-2 ring-accent/20 bg-accent-soft/20'
-              : 'border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15'
+              ? 'bg-accent-soft/20 border border-accent ring-2 ring-accent/20'
+              : 'mv-codex-composer'
           }`}
         >
           {/* Context Pills inside Composer (Current Note + Dragged / @-Referenced Notes + Attached Image) */}
@@ -3817,17 +3870,24 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </div>
 
             {streamingReqId ? (
-              <Button variant="danger" size="sm" type="button" onClick={handleStop}>
+              <Button
+                variant="danger"
+                size="xs"
+                type="button"
+                aria-label="停止生成"
+                className="mv-codex-send-btn"
+                onClick={handleStop}
+              >
                 <Square className="w-3 h-3 fill-current" strokeWidth={2} />
-                <span>停止</span>
               </Button>
             ) : (
               <Button
                 variant="primary"
-                size="sm"
+                size="xs"
                 type="button"
                 disabled={(!input.trim() && !pendingImage) || isNoteLocked}
                 aria-label="发送给 AI"
+                className="mv-codex-send-btn"
                 onClick={() => void sendPrompt(input)}
               >
                 <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
@@ -3878,7 +3938,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         onDragOver={handlePanelDragOver}
         onDragLeave={handlePanelDragLeave}
         onDrop={handlePanelDrop}
-        className="relative h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none"
+        className="relative h-full w-full min-w-0 bg-window flex flex-col select-none"
       >
         {isDragOverNote && (
           <div className="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
@@ -3888,7 +3948,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         )}
         {/* Minimal Single Top Bar */}
-        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-separator/60 px-2.5">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-hairline bg-window px-3">
           <div className="min-w-0 flex-1">
             <AiModelSwitcher
               aiConfig={aiConfig}
@@ -3948,6 +4008,75 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
 
+        {/* Persistent Active Conversations Strip */}
+        {!historyOpen && (liveThread || recentThreads.length > 0) && (
+          <div className="h-9 px-2.5 border-b border-hairline bg-window flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-composite-row
+              onClick={() => {
+                setHistoryOpen(true)
+                void refreshConversations()
+              }}
+              title="查看全部正在对话与历史线程"
+              className="px-1.5 py-0.5 rounded-md text-micro font-medium text-tertiary hover:text-primary hover:bg-subtle/70 shrink-0 transition-colors"
+            >
+              正在对话
+            </button>
+            <div className="mv-codex-thread-strip flex-1 min-w-0 flex items-center gap-1 overflow-x-auto">
+              {liveThread && !liveThread.id && (
+                <button
+                  type="button"
+                  data-composite-row
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-subtle text-primary font-medium text-caption shrink-0 max-w-[140px]"
+                  title={liveThread.title}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      liveThread.streaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
+                    }`}
+                  />
+                  <span className="truncate">{liveThread.title}</span>
+                </button>
+              )}
+              {recentThreads.slice(0, 6).map((item) => {
+                const isActive = item.id === activeConversationId
+                const isLiveStreaming = Boolean(isActive && streamingReqId)
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-composite-row
+                    onClick={() => {
+                      if (!isActive) void handleSelectConversation(item.id)
+                    }}
+                    title={`${item.title} · ${item.messageCount} 条`}
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-caption shrink-0 max-w-[140px] transition-colors ${
+                      isActive
+                        ? 'bg-subtle text-primary font-medium'
+                        : 'text-secondary hover:bg-subtle/60 hover:text-primary'
+                    }`}
+                  >
+                    {(isLiveStreaming || isActive) && (
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          isLiveStreaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
+                        }`}
+                      />
+                    )}
+                    <span className="truncate">{item.title}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <IconButton size="xs" label="新建线程" onClick={handleNewChat}>
+              <Plus className="w-3 h-3" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        )}
+
         {/* History Drawer View OR Live Conversation Workspace */}
         {historyOpen ? (
           <div className="flex-1 min-h-0 bg-window">
@@ -3955,12 +4084,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               compact
               conversations={conversations}
               activeConversationId={activeConversationId}
+              liveThread={liveThread}
               currentNoteId={note?.id ?? null}
               scope={historyScope}
               search={historySearch}
               onScopeChange={setHistoryScope}
               onSearchChange={setHistorySearch}
               onSelect={(id) => void handleSelectConversation(id)}
+              onReturnLive={() => setHistoryOpen(false)}
               onNewChat={handleNewChat}
               onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
               onRename={(id, title) => void handleRenameConversation(id, title)}
@@ -4027,10 +4158,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       >
         <div className="flex h-full min-h-0 overflow-hidden bg-window">
           {wideSidebarOpen && (
-            <div className="w-64 shrink-0 border-r border-separator bg-sidebar/60 min-h-0 flex flex-col">
+            <div className="w-60 shrink-0 border-r border-hairline bg-chrome/50 min-h-0 flex flex-col">
               <AiHistoryList
                 conversations={conversations}
                 activeConversationId={activeConversationId}
+                liveThread={liveThread}
                 currentNoteId={note?.id ?? null}
                 scope={historyScope}
                 search={historySearch}
@@ -4064,6 +4196,23 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
       </Sheet>
+
+      {assistantTask && !isNoteLocked && (
+        <React.Suspense fallback={null}>
+          <AiTaskSheet
+            task={assistantTask}
+            config={aiConfig}
+            profileId={sessionProfileId ?? undefined}
+            model={sessionModel ?? undefined}
+            source={isIncognitoNote ? '' : activeSelection?.text || note?.contentMd || ''}
+            onClose={closeAssistantTask}
+            onOpenSettings={onOpenSettings}
+            onSelect={onSelectNote}
+            onCreate={onCreateNoteFromAi}
+            onToast={onToast}
+          />
+        </React.Suspense>
+      )}
 
       <input
         ref={imageInputRef}

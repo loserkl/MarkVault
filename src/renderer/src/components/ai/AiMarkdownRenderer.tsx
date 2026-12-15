@@ -560,32 +560,30 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
     return (
       <div className="space-y-2.5 select-text">
         {parsed.reasoning && (
-          <div className="rounded-xl border border-hairline bg-subtle/70 overflow-hidden">
-            <div className="flex items-center justify-between gap-1 pr-1.5">
+          <div className="space-y-1">
+            <div className="group flex items-center justify-between gap-1">
               <button
                 type="button"
                 data-composite-row
                 onClick={() => setThinkExpanded(!effectiveThinkOpen)}
-                className="flex-1 min-w-0 px-2.5 py-1.5 flex items-center justify-between gap-2 text-caption text-secondary hover:text-primary transition-[color,background-color]"
+                className="flex-1 min-w-0 py-0.5 flex items-center gap-1.5 text-caption text-tertiary hover:text-primary transition-colors"
               >
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <Brain className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
-                  <span className="font-medium truncate">
-                    {parsed.thinkingInProgress
-                      ? `正在深度思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}…`
-                      : `深度思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}（${parsed.reasoning.length.toLocaleString()} 字）`}
-                  </span>
-                  {parsed.thinkingInProgress && (
-                    <span
-                      aria-hidden="true"
-                      className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
-                    />
-                  )}
+                <Brain className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                <span className="font-medium truncate">
+                  {parsed.thinkingInProgress
+                    ? `正在深度思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}…`
+                    : `思考了 ${thinkSecLabel || '片刻'} · ${parsed.reasoning.length.toLocaleString()} 字`}
                 </span>
+                {parsed.thinkingInProgress && (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                  />
+                )}
                 {effectiveThinkOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  <ChevronDown className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
                 ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  <ChevronRight className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
                 )}
               </button>
               {!parsed.thinkingInProgress && (
@@ -602,7 +600,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
                       window.setTimeout(() => setCopiedThink(false), 1400)
                     })
                   }}
-                  className="p-1 text-tertiary hover:text-primary shrink-0"
+                  className="p-1 rounded-md text-tertiary hover:text-primary opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-[opacity,color] shrink-0"
                 >
                   {copiedThink ? (
                     <Check className="w-3 h-3 text-success" strokeWidth={2} />
@@ -613,7 +611,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
               )}
             </div>
             {effectiveThinkOpen && (
-              <div className="px-3 py-2 border-t border-hairline text-caption text-secondary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans border-l-2 border-l-accent/40 ml-2 my-1">
+              <div className="border-l-2 border-separator/80 pl-3 ml-1.5 py-0.5 text-caption text-tertiary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans">
                 {parsed.reasoning}
               </div>
             )}

@@ -6812,6 +6812,52 @@ function registerIpcHandlers(): void {
   const aiNetFetch = (input: string, init?: RequestInit): Promise<Response> =>
     guardedAiFetch(input, init)
 
+  handle('ai:organize', async () => {
+    const db = activeDb
+    if (!db || db.isClosed()) throw new Error('请先打开笔记库')
+    const { organizeKnowledge } = await import('../shared/ai/organize')
+    const { createHash } = await import('node:crypto')
+    if (activeDb !== db || db.isClosed()) throw new Error('笔记库已切换')
+    const notes = db.listNotes({}).filter((n) => !n.isLocked && !n.isDeleted)
+    // Only notes of the same word count can have identical bodies. Never send bodies to the renderer.
+    const counts = new Map<number, number>()
+    for (const note of notes) counts.set(note.wordCount, (counts.get(note.wordCount) ?? 0) + 1)
+    const hashes = new Map<string, string>()
+    let lastYield = Date.now()
+    for (const n of notes) {
+      if ((counts.get(n.wordCount) ?? 0) < 2) continue
+      const body = db.getUnlockedNoteContent(n.id)?.contentMd.trim()
+      if (body) hashes.set(n.id, createHash('sha256').update(body).digest('hex'))
+      if (Date.now() - lastYield >= 10) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        if (activeDb !== db || db.isClosed()) throw new Error('笔记库已切换')
+        lastYield = Date.now()
+      }
+    }
+    const allowed = new Set(db.listUnlockedNoteIds())
+    return organizeKnowledge(notes.filter((n) => allowed.has(n.id)), db.listFolders(), hashes)
+  })
+
+  // Only native directory selections are accepted. Paths stay in the main process.
+  let gitSelection: { vault: string; senderId: number; roots: string[] } | null = null
+  handle('ai:git-digest', async (event, period: import('../shared/ai/gitDigest').GitDigestPeriod, choose = false) => {
+    const vault = activeDb?.paths.localDir
+    if (!vault || activeDb?.isClosed()) throw new Error('请先打开笔记库')
+    const senderId = event.sender.id
+    if (choose || !gitSelection || gitSelection.vault !== vault || gitSelection.senderId !== senderId) {
+      const selected = await showOpenDialogSafe(event.sender, {
+        title: '选择 Git 仓库或项目目录（可多选）',
+        properties: ['openDirectory', 'multiSelections']
+      })
+      if (selected.canceled || !selected.filePaths.length || activeDb?.paths.localDir !== vault) return null
+      gitSelection = { vault, senderId, roots: selected.filePaths }
+    }
+    const roots = gitSelection.roots
+    const { collectGitDigest } = await import('./ai/gitDigest')
+    const result = await collectGitDigest(roots, period)
+    return activeDb?.paths.localDir === vault ? result : null
+  })
+
   aiRuntime = registerAiIpcHandlers({
     handle,
     configStore,

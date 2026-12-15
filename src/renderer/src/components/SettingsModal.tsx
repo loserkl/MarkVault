@@ -3040,10 +3040,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             return (
                               <div
                                 key={prof.id}
-                                className={`inline-flex items-center gap-1 rounded-lg border pl-2 pr-1 py-0.5 text-caption transition-[color,background-color,border-color] ${
+                                className={`group inline-flex items-center gap-1 rounded-lg border pl-2 pr-1 py-0.5 text-caption transition-[color,background-color,border-color] ${
                                   isSelected
-                                    ? 'bg-accent-soft/70 border-accent/60 text-primary font-medium'
-                                    : 'bg-window hover:bg-subtle border-separator text-secondary'
+                                    ? 'bg-window border-separator-strong shadow-xs text-primary font-medium'
+                                    : 'bg-window/75 hover:bg-window border-hairline text-secondary hover:text-primary'
                                 }`}
                               >
                                 <button
@@ -3077,13 +3077,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   </Button>
                                 )}
                                 {(savedAiCfg?.profiles?.length ?? 0) > 1 && (
-                                  <IconButton
-                                    size="xs"
-                                    label={`删除档案「${prof.name}」`}
-                                    onClick={() => void handleDeleteAiProfile(prof)}
-                                  >
-                                    <Trash2 className="w-3 h-3 text-danger" strokeWidth={1.75} />
-                                  </IconButton>
+                                  <span className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                    <IconButton
+                                      size="xs"
+                                      label={`删除档案「${prof.name}」`}
+                                      onClick={() => void handleDeleteAiProfile(prof)}
+                                    >
+                                      <Trash2 className="w-3 h-3 text-tertiary hover:text-danger" strokeWidth={1.75} />
+                                    </IconButton>
+                                  </span>
                                 )}
                               </div>
                             )
@@ -3133,7 +3135,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   className={`px-2.5 py-1 rounded-lg border text-caption font-medium transition-[color,background-color,border-color,transform] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
                                     selected
                                       ? 'bg-ink text-on-ink border-ink shadow-xs'
-                                      : 'bg-window hover:bg-subtle border-separator text-secondary hover:text-primary'
+                                      : 'bg-subtle/60 hover:bg-subtle border-transparent text-secondary hover:text-primary'
                                   }`}
                                 >
                                   {preset.label}
@@ -3317,8 +3319,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         key={modelId}
                                         className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg border text-caption transition-[color,background-color,border-color] ${
                                           active
-                                            ? 'bg-accent-soft border-accent/60 text-primary font-medium'
-                                            : 'bg-window border-separator text-secondary hover:text-primary hover:bg-subtle'
+                                            ? 'bg-window border-accent/60 shadow-xs text-primary font-medium'
+                                            : 'bg-subtle/50 border-transparent text-secondary hover:text-primary hover:bg-subtle'
                                         }`}
                                       >
                                         <button

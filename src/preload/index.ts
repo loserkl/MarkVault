@@ -3,6 +3,9 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { AiMemory, MemoryChange } from '../shared/ai/assistantTasks'
+import type { GitDigest, GitDigestPeriod } from '../shared/ai/gitDigest'
+import type { OrganizationReport } from '../shared/ai/organize'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
@@ -650,6 +653,12 @@ export const api = {
 
   // Universal AI Assistant (Multi-Profile OpenAI / Responses / Claude / Ollama + Local History)
   getAiConfig: (): Promise<AiConfig> => ipcRenderer.invoke('ai:get-config'),
+  listAiMemories: (): Promise<AiMemory[]> => ipcRenderer.invoke('ai:memories'),
+  organizeAiNotes: (): Promise<OrganizationReport> => ipcRenderer.invoke('ai:organize'),
+  validateAiSources: (ids: string[]): Promise<boolean> => ipcRenderer.invoke('ai:validate-sources', ids),
+  changeAiMemory: (change: MemoryChange): Promise<AiMemory[]> => ipcRenderer.invoke('ai:memory-change', change),
+  collectGitDigest: (period: GitDigestPeriod, chooseFolders = false): Promise<GitDigest | null> =>
+    ipcRenderer.invoke('ai:git-digest', period, chooseFolders),
   updateAiConfig: (patch: AiConfigUpdate): Promise<AiConfig> =>
     ipcRenderer.invoke('ai:update-config', patch),
   upsertAiProfile: (input: AiProfileInput): Promise<AiConfig> =>
@@ -689,6 +698,7 @@ export const api = {
   }): Promise<{ started: boolean; model?: string; profileId?: string }> =>
     ipcRenderer.invoke('ai:stream-chat', params),
   runAiStream: (params: {
+    useMemory?: boolean
     requestId: string
     messages: AiChatMessage[]
     temperature?: number

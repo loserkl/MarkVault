@@ -1589,8 +1589,9 @@
 
 /* ==================== AI Assistant Rich Markdown Presentation ==================== */
 .mv-ai-markdown.markdown-preview {
-  font-size: 13.5px;
-  line-height: 1.7;
+  font-size: 13.75px;
+  line-height: 1.72;
+  letter-spacing: -0.004em;
   padding: 0;
   max-width: none;
 }
@@ -1670,9 +1671,39 @@
   gap: 8px;
   padding: 6px 11px;
   border-bottom: 1px solid var(--mv-hairline);
-  background: var(--mv-bg-subtle);
+  background: rgba(15, 23, 42, 0.024);
   font-size: 11px;
   color: var(--mv-text-tertiary);
+}
+
+.dark .mv-ai-markdown.markdown-preview .mv-ai-block-bar {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.mv-ai-markdown.markdown-preview .code-copy-btn {
+  background: transparent;
+  border-color: transparent;
+  color: var(--mv-text-tertiary);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.mv-ai-markdown.markdown-preview .code-copy-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: transparent;
+  color: var(--mv-text-primary);
+}
+
+.dark .mv-ai-markdown.markdown-preview .code-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--mv-text-primary);
+}
+
+.mv-ai-markdown.markdown-preview .code-copy-btn.copied {
+  color: var(--mv-text-success);
+  background: transparent;
 }
 
 .mv-ai-lightbox-mermaid svg {
@@ -1744,4 +1775,100 @@
   border: none;
   border-radius: 0;
   background: transparent;
+}
+
+/* ==================== Codex / Craft Surface Primitives ==================== */
+.mv-codex-dock {
+  background: linear-gradient(to bottom, transparent 0%, var(--mv-bg-window) 24%);
+}
+
+.mv-codex-composer {
+  background: var(--mv-bg-window);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  box-shadow:
+    0 2px 10px -2px rgba(15, 23, 42, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+  transition:
+    border-color 140ms ease,
+    box-shadow 180ms ease,
+    background-color 140ms ease;
+}
+
+.mv-codex-composer:focus-within {
+  border-color: rgba(15, 23, 42, 0.22);
+  box-shadow:
+    0 6px 20px -4px rgba(15, 23, 42, 0.10),
+    0 2px 6px -2px rgba(15, 23, 42, 0.04);
+}
+
+.dark .mv-codex-composer {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.45);
+}
+
+.dark .mv-codex-composer:focus-within {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.55);
+}
+
+.mv-codex-canvas {
+  background: #f6f7f9;
+}
+
+.dark .mv-codex-canvas {
+  background: #141417;
+}
+
+.mv-codex-stage {
+  background: var(--mv-bg-window);
+  border: 1px solid var(--mv-hairline);
+  box-shadow:
+    0 2px 12px -2px rgba(15, 23, 42, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.dark .mv-codex-stage {
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.45);
+}
+
+.mv-codex-starter {
+  background: rgba(15, 23, 42, 0.028);
+  border: 1px solid transparent;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 160ms ease,
+    transform 120ms ease;
+}
+
+.mv-codex-starter:hover:not(:disabled) {
+  background: var(--mv-bg-window);
+  border-color: var(--mv-separator);
+  box-shadow: 0 3px 10px -3px rgba(15, 23, 42, 0.07);
+}
+
+.dark .mv-codex-starter {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dark .mv-codex-starter:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.mv-codex-send-btn {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+}
+
+.mv-codex-thread-strip {
+  scrollbar-width: none;
+}
+
+.mv-codex-thread-strip::-webkit-scrollbar {
+  display: none;
 }

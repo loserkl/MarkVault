@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowUp,
+  ArrowUpRight,
   Braces,
   Check,
   ChevronDown,
@@ -12,7 +14,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Send,
   ShieldCheck,
   Sparkles,
   Square,
@@ -40,12 +41,19 @@ import {
 } from '@shared/ai/aiPluginRuntime'
 import { useOfflineAppBridge } from '../../hooks/useOfflineAppBridge'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
+import {
+  checkPluginDraft,
+  generatePluginSample,
+  pluginRepairPrompt,
+  type PluginCheckReport
+} from '../../services/ai/pluginSelfCheck'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { executeSandboxedScriptPlugin } from '../../utils/pluginRuntime'
 import {
   Button,
   DropdownSelect,
   FilterChip,
+  IconButton,
   MenuItem,
   Popover,
   PortalMenu,
@@ -69,6 +77,39 @@ interface BuilderTurn {
   parsedDraft?: AiGeneratedExtensionDraft
   parseError?: string
   truncated?: boolean
+}
+
+interface BuilderThread {
+  id: string
+  title: string
+  mode: BuilderGoalMode
+  updatedAt: number
+  turns: BuilderTurn[]
+  draft: AiGeneratedExtensionDraft | null
+}
+
+const BUILDER_THREADS_KEY = 'mv:ai-builder-threads:v1'
+
+function loadBuilderThreads(): BuilderThread[] {
+  try {
+    const raw = localStorage.getItem(BUILDER_THREADS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((t): t is BuilderThread => Boolean(t && typeof t.id === 'string' && Array.isArray(t.turns)))
+      .slice(0, 8)
+  } catch {
+    return []
+  }
+}
+
+function saveBuilderThreads(list: BuilderThread[]): void {
+  try {
+    localStorage.setItem(BUILDER_THREADS_KEY, JSON.stringify(list.slice(0, 8)))
+  } catch {
+    // Ignore storage quota cleanly
+  }
 }
 
 interface AiPluginBuilderPanelProps {
@@ -190,6 +231,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [draft, setDraft] = useState<AiGeneratedExtensionDraft | null>(() =>
     editingManifest ? buildDraftFromExisting(editingManifest, editingHtmlSource) : null
   )
+  const [builderThreads, setBuilderThreads] = useState<BuilderThread[]>(() => loadBuilderThreads())
+  const [activeThreadId, setActiveThreadId] = useState<string>(
+    () => `bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+  )
   const [previewTab, setPreviewTab] = useState<'try' | 'config'>('try')
   const [installing, setInstalling] = useState(false)
   const [installedId, setInstalledId] = useState<string | null>(null)
@@ -208,6 +253,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [testOutput, setTestOutput] = useState('')
   const [testRunning, setTestRunning] = useState(false)
   const [testError, setTestError] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [checkReport, setCheckReport] = useState<PluginCheckReport | null>(null)
+  const checkRef = useRef<AbortController | null>(null)
   const [iframeRefreshKey, setIframeRefreshKey] = useState(0)
   const [previewFrameUrl, setPreviewFrameUrl] = useState('')
 
@@ -298,6 +346,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   }, [editingHtmlSource, editingManifest])
 
   useEffect(() => {
+    setCheckReport(null)
+    setChecking(false)
     if (!draft) return
     setTestInput(draft.manifest.sampleInput ?? '')
     const initFields: Record<string, string | boolean> = {}
@@ -309,6 +359,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setTestOutput('')
     setTestError('')
     setIframeRefreshKey((k) => k + 1)
+    return () => {
+      checkRef.current?.abort()
+      checkRef.current = null
+    }
   }, [draft])
 
   useEffect(() => {
@@ -459,7 +513,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   )
 
   const sendMessage = useCallback(
-    (rawText: string, explicitMode?: BuilderGoalMode) => {
+    (rawText: string, explicitMode?: BuilderGoalMode | 'repair') => {
       const prompt = rawText.trim()
       if (!prompt || streaming) return
       if (!configured) {
@@ -471,7 +525,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       const mode = explicitMode ?? goalMode
       setBuilderError('')
       setInstalledId(null)
-      setComposer('')
+      if (mode !== 'repair') setComposer('')
       setStreaming(true)
       setStreamingPreviewText('')
       setStreamingCodeBytes(0)
@@ -486,9 +540,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       const nextTurns = [...turns, userTurn]
       setTurns(nextTurns)
 
-      const messages: AiChatMessage[] = [
-        { role: 'system', content: AI_EXTENSION_BUILDER_SYSTEM_PROMPT }
-      ]
+      const systemPrompt = mode === 'repair' && draft?.extensionKind === 'script'
+        ? '你是 MarkVault 脚本维护助手。仅修复沙箱内的文本处理脚本，输出完整的 kind 为 script 的 JSON，不访问外部服务。'
+        : AI_EXTENSION_BUILDER_SYSTEM_PROMPT
+      const messages: AiChatMessage[] = [{ role: 'system', content: systemPrompt }]
 
       if (draft) {
         const snapshotMeta = JSON.stringify(
@@ -510,17 +565,22 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         const htmlBlock = draft.htmlSource
           ? `\n\n当前扩展 HTML 源码：\n\`\`\`html\n${draft.htmlSource.slice(0, 28000)}\n\`\`\``
           : ''
-        messages.push({
-          role: 'system',
-          content: `当前已有 AI 扩展插件草稿，请在此基础上按用户的新要求升级，保持代码精炼（复用内置 .mv-* 类名，不要写冗长重复 CSS）并确保完整闭合 </html>：\n\`\`\`json\n${snapshotMeta}\n\`\`\`${htmlBlock}`
-        })
+        const snapshot = `\`\`\`json\n${snapshotMeta}\n\`\`\`${htmlBlock}`
+        if (mode === 'repair') {
+          messages.push({ role: 'user', content: `待修复的插件草稿\n${snapshot}` })
+        } else {
+          messages.push({
+            role: 'system',
+            content: `当前已有 AI 扩展插件草稿，请在此基础上按用户的新要求升级，保持代码精炼（复用内置 .mv-* 类名，不要写冗长重复 CSS）并确保完整闭合 </html>：\n${snapshot}`
+          })
+        }
       }
 
-      const recent = nextTurns.slice(-6)
+      const recent = mode === 'repair' ? [userTurn] : nextTurns.slice(-6)
       for (let i = 0; i < recent.length; i++) {
         const t = recent[i]
         if (!t.rawContent) continue
-        if (i === recent.length - 1 && t.role === 'user') {
+        if (mode !== 'repair' && i === recent.length - 1 && t.role === 'user') {
           const modeHint =
             mode === 'offline'
               ? '\n\n（请生成 kind: "html-app" 的本地交互工具扩展：复用内置 .mv-app / .mv-toolbar / .mv-split / .mv-pane / .mv-btn / .mv-editor / .mv-status 类名，纯白精致、自带示例数据、接入 window.MarkVault.copy / insertToNote，保持代码精炼完整闭合。）'
@@ -538,6 +598,36 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     },
     [configured, draft, goalMode, onToast, runBuilderStreamPipeline, streaming, turns]
   )
+
+  const handleSelfCheck = async () => {
+    if (!draft || checkRef.current || streaming || testRunning) return
+    const controller = new AbortController()
+    checkRef.current = controller
+    setChecking(true)
+    setCheckReport(null)
+    try {
+      const report = await checkPluginDraft(draft, controller.signal)
+      if (!controller.signal.aborted) setCheckReport(report)
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        onToast?.(err instanceof Error ? err.message : '无法完成本地自检', 'error')
+      }
+    } finally {
+      if (checkRef.current === controller) {
+        checkRef.current = null
+        setChecking(false)
+      }
+    }
+  }
+
+  const handleFillSample = () => {
+    if (!draft) return
+    const sample = generatePluginSample(draft)
+    setTestInput(sample.input)
+    setTestFields(sample.fields)
+    setTestOutput('')
+    setTestError('')
+  }
 
   const handleRunTestBench = useCallback(async () => {
     if (!draft) return
@@ -666,7 +756,43 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setBuilderError('')
     setInstalledId(null)
     setComposer('')
+    setActiveThreadId(`bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)
     onClearEditing?.()
+  }
+
+  // Persist completed studio conversations so users can jump between ongoing extension builds
+  useEffect(() => {
+    if (streaming || (turns.length === 0 && !draft)) return
+    const firstUserText = turns.find((t) => t.role === 'user')?.text?.trim() ?? ''
+    const title =
+      draft?.manifest.name ||
+      editingManifest?.name ||
+      (firstUserText ? firstUserText.replace(/\s+/g, ' ').slice(0, 24) : 'AI 扩展对话')
+    setBuilderThreads((prev) => {
+      const nextThread: BuilderThread = {
+        id: activeThreadId,
+        title,
+        mode: goalMode,
+        updatedAt: Date.now(),
+        turns: turns.slice(-12),
+        draft
+      }
+      const next = [nextThread, ...prev.filter((t) => t.id !== activeThreadId)].slice(0, 8)
+      saveBuilderThreads(next)
+      return next
+    })
+  }, [activeThreadId, draft, editingManifest?.name, goalMode, streaming, turns])
+
+  const handleSelectBuilderThread = (thread: BuilderThread) => {
+    if (streaming || thread.id === activeThreadId) return
+    onClearEditing?.()
+    setActiveThreadId(thread.id)
+    setGoalMode(thread.mode)
+    setTurns(thread.turns)
+    setDraft(thread.draft)
+    setBuilderError('')
+    setInstalledId(null)
+    setPreviewTab('try')
   }
 
   const updateDraftManifest = (patch: Partial<PluginManifest>) => {
@@ -717,8 +843,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         className="flex-1 min-h-0"
         first={
           <div className="h-full flex flex-col min-h-0 bg-window">
-            {/* Single calm header strip */}
-            <div className="shrink-0 px-4 py-2 border-b border-hairline flex items-center justify-between gap-2">
+            {/* Feather-light 1-row Studio header */}
+            <div className="shrink-0 px-4 py-2 border-b border-hairline flex items-center justify-between gap-2 bg-window">
               <SegmentedControl<BuilderGoalMode>
                 size="sm"
                 value={goalMode}
@@ -728,40 +854,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   { value: 'ai', label: 'AI 助手' }
                 ]}
               />
-              <div className="flex items-center gap-1.5 min-w-0">
-                {aiConfig && (
-                  <AiModelSwitcher
-                    aiConfig={aiConfig}
-                    isConfigured={configured}
-                    sessionProfileId={sessionModel?.profileId ?? null}
-                    sessionModel={sessionModel?.model ?? null}
-                    onSelectProfileModel={(profileId, model) =>
-                      setSessionModel({ profileId, model: model ?? '' })
-                    }
-                    onSetAsDefault={(profileId, model) => {
-                      void window.api?.setActiveAiProfile?.({ profileId, model }).then(setAiConfig)
-                    }}
-                    onOpenSettings={() => {
-                      void window.api?.openHomeWindow?.()
-                      onToast?.('请在主窗口「设置 → AI 模型」中管理模型', 'info')
-                    }}
-                  />
-                )}
-                <DropdownSelect
-                  size="xs"
-                  variant="ghost"
-                  ariaLabel="推理强度"
-                  className="w-auto min-w-[66px]"
-                  menuWidthClass="w-36"
-                  value={reasoningEffort}
-                  options={[
-                    { value: 'auto', label: '推理·自动' },
-                    { value: 'low', label: '推理·低' },
-                    { value: 'medium', label: '推理·中' },
-                    { value: 'high', label: '推理·高' }
-                  ]}
-                  onChange={(v) => setReasoningEffort(v as AiReasoningEffort)}
-                />
+              <div className="flex items-center gap-1 min-w-0">
                 {(turns.length > 0 || draft) && (
                   <Button
                     size="xs"
@@ -788,10 +881,65 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
               </div>
             </div>
 
+            {/* Persistent Studio Active Conversations Strip */}
+            {(builderThreads.length > 0 || turns.length > 0 || streaming) && (
+              <div className="h-9 px-3 border-b border-hairline bg-window flex items-center gap-1.5 shrink-0">
+                <span className="text-micro font-medium text-tertiary shrink-0">正在对话</span>
+                <div className="mv-codex-thread-strip flex-1 min-w-0 flex items-center gap-1 overflow-x-auto">
+                  {!builderThreads.some((t) => t.id === activeThreadId) && (turns.length > 0 || streaming) && (
+                    <button
+                      type="button"
+                      data-composite-row
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-subtle text-primary font-medium text-caption shrink-0 max-w-[140px]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          streaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
+                        }`}
+                      />
+                      <span className="truncate">{draft?.manifest.name || '新扩展对话'}</span>
+                    </button>
+                  )}
+                  {builderThreads.map((th) => {
+                    const isActive = th.id === activeThreadId
+                    const isLiveStreaming = Boolean(isActive && streaming)
+                    return (
+                      <button
+                        key={th.id}
+                        type="button"
+                        data-composite-row
+                        disabled={streaming && !isActive}
+                        onClick={() => handleSelectBuilderThread(th)}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-caption shrink-0 max-w-[140px] transition-colors ${
+                          isActive
+                            ? 'bg-subtle text-primary font-medium'
+                            : 'text-secondary hover:bg-subtle/60 hover:text-primary'
+                        }`}
+                      >
+                        {(isLiveStreaming || isActive) && (
+                          <span
+                            aria-hidden="true"
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isLiveStreaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
+                            }`}
+                          />
+                        )}
+                        <span className="truncate">{th.title}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <IconButton size="xs" label="新建扩展对话" onClick={handleResetBuilder}>
+                  <Plus className="w-3 h-3" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+            )}
+
             {editingManifest && (
-              <div className="shrink-0 px-4 py-1.5 border-b border-hairline bg-accent-soft/40 flex items-center justify-between gap-2 text-caption">
+              <div className="shrink-0 px-4 py-1.5 border-b border-hairline bg-subtle/60 flex items-center justify-between gap-2 text-caption">
                 <span className="text-primary truncate">
-                  升级现有插件：<strong>{editingManifest.name}</strong>
+                  迭代升级：<strong>{editingManifest.name}</strong>
                 </span>
                 <Button size="xs" variant="plain" onClick={handleResetBuilder}>
                   改为新建
@@ -802,17 +950,17 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             {/* Chat stream or focused starter list */}
             <div
               ref={chatScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-3"
+              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4"
             >
               {turns.length === 0 ? (
                 <div className="space-y-4">
                   <div className="space-y-1">
-                    <div className="text-headline font-semibold text-primary">
+                    <div className="text-headline font-semibold tracking-[-0.015em] text-primary">
                       {goalMode === 'offline'
                         ? '像 JSON 工具一样，用对话做出 AI 扩展插件'
                         : '用对话定制专属 AI 助手扩展'}
                     </div>
-                    <p className="text-caption text-secondary leading-relaxed">
+                    <p className="text-caption text-tertiary leading-relaxed">
                       {goalMode === 'offline'
                         ? 'AI 帮你写出原生交互界面与本地算法，安装后秒开运行、支持复制粘贴与一键插入笔记。'
                         : 'AI 自动生成参数表单与提示词模板，每次使用时调用模型流式处理，适合周报、翻译与审查。'}
@@ -838,14 +986,20 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                             setComposer(starter.prompt)
                           }
                         }}
-                        className="text-left rounded-xl border border-separator bg-window hover:border-accent/50 hover:bg-sidebar/40 hover:shadow-xs px-3 py-2.5 transition-[color,background-color,border-color,box-shadow] flex items-start gap-2.5"
+                        className="group mv-codex-starter text-left rounded-xl px-3 py-2.5 flex items-start gap-2.5"
                       >
-                        <div className="w-7 h-7 rounded-lg bg-accent-soft/75 text-accent flex items-center justify-center shrink-0 mt-0.5">
+                        <div className="w-7 h-7 rounded-lg bg-window text-primary border border-hairline flex items-center justify-center shrink-0 mt-0.5">
                           <PluginIcon icon={starter.icon} className="w-3.5 h-3.5" colored={false} />
                         </div>
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="text-footnote font-medium text-primary truncate">
-                            {starter.label}
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-footnote font-medium text-primary truncate">
+                              {starter.label}
+                            </span>
+                            <ArrowUpRight
+                              className="w-3 h-3 text-tertiary opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                              strokeWidth={1.75}
+                            />
                           </div>
                           <p className="text-caption text-tertiary line-clamp-2 leading-snug">
                             {starter.subtitle}
@@ -863,18 +1017,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       className={`flex ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
-                        className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-footnote leading-relaxed space-y-1.5 select-text ${
+                        className={
                           turn.role === 'user'
-                            ? 'bg-accent-soft/80 text-primary'
-                            : 'border border-separator bg-sidebar/30 text-primary'
-                        }`}
+                            ? 'max-w-[88%] rounded-xl rounded-br-sm px-3.5 py-2 bg-subtle/80 text-footnote text-primary leading-relaxed space-y-1.5 select-text'
+                            : 'max-w-[94%] border-l-2 border-separator pl-3 py-0.5 text-footnote text-primary leading-relaxed space-y-1.5 select-text'
+                        }
                       >
                         <div className="whitespace-pre-wrap break-words">{turn.text}</div>
                         {turn.parsedDraft && (
-                          <div className="flex items-center gap-1.5 pt-0.5 text-caption text-success font-medium">
+                          <div className="inline-flex items-center gap-1.5 pt-0.5 text-caption text-success font-medium">
                             <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                             <span>
-                              已更新右侧预览：{turn.parsedDraft.manifest.name}
+                              已更新右侧预览 · {turn.parsedDraft.manifest.name}
                             </span>
                           </div>
                         )}
@@ -915,9 +1069,12 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   ))}
                   {streaming && (
                     <div className="flex justify-start">
-                      <div className="max-w-[90%] rounded-xl border border-separator bg-sidebar/30 px-3.5 py-2.5 text-caption text-secondary space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-accent font-medium">
-                          <Sparkles className="w-3.5 h-3.5 animate-pulse shrink-0" strokeWidth={1.75} />
+                      <div className="max-w-[94%] border-l-2 border-accent/60 pl-3 py-0.5 text-caption text-secondary space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-primary font-medium">
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                          />
                           <span>
                             {continuationHop > 0
                               ? `代码较长，正在自动续写补全（第 ${continuationHop}/2 次）…`
@@ -945,26 +1102,27 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
             {/* Quick refinement chips after draft exists */}
             {draft && !streaming && (
-              <div className="shrink-0 px-4 pt-2 flex flex-wrap items-center gap-1.5">
+              <div className="shrink-0 px-4 pt-1 flex flex-wrap items-center gap-1.5">
                 {(draft.extensionKind === 'html-app'
                   ? ['加一个搜索/过滤框', '增加一键插入当前笔记', '增加更多格式化选项']
                   : ['加一个风格下拉选项', '输出改得更结构化', '补充更贴近实战的示例']
                 ).map((chip) => (
-                  <FilterChip
+                  <button
                     key={chip}
                     type="button"
-                    active={false}
+                    data-composite-row
                     onClick={() => sendMessage(chip)}
+                    className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
                   >
-                    + {chip}
-                  </FilterChip>
+                    <span>+ {chip}</span>
+                  </button>
                 ))}
               </div>
             )}
 
-            {/* Clean Composer + subtle manual mode links */}
-            <div className="shrink-0 p-3 border-t border-hairline space-y-2 bg-window">
-              <div className="rounded-xl border border-separator focus-within:border-accent/60 bg-window p-2 flex flex-col gap-2 transition-colors">
+            {/* Floating Codex Composer with Bottom-Docked Model & Reasoning */}
+            <div className="shrink-0 mv-codex-dock px-4 pb-3 pt-2">
+              <div className="mv-codex-composer rounded-xl px-3.5 pt-3 pb-2.5 flex flex-col gap-2">
                 <textarea
                   rows={2}
                   value={composer}
@@ -985,26 +1143,62 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-caption text-tertiary">Enter 发送 · Shift+Enter 换行</span>
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                    {aiConfig && (
+                      <AiModelSwitcher
+                        aiConfig={aiConfig}
+                        isConfigured={configured}
+                        sessionProfileId={sessionModel?.profileId ?? null}
+                        sessionModel={sessionModel?.model ?? null}
+                        onSelectProfileModel={(profileId, model) =>
+                          setSessionModel({ profileId, model: model ?? '' })
+                        }
+                        onSetAsDefault={(profileId, model) => {
+                          void window.api?.setActiveAiProfile?.({ profileId, model }).then(setAiConfig)
+                        }}
+                        onOpenSettings={() => {
+                          void window.api?.openHomeWindow?.()
+                          onToast?.('请在主窗口「设置 → AI 模型」中管理模型', 'info')
+                        }}
+                      />
+                    )}
+                    <DropdownSelect
+                      size="xs"
+                      variant="ghost"
+                      ariaLabel="推理强度"
+                      className="w-auto min-w-[66px]"
+                      menuWidthClass="w-36"
+                      value={reasoningEffort}
+                      options={[
+                        { value: 'auto', label: '推理·自动' },
+                        { value: 'low', label: '推理·低' },
+                        { value: 'medium', label: '推理·中' },
+                        { value: 'high', label: '推理·高' }
+                      ]}
+                      onChange={(v) => setReasoningEffort(v as AiReasoningEffort)}
+                    />
+                  </div>
                   {streaming ? (
                     <Button
                       size="xs"
-                      variant="secondary"
-                      icon={<Square className="w-3 h-3 fill-current" />}
+                      variant="danger"
+                      aria-label="停止生成"
+                      className="mv-codex-send-btn"
                       onClick={stopBuilderStream}
                     >
-                      停止
+                      <Square className="w-3 h-3 fill-current" strokeWidth={2} />
                     </Button>
                   ) : (
                     <Button
                       size="xs"
                       variant="primary"
+                      aria-label={draft ? '继续迭代插件' : '发送生成插件'}
                       disabled={!composer.trim()}
-                      icon={<Send className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      className="mv-codex-send-btn"
                       onClick={() => sendMessage(composer)}
                     >
-                      {draft ? '继续迭代' : '生成插件'}
+                      <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
                     </Button>
                   )}
                 </div>
@@ -1013,56 +1207,58 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           </div>
         }
         second={
-          <div className="h-full flex flex-col min-h-0 bg-sidebar/20">
+          <div className="h-full flex flex-col min-h-0 mv-codex-canvas p-3">
             {!draft ? (
-              <div className="flex-1 overflow-y-auto mv-thin-scroll flex flex-col items-center justify-center p-6 text-center gap-5">
-                <div className="flex flex-col items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl border border-separator bg-window flex items-center justify-center shadow-xs">
-                    <Braces className="w-5 h-5 text-accent" strokeWidth={1.75} />
-                  </div>
-                  <div className="space-y-1 max-w-xs">
-                    <div className="text-headline font-semibold text-primary">
-                      实时交互预览区
+              <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-4">
+                <div className="mv-codex-stage rounded-xl p-7 max-w-md w-full text-center space-y-5">
+                  <div className="flex flex-col items-center gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-subtle/80 flex items-center justify-center">
+                      <Braces className="w-5 h-5 text-primary" strokeWidth={1.75} />
                     </div>
-                    <p className="text-caption text-secondary leading-relaxed">
-                      在左侧描述你想要的工具，生成的 AI 扩展插件会直接在这里以 MarkVault 原生风格运行，试用满意再一键安装。
-                    </p>
+                    <div className="space-y-1 max-w-xs">
+                      <div className="text-headline font-semibold tracking-[-0.01em] text-primary">
+                        实时交互预览台
+                      </div>
+                      <p className="text-caption text-tertiary leading-relaxed">
+                        在左侧描述你想要的工具，生成的 AI 扩展会在这里以 MarkVault 原生风格运行，满意后再一键安装。
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                {installedAiExtensions.length > 0 && onSelectExistingPlugin && (
-                  <div className="w-full max-w-md text-left space-y-2 pt-2 border-t border-hairline">
-                    <div className="text-caption font-medium text-secondary px-0.5">
-                      或继续迭代已有 AI 扩展（支持一键回退历史版本）：
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {installedAiExtensions.map((rec) => (
-                        <button
-                          key={rec.manifest.id}
-                          type="button"
-                          data-composite-row
-                          onClick={() => onSelectExistingPlugin(rec.manifest)}
-                          className="rounded-xl border border-separator bg-window hover:border-accent/50 hover:bg-subtle/60 px-2.5 py-2 flex items-center gap-2 text-left transition-[color,background-color,border-color]"
-                        >
-                          <div className="w-6 h-6 rounded-md bg-accent-soft/70 text-accent flex items-center justify-center shrink-0">
-                            <PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5" colored={false} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-caption font-medium text-primary truncate">
-                              {rec.manifest.name}
+                  {installedAiExtensions.length > 0 && onSelectExistingPlugin && (
+                    <div className="text-left space-y-2 pt-3 border-t border-hairline">
+                      <div className="text-caption font-medium text-secondary px-0.5">
+                        或继续迭代已有 AI 扩展（支持一键回退历史版本）：
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {installedAiExtensions.map((rec) => (
+                          <button
+                            key={rec.manifest.id}
+                            type="button"
+                            data-composite-row
+                            onClick={() => onSelectExistingPlugin(rec.manifest)}
+                            className="group mv-codex-starter rounded-xl px-2.5 py-2 flex items-center gap-2 text-left"
+                          >
+                            <div className="w-6 h-6 rounded-md bg-window border border-hairline text-primary flex items-center justify-center shrink-0">
+                              <PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5" colored={false} />
                             </div>
-                            <div className="text-micro text-tertiary truncate">
-                              v{rec.manifest.version}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-caption font-medium text-primary truncate">
+                                {rec.manifest.name}
+                              </div>
+                              <div className="text-micro text-tertiary truncate">
+                                v{rec.manifest.version}
+                              </div>
                             </div>
-                          </div>
-                        </button>
-                      ))}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             ) : (
-              <>
+              <div className="mv-codex-stage flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden">
                 {/* Draft header */}
                 <div className="shrink-0 px-4 py-2 border-b border-hairline bg-window flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -1191,12 +1387,22 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
                         <div className="rounded-xl border border-separator bg-window p-3 space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-caption font-semibold text-secondary">
+                            <span className="min-w-0 flex-1 truncate text-caption font-semibold text-secondary">
                               {draft.manifest.aiConfig?.inputLabel || '测试输入'}
                             </span>
                             <Button
                               size="xs"
+                              variant="plain"
+                              disabled={testRunning || checking}
+                              title="在本地生成样例并替换测试输入与参数"
+                              onClick={handleFillSample}
+                            >
+                              生成样例
+                            </Button>
+                            <Button
+                              size="xs"
                               variant="primary"
+                              disabled={checking}
                               loading={testRunning}
                               icon={<Play className="w-3 h-3" strokeWidth={2} />}
                               onClick={() => void handleRunTestBench()}
@@ -1411,16 +1617,59 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   )}
                 </div>
 
-                {/* Clean bottom install bar */}
-                <div className="shrink-0 px-4 py-2.5 border-t border-hairline bg-window flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-caption text-tertiary truncate">
-                    <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={1.75} />
-                    <span className="truncate">
-                      {draft.extensionKind === 'html-app'
-                        ? '本地沙箱运行 · 秒开 · 不耗 Token'
-                        : '独立窗口运行 · 支持追问微调'}
-                    </span>
+                {checkReport && (
+                  <div
+                    role="status"
+                    className="shrink-0 max-h-48 overflow-y-auto mv-thin-scroll border-t border-hairline px-4 py-2 space-y-1 text-caption bg-window"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={checkReport.errors.length ? 'flex-1 text-danger' : 'flex-1 text-success'}>
+                        {checkReport.method}{checkReport.errors.length ? '未通过' : '通过'}
+                      </span>
+                      {checkReport.errors.length > 0 && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          disabled={streaming || installing || testRunning}
+                          title="将当前草稿和自检问题发送给所选模型，生成修复草稿"
+                          onClick={() => sendMessage(pluginRepairPrompt(draft, checkReport), 'repair')}
+                        >
+                          让 AI 修复草稿
+                        </Button>
+                      )}
+                      <Button size="xs" variant="plain" onClick={() => setCheckReport(null)}>收起</Button>
+                    </div>
+                    {checkReport.errors.map((issue) => (
+                      <p key={issue} className="break-words text-secondary select-text">{issue}</p>
+                    ))}
+                    {checkReport.errors.length > 0 && (
+                      <p className="text-tertiary">点击修复将发送当前草稿和问题，生成后可预览再安装。</p>
+                    )}
+                    <details className="text-secondary">
+                      <summary className="cursor-pointer">
+                        {draft.extensionKind === 'html-app' ? '查看手动试用样例' : '查看自检样例与输出'}
+                      </summary>
+                      <pre className="mt-1 whitespace-pre-wrap break-words select-text font-mono text-micro">
+                        {checkReport.sample.input}
+                        {checkReport.preview && `\n\n${checkReport.preview}`}
+                      </pre>
+                    </details>
                   </div>
+                )}
+
+                {/* Clean bottom install bar */}
+                <div className="shrink-0 px-4 py-2.5 border-t border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    loading={checking}
+                    disabled={streaming || testRunning || installing}
+                    title="本地生成样例并自检，不调用 AI、不安装插件"
+                    icon={<ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void handleSelfCheck()}
+                  >
+                    本地自检
+                  </Button>
                   <div className="flex items-center gap-2 shrink-0">
                     {(installedId || editingManifest?.id) && onExportPlugin && (
                       <Button
@@ -1468,7 +1717,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     )}
                   </div>
                 </div>
-              </>
+              </div>
             )}
           </div>
         }
