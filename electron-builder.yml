@@ -88,10 +88,9 @@ nsis:
   artifactName: ${productName}-${version}-setup-${arch}.${ext}
   include: build/installer.nsh
   buildUniversalInstaller: false
-  # MarkVault uses its own ~4 MB Ed25519 hot updater rather than NSIS blockmap diffs;
-  # disabling differentialPackage enables ZIP Deflate payload (3-5x faster extraction than 7z LZMA).
+  # MarkVault uses its own ~4.6 MB Ed25519 hot updater rather than NSIS blockmap diffs;
+  # using default 7z LZMA2 payload trims setup-x64.exe from ~142 MB down to ~103 MB losslessly.
   differentialPackage: false
-  useZip: true
   shortcutName: MarkVault
   uninstallDisplayName: MarkVault
   createDesktopShortcut: always

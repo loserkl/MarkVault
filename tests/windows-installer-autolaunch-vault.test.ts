@@ -38,7 +38,7 @@ describe('Windows installer, vault EPERM safety, and cross-platform auto-launch'
 
     expect(builderYml).toContain('include: build/installer.nsh')
     expect(builderYml).toContain('differentialPackage: false')
-    expect(builderYml).toContain('useZip: true')
+    expect(builderYml).not.toContain('useZip: true')
     expect(builderYml).toContain('artifactName: ${productName}-${version}-win-${arch}.${ext}')
     expect(builderYml).toContain('- target: zip')
     expect(nsh).toContain('!macro customCheckAppRunning')
