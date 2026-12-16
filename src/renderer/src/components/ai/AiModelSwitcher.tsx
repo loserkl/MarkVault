@@ -23,8 +23,6 @@ import {
 import { isLocalAiEndpoint } from '../../utils/aiContext'
 import { Button, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
 
-export type AiComposerStylePreset = 'concise' | 'balanced' | 'creative'
-
 interface AiModelSwitcherProps {
   aiConfig: AiConfig | null
   isConfigured: boolean
@@ -34,8 +32,6 @@ interface AiModelSwitcherProps {
   sessionModel?: string | null
   reasoningEffort?: AiReasoningEffort
   onReasoningEffortChange?: (val: AiReasoningEffort) => void
-  stylePreset?: AiComposerStylePreset
-  onStylePresetChange?: (val: AiComposerStylePreset) => void
   onSelectProfileModel: (profileId: string, model?: string) => void
   onSetAsDefault?: (profileId: string, model?: string) => void
   onOpenSettings: () => void
@@ -89,12 +85,6 @@ const REASONING_OPTIONS: ReadonlyArray<{ value: AiReasoningEffort; label: string
   { value: 'high', label: '深' }
 ]
 
-const STYLE_PRESET_OPTIONS: ReadonlyArray<{ value: AiComposerStylePreset; label: string }> = [
-  { value: 'concise', label: '精简' },
-  { value: 'balanced', label: '平衡' },
-  { value: 'creative', label: '创意' }
-]
-
 export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
   ({
     aiConfig,
@@ -105,8 +95,6 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
     sessionModel,
     reasoningEffort,
     onReasoningEffortChange,
-    stylePreset,
-    onStylePresetChange,
     onSelectProfileModel,
     onSetAsDefault,
     onOpenSettings
@@ -138,7 +126,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
           (activeModel && activeModel !== (aiConfig?.model?.trim() || '')))
     )
 
-    const showInlineControls = Boolean(onReasoningEffortChange || onStylePresetChange)
+    const showInlineControls = Boolean(onReasoningEffortChange)
 
     const profileGroups = useMemo(() => {
       const q = searchQuery.trim().toLowerCase()
@@ -255,33 +243,6 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
                 />
               )}
             </button>
-
-            {onStylePresetChange && (
-              <div
-                role="group"
-                aria-label="回答风格"
-                title="回答风格"
-                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80 shrink-0"
-              >
-                <span className="pl-1.5 pr-1 text-micro text-tertiary select-none">风格</span>
-                {STYLE_PRESET_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    data-composite-row
-                    disabled={disabled}
-                    onClick={() => onStylePresetChange(opt.value)}
-                    className={`px-1.5 py-0.5 rounded-md text-micro font-medium transition-colors disabled:opacity-40 ${
-                      stylePreset === opt.value
-                        ? 'bg-elevated text-primary shadow-xs'
-                        : 'text-tertiary hover:text-primary'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            )}
 
             {onReasoningEffortChange && (
               <div
@@ -474,55 +435,30 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
             )}
           </div>
 
-          {!isComposer && showInlineControls && (
+          {!isComposer && showInlineControls && onReasoningEffortChange && (
             <>
               <MenuSeparator />
-              <div className="px-2 py-2 space-y-2">
-                {onStylePresetChange && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-micro text-tertiary shrink-0">回答风格</span>
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80">
-                      {STYLE_PRESET_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          data-composite-row
-                          onClick={() => onStylePresetChange(opt.value)}
-                          className={`px-2 py-0.5 rounded-md text-micro font-medium transition-colors ${
-                            stylePreset === opt.value
-                              ? 'bg-elevated text-primary shadow-xs'
-                              : 'text-tertiary hover:text-primary'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+              <div className="px-2 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-micro text-tertiary shrink-0">推理深度</span>
+                  <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80">
+                    {REASONING_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        data-composite-row
+                        onClick={() => onReasoningEffortChange(opt.value)}
+                        className={`px-2 py-0.5 rounded-md text-micro font-medium transition-colors ${
+                          reasoningEffort === opt.value
+                            ? 'bg-elevated text-primary shadow-xs'
+                            : 'text-tertiary hover:text-primary'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
-                )}
-
-                {onReasoningEffortChange && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-micro text-tertiary shrink-0">推理深度</span>
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80">
-                      {REASONING_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          data-composite-row
-                          onClick={() => onReasoningEffortChange(opt.value)}
-                          className={`px-2 py-0.5 rounded-md text-micro font-medium transition-colors ${
-                            reasoningEffort === opt.value
-                              ? 'bg-elevated text-primary shadow-xs'
-                              : 'text-tertiary hover:text-primary'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                </div>
               </div>
             </>
           )}

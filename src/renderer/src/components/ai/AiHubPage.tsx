@@ -70,7 +70,6 @@ import {
 import { PluginIcon } from '../PluginIcon'
 import { AiHubChatComposer } from './AiHubChatComposer'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
-import type { AiComposerStylePreset } from './AiModelSwitcher'
 import { AiTokenCalculatorTab } from './AiTokenCalculatorTab'
 
 export type AiHubTab = 'overview' | 'tokens' | 'conversations' | 'extensions'
@@ -199,7 +198,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [sessionProfileId, setSessionProfileId] = useState<string | null>(null)
   const [sessionModel, setSessionModel] = useState<string | null>(null)
   const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
-  const [stylePreset, setStylePreset] = useState<AiComposerStylePreset>('balanced')
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null)
   const activeStreamRef = useRef<RunningAiStreamHandle | null>(null)
@@ -703,12 +701,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         }
       }
 
-      if (stylePreset === 'concise') {
-        systemParts.push('回答尽量简明扼要、直击重点。')
-      } else if (stylePreset === 'creative') {
-        systemParts.push('回答可以适当延展，提供更有启发性的思路与建议。')
-      }
-
       const messages: AiChatMessage[] = []
       if (systemParts.length > 0) {
         messages.push({ role: 'system', content: systemParts.join('\n\n') })
@@ -719,8 +711,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       }
       messages.push({ role: 'user', content: text })
 
-      const temperature =
-        stylePreset === 'concise' ? 0.3 : stylePreset === 'creative' ? 0.9 : undefined
       let thinkingStartMs: number | null = null
       let computedThinkingMs: number | undefined
 
@@ -741,7 +731,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         profileId: resolvedProfileId,
         model: resolvedModel,
         reasoningEffort,
-        temperature,
         handlers: {
           onReasoning: (_delta, fullReasoning) => {
             if (thinkingStartMs === null) thinkingStartMs = Date.now()
@@ -837,7 +826,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       scrollTranscriptToBottom,
       sessionModel,
       sessionProfileId,
-      stylePreset,
       usageDays
     ]
   )
@@ -1390,12 +1378,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 sessionProfileId={sessionProfileId}
                 sessionModel={sessionModel}
                 reasoningEffort={reasoningEffort}
-                stylePreset={stylePreset}
                 onChange={setChatInput}
                 onSend={() => void handleSendChat()}
                 onStop={handleStopChat}
                 onReasoningEffortChange={setReasoningEffort}
-                onStylePresetChange={setStylePreset}
                 onSelectProfileModel={(pid, model) => {
                   setSessionProfileId(pid)
                   setSessionModel(model ?? null)

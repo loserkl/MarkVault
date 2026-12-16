@@ -16,7 +16,7 @@ import type { AiConfig, AiReasoningEffort, Note, NoteSummary } from '@shared/typ
 import type { CustomAiPrompt } from '@shared/aiOutputActions'
 import { Button, IconButton, MenuItem, MenuSeparator, PortalMenu, Switch } from '../../ui'
 import { AiContextTray } from './AiContextTray'
-import { AiModelSwitcher, type AiComposerStylePreset } from './AiModelSwitcher'
+import { AiModelSwitcher } from './AiModelSwitcher'
 import { AiScrollToBottomPill } from './AiScrollToBottomPill'
 import { AiSlashPalette, type SlashCandidateItem } from './AiSlashPalette'
 
@@ -82,8 +82,6 @@ interface AiComposerProps {
   sessionModel: string | null
   reasoningEffort: AiReasoningEffort
   onReasoningEffortChange: (val: AiReasoningEffort) => void
-  stylePreset: AiComposerStylePreset
-  onStylePresetChange: (val: AiComposerStylePreset) => void
   onSelectProfileModel: (profileId: string, model?: string) => void
   onSetAsDefault: (profileId: string, model?: string) => void
   onOpenSettings: () => void
@@ -152,8 +150,6 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
     sessionModel,
     reasoningEffort,
     onReasoningEffortChange,
-    stylePreset,
-    onStylePresetChange,
     onSelectProfileModel,
     onSetAsDefault,
     onOpenSettings,
@@ -312,8 +308,6 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
                   sessionModel={sessionModel}
                   reasoningEffort={reasoningEffort}
                   onReasoningEffortChange={onReasoningEffortChange}
-                  stylePreset={stylePreset}
-                  onStylePresetChange={onStylePresetChange}
                   onSelectProfileModel={onSelectProfileModel}
                   onSetAsDefault={onSetAsDefault}
                   onOpenSettings={onOpenSettings}

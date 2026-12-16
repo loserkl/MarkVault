@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import { ArrowUp, Square } from 'lucide-react'
 import type { AiConfig, AiReasoningEffort } from '@shared/types'
-import { AiModelSwitcher, type AiComposerStylePreset } from './AiModelSwitcher'
+import { AiModelSwitcher } from './AiModelSwitcher'
 
 export interface AiHubChatComposerProps {
   inputRef: React.RefObject<HTMLTextAreaElement | null>
@@ -13,12 +13,10 @@ export interface AiHubChatComposerProps {
   sessionProfileId: string | null
   sessionModel: string | null
   reasoningEffort: AiReasoningEffort
-  stylePreset: AiComposerStylePreset
   onChange: (val: string) => void
   onSend: () => void
   onStop: () => void
   onReasoningEffortChange: (val: AiReasoningEffort) => void
-  onStylePresetChange: (val: AiComposerStylePreset) => void
   onSelectProfileModel: (profileId: string, model?: string) => void
   onSetAsDefault: (profileId: string, model?: string) => void
   onOpenSettings: () => void
@@ -34,12 +32,10 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
   sessionProfileId,
   sessionModel,
   reasoningEffort,
-  stylePreset,
   onChange,
   onSend,
   onStop,
   onReasoningEffortChange,
-  onStylePresetChange,
   onSelectProfileModel,
   onSetAsDefault,
   onOpenSettings
@@ -86,8 +82,6 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
                 sessionModel={sessionModel}
                 reasoningEffort={reasoningEffort}
                 onReasoningEffortChange={onReasoningEffortChange}
-                stylePreset={stylePreset}
-                onStylePresetChange={onStylePresetChange}
                 onSelectProfileModel={onSelectProfileModel}
                 onSetAsDefault={onSetAsDefault}
                 onOpenSettings={onOpenSettings}

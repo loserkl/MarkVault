@@ -35,7 +35,7 @@ import type {
   NoteSummary
 } from '@shared/types'
 import { getPluginHandoffCapability } from '@shared/ai/capabilities'
-import { AI_OUTPUT_STYLES_ZH, AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
 import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
@@ -76,7 +76,6 @@ import { AiComposer } from './ai/AiComposer'
 import { AiEmptyState, type AiStarterCard } from './ai/AiEmptyState'
 import { AiHistoryList } from './ai/AiHistoryList'
 import { AiMessageItem } from './ai/AiMessageItem'
-import type { AiComposerStylePreset } from './ai/AiModelSwitcher'
 import type { SlashCandidateItem } from './ai/AiSlashPalette'
 import { AiStatusQueue, type AiUndoBanner } from './ai/AiStatusQueue'
 import type {
@@ -569,7 +568,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [sessionModel, setSessionModel] = useState<string | null>(null)
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
   const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
-  const [stylePreset, setStylePreset] = useState<AiComposerStylePreset>('balanced')
   const [pendingImage, setPendingImage] = useState<{ dataUrl: string; name: string } | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
@@ -1172,10 +1170,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const updated = messagesRef.current.map((m) =>
         m.id === targetId
           ? {
-              ...m,
-              content: chunk ? m.content + chunk : m.content,
-              reasoning: rChunk ? (m.reasoning || '') + rChunk : m.reasoning
-            }
+            ...m,
+            content: chunk ? m.content + chunk : m.content,
+            reasoning: rChunk ? (m.reasoning || '') + rChunk : m.reasoning
+          }
           : m
       )
       messagesRef.current = updated
@@ -1547,17 +1545,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           ? options.selectionOverride
           : activeSelection
             ? {
-                target: {
-                  noteId: activeSelection.noteId,
-                  noteRevision: activeSelection.noteRevision,
-                  source: activeSelection.source,
-                  from: activeSelection.from,
-                  to: activeSelection.to,
-                  originalText: activeSelection.text,
-                  rawOriginalText: activeSelection.rawText ?? activeSelection.text
-                },
-                text: activeSelection.text
-              }
+              target: {
+                noteId: activeSelection.noteId,
+                noteRevision: activeSelection.noteRevision,
+                source: activeSelection.source,
+                from: activeSelection.from,
+                to: activeSelection.to,
+                originalText: activeSelection.text,
+                rawOriginalText: activeSelection.rawText ?? activeSelection.text
+              },
+              text: activeSelection.text
+            }
             : null
 
       const { profile: activeProf, model: effectiveModelName } = route
@@ -1569,26 +1567,26 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const cursorCtx = getCursorContext?.() ?? null
       const materialRes = options?.materialOverride
         ? {
-            status: 'ready' as const,
-            sourceLabel: options.materialOverride.sourceLabel,
-            scopeLabel: options.materialOverride.scopeLabel,
-            text: options.materialOverride.text,
-            charCount: options.materialOverride.text.length,
-            totalSourceChars: options.materialOverride.text.length,
-            truncated: false
-          }
+          status: 'ready' as const,
+          sourceLabel: options.materialOverride.sourceLabel,
+          scopeLabel: options.materialOverride.scopeLabel,
+          text: options.materialOverride.text,
+          charCount: options.materialOverride.text.length,
+          totalSourceChars: options.materialOverride.text.length,
+          truncated: false
+        }
         : resolveAiMaterial({
-            taskKind,
-            noteTitle: note?.title,
-            noteContentMd: isNoteLocked ? '' : note?.contentMd,
-            includeNoteContext: isNoteLocked || options?.forceKb ? false : includeNoteContext,
-            selectionText: effectiveSelection?.text ?? null,
-            cursorContext: cursorCtx,
-            scopeChoice:
-              options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
-            segmentIndex: options?.segmentIndex,
-            maxChars: Math.max(MAX_NOTE_CONTEXT_CHARS, dynamicBudget)
-          })
+          taskKind,
+          noteTitle: note?.title,
+          noteContentMd: isNoteLocked ? '' : note?.contentMd,
+          includeNoteContext: isNoteLocked || options?.forceKb ? false : includeNoteContext,
+          selectionText: effectiveSelection?.text ?? null,
+          cursorContext: cursorCtx,
+          scopeChoice:
+            options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
+          segmentIndex: options?.segmentIndex,
+          maxChars: Math.max(MAX_NOTE_CONTEXT_CHARS, dynamicBudget)
+        })
 
       if (materialRes.status === 'no-material') {
         if (referencedNotes.length === 0 && !useKbRetrieval && !effectiveImageDataUrl) {
@@ -1684,19 +1682,19 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         materialRes.status === 'ready'
           ? materialRes
           : {
-              sourceLabel: '知识库引用',
-              scopeLabel: '跨笔记参考',
-              text: '',
-              charCount: 0,
-              truncatedNote: undefined as string | undefined
-            }
+            sourceLabel: '知识库引用',
+            scopeLabel: '跨笔记参考',
+            text: '',
+            charCount: 0,
+            truncatedNote: undefined as string | undefined
+          }
       const manualOnlyRefs = collectedVaultRefs.filter((r) => r.source === 'manual')
       const manualMat = buildVaultKnowledgeMaterial(manualOnlyRefs)
       const combinedText = [
         baseReady.text,
         manualMat.text,
         kbMaterialBlock ||
-          (manualOnlyRefs.length === 0 ? buildVaultKnowledgeMaterial(collectedVaultRefs).text : '')
+        (manualOnlyRefs.length === 0 ? buildVaultKnowledgeMaterial(collectedVaultRefs).text : '')
       ]
         .filter((s) => s.trim().length > 0)
         .join('\n\n---\n\n')
@@ -1747,8 +1745,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const historyForModel = options?.isolateHistory
         ? []
         : baseMessages
-            .filter((m) => !m.error && m.content.trim())
-            .map((m) => ({ role: m.role, content: m.content }))
+          .filter((m) => !m.error && m.content.trim())
+          .map((m) => ({ role: m.role, content: m.content }))
 
       const effectiveTaskText =
         retrievedCitations.length > 0
@@ -1758,31 +1756,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       let assembledPayload: AiChatMessage[] = assembleAiRequestMessages({
         material: combinedText
           ? {
-              sourceLabel: combinedSourceLabel,
-              scopeLabel: combinedScopeLabel,
-              text: combinedText,
-              truncatedNote: combinedTruncatedNote
-            }
+            sourceLabel: combinedSourceLabel,
+            scopeLabel: combinedScopeLabel,
+            text: combinedText,
+            truncatedNote: combinedTruncatedNote
+          }
           : null,
         history: historyForModel,
         userTask: effectiveTaskText
       })
-
-      // Apply unified style preset (concise / balanced / creative)
-      const styleAddon =
-        stylePreset === 'concise'
-          ? AI_OUTPUT_STYLES_ZH.find((s) => s.id === 'concise')?.systemAddon
-          : undefined
-      if (styleAddon?.trim()) {
-        const sysIdx = assembledPayload.findIndex((m) => m.role === 'system')
-        if (sysIdx >= 0 && typeof assembledPayload[sysIdx].content === 'string') {
-          assembledPayload = assembledPayload.map((m, idx) =>
-            idx === sysIdx ? { ...m, content: `${m.content}\n\n${styleAddon}` } : m
-          )
-        } else {
-          assembledPayload = [{ role: 'system', content: styleAddon }, ...assembledPayload]
-        }
-      }
 
       let visionDisclosure = ''
       if (effectiveImageDataUrl) {
@@ -1904,16 +1886,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       activeAssistantIdRef.current = assistantMsgId
       setStreamingReqId(reqId)
 
-      const sessionTempOverride =
-        stylePreset === 'concise' ? 0.3 : stylePreset === 'creative' ? 0.95 : undefined
-
       try {
         const starter = window.api.runAiStream ?? window.api.streamAiChat
         await starter({
           requestId: reqId,
           messages: assembledPayload,
           ...route.request,
-          temperature: sessionTempOverride,
           reasoningEffort,
           surface: 'panel'
         })
@@ -1951,7 +1929,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       referencedNotes,
       sessionModel,
       sessionProfileId,
-      stylePreset,
       vaultRagEnabled
     ]
   )
@@ -2173,7 +2150,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const prompt = recipe.buildPrompt(note?.title || '')
       if (!recipe.requiresNote && (!includeNoteContext || !note?.contentMd.trim())) {
         setInput(prompt)
-        ;(wideModalOpen ? wideInputRef.current : inputRef.current)?.focus()
+          ; (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus()
         return
       }
       void sendPrompt(prompt, {
@@ -2732,11 +2709,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         subtitle: string
         icon: React.FC<{ className?: string; strokeWidth?: number }>
       }> = [
-        { id: 'polish', label: '润色这段话', subtitle: '更流畅自然，保留原意', icon: Feather },
-        { id: 'concise', label: '精简提炼', subtitle: '去掉冗余，突出重点', icon: FileText },
-        { id: 'translate', label: '中英雅译', subtitle: '自动识别语种双语互译', icon: Languages },
-        { id: 'explain', label: '深入解读', subtitle: '拆解核心概念与要点', icon: Lightbulb }
-      ]
+          { id: 'polish', label: '润色这段话', subtitle: '更流畅自然，保留原意', icon: Feather },
+          { id: 'concise', label: '精简提炼', subtitle: '去掉冗余，突出重点', icon: FileText },
+          { id: 'translate', label: '中英雅译', subtitle: '自动识别语种双语互译', icon: Languages },
+          { id: 'explain', label: '深入解读', subtitle: '拆解核心概念与要点', icon: Lightbulb }
+        ]
       return selActions.map((act) => ({
         id: `sel-${act.id}`,
         label: act.label,
@@ -2953,9 +2930,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       <div
         ref={isWide ? wideScrollRef : scrollRef}
         onScroll={handleStreamScroll}
-        className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane ${
-          isWide ? 'px-6 py-6' : 'px-4 py-5'
-        }`}
+        className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane ${isWide ? 'px-6 py-6' : 'px-4 py-5'
+          }`}
       >
         <div
           ref={isWide ? wideStreamContentRef : streamContentRef}
@@ -3166,8 +3142,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         sessionModel={sessionModel}
         reasoningEffort={reasoningEffort}
         onReasoningEffortChange={setReasoningEffort}
-        stylePreset={stylePreset}
-        onStylePresetChange={setStylePreset}
         onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
         onSetAsDefault={(pid, m) => void handleSetDefaultProfileModel(pid, m)}
         onOpenSettings={() => {
