@@ -1866,6 +1866,10 @@
   background: var(--mv-bg-window);
 }
 
+.mv-ai-canvas {
+  background: var(--mv-bg-canvas);
+}
+
 .mv-ai-header {
   height: 44px;
   background: color-mix(in srgb, var(--mv-bg-window) 86%, transparent);

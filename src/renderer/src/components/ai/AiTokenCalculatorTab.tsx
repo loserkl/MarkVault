@@ -2,10 +2,13 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
+  Calculator,
   ChevronDown,
   Download,
+  MoreHorizontal,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Trash2
 } from 'lucide-react'
 import type { AiConfig, AiModelPricing, AiUsageSummary, NoteSummary } from '@shared/types'
@@ -22,10 +25,15 @@ import { aiClient } from '../../services/ai/aiClient'
 import { formatDateTime } from '../../utils/format'
 import {
   Button,
+  EmptyState,
   IconButton,
+  MenuItem,
+  MenuSeparator,
   Popover,
+  PortalMenu,
   SearchField,
   SegmentedControl,
+  Sheet,
   TextField,
   useConfirm
 } from '../../ui'
@@ -68,36 +76,26 @@ const CAPABILITY_LABELS: Record<string, string> = {
   'write.code-explain': '代码解读',
   'write.sql-gen': 'SQL 生成',
   'write.compare-notes': '多篇对比',
-  'write.flowchart': 'AI 流程图',
+  'write.flowchart': '流程图',
   'write.ghost': '幽灵补全',
-  'write.title-tags-auto': '标题标签建议',
+  'write.title-tags-auto': '标题与标签建议',
   'kb.ask': '知识库问答',
-  'kb.embed': '知识库向量化',
+  'kb.embed': '知识库索引',
   'daily.review': '今日回顾',
   'daily.weekly': '七日总结',
-  'agent.workspace': '助手操作',
+  'agent.workspace': '笔记操作',
   'plugin.ai-builder': '制作工具',
   'plugin.ai-builder-test': '工具试跑'
 }
 
-const SURFACE_LABELS: Record<string, string> = {
-  panel: '右侧 AI 对话',
-  inline: '编辑器行内',
-  'ai-plugin-runner': '自定义工具',
-  'plugin-builder': '工具制作',
-  home: '首页快问',
-  index: '知识库索引',
-  daily: '回顾总结'
-}
+const SAMPLE_ESTIMATE_TEXT = `# 季度项目复盘示例
 
-const SAMPLE_ESTIMATE_TEXT = `# MarkVault 本地知识库季度回顾
+本季度完成了三项重点工作：
+1. 引入多模型路由，将轻量润色与标题建议分流至性价比模型，复杂分析交由推理模型处理。
+2. 支持按需制作本地单页工具，并提供版本回溯与一键分享包导出。
+3. 笔记与历史对话本地优先保存，加锁隐私笔记默认不参与检索与上下文读取。
 
-本季度团队重点推进了三项核心能力落地：
-1. 引入多模型路由体系，支持将轻量任务分流至高性价比小模型，复杂分析交由深度推理模型处理。
-2. 支持按需制作本地交互工具，提供版本快照与 .mvext.json 一键分享包。
-3. 所有笔记与对话均本地优先存储，加锁隐私笔记默认严格隔离在 AI 读取与检索范围之外。
-
-下一步计划评估各模型的上下文窗口利用率、多轮追问膨胀系数以及月度费用预算控制。`
+下一步将评估各模型的上下文占用与月度费用预算。`
 
 const BENCHMARK_MODELS = [
   'deepseek-chat',
@@ -116,24 +114,26 @@ const BENCHMARK_MODELS = [
 
 function formatCapabilityLabel(cap: string): string {
   if (CAPABILITY_LABELS[cap]) return CAPABILITY_LABELS[cap]
-  if (cap.startsWith('plugin.ai:')) return 'AI 扩展运行'
+  if (cap.startsWith('plugin.ai:')) return '自定义工具'
   return cap
 }
 
-function formatSurfaceLabel(surface: string): string {
-  return SURFACE_LABELS[surface] || surface
+function formatUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return '$0.00'
+  return `$${usd >= 1 ? usd.toFixed(2) : usd >= 0.01 ? usd.toFixed(3) : usd.toFixed(4)}`
+}
+
+function formatCny(usd: number, rate: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return '¥0.00'
+  const cny = usd * rate
+  return `¥${cny >= 1 ? cny.toFixed(2) : cny >= 0.01 ? cny.toFixed(3) : cny.toFixed(4)}`
 }
 
 function formatCurrencyValue(usd: number, mode: CurrencyMode, rate: number): string {
-  if (!Number.isFinite(usd) || usd <= 0) {
-    return mode === 'cny' ? '¥0.00' : '$0.00'
-  }
-  const cny = usd * rate
-  const usdStr = `$${usd >= 1 ? usd.toFixed(2) : usd >= 0.01 ? usd.toFixed(3) : usd.toFixed(4)}`
-  const cnyStr = `¥${cny >= 1 ? cny.toFixed(2) : cny >= 0.01 ? cny.toFixed(3) : cny.toFixed(4)}`
-  if (mode === 'usd') return usdStr
-  if (mode === 'cny') return cnyStr
-  return `${usdStr} · ${cnyStr}`
+  if (mode === 'cny') return formatCny(usd, rate)
+  if (mode === 'usd') return formatUsd(usd)
+  if (!Number.isFinite(usd) || usd <= 0) return '$0.00'
+  return `${formatUsd(usd)} · ${formatCny(usd, rate)}`
 }
 
 function formatDurationMs(ms: number | undefined): string {
@@ -161,7 +161,7 @@ function downloadCsvFile(filename: string, content: string): void {
 }
 
 function pricingSourceLabel(source: 'custom' | 'builtin' | 'local' | 'unknown'): string {
-  if (source === 'custom') return '自定义单价'
+  if (source === 'custom') return '自定义价'
   if (source === 'local') return '本机免费'
   if (source === 'builtin') return '参考价'
   return '未定价'
@@ -184,6 +184,10 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     aiConfig?.features?.monthlyBudgetUsd ? String(aiConfig.features.monthlyBudgetUsd) : ''
   )
   const [recentOpen, setRecentOpen] = useState(false)
+  const [estimatorOpen, setEstimatorOpen] = useState(false)
+  const [pricingOpen, setPricingOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [moreMenuAnchor, setMoreMenuAnchor] = useState<HTMLElement | null>(null)
   const [hoveredDay, setHoveredDay] = useState<{
     date: string
     requests: number
@@ -193,20 +197,20 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     estimatedCostUsd: number
   } | null>(null)
 
-  // Calculator state
+  // Calculator state (inside on-demand Sheet)
   const [calcText, setCalcText] = useState(SAMPLE_ESTIMATE_TEXT)
   const [outputPerTurn, setOutputPerTurn] = useState('1200')
   const [calcTurns, setCalcTurns] = useState('1')
   const [dailyCalls, setDailyCalls] = useState('10')
 
-  // Note loader popover inside Calculator
+  // Note loader popover inside Calculator Sheet
   const [notePickerOpen, setNotePickerOpen] = useState(false)
   const [notePickerAnchor, setNotePickerAnchor] = useState<HTMLElement | null>(null)
   const [noteQuery, setNoteQuery] = useState('')
   const [noteResults, setNoteResults] = useState<NoteSummary[]>([])
   const [loadingNotes, setLoadingNotes] = useState(false)
 
-  // Custom pricing editor state
+  // Custom pricing editor state (inside Budget & Pricing Sheet)
   const [priceModelDraft, setPriceModelDraft] = useState('')
   const [priceInDraft, setPriceInDraft] = useState('')
   const [priceOutDraft, setPriceOutDraft] = useState('')
@@ -283,7 +287,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
   const monthlyBudget = aiConfig?.features?.monthlyBudgetUsd
   const totalCostUsd = usage?.estimatedCostUsd ?? 0
   const budgetPct =
-    monthlyBudget && monthlyBudget > 0 ? Math.min(100, Math.round((totalCostUsd / monthlyBudget) * 100)) : 0
+    monthlyBudget && monthlyBudget > 0
+      ? Math.min(100, Math.round((totalCostUsd / monthlyBudget) * 100))
+      : 0
   const budgetExceeded = Boolean(monthlyBudget && totalCostUsd > monthlyBudget)
 
   const dailySeries = useMemo(() => (usage?.byDay ?? []).slice(-30), [usage?.byDay])
@@ -297,7 +303,44 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     [dailySeries, useRequestsFallback]
   )
 
-  // Interactive calculator computation (deferred so typing stays 60fps even on huge notes)
+  // Aggregate capabilities by display label so multiple plugin.ai:* or chat aliases never duplicate
+  const aggregatedCapabilities = useMemo(() => {
+    const map = new Map<string, { label: string; requests: number; totalTokens: number }>()
+    for (const c of usage?.byCapability ?? []) {
+      const label = formatCapabilityLabel(c.capability)
+      const existing = map.get(label)
+      if (existing) {
+        existing.requests += c.requests
+        existing.totalTokens += c.totalTokens
+      } else {
+        map.set(label, {
+          label,
+          requests: c.requests,
+          totalTokens: c.totalTokens
+        })
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (useRequestsFallback) return b.requests - a.requests
+      if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens
+      return b.requests - a.requests
+    })
+  }, [usage?.byCapability, useRequestsFallback])
+
+  const firstUnpricedModel = useMemo(() => {
+    for (const m of usage?.byModel ?? []) {
+      const info = estimateCostWithDefaults(
+        m.model,
+        m.promptTokens,
+        m.completionTokens,
+        customPricing
+      )
+      if (info.source === 'unknown') return m.model
+    }
+    return null
+  }, [customPricing, usage?.byModel])
+
+  // Interactive calculator computation (only active when estimator Sheet is open)
   const deferredCalcText = useDeferredValue(calcText)
   const textStats = useMemo(() => analyzeTextTokens(deferredCalcText), [deferredCalcText])
   const parsedOutPerTurn = Math.max(50, Number(outputPerTurn) || 0)
@@ -351,6 +394,16 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       })
   }, [configuredModels, customPricing, parsedDailyCalls, simulation])
 
+  const prefillModelPrice = (modelName: string) => {
+    const builtin = Object.entries(DEFAULT_AI_MODEL_PRICING).find(([k]) =>
+      modelName.toLowerCase().includes(k.toLowerCase())
+    )?.[1]
+    const existing = customPricing?.[modelName]
+    setPriceModelDraft(modelName)
+    setPriceInDraft(String(existing?.inputPerMillion ?? builtin?.inputPerMillion ?? 0.5))
+    setPriceOutDraft(String(existing?.outputPerMillion ?? builtin?.outputPerMillion ?? 2.0))
+  }
+
   const handleSaveBudget = async () => {
     if (!window.api?.updateAiConfig) return
     const val = Number(budgetDraft)
@@ -360,16 +413,12 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       }
     })
     onConfigUpdated(next)
-    onToast?.(
-      Number.isFinite(val) && val > 0 ? `已设置月度预算 $${val}` : '已取消月度预算限制',
-      'success'
-    )
   }
 
   const handleExportCsv = () => {
     if (!usage) return
     const lines: string[] = [
-      '类型,日期或模型,功能或输入Tokens,输出Tokens,总Tokens,预估费用USD,预估费用CNY'
+      '类型,日期或模型,用途或输入Tokens,输出Tokens,总Tokens,预估费用USD,预估费用CNY'
     ]
     for (const m of usage.byModel) {
       lines.push(
@@ -402,7 +451,12 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       )
     }
     for (const e of usage.recentEntries ?? []) {
-      const c = estimateCostWithDefaults(e.model, e.promptTokens, e.completionTokens, customPricing).costUsd
+      const c = estimateCostWithDefaults(
+        e.model,
+        e.promptTokens,
+        e.completionTokens,
+        customPricing
+      ).costUsd
       lines.push(
         [
           formatDateTime(e.ts),
@@ -418,13 +472,12 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       )
     }
     downloadCsvFile(`markvault-ai-usage-${usageDays}d.csv`, lines.join('\n'))
-    onToast?.('已导出 Token 统计 CSV 报表', 'success')
   }
 
   const handleClearUsage = async () => {
     const ok = await confirm({
-      title: '清空本地 AI 用量账本？',
-      message: '将删除 `.local/ai-usage-*.jsonl` 中保存的所有调用记录，不影响笔记或模型配置，且无法恢复。',
+      title: '清空本地用量记录？',
+      message: '将删除本地保存的所有调用记录，不影响笔记或模型配置，且无法恢复。',
       confirmText: '确认清空',
       cancelText: '取消',
       destructive: true
@@ -432,7 +485,6 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     if (!ok) return
     await aiClient.clearUsage()
     onRefreshUsage()
-    onToast?.('已清空本地 Token 用量记录', 'success')
   }
 
   const handleSaveCustomPrice = async (e: React.FormEvent) => {
@@ -460,7 +512,6 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     setPriceInDraft('')
     setPriceOutDraft('')
     onRefreshUsage()
-    onToast?.(`已保存模型「${key}」自定义单价`, 'success')
   }
 
   const handleDeleteCustomPrice = async (modelKey: string) => {
@@ -471,7 +522,6 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     })
     onConfigUpdated(updated)
     onRefreshUsage()
-    onToast?.(`已移除「${modelKey}」自定义单价`, 'info')
   }
 
   const handleLoadNoteForCalc = async (summary: NoteSummary) => {
@@ -484,7 +534,6 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       }
       setCalcText(note.contentMd || note.title || '')
       setNotePickerOpen(false)
-      onToast?.(`已载入《${note.title || '无标题笔记'}》到计算器`, 'success')
     } catch {
       onToast?.('读取笔记内容失败', 'error')
     }
@@ -503,242 +552,245 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     [customPricing]
   )
 
+  const primaryCostText =
+    currencyMode === 'cny' ? formatCny(totalCostUsd, usdRate) : formatUsd(totalCostUsd)
+
   return (
-    <div className="w-full bg-window">
-      {/* Section A: Flat Edge-to-Edge Usage Ledger */}
-      <section className="border-b border-hairline">
-        <div className="px-6 py-3.5 border-b border-hairline flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h2 className="text-headline font-semibold text-primary">用量账本</h2>
-            <span className="text-caption text-tertiary hidden sm:inline">仅本地记录</span>
-            {budgetExceeded && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-warning-soft text-warning text-micro font-medium">
-                <AlertTriangle className="w-3 h-3" strokeWidth={2} />
-                已超预算
-              </span>
-            )}
-          </div>
+    <div className="max-w-5xl mx-auto px-6 py-6 space-y-5">
+      {/* Calm Single-Row Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="text-headline font-semibold text-primary">用量概览</h2>
+          {budgetExceeded && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning text-micro font-medium">
+              <AlertTriangle className="w-3 h-3" strokeWidth={2} />
+              已超月度预算
+            </span>
+          )}
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl<'7' | '30' | '90' | '365'>
-              size="sm"
-              value={String(usageDays) as '7' | '30' | '90' | '365'}
-              onChange={(v) => onUsageDaysChange(Number(v))}
-              options={[
-                { value: '7', label: '7 天' },
-                { value: '30', label: '30 天' },
-                { value: '90', label: '90 天' },
-                { value: '365', label: '全年' }
-              ]}
-            />
-            <SegmentedControl<CurrencyMode>
-              size="sm"
-              value={currencyMode}
-              onChange={setCurrencyMode}
-              options={[
-                { value: 'both', label: '双币' },
-                { value: 'usd', label: 'USD' },
-                { value: 'cny', label: 'CNY' }
-              ]}
-            />
-            <Button
-              size="xs"
-              variant="plain"
-              loading={loadingUsage}
-              icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={onRefreshUsage}
-            >
-              刷新
-            </Button>
-            <Button
-              size="xs"
-              variant="secondary"
-              disabled={!usage || usage.totalRequests === 0}
-              icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={handleExportCsv}
-            >
-              导出 CSV
-            </Button>
-            {usage && usage.totalRequests > 0 && (
-              <Button
-                size="xs"
-                variant="plain"
-                className="text-danger hover:text-danger"
-                icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() => void handleClearUsage()}
-              >
-                清空
-              </Button>
-            )}
+        <div className="flex items-center gap-2">
+          <SegmentedControl<'7' | '30' | '90' | '365'>
+            size="sm"
+            value={String(usageDays) as '7' | '30' | '90' | '365'}
+            onChange={(v) => onUsageDaysChange(Number(v))}
+            options={[
+              { value: '7', label: '7 天' },
+              { value: '30', label: '30 天' },
+              { value: '90', label: '90 天' },
+              { value: '365', label: '全年' }
+            ]}
+          />
+          <Button
+            size="xs"
+            variant="secondary"
+            icon={<Calculator className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => setEstimatorOpen(true)}
+          >
+            费用估算
+          </Button>
+          <IconButton
+            size="sm"
+            label="更多操作"
+            onClick={(e) => {
+              setMoreMenuAnchor(e.currentTarget)
+              setMoreMenuOpen((v) => !v)
+            }}
+          >
+            <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+        </div>
+      </div>
+
+      {/* Single Authoritative 4-Card KPI Grid */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="mv-card px-5 py-4 flex flex-col justify-between gap-2">
+          <div className="text-caption text-tertiary">调用次数</div>
+          <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+            {totalReq.toLocaleString()}
+          </div>
+          <div className="text-micro text-tertiary tabular-nums">
+            {totalReq > 0
+              ? `成功率 ${successRate}%${failedReq > 0 ? ` · ${failedReq} 次失败` : ''}`
+              : `近 ${usageDays} 天无记录`}
           </div>
         </div>
 
-        {/* Flush Hairline-Divided KPI Band (Zero Nested Boxes) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-hairline border-b border-hairline">
-          <div className="px-6 py-4 space-y-1">
-            <div className="text-caption text-tertiary">调用次数</div>
-            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-              {totalReq.toLocaleString()}
-            </div>
-            <div className="text-micro text-tertiary tabular-nums">
-              成功率 {successRate}%{failedReq > 0 ? ` · ${failedReq} 次失败` : ''}
-            </div>
+        <div className="mv-card px-5 py-4 flex flex-col justify-between gap-2">
+          <div className="text-caption text-tertiary">累计 Tokens</div>
+          <div
+            className={`text-title font-semibold tracking-[-0.02em] tabular-nums ${
+              useRequestsFallback ? 'text-tertiary' : 'text-primary'
+            }`}
+          >
+            {useRequestsFallback ? '—' : formatTokenCount(totalTok)}
           </div>
-
-          <div className="px-6 py-4 space-y-1.5">
-            <div className="text-caption text-tertiary">累计 Tokens</div>
-            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-              {formatTokenCount(totalTok)}
-            </div>
-            {useRequestsFallback ? (
-              <div className="text-micro text-tertiary">接口未回传 usage · 按调用统计</div>
-            ) : (
-              <div className="space-y-1">
-                <div className="h-1 w-full rounded-full bg-subtle overflow-hidden flex">
-                  <div className="h-full bg-ink/80" style={{ width: `${promptPct}%` }} />
-                  <div className="h-full bg-ink/30" style={{ width: `${100 - promptPct}%` }} />
-                </div>
-                <div className="text-micro text-tertiary tabular-nums">
-                  入 {formatTokenCount(totalPromptTok)} · 出 {formatTokenCount(totalCompletionTok)}
-                </div>
+          {useRequestsFallback ? (
+            <div className="text-micro text-tertiary">接口未返回 Token 用量</div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="h-1 w-full rounded-full bg-subtle overflow-hidden flex">
+                <div className="h-full bg-ink/80" style={{ width: `${promptPct}%` }} />
+                <div className="h-full bg-ink/30" style={{ width: `${100 - promptPct}%` }} />
               </div>
-            )}
-          </div>
-
-          <div className="px-6 py-4 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-tertiary">预估费用</span>
-              <input
-                type="text"
-                value={budgetDraft}
-                onChange={(e) => setBudgetDraft(e.target.value)}
-                onBlur={() => void handleSaveBudget()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleSaveBudget()
-                }}
-                aria-label="月度预算美元上限"
-                placeholder="预算 $"
-                className="mv-field w-14 h-5 px-1.5 rounded-sm border border-separator bg-window text-micro text-primary text-right tabular-nums focus:outline-none focus:border-accent"
-              />
-            </div>
-            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums truncate">
-              {formatCurrencyValue(totalCostUsd, currencyMode, usdRate)}
-            </div>
-            {monthlyBudget && monthlyBudget > 0 ? (
-              <div className="space-y-1">
-                <div className="h-1 w-full rounded-full bg-subtle overflow-hidden">
-                  <div
-                    className={`h-full ${budgetExceeded ? 'bg-danger' : 'bg-ink/80'}`}
-                    style={{ width: `${budgetPct}%` }}
-                  />
-                </div>
-                <div className="text-micro text-tertiary tabular-nums">
-                  月度预算 ${monthlyBudget} · 已用 {budgetPct}%
-                </div>
+              <div className="text-micro text-tertiary tabular-nums">
+                入 {formatTokenCount(totalPromptTok)} · 出 {formatTokenCount(totalCompletionTok)}
               </div>
-            ) : (
-              <div className="text-micro text-tertiary">输入上限可开启预算提醒</div>
-            )}
-          </div>
-
-          <div className="px-6 py-4 space-y-1">
-            <div className="text-caption text-tertiary">平均耗时</div>
-            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-              {formatDurationMs(usage?.avgElapsedMs)}
             </div>
-            <div className="text-micro text-tertiary tabular-nums">
-              {usage?.byModel.length ?? 0} 个模型 · {usage?.bySurface?.length ?? 0} 个入口
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* Full-Width Hairline-Split Analytics Row */}
-        {totalReq > 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-hairline">
-            {dailySeries.length > 0 && (
-              <div className="lg:col-span-2 xl:col-span-5 px-6 py-4 flex flex-col justify-between gap-3">
-                <div className="flex items-center justify-between gap-2 text-caption">
-                  <span className="font-semibold text-primary">
-                    {useRequestsFallback ? '每日调用' : '每日消耗'}
-                  </span>
-                  <span className="text-micro text-tertiary tabular-nums truncate">
-                    {hoveredDay
-                      ? `${hoveredDay.date} · ${hoveredDay.requests} 次${
-                          hoveredDay.totalTokens > 0
-                            ? ` · ${formatTokenCount(hoveredDay.totalTokens)} tok`
-                            : ''
-                        }`
-                      : `近 ${dailySeries.length} 个活跃日`}
-                  </span>
-                </div>
-
+        <div className="mv-card px-5 py-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-caption text-tertiary">预估费用</span>
+            <button
+              type="button"
+              data-composite-row
+              onClick={() => setPricingOpen(true)}
+              className="text-micro text-tertiary hover:text-primary transition-colors"
+            >
+              {monthlyBudget && monthlyBudget > 0 ? `预算 $${monthlyBudget}` : '设预算'}
+            </button>
+          </div>
+          <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums truncate">
+            {primaryCostText}
+          </div>
+          {monthlyBudget && monthlyBudget > 0 ? (
+            <div className="space-y-1.5">
+              <div className="h-1 w-full rounded-full bg-subtle overflow-hidden">
                 <div
-                  onMouseLeave={() => setHoveredDay(null)}
-                  className="relative h-36 flex items-end justify-around gap-2 pt-5 pb-1 border-b border-hairline"
-                >
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-hairline"
-                  />
-                  {dailySeries.map((day) => {
-                    const metric = useRequestsFallback ? day.requests : day.totalTokens
-                    const heightPct =
-                      metric > 0 ? Math.max(14, Math.round((metric / maxDayMetric) * 100)) : 6
-                    const isHovered = hoveredDay?.date === day.date
-                    const showInlineMeta = dailySeries.length <= 10
-                    return (
-                      <div
-                        key={day.date}
-                        onMouseEnter={() => setHoveredDay(day)}
-                        className="relative z-10 flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1 group cursor-default"
-                      >
-                        {showInlineMeta && (
-                          <span
-                            className={`text-micro tabular-nums transition-colors ${
-                              isHovered ? 'text-primary font-medium' : 'text-tertiary'
-                            }`}
-                          >
-                            {useRequestsFallback ? `${day.requests}` : formatTokenCount(day.totalTokens)}
-                          </span>
-                        )}
-                        <div
-                          className={`w-full ${
-                            dailySeries.length <= 5 ? 'max-w-12' : 'max-w-7'
-                          } rounded-t-sm transition-colors ${
-                            isHovered ? 'bg-ink' : 'bg-ink/70 group-hover:bg-ink'
-                          }`}
-                          style={{ height: `${heightPct}%` }}
-                        />
-                      </div>
-                    )
-                  })}
-                </div>
-
-                {dailySeries.length <= 10 ? (
-                  <div className="flex items-center justify-around gap-2 text-micro text-tertiary tabular-nums">
-                    {dailySeries.map((day) => (
-                      <span key={day.date} className="flex-1 text-center truncate">
-                        {day.date.slice(5)}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between text-micro text-tertiary tabular-nums">
-                    <span>{dailySeries[0]?.date}</span>
-                    <span>{dailySeries[dailySeries.length - 1]?.date}</span>
-                  </div>
-                )}
+                  className={`h-full ${budgetExceeded ? 'bg-danger' : 'bg-ink/80'}`}
+                  style={{ width: `${budgetPct}%` }}
+                />
               </div>
-            )}
+              <div className="text-micro text-tertiary tabular-nums">
+                已用 {budgetPct}%
+                {currencyMode === 'both' ? ` · 约 ${formatCny(totalCostUsd, usdRate)}` : ''}
+              </div>
+            </div>
+          ) : (
+            <div className="text-micro text-tertiary tabular-nums">
+              {currencyMode === 'both' ? `约 ${formatCny(totalCostUsd, usdRate)}` : '按本地记录估算'}
+            </div>
+          )}
+        </div>
 
-            <div className="xl:col-span-3 px-6 py-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between text-caption">
-                <span className="font-semibold text-primary">按模型</span>
-                <span className="text-micro text-tertiary tabular-nums">
-                  {usage?.byModel.length ?? 0} 个
+        <div className="mv-card px-5 py-4 flex flex-col justify-between gap-2">
+          <div className="text-caption text-tertiary">平均耗时</div>
+          <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+            {formatDurationMs(usage?.avgElapsedMs)}
+          </div>
+          <div className="text-micro text-tertiary tabular-nums">
+            {(usage?.byModel.length ?? 0) > 0
+              ? `使用 ${usage?.byModel.length} 个模型`
+              : '仅本地统计'}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Analytics: Spacious Daily Trend + Balanced 2-Column Breakdown */}
+      {totalReq > 0 ? (
+        <>
+          {dailySeries.length > 0 && (
+            <section className="mv-card p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-footnote font-semibold text-primary">
+                  {useRequestsFallback ? '每日调用趋势' : '每日 Token 趋势'}
+                </h3>
+                <span className="text-caption text-tertiary tabular-nums truncate">
+                  {hoveredDay
+                    ? `${hoveredDay.date} · ${hoveredDay.requests} 次${
+                        hoveredDay.totalTokens > 0
+                          ? ` · ${formatTokenCount(hoveredDay.totalTokens)} tok`
+                          : ''
+                      }`
+                    : `近 ${dailySeries.length} 个活跃日`}
                 </span>
               </div>
-              <div className="divide-y divide-hairline">
+
+              <div
+                onMouseLeave={() => setHoveredDay(null)}
+                className="h-36 flex items-end justify-around gap-3 pt-4 pb-1 border-b border-hairline"
+              >
+                {dailySeries.map((day) => {
+                  const metric = useRequestsFallback ? day.requests : day.totalTokens
+                  const heightPct =
+                    metric > 0 ? Math.max(12, Math.round((metric / maxDayMetric) * 100)) : 5
+                  const isHovered = hoveredDay?.date === day.date
+                  const showInlineMeta = dailySeries.length <= 12
+                  return (
+                    <div
+                      key={day.date}
+                      onMouseEnter={() => setHoveredDay(day)}
+                      className="flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1.5 group cursor-default"
+                    >
+                      {showInlineMeta && (
+                        <span
+                          className={`text-micro tabular-nums transition-colors ${
+                            isHovered ? 'text-primary font-medium' : 'text-tertiary'
+                          }`}
+                        >
+                          {useRequestsFallback
+                            ? `${day.requests}`
+                            : formatTokenCount(day.totalTokens)}
+                        </span>
+                      )}
+                      <div
+                        className={`w-full ${
+                          dailySeries.length <= 6 ? 'max-w-10' : 'max-w-6'
+                        } rounded-t-md transition-colors ${
+                          isHovered ? 'bg-accent/80' : 'bg-ink/70 group-hover:bg-accent/80'
+                        }`}
+                        style={{ height: `${heightPct}%` }}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+
+              {dailySeries.length <= 12 ? (
+                <div className="flex items-center justify-around gap-3 text-micro text-tertiary tabular-nums">
+                  {dailySeries.map((day) => (
+                    <span key={day.date} className="flex-1 text-center truncate">
+                      {day.date.slice(5)}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between text-micro text-tertiary tabular-nums">
+                  <span>{dailySeries[0]?.date}</span>
+                  <span>{dailySeries[dailySeries.length - 1]?.date}</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Left Card: By Model */}
+            <section className="mv-card p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <h3 className="text-footnote font-semibold text-primary">按模型</h3>
+                  <span className="text-micro text-tertiary tabular-nums">
+                    {usage?.byModel.length ?? 0} 个
+                  </span>
+                </div>
+                {firstUnpricedModel && (
+                  <button
+                    type="button"
+                    data-composite-row
+                    onClick={() => {
+                      prefillModelPrice(firstUnpricedModel)
+                      setPricingOpen(true)
+                    }}
+                    className="text-micro text-accent hover:underline"
+                  >
+                    补全单价
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-3.5">
                 {(usage?.byModel ?? []).map((m) => {
                   const info = estimateCostWithDefaults(
                     m.model,
@@ -754,13 +806,13 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                       ? Math.round((m.totalTokens / totalTok) * 100)
                       : 0
                   return (
-                    <div key={m.model} className="py-2.5 first:pt-0 space-y-1.5">
+                    <div key={m.model} className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span className="font-mono text-caption font-medium text-primary truncate">
                             {m.model}
                           </span>
-                          <span className="text-micro text-tertiary shrink-0">
+                          <span className="px-1.5 py-px rounded-sm bg-subtle text-micro text-tertiary shrink-0">
                             {pricingSourceLabel(info.source)}
                           </span>
                         </div>
@@ -768,9 +820,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                           {formatCurrencyValue(m.estimatedCostUsd, currencyMode, usdRate)}
                         </span>
                       </div>
-                      <div className="h-1 rounded-full bg-subtle overflow-hidden">
+                      <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
                         <div
-                          className="h-full bg-ink/70"
+                          className="h-full rounded-full bg-ink/70"
                           style={{ width: `${Math.max(4, sharePct)}%` }}
                         />
                       </div>
@@ -784,152 +836,180 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                         <span>
                           {useRequestsFallback
                             ? `${sharePct}%`
-                            : `${formatTokenCount(m.totalTokens)} (${sharePct}%)`}
+                            : `${formatTokenCount(m.totalTokens)} · ${sharePct}%`}
                         </span>
                       </div>
                     </div>
                   )
                 })}
               </div>
-            </div>
+            </section>
 
-            <div className="xl:col-span-4 px-6 py-4 flex flex-col justify-between gap-3">
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between text-caption">
-                  <span className="font-semibold text-primary">按功能</span>
-                  <span className="text-micro text-tertiary tabular-nums">
-                    {useRequestsFallback ? '调用占比' : 'Token 占比'}
-                  </span>
-                </div>
-                <div className="space-y-2.5">
-                  {(usage?.byCapability ?? []).slice(0, 6).map((c) => {
-                    const pct = useRequestsFallback
-                      ? totalReq > 0
-                        ? Math.max(4, Math.round((c.requests / totalReq) * 100))
-                        : 0
-                      : totalTok > 0
-                        ? Math.max(4, Math.round((c.totalTokens / totalTok) * 100))
-                        : 0
-                    return (
-                      <div key={c.capability} className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-caption">
-                          <span className="text-primary truncate">
-                            {formatCapabilityLabel(c.capability)}
-                          </span>
-                          <span className="text-tertiary tabular-nums shrink-0">
-                            {c.requests} 次
-                            {c.totalTokens > 0
-                              ? ` · ${formatTokenCount(c.totalTokens)}`
-                              : ` · ${pct}%`}
-                          </span>
-                        </div>
-                        <div className="h-1 rounded-full bg-subtle overflow-hidden">
-                          <div
-                            className="h-full bg-ink/70"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+            {/* Right Card: By Purpose (Aggregated — Zero Duplicate Labels) */}
+            <section className="mv-card p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-footnote font-semibold text-primary">按用途</h3>
+                <span className="text-micro text-tertiary">
+                  {useRequestsFallback ? '按调用占比' : '按 Token 占比'}
+                </span>
               </div>
-              {(usage?.bySurface?.length ?? 0) > 0 && (
-                <div className="pt-2.5 border-t border-hairline flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-tertiary tabular-nums">
-                  {usage!.bySurface!.map((s) => (
-                    <span key={s.surface}>
-                      {formatSurfaceLabel(s.surface)} {s.requests} 次
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="px-6 py-8 text-center text-caption text-tertiary">
-            近 {usageDays} 天暂无调用记录
-          </div>
-        )}
 
-        {/* Flush Collapsible Ledger Entries */}
-        {(usage?.recentEntries?.length ?? 0) > 0 && (
-          <div className="border-t border-hairline">
-            <button
-              type="button"
-              data-composite-row
-              onClick={() => setRecentOpen((v) => !v)}
-              className="w-full px-6 py-2.5 flex items-center justify-between text-caption font-medium text-secondary hover:bg-subtle/40 transition-colors"
-            >
-              <span>最近调用明细（{usage!.recentEntries!.length}）</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${recentOpen ? 'rotate-180' : ''}`}
-                strokeWidth={1.75}
-              />
-            </button>
-            {recentOpen && (
-              <div className="border-t border-hairline divide-y divide-hairline max-h-64 overflow-y-auto mv-thin-scroll">
-                {usage!.recentEntries!.slice(0, 20).map((entry, i) => {
-                  const est = estimateCostWithDefaults(
-                    entry.model,
-                    entry.promptTokens,
-                    entry.completionTokens,
-                    customPricing
-                  ).costUsd
+              <div className="space-y-3.5">
+                {aggregatedCapabilities.slice(0, 6).map((c) => {
+                  const pct = useRequestsFallback
+                    ? totalReq > 0
+                      ? Math.round((c.requests / totalReq) * 100)
+                      : 0
+                    : totalTok > 0
+                      ? Math.round((c.totalTokens / totalTok) * 100)
+                      : 0
                   return (
-                    <div
-                      key={`${entry.ts}-${i}`}
-                      className="px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-micro tabular-nums hover:bg-subtle/30"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          aria-hidden="true"
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            entry.ok ? 'bg-success' : 'bg-danger'
-                          }`}
-                        />
-                        <span className="text-tertiary">{formatDateTime(entry.ts)}</span>
-                        <span className="text-primary font-medium truncate">
-                          {formatCapabilityLabel(entry.capability)}
+                    <div key={c.label} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-caption">
+                        <span className="text-primary font-medium truncate">{c.label}</span>
+                        <span className="text-tertiary tabular-nums shrink-0">
+                          {c.requests} 次
+                          {c.totalTokens > 0
+                            ? ` · ${formatTokenCount(c.totalTokens)}`
+                            : ` · ${pct}%`}
                         </span>
-                        <span className="font-mono text-secondary truncate">{entry.model}</span>
                       </div>
-                      <div className="flex items-center gap-3 text-tertiary shrink-0">
+                      <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-ink/70"
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          </div>
+        </>
+      ) : (
+        <div className="mv-card py-12 px-6">
+          <EmptyState
+            compact
+            icon={<Calculator className="w-5 h-5" strokeWidth={1.75} />}
+            title={`近 ${usageDays} 天暂无调用记录`}
+            description="在笔记对话或工具中使用 AI 后，调用次数与估算费用会自动汇总在这里。"
+          />
+        </div>
+      )}
+
+      {/* Collapsible Recent Ledger Card */}
+      {(usage?.recentEntries?.length ?? 0) > 0 && (
+        <section className="mv-card overflow-hidden">
+          <button
+            type="button"
+            data-composite-row
+            onClick={() => setRecentOpen((v) => !v)}
+            className="w-full px-5 py-3.5 flex items-center justify-between text-footnote font-medium text-primary hover:bg-subtle/40 transition-colors"
+          >
+            <span>最近调用明细（{usage!.recentEntries!.length}）</span>
+            <ChevronDown
+              className={`w-4 h-4 text-tertiary transition-transform ${recentOpen ? 'rotate-180' : ''}`}
+              strokeWidth={1.75}
+            />
+          </button>
+          {recentOpen && (
+            <div className="border-t border-hairline divide-y divide-hairline max-h-72 overflow-y-auto mv-thin-scroll">
+              {usage!.recentEntries!.slice(0, 20).map((entry, i) => {
+                const est = estimateCostWithDefaults(
+                  entry.model,
+                  entry.promptTokens,
+                  entry.completionTokens,
+                  customPricing
+                ).costUsd
+                return (
+                  <div
+                    key={`${entry.ts}-${i}`}
+                    className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-caption tabular-nums hover:bg-subtle/30"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          entry.ok ? 'bg-success' : 'bg-danger'
+                        }`}
+                      />
+                      <span className="text-micro text-tertiary">{formatDateTime(entry.ts)}</span>
+                      <span className="text-primary font-medium truncate">
+                        {formatCapabilityLabel(entry.capability)}
+                      </span>
+                      <span className="font-mono text-micro text-secondary truncate">
+                        {entry.model}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-micro text-tertiary shrink-0">
+                      {entry.totalTokens > 0 && (
                         <span>
                           入 {entry.promptTokens} / 出 {entry.completionTokens}
                         </span>
-                        <span>{formatDurationMs(entry.elapsedMs)}</span>
-                        <span className="text-primary font-medium">
-                          {formatCurrencyValue(est, currencyMode, usdRate)}
-                        </span>
-                      </div>
+                      )}
+                      <span>{formatDurationMs(entry.elapsedMs)}</span>
+                      <span className="text-primary font-medium">
+                        {formatCurrencyValue(est, currencyMode, usdRate)}
+                      </span>
                     </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* Section B: Flat Edge-to-Edge Cost Calculator */}
-      <section className="px-6 py-5 border-b border-hairline space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-headline font-semibold text-primary">费用估算</h2>
-          <div className="flex items-center gap-2">
-            <span className="text-micro text-tertiary">USD→CNY</span>
-            <input
-              type="text"
-              value={usdRateDraft}
-              onChange={(e) => setUsdRateDraft(e.target.value)}
-              aria-label="美元兑换人民币汇率"
-              className="mv-field w-16 h-6 px-2 rounded-md border border-separator bg-window text-caption text-primary text-right tabular-nums focus:outline-none focus:border-accent"
+      {/* Overflow Actions Menu */}
+      <PortalMenu
+        open={moreMenuOpen}
+        anchorEl={moreMenuAnchor}
+        align="right"
+        dialogLabel="用量统计操作菜单"
+        onClose={() => setMoreMenuOpen(false)}
+      >
+        <MenuItem
+          icon={<SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />}
+          label="预算与单价设置…"
+          onSelect={() => setPricingOpen(true)}
+        />
+        <MenuItem
+          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+          label={loadingUsage ? '正在刷新…' : '刷新统计'}
+          disabled={loadingUsage}
+          onSelect={onRefreshUsage}
+        />
+        <MenuItem
+          icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+          label="导出 CSV 报表"
+          disabled={!usage || usage.totalRequests === 0}
+          onSelect={handleExportCsv}
+        />
+        {usage && usage.totalRequests > 0 && (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              danger
+              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="清空本地记录"
+              onSelect={() => void handleClearUsage()}
             />
-          </div>
-        </div>
+          </>
+        )}
+      </PortalMenu>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left: Text Input & Simulation Parameters */}
-          <div className="lg:col-span-4 space-y-3">
+      {/* On-Demand Cost Estimator Sheet */}
+      <Sheet
+        open={estimatorOpen}
+        onClose={() => setEstimatorOpen(false)}
+        size="xl"
+        title="费用估算"
+        subtitle="粘贴文本或载入笔记，对比各模型的上下文占比与预估费用"
+      >
+        <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left: Text Input & Parameters */}
+          <div className="lg:col-span-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-caption font-medium text-secondary">样本文本</span>
               <div className="flex items-center gap-1">
@@ -952,11 +1032,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   示例
                 </Button>
                 {calcText && (
-                  <Button
-                    size="xs"
-                    variant="plain"
-                    onClick={() => setCalcText('')}
-                  >
+                  <Button size="xs" variant="plain" onClick={() => setCalcText('')}>
                     清空
                   </Button>
                 )}
@@ -964,7 +1040,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             </div>
 
             <textarea
-              rows={7}
+              rows={8}
               value={calcText}
               onChange={(e) => setCalcText(e.target.value)}
               placeholder="粘贴文本、代码或提示词，实时估算 Token 与费用…"
@@ -980,7 +1056,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               </span>
             </div>
 
-            <div className="pt-2 border-t border-hairline space-y-2.5">
+            <div className="pt-3 border-t border-hairline space-y-2.5">
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1">
                   <label className="text-micro text-tertiary block">输出 Tokens</label>
@@ -991,7 +1067,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-micro text-tertiary block">轮数</label>
+                  <label className="text-micro text-tertiary block">对话轮数</label>
                   <TextField
                     controlSize="sm"
                     value={calcTurns}
@@ -1013,28 +1089,27 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   {formatTokenCount(simulation.totalCompletionTokens)}
                 </span>
                 <span className="text-primary font-medium">
-                  峰值 {formatTokenCount(simulation.peakContextTokens)} tok
+                  峰值上下文 {formatTokenCount(simulation.peakContextTokens)} tok
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Right: Clean Hairline Model Cost Comparison Table */}
-          <div className="lg:col-span-8 rounded-lg border border-hairline bg-window overflow-hidden flex flex-col">
-            <div className="px-3.5 py-2 border-b border-hairline bg-subtle/40 flex items-center justify-between gap-2 text-caption">
+          {/* Right: Model Cost Comparison Table */}
+          <div className="lg:col-span-7 rounded-xl border border-hairline bg-window overflow-hidden flex flex-col">
+            <div className="px-4 py-2.5 border-b border-hairline bg-subtle/40 flex items-center justify-between gap-2 text-caption">
               <span className="font-medium text-secondary">模型费用对比</span>
               <span className="text-micro text-tertiary tabular-nums">
                 {formatTokenCount(simulation.totalTokens)} tok / 次 · {parsedDailyCalls} 次/天
               </span>
             </div>
-            <div className="flex-1 min-h-0 overflow-x-auto mv-thin-scroll">
+            <div className="flex-1 min-h-0 max-h-96 overflow-auto mv-thin-scroll">
               <table className="w-full text-left border-collapse text-caption">
                 <thead>
                   <tr className="border-b border-hairline text-micro text-tertiary">
                     <th className="py-2 px-3.5 font-medium">模型</th>
                     <th className="py-2 px-2.5 font-medium text-right">上下文</th>
                     <th className="py-2 px-2.5 font-medium text-right">单次</th>
-                    <th className="py-2 px-2.5 font-medium text-right">日估</th>
                     <th className="py-2 px-3.5 font-medium text-right">30 天</th>
                   </tr>
                 </thead>
@@ -1051,48 +1126,26 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                               已配
                             </span>
                           )}
-                          {row.source === 'custom' && (
-                            <span className="text-micro text-tertiary shrink-0">自定义</span>
-                          )}
                         </div>
                       </td>
                       <td className="py-2 px-2.5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <span className="w-10 h-1 rounded-full bg-subtle overflow-hidden shrink-0">
-                            <span
-                              className={`block h-full rounded-full ${
-                                row.overflow
-                                  ? 'bg-danger'
-                                  : row.ctxPct >= 75
-                                    ? 'bg-warning'
-                                    : 'bg-ink/60'
-                              }`}
-                              style={{ width: `${Math.max(4, Math.min(100, row.ctxPct))}%` }}
-                            />
-                          </span>
-                          <span
-                            className={`text-micro ${
-                              row.overflow
-                                ? 'text-danger font-medium'
-                                : row.ctxPct >= 75
-                                  ? 'text-warning font-medium'
-                                  : 'text-tertiary'
-                            }`}
-                          >
-                            {row.overflow ? '超窗' : `${Math.max(1, row.ctxPct)}%`} /{' '}
-                            {formatTokenCount(row.ctxWindow)}
-                          </span>
-                        </div>
+                        <span
+                          className={`text-micro ${
+                            row.overflow
+                              ? 'text-danger font-medium'
+                              : row.ctxPct >= 75
+                                ? 'text-warning font-medium'
+                                : 'text-tertiary'
+                          }`}
+                        >
+                          {row.overflow ? '超窗' : `${Math.max(1, row.ctxPct)}%`} /{' '}
+                          {formatTokenCount(row.ctxWindow)}
+                        </span>
                       </td>
                       <td className="py-2 px-2.5 text-right text-secondary">
                         {row.source === 'local'
                           ? '免费'
                           : formatCurrencyValue(row.singleUsd, currencyMode, usdRate)}
-                      </td>
-                      <td className="py-2 px-2.5 text-right text-secondary">
-                        {row.source === 'local'
-                          ? '$0'
-                          : formatCurrencyValue(row.dailyUsd, currencyMode, usdRate)}
                       </td>
                       <td className="py-2 px-3.5 text-right font-medium text-primary">
                         {row.source === 'local'
@@ -1106,114 +1159,167 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             </div>
           </div>
         </div>
-      </section>
+      </Sheet>
 
-      {/* Section C: Flat Custom Model Pricing */}
-      <section className="px-6 py-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-baseline gap-2.5">
-            <h2 className="text-footnote font-semibold text-primary">自定义单价</h2>
-            <span className="text-micro text-tertiary">USD / 百万 Tokens · 覆盖内置参考价</span>
-          </div>
-          {quickPriceCandidates.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {quickPriceCandidates.map((m) => (
-                <Button
-                  key={m}
-                  size="xs"
-                  variant="plain"
-                  className="font-mono text-tertiary hover:text-primary"
-                  onClick={() => {
-                    const builtin = Object.entries(DEFAULT_AI_MODEL_PRICING).find(([k]) =>
-                      m.toLowerCase().includes(k.toLowerCase())
-                    )?.[1]
-                    const existing = customPricing?.[m]
-                    setPriceModelDraft(m)
-                    setPriceInDraft(String(existing?.inputPerMillion ?? builtin?.inputPerMillion ?? 0.5))
-                    setPriceOutDraft(String(existing?.outputPerMillion ?? builtin?.outputPerMillion ?? 2.0))
-                  }}
-                >
-                  + {m}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <form onSubmit={(e) => void handleSaveCustomPrice(e)} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-          <div className="sm:col-span-5 space-y-1">
-            <label className="text-micro text-tertiary block">模型名称或前缀</label>
-            <TextField
-              controlSize="sm"
-              placeholder="如 deepseek-chat / gpt-5"
-              value={priceModelDraft}
-              onChange={(e) => setPriceModelDraft(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-3 space-y-1">
-            <label className="text-micro text-tertiary block">输入 $/1M</label>
-            <TextField
-              controlSize="sm"
-              placeholder="0.27"
-              value={priceInDraft}
-              onChange={(e) => setPriceInDraft(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-3 space-y-1">
-            <label className="text-micro text-tertiary block">输出 $/1M</label>
-            <TextField
-              controlSize="sm"
-              placeholder="1.10"
-              value={priceOutDraft}
-              onChange={(e) => setPriceOutDraft(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-1">
-            <Button
-              type="submit"
-              size="sm"
-              variant="primary"
-              className="w-full"
-              icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
-            >
-              保存
-            </Button>
-          </div>
-        </form>
-
-        {customPricingEntries.length > 0 && (
-          <div className="border-t border-hairline divide-y divide-hairline">
-            {customPricingEntries.map(([modelKey, p]) => (
-              <div
-                key={modelKey}
-                className="py-2 flex items-center justify-between gap-2 text-caption"
-              >
-                <span className="font-mono font-medium text-primary truncate">{modelKey}</span>
-                <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                  <span className="text-tertiary">
-                    入 ${p.inputPerMillion}/M · 出 ${p.outputPerMillion}/M
-                  </span>
-                  <IconButton
+      {/* On-Demand Budget & Custom Pricing Sheet */}
+      <Sheet
+        open={pricingOpen}
+        onClose={() => setPricingOpen(false)}
+        size="md"
+        title="预算与单价设置"
+        subtitle="配置月度预算上限、显示币种和自定义模型单价"
+      >
+        <div className="p-5 space-y-5">
+          {/* Budget & Currency */}
+          <div className="space-y-3">
+            <h3 className="text-footnote font-semibold text-primary">预算与币种</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-micro text-tertiary block">月度预算上限 (USD)</label>
+                <div className="flex items-center gap-2">
+                  <TextField
+                    controlSize="sm"
+                    placeholder="不限制"
+                    value={budgetDraft}
+                    onChange={(e) => setBudgetDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSaveBudget()
+                    }}
+                  />
+                  <Button
                     size="xs"
-                    label={`移除 ${modelKey} 单价`}
-                    onClick={() => void handleDeleteCustomPrice(modelKey)}
+                    variant="secondary"
+                    onClick={() => void handleSaveBudget()}
                   >
-                    <Trash2 className="w-3.5 h-3.5 text-danger" strokeWidth={1.75} />
-                  </IconButton>
+                    应用
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+              <div className="space-y-1">
+                <label className="text-micro text-tertiary block">美元汇率 (USD → CNY)</label>
+                <TextField
+                  controlSize="sm"
+                  value={usdRateDraft}
+                  onChange={(e) => setUsdRateDraft(e.target.value)}
+                />
+              </div>
+            </div>
 
-      {/* Note Picker Popover for Calculator */}
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-caption text-secondary">费用显示币种</span>
+              <SegmentedControl<CurrencyMode>
+                size="sm"
+                value={currencyMode}
+                onChange={setCurrencyMode}
+                options={[
+                  { value: 'both', label: '双币' },
+                  { value: 'usd', label: 'USD' },
+                  { value: 'cny', label: 'CNY' }
+                ]}
+              />
+            </div>
+          </div>
+
+          {/* Custom Model Pricing */}
+          <div className="pt-4 border-t border-hairline space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-footnote font-semibold text-primary">自定义模型单价</h3>
+              <span className="text-micro text-tertiary">USD / 百万 Tokens</span>
+            </div>
+
+            {quickPriceCandidates.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quickPriceCandidates.map((m) => (
+                  <Button
+                    key={m}
+                    size="xs"
+                    variant="plain"
+                    className="font-mono text-tertiary hover:text-primary"
+                    onClick={() => prefillModelPrice(m)}
+                  >
+                    + {m}
+                  </Button>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => void handleSaveCustomPrice(e)}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+            >
+              <div className="sm:col-span-5 space-y-1">
+                <label className="text-micro text-tertiary block">模型名称或前缀</label>
+                <TextField
+                  controlSize="sm"
+                  placeholder="如 gpt-5 / deepseek-chat"
+                  value={priceModelDraft}
+                  onChange={(e) => setPriceModelDraft(e.target.value)}
+                />
+              </div>
+              <div className="sm:col-span-3 space-y-1">
+                <label className="text-micro text-tertiary block">输入 $/1M</label>
+                <TextField
+                  controlSize="sm"
+                  placeholder="0.27"
+                  value={priceInDraft}
+                  onChange={(e) => setPriceInDraft(e.target.value)}
+                />
+              </div>
+              <div className="sm:col-span-3 space-y-1">
+                <label className="text-micro text-tertiary block">输出 $/1M</label>
+                <TextField
+                  controlSize="sm"
+                  placeholder="1.10"
+                  value={priceOutDraft}
+                  onChange={(e) => setPriceOutDraft(e.target.value)}
+                />
+              </div>
+              <div className="sm:col-span-1">
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  className="w-full"
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                />
+              </div>
+            </form>
+
+            {customPricingEntries.length > 0 && (
+              <div className="border-t border-hairline divide-y divide-hairline">
+                {customPricingEntries.map(([modelKey, p]) => (
+                  <div
+                    key={modelKey}
+                    className="py-2 flex items-center justify-between gap-2 text-caption"
+                  >
+                    <span className="font-mono font-medium text-primary truncate">{modelKey}</span>
+                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                      <span className="text-tertiary">
+                        入 ${p.inputPerMillion}/M · 出 ${p.outputPerMillion}/M
+                      </span>
+                      <IconButton
+                        size="xs"
+                        label={`移除 ${modelKey} 单价`}
+                        onClick={() => void handleDeleteCustomPrice(modelKey)}
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-danger" strokeWidth={1.75} />
+                      </IconButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </Sheet>
+
+      {/* Note Picker Popover for Estimator Sheet */}
       <Popover
         open={notePickerOpen}
         anchorEl={notePickerAnchor}
         align="left"
         widthClass="w-80"
-        label="选择笔记载入计算"
+        label="选择笔记载入估算"
         onClose={() => setNotePickerOpen(false)}
       >
         <div className="p-2.5 space-y-2">
@@ -1221,7 +1327,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             value={noteQuery}
             onValueChange={setNoteQuery}
             placeholder="搜索未加密笔记…"
-            aria-label="搜索要计算 Token 的笔记"
+            aria-label="搜索要估算 Token 的笔记"
             className="h-7 text-caption"
           />
           <div className="max-h-60 overflow-y-auto mv-thin-scroll space-y-1">
@@ -1241,7 +1347,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   <div className="text-caption font-medium text-primary truncate">
                     {n.title || '无标题笔记'}
                   </div>
-                  {n.summary && <div className="text-micro text-tertiary truncate">{n.summary}</div>}
+                  {n.summary && (
+                    <div className="text-micro text-tertiary truncate">{n.summary}</div>
+                  )}
                 </button>
               ))
             )}

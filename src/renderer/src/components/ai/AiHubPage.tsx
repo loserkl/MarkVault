@@ -18,7 +18,8 @@ import {
   Search,
   Settings2,
   Sparkles,
-  Trash2
+  Trash2,
+  Wrench
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -28,7 +29,6 @@ import type {
   AiUsageSummary,
   InstalledPluginRecord
 } from '@shared/types'
-import { formatTokenCount, USD_TO_CNY_DEFAULT } from '@shared/ai/tokens'
 import { aiClient, isAiConfigured } from '../../services/ai/aiClient'
 import {
   deleteAiPluginThread,
@@ -323,7 +323,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             pluginId: pid,
             title: th.title,
             preview: (lastAssistant || th.input || '').replace(/\s+/g, ' ').slice(0, 64),
-            badge: pluginNameMap.get(pid) || 'AI 扩展',
+            badge: pluginNameMap.get(pid) || '自定义工具',
             model: th.model,
             pinned: th.pinned,
             turnCount: th.turns.length,
@@ -587,63 +587,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       {/* Pure Native Full-Bleed Workspace */}
       <div className="flex-1 min-h-0 mv-ai-surface flex flex-col overflow-hidden">
         {tab === 'tokens' && (
-          <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
-            {/* Unified 4-Column KPI Summary Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-hairline border-b border-hairline">
-              <div className="px-6 py-4 space-y-1">
-                <div className="text-caption text-tertiary">近 {usageDays} 天 Tokens</div>
-                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                  {formatTokenCount(usage?.totalTokens ?? 0)}
-                </div>
-                <div className="text-micro text-tertiary tabular-nums">
-                  {(usage?.totalTokens ?? 0) === 0 && (usage?.totalRequests ?? 0) > 0
-                    ? `${usage?.totalRequests ?? 0} 次调用`
-                    : `入 ${formatTokenCount(usage?.totalPromptTokens ?? 0)} · 出 ${formatTokenCount(usage?.totalCompletionTokens ?? 0)}`}
-                </div>
-              </div>
-
-              <div className="px-6 py-4 space-y-1">
-                <div className="text-caption text-tertiary">预估费用</div>
-                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                  ${(usage?.estimatedCostUsd ?? 0).toFixed((usage?.estimatedCostUsd ?? 0) >= 1 ? 2 : 3)}
-                </div>
-                <div className="text-micro text-tertiary tabular-nums">
-                  约 ¥{((usage?.estimatedCostUsd ?? 0) * USD_TO_CNY_DEFAULT).toFixed(2)}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                data-composite-row
-                onClick={() => setTab('conversations')}
-                className="mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
-              >
-                <div className="text-caption text-tertiary">历史对话</div>
-                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                  {unifiedConversations.length}
-                </div>
-                <div className="text-micro text-tertiary tabular-nums">
-                  笔记 {noteConversations.length} · 扩展{' '}
-                  {unifiedConversations.length - noteConversations.length}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                data-composite-row
-                onClick={() => setTab('extensions')}
-                className="mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
-              >
-                <div className="text-caption text-tertiary">已装扩展与索引</div>
-                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                  {aiExtensions.length}
-                </div>
-                <div className="text-micro text-tertiary tabular-nums">
-                  已索引 {indexStatus?.indexedNotes ?? 0} / {indexStatus?.totalNotes ?? 0} 篇笔记
-                </div>
-              </button>
-            </div>
-
+          <div
+            onScroll={handleTabScroll}
+            className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
+          >
             <AiTokenCalculatorTab
               aiConfig={aiConfig}
               usage={usage}
@@ -677,8 +624,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 onChange={(e) => setQuickPrompt(e.target.value)}
                 placeholder={
                   configured
-                    ? '向全部未加密笔记提问，或按回车发起检索对话…'
-                    : '请先在「设置」中配置 AI 模型…'
+                    ? '向笔记提问，按回车直接检索对话…'
+                    : '请先在「设置」中配置模型…'
                 }
                 aria-label="向笔记提问"
                 className="min-w-48 flex-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
@@ -729,8 +676,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 <SearchField
                   value={convSearch}
                   onValueChange={setConvSearch}
-                  placeholder="搜索跨平台对话…"
-                  aria-label="搜索全部 AI 对话"
+                  placeholder="搜索对话…"
+                  aria-label="搜索全部对话"
                   className="h-7 text-caption"
                 />
               </div>
@@ -922,7 +869,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                                   <Sparkles className="w-3 h-3" strokeWidth={1.75} />
                                 </span>
                                 <span className="font-semibold text-primary">
-                                  {t.model || selectedConv.model || 'AI 助手'}
+                                  {t.model || selectedConv.model || 'AI'}
                                 </span>
                               </div>
                               <div className="pl-7">
@@ -947,30 +894,39 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         )}
 
         {tab === 'extensions' && (
-          <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
-            <div className="w-full divide-y divide-hairline">
-              {/* Installed Extensions */}
-              <section className="px-6 py-5 space-y-4">
+          <div
+            onScroll={handleTabScroll}
+            className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
+          >
+            <div className="max-w-5xl mx-auto px-6 py-6 space-y-5">
+              {/* Installed Tools Card */}
+              <section className="mv-card p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-headline font-semibold text-primary">
-                    已装扩展 ({aiExtensions.length})
-                  </h2>
+                  <div className="flex items-baseline gap-2">
+                    <h2 className="text-headline font-semibold text-primary">已装工具</h2>
+                    <span className="text-micro text-tertiary tabular-nums">
+                      {aiExtensions.length} 个
+                    </span>
+                  </div>
                   <Button
-                    size="sm"
+                    size="xs"
                     variant="primary"
                     icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
                     onClick={() => onOpenAiBuilder()}
                   >
-                    新建工具
+                    制作工具
                   </Button>
                 </div>
 
                 {aiExtensions.length === 0 ? (
-                  <div className="py-8 text-center text-caption text-tertiary">
-                    尚未安装自定义扩展
-                  </div>
+                  <EmptyState
+                    compact
+                    icon={<Wrench className="w-5 h-5" strokeWidth={1.75} />}
+                    title="尚未安装自定义工具"
+                    description="可将常用表格清洗、格式转换等本地单页工具保存在这里随时打开。"
+                  />
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     {aiExtensions.map((rec) => (
                       <div
                         key={rec.manifest.id}
@@ -979,7 +935,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                           e.stopPropagation()
                           setExtCtxMenu({ rec, point: { x: e.clientX, y: e.clientY } })
                         }}
-                        className="rounded-lg border border-hairline bg-window p-3.5 flex flex-col justify-between gap-3 hover:border-separator transition-colors"
+                        className="rounded-xl border border-hairline bg-window p-3.5 flex flex-col justify-between gap-3 hover:border-separator transition-colors"
                       >
                         <div className="flex items-start gap-2.5 min-w-0">
                           <PluginIcon
@@ -1033,8 +989,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               </section>
 
               {/* Models & Routing + Knowledge Index & Privacy */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
-                <section className="px-6 py-5 space-y-3">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <section className="mv-card p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-footnote font-semibold text-primary">模型与路由</h2>
                     <Button size="xs" variant="secondary" onClick={onOpenAiSettings}>
@@ -1042,14 +998,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     </Button>
                   </div>
 
-                  <div className="divide-y divide-hairline border-y border-hairline">
+                  <div className="divide-y divide-hairline">
                     {(aiConfig?.profiles ?? []).length === 0 ? (
                       <div className="py-3 text-caption text-tertiary">尚未添加模型档案</div>
                     ) : (
                       (aiConfig?.profiles ?? []).map((p) => (
                         <div
                           key={p.id}
-                          className="py-2 flex items-center justify-between gap-2 text-caption"
+                          className="py-2.5 first:pt-0 flex items-center justify-between gap-2 text-caption"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span
@@ -1071,7 +1027,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-micro text-tertiary">
+                  <div className="pt-3 border-t border-hairline flex flex-wrap gap-x-3 gap-y-1.5 text-micro text-tertiary">
                     {TIER_META.map((tm) => {
                       const routed = aiConfig?.routing?.[tm.tier]
                       const prof = routed
@@ -1081,16 +1037,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         routed?.model || prof?.model || (tm.tier === 'main' ? aiConfig?.model : '')
                       return (
                         <span key={tm.tier}>
-                          {tm.label}：<span className="text-secondary font-mono">{modelLabel || '默认'}</span>
+                          {tm.label}：
+                          <span className="text-secondary font-mono">{modelLabel || '默认'}</span>
                         </span>
                       )
                     })}
                   </div>
                 </section>
 
-                <section className="px-6 py-5 space-y-3">
+                <section className="mv-card p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-footnote font-semibold text-primary">索引与隐私</h2>
+                    <h2 className="text-footnote font-semibold text-primary">知识库索引与隐私</h2>
                     {indexStatus && (
                       <div className="flex items-center gap-1">
                         {indexStatus.state === 'indexing' ? (
@@ -1130,7 +1087,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   </div>
 
                   {indexStatus && (
-                    <div className="py-2 border-y border-hairline flex flex-wrap items-center justify-between gap-2 text-caption">
+                    <div className="px-3.5 py-2.5 rounded-lg bg-subtle/50 flex flex-wrap items-center justify-between gap-2 text-caption">
                       <div className="flex items-center gap-2">
                         <BookOpen className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                         <span className="text-primary tabular-nums">
@@ -1144,8 +1101,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     </div>
                   )}
 
-                  <div className="divide-y divide-hairline rounded-xl border border-hairline bg-window">
-                    <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                  <div className="divide-y divide-hairline">
+                    <div className="py-2.5 first:pt-0 flex items-center justify-between gap-3">
                       <div>
                         <div className="text-caption font-medium text-primary">仅使用本机模型</div>
                         <div className="text-micro text-tertiary">拦截所有远端 API 请求</div>
@@ -1156,25 +1113,25 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         onChange={(v) => void handleTogglePrivacyFlag('localOnly', v)}
                       />
                     </div>
-                    <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                    <div className="py-2.5 flex items-center justify-between gap-3">
                       <div>
-                        <div className="text-caption font-medium text-primary">发送至远端前自动脱敏</div>
+                        <div className="text-caption font-medium text-primary">发送前自动脱敏</div>
                         <div className="text-micro text-tertiary">自动遮蔽 Key / 令牌 / 口令</div>
                       </div>
                       <Switch
                         checked={aiConfig?.features?.redactSensitive !== false}
-                        ariaLabel="发送至远端前自动脱敏"
+                        ariaLabel="发送前自动脱敏"
                         onChange={(v) => void handleTogglePrivacyFlag('redactSensitive', v)}
                       />
                     </div>
-                    <div className="px-3.5 py-2 flex items-center justify-between gap-2">
+                    <div className="py-2.5 last:pb-0 flex items-center justify-between gap-3">
                       <div>
-                        <div className="text-caption font-medium text-primary">助手工作台操作</div>
-                        <div className="text-micro text-tertiary">允许读取与写入笔记，写入前确认</div>
+                        <div className="text-caption font-medium text-primary">允许读写笔记</div>
+                        <div className="text-micro text-tertiary">读取与修改笔记前先经确认</div>
                       </div>
                       <Switch
                         checked={Boolean(aiConfig?.features?.agentTools)}
-                        ariaLabel="助手工作台操作"
+                        ariaLabel="允许读写笔记"
                         onChange={(v) => void handleTogglePrivacyFlag('agentTools', v)}
                       />
                     </div>
