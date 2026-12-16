@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertCircle,
   ArrowUp,
   BookOpen,
   Check,
@@ -15,6 +16,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   Sparkles,
@@ -22,14 +24,27 @@ import {
   Wrench
 } from 'lucide-react'
 import type {
+  AiChatMessage,
   AiConfig,
+  AiConversationRecord,
   AiConversationSummary,
   AiIndexStatus,
   AiModelTier,
+  AiReasoningEffort,
   AiUsageSummary,
   InstalledPluginRecord
 } from '@shared/types'
-import { aiClient, isAiConfigured } from '../../services/ai/aiClient'
+import {
+  aiClient,
+  isAiConfigured,
+  runAiStream,
+  type RunningAiStreamHandle
+} from '../../services/ai/aiClient'
+import {
+  loadBuilderThreads,
+  saveBuilderThreads,
+  type BuilderTurn
+} from '../../services/ai/aiBuilderThreads'
 import {
   deleteAiPluginThread,
   formatPluginConversationMarkdown,
@@ -53,7 +68,9 @@ import {
   useConfirm
 } from '../../ui'
 import { PluginIcon } from '../PluginIcon'
+import { AiHubChatComposer } from './AiHubChatComposer'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
+import type { AiComposerStylePreset } from './AiModelSwitcher'
 import { AiTokenCalculatorTab } from './AiTokenCalculatorTab'
 
 export type AiHubTab = 'overview' | 'tokens' | 'conversations' | 'extensions'
@@ -83,22 +100,6 @@ export interface AiHubPageProps {
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
-interface StoredBuilderThreadLite {
-  id: string
-  title: string
-  mode?: 'offline' | 'ai'
-  pinned?: boolean
-  updatedAt: number
-  turns: Array<{
-    id: string
-    role: 'user' | 'assistant'
-    text: string
-    reasoning?: string
-    thinkingMs?: number
-    imageCount?: number
-  }>
-}
-
 interface UnifiedConversationItem {
   key: string
   source: 'note' | 'plugin' | 'builder'
@@ -115,7 +116,6 @@ interface UnifiedConversationItem {
   pluginTurns?: AiPluginTurn[]
 }
 
-const BUILDER_THREADS_KEY = 'mv:ai-builder-threads:v1'
 const PLUGIN_THREAD_PREFIX = 'mv:aiPluginThreads:v1:'
 
 const TIER_META: Array<{ tier: AiModelTier; label: string }> = [
@@ -144,19 +144,13 @@ function downloadMarkdownFile(filename: string, content: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function readBuilderThreadsFromStorage(): StoredBuilderThreadLite[] {
-  try {
-    const raw = localStorage.getItem(BUILDER_THREADS_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (t): t is StoredBuilderThreadLite =>
-        Boolean(t && typeof t.id === 'string' && Array.isArray(t.turns))
-    )
-  } catch {
-    return []
-  }
+function deriveChatTitle(text: string): string {
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .find(Boolean)
+  if (!firstLine) return '新对话'
+  return firstLine.length > 28 ? `${firstLine.slice(0, 28)}…` : firstLine
 }
 
 export const AiHubPage: React.FC<AiHubPageProps> = ({
@@ -186,16 +180,33 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [indexBusy, setIndexBusy] = useState(false)
   const [quickPrompt, setQuickPrompt] = useState('')
 
-  // Cross-surface conversations state
+  // Cross-surface conversations & live inline chat state
   const [noteConversations, setNoteConversations] = useState<AiConversationSummary[]>([])
   const [convFilter, setConvFilter] = useState<ConvSourceFilter>('all')
   const [convSearch, setConvSearch] = useState('')
   const [selectedConvKey, setSelectedConvKey] = useState<string | null>(null)
   const [selectedTurns, setSelectedTurns] = useState<AiPluginTurn[]>([])
+  const [selectedNoteRecord, setSelectedNoteRecord] = useState<AiConversationRecord | null>(null)
   const [loadingConvDetail, setLoadingConvDetail] = useState(false)
   const [localStorageVersion, setLocalStorageVersion] = useState(0)
   const [copiedConv, setCopiedConv] = useState(false)
   const [headerScrolled, setHeaderScrolled] = useState(false)
+  const [isNewChatDraft, setIsNewChatDraft] = useState(false)
+  const [chatInput, setChatInput] = useState('')
+  const [chatStreaming, setChatStreaming] = useState(false)
+  const [chatError, setChatError] = useState<string | null>(null)
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null)
+  const [sessionProfileId, setSessionProfileId] = useState<string | null>(null)
+  const [sessionModel, setSessionModel] = useState<string | null>(null)
+  const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
+  const [stylePreset, setStylePreset] = useState<AiComposerStylePreset>('balanced')
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null)
+  const activeStreamRef = useRef<RunningAiStreamHandle | null>(null)
+  const selectedTurnsRef = useRef<AiPluginTurn[]>([])
+  selectedTurnsRef.current = selectedTurns
+  const skipNextHydrateKeyRef = useRef<string | null>(null)
+  const isNearBottomRef = useRef(true)
   const [convCtxMenu, setConvCtxMenu] = useState<{
     item: UnifiedConversationItem
     point: { x: number; y: number }
@@ -336,8 +347,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       // Ignore storage read errors
     }
 
-    // Scan AI Studio Builder threads
-    for (const bt of readBuilderThreadsFromStorage()) {
+    // Scan Tool Builder threads
+    for (const bt of loadBuilderThreads()) {
       const firstUser = bt.turns.find((t) => t.role === 'user')?.text ?? ''
       list.push({
         key: `builder:${bt.id}`,
@@ -384,23 +395,55 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     () => unifiedConversations.find((c) => c.key === selectedConvKey) ?? null,
     [selectedConvKey, unifiedConversations]
   )
+  const selectedConvRef = useRef<UnifiedConversationItem | null>(null)
+  selectedConvRef.current = selectedConv
 
-  // Hydrate detail transcript when conversation selection changes
+  const scrollTranscriptToBottom = useCallback((force = false) => {
+    const el = transcriptScrollRef.current
+    if (!el) return
+    if (force || isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [])
+
+  // Abort active stream on unmount
   useEffect(() => {
-    if (!selectedConv) {
+    return () => {
+      activeStreamRef.current?.abort()
+      activeStreamRef.current = null
+    }
+  }, [])
+
+  // Hydrate detail transcript when selected conversation key changes
+  useEffect(() => {
+    if (!selectedConvKey) {
       setSelectedTurns([])
+      setSelectedNoteRecord(null)
       return
     }
-    if (selectedConv.source !== 'note') {
-      setSelectedTurns(selectedConv.pluginTurns ?? [])
+    if (skipNextHydrateKeyRef.current === selectedConvKey) {
+      skipNextHydrateKeyRef.current = null
+      return
+    }
+    const conv = selectedConvRef.current
+    if (!conv) {
+      setSelectedTurns([])
+      setSelectedNoteRecord(null)
+      return
+    }
+    if (conv.source !== 'note') {
+      setSelectedNoteRecord(null)
+      setSelectedTurns(conv.pluginTurns ?? [])
+      window.requestAnimationFrame(() => scrollTranscriptToBottom(true))
       return
     }
     let alive = true
     setLoadingConvDetail(true)
     void window.api
-      ?.getAiConversation?.(selectedConv.sourceId)
+      ?.getAiConversation?.(conv.sourceId)
       .then((rec) => {
         if (!alive) return
+        setSelectedNoteRecord(rec ?? null)
         if (!rec) {
           setSelectedTurns([])
           return
@@ -411,10 +454,12 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             role: m.role,
             content: m.content,
             reasoning: m.reasoning,
+            thinkingMs: m.thinkingMs,
             model: m.model,
-            createdAt: rec.updatedAt
+            createdAt: m.createdAt || rec.updatedAt
           }))
         )
+        window.requestAnimationFrame(() => scrollTranscriptToBottom(true))
       })
       .finally(() => {
         if (alive) setLoadingConvDetail(false)
@@ -422,14 +467,395 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     return () => {
       alive = false
     }
-  }, [selectedConv])
+  }, [selectedConvKey, scrollTranscriptToBottom])
 
-  // Auto-select first conversation when entering Conversations tab
+  // Auto-select first conversation when entering Conversations tab (unless starting a new chat)
   useEffect(() => {
-    if (tab === 'conversations' && !selectedConv && filteredConversations.length > 0) {
+    if (
+      tab === 'conversations' &&
+      !isNewChatDraft &&
+      !selectedConv &&
+      filteredConversations.length > 0
+    ) {
       setSelectedConvKey(filteredConversations[0].key)
     }
-  }, [filteredConversations, selectedConv, tab])
+  }, [filteredConversations, isNewChatDraft, selectedConv, tab])
+
+  const persistConversationTurns = useCallback(
+    async (
+      target: UnifiedConversationItem | null,
+      turns: AiPluginTurn[],
+      promptText: string,
+      resolvedModel: string | undefined,
+      resolvedProfileId: string | undefined
+    ) => {
+      const cleanTurns = turns.filter((t) => t.content.trim().length > 0 || t.reasoning?.trim())
+      if (cleanTurns.length === 0) return
+      const now = Date.now()
+
+      if (!target || target.source === 'note') {
+        const isExisting = Boolean(target && target.source === 'note')
+        const id = isExisting
+          ? target!.sourceId
+          : `conv-${now}-${Math.random().toString(36).slice(2, 7)}`
+        const baseRec =
+          isExisting && selectedNoteRecord?.id === id ? selectedNoteRecord : null
+        const record: AiConversationRecord = {
+          id,
+          title: baseRec?.title || target?.title || deriveChatTitle(promptText),
+          noteId: baseRec?.noteId ?? target?.noteId ?? null,
+          noteTitle: baseRec?.noteTitle ?? null,
+          pinned: baseRec?.pinned ?? Boolean(target?.pinned),
+          model: resolvedModel || baseRec?.model || target?.model,
+          profileId: resolvedProfileId || baseRec?.profileId,
+          createdAt: baseRec?.createdAt || now,
+          updatedAt: now,
+          messages: cleanTurns.map((t) => ({
+            id: t.id,
+            role: t.role,
+            content: t.content,
+            reasoning: t.reasoning,
+            thinkingMs: t.thinkingMs,
+            model: t.model,
+            createdAt: t.createdAt || now
+          }))
+        }
+        try {
+          await window.api?.saveAiConversation?.(record)
+          const key = `note:${id}`
+          skipNextHydrateKeyRef.current = key
+          setSelectedNoteRecord(record)
+          setIsNewChatDraft(false)
+          setSelectedConvKey(key)
+          await loadConversations()
+        } catch {
+          // ignore local save error cleanly
+        }
+        return
+      }
+
+      if (target.source === 'plugin' && target.pluginId) {
+        const existingThreads = loadAiPluginThreads(target.pluginId)
+        const nextThreads = existingThreads.map((th) =>
+          th.id === target.sourceId
+            ? {
+                ...th,
+                turns: cleanTurns,
+                model: resolvedModel || th.model,
+                updatedAt: now
+              }
+            : th
+        )
+        saveAiPluginThreads(target.pluginId, nextThreads)
+        skipNextHydrateKeyRef.current = target.key
+        setLocalStorageVersion((v) => v + 1)
+        return
+      }
+
+      if (target.source === 'builder') {
+        const existingThreads = loadBuilderThreads()
+        const nextThreads = existingThreads.map((bt) => {
+          if (bt.id !== target.sourceId) return bt
+          const existingIds = new Set(bt.turns.map((t) => t.id))
+          const newTurnsToAppend: BuilderTurn[] = cleanTurns
+            .filter((t) => !existingIds.has(t.id))
+            .map((t) => ({
+              id: t.id,
+              role: t.role,
+              text: t.content,
+              rawContent: t.content,
+              reasoning: t.reasoning,
+              thinkingMs: t.thinkingMs
+            }))
+          return {
+            ...bt,
+            turns: [...bt.turns, ...newTurnsToAppend],
+            updatedAt: now
+          }
+        })
+        saveBuilderThreads(nextThreads)
+        skipNextHydrateKeyRef.current = target.key
+        setLocalStorageVersion((v) => v + 1)
+      }
+    },
+    [loadConversations, selectedNoteRecord]
+  )
+
+  const handleStopChat = useCallback(() => {
+    const handle = activeStreamRef.current
+    if (!handle) return
+    activeStreamRef.current = null
+    handle.abort()
+    setChatStreaming(false)
+    const currentTurns = selectedTurnsRef.current
+    const lastTurn = currentTurns[currentTurns.length - 1]
+    if (lastTurn && lastTurn.role === 'assistant' && lastTurn.content.trim()) {
+      const target = selectedConvRef.current
+      const resolvedModel = sessionModel || aiConfig?.model || undefined
+      const resolvedProfileId = sessionProfileId || aiConfig?.activeProfileId || undefined
+      const lastUser = [...currentTurns].reverse().find((t) => t.role === 'user')
+      void persistConversationTurns(
+        target,
+        currentTurns,
+        lastUser?.content ?? '',
+        resolvedModel,
+        resolvedProfileId
+      )
+    } else if (lastTurn && lastTurn.role === 'assistant' && !lastTurn.content.trim()) {
+      setSelectedTurns((prev) => prev.slice(0, -1))
+    }
+  }, [aiConfig?.activeProfileId, aiConfig?.model, persistConversationTurns, sessionModel, sessionProfileId])
+
+  const handleSelectConversation = useCallback(
+    (key: string) => {
+      if (activeStreamRef.current) {
+        activeStreamRef.current.abort()
+        activeStreamRef.current = null
+        setChatStreaming(false)
+      }
+      setIsNewChatDraft(false)
+      setChatError(null)
+      setLastFailedPrompt(null)
+      setSelectedConvKey(key)
+    },
+    []
+  )
+
+  const handleStartNewChat = useCallback(() => {
+    if (activeStreamRef.current) {
+      activeStreamRef.current.abort()
+      activeStreamRef.current = null
+      setChatStreaming(false)
+    }
+    setIsNewChatDraft(true)
+    setSelectedConvKey(null)
+    setSelectedNoteRecord(null)
+    setSelectedTurns([])
+    setChatError(null)
+    setLastFailedPrompt(null)
+    window.requestAnimationFrame(() => chatInputRef.current?.focus())
+  }, [])
+
+  const handleSendChat = useCallback(
+    async (overridePrompt?: string) => {
+      const text = (overridePrompt ?? chatInput).trim()
+      if (!text || chatStreaming) return
+      if (!configured) {
+        onOpenAiSettings()
+        return
+      }
+
+      if (!overridePrompt) setChatInput('')
+      setChatError(null)
+      setLastFailedPrompt(null)
+
+      const target = selectedConvRef.current
+      const existingTurns = selectedTurnsRef.current
+      const now = Date.now()
+      const resolvedModel = sessionModel || aiConfig?.model || undefined
+      const resolvedProfileId = sessionProfileId || aiConfig?.activeProfileId || undefined
+
+      const userTurn: AiPluginTurn = {
+        id: `u_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        content: text,
+        createdAt: now
+      }
+      const assistantTurnId = `a_${now + 1}_${Math.random().toString(36).slice(2, 6)}`
+      const assistantTurn: AiPluginTurn = {
+        id: assistantTurnId,
+        role: 'assistant',
+        content: '',
+        model: resolvedModel,
+        createdAt: now + 1
+      }
+
+      const nextTurns = [...existingTurns, userTurn, assistantTurn]
+      setSelectedTurns(nextTurns)
+      setChatStreaming(true)
+      isNearBottomRef.current = true
+      window.requestAnimationFrame(() => scrollTranscriptToBottom(true))
+
+      // Build contextual system prompt + conversation history
+      const systemParts: string[] = []
+      if (target?.source === 'note' && target.noteId) {
+        try {
+          const note = await window.api?.getNote?.(target.noteId)
+          if (note && !note.isLocked && note.contentMd) {
+            systemParts.push(
+              `当前对话关联笔记《${note.title || '无标题笔记'}》，请结合其内容回答用户后续提问：\n\n${note.contentMd.slice(0, 12000)}`
+            )
+          }
+        } catch {
+          // continue without note context if unavailable
+        }
+      } else if (target?.source === 'plugin' && target.pluginId) {
+        const rec = plugins.find((p) => p.manifest.id === target.pluginId)
+        if (rec?.manifest.aiConfig?.systemPrompt) {
+          systemParts.push(rec.manifest.aiConfig.systemPrompt)
+        }
+      } else if (target?.source === 'builder') {
+        const bt = loadBuilderThreads().find((item) => item.id === target.sourceId)
+        if (bt?.draft) {
+          systemParts.push(
+            `你正在延续关于本地工具「${bt.draft.manifest.name}」（${bt.draft.summary || bt.draft.manifest.description}）的讨论，请基于已有对话上下文直接回复用户。`
+          )
+        }
+      }
+
+      if (stylePreset === 'concise') {
+        systemParts.push('回答尽量简明扼要、直击重点。')
+      } else if (stylePreset === 'creative') {
+        systemParts.push('回答可以适当延展，提供更有启发性的思路与建议。')
+      }
+
+      const messages: AiChatMessage[] = []
+      if (systemParts.length > 0) {
+        messages.push({ role: 'system', content: systemParts.join('\n\n') })
+      }
+      for (const turn of existingTurns.slice(-24)) {
+        if (!turn.content.trim()) continue
+        messages.push({ role: turn.role, content: turn.content })
+      }
+      messages.push({ role: 'user', content: text })
+
+      const temperature =
+        stylePreset === 'concise' ? 0.3 : stylePreset === 'creative' ? 0.9 : undefined
+      let thinkingStartMs: number | null = null
+      let computedThinkingMs: number | undefined
+
+      const handle = runAiStream({
+        messages,
+        capability:
+          target?.source === 'plugin' && target.pluginId
+            ? `plugin.ai:${target.pluginId}`
+            : target?.source === 'builder'
+              ? 'plugin.ai-builder'
+              : 'chat',
+        surface:
+          target?.source === 'plugin'
+            ? 'ai-plugin-runner'
+            : target?.source === 'builder'
+              ? 'plugin-builder'
+              : 'panel',
+        profileId: resolvedProfileId,
+        model: resolvedModel,
+        reasoningEffort,
+        temperature,
+        handlers: {
+          onReasoning: (_delta, fullReasoning) => {
+            if (thinkingStartMs === null) thinkingStartMs = Date.now()
+            setSelectedTurns((prev) =>
+              prev.map((item) =>
+                item.id === assistantTurnId
+                  ? { ...item, reasoning: fullReasoning }
+                  : item
+              )
+            )
+            scrollTranscriptToBottom()
+          },
+          onDelta: (_delta, fullText) => {
+            if (thinkingStartMs !== null && computedThinkingMs === undefined) {
+              computedThinkingMs = Math.max(200, Date.now() - thinkingStartMs)
+            }
+            setSelectedTurns((prev) =>
+              prev.map((item) =>
+                item.id === assistantTurnId
+                  ? { ...item, content: fullText, thinkingMs: computedThinkingMs }
+                  : item
+              )
+            )
+            scrollTranscriptToBottom()
+          },
+          onDone: (res) => {
+            if (activeStreamRef.current?.requestId === handle.requestId) {
+              activeStreamRef.current = null
+            }
+            if (thinkingStartMs !== null && computedThinkingMs === undefined) {
+              computedThinkingMs = Math.max(200, Date.now() - thinkingStartMs)
+            }
+            const finalAssistant: AiPluginTurn = {
+              ...assistantTurn,
+              content: res.fullText,
+              reasoning: res.fullReasoning,
+              thinkingMs: computedThinkingMs
+            }
+            const finalTurns = [...existingTurns, userTurn, finalAssistant]
+            setSelectedTurns(finalTurns)
+            setChatStreaming(false)
+            scrollTranscriptToBottom()
+            void persistConversationTurns(
+              target,
+              finalTurns,
+              text,
+              resolvedModel,
+              resolvedProfileId
+            )
+            void loadUsage(usageDays)
+          },
+          onError: (errMsg) => {
+            if (activeStreamRef.current?.requestId === handle.requestId) {
+              activeStreamRef.current = null
+            }
+            setChatStreaming(false)
+            const currentTurns = selectedTurnsRef.current
+            const latestAssistant = currentTurns.find((t) => t.id === assistantTurnId)
+            if (latestAssistant && latestAssistant.content.trim()) {
+              void persistConversationTurns(
+                target,
+                currentTurns,
+                text,
+                resolvedModel,
+                resolvedProfileId
+              )
+            } else {
+              // Remove failed empty assistant placeholder & keep user message clean for retry
+              setSelectedTurns(existingTurns)
+              setLastFailedPrompt(text)
+            }
+            setChatError(errMsg || '生成失败，请检查模型配置或稍后重试')
+          }
+        }
+      })
+
+      activeStreamRef.current = handle
+      handle.promise.catch(() => {
+        // Error state already handled in onError
+      })
+    },
+    [
+      aiConfig?.activeProfileId,
+      aiConfig?.model,
+      chatInput,
+      chatStreaming,
+      configured,
+      loadUsage,
+      onOpenAiSettings,
+      persistConversationTurns,
+      plugins,
+      reasoningEffort,
+      scrollTranscriptToBottom,
+      sessionModel,
+      sessionProfileId,
+      stylePreset,
+      usageDays
+    ]
+  )
+
+  const handleSetDefaultModel = useCallback(
+    async (profileId: string, model?: string) => {
+      if (!window.api?.setActiveAiProfile) return
+      try {
+        const updated = await window.api.setActiveAiProfile({ profileId, model })
+        if (updated) setAiConfig(updated)
+        setSessionProfileId(null)
+        setSessionModel(null)
+      } catch (err) {
+        onToast?.(err instanceof Error ? err.message : '设置默认模型失败', 'error')
+      }
+    },
+    [onToast]
+  )
 
   const handleTogglePinConv = async (item: UnifiedConversationItem) => {
     if (item.source === 'note') {
@@ -447,15 +873,11 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       return
     }
     if (item.source === 'builder') {
-      try {
-        const list = readBuilderThreadsFromStorage().map((t) =>
-          t.id === item.sourceId ? { ...t, pinned: !t.pinned } : t
-        )
-        localStorage.setItem(BUILDER_THREADS_KEY, JSON.stringify(list))
-        setLocalStorageVersion((v) => v + 1)
-      } catch {
-        // ignore storage error
-      }
+      const list = loadBuilderThreads().map((t) =>
+        t.id === item.sourceId ? { ...t, pinned: !t.pinned } : t
+      )
+      saveBuilderThreads(list)
+      setLocalStorageVersion((v) => v + 1)
     }
   }
 
@@ -476,13 +898,9 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       saveAiPluginThreads(item.pluginId, next)
       setLocalStorageVersion((v) => v + 1)
     } else if (item.source === 'builder') {
-      try {
-        const next = readBuilderThreadsFromStorage().filter((t) => t.id !== item.sourceId)
-        localStorage.setItem(BUILDER_THREADS_KEY, JSON.stringify(next))
-        setLocalStorageVersion((v) => v + 1)
-      } catch {
-        // ignore storage error
-      }
+      const next = loadBuilderThreads().filter((t) => t.id !== item.sourceId)
+      saveBuilderThreads(next)
+      setLocalStorageVersion((v) => v + 1)
     }
     if (selectedConvKey === item.key) setSelectedConvKey(null)
   }
@@ -649,8 +1067,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     <Button size="xs" variant="plain" onClick={onAiWeeklyReport}>
                       七日总结
                     </Button>
-                    <Button size="xs" variant="secondary" onClick={() => onOpenAiSidebar()}>
-                      自由对话
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={handleStartNewChat}
+                    >
+                      新对话
                     </Button>
                   </>
                 )}
@@ -659,7 +1082,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
             <div className="flex-1 min-h-0 flex overflow-hidden divide-x divide-hairline w-full">
               {/* Left Cross-Surface Conversations List */}
-              <aside className="w-64 shrink-0 bg-sidebar/30 flex flex-col overflow-hidden select-none">
+              <aside className="w-72 shrink-0 bg-sidebar flex flex-col overflow-hidden select-none">
               <div className="shrink-0 p-2.5 border-b border-hairline space-y-2">
                 <SegmentedControl<ConvSourceFilter>
                   size="sm"
@@ -670,19 +1093,30 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     { value: 'all', label: '全部' },
                     { value: 'note', label: '笔记' },
                     { value: 'plugin', label: '扩展' },
-                    { value: 'builder', label: '工具制作' }
+                    { value: 'builder', label: '工具' }
                   ]}
                 />
-                <SearchField
-                  value={convSearch}
-                  onValueChange={setConvSearch}
-                  placeholder="搜索对话…"
-                  aria-label="搜索全部对话"
-                  className="h-7 text-caption"
-                />
+                <div className="flex items-center gap-1.5">
+                  <div className="min-w-0 flex-1">
+                    <SearchField
+                      value={convSearch}
+                      onValueChange={setConvSearch}
+                      placeholder="搜索对话…"
+                      aria-label="搜索全部对话"
+                      className="h-7 text-caption"
+                    />
+                  </div>
+                  <IconButton
+                    size="sm"
+                    label="新建对话"
+                    onClick={handleStartNewChat}
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-1.5 space-y-0.5">
+              <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1">
                 {filteredConversations.length === 0 ? (
                   <EmptyState
                     compact
@@ -701,17 +1135,23 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                           e.stopPropagation()
                           setConvCtxMenu({ item: c, point: { x: e.clientX, y: e.clientY } })
                         }}
-                        className={`group rounded-lg border transition-[color,background-color,border-color,box-shadow] ${
+                        className={`group relative rounded-lg border transition-[color,background-color,border-color,box-shadow] ${
                           isActive
-                            ? 'bg-elevated border-separator/80 shadow-xs'
-                            : 'border-transparent bg-transparent hover:bg-subtle/70'
+                            ? 'bg-selected border-accent/25 shadow-xs'
+                            : 'border-transparent bg-transparent hover:bg-subtle/80'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 px-2 py-1.5 min-w-0">
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-1 top-2 bottom-2 w-0.5 rounded-full bg-accent"
+                          />
+                        )}
+                        <div className="flex items-center gap-1.5 pl-3 pr-2 py-2 min-w-0">
                           <button
                             type="button"
                             data-composite-row
-                            onClick={() => setSelectedConvKey(c.key)}
+                            onClick={() => handleSelectConversation(c.key)}
                             title={`${c.title} · ${c.badge} · ${c.turnCount} 条 · ${formatRelativeTime(c.updatedAt)}`}
                             className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
                           >
@@ -719,7 +1159,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                               <span
                                 className={`min-w-0 flex-1 text-caption truncate ${
                                   isActive
-                                    ? 'font-medium text-primary'
+                                    ? 'font-semibold text-primary'
                                     : 'text-secondary group-hover:text-primary'
                                 }`}
                               >
@@ -729,7 +1169,11 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                                 {formatCompactRelativeTime(c.updatedAt)}
                               </span>
                             </div>
-                            <div className="text-micro text-tertiary tabular-nums truncate">
+                            <div
+                              className={`text-micro tabular-nums truncate ${
+                                isActive ? 'text-secondary' : 'text-tertiary'
+                              }`}
+                            >
                               {c.badge} · {c.turnCount} 条
                             </div>
                           </button>
@@ -758,136 +1202,207 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               </div>
             </aside>
 
-            {/* Right Conversation Transcript Preview */}
+            {/* Right Direct Live Conversation Workspace */}
             <div className="flex-1 min-h-0 bg-window flex flex-col overflow-hidden">
-              {!selectedConv ? (
-                <div className="flex-1 flex items-center justify-center p-6">
-                  <EmptyState
-                    icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
-                    title="选择左侧对话查看详情"
-                    description="支持按来源检索、导出 Markdown 或直接续聊"
-                  />
-                </div>
-              ) : (
-                <>
-                  <div className="shrink-0 px-5 py-2.5 border-b border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-footnote font-semibold text-primary truncate">
-                          {selectedConv.title}
+              {selectedConv && (
+                <div className="shrink-0 px-5 py-2.5 border-b border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-footnote font-semibold text-primary truncate">
+                        {selectedConv.title}
+                      </span>
+                      <span className="text-micro text-tertiary shrink-0">
+                        {selectedConv.badge}
+                      </span>
+                      {(selectedConv.model || sessionModel) && (
+                        <span className="text-micro font-mono text-secondary shrink-0">
+                          {sessionModel || selectedConv.model}
                         </span>
-                        <span className="text-micro text-tertiary shrink-0">
-                          {selectedConv.badge}
-                        </span>
-                        {selectedConv.model && (
-                          <span className="text-micro font-mono text-secondary shrink-0">
-                            {selectedConv.model}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
-                        size="xs"
-                        variant="plain"
-                        disabled={selectedTurns.length === 0}
-                        icon={
-                          copiedConv ? (
-                            <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          )
-                        }
-                        onClick={() => {
-                          const md = formatPluginConversationMarkdown(
-                            selectedConv.badge,
-                            selectedConv.title,
-                            selectedTurns
-                          )
-                          void copyTextToClipboard(md).then((ok) => {
-                            if (ok) {
-                              setCopiedConv(true)
-                              window.setTimeout(() => setCopiedConv(false), 1600)
-                            }
-                          })
-                        }}
-                      >
-                        {copiedConv ? '已复制' : '复制'}
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="plain"
-                        disabled={selectedTurns.length === 0}
-                        icon={<FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => {
-                          const md = formatPluginConversationMarkdown(
-                            selectedConv.badge,
-                            selectedConv.title,
-                            selectedTurns
-                          )
-                          downloadMarkdownFile(`${selectedConv.title.slice(0, 24)}.md`, md)
-                        }}
-                      >
-                        导出 .md
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="primary"
-                        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => openUnifiedConv(selectedConv)}
-                      >
-                        {selectedConv.source === 'note'
-                          ? selectedConv.noteId
-                            ? '打开笔记续聊'
-                            : '打开对话'
-                          : selectedConv.source === 'plugin'
-                            ? '在工具中继续'
-                            : '继续编辑'}
-                      </Button>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-6 py-6 select-text">
-                    <div className="max-w-3xl mx-auto space-y-6">
-                      {loadingConvDetail ? (
-                        <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
-                      ) : selectedTurns.length === 0 ? (
-                        <div className="py-10 text-center text-caption text-tertiary">该对话暂无文本内容</div>
-                      ) : (
-                        selectedTurns.map((t) =>
-                          t.role === 'user' ? (
-                            <div key={t.id} className="flex justify-end">
-                              <div className="mv-ai-user-bubble max-w-[85%] px-4 py-2.5 text-primary whitespace-pre-wrap break-words">
-                                {t.content}
-                              </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      disabled={selectedTurns.length === 0}
+                      icon={
+                        copiedConv ? (
+                          <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        )
+                      }
+                      onClick={() => {
+                        const md = formatPluginConversationMarkdown(
+                          selectedConv.badge,
+                          selectedConv.title,
+                          selectedTurns
+                        )
+                        void copyTextToClipboard(md).then((ok) => {
+                          if (ok) {
+                            setCopiedConv(true)
+                            window.setTimeout(() => setCopiedConv(false), 1600)
+                          }
+                        })
+                      }}
+                    >
+                      {copiedConv ? '已复制' : '复制'}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      disabled={selectedTurns.length === 0}
+                      icon={<FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => {
+                        const md = formatPluginConversationMarkdown(
+                          selectedConv.badge,
+                          selectedConv.title,
+                          selectedTurns
+                        )
+                        downloadMarkdownFile(`${selectedConv.title.slice(0, 24)}.md`, md)
+                      }}
+                    >
+                      导出 .md
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => openUnifiedConv(selectedConv)}
+                    >
+                      {selectedConv.source === 'note'
+                        ? selectedConv.noteId
+                          ? '打开笔记'
+                          : '在侧栏打开'
+                        : selectedConv.source === 'plugin'
+                          ? '打开工具'
+                          : '打开预览编辑'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div
+                ref={transcriptScrollRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget
+                  isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
+                }}
+                className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-6 py-6 select-text"
+              >
+                {!selectedConv && selectedTurns.length === 0 ? (
+                  <div className="h-full flex items-center justify-center">
+                    <EmptyState
+                      icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
+                      title="开始新对话"
+                      description="在下方直接输入问题开始对话，或选择左侧历史记录接着聊"
+                    />
+                  </div>
+                ) : (
+                  <div className="max-w-3xl mx-auto space-y-6">
+                    {loadingConvDetail ? (
+                      <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
+                    ) : selectedTurns.length === 0 ? (
+                      <div className="py-10 text-center text-caption text-tertiary">
+                        该对话暂无内容，可在下方输入消息继续
+                      </div>
+                    ) : (
+                      selectedTurns.map((t, idx) => {
+                        const isLastAssistantStreaming =
+                          chatStreaming &&
+                          t.role === 'assistant' &&
+                          idx === selectedTurns.length - 1
+                        return t.role === 'user' ? (
+                          <div key={t.id} className="flex justify-end">
+                            <div className="mv-ai-user-bubble max-w-[85%] px-4 py-2.5 text-primary whitespace-pre-wrap break-words">
+                              {t.content}
                             </div>
-                          ) : (
-                            <div key={t.id} className="space-y-2">
-                              <div className="flex items-center gap-2 text-caption">
-                                <span aria-hidden="true" className="mv-ai-avatar shrink-0">
-                                  <Sparkles className="w-3 h-3" strokeWidth={1.75} />
-                                </span>
-                                <span className="font-semibold text-primary">
-                                  {t.model || selectedConv.model || 'AI'}
-                                </span>
-                              </div>
-                              <div className="pl-7">
+                          </div>
+                        ) : (
+                          <div key={t.id} className="space-y-2">
+                            <div className="flex items-center gap-2 text-caption">
+                              <span
+                                aria-hidden="true"
+                                className={`mv-ai-avatar shrink-0 ${
+                                  isLastAssistantStreaming ? 'mv-ai-avatar-streaming' : ''
+                                }`}
+                              >
+                                <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                              </span>
+                              <span className="font-semibold text-primary">
+                                {t.model || selectedConv?.model || sessionModel || aiConfig?.model || 'AI'}
+                              </span>
+                            </div>
+                            <div className="pl-7">
+                              {isLastAssistantStreaming && !t.content && !t.reasoning ? (
+                                <span className="text-caption text-tertiary">正在思考…</span>
+                              ) : (
                                 <AiMarkdownRenderer
                                   text={t.content}
                                   reasoning={t.reasoning}
                                   thinkingMs={t.thinkingMs}
-                                  streaming={false}
+                                  streaming={isLastAssistantStreaming}
                                 />
-                              </div>
+                              )}
                             </div>
-                          )
+                          </div>
                         )
-                      )}
-                    </div>
+                      })
+                    )}
+
+                    {chatError && (
+                      <div className="mv-ai-error-card rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 min-w-0 text-caption text-danger">
+                          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                          <span className="truncate">{chatError}</span>
+                        </div>
+                        {lastFailedPrompt && (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            icon={<RotateCcw className="w-3 h-3" strokeWidth={1.75} />}
+                            onClick={() => void handleSendChat(lastFailedPrompt)}
+                          >
+                            重试
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </>
-              )}
+                )}
+              </div>
+
+              <AiHubChatComposer
+                inputRef={chatInputRef}
+                value={chatInput}
+                placeholder={
+                  !configured
+                    ? '请先在右上角「设置」中配置模型…'
+                    : selectedConv
+                      ? `接着「${selectedConv.title}」继续对话…（Enter 发送，Shift+Enter 换行）`
+                      : '输入消息开始新对话…（Enter 发送，Shift+Enter 换行）'
+                }
+                streaming={chatStreaming}
+                configured={configured}
+                aiConfig={aiConfig}
+                sessionProfileId={sessionProfileId}
+                sessionModel={sessionModel}
+                reasoningEffort={reasoningEffort}
+                stylePreset={stylePreset}
+                onChange={setChatInput}
+                onSend={() => void handleSendChat()}
+                onStop={handleStopChat}
+                onReasoningEffortChange={setReasoningEffort}
+                onStylePresetChange={setStylePreset}
+                onSelectProfileModel={(pid, model) => {
+                  setSessionProfileId(pid)
+                  setSessionModel(model ?? null)
+                }}
+                onSetAsDefault={(pid, model) => void handleSetDefaultModel(pid, model)}
+                onOpenSettings={onOpenAiSettings}
+              />
             </div>
             </div>
           </div>
