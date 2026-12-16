@@ -21,6 +21,22 @@ export function formatRelativeTime(ts: number | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+/** Compact Antigravity-style relative time (`5m`, `2h`, `3d`, `12/5`). */
+export function formatCompactRelativeTime(ts: number | null): string {
+  if (!ts) return ''
+  const diff = Date.now() - ts
+  if (diff < 60_000) return '刚刚'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h`
+  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d`
+  const d = new Date(ts)
+  const now = new Date()
+  if (d.getFullYear() === now.getFullYear()) {
+    return `${d.getMonth() + 1}/${d.getDate()}`
+  }
+  return `${String(d.getFullYear()).slice(2)}/${d.getMonth() + 1}`
+}
+
 export function formatDateTime(ts: number): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')

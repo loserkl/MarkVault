@@ -1296,6 +1296,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           />
         )}
         <SplitPane
+          storageKey="mv:ai-builder-split:v1"
+          defaultRatio={54}
           mode="split"
           className="flex-1 min-h-0"
           first={
@@ -1400,7 +1402,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                             setComposer(starter.prompt)
                           }
                         }}
-                        className="group mv-codex-starter text-left rounded-xl px-3 py-2.5 flex items-start gap-2.5"
+                        className="group mv-codex-starter text-left rounded-xl px-2.5 py-2 flex items-start gap-2"
                       >
                         <div className="w-7 h-7 rounded-lg bg-window text-primary border border-hairline flex items-center justify-center shrink-0 mt-0.5">
                           <PluginIcon icon={starter.icon} className="w-3.5 h-3.5" colored={false} />
@@ -1411,7 +1413,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                               {starter.label}
                             </span>
                             <ArrowUpRight
-                              className="w-3 h-3 text-tertiary opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                              className="hidden group-hover:block w-3 h-3 text-tertiary shrink-0"
                               strokeWidth={1.75}
                             />
                           </div>

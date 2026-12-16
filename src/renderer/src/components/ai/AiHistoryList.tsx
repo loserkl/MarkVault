@@ -5,6 +5,7 @@ import {
   FileDown,
   FilePlus2,
   MessageSquare,
+  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react'
 import type { AiConversationSummary } from '@shared/types'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
-import { formatRelativeTime } from '../../utils/format'
+import { formatCompactRelativeTime, formatRelativeTime } from '../../utils/format'
 import {
   Button,
   EmptyState,
@@ -108,6 +109,7 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
       const isActive = item.id === activeConversationId
       const isLiveStreaming = Boolean(liveThread?.streaming && isActive)
       const isEditing = editingId === item.id
+      const tooltipDetail = `${item.title}${scope === 'all' && item.noteTitle ? ` · 《${item.noteTitle}》` : ''} · ${item.messageCount} 条 · ${formatRelativeTime(item.updatedAt)}`
       return (
         <div
           key={item.id}
@@ -119,12 +121,12 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
           className={`group rounded-lg border transition-[color,background-color,border-color,box-shadow] ${
             isActive
               ? 'bg-elevated border-separator/80 shadow-xs'
-              : 'border-transparent bg-transparent hover:bg-subtle/60'
+              : 'border-transparent bg-transparent hover:bg-subtle/70'
           }`}
         >
           {isEditing ? (
             <form
-              className="p-2 flex items-center gap-1"
+              className="p-1.5 flex items-center gap-1"
               onSubmit={(e) => {
                 e.preventDefault()
                 commitRename()
@@ -156,72 +158,43 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
               </IconButton>
             </form>
           ) : (
-            <div className="flex items-start gap-1 px-2.5 py-2">
+            <div className="h-8 px-2 flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 data-composite-row
                 onClick={() => onSelect(item.id)}
-                className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
+                title={tooltipDetail}
+                className="min-w-0 flex-1 flex items-center gap-1.5 text-left focus:outline-none"
               >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {isLiveStreaming ? (
-                    <span
-                      aria-hidden="true"
-                      className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
-                    />
-                  ) : item.pinned ? (
-                    <Pin className="w-3 h-3 text-accent shrink-0" strokeWidth={2} />
-                  ) : isActive ? (
-                    <span
-                      aria-hidden="true"
-                      className="w-1.5 h-1.5 rounded-full bg-ink shrink-0"
-                    />
-                  ) : null}
+                {isLiveStreaming && (
                   <span
-                    className={`text-footnote truncate ${
-                      isActive ? 'font-semibold text-primary' : 'font-medium text-primary/90'
-                    }`}
-                  >
-                    {item.title}
-                  </span>
-                </div>
-                {item.preview && (
-                  <div className="text-caption text-tertiary truncate">{item.preview}</div>
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                  />
                 )}
-                <div className="flex items-center gap-1.5 text-micro text-tertiary tabular-nums">
-                  {isLiveStreaming && <span className="text-accent font-medium">正在回复</span>}
-                  {isLiveStreaming && <span>·</span>}
-                  {scope === 'all' && item.noteTitle && (
-                    <>
-                      <span className="truncate max-w-[110px] text-secondary">
-                        《{item.noteTitle}》
-                      </span>
-                      <span>·</span>
-                    </>
-                  )}
-                  <span>{item.messageCount} 条</span>
-                  <span>·</span>
-                  <span>{formatRelativeTime(item.updatedAt)}</span>
-                </div>
+                <span
+                  className={`min-w-0 flex-1 truncate text-caption ${
+                    isActive ? 'font-medium text-primary' : 'text-secondary group-hover:text-primary'
+                  }`}
+                >
+                  {item.title}
+                </span>
+                <span className="shrink-0 text-micro text-tertiary tabular-nums group-hover:hidden group-focus-within:hidden">
+                  {isLiveStreaming ? '回复中' : formatCompactRelativeTime(item.updatedAt)}
+                </span>
               </button>
 
-              <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-[opacity]">
+              <div className="hidden group-hover:flex group-focus-within:flex items-center shrink-0">
                 <IconButton
                   size="xs"
-                  label={item.pinned ? '取消置顶' : '置顶对话'}
-                  onClick={() => onTogglePin(item.id, !item.pinned)}
+                  label="对话操作"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    setCtxMenu({ item, point: { x: rect.right, y: rect.bottom + 4 } })
+                  }}
                 >
-                  {item.pinned ? (
-                    <PinOff className="w-3 h-3 text-accent" strokeWidth={1.75} />
-                  ) : (
-                    <Pin className="w-3 h-3" strokeWidth={1.75} />
-                  )}
-                </IconButton>
-                <IconButton size="xs" label="重命名对话" onClick={() => startRename(item)}>
-                  <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                </IconButton>
-                <IconButton size="xs" label="删除对话" onClick={() => onDelete(item.id)}>
-                  <Trash2 className="w-3 h-3 text-danger" strokeWidth={1.75} />
+                  <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               </div>
             </div>
@@ -270,42 +243,34 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
           )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-1.5 py-2 space-y-2">
           {showLiveSection && liveThread && (
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               <div className="px-2 text-micro font-medium text-tertiary">正在对话</div>
               <button
                 type="button"
                 data-composite-row
                 onClick={() => onReturnLive?.()}
-                className="w-full rounded-lg bg-subtle/80 hover:bg-subtle px-2.5 py-2 text-left transition-colors space-y-0.5"
+                className="w-full h-8 px-2 rounded-lg bg-elevated border border-separator/80 shadow-xs flex items-center justify-between gap-1.5 text-left transition-colors"
               >
-                <div className="flex items-center justify-between gap-2 min-w-0">
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      aria-hidden="true"
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        liveThread.streaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
-                      }`}
-                    />
-                    <span className="text-footnote font-semibold text-primary truncate">
-                      {liveThread.title || '新对话'}
-                    </span>
-                  </span>
+                <span className="flex items-center gap-1.5 min-w-0">
                   <span
-                    className={`px-1.5 py-px rounded-sm text-micro font-medium shrink-0 ${
-                      liveThread.streaming
-                        ? 'bg-accent-soft text-accent'
-                        : 'bg-window text-secondary'
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      liveThread.streaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
                     }`}
-                  >
-                    {liveThread.streaming ? '生成中' : '当前'}
+                  />
+                  <span className="text-caption font-medium text-primary truncate">
+                    {liveThread.title || '新对话'}
                   </span>
-                </div>
-                <div className="text-micro text-tertiary tabular-nums truncate">
-                  {liveThread.model ? `${liveThread.model} · ` : ''}
-                  {liveThread.messageCount} 条消息
-                </div>
+                </span>
+                <span
+                  className={`text-micro font-medium shrink-0 ${
+                    liveThread.streaming ? 'text-accent' : 'text-tertiary'
+                  }`}
+                >
+                  {liveThread.streaming ? '生成中' : '当前'}
+                </span>
               </button>
             </div>
           )}
@@ -327,13 +292,13 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
             <>
               {pinnedConversations.length > 0 && (
                 <div className="space-y-0.5">
-                  <div className="px-2 text-micro font-medium text-tertiary">置顶对话</div>
+                  <div className="px-2 pt-0.5 pb-0.5 text-micro font-medium text-tertiary">置顶</div>
                   {pinnedConversations.map(renderConversationRow)}
                 </div>
               )}
               {regularConversations.length > 0 && (
                 <div className="space-y-0.5">
-                  <div className="px-2 text-micro font-medium text-tertiary">
+                  <div className="px-2 pt-0.5 pb-0.5 text-micro font-medium text-tertiary">
                     {pinnedConversations.length > 0 ? '最近对话' : '全部对话'}
                   </div>
                   {regularConversations.map(renderConversationRow)}

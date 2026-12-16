@@ -14,6 +14,7 @@ import {
   ExternalLink,
   FileDown,
   MessageSquare,
+  MoreHorizontal,
   Pause,
   Pin,
   PinOff,
@@ -45,7 +46,7 @@ import {
   type AiPluginTurn
 } from '../../services/ai/aiPluginThreads'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
-import { formatRelativeTime } from '../../utils/format'
+import { formatCompactRelativeTime, formatRelativeTime } from '../../utils/format'
 import {
   Button,
   EmptyState,
@@ -967,8 +968,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         {tab === 'conversations' && (
           <div className="flex-1 min-h-0 flex overflow-hidden p-4 gap-3 max-w-6xl w-full mx-auto">
             {/* Left Cross-Surface Conversations List */}
-            <aside className="mv-codex-stage w-80 shrink-0 rounded-xl flex flex-col overflow-hidden select-none">
-              <div className="shrink-0 p-3 border-b border-hairline space-y-2">
+            <aside className="mv-codex-stage w-64 shrink-0 rounded-xl flex flex-col overflow-hidden select-none">
+              <div className="shrink-0 p-2.5 border-b border-hairline space-y-2">
                 <SegmentedControl<ConvSourceFilter>
                   size="sm"
                   fullWidth
@@ -977,7 +978,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   options={[
                     { value: 'all', label: '全部' },
                     { value: 'note', label: '笔记' },
-                    { value: 'plugin', label: 'AI 扩展' },
+                    { value: 'plugin', label: '扩展' },
                     { value: 'builder', label: '工坊' }
                   ]}
                 />
@@ -990,7 +991,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 />
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1">
+              <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-1.5 space-y-0.5">
                 {filteredConversations.length === 0 ? (
                   <EmptyState
                     compact
@@ -1012,58 +1013,50 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         className={`group rounded-lg border transition-[color,background-color,border-color,box-shadow] ${
                           isActive
                             ? 'bg-elevated border-separator/80 shadow-xs'
-                            : 'border-transparent bg-transparent hover:bg-subtle/60'
+                            : 'border-transparent bg-transparent hover:bg-subtle/70'
                         }`}
                       >
-                        <div className="flex items-start gap-1 px-2.5 py-2">
+                        <div className="flex items-center gap-1.5 px-2 py-1.5 min-w-0">
                           <button
                             type="button"
                             data-composite-row
                             onClick={() => setSelectedConvKey(c.key)}
+                            title={`${c.title} · ${c.badge} · ${c.turnCount} 条 · ${formatRelativeTime(c.updatedAt)}`}
                             className="min-w-0 flex-1 text-left space-y-0.5 focus:outline-none"
                           >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {c.pinned && (
-                                <Pin className="w-3 h-3 text-accent shrink-0" strokeWidth={2} />
-                              )}
+                            <div className="flex items-center justify-between gap-1.5 min-w-0">
                               <span
-                                className={`text-caption truncate ${
-                                  isActive ? 'font-semibold text-primary' : 'font-medium text-primary/90'
+                                className={`min-w-0 flex-1 text-caption truncate ${
+                                  isActive
+                                    ? 'font-medium text-primary'
+                                    : 'text-secondary group-hover:text-primary'
                                 }`}
                               >
                                 {c.title}
                               </span>
+                              <span className="shrink-0 text-micro text-tertiary tabular-nums group-hover:hidden group-focus-within:hidden">
+                                {formatCompactRelativeTime(c.updatedAt)}
+                              </span>
                             </div>
-                            {c.preview && (
-                              <div className="text-micro text-tertiary truncate">{c.preview}</div>
-                            )}
-                            <div className="flex items-center gap-1.5 text-micro text-tertiary tabular-nums">
-                              <span className="text-secondary truncate max-w-28">{c.badge}</span>
-                              <span>·</span>
-                              <span>{c.turnCount} 条</span>
-                              <span>·</span>
-                              <span>{formatRelativeTime(c.updatedAt)}</span>
+                            <div className="text-micro text-tertiary tabular-nums truncate">
+                              {c.badge} · {c.turnCount} 条
                             </div>
                           </button>
 
-                          <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                          <div className="hidden group-hover:flex group-focus-within:flex items-center shrink-0">
                             <IconButton
                               size="xs"
-                              label={c.pinned ? '取消置顶' : '置顶对话'}
-                              onClick={() => void handleTogglePinConv(c)}
+                              label="对话操作"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                const rect = e.currentTarget.getBoundingClientRect()
+                                setConvCtxMenu({
+                                  item: c,
+                                  point: { x: rect.right, y: rect.bottom + 4 }
+                                })
+                              }}
                             >
-                              {c.pinned ? (
-                                <PinOff className="w-3 h-3 text-accent" strokeWidth={1.75} />
-                              ) : (
-                                <Pin className="w-3 h-3" strokeWidth={1.75} />
-                              )}
-                            </IconButton>
-                            <IconButton
-                              size="xs"
-                              label="删除对话"
-                              onClick={() => void handleDeleteConv(c)}
-                            >
-                              <Trash2 className="w-3 h-3 text-danger" strokeWidth={1.75} />
+                              <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
                             </IconButton>
                           </div>
                         </div>

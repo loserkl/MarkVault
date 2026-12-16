@@ -4301,7 +4301,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         {wideStudioPresence.present && (
           <div className="flex h-full min-h-0 overflow-hidden bg-window">
             {wideSidebarOpen && (
-              <div className="w-60 shrink-0 border-r border-hairline bg-chrome/50 min-h-0 flex flex-col">
+              <div className="w-[200px] shrink-0 border-r border-hairline bg-chrome/50 min-h-0 flex flex-col">
                 <AiHistoryList
                   conversations={conversations}
                   activeConversationId={activeConversationId}
