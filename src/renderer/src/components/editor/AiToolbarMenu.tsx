@@ -60,13 +60,13 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
 
     return (
       <>
-        <Tooltip label="AI 写作与扩展菜单" shortcut={shortcut('ai')}>
+        <Tooltip label="AI 工具" shortcut={shortcut('ai')}>
           <Button
             variant="plain"
             size="sm"
             ref={btnRef}
             type="button"
-            aria-label="AI 写作菜单"
+            aria-label="AI 工具菜单"
             aria-expanded={open}
             data-active={open || showAiPanel || undefined}
             onClick={() => setOpen((v) => !v)}
@@ -92,18 +92,18 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
           widthClass="w-60"
           onClose={() => setOpen(false)}
         >
-          <MenuSection title="AI 写作入口" />
+          <MenuSection title="常用操作" />
           {canInlineAi && onOpenInlineAi && (
             <MenuItem
               icon={<Wand2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
-              label="行内 AI 写作"
+              label="行内改写"
               shortcut={shortcut('ai')}
               onSelect={() => runInline()}
             />
           )}
           <MenuItem
             icon={<PanelRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            label={showAiPanel ? '关闭 AI 侧栏' : '打开 AI 侧栏对话'}
+            label={showAiPanel ? '关闭 AI 侧栏' : '打开 AI 对话'}
             shortcut={shortcut('aiSidebar')}
             onSelect={() => {
               setOpen(false)
@@ -166,7 +166,7 @@ export const AiToolbarMenu: React.FC<AiToolbarMenuProps> = React.memo(
               <MenuSeparator />
               <MenuItem
                 icon={<Plus className="w-3.5 h-3.5 text-accent" strokeWidth={2} />}
-                label="AI 扩展插件工坊…"
+                label="制作自定义工具…"
                 onSelect={() => {
                   setOpen(false)
                   onOpenAiPluginBuilder()

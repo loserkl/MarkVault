@@ -139,7 +139,7 @@ export const AiChatHeader: React.FC<AiChatHeaderProps> = React.memo(
           </IconButton>
           <IconButton
             size="xs"
-            label={mode === 'dock' ? '展开宽屏工作室' : '收起到侧栏'}
+            label={mode === 'dock' ? '宽屏模式' : '收起到侧栏'}
             onClick={onToggleExpand}
           >
             {mode === 'dock' ? (

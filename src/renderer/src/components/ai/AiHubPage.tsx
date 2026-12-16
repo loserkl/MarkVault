@@ -345,7 +345,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         sourceId: bt.id,
         title: bt.title,
         preview: firstUser.replace(/\s+/g, ' ').slice(0, 64),
-        badge: bt.mode === 'ai' ? 'AI 造插件 · 助手' : 'AI 造插件 · 本地工具',
+        badge: '自定义工具',
         pinned: bt.pinned,
         turnCount: bt.turns.length,
         updatedAt: bt.updatedAt,
@@ -571,7 +571,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => onOpenAiBuilder()}
           >
-            造插件
+            制作工具
           </Button>
           <Button
             size="xs"
@@ -700,7 +700,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                       今日回顾
                     </Button>
                     <Button size="xs" variant="plain" onClick={onAiWeeklyReport}>
-                      七日周报
+                      七日总结
                     </Button>
                     <Button size="xs" variant="secondary" onClick={() => onOpenAiSidebar()}>
                       自由对话
@@ -723,7 +723,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     { value: 'all', label: '全部' },
                     { value: 'note', label: '笔记' },
                     { value: 'plugin', label: '扩展' },
-                    { value: 'builder', label: '工坊' }
+                    { value: 'builder', label: '工具制作' }
                   ]}
                 />
                 <SearchField
@@ -741,7 +741,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     compact
                     icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
                     title="暂无匹配对话"
-                    description="所有在笔记、AI 扩展和造插件工坊的对话都会集中在此"
+                    description="笔记对话与工具制作记录都会集中在这里"
                   />
                 ) : (
                   filteredConversations.map((c) => {
@@ -893,10 +893,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         {selectedConv.source === 'note'
                           ? selectedConv.noteId
                             ? '打开笔记续聊'
-                            : '打开 AI 侧栏'
+                            : '打开对话'
                           : selectedConv.source === 'plugin'
-                            ? '在扩展中继续'
-                            : '去工坊继续'}
+                            ? '在工具中继续'
+                            : '继续编辑'}
                       </Button>
                     </div>
                   </div>
@@ -1250,7 +1250,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             />
             <MenuItem
               icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="在造插件中编辑"
+              label="继续编辑"
               onSelect={onOpenAiBuilder}
             />
             {onExportPlugin && (

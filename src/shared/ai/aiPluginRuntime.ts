@@ -1040,68 +1040,20 @@ export const MARKVAULT_EXTENSION_SDK_DOCS: ReadonlyArray<{
 
 export const AI_EXTENSION_STARTERS: readonly AiExtensionStarter[] = [
   {
-    label: 'JSON 增强转换台',
-    subtitle: '双栏格式化、折叠树、JSONPath 与转 TS/Java 类型',
-    icon: 'braces',
-    mode: 'offline',
-    prompt:
-      '帮我做一个像 MarkVault 内置 JSON 工具一样的本地 AI 扩展「JSON 增强转换台」：顶部紧凑工具栏支持格式化、压缩、按键名排序、填入示例、粘贴、清空；左右双栏布局，左侧等宽输入区带实时校验状态，右侧可切换「可折叠节点树（点击复制路径）」「TypeScript 接口生成」「扁平 Key-Value 表格」，支持一键复制与插入当前笔记。'
-  },
-  {
-    label: 'XML / YAML 格式化树',
-    subtitle: '实时美化、校验报错定位、互转 JSON 与树形预览',
-    icon: 'code',
-    mode: 'offline',
-    prompt:
-      '帮我做一个本地运行的「XML / YAML 格式化工具」AI 扩展：类似 JSON 工具的双栏工作台，支持 XML 与缩进 YAML 实时解析、美化缩进、压缩、转为标准 JSON，右侧可切换格式化源码与可折叠节点树，带错误行提示、一键复制和插入当前笔记。'
-  },
-  {
-    label: 'SQL 美化与参数还原',
-    subtitle: '把 MyBatis / 日志里的 ? 占位符一键还原可执行语句',
-    icon: 'database',
-    mode: 'offline',
-    prompt:
-      '帮我做一个本地运行的「SQL 美化与参数还原工具」AI 扩展：左右分栏，左侧支持粘贴带 ? 占位符的 SQL 以及 Parameters 参数行，本地一键把参数按类型（字符串加引号、数字原样）填入 SQL 并格式化缩进，支持一键复制与插入笔记，底部状态栏显示参数个数和字符数。'
-  },
-  {
-    label: 'CSV 转 Markdown 表格',
-    subtitle: '粘贴 Excel/CSV 一键去重、筛选列并生成对齐表格',
+    label: '表格清洗与汇总',
+    subtitle: '粘贴 Excel/CSV 一键去重、按列筛选汇总并导出表格',
     icon: 'table',
     mode: 'offline',
     prompt:
-      '帮我做一个本地运行的「CSV / 表格清洗与 Markdown 生成器」AI 扩展：左侧粘贴 Excel 制表符或 CSV 数据，支持切换分隔符、勾选需要保留的列、一键去重和首行作表头，右侧实时切换「预览表格」和「Markdown 源码」，支持一键复制或直接插入当前笔记。'
+      '帮我做一个本地运行的「表格清洗与汇总工具」：左侧粘贴 Excel 制表符或 CSV 数据，支持自动识别分隔符、勾选保留列、一键去重、按指定列分组计数/求和与排序，右侧实时预览结果表格，并支持一键导出 CSV、复制或转为 Markdown 表格插入当前笔记。'
   },
   {
-    label: 'JWT 与时间戳解析台',
-    subtitle: '自动识别 JWT/时间戳，实时拆解过期倒计时与日期互转',
-    icon: 'clock',
+    label: 'JSON / SQL 格式化工具',
+    subtitle: 'JSON 校验折叠树与 MyBatis SQL 参数一键还原',
+    icon: 'braces',
     mode: 'offline',
     prompt:
-      '帮我做一个本地运行的「JWT 与时间戳解析台」AI 扩展：支持粘贴 JWT Token 本地 Base64Url 解码 Header 与 Payload 并高亮显示签发时间/过期状态倒计时，同时提供秒/毫秒时间戳与北京时间/UTC 实时互转卡片，支持一键复制与插入笔记。'
-  },
-  {
-    label: '房贷与收益可视化计算',
-    subtitle: '等额本息/本金对比、提前还款省息与分期明细表',
-    icon: 'wallet',
-    mode: 'offline',
-    prompt:
-      '帮我做一个本地运行的「房贷与提前还款计算器」AI 扩展：顶部切换等额本息/等额本金，左侧输入贷款总额、年限、年利率和提前还款额，右侧实时展示月供、总利息、节省利息指标卡、本金/利息占比条以及前 12 期明细表，支持把测算结果整理为 Markdown 表格插入当前笔记。'
-  },
-  {
-    label: '高情商沟通回复助手',
-    subtitle: '按对象与立场生成委婉/专业/坚定三档回复',
-    icon: 'quote',
-    mode: 'ai',
-    prompt:
-      '帮我做一个「高情商回复助手」AI 扩展：提供「对方身份」（老板/同事/客户/朋友）、「沟通立场」（礼貌拒绝/推进催办/感谢致歉/争取资源）下拉选项，输入收到的原消息后生成委婉版、专业版、坚定版三套可直接发送的回复。'
-  },
-  {
-    label: '合同与方案风险审查',
-    subtitle: '按角色视角排查条款歧义、漏洞并给改写建议',
-    icon: 'file-text',
-    mode: 'ai',
-    prompt:
-      '帮我做一个「文档与合同风险审查」AI 扩展：可选「审查视角」（乙方保护/甲方保护/产品逻辑评审）和「审查粒度」（严格/聚焦高风险），粘贴条款或方案后输出高/中/低风险表格及可直接替换的修改措辞。'
+      '帮我做一个本地运行的「JSON / SQL 格式化工具」：顶部切换 JSON 与 SQL 两个实用视图；JSON 视图左右双栏支持美化、压缩、按键排序、错误行提示与可折叠节点树（点击复制路径）；SQL 视图支持粘贴带 ? 占位符的 SQL 与 Parameters 参数行一键还原可执行语句并格式化缩进，均支持一键复制与插入当前笔记。'
   }
 ]
 

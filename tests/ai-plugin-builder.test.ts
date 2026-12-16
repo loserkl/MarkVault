@@ -219,13 +219,13 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
     }
   })
 
-  it('validates every official ai-tool extension in OFFICIAL_PLUGIN_CATALOG', () => {
+  it('validates official plugin catalog cleanliness and keeps 2 focused builder starters', () => {
     const aiCatalogItems = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'ai-tool')
-    expect(aiCatalogItems.length).toBeGreaterThanOrEqual(6)
-    for (const item of aiCatalogItems) {
+    expect(aiCatalogItems).toHaveLength(0)
+    for (const item of OFFICIAL_PLUGIN_CATALOG) {
       expect(() => validateExternalManifest(item)).not.toThrow()
     }
-    expect(AI_EXTENSION_STARTERS.length).toBeGreaterThanOrEqual(6)
+    expect(AI_EXTENSION_STARTERS).toHaveLength(2)
   })
 
   it('registers all expanded AI capabilities and expert personas while preserving lazy-load boundaries', () => {

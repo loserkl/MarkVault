@@ -900,7 +900,7 @@ export default function App() {
   const handleCreateNoteFromAi = useCallback(
     (title: string, contentMd: string) =>
       tryCreateAndOpen({
-        title: title.trim() || 'AI 写作整理',
+        title: title.trim() || '整理笔记',
         contentMd,
         inheritLocked: Boolean(activeNoteRef.current?.isLocked),
         message: activeNoteRef.current?.isLocked ? '已另存为受保护新笔记' : '已另存为新笔记'
@@ -2352,7 +2352,7 @@ export default function App() {
       {
         id: 'ai-assistant',
         category: '笔记与编辑',
-        label: aiPanelOpen ? '关闭 AI 写作助手' : '打开 AI 写作助手',
+        label: aiPanelOpen ? '关闭 AI 对话' : '打开 AI 对话',
         description: '结合当前笔记润色、总结或对话',
         keywords: 'ai assistant chat deepseek openai ollama 写作 助手 润色 总结 翻译',
         shortcut: formatShortcut(shortcut('ai'), mac),

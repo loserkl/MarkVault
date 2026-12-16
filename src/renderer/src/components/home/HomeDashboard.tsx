@@ -872,7 +872,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           </div>
         )}
         <div className="titlebar-no-drag ml-auto flex min-w-0 items-center gap-1.5">
-          <IconButton label="AI 写作助手" shortcut={shortcut('ai')} onClick={onOpenAi}>
+          <IconButton label="AI 对话" shortcut={shortcut('ai')} onClick={onOpenAi}>
             <Sparkles className="w-4 h-4" strokeWidth={1.75} />
           </IconButton>
           {statusControls}
@@ -1327,7 +1327,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         variant="plain"
                         onClick={onAiWeeklyReport}
                       >
-                        七日周报
+                        七日总结
                       </Button>
                     )}
                     <Button
@@ -1338,7 +1338,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
                       }}
                     >
-                      AI 造插件
+                      制作工具
                     </Button>
                     {onOpenAiHub && (
                       <Button
@@ -1347,7 +1347,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                         variant="plain"
                         onClick={() => onOpenAiHub('tokens')}
                       >
-                        Token 计算器
+                        用量与费用
                       </Button>
                     )}
                   </>

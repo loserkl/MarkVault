@@ -74,28 +74,28 @@ const CAPABILITY_LABELS: Record<string, string> = {
   'kb.ask': '知识库问答',
   'kb.embed': '知识库向量化',
   'daily.review': '今日回顾',
-  'daily.weekly': '七日周报',
+  'daily.weekly': '七日总结',
   'agent.workspace': '助手操作',
-  'plugin.ai-builder': 'AI 造插件',
-  'plugin.ai-builder-test': '扩展试跑'
+  'plugin.ai-builder': '制作工具',
+  'plugin.ai-builder-test': '工具试跑'
 }
 
 const SURFACE_LABELS: Record<string, string> = {
-  panel: '右侧 AI 助手',
+  panel: '右侧 AI 对话',
   inline: '编辑器行内',
-  'ai-plugin-runner': 'AI 扩展运行台',
-  'plugin-builder': 'AI 造插件工坊',
-  home: '工作台快问',
+  'ai-plugin-runner': '自定义工具',
+  'plugin-builder': '工具制作',
+  home: '首页快问',
   index: '知识库索引',
-  daily: '日报周报'
+  daily: '回顾总结'
 }
 
 const SAMPLE_ESTIMATE_TEXT = `# MarkVault 本地知识库季度回顾
 
 本季度团队重点推进了三项核心能力落地：
-1. 引入多模型路由体系，支持将「幽灵补全 / 标题建议」分流至高性价比小模型，主力深度对话与方案评审则路由至推理模型。
-2. 构建端到端本地扩展工坊，支持通过自然语言对话直接生成纯白本地工具与结构化 AI 助手，并提供版本快照与 .mvext.json 一键分享包。
-3. 所有笔记本与会话均本地优先存储，加锁隐私笔记默认严格隔离在 AI 读取与检索范围之外。
+1. 引入多模型路由体系，支持将轻量任务分流至高性价比小模型，复杂分析交由深度推理模型处理。
+2. 支持按需制作本地交互工具，提供版本快照与 .mvext.json 一键分享包。
+3. 所有笔记与对话均本地优先存储，加锁隐私笔记默认严格隔离在 AI 读取与检索范围之外。
 
 下一步计划评估各模型的上下文窗口利用率、多轮追问膨胀系数以及月度费用预算控制。`
 

@@ -1175,7 +1175,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               options={[
                 { value: 'installed', label: `已安装 (${plugins.length})` },
                 { value: 'catalog', label: '插件市场' },
-                { value: 'create', label: 'AI 造插件' }
+                { value: 'create', label: '制作工具' }
               ]}
             />
             <span className="hidden md:inline text-caption text-tertiary tabular-nums">
@@ -1829,7 +1829,6 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 {(
                   [
                     { id: 'all', label: `全部 (${OPTIONAL_WORKBENCH_CATALOG.length + OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length})` },
-                    { id: 'ai', label: 'AI 扩展' },
                     { id: 'developer', label: '开发' },
                     { id: 'data', label: '数据 / SQL' },
                     { id: 'text', label: '文本' },
@@ -2044,7 +2043,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     onClick={() => setCreateMode('ai-builder')}
                     className="h-7 px-3 text-caption bg-window text-secondary hover:text-primary"
                   >
-                    AI 扩展插件
+                    对话制作工具
                   </Button>
                   <Button
                     variant={createMode === 'transform' ? 'primary' : 'secondary'}
@@ -2092,7 +2091,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               <React.Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-                    正在加载 AI 扩展工坊…
+                    正在加载工具制作面板…
                   </div>
                 }
               >

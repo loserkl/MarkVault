@@ -172,7 +172,7 @@ function stripCodeFencesForChatDisplay(raw: string): string {
 }
 
 function formatBuilderThreadAsMarkdown(threadTitle: string, threadTurns: BuilderTurn[]): string {
-  const header = `# AI 造插件工坊 · ${threadTitle || '对话记录'}`
+  const header = `# 自定义工具 · ${threadTitle || '对话记录'}`
   if (threadTurns.length === 0) return header
   const sections = threadTurns.map((t) =>
     `${t.role === 'user' ? '## 需求' : '## 响应'}\n\n${t.rawContent || t.text}`
@@ -1184,11 +1184,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       const th = builderThreads.find((t) => t.id === threadId)
       if (!th) return
       const md = formatBuilderThreadAsMarkdown(th.title, th.turns)
-      void copyTextToClipboard(md).then((ok) => {
-        if (ok) onToast?.('已复制完整工坊对话', 'success')
-      })
+      void copyTextToClipboard(md)
     },
-    [builderThreads, onToast]
+    [builderThreads]
   )
 
   const handleExportBuilderThread = useCallback(
@@ -1198,9 +1196,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       const md = formatBuilderThreadAsMarkdown(th.title, th.turns)
       const safeName = (th.title || 'builder-chat').replace(/[^\w\u4e00-\u9fa5-]+/g, '-')
       downloadBuilderMarkdownFile(`${safeName}.md`, md)
-      onToast?.('已导出对话 Markdown 文档', 'success')
     },
-    [builderThreads, onToast]
+    [builderThreads]
   )
 
   const handleDuplicateBuilderThread = useCallback(
@@ -1229,16 +1226,15 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       setDraft(duplicated.draft)
       setBuilderError('')
       setInstalledId(null)
-      onToast?.('已复制为新工坊会话', 'success')
     },
-    [builderThreads, onClearEditing, streaming, onToast]
+    [builderThreads, onClearEditing, streaming]
   )
 
   const handleClearAllBuilderThreads = useCallback(async () => {
     if (streaming || builderThreads.length === 0) return
     const ok = await confirm({
-      title: '清空全部工坊对话记录？',
-      message: '将移除本地保存的所有造插件历史会话（已安装的插件不受影响）。',
+      title: '清空全部历史记录？',
+      message: '将移除本地保存的全部工具制作记录（已安装的工具不受影响）。',
       confirmText: '确认清空',
       cancelText: '取消',
       destructive: true
@@ -1252,8 +1248,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setBuilderError('')
     setInstalledId(null)
     setActiveThreadId(`bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`)
-    onToast?.('已清空工坊对话记录', 'success')
-  }, [builderThreads.length, confirm, onToast, streaming])
+  }, [builderThreads.length, confirm, streaming])
 
   const builderRailItems: AiPluginThreadRailItem[] = useMemo(
     () =>
@@ -1263,7 +1258,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           id: th.id,
           title: th.title,
           preview: firstPrompt ? firstPrompt.replace(/\s+/g, ' ').slice(0, 48) : undefined,
-          badge: th.mode === 'offline' ? '本地工具' : 'AI 助手',
+          badge: '本地工具',
           turnCount: th.turns.length,
           updatedAt: th.updatedAt,
           pinned: th.pinned
@@ -1278,10 +1273,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     setInstalledId(null)
   }
 
-  const visibleStarters = useMemo(
-    () => AI_EXTENSION_STARTERS.filter((s) => s.mode === goalMode),
-    [goalMode]
-  )
+  const visibleStarters = useMemo(() => AI_EXTENSION_STARTERS.slice(0, 2), [])
 
   const installedAiExtensions = useMemo(
     () =>
@@ -1353,9 +1345,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       title: activeLiveTitle,
       streaming,
       turnCount: turns.length,
-      badge: goalMode === 'offline' ? '本地工具' : 'AI 助手'
+      badge: '本地工具'
     }),
-    [activeLiveTitle, goalMode, streaming, turns.length]
+    [activeLiveTitle, streaming, turns.length]
   )
 
   return (
@@ -1403,18 +1395,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           className="flex-1 min-h-0"
           first={
             <div className="h-full flex flex-col min-h-0 bg-window">
-              {/* Crisp single-row Studio header */}
-              <div className="shrink-0 h-11 px-3 border-b border-hairline flex items-center justify-between gap-2 bg-window">
+              {/* Crisp single-row header */}
+              <div className="shrink-0 mv-ai-header px-3.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Button
                     size="xs"
                     variant={showThreadRail ? 'secondary' : 'plain'}
                     icon={<PanelLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => setShowThreadRail((v) => !v)}
-                    title={showThreadRail ? '收起历史对话列表' : '展开历史对话列表'}
+                    title={showThreadRail ? '收起历史记录' : '展开历史记录'}
                   >
                     <span className="inline-flex items-center gap-1.5">
-                      <span>对话</span>
+                      <span>历史</span>
                       {streaming && !showThreadRail && (
                         <span
                           aria-hidden="true"
@@ -1428,15 +1420,6 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       )}
                     </span>
                   </Button>
-                  <SegmentedControl<BuilderGoalMode>
-                    size="sm"
-                    value={goalMode}
-                    onChange={setGoalMode}
-                    options={[
-                      { value: 'offline', label: '本地工具' },
-                      { value: 'ai', label: 'AI 助手' }
-                    ]}
-                  />
                 </div>
                 <div className="flex items-center gap-1 min-w-0">
                   {!showThreadRail && (turns.length > 0 || draft) && (
@@ -1487,12 +1470,10 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                 <div className="space-y-4">
                   <div className="space-y-1">
                     <div className="text-headline font-semibold tracking-[-0.015em] text-primary">
-                      {goalMode === 'offline' ? '描述你想做的本地工具' : '描述你想做的提示词助手'}
+                      描述你想做的工具
                     </div>
                     <p className="text-caption text-tertiary leading-relaxed">
-                      {goalMode === 'offline'
-                        ? '生成离线单页工具，右侧直接运行，确认后一键安装。'
-                        : '生成参数表单与提示词模板，适合周报、翻译与文本审查。'}
+                      输入需求即可生成本地工具，右侧实时预览，满意后一键安装。
                     </p>
                   </div>
 
@@ -1556,7 +1537,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       className={`flex ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
                       {turn.role === 'user' ? (
-                        <div className="max-w-[86%] rounded-xl rounded-br-md border border-hairline bg-subtle/80 px-3.5 py-2.5 text-footnote text-primary leading-relaxed space-y-1.5 select-text">
+                        <div className="mv-ai-user-bubble max-w-[85%] px-4 py-2.5 text-primary space-y-1.5 select-text">
                           {turn.imageCount && turn.imageCount > 0 && (
                             <div className="inline-flex items-center gap-1 px-1.5 py-px rounded-sm bg-window text-micro text-secondary">
                               <ImagePlus className="w-2.5 h-2.5" strokeWidth={1.75} />
@@ -1730,10 +1711,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }}
                   placeholder={
                     draft
-                      ? `继续提需求（支持 ${pasteShortcut} 粘贴参考截图），例如：加个历史记录、美化排版…`
-                      : goalMode === 'offline'
-                        ? `描述你想做的工具扩展（或 ${pasteShortcut} 贴参考图），例如：XML/YAML 格式化器、科学计算器…`
-                        : `描述你想做的 AI 助手扩展（或 ${pasteShortcut} 贴参考图），例如：合同审查助手、高情商回复工具…`
+                      ? `继续提修改要求（支持 ${pasteShortcut} 粘贴参考图），例如：增加筛选列、优化排版…`
+                      : `描述你想做的工具（支持 ${pasteShortcut} 粘贴参考图），例如：表格汇总、SQL 格式化…`
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
@@ -1755,10 +1734,13 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     </IconButton>
                     {aiConfig && (
                       <AiModelSwitcher
+                        variant="composer"
                         aiConfig={aiConfig}
                         isConfigured={configured}
                         sessionProfileId={sessionModel?.profileId ?? null}
                         sessionModel={sessionModel?.model ?? null}
+                        reasoningEffort={reasoningEffort}
+                        onReasoningEffortChange={setReasoningEffort}
                         onSelectProfileModel={(profileId, model) =>
                           setSessionModel({ profileId, model: model ?? '' })
                         }
@@ -1767,25 +1749,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         }}
                         onOpenSettings={() => {
                           void window.api?.openHomeWindow?.()
-                          onToast?.('请在主窗口「设置 → AI 模型」中管理模型', 'info')
                         }}
                       />
                     )}
-                    <DropdownSelect
-                      size="xs"
-                      variant="ghost"
-                      ariaLabel="推理强度"
-                      className="w-auto min-w-[66px]"
-                      menuWidthClass="w-36"
-                      value={reasoningEffort}
-                      options={[
-                        { value: 'auto', label: '推理·自动' },
-                        { value: 'low', label: '推理·低' },
-                        { value: 'medium', label: '推理·中' },
-                        { value: 'high', label: '推理·高' }
-                      ]}
-                      onChange={(v) => setReasoningEffort(v as AiReasoningEffort)}
-                    />
                   </div>
                   {streaming ? (
                     <Button

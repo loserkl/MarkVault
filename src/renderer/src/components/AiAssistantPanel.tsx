@@ -2464,7 +2464,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleSaveAsNewNote = useCallback(
     async (text: string) => {
       const firstHeading = text.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim()
-      const fallbackTitle = note?.title ? `${note.title} · AI 整理` : 'AI 写作整理'
+      const fallbackTitle = note?.title ? `${note.title} · 整理` : '对话整理'
       const title = (firstHeading || fallbackTitle).slice(0, 60)
       await onCreateNoteFromAi(title, text)
     },
@@ -3275,7 +3275,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           renderWorkspace(false)
         ) : (
           <div className="flex-1 min-h-0 flex items-center justify-center px-4 text-center text-caption text-tertiary">
-            已在宽屏 AI 工作室中展开对话
+            已在宽屏模式中展开对话
           </div>
         )}
       </aside>
@@ -3319,7 +3319,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         onClose={() => setWideModalOpen(false)}
         size="workbench"
         heightClass="h-[86vh]"
-        title={conversationTitle || 'AI 工作室'}
+        title={conversationTitle || 'AI 对话'}
         hideHeader
         maximizable
         resizable
@@ -3354,7 +3354,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             <div className="flex-1 min-w-0 min-h-0 flex flex-col">
               <AiChatHeader
                 mode="studio"
-                title={conversationTitle || (note ? `《${note.title || '无标题笔记'}》` : 'AI 工作室')}
+                title={conversationTitle || (note ? `《${note.title || '无标题笔记'}》` : 'AI 对话')}
                 streaming={Boolean(streamingReqId)}
                 canRename={Boolean(activeConversationId)}
                 historyOpen={false}

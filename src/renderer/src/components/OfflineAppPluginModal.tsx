@@ -163,9 +163,9 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
               variant="secondary"
               icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
               onClick={() => onEditWithAi(plugin)}
-              title="回到 AI 造插件工坊，用对话继续增加功能或优化界面"
+              title="继续调整此工具的功能或界面"
             >
-              AI 升级
+              编辑工具
             </Button>
           )}
           <Button
@@ -200,10 +200,10 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
         ) : !hasHtml ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <AlertCircle className="w-7 h-7 text-warning" strokeWidth={1.75} />
-            <div className="text-body font-medium text-primary">未找到该 AI 扩展插件的本地源码</div>
+            <div className="text-body font-medium text-primary">未找到该自定义工具的本地源码</div>
             {onEditWithAi && (
               <Button size="sm" variant="primary" onClick={() => onEditWithAi(plugin)}>
-                在 AI 工坊重新生成
+                重新生成
               </Button>
             )}
           </div>

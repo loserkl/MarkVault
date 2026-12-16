@@ -2275,7 +2275,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             <div className="flex items-center gap-1 titlebar-no-drag">
               {onToggleAiPanel && (
                 <IconButton
-                  label="AI 写作助手"
+                  label="AI 对话"
                   shortcut={shortcut('ai')}
                   active={showAiPanel}
                   onClick={onToggleAiPanel}

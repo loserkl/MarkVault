@@ -10,12 +10,14 @@ import {
 } from '../src/shared/ai/aiPluginRuntime'
 
 describe('Extension .mvext.json bundles, version snapshots & Friend SDK', () => {
-  it('ensures AI_EXTENSION_STARTERS has icons and zero legacy 离线 wording', () => {
-    expect(AI_EXTENSION_STARTERS.length).toBeGreaterThanOrEqual(6)
+  it('ensures AI_EXTENSION_STARTERS keeps 2 focused office + IT starters with icons and zero legacy 离线 wording', () => {
+    expect(AI_EXTENSION_STARTERS).toHaveLength(2)
     for (const s of AI_EXTENSION_STARTERS) {
       expect(s.icon).toBeTruthy()
+      expect(s.mode).toBe('offline')
       expect(s.label).not.toContain('离线')
       expect(s.subtitle).not.toContain('离线')
+      expect(s.label).not.toContain('高情商')
     }
   })
 

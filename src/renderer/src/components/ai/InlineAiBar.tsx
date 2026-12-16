@@ -402,7 +402,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
     <div
       ref={barRef}
       role="dialog"
-      aria-label="行内 AI 写作"
+      aria-label="行内改写"
       data-inline-ai-bar
       onMouseDown={(e) => e.stopPropagation()}
       className="w-full max-w-[640px] mx-auto my-2 rounded-xl border border-separator bg-elevated shadow-popover overflow-hidden mv-animate-in"

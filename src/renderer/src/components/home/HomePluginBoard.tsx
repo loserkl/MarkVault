@@ -596,7 +596,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
               void window.api?.openPluginWindow?.('center', { initialText: '__ai_builder__' })
             }}
           >
-            <span>AI 造插件</span>
+            <span>制作工具</span>
           </Button>
           <Button
             variant="link"
