@@ -9,6 +9,7 @@ directories:
   buildResources: build
   output: dist
 afterSign: scripts/after-sign-mac.cjs
+afterAllArtifactBuild: scripts/optimize-mac-dmg.cjs
 asarUnpack:
   - node_modules/better-sqlite3/**
 mac:
@@ -47,7 +48,10 @@ mac:
   hardenedRuntime: false
   gatekeeperAssess: false
 dmg:
-  format: ULFO
+  # Build an uncompressed read-only DMG first, then losslessly re-encode to ULMO (LZMA)
+  # in afterAllArtifactBuild (~25 MB smaller than ULFO without touching any .app bytes or signatures).
+  format: UDRO
+  writeUpdateInfo: false
   artifactName: ${productName}-${version}-${arch}.${ext}
 win:
   extraResources:

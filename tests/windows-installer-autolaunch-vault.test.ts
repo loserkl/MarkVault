@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -155,5 +156,32 @@ describe('Windows installer, vault EPERM safety, and cross-platform auto-launch'
         openAsHiddenPref: true
       })
     ).toBe(true)
+  })
+
+  it('7. macOS DMG lossless ULMO optimization hook preserves cross-platform packaging safety', async () => {
+    const builderYml = fs.readFileSync(path.resolve(__dirname, '../electron-builder.yml'), 'utf8')
+    const hookPath = path.resolve(__dirname, '../scripts/optimize-mac-dmg.cjs')
+    const hookSrc = fs.readFileSync(hookPath, 'utf8')
+
+    expect(builderYml).toContain('afterAllArtifactBuild: scripts/optimize-mac-dmg.cjs')
+    expect(builderYml).toContain('format: UDRO')
+    expect(builderYml).toContain('writeUpdateInfo: false')
+    expect(hookSrc).toContain("if (process.platform !== 'darwin') return []")
+    expect(hookSrc).toContain("'-format', 'ULMO'")
+    expect(hookSrc).toContain("'verify'")
+
+    // Verify hook safely ignores non-DMG artifacts (e.g., Windows setup.exe / zip) without executing hdiutil
+    const requireCjs = createRequire(import.meta.url)
+    const hookMod = requireCjs(hookPath) as {
+      default: (buildResult: { artifactPaths: string[] }) => Promise<string[]>
+    }
+    const result = await hookMod.default({
+      artifactPaths: [
+        path.resolve(__dirname, '../package.json'),
+        path.resolve(__dirname, '../nonexistent-MarkVault.exe'),
+        path.resolve(__dirname, '../nonexistent-MarkVault.zip')
+      ]
+    })
+    expect(result).toEqual([])
   })
 })
