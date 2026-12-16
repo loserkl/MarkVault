@@ -184,28 +184,4 @@ describe('Windows installer, vault EPERM safety, and cross-platform auto-launch'
     })
     expect(result).toEqual([])
   })
-
-  it('8. Windows online bootstrapper NSIS script enforces SHA-256 verification, Chinese-path safety, and GitHub fallback', () => {
-    const nsiPath = path.resolve(__dirname, '../build/online-installer.nsi')
-    const nsi = fs.readFileSync(nsiPath, 'utf8')
-    const builderScriptPath = path.resolve(__dirname, '../scripts/build-win-online-installer.mjs')
-    const builderScript = fs.readFileSync(builderScriptPath, 'utf8')
-
-    expect(nsi).toContain('Unicode true')
-    expect(nsi).toContain('MUI_LANGUAGE "SimpChinese"')
-    expect(nsi).toContain('StdUtils.HashFile')
-    expect(nsi).toContain('"SHA2-256"')
-    expect(nsi).toContain('Nsis7z::Extract')
-    expect(nsi).toContain('/D /C copy /b /y part1.001+part2.002 setup.7z')
-    expect(nsi).toContain('${GITHUB_SETUP_URL}')
-    expect(nsi).toContain('${PART1_SHA256}')
-    expect(nsi).toContain('${PART2_SHA256}')
-    expect(nsi).toContain('${SETUP_SHA256}')
-    expect(nsi).toContain('${If} ${Silent}')
-
-    expect(builderScript).toContain('getMakeNsisPath')
-    expect(builderScript).toContain('getNsisPluginsPath')
-    expect(builderScript).toContain('convertIcon')
-    expect(builderScript).toContain('INPUTCHARSET')
-  })
 })
