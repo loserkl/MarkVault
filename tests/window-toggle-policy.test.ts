@@ -1,5 +1,8 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  decideAuxWindowCloseAction,
   decideIndependentWindowCloseAction,
   decideRepeatShortcutWindowAction,
   isPointInsideRect,
@@ -299,5 +302,89 @@ describe('Independent desktop widget close policy (prevent mainWindow popup)', (
       blurWindowBeforeHide: true,
       reactivateExternalApp: false
     })
+  })
+})
+
+describe('Aux/Plugin/Reminder close policy (never pop up another plugin)', () => {
+  it('focuses mainWindow before hiding when closing a plugin/widget inside MarkVault while another plugin is open', () => {
+    expect(
+      decideAuxWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: false,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: false,
+        hasOtherVisibleStandalonePlugin: true,
+        selfFocused: true
+      })
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
+      focusMainWindowFirst: true
+    })
+  })
+
+  it('tucks buried unpinned plugins and calls app.hide() when closing a background plugin/widget with no pinned overlay', () => {
+    expect(
+      decideAuxWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: false,
+        hasOtherVisibleStandalonePlugin: true,
+        selfFocused: true
+      })
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst: true,
+      hideAppBeforeWindowHide: true,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
+      focusMainWindowFirst: false
+    })
+  })
+
+  it('reactivates external app instead of leaving another plugin focused when a pinned overlay stays visible', () => {
+    expect(
+      decideAuxWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: false,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: true,
+        hasOtherVisibleStandalonePlugin: true,
+        selfFocused: true
+      })
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: true,
+      reactivateExternalApp: true,
+      focusMainWindowFirst: false
+    })
+  })
+
+  it('guards destroyOnClose plugins and macOS reminder alert panels in main/index.ts', () => {
+    const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main/index.ts'), 'utf8')
+    // destroyOnClose path must run hideStandalonePluginWindow before timed silent destroy
+    expect(mainSrc).toContain('hideStandalonePluginWindow(entry)')
+    expect(mainSrc).toContain('destroyStandalonePluginWindow(entry, { silent: true })')
+    // Floating reminder alert must use non-activating panel on macOS & tuck buried plugins on close
+    expect(mainSrc).toContain("type: 'panel' as const")
+    expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(true, win)')
   })
 })

@@ -185,7 +185,7 @@ import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
 import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import {
-  decideIndependentWindowCloseAction,
+  decideAuxWindowCloseAction,
   decideRepeatShortcutWindowAction
 } from './core/windowTogglePolicy'
 import { WriteGate } from './sync/writeGate'
@@ -468,6 +468,27 @@ function broadcastClipboardHistoryState(state: unknown): void {
     if (!wc.isDestroyed() && clipboardSubscriberCounts.has(wc.id)) {
       wc.send('clipboard-history:changed', state)
     }
+  }
+}
+
+function isOwnAppFrontmostMacSync(): boolean {
+  if (process.platform !== 'darwin') return false
+  try {
+    const frontAsn = execFileSync('/usr/bin/lsappinfo', ['front'], {
+      timeout: 65,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+    if (!frontAsn) return false
+    const info = execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'pid', frontAsn], {
+      timeout: 65,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    const match = info.match(/"pid"\s*=\s*(\d+)/)
+    return Boolean(match && Number(match[1]) === process.pid)
+  } catch {
+    return false
   }
 }
 
@@ -1328,6 +1349,18 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   }
 }
 
+function focusAlreadyVisibleMainWindowOnAuxClose(): void {
+  if (
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isMinimized() &&
+    !(process.platform === 'darwin' && app.isHidden())
+  ) {
+    mainWindow.focus()
+  }
+}
+
 function hideStandalonePluginWindow(
   entry: StandalonePluginWindowEntry,
   switching = false,
@@ -1368,78 +1401,69 @@ function hideStandalonePluginWindow(
   // If the user already focused another MarkVault window (e.g. mainWindow or another plugin),
   // hide ONLY this window without disturbing focus or calling app.hide().
   const focusedOther = BrowserWindow.getFocusedWindow()
-  if (focusedOther && !focusedOther.isDestroyed() && focusedOther !== win) {
-    win.hide()
-    releaseStandalonePluginSpacePlacement(entry)
-    return
+  const anotherAppWindowFocused = Boolean(
+    focusedOther && !focusedOther.isDestroyed() && focusedOther !== win
+  )
+  const plan = decideAuxWindowCloseAction({
+    platform: process.platform,
+    isQuitting,
+    openedFromBackground: entry.openedFromBackground,
+    anotherAppWindowFocused,
+    skipExternalActivate,
+    mainWindowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+    mainWindowMinimized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()),
+    mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+    hasOtherVisibleNonBuriedOverlay: hasVisibleNonBuriedAuxOverlay(win),
+    hasOtherVisibleStandalonePlugin: hasOtherVisibleStandalonePlugin(win),
+    selfFocused: win.isFocused()
+  })
+
+  if (plan.tuckBuriedUnpinnedPlugins) {
+    // When closing a background-invoked plugin, tuck ALL other unfocused unpinned plugins
+    // (not just already-flagged buried ones) so macOS/Windows NEVER pop up an unrelated plugin.
+    const tuckAllUnpinned =
+      plan.hideAppBeforeWindowHide || plan.reactivateExternalApp || entry.openedFromBackground
+    tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win)
   }
-
-  const otherVisiblePlugins = Array.from(standalonePluginWindows.values())
-    .filter(
-      (other) =>
-        other !== entry &&
-        !other.hidden &&
-        !other.buriedBehindExternalApp &&
-        !other.win.isDestroyed() &&
-        other.win.isVisible() &&
-        !other.win.isMinimized()
-    )
-    .sort((a, b) => b.lastFocusedAt - a.lastFocusedAt)
-
-  if (otherVisiblePlugins.length > 0) {
-    // NEVER force-focus or pop up another plugin when closing this one:
-    // if only pinned overlays remain after a background-invoked plugin closes, yield focus back to the external app.
-    if (entry.openedFromBackground && otherVisiblePlugins.every((other) => other.pinned)) {
-      win.blur()
-      win.hide()
-      releaseStandalonePluginSpacePlacement(entry)
-      if (!skipExternalActivate && process.platform === 'darwin' && lastExternalPidMac) {
-        void activatePidMac(lastExternalPidMac)
-      }
-      return
-    }
-    win.hide()
-    releaseStandalonePluginSpacePlacement(entry)
-    return
+  if (
+    plan.hideMainWindowFirst &&
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isFocused()
+  ) {
+    mainWindow.hide()
   }
-
-  const shouldStayIndependent =
-    !isQuitting &&
-    (entry.openedFromBackground ||
-      !mainWindow ||
-      mainWindow.isDestroyed() ||
-      !mainWindow.isVisible() ||
-      mainWindow.isMinimized())
-
+  if (plan.focusMainWindowFirst) {
+    focusAlreadyVisibleMainWindowOnAuxClose()
+  }
   if (process.platform === 'darwin') {
-    const hasVisibleAuxOverlay = BrowserWindow.getAllWindows().some(
-      (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
-    )
-    if (shouldStayIndependent) {
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
-        mainWindow.hide()
-      }
-      if (!hasVisibleAuxOverlay) {
-        // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
-        // previous external app without ever promoting or flashing mainWindow.
+    if (plan.hideAppBeforeWindowHide) {
+      // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
+      // previous external app without ever promoting or flashing mainWindow or another plugin.
+      if (!isQuitting) {
         app.hide()
         win.hide()
       } else {
-        win.blur()
         win.hide()
       }
-      releaseStandalonePluginSpacePlacement(entry)
-      return
+    } else if (plan.blurWindowBeforeHide) {
+      win.blur()
+      win.hide()
+    } else {
+      win.hide()
     }
-    win.hide()
     releaseStandalonePluginSpacePlacement(entry)
+    if (plan.reactivateExternalApp && lastExternalPidMac) {
+      void activatePidMac(lastExternalPidMac)
+    }
     return
   }
-
-  if (shouldStayIndependent) {
+  if (plan.blurWindowBeforeHide) {
     win.blur()
   }
   win.hide()
+  releaseStandalonePluginSpacePlacement(entry)
 }
 
 function closeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
@@ -1525,23 +1549,51 @@ function destroyStandalonePluginWindow(
     endShortcutRecording(win.webContents)
   }
 
-  const shouldHideAppOnMac =
-    !options?.silent &&
-    wasVisible &&
-    process.platform === 'darwin' &&
-    !isQuitting &&
-    !BrowserWindow.getAllWindows().some(
-      (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
-    ) &&
-    (!mainWindow ||
-      mainWindow.isDestroyed() ||
-      !mainWindow.isVisible() ||
-      mainWindow.isMinimized() ||
-      entry.openedFromBackground)
-
-  if (shouldHideAppOnMac) {
+  if (!options?.silent && wasVisible && !isQuitting) {
+    const focusedOther = BrowserWindow.getFocusedWindow()
+    const anotherAppWindowFocused = Boolean(
+      focusedOther && !focusedOther.isDestroyed() && focusedOther !== win
+    )
+    const plan = decideAuxWindowCloseAction({
+      platform: process.platform,
+      isQuitting,
+      openedFromBackground: entry.openedFromBackground,
+      anotherAppWindowFocused,
+      mainWindowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+      mainWindowMinimized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()),
+      mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+      hasOtherVisibleNonBuriedOverlay: hasVisibleNonBuriedAuxOverlay(win),
+      hasOtherVisibleStandalonePlugin: hasOtherVisibleStandalonePlugin(win),
+      selfFocused: win.isFocused()
+    })
     beginStandalonePluginTransitionGuard()
-    app.hide()
+    if (plan.tuckBuriedUnpinnedPlugins) {
+      const tuckAllUnpinned =
+        plan.hideAppBeforeWindowHide || plan.reactivateExternalApp || entry.openedFromBackground
+      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win)
+    }
+    if (
+      plan.hideMainWindowFirst &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused()
+    ) {
+      mainWindow.hide()
+    }
+    if (plan.focusMainWindowFirst && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+      mainWindow.focus()
+    }
+    if (plan.hideAppBeforeWindowHide) {
+      app.hide()
+    } else if (plan.blurWindowBeforeHide) {
+      win.blur()
+    }
+    win.destroy()
+    if (plan.reactivateExternalApp && process.platform === 'darwin' && lastExternalPidMac) {
+      void activatePidMac(lastExternalPidMac)
+    }
+    return
   }
   win.destroy()
 }
@@ -2392,9 +2444,51 @@ function sendToWidget(action: string): boolean {
   return true
 }
 
-function tuckUnpinnedStandalonePlugins(onlyBuried = false): void {
+function findStandaloneEntryByWindow(win: BrowserWindow): StandalonePluginWindowEntry | null {
+  for (const entry of standalonePluginWindows.values()) {
+    if (entry.win === win) return entry
+  }
+  return null
+}
+
+function hasVisibleNonBuriedAuxOverlay(excludeWin?: BrowserWindow): boolean {
+  return BrowserWindow.getAllWindows().some((w) => {
+    if (w === excludeWin || w === mainWindow || w.isDestroyed() || !w.isVisible() || w.isMinimized()) {
+      return false
+    }
+    const pluginEntry = findStandaloneEntryByWindow(w)
+    if (pluginEntry) {
+      // Only genuinely visible PINNED standalone plugins stay on screen as overlays;
+      // unpinned or buried standalone plugins must NEVER block app.hide() or pop up on close.
+      return !pluginEntry.hidden && pluginEntry.pinned && !pluginEntry.buriedBehindExternalApp
+    }
+    if (w === widgetWindow && widgetBuriedBehindExternalApp && !configStore.getWidgetBounds().alwaysOnTop) {
+      return false
+    }
+    return true
+  })
+}
+
+function hasOtherVisibleStandalonePlugin(excludeWin?: BrowserWindow): boolean {
+  for (const entry of standalonePluginWindows.values()) {
+    if (
+      entry.win === excludeWin ||
+      entry.hidden ||
+      entry.win.isDestroyed() ||
+      !entry.win.isVisible() ||
+      entry.win.isMinimized()
+    ) {
+      continue
+    }
+    return true
+  }
+  return false
+}
+
+function tuckUnpinnedStandalonePlugins(onlyBuried = false, excludeWin?: BrowserWindow): void {
   for (const entry of Array.from(standalonePluginWindows.values())) {
     if (
+      entry.win === excludeWin ||
       entry.hidden ||
       entry.pinned ||
       entry.win.isDestroyed() ||
@@ -2511,10 +2605,36 @@ function showOsNotification(
 }
 
 function closeFloatingAlertWindow(): void {
-  if (alertWindow && !alertWindow.isDestroyed()) {
-    alertWindow.close()
-  }
+  const win = alertWindow
   alertWindow = null
+  alertContentPainted = false
+  alertRevealed = false
+  if (!win || win.isDestroyed()) return
+  beginStandalonePluginTransitionGuard()
+  if (!isQuitting) {
+    // Closing a reminder banner must NEVER wake up or raise any background standalone plugin.
+    tuckUnpinnedStandalonePlugins(true, win)
+  }
+  const hadMarkVaultFocus = Boolean(BrowserWindow.getFocusedWindow())
+  try {
+    win.hide()
+  } catch {
+    // ignore
+  }
+  setImmediate(() => {
+    if (!win.isDestroyed()) {
+      win.destroy()
+    }
+  })
+  if (!isQuitting && !hadMarkVaultFocus && process.platform === 'darwin' && isOwnAppFrontmostMacSync()) {
+    // Only yield if macOS actually activated MarkVault during alert dismissal;
+    // never switch away from whatever external app is already frontmost.
+    if (!hasVisibleNonBuriedAuxOverlay(win)) {
+      app.hide()
+    } else if (lastExternalPidMac) {
+      void activatePidMac(lastExternalPidMac)
+    }
+  }
 }
 
 function openOrUpdateFloatingAlertWindow(): void {
@@ -2563,6 +2683,7 @@ function openOrUpdateFloatingAlertWindow(): void {
     backgroundColor: isMac ? '#00000000' : workspaceBackgroundColor(configuredAlertTheme),
     ...(isMac
       ? {
+          type: 'panel' as const,
           vibrancy: 'under-window' as const,
           visualEffectState: 'active' as const,
           roundedCorners: true
@@ -3043,6 +3164,11 @@ function createToolWindow(hash: string, options: Electron.BrowserWindowConstruct
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.on('hide', () => {
+    if (!isQuitting) {
+      tuckUnpinnedStandalonePlugins(true, win)
+    }
+  })
   void win.loadURL(getRendererEntryBaseUrl() + '#' + hash).catch(() => {
     if (!win.isDestroyed()) win.destroy()
   })
@@ -4224,10 +4350,7 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
     const anotherAppWindowFocused = Boolean(
       focusedOther && !focusedOther.isDestroyed() && focusedOther !== win
     )
-    const hasOtherVisibleAuxOverlay = BrowserWindow.getAllWindows().some(
-      (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
-    )
-    const plan = decideIndependentWindowCloseAction({
+    const plan = decideAuxWindowCloseAction({
       platform: process.platform,
       isQuitting,
       openedFromBackground: widgetOpenedFromBackground,
@@ -4236,11 +4359,17 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
       mainWindowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
       mainWindowMinimized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()),
       mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
-      hasOtherVisibleAuxOverlay,
+      hasOtherVisibleNonBuriedOverlay: hasVisibleNonBuriedAuxOverlay(win),
+      hasOtherVisibleStandalonePlugin: hasOtherVisibleStandalonePlugin(win),
       selfFocused: win.isFocused()
     })
 
     beginWidgetTransitionGuard()
+    if (plan.tuckBuriedUnpinnedPlugins) {
+      const tuckAllUnpinned =
+        plan.hideAppBeforeWindowHide || plan.reactivateExternalApp || widgetOpenedFromBackground
+      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win)
+    }
     if (
       plan.hideMainWindowFirst &&
       mainWindow &&
@@ -4250,10 +4379,13 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
     ) {
       mainWindow.hide()
     }
+    if (plan.focusMainWindowFirst && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+      mainWindow.focus()
+    }
     if (plan.hideAppBeforeWindowHide) {
       beginStandalonePluginTransitionGuard()
       // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
-      // previous external app without ever promoting or flashing mainWindow.
+      // previous external app without ever promoting or flashing mainWindow or another plugin.
       app.hide()
     } else if (plan.blurWindowBeforeHide) {
       win.blur()
@@ -9157,13 +9289,15 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry) return false
     if (STANDALONE_PLUGIN_WINDOW_SPECS[entry.pluginId]?.destroyOnClose) {
-      // Let the close invocation settle before disposing the renderer.
-      entry.hidden = true
-      entry.win.hide()
+      // Run full focus-handoff close policy first (so macOS never surfaces another plugin),
+      // then dispose the renderer after the IPC response settles.
+      hideStandalonePluginWindow(entry)
       clearTimeout(closingToolWindows.get(entry.win))
-      closingToolWindows.set(entry.win,setTimeout(() => {
+      closingToolWindows.set(entry.win, setTimeout(() => {
         closingToolWindows.delete(entry.win)
-        if (entry.hidden && !entry.win.isDestroyed()) destroyStandalonePluginWindow(entry)
+        if (entry.hidden && !entry.win.isDestroyed()) {
+          destroyStandalonePluginWindow(entry, { silent: true })
+        }
       }, 80))
       return true
     }

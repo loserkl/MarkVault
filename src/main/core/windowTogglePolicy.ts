@@ -149,3 +149,111 @@ export function decideIndependentWindowCloseAction(
     reactivateExternalApp: false
   }
 }
+
+export interface AuxWindowCloseContext {
+  platform: NodeJS.Platform
+  isQuitting: boolean
+  openedFromBackground: boolean
+  /** Another window of the same app already holds focus (user explicitly switched to it). */
+  anotherAppWindowFocused: boolean
+  /** True when close is triggered by blur (user already clicked another app). */
+  triggeredByBlur?: boolean
+  /** True when caller handles external activation itself (e.g. clipboard auto-paste). */
+  skipExternalActivate?: boolean
+  mainWindowVisible: boolean
+  mainWindowMinimized: boolean
+  mainWindowFocused: boolean
+  /** True ONLY when a genuinely visible, non-buried pinned overlay / sticky / pin / widget stays on screen. */
+  hasOtherVisibleNonBuriedOverlay: boolean
+  /** True when another visible, non-minimized standalone plugin window exists (e.g. behind mainWindow). */
+  hasOtherVisibleStandalonePlugin: boolean
+  selfFocused: boolean
+}
+
+export interface AuxWindowClosePlan {
+  tuckBuriedUnpinnedPlugins: boolean
+  hideMainWindowFirst: boolean
+  hideAppBeforeWindowHide: boolean
+  blurWindowBeforeHide: boolean
+  reactivateExternalApp: boolean
+  /** Focus mainWindow before hiding/destroying so the OS never promotes another standalone plugin window. */
+  focusMainWindowFirst: boolean
+}
+
+/**
+ * Unified close/hide focus handoff policy for standalone plugins, desktop widgets,
+ * and reminder banners. Guarantees closing one auxiliary window NEVER pops up or
+ * activates another unrelated plugin window.
+ */
+export function decideAuxWindowCloseAction(ctx: AuxWindowCloseContext): AuxWindowClosePlan {
+  const noop: AuxWindowClosePlan = {
+    tuckBuriedUnpinnedPlugins: false,
+    hideMainWindowFirst: false,
+    hideAppBeforeWindowHide: false,
+    blurWindowBeforeHide: false,
+    reactivateExternalApp: false,
+    focusMainWindowFirst: false
+  }
+  if (ctx.isQuitting || ctx.anotherAppWindowFocused) {
+    return noop
+  }
+
+  const shouldStayIndependent =
+    ctx.openedFromBackground || !ctx.mainWindowVisible || ctx.mainWindowMinimized
+
+  if (!shouldStayIndependent) {
+    // Workspace-invoked close with a visible, non-minimized mainWindow:
+    // tuck buried plugins and explicitly focus mainWindow when another plugin exists
+    // so macOS/Windows never promote an unrelated background plugin window.
+    return {
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
+      focusMainWindowFirst:
+        ctx.hasOtherVisibleStandalonePlugin && !ctx.mainWindowFocused && !ctx.triggeredByBlur
+    }
+  }
+
+  if (ctx.platform === 'darwin') {
+    const hideMainWindowFirst = ctx.mainWindowVisible && !ctx.mainWindowFocused
+    if (ctx.triggeredByBlur && !ctx.selfFocused) {
+      return {
+        tuckBuriedUnpinnedPlugins: true,
+        hideMainWindowFirst,
+        hideAppBeforeWindowHide: false,
+        blurWindowBeforeHide: false,
+        reactivateExternalApp: false,
+        focusMainWindowFirst: false
+      }
+    }
+    if (!ctx.hasOtherVisibleNonBuriedOverlay) {
+      return {
+        tuckBuriedUnpinnedPlugins: true,
+        hideMainWindowFirst,
+        hideAppBeforeWindowHide: true,
+        blurWindowBeforeHide: false,
+        reactivateExternalApp: false,
+        focusMainWindowFirst: false
+      }
+    }
+    return {
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: true,
+      reactivateExternalApp: !ctx.skipExternalActivate,
+      focusMainWindowFirst: false
+    }
+  }
+
+  return {
+    tuckBuriedUnpinnedPlugins: true,
+    hideMainWindowFirst: false,
+    hideAppBeforeWindowHide: false,
+    blurWindowBeforeHide: true,
+    reactivateExternalApp: false,
+    focusMainWindowFirst: false
+  }
+}
