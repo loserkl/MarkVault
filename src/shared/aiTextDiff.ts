@@ -51,12 +51,28 @@ const MAX_CHAR_INLINE_DIFF_LEN = 12_000
 const MAX_LINE_DIFF_EDIT_LENGTH = 1_200
 const MAX_LINE_DIFF_TIMEOUT_MS = 60
 
+function splitLinesKeepingNewline(str: string): string[] {
+  if (!str) return []
+  const out: string[] = []
+  let start = 0
+  while (start < str.length) {
+    const nl = str.indexOf('\n', start)
+    if (nl === -1) {
+      out.push(str.slice(start))
+      break
+    }
+    out.push(str.slice(start, nl + 1))
+    start = nl + 1
+  }
+  return out
+}
+
 function computePrefixSuffixLineChanges(
   normOrig: string,
   normNext: string
 ): Array<{ added?: boolean; removed?: boolean; value: string }> {
-  const oldLines = normOrig ? normOrig.split('\n') : []
-  const newLines = normNext ? normNext.split('\n') : []
+  const oldLines = splitLinesKeepingNewline(normOrig)
+  const newLines = splitLinesKeepingNewline(normNext)
   const minLen = Math.min(oldLines.length, newLines.length)
   let prefix = 0
   while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++
@@ -68,12 +84,12 @@ function computePrefixSuffixLineChanges(
     suffix++
   }
   const out: Array<{ added?: boolean; removed?: boolean; value: string }> = []
-  if (prefix > 0) out.push({ value: oldLines.slice(0, prefix).join('\n') + '\n' })
+  if (prefix > 0) out.push({ value: oldLines.slice(0, prefix).join('') })
   const oldMid = oldLines.slice(prefix, oldLines.length - suffix)
   const newMid = newLines.slice(prefix, newLines.length - suffix)
-  if (oldMid.length > 0) out.push({ removed: true, value: oldMid.join('\n') + '\n' })
-  if (newMid.length > 0) out.push({ added: true, value: newMid.join('\n') + '\n' })
-  if (suffix > 0) out.push({ value: oldLines.slice(oldLines.length - suffix).join('\n') })
+  if (oldMid.length > 0) out.push({ removed: true, value: oldMid.join('') })
+  if (newMid.length > 0) out.push({ added: true, value: newMid.join('') })
+  if (suffix > 0) out.push({ value: oldLines.slice(oldLines.length - suffix).join('') })
   return out
 }
 

@@ -75,18 +75,29 @@ const MAX_DIFF_TIMEOUT_MS = 60
 const DIFF_RENDER_PAGE_SIZE = 400
 const MAX_INLINE_WORD_DIFF_ROWS = 600
 
-function buildPrefixSuffixPairedRows(leftSrc: string, rightSrc: string): PairedRow[] {
-  const oldLines = leftSrc ? leftSrc.split('\n') : []
-  const newLines = rightSrc ? rightSrc.split('\n') : []
+function splitNormalizedLines(src: string): string[] {
+  if (!src) return []
+  const lines = src.split('\n')
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
+function buildPrefixSuffixPairedRows(
+  leftSrc: string,
+  rightSrc: string,
+  linesEqual: (a: string, b: string) => boolean
+): PairedRow[] {
+  const oldLines = splitNormalizedLines(leftSrc)
+  const newLines = splitNormalizedLines(rightSrc)
   const minLen = Math.min(oldLines.length, newLines.length)
 
   let prefix = 0
-  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++
+  while (prefix < minLen && linesEqual(oldLines[prefix], newLines[prefix])) prefix++
 
   let suffix = 0
   while (
     suffix < minLen - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+    linesEqual(oldLines[oldLines.length - 1 - suffix], newLines[newLines.length - 1 - suffix])
   ) {
     suffix++
   }
@@ -135,6 +146,11 @@ function buildPairedRows(
   }
   const leftSrc = prep(oldText)
   const rightSrc = prep(newText)
+  const linesEqual = (a: string, b: string) => {
+    const la = opts.ignoreWhitespace ? a.trim() : a
+    const lb = opts.ignoreWhitespace ? b.trim() : b
+    return opts.ignoreCase ? la.toLowerCase() === lb.toLowerCase() : la === lb
+  }
   const chunks = diffLines(leftSrc, rightSrc, {
     maxEditLength: MAX_DIFF_EDIT_LENGTH,
     timeout: MAX_DIFF_TIMEOUT_MS,
@@ -142,13 +158,12 @@ function buildPairedRows(
     ignoreNewlineAtEof: true,
     ...(opts.ignoreCase
       ? {
-          comparator: (a: string, b: string) =>
-            opts.ignoreWhitespace ? a.trim().toLowerCase() === b.trim().toLowerCase() : a.toLowerCase() === b.toLowerCase()
+          comparator: linesEqual
         }
       : {})
   })
   if (!chunks) {
-    return buildPrefixSuffixPairedRows(leftSrc, rightSrc)
+    return buildPrefixSuffixPairedRows(leftSrc, rightSrc, linesEqual)
   }
 
   const rows: PairedRow[] = []

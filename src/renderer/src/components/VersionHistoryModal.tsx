@@ -359,6 +359,8 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   </div>
                 ) : loadingVersion || selectedContentMd === undefined ? (
                   <div className="p-8 text-center text-footnote text-secondary">正在加载版本内容…</div>
+                ) : activeMode === 'diff' && !diffResult ? (
+                  <div className="p-8 text-center text-footnote text-secondary">正在计算版本对比…</div>
                 ) : activeMode === 'diff' && diffResult ? (
                   diffResult.rows.length === 0 ? (
                     <div className="p-8 text-center text-footnote text-tertiary">（空白内容）</div>

@@ -36,8 +36,8 @@ const MAX_LINE_DIFF_TIMEOUT_MS = 60
  * (e.g. comparing two completely different 10,000-line snapshots). Never blocks the UI thread.
  */
 function computePrefixSuffixVersionDiff(normOld: string, normNew: string): VersionDiffResult {
-  const oldLines = normOld ? normOld.split('\n') : []
-  const newLines = normNew ? normNew.split('\n') : []
+  const oldLines = splitChangeLines(normOld)
+  const newLines = splitChangeLines(normNew)
   const minLen = Math.min(oldLines.length, newLines.length)
 
   let prefix = 0

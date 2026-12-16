@@ -27,9 +27,12 @@ import {
   type StorageLike
 } from '../src/renderer/src/utils/autosaveDraftStore'
 import { renderMarkdownChunksWithToc, renderMarkdownWithToc } from '../src/renderer/src/utils/markdown'
+import { Schema } from '@tiptap/pm/model'
+import { EditorState } from '@tiptap/pm/state'
 import { computeVersionDiff } from '../src/shared/versionDiff'
 import { computeAiInlineDiff, computeAiSideBySideDiff } from '../src/shared/aiTextDiff'
 import { findMarkdownHeadingFoldRange } from '../src/renderer/src/utils/headingFold'
+import { applyBatchedFindReplaceAll } from '../src/renderer/src/components/editor/findReplaceBatch'
 
 function buildTsvRows(rowCount: number, colCount: number): string {
   const header = Array.from({ length: colCount }, (_, c) => `col_${c + 1}`).join('\t')
@@ -508,5 +511,86 @@ describe('bulk-data safeguards across diff, preview chunks, and folding', () => 
     // Line 3 is `# comment` inside fenced bash block -> must NOT be foldable
     expect(findMarkdownHeadingFoldRange(doc, 3)).toBeNull()
     expect(performance.now() - t0).toBeLessThan(100)
+  })
+
+  it('applyBatchedFindReplaceAll preserves full prefix/suffix when >200 matches start at textOffset > 0 and handles cross-mark spans', () => {
+    const schema = new Schema({
+      nodes: {
+        doc: { content: 'block+' },
+        paragraph: { group: 'block', content: 'inline*' },
+        codeBlock: { group: 'block', content: 'text*', code: true, marks: '' },
+        text: { group: 'inline' }
+      },
+      marks: {
+        strong: {}
+      }
+    })
+
+    // 1) Huge single text node inside codeBlock where first match is NOT at offset 0 (textOffset > 0)
+    const rawCode = 'HEADER_PREFIX_KEEP ' + Array.from({ length: 350 }, (_, i) => `row_${i}:foo`).join('\n') + ' TAIL_KEEP'
+    const codeDoc = schema.node('doc', null, [
+      schema.node('codeBlock', null, [schema.text(rawCode)])
+    ])
+    const codeState = EditorState.create({ doc: codeDoc, schema })
+    const codeMatches: Array<{ from: number; to: number }> = []
+    codeDoc.descendants((node, pos) => {
+      if (!node.isText || !node.text) return true
+      let idx = node.text.indexOf('foo')
+      while (idx !== -1) {
+        codeMatches.push({ from: pos + idx, to: pos + idx + 3 })
+        idx = node.text.indexOf('foo', idx + 3)
+      }
+      return true
+    })
+    expect(codeMatches.length).toBe(350)
+
+    const codeTr = codeState.tr
+    applyBatchedFindReplaceAll(codeTr, codeState.doc, schema, codeMatches, 'BAR_REPLACED')
+    expect(codeTr.steps.length).toBe(1)
+    expect(codeTr.doc.textContent).toBe(rawCode.replaceAll('foo', 'BAR_REPLACED'))
+
+    // 2) Mixed formatted text with >200 matches including a cross-mark match spanning two adjacent text nodes
+    const bold = schema.marks.strong.create()
+    const paraDoc = schema.node('doc', null, [
+      schema.node('paragraph', null, [
+        schema.text('start ' + 'foo '.repeat(210) + 'fo', [bold]),
+        schema.text('o end ' + 'foo '.repeat(15))
+      ])
+    ])
+    const paraState = EditorState.create({ doc: paraDoc, schema })
+    const paraMatches: Array<{ from: number; to: number }> = []
+    // Collect matches across full paragraph text (including the cross-mark "fo"+"o")
+    const paraText = paraDoc.child(0).textContent
+    let pIdx = paraText.indexOf('foo')
+    while (pIdx !== -1) {
+      paraMatches.push({ from: 1 + pIdx, to: 1 + pIdx + 3 })
+      pIdx = paraText.indexOf('foo', pIdx + 3)
+    }
+    expect(paraMatches.length).toBe(226)
+    const paraTr = paraState.tr
+    applyBatchedFindReplaceAll(paraTr, paraState.doc, schema, paraMatches, 'baz')
+    expect(paraTr.doc.textContent).toBe(paraText.replaceAll('foo', 'baz'))
+  })
+
+  it('computeAiInlineDiff and computeVersionDiff fallback remain lossless without phantom trailing newlines', () => {
+    const oldText = Array.from({ length: 2_500 }, (_, i) => `old_${i}`).join('\n')
+    const newText = Array.from({ length: 2_500 }, (_, i) => `new_${i}`).join('\n')
+    const inline = computeAiInlineDiff(oldText, newText)
+    const rebuiltOld = inline.segments
+      .filter((s) => s.kind !== 'added')
+      .map((s) => s.text)
+      .join('')
+    const rebuiltNew = inline.segments
+      .filter((s) => s.kind !== 'removed')
+      .map((s) => s.text)
+      .join('')
+    expect(rebuiltOld).toBe(oldText)
+    expect(rebuiltNew).toBe(newText)
+
+    const withTrailingNlOld = `${oldText}\n`
+    const withTrailingNlNew = `${newText}\n`
+    const vDiff = computeVersionDiff(withTrailingNlOld, withTrailingNlNew)
+    expect(vDiff.removedLines).toBe(2_500)
+    expect(vDiff.addedLines).toBe(2_500)
   })
 })

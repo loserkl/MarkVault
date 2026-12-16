@@ -109,6 +109,7 @@ import {
   serializeProseMirrorSelectionToMarkdown,
   serializeTable
 } from './markdownBridge'
+import { applyBatchedFindReplaceAll } from './findReplaceBatch'
 import {
   activeBlockFocusPluginKey,
   createRichEditorExtensions,
@@ -2332,9 +2333,18 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     )
     dispatchFindRef.current = dispatchFind
 
+    const flushPendingFindIfNeeded = useCallback(() => {
+      if (findDebounceTimerRef.current) {
+        clearTimeout(findDebounceTimerRef.current)
+        findDebounceTimerRef.current = null
+        dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
+      }
+    }, [dispatchFind])
+
     const handleReplaceCurrent = useCallback(() => {
       const view = getMountedEditorView(editor)
       if (!editor || !view || !editor.isEditable) return
+      flushPendingFindIfNeeded()
       const state = findHighlightPluginKey.getState(editor.state)
       if (!state || state.matches.length === 0) return
       const active = state.matches[state.activeIndex]
@@ -2345,90 +2355,24 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         .setMeta('preventAutolink', true)
       view.dispatch(tr)
       dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current)
-    }, [editor, replaceQuery, dispatchFind])
+    }, [editor, replaceQuery, dispatchFind, flushPendingFindIfNeeded])
 
     const handleReplaceAll = useCallback(() => {
       const view = getMountedEditorView(editor)
       if (!editor || !view || !editor.isEditable) return
+      flushPendingFindIfNeeded()
       const state = findHighlightPluginKey.getState(editor.state)
       if (!state || state.matches.length === 0) return
       const count = state.matches.length
-      const doc = editor.state.doc
       const tr = editor.state.tr.setMeta('preventAutolink', true)
-
-      // 若同一文本节点内包含多处匹配（例如万行代码块中替换上万处），合并为每节点 1 次 replaceWith，避免生成上万个 ReplaceStep 卡死
-      const perTextNode = new Map<
-        number,
-        { nodeEnd: number; text: string; marks: readonly import('@tiptap/pm/model').Mark[]; matches: Array<{ from: number; to: number }> }
-      >()
-      const fallbackMatches: Array<{ from: number; to: number }> = []
-
-      if (count > 200) {
-        for (const m of state.matches) {
-          const $from = doc.resolve(m.from)
-          const textNode = $from.nodeAfter
-          const nodeStart = m.from - $from.textOffset
-          const nodeEnd = textNode?.isText ? nodeStart + textNode.nodeSize : -1
-          if (textNode?.isText && textNode.text && m.to <= nodeEnd) {
-            let bucket = perTextNode.get(nodeStart)
-            if (!bucket) {
-              bucket = { nodeEnd, text: textNode.text, marks: textNode.marks, matches: [] }
-              perTextNode.set(nodeStart, bucket)
-            }
-            bucket.matches.push(m)
-          } else {
-            fallbackMatches.push(m)
-          }
-        }
-        const ops: Array<{ from: number; to: number; run: () => void }> = []
-        for (const [nodeStart, bucket] of perTextNode) {
-          ops.push({
-            from: nodeStart,
-            to: bucket.nodeEnd,
-            run: () => {
-              const parts: string[] = []
-              let cursor = 0
-              for (const m of bucket.matches) {
-                const relFrom = m.from - nodeStart
-                const relTo = m.to - nodeStart
-                parts.push(bucket.text.slice(cursor, relFrom), replaceQuery)
-                cursor = relTo
-              }
-              parts.push(bucket.text.slice(cursor))
-              const nextText = parts.join('')
-              if (nextText) {
-                tr.replaceWith(nodeStart, bucket.nodeEnd, editor.state.schema.text(nextText, bucket.marks))
-              } else {
-                tr.delete(nodeStart, bucket.nodeEnd)
-              }
-            }
-          })
-        }
-        for (const m of fallbackMatches) {
-          ops.push({
-            from: m.from,
-            to: m.to,
-            run: () => {
-              tr.insertText(replaceQuery, m.from, m.to)
-            }
-          })
-        }
-        ops.sort((a, b) => b.from - a.from)
-        for (const op of ops) op.run()
-      } else {
-        // Apply back-to-front in a single atomic undoable transaction!
-        for (let i = state.matches.length - 1; i >= 0; i--) {
-          const m = state.matches[i]
-          tr.insertText(replaceQuery, m.from, m.to)
-        }
-      }
+      applyBatchedFindReplaceAll(tr, editor.state.doc, editor.state.schema, state.matches, replaceQuery)
       view.dispatch(tr)
       dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
       onToastRef.current(
         `已替换 ${count.toLocaleString('zh-CN')} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`,
         'success'
       )
-    }, [editor, replaceQuery, dispatchFind])
+    }, [editor, replaceQuery, dispatchFind, flushPendingFindIfNeeded])
 
     const closeFind = useCallback(() => {
       if (findDebounceTimerRef.current) {
@@ -3834,6 +3778,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     title={findCaseSensitive ? '区分大小写：已开启' : '区分大小写：已关闭'}
                     aria-label="区分大小写"
                     onClick={() => {
+                      if (findDebounceTimerRef.current) {
+                        clearTimeout(findDebounceTimerRef.current)
+                        findDebounceTimerRef.current = null
+                      }
                       const next = !findCaseSensitive
                       setFindCaseSensitive(next)
                       dispatchFind(findQuery, 0, true, next)
@@ -3856,14 +3804,30 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <Button variant="plain" size="xs"
                     type="button"
                     disabled={findMatchInfo.total === 0}
-                    onClick={() => dispatchFind(findQuery, findMatchInfo.current - 2, true)}
+                    onClick={() => {
+                      if (findDebounceTimerRef.current) {
+                        clearTimeout(findDebounceTimerRef.current)
+                        findDebounceTimerRef.current = null
+                        dispatchFind(findQuery, 0, true)
+                        return
+                      }
+                      dispatchFind(findQuery, findMatchInfo.current - 2, true)
+                    }}
                   >
                     上一个
                   </Button>
                   <Button variant="plain" size="xs"
                     type="button"
                     disabled={findMatchInfo.total === 0}
-                    onClick={() => dispatchFind(findQuery, findMatchInfo.current, true)}
+                    onClick={() => {
+                      if (findDebounceTimerRef.current) {
+                        clearTimeout(findDebounceTimerRef.current)
+                        findDebounceTimerRef.current = null
+                        dispatchFind(findQuery, 0, true)
+                        return
+                      }
+                      dispatchFind(findQuery, findMatchInfo.current, true)
+                    }}
                   >
                     下一个
                   </Button>
