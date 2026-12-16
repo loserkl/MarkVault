@@ -75,8 +75,8 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
             className="w-full resize-none bg-transparent text-body text-primary placeholder:text-tertiary leading-relaxed focus:outline-none select-text mv-thin-scroll"
           />
 
-          <div className="mt-1.5 flex items-center justify-between gap-2">
-            <div className="min-w-0 flex items-center gap-1.5">
+          <div className="mt-1.5 flex items-end justify-between gap-2">
+            <div className="min-w-0 flex flex-wrap items-center gap-1.5">
               <AiModelSwitcher
                 variant="composer"
                 aiConfig={aiConfig}

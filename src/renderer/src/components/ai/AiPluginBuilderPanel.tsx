@@ -1716,8 +1716,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />
-                <div className="flex items-center justify-between gap-2 min-w-0">
-                  <div className="flex items-center gap-1 min-w-0 flex-wrap">
+                <div className="flex items-end justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                     <IconButton
                       size="xs"
                       label={`添加参考截图（支持 ${pasteShortcut} 粘贴）`}

@@ -290,9 +290,9 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
               className="w-full resize-none bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[144px] mv-thin-scroll select-text disabled:opacity-50"
             />
 
-            {/* Minimal 3-Element Bottom Control Strip: (+) Menu · Model Switcher · Send/Stop */}
-            <div className="flex items-center justify-between gap-2 pt-0.5 min-w-0">
-              <div className="flex items-center gap-1 min-w-0">
+            {/* Direct Bottom Control Strip: (+) Menu · Model · Style · Reasoning · Send/Stop */}
+            <div className="flex items-end justify-between gap-2 pt-0.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 <IconButton
                   size="xs"
                   label="添加上下文与能力"

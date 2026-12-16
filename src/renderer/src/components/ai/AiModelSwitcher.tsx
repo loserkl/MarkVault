@@ -140,17 +140,6 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
 
     const showInlineControls = Boolean(onReasoningEffortChange || onStylePresetChange)
 
-    const tuningSummary = useMemo(() => {
-      const parts: string[] = []
-      if (reasoningEffort && reasoningEffort !== 'auto') {
-        parts.push(reasoningEffort === 'high' ? '深推' : reasoningEffort === 'low' ? '轻推' : '中推')
-      }
-      if (stylePreset && stylePreset !== 'balanced') {
-        parts.push(stylePreset === 'concise' ? '精简' : '创意')
-      }
-      return parts.join('·')
-    }, [reasoningEffort, stylePreset])
-
     const profileGroups = useMemo(() => {
       const q = searchQuery.trim().toLowerCase()
       return profiles.map((profile) => {
@@ -227,45 +216,100 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
     return (
       <>
         {isComposer ? (
-          <button
-            ref={triggerRef}
-            type="button"
-            data-composite-row
-            disabled={disabled}
-            onClick={handleTriggerClick}
-            aria-label="切换模型与回答偏好"
-            aria-expanded={open}
-            title={
-              activeModel
-                ? `${activeModel}${activeMeta?.note ? ` · ${activeMeta.note}` : ''}`
-                : '配置 AI 模型'
-            }
-            className={`mv-keyboard-focus inline-flex items-center gap-1.5 h-7 px-2 rounded-lg text-caption font-medium max-w-[220px] min-w-0 transition-colors disabled:opacity-45 ${
-              isConfigured
-                ? 'text-secondary hover:text-primary hover:bg-subtle/80'
-                : 'bg-accent-soft text-accent hover:bg-accent/15'
-            }`}
-          >
-            {isConfigured ? (
-              <span
-                aria-hidden="true"
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  isLocal ? 'bg-success' : 'bg-accent'
-                }`}
-              />
-            ) : (
-              <Settings2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          <>
+            <button
+              ref={triggerRef}
+              type="button"
+              data-composite-row
+              disabled={disabled}
+              onClick={handleTriggerClick}
+              aria-label="切换模型"
+              aria-expanded={open}
+              title={
+                activeModel
+                  ? `${activeModel}${activeMeta?.note ? ` · ${activeMeta.note}` : ''}`
+                  : '配置 AI 模型'
+              }
+              className={`mv-keyboard-focus inline-flex items-center gap-1.5 h-7 px-2 rounded-lg text-caption font-medium max-w-[200px] min-w-0 transition-colors disabled:opacity-40 ${
+                isConfigured
+                  ? 'text-secondary hover:text-primary hover:bg-subtle/80'
+                  : 'bg-accent-soft text-accent hover:bg-accent/15'
+              }`}
+            >
+              {isConfigured ? (
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    isLocal ? 'bg-success' : 'bg-accent'
+                  }`}
+                />
+              ) : (
+                <Settings2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span className="truncate">{isConfigured ? activeModel : '配置模型'}</span>
+              {(isConfigured || profiles.length > 1) && (
+                <ChevronDown
+                  className="w-3 h-3 opacity-60 shrink-0"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+
+            {onStylePresetChange && (
+              <div
+                role="group"
+                aria-label="回答风格"
+                title="回答风格"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80 shrink-0"
+              >
+                <span className="pl-1.5 pr-1 text-micro text-tertiary select-none">风格</span>
+                {STYLE_PRESET_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    data-composite-row
+                    disabled={disabled}
+                    onClick={() => onStylePresetChange(opt.value)}
+                    className={`px-1.5 py-0.5 rounded-md text-micro font-medium transition-colors disabled:opacity-40 ${
+                      stylePreset === opt.value
+                        ? 'bg-elevated text-primary shadow-xs'
+                        : 'text-tertiary hover:text-primary'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             )}
-            <span className="truncate">{isConfigured ? activeModel : '配置模型'}</span>
-            {tuningSummary && (
-              <span className="px-1 py-px rounded-sm bg-accent-soft text-accent text-micro leading-tight shrink-0">
-                {tuningSummary}
-              </span>
+
+            {onReasoningEffortChange && (
+              <div
+                role="group"
+                aria-label="推理深度"
+                title="推理深度"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80 shrink-0"
+              >
+                <span className="pl-1.5 pr-1 text-micro text-tertiary select-none">推理</span>
+                {REASONING_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    data-composite-row
+                    disabled={disabled}
+                    onClick={() => onReasoningEffortChange(opt.value)}
+                    className={`px-1.5 py-0.5 rounded-md text-micro font-medium transition-colors disabled:opacity-40 ${
+                      reasoningEffort === opt.value
+                        ? 'bg-elevated text-primary shadow-xs'
+                        : 'text-tertiary hover:text-primary'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             )}
-            {(isConfigured || profiles.length > 1) && (
-              <ChevronDown className="w-3 h-3 opacity-60 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            )}
-          </button>
+          </>
         ) : (
           <Button
             ref={triggerRef}
@@ -430,7 +474,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
             )}
           </div>
 
-          {showInlineControls && (
+          {!isComposer && showInlineControls && (
             <>
               <MenuSeparator />
               <div className="px-2 py-2 space-y-2">
