@@ -4,7 +4,9 @@ import type { PageGuideContent } from '../data/pageGuides'
 import { hasSeenPageGuide, markPageGuideSeen } from '../utils/pageGuideSeen'
 import { Button } from './Button'
 import { IconButton } from './IconButton'
-import { PageGuideTour } from './PageGuideTour'
+import { PageGuideTour, type PageGuideStepAction } from './PageGuideTour'
+
+export type { PageGuideStepAction }
 
 // 自动指引由页面显式开启，所有指引共用当前面板的显示顺序。
 interface GuideRequest {
@@ -99,6 +101,7 @@ function releaseGuide(token: symbol) {
 
 export function PageGuide({
   guide,
+  stepActions,
   active = true,
   scope,
   size = 'sm',
@@ -108,6 +111,7 @@ export function PageGuide({
   externalAnchorEl = null
 }: {
   guide: PageGuideContent
+  stepActions?: Readonly<Partial<Record<number, readonly PageGuideStepAction[]>>>
   active?: boolean
   scope?: string | null
   size?: 'xs' | 'sm'
@@ -121,6 +125,7 @@ export function PageGuide({
     <ActivePageGuide
       key={guide.id}
       guide={guide}
+      stepActions={stepActions}
       scope={scope === undefined ? sheetScope : scope}
       size={size}
       text={text}
@@ -133,6 +138,7 @@ export function PageGuide({
 
 function ActivePageGuide({
   guide,
+  stepActions,
   scope,
   size,
   text,
@@ -141,6 +147,7 @@ function ActivePageGuide({
   externalAnchorEl
 }: {
   guide: PageGuideContent
+  stepActions?: Readonly<Partial<Record<number, readonly PageGuideStepAction[]>>>
   scope: string | null
   size: 'xs' | 'sm'
   text?: string
@@ -234,7 +241,15 @@ function ActivePageGuide({
             <CircleHelp size={size === 'xs' ? 14 : 16} strokeWidth={1.75} />
           </IconButton>
         ))}
-      {open && effectiveAnchor && <PageGuideTour guide={guide} anchor={effectiveAnchor} id={contentId} onClose={close} />}
+      {open && effectiveAnchor && (
+        <PageGuideTour
+          guide={guide}
+          stepActions={stepActions}
+          anchor={effectiveAnchor}
+          id={contentId}
+          onClose={close}
+        />
+      )}
     </>
   )
 }

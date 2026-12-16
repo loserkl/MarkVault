@@ -1,7 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PLUGIN_WORKBENCH_GUIDE, PLUGIN_CENTER_GUIDES, SETTINGS_GUIDES } from '../src/renderer/src/data/pageGuides'
+import {
+  buildPluginWorkbenchGuide,
+  PLUGIN_WORKBENCH_GUIDE,
+  PLUGIN_CENTER_GUIDES,
+  SETTINGS_GUIDES
+} from '../src/renderer/src/data/pageGuides'
 import { searchSettingsIndex } from '../src/renderer/src/data/settingsSearchIndex'
 import { getWorkbenchGuideTopics } from '../src/renderer/src/data/workbenchGuides'
 
@@ -45,9 +50,14 @@ describe('Workbench core operational guides', () => {
     expect(winShortcut.steps.join(' ')).toContain('Ctrl+Alt')
   })
 
-  it('keeps PLUGIN_WORKBENCH_GUIDE focused exclusively on the 5 non-obvious operations without obvious category filler', () => {
+  it('unifies PLUGIN_WORKBENCH_GUIDE as a platform-aware 5-step spotlight tour derived from workbenchGuides', () => {
     expect(PLUGIN_WORKBENCH_GUIDE.autoStart).toBeUndefined()
     expect(PLUGIN_WORKBENCH_GUIDE.items).toHaveLength(5)
+
+    const winGuide = buildPluginWorkbenchGuide(false)
+    expect(winGuide.items).toHaveLength(5)
+    expect(winGuide.items[4][1]).toContain('Ctrl+Shift+W')
+    expect(PLUGIN_WORKBENCH_GUIDE.items[4][1]).toContain('⌘⇧W')
 
     const combined = PLUGIN_WORKBENCH_GUIDE.items.map(([title, desc]) => `${title} ${desc}`).join('\n')
     expect(combined).toContain('右键')
@@ -62,16 +72,22 @@ describe('Workbench core operational guides', () => {
     expect(PLUGIN_CENTER_GUIDES.create.items[0][2]).toContain('[data-guide-target="plugin-create-manual-menu"]')
   })
 
-  it('wires interactive workbench core guide strip, direct Web/HTML creation directives, and process controls', () => {
+  it('delivers workbench core guides via interactive PageGuide spotlight tour (no permanent inline strip) with direct actions', () => {
     const board = read('src/renderer/src/components/home/HomePluginBoard.tsx')
-    expect(board).toContain('getWorkbenchGuideTopics')
-    expect(board).toContain("usePref('homeGuideStripHidden')")
-    expect(board).toContain('data-guide-target="home-workbench-guide"')
+    expect(board).toContain('buildPluginWorkbenchGuide')
+    expect(board).toContain('stepActions={workbenchGuideActions}')
+    expect(board).toContain('data-guide-target="home-plugin-create"')
     expect(board).toContain('__create_web_tool__')
     expect(board).toContain('__create_local_html__')
     expect(board).toContain('destroyAllWebTools')
     expect(board).toContain('clearMemoryCaches')
     expect(board).toContain('onOpenSettings')
+    expect(board).not.toContain('mv-home-guide-strip')
+
+    const tour = read('src/renderer/src/ui/PageGuideTour.tsx')
+    expect(tour).toContain('stepActions')
+    expect(tour).toContain('mv-page-guide-dots')
+    expect(tour).toContain('ArrowRight')
 
     const center = read('src/renderer/src/components/PluginCenterModal.tsx')
     expect(center).toContain("initialBuilderDirective === '__create_web_tool__'")
@@ -96,24 +112,5 @@ describe('Workbench core operational guides', () => {
 
     const hits2 = searchSettingsIndex('结束 进程')
     expect(hits2.some((h) => h.id === 'storage-memory')).toBe(true)
-  })
-
-  it('persists homeGuideStripHidden preference defaulting to visible', async () => {
-    const map = new Map<string, string>()
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => map.get(key) ?? null,
-      setItem: (key: string, value: string) => map.set(key, value),
-      removeItem: (key: string) => map.delete(key),
-      clear: () => map.clear()
-    })
-
-    const prefs = await import('../src/renderer/src/utils/prefs')
-    expect(prefs.getPref('homeGuideStripHidden')).toBe(false)
-    prefs.setPref('homeGuideStripHidden', true)
-    expect(map.get('mv:homeGuideStripHidden')).toBe('1')
-
-    vi.resetModules()
-    const reloaded = await import('../src/renderer/src/utils/prefs')
-    expect(reloaded.getPref('homeGuideStripHidden')).toBe(true)
   })
 })

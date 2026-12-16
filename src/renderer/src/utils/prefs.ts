@@ -66,7 +66,6 @@ const readers = {
   widgetNoteTasksOpen: defaultOn,
   widgetCompletedOpen: enabled,
   homePluginsExpanded: enabled,
-  homeGuideStripHidden: enabled,
   homeNotesTab: choices(['recent', 'pinned'] as const, 'recent'),
   homeSidebarOpen: enabled,
   editorSidebarOpen: choices(['auto', 'open', 'closed'] as const, 'auto'),

@@ -1,5 +1,6 @@
 import type { PluginManifest } from '@shared/types'
 import { isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
+import { getWorkbenchGuideTopics, type WorkbenchGuideTopicId } from './workbenchGuides'
 
 export type PageGuideTarget = string | readonly string[]
 
@@ -14,35 +15,26 @@ function guide(id: string, title: string, ...items: PageGuideContent['items']): 
   return { id, title, items }
 }
 
-export const PLUGIN_WORKBENCH_GUIDE: PageGuideContent = guide(
-  'home.plugin-workbench',
-  '插件工作台',
-  [
-    '插件右键设快捷键',
-    '右键任意插件卡片 →「设置快捷键」录制全局热键（也可固定、归类、停用或卸载扩展）；「设置 → 快捷键」支持统一切换前缀与防冲突排查。',
-    ['.mv-home-plugin-card[data-plugin-id]', '.mv-home-plugins']
-  ],
-  [
-    '快捷键呼出与取消',
-    '任意应用中按一次呼出独立窗口；窗口在前且鼠标位于窗内时再按同一键收起（被遮挡时先唤至最前不误关）。右键卡片 →「二次按快捷键」可单独设为「关闭插件」或「最小化窗口」保留状态。',
-    ['[data-guide-target="home-shortcuts"]', '.mv-home-plugin-card[data-plugin-id]']
-  ],
-  [
-    '接入自定义在线 Web',
-    '入口：「插件中心 → 制作工具 → 手动导入 ▾ → 在线网页工具（Web URL）」。打开后点地址栏钥匙图标，可用系统钥匙串加密记忆账号密码并自动填充。',
-    ['[data-guide-target="home-plugin-center"]', '.mv-home-plugins']
-  ],
-  [
-    '接入本地 HTML 网页',
-    '入口：「插件中心 → 制作工具 → 手动导入 ▾ → 本地 HTML 网页包」（或右上角「本地安装」）选择或拖入 .html 文件/文件夹，同目录资源纯离线隔离运行。',
-    ['[data-guide-target="home-plugin-center"]', '.mv-home-plugins']
-  ],
-  [
-    '结束后台插件进程',
-    '网页插件默认点 × 即释放内存；开启地址栏⚡后台保活后卡片亮绿点，可右键「彻底关闭网页」、窗内按 ⌘⇧W/Ctrl+Shift+W，或在「设置 → 数据与备份 → 内存管理」一键关闭在线 Web、清理空闲后台进程或切换省内存策略。',
-    ['[data-guide-target="home-workbench-guide"]', '.mv-home-plugin-card[data-web-running="true"]', '.mv-home-plugins']
-  ]
-)
+const WORKBENCH_GUIDE_TARGETS: Record<WorkbenchGuideTopicId, PageGuideTarget> = {
+  'right-click-shortcut': ['.mv-home-plugin-card[data-plugin-id]', '.mv-home-plugins'],
+  'shortcut-toggle': ['[data-guide-target="home-shortcuts"]', '.mv-home-plugin-card[data-plugin-id]'],
+  'custom-web': ['[data-guide-target="home-plugin-create"]', '[data-guide-target="home-plugin-center"]'],
+  'local-html': ['[data-guide-target="home-plugin-create"]', '[data-guide-target="home-plugin-center"]'],
+  'background-process': ['.mv-home-plugin-card[data-web-running="true"]', '.mv-home-plugins']
+}
+
+export function buildPluginWorkbenchGuide(isMac: boolean): PageGuideContent {
+  const topics = getWorkbenchGuideTopics(isMac)
+  return {
+    id: 'home.plugin-workbench',
+    title: '插件工作台',
+    items: topics.map(
+      (topic) => [topic.title, topic.steps.join(' '), WORKBENCH_GUIDE_TARGETS[topic.id]] as const
+    )
+  }
+}
+
+export const PLUGIN_WORKBENCH_GUIDE: PageGuideContent = buildPluginWorkbenchGuide(true)
 
 export const WORKSPACE_GUIDES = {
   welcome: guide('welcome', '欢迎使用 MarkVault',

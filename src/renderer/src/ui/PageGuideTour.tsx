@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight } from 'lucide-react'
 import type { PageGuideContent, PageGuideTarget } from '../data/pageGuides'
@@ -6,6 +6,16 @@ import { positionPageGuide, type GuidePosition, type GuideRect } from '../utils/
 import { markPageGuideSeen } from '../utils/pageGuideSeen'
 import { Button } from './Button'
 import './PageGuideTour.css'
+
+export interface PageGuideStepAction {
+  label: string
+  icon?: ReactNode
+  variant?: 'secondary' | 'plain' | 'danger'
+  disabled?: boolean
+  loading?: boolean
+  closeOnClick?: boolean
+  onClick: () => void
+}
 
 interface TourLayout {
   target: GuideRect | null
@@ -54,8 +64,9 @@ function targetOutline(element: HTMLElement | undefined, width: number, height: 
   return right > left && bottom > top ? { left, top, width: right - left, height: bottom - top } : null
 }
 
-export function PageGuideTour({ guide, anchor, id, onClose }: {
+export function PageGuideTour({ guide, stepActions, anchor, id, onClose }: {
   guide: PageGuideContent
+  stepActions?: Readonly<Partial<Record<number, readonly PageGuideStepAction[]>>>
   anchor: HTMLElement
   id: string
   onClose: () => void
@@ -69,6 +80,7 @@ export function PageGuideTour({ guide, anchor, id, onClose }: {
   const hasMeasured = useRef(false)
   const scrollPositions = useRef(new Map<HTMLElement, { left: number; top: number }>())
   const [title, instruction, selector] = guide.items[step]
+  const currentActions = stepActions?.[step]
   const lastStep = step === guide.items.length - 1
   const presented = layout !== null
 
@@ -142,14 +154,29 @@ export function PageGuideTour({ guide, anchor, id, onClose }: {
   useLayoutEffect(() => {
     if (!presented) return
     const previousFocus = document.activeElement
+    if (cardRef.current) cardRef.current.dataset.suppressAutoFocusRing = 'true'
     nextRef.current?.focus({ preventScroll: true })
     const seenFrame = requestAnimationFrame(() => markPageGuideSeen(guide.id))
 
     const handleKey = (event: KeyboardEvent) => {
+      if (
+        cardRef.current?.dataset.suppressAutoFocusRing === 'true' &&
+        (event.key === 'Tab' || event.key.startsWith('Arrow'))
+      ) {
+        delete cardRef.current.dataset.suppressAutoFocusRing
+      }
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         event.stopImmediatePropagation()
         onClose()
+      } else if (event.key === 'ArrowLeft' && !event.isComposing) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        setStep((value) => Math.max(0, value - 1))
+      } else if (event.key === 'ArrowRight' && !event.isComposing) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        setStep((value) => Math.min(guide.items.length - 1, value + 1))
       } else if (event.key === 'Tab') {
         const buttons = cardRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
         if (!buttons?.length) return
@@ -170,7 +197,7 @@ export function PageGuideTour({ guide, anchor, id, onClose }: {
         restore.focus({ preventScroll: true })
       }
     }
-  }, [anchor, guide.id, onClose, presented])
+  }, [anchor, guide.id, guide.items.length, onClose, presented])
 
   const position = layout?.position
   const arrowIsVertical = position?.side === 'above' || position?.side === 'below'
@@ -200,24 +227,62 @@ export function PageGuideTour({ guide, anchor, id, onClose }: {
         <div className="mv-page-guide-card-content">
           <div className="flex min-w-0 items-center justify-between gap-3 text-caption text-secondary">
             <span className="truncate font-medium">{guide.title}</span>
-            <span className="shrink-0 tabular-nums" aria-label={`第 ${step + 1} 步，共 ${guide.items.length} 步`}>
-              {step + 1} / {guide.items.length}
-            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              {guide.items.length > 1 && (
+                <div className="mv-page-guide-dots" role="tablist" aria-label="指引步骤">
+                  {guide.items.map(([itemTitle], idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={idx === step}
+                      aria-label={`第 ${idx + 1} 步：${itemTitle}`}
+                      title={itemTitle}
+                      className="mv-page-guide-dot mv-keyboard-focus"
+                      onClick={() => setStep(idx)}
+                    />
+                  ))}
+                </div>
+              )}
+              <span className="shrink-0 tabular-nums" aria-label={`第 ${step + 1} 步，共 ${guide.items.length} 步`}>
+                {step + 1} / {guide.items.length}
+              </span>
+            </div>
           </div>
-          <div className="mt-2" aria-live="polite">
+          <div className="mt-2.5" aria-live="polite">
             <h2 id={titleId} className="text-headline font-semibold leading-tight text-primary">{title}</h2>
             <p id={descriptionId} className="mt-1.5 break-words text-body leading-relaxed text-secondary">{instruction}</p>
+            {currentActions && currentActions.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {currentActions.map((action, idx) => (
+                  <Button
+                    key={idx}
+                    size="xs"
+                    variant={action.variant ?? 'secondary'}
+                    icon={action.icon}
+                    disabled={action.disabled}
+                    loading={action.loading}
+                    onClick={() => {
+                      if (action.closeOnClick !== false) onClose()
+                      action.onClick()
+                    }}
+                  >
+                    {action.label}
+                  </Button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-1.5">
-            <Button variant="plain" size="md" onClick={onClose}>跳过</Button>
+            <Button variant="plain" size="sm" onClick={onClose}>跳过</Button>
             <div className="ml-auto flex items-center gap-1.5">
-              {step > 0 && <Button variant="plain" size="md" onClick={() => {
+              {step > 0 && <Button variant="plain" size="sm" onClick={() => {
                 setStep((value) => Math.max(0, value - 1))
                 nextRef.current?.focus({ preventScroll: true })
               }}>上一步</Button>}
-              <Button ref={nextRef} variant="primary" size="md" className="mv-page-guide-next" onClick={lastStep ? onClose : () => setStep((value) => Math.min(guide.items.length - 1, value + 1))}>
+              <Button ref={nextRef} variant="primary" size="sm" className="mv-page-guide-next" onClick={lastStep ? onClose : () => setStep((value) => Math.min(guide.items.length - 1, value + 1))}>
                 {lastStep ? '完成' : '下一步'}
-                {!lastStep && <ChevronRight size={14} aria-hidden="true" />}
+                {!lastStep && <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />}
               </Button>
             </div>
           </div>

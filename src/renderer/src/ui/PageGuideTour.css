@@ -22,12 +22,40 @@
 
 .mv-page-guide-card {
   position: absolute;
-  width: min(332px, calc(100% - 24px));
+  width: min(360px, calc(100% - 24px));
   max-height: calc(100% - 24px);
   border: 1px solid var(--mv-separator);
-  border-radius: 16px;
+  border-radius: var(--mv-radius-xl);
   background: var(--mv-bg-window);
   box-shadow: var(--mv-shadow-modal);
+}
+
+.mv-page-guide-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mv-page-guide-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--mv-separator-strong);
+  cursor: pointer;
+  transition:
+    width var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-page-guide-dot:hover {
+  background: var(--mv-text-tertiary);
+}
+
+.mv-page-guide-dot[aria-selected='true'] {
+  width: 16px;
+  background: var(--mv-fill-accent);
 }
 
 .mv-page-guide-card-content {
