@@ -15,10 +15,15 @@ import {
   Terminal,
   Timer,
   Activity,
-  Palette
+  FileCode2,
+  Globe2,
+  Palette,
+  Power,
+  Zap
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { shortcut, type ShortcutId } from '../data/shortcuts'
+import { getWorkbenchGuideTopics } from '../data/workbenchGuides'
 import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import { ShortcutList } from './ShortcutSheet'
 import { Button, Kbd, SegmentedControl, Sheet } from '../ui'
@@ -35,6 +40,8 @@ interface HelpGuideModalProps {
   onInsertExample: (snippet: string) => void
   onOpenPlugin: (id: string) => void
   onOpenPluginCenter: () => void
+  onOpenCreatePlugin?: (mode: 'web-tool' | 'local-html') => void
+  onOpenSettings?: (tab?: 'shortcuts' | 'storage') => void
 }
 
 const STARTER_SHORTCUTS: readonly { id: ShortcutId; label: string }[] = [
@@ -154,7 +161,9 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   onClose,
   onInsertExample,
   onOpenPlugin,
-  onOpenPluginCenter
+  onOpenPluginCenter,
+  onOpenCreatePlugin,
+  onOpenSettings
 }) => {
   const [tab, setTab] = useState<HelpTab>(initialTab)
   const [globalShortcuts, setGlobalShortcuts] = useGlobalShortcuts(open && tab === 'shortcuts')
@@ -198,17 +207,42 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
       <div key={tab} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`} tabIndex={0}
         className="mv-keyboard-focus flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 sm:p-5 text-footnote leading-relaxed bg-window mv-thin-scroll">
         {tab === 'operations' && (
-          <OperationGuide isMac={isMac} onSelectTab={selectTabFromPanel} />
+          <OperationGuide
+            isMac={isMac}
+            onSelectTab={selectTabFromPanel}
+            onOpenCreatePlugin={onOpenCreatePlugin ? (mode) => {
+              onClose()
+              onOpenCreatePlugin(mode)
+            } : undefined}
+            onOpenSettings={onOpenSettings ? (settingsTab) => {
+              onClose()
+              onOpenSettings(settingsTab)
+            } : undefined}
+          />
         )}
         {tab === 'quickstart' && <QuickStartGuide isMac={isMac} onSelectTab={selectTabFromPanel} />}
         {tab === 'plugins' && (
-          <PluginGuide plugins={plugins} isMac={isMac} onSelectTab={selectTabFromPanel} onOpenPlugin={(id) => {
-            onClose()
-            onOpenPlugin(id)
-          }} onOpenPluginCenter={() => {
-            onClose()
-            onOpenPluginCenter()
-          }} />
+          <PluginGuide
+            plugins={plugins}
+            isMac={isMac}
+            onSelectTab={selectTabFromPanel}
+            onOpenPlugin={(id) => {
+              onClose()
+              onOpenPlugin(id)
+            }}
+            onOpenPluginCenter={() => {
+              onClose()
+              onOpenPluginCenter()
+            }}
+            onOpenCreatePlugin={onOpenCreatePlugin ? (mode) => {
+              onClose()
+              onOpenCreatePlugin(mode)
+            } : undefined}
+            onOpenSettings={onOpenSettings ? (settingsTab) => {
+              onClose()
+              onOpenSettings(settingsTab)
+            } : undefined}
+          />
         )}
 
         {tab === 'syntax' && (
@@ -297,24 +331,104 @@ function QuickStartGuide({ isMac, onSelectTab }: {
   )
 }
 
-function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCenter }: {
+function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCenter, onOpenCreatePlugin, onOpenSettings }: {
   plugins: readonly InstalledPluginRecord[]
   isMac: boolean
   onSelectTab: (tab: HelpTab) => void
   onOpenPlugin: (id: string) => void
   onOpenPluginCenter: () => void
+  onOpenCreatePlugin?: (mode: 'web-tool' | 'local-html') => void
+  onOpenSettings?: (tab?: 'shortcuts' | 'storage') => void
 }) {
+  const coreTopics = getWorkbenchGuideTopics(isMac)
+  const shortcutTopics = coreTopics.filter((t) => t.id === 'right-click-shortcut' || t.id === 'shortcut-toggle')
+  const webHtmlTopics = coreTopics.filter((t) => t.id === 'custom-web' || t.id === 'local-html')
+  const processTopic = coreTopics.find((t) => t.id === 'background-process')
+
   return (
     <div className="space-y-3">
-      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="搜索和启用插件"
-        action={<Button size="xs" variant="secondary" onClick={onOpenPluginCenter}>打开插件中心</Button>}>
-        <ol className="list-decimal space-y-1.5 pl-5">
-          <li>按名称或关键词搜索，按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，<Kbd keys="↓" isMac={isMac} /> 浏览结果，<Kbd keys="Escape" isMac={isMac} /> 清空搜索。</li>
-          <li>工作台默认提供「全部 / 已固定 / 开发 / 数据 / 文本 / 效率」分类，点击分类栏末尾「＋」可新建、重命名或删除自定义分类，也支持将插件卡片拖到自定义分类上或右键归类。</li>
-          <li>在首页或插件中心拖动卡片排序；右键可置顶固定、设置全局快捷键，并单独控制「二次按快捷键时最小化窗口还是关闭插件」。</li>
-          <li>在「插件中心」可一键接入在线 Web 工具或本地 HTML 文件；在线 Web 支持系统钥匙串加密记忆账号密码并自动填充，点击「回到首页」可随时切回主工作台。</li>
-        </ol>
+      <GuideSection
+        icon={<Zap size={16} strokeWidth={1.75} />}
+        title="右键设快捷键与呼出 / 取消规则"
+        action={
+          <div className="flex items-center gap-1.5">
+            {onOpenSettings && (
+              <Button size="xs" variant="secondary" onClick={() => onOpenSettings('shortcuts')}>
+                快捷键设置
+              </Button>
+            )}
+            <Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>
+              查看绑定
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2.5">
+          {shortcutTopics.map((topic) => (
+            <div key={topic.id} className="space-y-1">
+              <div className="text-caption font-semibold text-primary">{topic.title}</div>
+              <ol className="list-decimal space-y-1 pl-5">
+                {topic.steps.map((step, index) => (
+                  <li key={index}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
       </GuideSection>
+
+      <GuideSection
+        icon={<Globe2 size={16} strokeWidth={1.75} />}
+        title="自定义在线 Web 与本地 HTML 接入"
+        action={
+          onOpenCreatePlugin ? (
+            <div className="flex items-center gap-1.5">
+              <Button size="xs" variant="secondary" icon={<Globe2 size={12} strokeWidth={1.75} />} onClick={() => onOpenCreatePlugin('web-tool')}>
+                接入在线 Web
+              </Button>
+              <Button size="xs" variant="secondary" icon={<FileCode2 size={12} strokeWidth={1.75} />} onClick={() => onOpenCreatePlugin('local-html')}>
+                接入本地 HTML
+              </Button>
+            </div>
+          ) : (
+            <Button size="xs" variant="secondary" onClick={onOpenPluginCenter}>去插件中心接入</Button>
+          )
+        }
+      >
+        <div className="space-y-2.5">
+          {webHtmlTopics.map((topic) => (
+            <div key={topic.id} className="space-y-1">
+              <div className="text-caption font-semibold text-primary">{topic.title}</div>
+              <ol className="list-decimal space-y-1 pl-5">
+                {topic.steps.map((step, index) => (
+                  <li key={index}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+      </GuideSection>
+
+      {processTopic && (
+        <GuideSection
+          icon={<Power size={16} strokeWidth={1.75} />}
+          title={processTopic.title}
+          action={
+            onOpenSettings ? (
+              <Button size="xs" variant="secondary" onClick={() => onOpenSettings('storage')}>
+                打开内存管理
+              </Button>
+            ) : undefined
+          }
+        >
+          <ol className="list-decimal space-y-1.5 pl-5">
+            {processTopic.steps.map((step, index) => (
+              <li key={index}>{step}</li>
+            ))}
+          </ol>
+        </GuideSection>
+      )}
+
       {PLUGIN_GUIDES.map((item) => (
         <GuideSection key={item.id} icon={<item.icon size={16} strokeWidth={1.75} />} title={item.title}
           action={plugins.some(({ manifest, enabled }) => manifest.id === item.id && enabled)
@@ -326,26 +440,46 @@ function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCe
       ))}
       <GuideSection icon={<Keyboard size={16} strokeWidth={1.75} />} title="在其他应用中呼出工具"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看全局快捷键</Button>}>
-        <p>截图、剪贴板历史和部分工具支持全局快捷键。可以查看当前绑定、修改按键或检查是否注册成功。</p>
+        <p>截图、剪贴板历史以及任意已设快捷键的插件均支持全局呼出。可随时查看当前绑定、修改按键或检查是否注册成功。</p>
       </GuideSection>
     </div>
   )
 }
 
-function OperationGuide({ isMac, onSelectTab }: {
+function OperationGuide({ isMac, onSelectTab, onOpenCreatePlugin, onOpenSettings }: {
   isMac: boolean
   onSelectTab: (tab: HelpTab) => void
+  onOpenCreatePlugin?: (mode: 'web-tool' | 'local-html') => void
+  onOpenSettings?: (tab?: 'shortcuts' | 'storage') => void
 }) {
+  const coreTopics = getWorkbenchGuideTopics(isMac)
   return (
     <div className="space-y-4">
       <div className="space-y-1">
-        <h2 className="text-title font-semibold text-primary">从首页开始</h2>
-        <p className="text-secondary">首页可以打开插件、查看最近的笔记和添加提醒。</p>
+        <h2 className="text-title font-semibold text-primary">从工作台开始</h2>
+        <p className="text-secondary">工作台聚合了高频效率插件、最近编辑的笔记与今日提醒，并支持右键快捷键、Web/HTML 扩展与后台进程管控。</p>
       </div>
 
-      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="查找并打开插件"
-        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>查看插件用法</Button>}>
-        <p>常用工具都可以从首页的「插件工作台」搜索和打开。更多工具可在「插件中心」启用。</p>
+      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="工作台核心进阶操作"
+        action={
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenCreatePlugin && (
+              <>
+                <Button size="xs" variant="secondary" onClick={() => onOpenCreatePlugin('web-tool')}>接入在线 Web</Button>
+                <Button size="xs" variant="secondary" onClick={() => onOpenCreatePlugin('local-html')}>接入本地 HTML</Button>
+              </>
+            )}
+            <Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>查看详情</Button>
+          </div>
+        }>
+        <ol className="list-decimal space-y-1.5 pl-5">
+          {coreTopics.map((topic) => (
+            <li key={topic.id}>
+              <span className="font-medium text-primary">{topic.shortLabel}：</span>
+              {topic.steps[0]}
+            </li>
+          ))}
+        </ol>
       </GuideSection>
 
       <GuideSection icon={<Clipboard size={16} strokeWidth={1.75} />} title="整理、分享和恢复笔记">
@@ -370,8 +504,12 @@ function OperationGuide({ isMac, onSelectTab }: {
         <GuideSection icon={<Timer size={16} strokeWidth={1.75} />} title="桌面小工具">
           <p>从「设置 → 工具」或托盘打开小工具，可勾选待办、记录闪念或开始计时。关掉窗口后，计时仍会继续。</p>
         </GuideSection>
-        <GuideSection icon={<Activity size={16} strokeWidth={1.75} />} title="内存与缓存">
-          <p>在「设置 → 数据与备份」调整内存策略。需要时点击「查看内存读数」，也可从设置、命令面板或托盘清理缓存。</p>
+        <GuideSection
+          icon={<Activity size={16} strokeWidth={1.75} />}
+          title="后台插件进程与内存管理"
+          action={onOpenSettings ? <Button size="xs" variant="plain" onClick={() => onOpenSettings('storage')}>去设置</Button> : undefined}
+        >
+          <p>在「设置 → 数据与备份 → 内存管理」可一键关闭后台在线 Web、点「清理缓存」结束空闲后台插件进程，或切换「省内存」策略与查看进程读数。</p>
         </GuideSection>
       </div>
 

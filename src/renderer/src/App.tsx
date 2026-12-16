@@ -418,6 +418,14 @@ export default function App() {
     }
   }, [openSettings, toast])
   const handleOpenSettings = useCallback(() => openSettings('general'), [openSettings])
+  const handleOpenWorkbenchSettings = useCallback(
+    (tab: 'shortcuts' | 'storage' = 'shortcuts') => openSettings(tab),
+    [openSettings]
+  )
+  const handleOpenCreatePlugin = useCallback((mode: 'web-tool' | 'local-html') => {
+    const directive = mode === 'web-tool' ? '__create_web_tool__' : '__create_local_html__'
+    void window.api?.openPluginWindow?.('center', { initialText: directive })
+  }, [])
 
   const handleOpenSyncLogs = useCallback(() => openSettings('sync', false, true), [openSettings])
   const openGuide = useCallback((tab: HelpTab) => {
@@ -3617,6 +3625,8 @@ export default function App() {
           onClose={handleCloseHelp}
           onOpenPlugin={handleLaunchPluginFromHome}
           onOpenPluginCenter={handleOpenStandalonePluginCenter}
+          onOpenCreatePlugin={handleOpenCreatePlugin}
+          onOpenSettings={appConfig.currentVaultPath ? handleOpenWorkbenchSettings : undefined}
           onInsertExample={(snippet) => {
             commitFocusedNodeViewDraft()
             const curr = activeNoteRef.current
@@ -3857,6 +3867,7 @@ export default function App() {
               onOpenPluginCenter={handleOpenStandalonePluginCenter}
               onOpenGuide={handleOpenPluginGuide}
               onOpenShortcuts={handleOpenShortcutGuide}
+              onOpenSettings={handleOpenWorkbenchSettings}
               statusControls={statusControls}
             />
           </div>

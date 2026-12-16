@@ -317,8 +317,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'storage',
     tabLabel: '数据与备份',
     sectionTitle: '内存管理',
-    label: '内存策略、实时占用与缓存清理',
-    aliases: ['内存', '缓存', '回收', '节能', '平衡', '性能', '占用'],
+    label: '内存策略、实时占用、结束后台插件进程与缓存清理',
+    aliases: ['内存', '缓存', '回收', '节能', '平衡', '性能', '占用', '后台', '插件进程', '进程', '结束', '关闭', '在线 Web', '保活', '释放'],
     controlSelector: '[aria-label="内存策略"] button'
   },
   {

@@ -1436,6 +1436,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     <Button
                       size="xs"
                       variant="plain"
+                      data-guide-target="plugin-create-manual-menu"
                       onClick={(e) => {
                         setManualMenuAnchor(e.currentTarget)
                         setManualMenuOpen((v) => !v)

@@ -364,6 +364,22 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       onConsumeBuilderDirective?.()
       return
     }
+    if (initialBuilderDirective === '__create_web_tool__') {
+      setAiBuilderEditing(null)
+      setAiBuilderThreadId(null)
+      setCreateMode('web-tool')
+      setTab('create')
+      onConsumeBuilderDirective?.()
+      return
+    }
+    if (initialBuilderDirective === '__create_local_html__') {
+      setAiBuilderEditing(null)
+      setAiBuilderThreadId(null)
+      setCreateMode('local-html')
+      setTab('create')
+      onConsumeBuilderDirective?.()
+      return
+    }
     if (initialBuilderDirective.startsWith('__ai_builder_thread__:')) {
       const targetThreadId = initialBuilderDirective.slice('__ai_builder_thread__:'.length).trim()
       setAiBuilderEditing(null)

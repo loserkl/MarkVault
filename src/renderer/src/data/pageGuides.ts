@@ -18,24 +18,29 @@ export const PLUGIN_WORKBENCH_GUIDE: PageGuideContent = guide(
   'home.plugin-workbench',
   '插件工作台',
   [
-    '默认与自定义分类',
-    '保留全部、已固定、开发、数据、文本、效率等默认分类；点击分类栏末尾「＋」可新建、重命名或删除自定义分类，也可直接把插件卡片拖到自定义分类标签上快速归类。',
-    ['[data-guide-target="home-plugin-categories"]', '.mv-home-plugins']
-  ],
-  [
-    '拖动排序、右键与批量管理',
-    '按住卡片拖动调整顺序；右键任意卡片可固定置顶、归类、停用或卸载扩展插件；点击顶部「批量」或按住 ⌘/Ctrl 点击卡片可多选批量操作。',
+    '插件右键设快捷键',
+    '右键任意插件卡片 →「设置快捷键」录制全局热键（也可固定、归类、停用或卸载扩展）；「设置 → 快捷键」支持统一切换前缀与防冲突排查。',
     ['.mv-home-plugin-card[data-plugin-id]', '.mv-home-plugins']
   ],
   [
-    '快捷键与二次按键行为',
-    '右键插件可设置全局快捷键，并单独选择「二次按快捷键时最小化窗口还是关闭插件」；选择最小化后再次按键可瞬间恢复，网页状态不会丢失。',
-    ['.mv-home-plugin-card[data-plugin-id]', '[data-guide-target="home-shortcuts"]']
+    '快捷键呼出与取消',
+    '任意应用中按一次呼出独立窗口；窗口在前且鼠标位于窗内时再按同一键收起（被遮挡时先唤至最前不误关）。右键卡片 →「二次按快捷键」可单独设为「关闭插件」或「最小化窗口」保留状态。',
+    ['[data-guide-target="home-shortcuts"]', '.mv-home-plugin-card[data-plugin-id]']
   ],
   [
-    '在线 Web、本地 HTML 与账号记忆',
-    '点击「插件中心」可接入任意在线 Web 或本地 HTML 文件；在线 Web 窗口支持系统钥匙串加密记忆账号密码与自动填充，并可按需开启后台保活。',
+    '接入自定义在线 Web',
+    '入口：「插件中心 → 制作工具 → 手动导入 ▾ → 在线网页工具（Web URL）」。打开后点地址栏钥匙图标，可用系统钥匙串加密记忆账号密码并自动填充。',
     ['[data-guide-target="home-plugin-center"]', '.mv-home-plugins']
+  ],
+  [
+    '接入本地 HTML 网页',
+    '入口：「插件中心 → 制作工具 → 手动导入 ▾ → 本地 HTML 网页包」（或右上角「本地安装」）选择或拖入 .html 文件/文件夹，同目录资源纯离线隔离运行。',
+    ['[data-guide-target="home-plugin-center"]', '.mv-home-plugins']
+  ],
+  [
+    '结束后台插件进程',
+    '网页插件默认点 × 即释放内存；开启地址栏⚡后台保活后卡片亮绿点，可右键「彻底关闭网页」、窗内按 ⌘⇧W/Ctrl+Shift+W，或在「设置 → 数据与备份 → 内存管理」一键关闭在线 Web、清理空闲后台进程或切换省内存策略。',
+    ['[data-guide-target="home-workbench-guide"]', '.mv-home-plugin-card[data-web-running="true"]', '.mv-home-plugins']
   ]
 )
 
@@ -176,7 +181,7 @@ export const SETTINGS_GUIDES = {
   storage: guide('settings.storage', '数据与备份',
     ['检查与备份', '查看数据库完整性，创建本地备份或恢复已有备份。', '[data-guide-section="完整性检查与备份"]'],
     ['空间清理', '可清理笔记库中未被引用的图片。', '[data-guide-section="空间清理"]'],
-    ['内存管理', '选择内存策略或清理缓存。需要诊断时可点击「查看内存读数」。', '[data-guide-section="内存管理"]']),
+    ['内存与后台进程', '选择省内存/均衡/性能策略；可一键关闭后台运行的在线 Web，点「清理缓存」结束空闲后台插件进程，或查看内存读数。', '[data-guide-section="内存管理"]']),
   tools: guide('settings.tools', '工具',
     ['工具与统计', '打开截图、桌面小工具、待办或写作统计。', '[data-guide-section="工具与统计"]'],
     ['模板与导入', '使用笔记模板，或导入文件、文件夹和 ZIP。SQL 文件会保存为代码块。', '[data-guide-section="模板与导入"]'],
@@ -198,8 +203,8 @@ export const INSIGHTS_GUIDES = {
 
 export const MANAGEMENT_GUIDES = {
   memory: guide('management.memory', '内存管理',
-    ['内存策略', '选择省内存、均衡或性能优先模式。', '[aria-label="内存策略"]'],
-    ['缓存与读数', '可以手动清理缓存，或按需查看进程工作集合计。', '[data-guide-target="memory-reading"]']),
+    ['内存策略', '选择省内存、均衡或性能优先模式，控制空闲后台插件进程的回收节奏。', '[aria-label="内存策略"]'],
+    ['结束后台进程与缓存', '有保活的在线 Web 运行时可一键关闭，点击「清理缓存」可销毁空闲后台插件窗口，也可按需查看进程工作集合计。', '[data-guide-target="memory-reading"]']),
   storage: guide('management.storage', '存储与健康',
     ['查看容量', '检查数据库、图片附件、Git 仓库与同步快照的占用。', ['[aria-label="仓库存储空间分布条"]', '[data-guide-target="storage-overview"]']],
     ['维护数据', '检查完整性、备份或清理冗余附件，根据结果执行相应操作。', '[data-guide-target="storage-actions"]']),
@@ -237,8 +242,8 @@ export const PLUGIN_CENTER_GUIDES = {
     ['优先搜索与筛选', '进入插件市场默认聚焦顶部搜索框，输入关键词即可即时查找，也可按分类快速筛选。', '[placeholder*="搜索插件"]'],
     ['安装与扩展来源', '点击卡片即可一键安装；需要通过 URL 安装或订阅插件源时，展开「链接安装 / 订阅源」即可。', ['[data-guide-target="catalog-url-toggle"]', '[placeholder*="搜索插件"]']]),
   create: guide('plugin-center.create', '新建与接入插件',
-    ['选择类型', '按页面表单创建文本转换插件，或接入在线 Web 工具网址与本地 HTML 文件。', '[data-guide-target="plugin-create-types"]'],
-    ['配置并预览', '填写名称、配置和必要参数，检查预览后安装到插件中心。', '[data-guide-target="plugin-create-form"]'])
+    ['AI 制作或手动接入', '默认可用对话让 AI 生成离线工具；点击顶部「手动导入 ▾」可切换接入在线 Web 网址、本地 HTML 文件或自定义文本转换插件。', ['[data-guide-target="plugin-create-types"]', '[data-guide-target="plugin-create-manual-menu"]']],
+    ['配置并预览', '填写网址、选择或拖入本地 HTML 文件，或配置转换步骤，检查后即可一键安装并固定到工作台。', ['[data-guide-target="plugin-create-form"]', '[data-guide-target="plugin-create-manual-menu"]']])
 }
 
 // IDs follow the built-in manifests so usage remains consistent across entry points.

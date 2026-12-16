@@ -145,6 +145,7 @@ interface HomeDashboardProps {
   onOpenPluginCenter?: () => void
   onOpenGuide: () => void
   onOpenShortcuts: () => void
+  onOpenSettings?: (tab?: 'shortcuts' | 'storage') => void
   statusControls: ReactNode
 }
 
@@ -283,6 +284,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   onOpenPluginCenter,
   onOpenGuide,
   onOpenShortcuts,
+  onOpenSettings,
   statusControls
 }: HomeDashboardProps) {
   const toast = useToast()
@@ -949,11 +951,13 @@ export const HomeDashboard = memo(function HomeDashboard({
               plugins={plugins}
               loading={pluginsLoading}
               active={active}
+              isMac={isMac}
               pluginActions={pluginActions}
               onOpenPlugin={onOpenPlugin}
               onOpenPluginCenter={onOpenPluginCenter}
               onOpenGuide={onOpenGuide}
               onOpenShortcuts={onOpenShortcuts}
+              onOpenSettings={onOpenSettings}
             />
           )}
 

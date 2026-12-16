@@ -13,6 +13,7 @@ import {
   ChevronRight,
   ClipboardList,
   Code2,
+  Compass,
   Database,
   FileCheck2,
   FileCode2,
@@ -29,6 +30,7 @@ import {
   Palette,
   Pin,
   Plus,
+  Power,
   Puzzle,
   QrCode,
   ScanText,
@@ -41,6 +43,8 @@ import {
   Terminal,
   Wand2,
   Workflow,
+  X,
+  Zap,
   type LucideIcon
 } from 'lucide-react'
 import type {
@@ -50,6 +54,7 @@ import type {
   PluginMove
 } from '@shared/types'
 import { PLUGIN_WORKBENCH_GUIDE } from '../../data/pageGuides'
+import { getWorkbenchGuideTopics, type WorkbenchGuideTopicId } from '../../data/workbenchGuides'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading, useToast } from '../../ui'
 import { PageGuide } from '../../ui/PageGuide'
 import { usePluginCustomCategories } from '../../hooks/usePluginCustomCategories'
@@ -125,30 +130,46 @@ function columnsForWidth(width: number): number {
   return 2
 }
 
+const GUIDE_TOPIC_ICONS: Record<WorkbenchGuideTopicId, LucideIcon> = {
+  'right-click-shortcut': Keyboard,
+  'shortcut-toggle': Zap,
+  'custom-web': Globe2,
+  'local-html': FileCode2,
+  'background-process': Power
+}
+
 interface HomePluginBoardProps {
   plugins: InstalledPluginRecord[]
   loading?: boolean
   active?: boolean
+  isMac?: boolean
   pluginActions: PluginCardActions
   onOpenPlugin: (pluginId: string) => void
   onOpenPluginCenter: () => void
   onOpenGuide: () => void
   onOpenShortcuts: () => void
+  onOpenSettings?: (tab?: 'shortcuts' | 'storage') => void
 }
 
 export const HomePluginBoard = memo(function HomePluginBoard({
   plugins,
   loading = false,
   active = true,
+  isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac'),
   pluginActions,
   onOpenPlugin,
   onOpenPluginCenter,
-  onOpenShortcuts
+  onOpenShortcuts,
+  onOpenSettings
 }: HomePluginBoardProps) {
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [showAll, setShowAll] = usePref('homePluginsExpanded')
+  const [guideStripHidden, setGuideStripHidden] = usePref('homeGuideStripHidden')
+  const [activeGuideTopicId, setActiveGuideTopicId] = useState<WorkbenchGuideTopicId | null>(null)
+  const [closingWebTools, setClosingWebTools] = useState(false)
+  const [clearingCaches, setClearingCaches] = useState(false)
   const [page, setPage] = useState(0)
   const [columns, setColumns] = useState(6)
   const [focusPluginId, setFocusPluginId] = useState<string | null>(null)
@@ -165,11 +186,17 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const runningWebToolIds = useRunningWebTools(active)
   const searchId = useId()
   const resultsId = useId()
+  const guideDetailId = useId()
   const sectionRef = useRef<HTMLElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const searchToggleRef = useRef<HTMLButtonElement>(null)
   const showSkeleton = useDelayedLoading(loading)
   const { schedulePrewarm, prewarmNow, cancelPrewarm } = usePluginPrewarm(active)
+  const guideTopics = useMemo(() => getWorkbenchGuideTopics(isMac), [isMac])
+  const activeGuideTopic = useMemo(
+    () => (activeGuideTopicId ? guideTopics.find((item) => item.id === activeGuideTopicId) ?? null : null),
+    [activeGuideTopicId, guideTopics]
+  )
 
   useEffect(() => {
     const el = sectionRef.current
@@ -263,7 +290,10 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       setSelectedIds([])
       lastClickedIdRef.current = null
     }
-  }, [active, batchMode])
+    if ((!active || batchMode) && activeGuideTopicId) {
+      setActiveGuideTopicId(null)
+    }
+  }, [active, batchMode, activeGuideTopicId])
 
   useEffect(() => {
     const enabledSet = new Set(enabled.map((p) => p.manifest.id))
@@ -374,6 +404,41 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       }
     } catch {
       toast({ kind: 'error', message: '关闭网页失败' })
+    }
+  }
+
+  const handleOpenCreatePlugin = (mode: 'web-tool' | 'local-html') => {
+    const directive = mode === 'web-tool' ? '__create_web_tool__' : '__create_local_html__'
+    void window.api?.openPluginWindow?.('center', { initialText: directive })
+  }
+
+  const handleCloseAllWebTools = async () => {
+    if (closingWebTools) return
+    setClosingWebTools(true)
+    try {
+      const closed = (await window.api?.destroyAllWebTools?.()) ?? 0
+      if (closed > 0) {
+        toast({ kind: 'success', message: `已关闭 ${closed} 个后台在线 Web 并释放内存` })
+      } else {
+        toast({ kind: 'info', message: '当前没有后台运行中的在线 Web' })
+      }
+    } catch {
+      toast({ kind: 'error', message: '关闭在线 Web 失败' })
+    } finally {
+      setClosingWebTools(false)
+    }
+  }
+
+  const handleClearIdleCaches = async () => {
+    if (clearingCaches) return
+    setClearingCaches(true)
+    try {
+      await window.api?.clearMemoryCaches?.()
+      toast({ kind: 'success', message: '已回收后台空闲插件进程与缓存' })
+    } catch {
+      toast({ kind: 'error', message: '回收后台缓存失败' })
+    } finally {
+      setClearingCaches(false)
     }
   }
 
@@ -690,14 +755,28 @@ export const HomePluginBoard = memo(function HomePluginBoard({
               <span>{customCategories.length > 0 ? '管理' : '自定义分类'}</span>
             </button>
           </div>
-          {!loading &&
-            (query.trim() || category !== 'all' ? (
-              <output className="mv-home-plugin-count" aria-live="polite">
-                {filtered.length} 个工具
-              </output>
-            ) : (
-              <span className="mv-home-plugin-count hidden sm:inline">拖动排序 · 右键管理</span>
-            ))}
+          {!loading && (
+            <div className="flex items-center gap-2 shrink-0">
+              {query.trim() || category !== 'all' ? (
+                <output className="mv-home-plugin-count" aria-live="polite">
+                  {filtered.length} 个工具
+                </output>
+              ) : (
+                <span className="mv-home-plugin-count hidden sm:inline">拖动排序 · 右键管理</span>
+              )}
+              {guideStripHidden && !batchMode && (
+                <button
+                  type="button"
+                  data-composite-row
+                  className="mv-home-guide-restore mv-keyboard-focus"
+                  onClick={() => setGuideStripHidden(false)}
+                >
+                  <Compass size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>核心指引</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -883,6 +962,195 @@ export const HomePluginBoard = memo(function HomePluginBoard({
             disabled={visiblePage === pages - 1}
             onClick={() => setPage(visiblePage + 1)}
           />
+        </div>
+      )}
+
+      {!loading && !batchMode && !guideStripHidden && (
+        <div
+          className="mv-home-guide-strip"
+          data-guide-target="home-workbench-guide"
+          data-expanded={activeGuideTopic ? 'true' : 'false'}
+          role="region"
+          aria-label="工作台核心操作指引"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && activeGuideTopic) {
+              event.preventDefault()
+              event.stopPropagation()
+              setActiveGuideTopicId(null)
+            }
+          }}
+        >
+          <div className="mv-home-guide-row">
+            <span className="mv-home-guide-label">
+              <Compass size={13} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
+              <span>核心指引</span>
+            </span>
+            <div className="mv-home-guide-chips" role="group" aria-label="核心操作主题">
+              {guideTopics.map((topic) => {
+                const TopicIcon = GUIDE_TOPIC_ICONS[topic.id]
+                const isSelected = activeGuideTopicId === topic.id
+                const showRunningCount = topic.id === 'background-process' && runningWebToolIds.size > 0
+                return (
+                  <button
+                    key={topic.id}
+                    type="button"
+                    data-composite-row
+                    data-guide-topic-chip={topic.id}
+                    aria-expanded={isSelected}
+                    aria-controls={isSelected ? guideDetailId : undefined}
+                    className="mv-home-guide-chip mv-keyboard-focus"
+                    onClick={() => setActiveGuideTopicId((prev) => (prev === topic.id ? null : topic.id))}
+                  >
+                    <TopicIcon size={12} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                    <span>{topic.shortLabel}</span>
+                    {showRunningCount && (
+                      <span className="mv-home-guide-running-badge" aria-label={`${runningWebToolIds.size} 个后台运行中`}>
+                        <span className="mv-home-guide-running-dot" aria-hidden="true" />
+                        <span>{runningWebToolIds.size}</span>
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="mv-home-guide-meta">
+              <button
+                type="button"
+                data-composite-row
+                className="mv-home-guide-dismiss mv-keyboard-focus"
+                aria-label="隐藏核心指引条"
+                title="隐藏核心指引条（可随时点击「核心指引」重新显示）"
+                onClick={() => {
+                  setActiveGuideTopicId(null)
+                  setGuideStripHidden(true)
+                }}
+              >
+                <X size={13} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {activeGuideTopic && (() => {
+            const ActiveIcon = GUIDE_TOPIC_ICONS[activeGuideTopic.id]
+            const hasActions =
+              activeGuideTopic.id === 'custom-web' ||
+              activeGuideTopic.id === 'local-html' ||
+              activeGuideTopic.id === 'background-process' ||
+              Boolean(onOpenSettings)
+            return (
+              <div
+                id={guideDetailId}
+                className="mv-home-guide-detail"
+                data-guide-topic-detail={activeGuideTopic.id}
+              >
+                <div className="mv-home-guide-detail-head">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="mv-home-guide-detail-icon" aria-hidden="true">
+                      <ActiveIcon size={14} strokeWidth={1.75} />
+                    </span>
+                    <h3 className="text-footnote font-semibold text-primary truncate">
+                      {activeGuideTopic.title}
+                    </h3>
+                  </div>
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    onClick={() => setActiveGuideTopicId(null)}
+                  >
+                    收起
+                  </Button>
+                </div>
+                <ol className="mv-home-guide-steps">
+                  {activeGuideTopic.steps.map((step, index) => (
+                    <li key={index} className="mv-home-guide-step">
+                      <span className="mv-home-guide-step-num" aria-hidden="true">
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 text-secondary">{step}</span>
+                    </li>
+                  ))}
+                </ol>
+                {hasActions && (
+                  <div className="mv-home-guide-detail-actions">
+                    {activeGuideTopic.id === 'right-click-shortcut' && onOpenSettings && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        icon={<Keyboard size={12} strokeWidth={1.75} />}
+                        onClick={() => onOpenSettings('shortcuts')}
+                      >
+                        去快捷键设置
+                      </Button>
+                    )}
+                    {activeGuideTopic.id === 'shortcut-toggle' && onOpenSettings && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        icon={<Keyboard size={12} strokeWidth={1.75} />}
+                        onClick={() => onOpenSettings('shortcuts')}
+                      >
+                        全局热键设置
+                      </Button>
+                    )}
+                    {activeGuideTopic.id === 'custom-web' && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        icon={<Globe2 size={12} strokeWidth={1.75} />}
+                        onClick={() => handleOpenCreatePlugin('web-tool')}
+                      >
+                        立即接入在线 Web
+                      </Button>
+                    )}
+                    {activeGuideTopic.id === 'local-html' && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        icon={<FileCode2 size={12} strokeWidth={1.75} />}
+                        onClick={() => handleOpenCreatePlugin('local-html')}
+                      >
+                        立即接入本地 HTML
+                      </Button>
+                    )}
+                    {activeGuideTopic.id === 'background-process' && (
+                      <>
+                        {runningWebToolIds.size > 0 && (
+                          <Button
+                            variant="danger"
+                            size="xs"
+                            loading={closingWebTools}
+                            disabled={clearingCaches}
+                            icon={<Power size={12} strokeWidth={1.75} />}
+                            onClick={() => void handleCloseAllWebTools()}
+                          >
+                            关闭后台在线 Web（{runningWebToolIds.size}）
+                          </Button>
+                        )}
+                        <Button
+                          variant={runningWebToolIds.size > 0 ? 'secondary' : 'primary'}
+                          size="xs"
+                          loading={clearingCaches}
+                          disabled={closingWebTools}
+                          onClick={() => void handleClearIdleCaches()}
+                        >
+                          回收空闲后台进程
+                        </Button>
+                        {onOpenSettings && (
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => onOpenSettings('storage')}
+                          >
+                            去内存管理设置
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
         </div>
       )}
       {menu}
