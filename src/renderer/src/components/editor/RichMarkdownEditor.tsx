@@ -63,7 +63,23 @@ import {
 } from 'lucide-react'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { TablePasteBanner } from './TablePasteBanner'
+import { PasteProgressOverlay } from './PasteProgressOverlay'
 import { convertTabularPasteToMarkdown, detectTabularPaste } from '../../utils/smartTablePaste'
+import {
+  exceedsRichTableLimit,
+  formatLargePasteSummary,
+  inspectRawHtmlTableSize,
+  LARGE_PLAIN_PASTE_MAX_CHARS,
+  peekOversizedTabularPaste,
+  processLargePasteAsync,
+  RICH_TABLE_MAX_CELLS,
+  RICH_TABLE_MAX_COLS,
+  RICH_TABLE_MAX_ROWS,
+  shouldFastPastePlainAsCodeBlock,
+  shouldShowPasteProgress,
+  yieldToMainThread,
+  type LargePasteProgress
+} from '../../utils/largePasteGuard'
 import {
   extractIdeClipboardLanguage,
   hasRichClipboardStructure,
@@ -612,6 +628,139 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const tablePasteBannerRef = useRef(tablePasteBanner)
     tablePasteBannerRef.current = tablePasteBanner
 
+    const [pasteProgress, setPasteProgress] = useState<LargePasteProgress | null>(null)
+    const pasteAbortRef = useRef<AbortController | null>(null)
+    const pasteDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    const cancelActiveLargePaste = useCallback((notify = false) => {
+      if (pasteDismissTimerRef.current) {
+        clearTimeout(pasteDismissTimerRef.current)
+        pasteDismissTimerRef.current = null
+      }
+      if (pasteAbortRef.current) {
+        pasteAbortRef.current.abort()
+        pasteAbortRef.current = null
+        setPasteProgress(null)
+        if (notify) {
+          onToastRef.current('已取消粘贴', 'info')
+        }
+      } else {
+        setPasteProgress(null)
+      }
+    }, [])
+
+    useEffect(() => {
+      return () => {
+        if (pasteDismissTimerRef.current) {
+          clearTimeout(pasteDismissTimerRef.current)
+          pasteDismissTimerRef.current = null
+        }
+        if (pasteAbortRef.current) {
+          pasteAbortRef.current.abort()
+          pasteAbortRef.current = null
+        }
+      }
+    }, [])
+
+    const startAsyncLargePaste = useCallback(
+      (params: {
+        text: string
+        html?: string
+        reason: 'large-table' | 'large-text' | 'large-code'
+        wrapAsCodeBlock: boolean
+        language?: string
+      }) => {
+        cancelActiveLargePaste(false)
+        const controller = new AbortController()
+        pasteAbortRef.current = controller
+        const startNoteId = loadedNoteIdRef.current
+        const showProgress = shouldShowPasteProgress({ text: params.text, html: params.html })
+
+        void processLargePasteAsync({
+          text: params.text,
+          html: params.html,
+          reason: params.reason,
+          signal: controller.signal,
+          onProgress: showProgress
+            ? (p) => {
+                if (pasteAbortRef.current === controller) {
+                  setPasteProgress(p)
+                }
+              }
+            : undefined
+        }).then(async (res) => {
+          if (pasteAbortRef.current !== controller) return
+          if (res.cancelled || !res.normalizedText) {
+            pasteAbortRef.current = null
+            setPasteProgress(null)
+            return
+          }
+          if (showProgress) {
+            // 让浏览器先绘制 "88% 正在写入笔记…" 再执行单次原子写入
+            await yieldToMainThread()
+            if (pasteAbortRef.current !== controller || controller.signal.aborted) {
+              setPasteProgress(null)
+              return
+            }
+          }
+
+          const ed = editorRef.current
+          const liveView = ed && !ed.isDestroyed ? getMountedEditorView(ed) : null
+          if (!ed || !liveView || loadedNoteIdRef.current !== startNoteId) {
+            pasteAbortRef.current = null
+            setPasteProgress(null)
+            return
+          }
+
+          const { state } = liveView
+          const { from, to } = state.selection
+          const currentlyInCodeBlock = state.selection.$from.parent.type.name === 'codeBlock'
+
+          try {
+            if (!params.wrapAsCodeBlock || currentlyInCodeBlock) {
+              liveView.dispatch(state.tr.insertText(res.normalizedText, from, to).scrollIntoView())
+            } else {
+              const codeBlockType = state.schema.nodes.codeBlock
+              if (codeBlockType) {
+                const lang = params.language || 'text'
+                const node = codeBlockType.create(
+                  { language: lang },
+                  state.schema.text(res.normalizedText)
+                )
+                liveView.dispatch(state.tr.replaceSelectionWith(node).scrollIntoView())
+              } else {
+                liveView.dispatch(state.tr.insertText(res.normalizedText, from, to).scrollIntoView())
+              }
+            }
+          } catch {
+            liveView.dispatch(state.tr.insertText(res.normalizedText, from, to).scrollIntoView())
+          }
+
+          pasteAbortRef.current = null
+          if (showProgress) {
+            setPasteProgress({
+              phase: 'done',
+              percent: 100,
+              processedRows: res.rows,
+              totalRows: res.rows,
+              cols: res.cols > 1 ? res.cols : undefined,
+              label: '粘贴完成',
+              cancellable: false
+            })
+            pasteDismissTimerRef.current = setTimeout(() => {
+              pasteDismissTimerRef.current = null
+              setPasteProgress(null)
+            }, 700)
+          }
+          onToastRef.current(
+            formatLargePasteSummary(res.rows, res.cols, params.reason),
+            'info'
+          )
+        })
+      },
+      [cancelActiveLargePaste]
+    )
+
     const [tableAlign, setTableAlign] = useState<'left' | 'center' | 'right' | null>(null)
     const tableAlignRef = useRef(tableAlign)
     tableAlignRef.current = tableAlign
@@ -900,6 +1049,79 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const dtTypes = Array.from(dt.types || [])
           const ideLanguage = extractIdeClipboardLanguage(dt)
           const inTableCell = Boolean(editorRef.current?.isActive('table'))
+          const isInternalPm = isInternalProseMirrorClipboard(html)
+
+          // 超大代码块内粘贴（例如向代码块直接粘贴 10,000 行 SQL/日志/TSV）：走分片异步处理并显示进度条
+          if (inCodeBlock && text && shouldShowPasteProgress({ text })) {
+            event.preventDefault()
+            startAsyncLargePaste({
+              text,
+              reason: 'large-code',
+              wrapAsCodeBlock: false
+            })
+            return true
+          }
+
+          // O(1) 零 DOM 极速预检：超大 HTML 表格（Navicat/Excel/WPS/DataGrip 万行结果集）立刻接管，绝不进入 DOMParser 或 ProseMirror 默认 HTML 表格解析
+          if (html && !inCodeBlock && !isInternalPm && hasRichClipboardStructure(html)) {
+            const htmlTableEst = inspectRawHtmlTableSize(html, {
+              maxRows: RICH_TABLE_MAX_ROWS,
+              maxCols: RICH_TABLE_MAX_COLS,
+              maxCells: RICH_TABLE_MAX_CELLS,
+              earlyExit: true
+            })
+            if (htmlTableEst.exceedsRichLimit) {
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                html,
+                reason: 'large-table',
+                wrapAsCodeBlock: true,
+                language: 'text'
+              })
+              return true
+            }
+          }
+
+          // O(1) 极速预检：超大 TSV / 超大 Markdown 管道表格 / 超长批量数据（900～10,000+ 行数据库结果、ID 列表、SQL、CSV）
+          if (!inCodeBlock && text && !isInternalPm) {
+            const oversizedTsv = peekOversizedTabularPaste(text)
+            if (oversizedTsv) {
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                reason: 'large-table',
+                wrapAsCodeBlock: true,
+                language: 'text'
+              })
+              return true
+            }
+
+            const plainLarge = shouldFastPastePlainAsCodeBlock(text)
+            if (plainLarge.fastPaste) {
+              const safeIdeLang =
+                html &&
+                isIdeCodeClipboard({ html, types: dtTypes }) &&
+                ideLanguage &&
+                /^[a-z0-9_+#.-]+$/i.test(ideLanguage) &&
+                ideLanguage !== 'plaintext'
+                  ? ideLanguage
+                  : 'text'
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                reason:
+                  plainLarge.reason === 'large-table'
+                    ? 'large-table'
+                    : safeIdeLang !== 'text'
+                      ? 'large-code'
+                      : 'large-text',
+                wrapAsCodeBlock: true,
+                language: safeIdeLang
+              })
+              return true
+            }
+          }
 
           // Raw Markdown source copied from VS Code / Antigravity / IntelliJ / GitHub Raw / Chat / Plain text:
           // parse directly as rich Markdown blocks instead of trapping inside <pre> or pasting literal `#` syntax.
@@ -908,7 +1130,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             !inCodeBlock &&
             text &&
             !(inTableCell && hasMarkdownTable) &&
-            !isInternalProseMirrorClipboard(html) &&
+            !isInternalPm &&
             isRawMarkdownSourceClipboard({
               html,
               plain: text,
@@ -950,16 +1172,25 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           if (
             html &&
             !inCodeBlock &&
-            !isInternalProseMirrorClipboard(html) &&
+            !isInternalPm &&
             hasRichClipboardStructure(html)
           ) {
-            const parsed = parseOfficeHtmlToMarkdown(html, { inTableCell })
+            const parsed = parseOfficeHtmlToMarkdown(html, {
+              inTableCell,
+              maxTableRows: RICH_TABLE_MAX_ROWS,
+              maxTableColumns: RICH_TABLE_MAX_COLS,
+              maxTableCells: RICH_TABLE_MAX_CELLS
+            })
             if (parsed?.oversizedTable) {
-              onToastRef.current(
-                '表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴',
-                'info'
-              )
-              return false
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                html,
+                reason: 'large-table',
+                wrapAsCodeBlock: true,
+                language: 'text'
+              })
+              return true
             }
             if (parsed && parsed.markdown) {
               event.preventDefault()
@@ -991,12 +1222,15 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const hasHtmlTable = Boolean(html && /<table[\s>]/i.test(html))
           if (!hasHtmlTable && !inCodeBlock && !inTableCell && text) {
             const tabular = detectTabularPaste(text)
-            if (tabular?.oversized) {
-              onToastRef.current(
-                '表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴',
-                'info'
-              )
-              return false
+            if (tabular && (tabular.oversized || exceedsRichTableLimit(tabular.rows, tabular.cols))) {
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                reason: 'large-table',
+                wrapAsCodeBlock: true,
+                language: 'text'
+              })
+              return true
             }
             if (tabular) {
               event.preventDefault()
@@ -1037,9 +1271,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               return true
             }
           }
-          const polished = !html && text && !inCodeBlock && getPref('pasteTypography')
-            ? polishMarkdownTypography(text).content
-            : text
+          const polished =
+            !html &&
+            text &&
+            text.length < LARGE_PLAIN_PASTE_MAX_CHARS &&
+            !inCodeBlock &&
+            getPref('pasteTypography')
+              ? polishMarkdownTypography(text).content
+              : text
           if (!html && polished && !inCodeBlock && (polished !== text || looksLikeMarkdown(polished))) {
             event.preventDefault()
             const converted = markdownToTiptapHtml(polished).trim()
@@ -1126,7 +1365,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           return false
         }
       }),
-      [uploadAndInsertImages]
+      [uploadAndInsertImages, startAsyncLargePaste]
     )
 
     const [spellcheck] = usePref('spellcheck')
@@ -1171,7 +1410,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           }
         }
         if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
-        serializeTimerRef.current = setTimeout(flushSerializedMarkdown, 320)
+        const serializeDelay = ed.state.doc.content.size > 200_000 ? 600 : 320
+        serializeTimerRef.current = setTimeout(flushSerializedMarkdown, serializeDelay)
       }
     })
     editorRef.current = editor
@@ -1618,6 +1858,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
         if (tablePasteBannerRef.current !== null) setTablePasteBanner(null)
         if (noteChanged) {
+          cancelActiveLargePaste(false)
           setFindOpen(false)
           setReplaceOpen(false)
           setFindQuery('')
@@ -3962,6 +4203,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               ) {
                 return
               }
+              if (exceedsRichTableLimit(banner.rows, banner.cols)) {
+                onToastRef.current(
+                  `表格超过富文本安全上限（${RICH_TABLE_MAX_ROWS} 行 / ${RICH_TABLE_MAX_CELLS} 单元格），已保留原文本防卡顿`,
+                  'info'
+                )
+                return
+              }
               try {
                 const { markdown } = convertTabularPasteToMarkdown(
                   banner.rawText,
@@ -3979,6 +4227,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               }
             }}
             onDismiss={() => setTablePasteBanner(null)}
+          />
+          <PasteProgressOverlay
+            progress={pasteProgress}
+            onCancel={() => cancelActiveLargePaste(true)}
           />
         </div>
         </EditorEditableContext.Provider>

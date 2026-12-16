@@ -1215,9 +1215,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       const copyBtn = target.closest<HTMLButtonElement>('.code-copy-btn')
       if (copyBtn) {
         const encoded = copyBtn.getAttribute('data-copy-code')
-        if (encoded) {
+        const rawCode = encoded
+          ? (() => {
+              try {
+                return decodeURIComponent(encoded)
+              } catch {
+                return null
+              }
+            })()
+          : (copyBtn.closest('.code-card')?.querySelector('pre code')?.textContent ?? '')
+        if (rawCode !== null) {
           try {
-            const ok = await copyTextToClipboard(decodeURIComponent(encoded))
+            const ok = await copyTextToClipboard(rawCode)
             if (!ok) {
               onToast('复制代码失败，请重试', 'error')
               return

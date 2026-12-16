@@ -2,6 +2,12 @@ import type { RecoveryDraftEntry } from '@shared/types'
 
 export const RECOVERY_DRAFT_STORAGE_KEY = 'markvault.recovery-drafts.v1'
 const MAX_LOCAL_DRAFTS = 24
+/**
+ * 单条 localStorage 草稿上限（约 512 KB 字符 / ~1 MB UTF-16）。
+ * 超过此体积的超大笔记（如粘贴 10,000 行数据库数据）交由主进程磁盘 recovery-drafts.json 异步兜底，
+ * 避免同步 JSON.stringify + localStorage.setItem 阻塞主线程或撑爆 5 MB localStorage 配额。
+ */
+export const MAX_LOCAL_DRAFT_CHARS = 512_000
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -97,6 +103,12 @@ export class LocalRecoveryDraftStore {
 
   public save(entry: RecoveryDraftEntry): void {
     const map = this.readMap()
+    if (entry.contentMd.length > MAX_LOCAL_DRAFT_CHARS) {
+      if (map.delete(entry.noteId)) {
+        this.writeMap(map)
+      }
+      return
+    }
     map.set(entry.noteId, entry)
     this.writeMap(map)
   }
@@ -105,6 +117,12 @@ export class LocalRecoveryDraftStore {
     const map = this.readMap()
     let touched = false
     for (const entry of entries) {
+      if (entry.contentMd.length > MAX_LOCAL_DRAFT_CHARS) {
+        if (map.delete(entry.noteId)) {
+          touched = true
+        }
+        continue
+      }
       map.set(entry.noteId, entry)
       touched = true
     }
@@ -123,7 +141,9 @@ export class LocalRecoveryDraftStore {
   public transfer(fromNoteId: string, nextEntry: RecoveryDraftEntry): void {
     const map = this.readMap()
     map.delete(fromNoteId)
-    map.set(nextEntry.noteId, nextEntry)
+    if (nextEntry.contentMd.length <= MAX_LOCAL_DRAFT_CHARS) {
+      map.set(nextEntry.noteId, nextEntry)
+    }
     this.writeMap(map)
   }
 

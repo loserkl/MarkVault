@@ -1,0 +1,310 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildSafeFencedCodeBlock,
+  exceedsRichTableLimit,
+  extractPlainTsvFromHtml,
+  formatLargePasteSummary,
+  inspectMarkdownTablePaste,
+  inspectRawHtmlTableSize,
+  peekOversizedTabularPaste,
+  processLargePasteAsync,
+  RICH_TABLE_MAX_CELLS,
+  RICH_TABLE_MAX_COLS,
+  RICH_TABLE_MAX_ROWS,
+  shouldFastPastePlainAsCodeBlock,
+  shouldShowPasteProgress,
+  type LargePasteProgress
+} from '../src/renderer/src/utils/largePasteGuard'
+import { detectTabularPaste } from '../src/renderer/src/utils/smartTablePaste'
+import {
+  LocalRecoveryDraftStore,
+  MAX_LOCAL_DRAFT_CHARS,
+  type StorageLike
+} from '../src/renderer/src/utils/autosaveDraftStore'
+import { renderMarkdownWithToc } from '../src/renderer/src/utils/markdown'
+
+function buildTsvRows(rowCount: number, colCount: number): string {
+  const header = Array.from({ length: colCount }, (_, c) => `col_${c + 1}`).join('\t')
+  const lines = new Array<string>(rowCount)
+  lines[0] = header
+  for (let r = 1; r < rowCount; r++) {
+    const cells = new Array<string>(colCount)
+    cells[0] = String(100000 + r)
+    for (let c = 1; c < colCount; c++) {
+      cells[c] = c === 1 ? `用户_${r}` : `val_${r}_${c}`
+    }
+    lines[r] = cells.join('\t')
+  }
+  return lines.join('\n')
+}
+
+function buildHtmlTable(rowCount: number, colCount: number, pretty = false): string {
+  const rows = new Array<string>(rowCount)
+  for (let r = 0; r < rowCount; r++) {
+    const tag = r === 0 ? 'th' : 'td'
+    const cells = new Array<string>(colCount)
+    for (let c = 0; c < colCount; c++) {
+      const val = r === 0 ? `col_${c + 1}` : c === 1 ? `A &amp; B &lt;${r}&gt;` : `v_${r}_${c}`
+      cells[c] = `<${tag}>${val}</${tag}>`
+    }
+    rows[r] = pretty
+      ? `  <tr>\n    ${cells.join('\n    ')}\n  </tr>`
+      : `<tr>${cells.join('')}</tr>`
+  }
+  return `<html><head><style>td{color:red;}</style></head><body><table>${
+    pretty ? `\n${rows.join('\n')}\n` : rows.join('')
+  }</table></body></html>`
+}
+
+function createMemoryStorage(): StorageLike {
+  const store = new Map<string, string>()
+  return {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => {
+      store.set(key, value)
+    },
+    removeItem: (key) => {
+      store.delete(key)
+    }
+  }
+}
+
+describe('largePasteGuard: O(1) pre-checks & thresholds', () => {
+  it('flags oversized 10,000-row HTML table via earlyExit without misflagging multi-small-table docs', () => {
+    const hugeHtml = buildHtmlTable(10_000, 10)
+    const t0 = performance.now()
+    const hugeRes = inspectRawHtmlTableSize(hugeHtml)
+    const elapsed = performance.now() - t0
+    expect(hugeRes.hasTable).toBe(true)
+    expect(hugeRes.exceedsRichLimit).toBe(true)
+    expect(hugeRes.partial).toBe(true)
+    expect(elapsed).toBeLessThan(20)
+
+    // 5 small tables (10x4 each = 200 total cells) should remain normal rich tables
+    const smallTable = buildHtmlTable(10, 4)
+    const multiSmall = `${smallTable}<p>间隔段落</p>${smallTable}<p>间隔段落</p>${smallTable}`
+    const multiRes = inspectRawHtmlTableSize(multiSmall)
+    expect(multiRes.hasTable).toBe(true)
+    expect(multiRes.exceedsRichLimit).toBe(false)
+  })
+
+  it('detects oversized 10,000-row Markdown pipe table quickly and allows normal small tables', () => {
+    const smallMd = [
+      '| id | name | status |',
+      '| --- | --- | --- |',
+      ...Array.from({ length: 20 }, (_, i) => `| ${i + 1} | item_${i + 1} | ok |`)
+    ].join('\n')
+    expect(inspectMarkdownTablePaste(smallMd).exceedsRichLimit).toBe(false)
+
+    const hugeMd = [
+      '| id | name | email | role |',
+      '| --- | --- | --- | --- |',
+      ...Array.from({ length: 10_000 }, (_, i) => `| ${i + 1} | u_${i} | u${i}@test.com | dev |`)
+    ].join('\n')
+    const t0 = performance.now()
+    const res = inspectMarkdownTablePaste(hugeMd)
+    const elapsed = performance.now() - t0
+    expect(res.hasTable).toBe(true)
+    expect(res.exceedsRichLimit).toBe(true)
+    expect(elapsed).toBeLessThan(20)
+  })
+
+  it('peeks oversized TSV (950 & 10,000 rows) in O(1) while leaving normal TSV alone', () => {
+    const smallTsv = buildTsvRows(30, 5)
+    expect(peekOversizedTabularPaste(smallTsv)).toBeNull()
+
+    const db950 = buildTsvRows(950, 12)
+    const peek950 = peekOversizedTabularPaste(db950)
+    expect(peek950?.oversized).toBe(true)
+    expect(peek950?.cols).toBe(12)
+
+    const db10k = buildTsvRows(10_000, 15)
+    const t0 = performance.now()
+    const peek10k = peekOversizedTabularPaste(db10k)
+    const elapsed = performance.now() - t0
+    expect(peek10k?.oversized).toBe(true)
+    expect(peek10k?.cols).toBe(15)
+    expect(elapsed).toBeLessThan(15)
+  })
+
+  it('routes 950-row & 10,000-row single-column DB IDs to fastPaste while preserving Markdown articles', () => {
+    const ids950 = Array.from({ length: 950 }, (_, i) => `ORD-2026-${100000 + i}`).join('\n')
+    const d1 = shouldFastPastePlainAsCodeBlock(ids950)
+    expect(d1.fastPaste).toBe(true)
+    expect(d1.reason).toBe('large-text')
+
+    const ids10k = Array.from({ length: 10_000 }, (_, i) => `ORD-2026-${100000 + i}`).join('\n')
+    expect(shouldFastPastePlainAsCodeBlock(ids10k).fastPaste).toBe(true)
+
+    const longArticle = Array.from(
+      { length: 20 },
+      (_, i) =>
+        `## 第 ${i + 1} 章：系统设计\n\n这是第 ${i + 1} 章的正文说明段落，包含 **加粗** 和 \`代码\`。\n\n- 要点 A\n- 要点 B\n- 要点 C\n\n`
+    ).join('\n')
+    expect(shouldFastPastePlainAsCodeBlock(longArticle).fastPaste).toBe(false)
+  })
+
+  it('shows progress HUD for 900+ / 10,000+ rows and skips it for small pastes', () => {
+    expect(shouldShowPasteProgress({ text: 'hello\nworld' })).toBe(false)
+    expect(shouldShowPasteProgress({ text: buildTsvRows(100, 4) })).toBe(false)
+    expect(shouldShowPasteProgress({ text: buildTsvRows(950, 10) })).toBe(true)
+    expect(shouldShowPasteProgress({ text: buildTsvRows(10_000, 15) })).toBe(true)
+    expect(shouldShowPasteProgress({ html: '<table>' + '<tr><td>x</td></tr>'.repeat(15_000) + '</table>' })).toBe(true)
+  })
+
+  it('detectTabularPaste never returns null for 10,000-row (> 5,000 rows) TSV', () => {
+    const hugeTsv = buildTsvRows(10_000, 10)
+    const detected = detectTabularPaste(hugeTsv)
+    expect(detected).not.toBeNull()
+    expect(detected?.oversized).toBe(true)
+    expect(detected?.rows).toBe(10_000)
+  })
+
+  it('exceedsRichTableLimit matches exact thresholds', () => {
+    expect(exceedsRichTableLimit(RICH_TABLE_MAX_ROWS, 5)).toBe(false)
+    expect(exceedsRichTableLimit(RICH_TABLE_MAX_ROWS + 1, 5)).toBe(true)
+    expect(exceedsRichTableLimit(10, RICH_TABLE_MAX_COLS + 1)).toBe(true)
+    expect(exceedsRichTableLimit(100, 20, RICH_TABLE_MAX_CELLS + 1)).toBe(true)
+  })
+})
+
+describe('largePasteGuard: async chunked 10,000-row processor & progress', () => {
+  it('processes 10,000-row x 15-col TSV losslessly with monotonic progress updates', async () => {
+    const tsv = buildTsvRows(10_000, 15).replace(/\n/g, '\r\n') + '\r\n'
+    const updates: LargePasteProgress[] = []
+
+    const res = await processLargePasteAsync({
+      text: tsv,
+      reason: 'large-table',
+      onProgress: (p) => updates.push(p)
+    })
+
+    expect(res.cancelled).toBe(false)
+    expect(res.rows).toBe(10_000)
+    expect(res.cols).toBe(15)
+    expect(res.normalizedText.includes('\r')).toBe(false)
+    const lines = res.normalizedText.split('\n')
+    expect(lines.length).toBe(10_000)
+    expect(lines[0]).toContain('col_1\tcol_2')
+    expect(lines[9_999]).toContain('109999\t用户_9999')
+
+    expect(updates.length).toBeGreaterThanOrEqual(3)
+    for (let i = 1; i < updates.length; i++) {
+      expect(updates[i].percent).toBeGreaterThanOrEqual(updates[i - 1].percent)
+    }
+    expect(updates[updates.length - 1].phase).toBe('inserting')
+    expect(updates[updates.length - 1].processedRows).toBe(10_000)
+
+    const fenced = buildSafeFencedCodeBlock(res.normalizedText, 'text', {
+      knownMaxBackticks: res.maxBackticks,
+      alreadyNormalized: true
+    })
+    expect(fenced.startsWith('```text\n')).toBe(true)
+    expect(fenced.endsWith('\n```')).toBe(true)
+    expect(formatLargePasteSummary(res.rows, res.cols, 'large-table')).toContain('10,000 行 × 15 列')
+  })
+
+  it('extracts 10,000-row HTML-only table cleanly across chunks with entity decoding', async () => {
+    const html = buildHtmlTable(10_000, 6, true)
+    const updates: LargePasteProgress[] = []
+
+    const res = await processLargePasteAsync({
+      text: '',
+      html,
+      reason: 'large-table',
+      onProgress: (p) => updates.push(p)
+    })
+
+    expect(res.cancelled).toBe(false)
+    expect(res.rows).toBe(10_000)
+    expect(res.cols).toBe(6)
+    const lines = res.normalizedText.split('\n')
+    expect(lines.length).toBe(10_000)
+    expect(lines[0]).toBe('col_1\tcol_2\tcol_3\tcol_4\tcol_5\tcol_6')
+    expect(lines[1]).toBe('v_1_0\tA & B <1>\tv_1_2\tv_1_3\tv_1_4\tv_1_5')
+    expect(lines[9_999]).toBe('v_9999_0\tA & B <9999>\tv_9999_2\tv_9999_3\tv_9999_4\tv_9999_5')
+    expect(updates.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('extractPlainTsvFromHtml handles pretty-printed HTML without stray leading spaces', () => {
+    const html = buildHtmlTable(3, 3, true)
+    expect(extractPlainTsvFromHtml(html)).toBe(
+      'col_1\tcol_2\tcol_3\nv_1_0\tA & B <1>\tv_1_2\nv_2_0\tA & B <2>\tv_2_2'
+    )
+  })
+
+  it('computes safe backtick fence length when pasted cells contain triple backticks', async () => {
+    const rows = Array.from({ length: 500 }, (_, i) =>
+      i === 250 ? '250\t```sql\tSELECT 1' : `${i}\trow_${i}\tok`
+    ).join('\n')
+    const res = await processLargePasteAsync({ text: rows, reason: 'large-table' })
+    expect(res.maxBackticks).toBe(3)
+    const fenced = buildSafeFencedCodeBlock(res.normalizedText, 'text', {
+      knownMaxBackticks: res.maxBackticks,
+      alreadyNormalized: true
+    })
+    expect(fenced.startsWith('````text\n')).toBe(true)
+    expect(fenced.endsWith('\n````')).toBe(true)
+  })
+
+  it('supports AbortSignal cancellation cleanly mid-flight', async () => {
+    const hugeTsv = buildTsvRows(10_000, 12)
+    const controller = new AbortController()
+    let progressCalls = 0
+    const res = await processLargePasteAsync({
+      text: hugeTsv,
+      reason: 'large-table',
+      signal: controller.signal,
+      onProgress: () => {
+        progressCalls++
+        if (progressCalls >= 2) controller.abort()
+      }
+    })
+    expect(res.cancelled).toBe(true)
+    expect(res.normalizedText).toBe('')
+  })
+})
+
+describe('large note persistence & preview safeguards', () => {
+  it('LocalRecoveryDraftStore skips huge >512KB notes from synchronous localStorage', () => {
+    const storage = createMemoryStorage()
+    const store = new LocalRecoveryDraftStore(storage)
+
+    store.save({
+      noteId: 'n-big',
+      title: 'Initial',
+      contentMd: 'small draft',
+      baseRevision: 1,
+      editSeq: 1,
+      savedAt: 100
+    })
+    expect(store.get('n-big')?.contentMd).toBe('small draft')
+
+    const hugeMd = 'x'.repeat(MAX_LOCAL_DRAFT_CHARS + 100)
+    store.save({
+      noteId: 'n-big',
+      title: 'Huge 10k rows',
+      contentMd: hugeMd,
+      baseRevision: 1,
+      editSeq: 2,
+      savedAt: 200
+    })
+    // Stale small entry removed and huge note not written into synchronous localStorage
+    expect(store.get('n-big')).toBeNull()
+  })
+
+  it('renders 10,000-row fenced code block in preview without attribute bloat or highlight stall', () => {
+    const tsv = buildTsvRows(10_000, 10)
+    const md = `# DB Export\n\n\`\`\`sql\n${tsv}\n\`\`\`\n`
+    const t0 = performance.now()
+    const rendered = renderMarkdownWithToc(md)
+    const elapsed = performance.now() - t0
+
+    expect(rendered.html).toContain('code-card code-card-large')
+    expect(rendered.html).toContain('10,000 行')
+    expect(rendered.html).toContain('class="code-copy-btn"')
+    expect(rendered.html).not.toContain('data-copy-code="col_1')
+    expect(rendered.html).toContain('109999\t用户_9999')
+    expect(elapsed).toBeLessThan(400)
+  })
+})

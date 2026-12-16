@@ -179,7 +179,8 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         setRendered(next)
         return
       }
-      const delayMs = note.contentMd.length > 12_000 ? 110 : 32
+      const delayMs =
+        note.contentMd.length > 200_000 ? 320 : note.contentMd.length > 12_000 ? 110 : 32
       const timer = setTimeout(() => {
         if (renderVersionRef.current !== version || noteIdRef.current !== next.noteId) return
         setRendered(next)

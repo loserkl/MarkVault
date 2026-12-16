@@ -39,6 +39,7 @@ import {
   OctagonAlert,
   Trash2,
   Maximize2,
+  Minimize2,
   Pencil,
   Wand2,
   WrapText,
@@ -57,6 +58,7 @@ import {
 } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
+import { LARGE_CODE_BLOCK_CLAMP_LINES } from '../../utils/largePasteGuard'
 import { getCachedMermaidSvg, renderMermaidSvg } from '../../utils/mermaidRenderer'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { DropdownSelect, SatinCollapse, SegmentedControl, type DropdownOption } from '../../ui'
@@ -703,6 +705,7 @@ const createCodeBlockCardView = (
     const [copied, setCopied] = useState(false)
     const [formattedState, setFormattedState] = useState(false)
     const [wordWrap, setWordWrap] = useState(false)
+    const [expanded, setExpanded] = useState(false)
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const formatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -719,9 +722,12 @@ const createCodeBlockCardView = (
     const normalizedLang = normalizeCodeLanguage(rawLang)
     const codeText = node.textContent || ''
     const lineCount = countLinesFast(codeText)
+    const isLargeBlock = lineCount > LARGE_CODE_BLOCK_CLAMP_LINES
+    const canExpand = isLargeBlock && lineCount <= 1_500
+    const isClamped = isLargeBlock && (!expanded || !canExpand)
 
     const gutterLinesText = useMemo(() => {
-      const capped = Math.min(lineCount, 10_000)
+      const capped = Math.min(lineCount, 50_000)
       const arr = new Array<string>(capped)
       for (let i = 0; i < capped; i++) arr[i] = String(i + 1)
       return arr.join('\n')
@@ -731,6 +737,7 @@ const createCodeBlockCardView = (
     const [detectedLang, setDetectedLang] = useState<string | null>(null)
     useEffect(() => {
       setWordWrap(false)
+      setExpanded(false)
       setCopied(false)
       setDetectedLang(null)
     }, [noteId])
@@ -785,6 +792,10 @@ const createCodeBlockCardView = (
       e.preventDefault()
       e.stopPropagation()
       if (!isEditable) return
+      if (codeText.length > 200_000) {
+        onToast?.('内容较大，已跳过自动格式化以保持流畅', 'info')
+        return
+      }
       const pos = typeof getPos === 'function' ? getPos() : undefined
       if (typeof pos !== 'number') return
 
@@ -851,22 +862,47 @@ const createCodeBlockCardView = (
 
             <span
               className={`px-1.5 py-[1px] rounded-full bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline transition-opacity duration-[var(--mv-dur-fast)] ${
-                copied || formattedState
+                copied || formattedState || isLargeBlock
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
               }`}
             >
-              {lineCount} 行
+              {lineCount.toLocaleString('zh-CN')} 行
             </span>
           </div>
 
           <div
             className={`flex items-center gap-1 shrink-0 transition-opacity duration-[var(--mv-dur-fast)] ${
-              copied || formattedState
+              copied || formattedState || isLargeBlock
                 ? 'opacity-100'
                 : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
             }`}
           >
+            {canExpand && (
+              <Button
+                variant="plain"
+                size="xs"
+                type="button"
+                title={expanded ? '收起为滚动视口' : '展开全部行'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setExpanded((v) => !v)
+                }}
+              >
+                {expanded ? (
+                  <>
+                    <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>收起</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>展开</span>
+                  </>
+                )}
+              </Button>
+            )}
             {(normalizedLang === 'json' ||
               normalizedLang === 'jsonc' ||
               normalizedLang === 'json5' ||
@@ -966,8 +1002,14 @@ const createCodeBlockCardView = (
           </div>
         </div>
 
-        {/* Code Body: Single scroll surface on <pre> so gutter stays fixed and never triggers double-scrollbar jitter */}
-        <div className="mv-rich-code-body flex items-stretch overflow-hidden">
+        {/* Code Body: Single scroll surface on <pre> for compact blocks, or unified bounded scroll viewport for large (120+ lines) blocks */}
+        <div
+          className={`mv-rich-code-body flex items-stretch ${
+            isClamped
+              ? `mv-rich-code-body-clamped mv-thin-scroll ${wordWrap ? 'mv-rich-code-body-wrap' : ''}`
+              : 'overflow-hidden'
+          }`}
+        >
           {!wordWrap && (
             <div
               contentEditable={false}
@@ -981,6 +1023,9 @@ const createCodeBlockCardView = (
           )}
 
           <pre
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
             className={`mv-rich-code-pre mv-thin-scroll flex-1 min-w-0 m-0 ${
               wordWrap ? 'mv-rich-code-wrap' : ''
             }`}
@@ -1025,6 +1070,10 @@ export function createCodeBlockCardExtension(
           for (let d = $from.depth; d > 0; d--) {
             const node = $from.node(d)
             if (node.type.name === 'codeBlock') {
+              if (node.textContent.length > 200_000) {
+                onToast?.('内容较大，已跳过自动格式化以保持流畅', 'info')
+                return true
+              }
               const pos = $from.before(d)
               const rawLang = normalizeCodeLanguage(String(node.attrs.language || ''))
               const effectiveLang =

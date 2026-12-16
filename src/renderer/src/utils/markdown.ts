@@ -511,8 +511,11 @@ function getPreviewMarkdownIt(): MarkdownIt {
       return `<div class="mermaid-block"${lineAttr} data-mermaid="${encoded}"><div class="mermaid-loading">正在渲染 Mermaid 图表...</div></div>\n`
     }
 
+    const MAX_PREVIEW_HIGHLIGHT_LEN = 48_000
+    const MAX_INLINE_COPY_CODE_LEN = 32_000
+
     let highlighted = ''
-    if (lang && hljs.getLanguage(lang)) {
+    if (lang && lang !== 'text' && lang !== 'plaintext' && code.length <= MAX_PREVIEW_HIGHLIGHT_LEN && hljs.getLanguage(lang)) {
       const cacheKey = `${lang}\u0000${code}`
       const cached = hljsPreviewCache.get(cacheKey)
       if (cached !== undefined) {
@@ -529,9 +532,27 @@ function getPreviewMarkdownIt(): MarkdownIt {
       highlighted = md.utils.escapeHtml(code)
     }
 
+    let lineCount = 0
+    if (code.length > 0) {
+      const effectiveLen = code.endsWith('\n') ? code.length - 1 : code.length
+      lineCount = effectiveLen > 0 ? 1 : 0
+      let pos = 0
+      while (pos < effectiveLen) {
+        const nl = code.indexOf('\n', pos)
+        if (nl === -1 || nl >= effectiveLen) break
+        lineCount++
+        pos = nl + 1
+      }
+    }
+    const isLargeCode = lineCount > 120
+
     const displayLang = lang || 'text'
-    const encodedRaw = encodeURIComponent(code)
-    return `<div class="code-card"${lineAttr}><div class="code-card-header"><span class="code-lang">${md.utils.escapeHtml(displayLang)}</span><button type="button" class="code-copy-btn" data-copy-code="${encodedRaw}">复制</button></div><pre class="hljs"><code>${highlighted}</code></pre></div>\n`
+    const encodedRaw = code.length <= MAX_INLINE_COPY_CODE_LEN ? encodeURIComponent(code) : ''
+    const cardClass = isLargeCode ? 'code-card code-card-large' : 'code-card'
+    const metaHtml = isLargeCode
+      ? `<span class="code-card-meta">${lineCount.toLocaleString('zh-CN')} 行</span>`
+      : ''
+    return `<div class="${cardClass}"${lineAttr}><div class="code-card-header"><span class="code-card-title"><span class="code-lang">${md.utils.escapeHtml(displayLang)}</span>${metaHtml}</span><button type="button" class="code-copy-btn" data-copy-code="${encodedRaw}">复制</button></div><pre class="hljs"><code>${highlighted}</code></pre></div>\n`
   }
 
   // Rewrite local vault relative paths assets/... -> vault-asset://vault/assets/... + enable Lightbox

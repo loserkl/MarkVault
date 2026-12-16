@@ -1,9 +1,11 @@
 // 统一解析 Word / Excel / WPS / Numbers / Google Docs / 飞书 / 网页剪贴板富文本为干净的 Markdown。
 import TurndownService from 'turndown'
+import { inspectRawHtmlTableSize } from './largePasteGuard'
 
 const MAX_TABLE_COLUMNS = 100
 const MAX_TABLE_CELLS = 50_000
 const MAX_HTML_LENGTH = 4_000_000
+const RICH_CELL_CHILD_TAG_RE = /^(?:A|IMG|STRONG|B|EM|I|U|DEL|S|STRIKE|CODE|PRE|MARK|UL|OL|LI|SUP|SUB|TABLE|BLOCKQUOTE|H[1-6]|BR|P|DIV)$/
 
 const DATA_IMAGE_RE = /^data:(image\/(?:png|jpe?g|gif|webp|bmp|avif));base64,([a-z0-9+/=\s]+)$/i
 const SAFE_HTTP_URL_RE = /^(?:https?:\/\/|mailto:)/i
@@ -40,6 +42,10 @@ export interface OfficePasteOptions {
   stripFormatting?: boolean
   /** Optional custom DOM parser (useful for Node/Vitest environments). */
   parseHtml?: (html: string) => Document
+  /** Optional upper limits on parsed table dimensions (allows rich editors to bail out before DOM bloat). */
+  maxTableRows?: number
+  maxTableColumns?: number
+  maxTableCells?: number
 }
 
 function defaultParseHtml(html: string): Document {
@@ -602,10 +608,33 @@ function getCellAlignment(cell: Element): 'left' | 'center' | 'right' | null {
   return null
 }
 
+/** Fast check: true when a table cell contains only plain text (or unstyled inline wrappers) so we can skip Turndown. */
+function canExtractPlainCellText(cell: Element): boolean {
+  for (let i = 0; i < cell.children.length; i++) {
+    const child = cell.children[i]
+    if (RICH_CELL_CHILD_TAG_RE.test(child.tagName)) return false
+    if (child.getAttribute('style')) return false
+    if (child.children.length > 0 && !canExtractPlainCellText(child)) return false
+  }
+  return true
+}
+
 function parseTableToGrid(
   tableEl: Element,
-  renderCellContent: (cell: Element) => string
-): { grid: string[][]; alignments: Array<'left' | 'center' | 'right' | null>; bannerTitle?: string; oversized?: boolean } {
+  renderCellContent: (cell: Element) => string,
+  limits: { maxRows?: number; maxCols?: number; maxCells?: number } = {}
+): {
+  grid: string[][]
+  alignments: Array<'left' | 'center' | 'right' | null>
+  bannerTitle?: string
+  oversized?: boolean
+  rawRows?: number
+  rawCols?: number
+} {
+  const maxRows = limits.maxRows ?? Number.POSITIVE_INFINITY
+  const maxCols = limits.maxCols ?? MAX_TABLE_COLUMNS
+  const maxCells = limits.maxCells ?? MAX_TABLE_CELLS
+
   // Collect only direct rows of this table (avoid grabbing rows from nested layout tables)
   const trs: Element[] = []
   const collectRows = (parent: Element) => {
@@ -621,11 +650,18 @@ function parseTableToGrid(
   collectRows(tableEl)
   if (trs.length === 0) return { grid: [], alignments: [] }
 
+  // O(1) early bailout before touching tens of thousands of cells
+  const firstRowCols = Array.from(trs[0].children).filter((c) => c.tagName === 'TD' || c.tagName === 'TH').length
+  if (trs.length > maxRows || firstRowCols > maxCols || trs.length * Math.max(1, firstRowCols) > maxCells) {
+    return { grid: [], alignments: [], oversized: true, rawRows: trs.length, rawCols: firstRowCols }
+  }
+
   // Build 2D occupancy grid resolving colspan & rowspan without shifting columns
   const grid: string[][] = []
   const occupied: boolean[][] = []
   const rowAligns: Array<Array<'left' | 'center' | 'right' | null>> = []
   const rawRowMeta: Array<{ cellCount: number; firstColspan: number; firstText: string; hasTh: boolean }> = []
+  let totalOccupiedCells = 0
 
   for (let r = 0; r < trs.length; r++) {
     if (!grid[r]) grid[r] = []
@@ -643,14 +679,19 @@ function parseTableToGrid(
       while (occupied[r][col]) col++
       const rawCs = parseInt(cell.getAttribute('colspan') ?? '1', 10)
       const rawRs = parseInt(cell.getAttribute('rowspan') ?? '1', 10)
-      const colspan = Number.isFinite(rawCs) && rawCs > 1 ? Math.min(rawCs, MAX_TABLE_COLUMNS) : 1
+      const colspan = Number.isFinite(rawCs) && rawCs > 1 ? Math.min(rawCs, maxCols) : 1
       const rowspan = Number.isFinite(rawRs) && rawRs > 1 ? Math.min(rawRs, 200) : 1
 
-      if (col + colspan > MAX_TABLE_COLUMNS) {
-        return { grid: [], alignments: [], oversized: true }
+      if (col + colspan > maxCols) {
+        return { grid: [], alignments: [], oversized: true, rawRows: trs.length, rawCols: col + colspan }
+      }
+      totalOccupiedCells += colspan * rowspan
+      if (totalOccupiedCells > maxCells) {
+        return { grid: [], alignments: [], oversized: true, rawRows: trs.length, rawCols: Math.max(firstRowCols, col + colspan) }
       }
 
-      const content = normalizeCellMarkdown(renderCellContent(cell))
+      const rawContent = canExtractPlainCellText(cell) ? (cell.textContent ?? '') : renderCellContent(cell)
+      const content = normalizeCellMarkdown(rawContent)
       const align = getCellAlignment(cell)
       if (cell.tagName === 'TH') hasTh = true
       if (ci === 0) {
@@ -678,8 +719,8 @@ function parseTableToGrid(
 
   let colCount = grid.reduce((max, row) => Math.max(max, row.length), 0)
   if (colCount === 0) return { grid: [], alignments: [] }
-  if (colCount > MAX_TABLE_COLUMNS || colCount * grid.length > MAX_TABLE_CELLS) {
-    return { grid: [], alignments: [], oversized: true }
+  if (grid.length > maxRows || colCount > maxCols || colCount * grid.length > maxCells) {
+    return { grid: [], alignments: [], oversized: true, rawRows: grid.length, rawCols: colCount }
   }
 
   // Pad ragged rows to uniform column count
@@ -1053,18 +1094,28 @@ function createMarkdownTurndown(
     replacement: (_content, node) => {
       const tableEl = node as HTMLElement
       const ownerDoc = tableEl.ownerDocument
-      const parsed = parseTableToGrid(tableEl, (cell) => {
-        if (!cell.childNodes.length) return ''
-        const wrapper = ownerDoc.createElement('div')
-        wrapper.appendChild(cell.cloneNode(true))
-        const clonedCell = wrapper.firstElementChild
-        if (!clonedCell) return ''
-        const innerWrap = ownerDoc.createElement('div')
-        while (clonedCell.firstChild) innerWrap.appendChild(clonedCell.firstChild)
-        return td.turndown(innerWrap)
-      })
+      const parsed = parseTableToGrid(
+        tableEl,
+        (cell) => {
+          if (!cell.childNodes.length) return ''
+          const wrapper = ownerDoc.createElement('div')
+          wrapper.appendChild(cell.cloneNode(true))
+          const clonedCell = wrapper.firstElementChild
+          if (!clonedCell) return ''
+          const innerWrap = ownerDoc.createElement('div')
+          while (clonedCell.firstChild) innerWrap.appendChild(clonedCell.firstChild)
+          return td.turndown(innerWrap)
+        },
+        {
+          maxRows: options.maxTableRows,
+          maxCols: options.maxTableColumns,
+          maxCells: options.maxTableCells
+        }
+      )
       if (parsed.oversized) {
         state.oversizedTable = true
+        if (parsed.rawRows) state.tableRows = parsed.rawRows
+        if (parsed.rawCols) state.tableCols = parsed.rawCols
         return ''
       }
       if (parsed.grid.length === 0) return ''
@@ -1111,7 +1162,30 @@ export function parseOfficeHtmlToMarkdown(
   options: OfficePasteOptions = {}
 ): OfficePasteResult | null {
   const source = rawHtml.trim()
-  if (!source || source.length > MAX_HTML_LENGTH) return null
+  if (!source) return null
+
+  const tableLimits = {
+    maxRows: options.maxTableRows ?? Number.POSITIVE_INFINITY,
+    maxCols: options.maxTableColumns ?? MAX_TABLE_COLUMNS,
+    maxCells: options.maxTableCells ?? MAX_TABLE_CELLS
+  }
+
+  // Zero-DOM fast bailout for huge database/Excel HTML tables (even > 4 MB!) before running DOMParser or Turndown
+  if (/<table[\s>]/i.test(source)) {
+    const precheck = inspectRawHtmlTableSize(source, tableLimits)
+    if (precheck.exceedsRichLimit) {
+      return {
+        kind: 'spreadsheet',
+        markdown: '',
+        images: [],
+        oversizedTable: true,
+        tableRows: precheck.rows,
+        tableCols: precheck.cols
+      }
+    }
+  }
+
+  if (source.length > MAX_HTML_LENGTH) return null
 
   const parseHtml = options.parseHtml ?? defaultParseHtml
   const preprocessed = preprocessRawHtml(source)
@@ -1130,15 +1204,26 @@ export function parseOfficeHtmlToMarkdown(
   if (isSheet) {
     const tableEl = body.querySelector('table')
     if (tableEl) {
-      const parsed = parseTableToGrid(tableEl, (cell) => {
-        if (!cell.childNodes.length) return ''
-        const innerWrap = doc.createElement('div')
-        const clonedCell = cell.cloneNode(true) as Element
-        while (clonedCell.firstChild) innerWrap.appendChild(clonedCell.firstChild)
-        return td.turndown(innerWrap)
-      })
+      const parsed = parseTableToGrid(
+        tableEl,
+        (cell) => {
+          if (!cell.childNodes.length) return ''
+          const innerWrap = doc.createElement('div')
+          const clonedCell = cell.cloneNode(true) as Element
+          while (clonedCell.firstChild) innerWrap.appendChild(clonedCell.firstChild)
+          return td.turndown(innerWrap)
+        },
+        tableLimits
+      )
       if (parsed.oversized) {
-        return { kind: 'spreadsheet', markdown: '', images: [], oversizedTable: true }
+        return {
+          kind: 'spreadsheet',
+          markdown: '',
+          images: [],
+          oversizedTable: true,
+          ...(parsed.rawRows ? { tableRows: parsed.rawRows } : {}),
+          ...(parsed.rawCols ? { tableCols: parsed.rawCols } : {})
+        }
       }
       if (parsed.grid.length === 0) return null
 
@@ -1172,7 +1257,14 @@ export function parseOfficeHtmlToMarkdown(
   // General Office / Word / WPS / Google Docs / Feishu / Web rich HTML path
   const rawMd = td.turndown(body)
   if (state.oversizedTable) {
-    return { kind: 'office-rich', markdown: '', images: [], oversizedTable: true }
+    return {
+      kind: 'office-rich',
+      markdown: '',
+      images: [],
+      oversizedTable: true,
+      ...(state.tableRows > 0 ? { tableRows: state.tableRows } : {}),
+      ...(state.tableCols > 0 ? { tableCols: state.tableCols } : {})
+    }
   }
   const md = tidyMarkdownOutput(rawMd, options.collapseBlankLines ?? true)
   if (!md) return null

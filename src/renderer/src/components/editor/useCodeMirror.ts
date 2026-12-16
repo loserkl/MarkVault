@@ -1,5 +1,5 @@
 import { ViewStateCache } from '../../utils/noteViewState'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
@@ -22,6 +22,22 @@ import type { Note } from '@shared/types'
 import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
 import { registerEditorContentFlusher } from './nodeViewDraft'
 import { detectTabularPaste } from '../../utils/smartTablePaste'
+import {
+  buildSafeFencedCodeBlock,
+  exceedsRichTableLimit,
+  formatLargePasteSummary,
+  inspectRawHtmlTableSize,
+  LARGE_PLAIN_PASTE_MAX_CHARS,
+  peekOversizedTabularPaste,
+  processLargePasteAsync,
+  RICH_TABLE_MAX_CELLS,
+  RICH_TABLE_MAX_COLS,
+  RICH_TABLE_MAX_ROWS,
+  shouldFastPastePlainAsCodeBlock,
+  shouldShowPasteProgress,
+  yieldToMainThread,
+  type LargePasteProgress
+} from '../../utils/largePasteGuard'
 import { looksLikeMarkdown } from './markdownBridge'
 import {
   extractIdeClipboardLanguage,
@@ -222,6 +238,40 @@ export function useCodeMirror(params: {
   const [tablePasteBanner, setTablePasteBanner] = useState<CodeTablePasteState | null>(null)
   const tablePasteBannerRef = useRef(tablePasteBanner)
   tablePasteBannerRef.current = tablePasteBanner
+
+  const [pasteProgress, setPasteProgress] = useState<LargePasteProgress | null>(null)
+  const pasteAbortRef = useRef<AbortController | null>(null)
+  const pasteDismissTimerRef = useRef<number | null>(null)
+
+  const cancelActiveLargePaste = useCallback((notify = false) => {
+    if (pasteDismissTimerRef.current) {
+      window.clearTimeout(pasteDismissTimerRef.current)
+      pasteDismissTimerRef.current = null
+    }
+    if (pasteAbortRef.current) {
+      pasteAbortRef.current.abort()
+      pasteAbortRef.current = null
+      setPasteProgress(null)
+      if (notify) {
+        onToastRef.current('已取消粘贴', 'info')
+      }
+    } else {
+      setPasteProgress(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (pasteDismissTimerRef.current) {
+        window.clearTimeout(pasteDismissTimerRef.current)
+        pasteDismissTimerRef.current = null
+      }
+      if (pasteAbortRef.current) {
+        pasteAbortRef.current.abort()
+        pasteAbortRef.current = null
+      }
+    }
+  }, [])
 
   const slashMenuRef = useRef(slashMenu)
   slashMenuRef.current = slashMenu
@@ -497,7 +547,8 @@ export function useCodeMirror(params: {
             onDirtyRef.current?.()
             hasPendingDocEmitRef.current = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
-            emitTimer = window.setTimeout(flushPendingEmit, 160)
+            const emitDelay = update.state.doc.length > 200_000 ? 480 : 160
+            emitTimer = window.setTimeout(flushPendingEmit, emitDelay)
           }
 
           if (update.docChanged || update.selectionSet) {
@@ -617,17 +668,128 @@ export function useCodeMirror(params: {
             const dtTypes = Array.from(dt.types || [])
             const ideLanguage = extractIdeClipboardLanguage(dt)
             const isIdeClipboard = Boolean(html && isIdeCodeClipboard({ html, types: dtTypes }))
-            const isRawMarkdown = isRawMarkdownSourceClipboard({
-              html,
-              plain: text,
-              types: dtTypes,
-              ideLanguage,
-              looksLikeMarkdown
-            })
+            const startAsyncLargePaste = (params: {
+              rawText: string
+              rawHtml?: string
+              reason: 'large-table' | 'large-text' | 'large-code'
+              wrapAsFence: boolean
+              language?: string
+            }) => {
+              if (!view) return
+              cancelActiveLargePaste(false)
+              const controller = new AbortController()
+              pasteAbortRef.current = controller
+              const startView = view
+              const startNoteId = ownedNoteId
+              const showProgress = shouldShowPasteProgress({
+                text: params.rawText,
+                html: params.rawHtml
+              })
+
+              void processLargePasteAsync({
+                text: params.rawText,
+                html: params.rawHtml,
+                reason: params.reason,
+                signal: controller.signal,
+                onProgress: showProgress
+                  ? (p) => {
+                      if (pasteAbortRef.current === controller) {
+                        setPasteProgress(p)
+                      }
+                    }
+                  : undefined
+              }).then(async (res) => {
+                if (pasteAbortRef.current !== controller) return
+                if (res.cancelled || !res.normalizedText) {
+                  pasteAbortRef.current = null
+                  setPasteProgress(null)
+                  return
+                }
+                if (showProgress) {
+                  await yieldToMainThread()
+                  if (pasteAbortRef.current !== controller || controller.signal.aborted) {
+                    setPasteProgress(null)
+                    return
+                  }
+                }
+
+                const currentView = viewRef.current
+                if (!currentView || currentView !== startView || currentNoteIdRef.current !== startNoteId) {
+                  pasteAbortRef.current = null
+                  setPasteProgress(null)
+                  return
+                }
+
+                const sel = currentView.state.selection.main
+                const stillInFence = isDocPosInsideCodeFence(currentView.state.doc, sel.from)
+                let insertPayload: string
+                if (!params.wrapAsFence || stillInFence) {
+                  insertPayload = res.normalizedText
+                } else {
+                  const fenced = buildSafeFencedCodeBlock(
+                    res.normalizedText,
+                    params.language || 'text',
+                    {
+                      knownMaxBackticks: res.maxBackticks,
+                      alreadyNormalized: true
+                    }
+                  )
+                  const beforeChar =
+                    sel.from > 0 ? currentView.state.sliceDoc(sel.from - 1, sel.from) : ''
+                  const afterChar =
+                    sel.to < currentView.state.doc.length
+                      ? currentView.state.sliceDoc(sel.to, sel.to + 1)
+                      : ''
+                  const prefix = sel.from > 0 && beforeChar !== '\n' ? '\n\n' : ''
+                  const suffix =
+                    sel.to < currentView.state.doc.length && afterChar !== '\n' ? '\n\n' : ''
+                  insertPayload = `${prefix}${fenced}${suffix}`
+                }
+
+                currentView.dispatch({
+                  changes: { from: sel.from, to: sel.to, insert: insertPayload },
+                  selection: { anchor: sel.from + insertPayload.length }
+                })
+
+                pasteAbortRef.current = null
+                if (showProgress) {
+                  setPasteProgress({
+                    phase: 'done',
+                    percent: 100,
+                    processedRows: res.rows,
+                    totalRows: res.rows,
+                    cols: res.cols > 1 ? res.cols : undefined,
+                    label: '粘贴完成',
+                    cancellable: false
+                  })
+                  pasteDismissTimerRef.current = window.setTimeout(() => {
+                    pasteDismissTimerRef.current = null
+                    setPasteProgress(null)
+                  }, 700)
+                }
+                onToastRef.current(
+                  formatLargePasteSummary(res.rows, res.cols, params.reason),
+                  'info'
+                )
+              })
+            }
+
             let inFence = false
             if (view) {
               const { from, to } = view.state.selection.main
               inFence = isDocPosInsideCodeFence(view.state.doc, from)
+
+              // 已在代码围栏内粘贴万行大段内容 -> 分片异步写入并展示进度条
+              if (inFence && text && shouldShowPasteProgress({ text })) {
+                event.preventDefault()
+                startAsyncLargePaste({
+                  rawText: text,
+                  reason: 'large-code',
+                  wrapAsFence: false
+                })
+                return true
+              }
+
               if (text) {
                 const pasteUrl = parseSinglePasteUrl(text)
                 if (pasteUrl && from !== to) {
@@ -649,7 +811,75 @@ export function useCodeMirror(params: {
                 }
               }
 
-              // Rich HTML from Word / Excel / WPS / Numbers / Google Docs / Feishu / Web -> clean Markdown
+              // O(1) 零 DOM 极速预检：超大 HTML 表格立刻走分片异步粘贴，避免 DOMParser 卡死及预览渲染万行 HTML 表格
+              if (html && !inFence && !isIdeClipboard && hasRichClipboardStructure(html)) {
+                const htmlTableEst = inspectRawHtmlTableSize(html, {
+                  maxRows: RICH_TABLE_MAX_ROWS,
+                  maxCols: RICH_TABLE_MAX_COLS,
+                  maxCells: RICH_TABLE_MAX_CELLS,
+                  earlyExit: true
+                })
+                if (htmlTableEst.exceedsRichLimit) {
+                  event.preventDefault()
+                  startAsyncLargePaste({
+                    rawText: text,
+                    rawHtml: html,
+                    reason: 'large-table',
+                    wrapAsFence: true,
+                    language: 'text'
+                  })
+                  return true
+                }
+              }
+
+              // O(1) 极速预检：超大 TSV / 超大 Markdown 管道表格 / 万行批量数据 -> 包裹为受保护代码块防预览卡顿
+              if (!inFence && text) {
+                const oversizedTsv = peekOversizedTabularPaste(text)
+                if (oversizedTsv) {
+                  event.preventDefault()
+                  startAsyncLargePaste({
+                    rawText: text,
+                    reason: 'large-table',
+                    wrapAsFence: true,
+                    language: 'text'
+                  })
+                  return true
+                }
+
+                const plainLarge = shouldFastPastePlainAsCodeBlock(text)
+                if (plainLarge.fastPaste) {
+                  const safeIdeLang =
+                    isIdeClipboard &&
+                    ideLanguage &&
+                    /^[a-z0-9_+#.-]+$/i.test(ideLanguage) &&
+                    ideLanguage !== 'plaintext'
+                      ? ideLanguage
+                      : 'text'
+                  event.preventDefault()
+                  startAsyncLargePaste({
+                    rawText: text,
+                    reason:
+                      plainLarge.reason === 'large-table'
+                        ? 'large-table'
+                        : safeIdeLang !== 'text'
+                          ? 'large-code'
+                          : 'large-text',
+                    wrapAsFence: true,
+                    language: safeIdeLang
+                  })
+                  return true
+                }
+              }
+
+              const isRawMarkdown = isRawMarkdownSourceClipboard({
+                html,
+                plain: text,
+                types: dtTypes,
+                ideLanguage,
+                looksLikeMarkdown
+              })
+
+              // Rich HTML from Word / Excel / WPS / Numbers / Google Docs / Feishu / DB clients / Web -> clean Markdown
               if (
                 html &&
                 !inFence &&
@@ -657,10 +887,21 @@ export function useCodeMirror(params: {
                 !isIdeClipboard &&
                 hasRichClipboardStructure(html)
               ) {
-                const parsed = parseOfficeHtmlToMarkdown(html)
+                const parsed = parseOfficeHtmlToMarkdown(html, {
+                  maxTableRows: RICH_TABLE_MAX_ROWS,
+                  maxTableColumns: RICH_TABLE_MAX_COLS,
+                  maxTableCells: RICH_TABLE_MAX_CELLS
+                })
                 if (parsed?.oversizedTable) {
-                  onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
-                  return false
+                  event.preventDefault()
+                  startAsyncLargePaste({
+                    rawText: text,
+                    rawHtml: html,
+                    reason: 'large-table',
+                    wrapAsFence: true,
+                    language: 'text'
+                  })
+                  return true
                 }
                 if (parsed && parsed.markdown) {
                   event.preventDefault()
@@ -692,9 +933,15 @@ export function useCodeMirror(params: {
               if (text) {
                 const tabular = detectTabularPaste(text)
                 if (tabular && !inFence) {
-                  if (tabular.oversized) {
-                    onToastRef.current('表格超过 50,000 单元格上限，已保留原文本粘贴，建议分批粘贴', 'info')
-                    return false
+                  if (tabular.oversized || exceedsRichTableLimit(tabular.rows, tabular.cols)) {
+                    event.preventDefault()
+                    startAsyncLargePaste({
+                      rawText: text,
+                      reason: 'large-table',
+                      wrapAsFence: true,
+                      language: 'text'
+                    })
+                    return true
                   }
                   event.preventDefault()
                   view.dispatch({
@@ -721,7 +968,22 @@ export function useCodeMirror(params: {
                 }
               }
             }
-            if (text && !inFence && !(isIdeClipboard && !isRawMarkdown) && getPref('pasteTypography')) {
+            if (
+              text &&
+              text.length < LARGE_PLAIN_PASTE_MAX_CHARS &&
+              !inFence &&
+              !(
+                isIdeClipboard &&
+                !isRawMarkdownSourceClipboard({
+                  html,
+                  plain: text,
+                  types: dtTypes,
+                  ideLanguage,
+                  looksLikeMarkdown
+                })
+              ) &&
+              getPref('pasteTypography')
+            ) {
               const { content } = polishMarkdownTypography(text)
               if (content !== text) {
                 event.preventDefault()
@@ -793,6 +1055,7 @@ export function useCodeMirror(params: {
     return () => {
       unregisterFlusher()
       flushPendingEmit()
+      cancelActiveLargePaste(false)
       setTablePasteBanner(null)
       flushPendingEmitRef.current = () => {}
       hasPendingDocEmitRef.current = false
@@ -877,6 +1140,8 @@ export function useCodeMirror(params: {
     slashMenu,
     setSlashMenu,
     tablePasteBanner,
-    setTablePasteBanner
+    setTablePasteBanner,
+    pasteProgress,
+    cancelActiveLargePaste
   }
 }

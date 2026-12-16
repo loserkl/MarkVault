@@ -141,6 +141,23 @@ export function detectTabularPaste(source: string): TabularPasteCandidate | null
   try {
     parsedRows = parseDelimited(source, '\t')
   } catch {
+    // 超过 parseDelimited 硬上限（如 > 5000 行、> 100,000 格或 > 2 MiB）但明显是多列 TSV 时，
+    // 明确标记为 oversized，避免被静默当成普通文本放行导致编辑器卡死。
+    let approxMaxCols = 0
+    let approxMultiCol = 0
+    for (let i = 0; i < Math.min(trimmedLines.length, 50); i++) {
+      const colCount = trimmedLines[i].split('\t').length
+      if (colCount > approxMaxCols) approxMaxCols = colCount
+      if (colCount >= 2) approxMultiCol++
+    }
+    if (approxMaxCols >= 2 && approxMultiCol >= 2) {
+      return {
+        rows: trimmedLines.length,
+        cols: approxMaxCols,
+        delimiter: 'tsv',
+        oversized: true
+      }
+    }
     return null
   }
 

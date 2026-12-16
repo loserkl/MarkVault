@@ -550,6 +550,20 @@
   opacity: 0.85;
 }
 
+.markdown-preview .code-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.markdown-preview .code-card-meta {
+  font-family: var(--mv-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mv-text-tertiary);
+}
+
 .markdown-preview .code-copy-btn {
   padding: 2px 10px;
   border-radius: var(--mv-radius-sm);
@@ -597,6 +611,11 @@
   line-height: 1.72;
   overflow-wrap: normal;
   word-break: normal;
+}
+
+.markdown-preview .code-card-large pre.hljs {
+  max-height: min(65vh, 520px);
+  overflow: auto;
 }
 
 /* Blockquote */
@@ -1257,6 +1276,31 @@
 .mv-rich-code-wrap .mv-rich-code-content {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.mv-rich-code-body-clamped {
+  max-height: min(65vh, 520px);
+  overflow: auto;
+  align-items: flex-start;
+}
+
+.mv-rich-code-body-clamped .mv-rich-code-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  align-self: stretch;
+}
+
+.mv-rich-code-body-clamped .mv-rich-code-pre {
+  overflow: visible;
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.mv-rich-code-body-clamped.mv-rich-code-body-wrap .mv-rich-code-pre {
+  flex: 1 1 0%;
+  width: 0;
+  overflow-x: hidden;
 }
 
 /* Vivid Full-Spectrum Syntax Highlighting (Rich Code Card + Preview Code Card) */

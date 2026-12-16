@@ -20,7 +20,9 @@ import { SlashMenu, filterSlashGroups } from './SlashMenu'
 import { createSlashCommands, type SlashCommandItem, type SlashRecipe } from './slashCommands'
 import { insertCodeBlockAtCursor, useCodeMirror, wrapSelection } from './useCodeMirror'
 import { TablePasteBanner } from './TablePasteBanner'
+import { PasteProgressOverlay } from './PasteProgressOverlay'
 import { convertTabularPasteToMarkdown } from '../../utils/smartTablePaste'
+import { exceedsRichTableLimit, RICH_TABLE_MAX_CELLS, RICH_TABLE_MAX_ROWS } from '../../utils/largePasteGuard'
 import { moveMarkdownSection, type SectionMoveDirection } from '../../utils/sectionMove'
 import { extractHeadingsFromMarkdown } from '../../utils/markdownLight'
 import {
@@ -169,7 +171,9 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
       slashMenu,
       setSlashMenu,
       tablePasteBanner,
-      setTablePasteBanner
+      setTablePasteBanner,
+      pasteProgress,
+      cancelActiveLargePaste
     } = useCodeMirror({
       note,
       enabled: true,
@@ -527,6 +531,13 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
             const banner = tablePasteBanner
             setTablePasteBanner(null)
             if (!view || !banner || view.state.doc !== banner.docRef) return
+            if (exceedsRichTableLimit(banner.rows, banner.cols)) {
+              onToastRef.current(
+                `表格超过安全渲染上限（${RICH_TABLE_MAX_ROWS} 行 / ${RICH_TABLE_MAX_CELLS} 单元格），已保留原文本防卡顿`,
+                'info'
+              )
+              return
+            }
             try {
               const { markdown } = convertTabularPasteToMarkdown(
                 banner.rawText,
@@ -550,6 +561,10 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
             }
           }}
           onDismiss={() => setTablePasteBanner(null)}
+        />
+        <PasteProgressOverlay
+          progress={pasteProgress}
+          onCancel={() => cancelActiveLargePaste(true)}
         />
       </>
     )
