@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Download, RotateCw, Sparkles } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import { useOfflineAppBridge } from '../hooks/useOfflineAppBridge'
+import { useOfflineAppBridge, type OfflineSdkCapabilityConsentKind } from '../hooks/useOfflineAppBridge'
 import { Button, PluginSheet, useConfirm } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
@@ -86,6 +86,26 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
     [confirm]
   )
 
+  const handleRequestCapabilityConsent = useCallback(
+    async (kind: OfflineSdkCapabilityConsentKind, name: string, detail?: string) => {
+      if (kind === 'clipboardImage') {
+        return confirm({
+          title: '允许扩展读取剪贴板图片？',
+          message: `扩展「${name}」请求读取剪贴板中的图片（授权后将允许该扩展在本地画布中读取剪贴板图像）。`,
+          confirmText: '允许读取',
+          cancelText: '拒绝'
+        })
+      }
+      return confirm({
+        title: '确认将本机读取内容发送至远端 AI？',
+        message: `扩展「${name}」在本会话中曾读取本机目录或截图，现请求调用远端 AI 模型：\n\n${detail || ''}`,
+        confirmText: '本次允许',
+        cancelText: '拦截'
+      })
+    },
+    [confirm]
+  )
+
   const { theme } = useOfflineAppBridge(iframeRef, {
     pluginId: plugin?.id ?? 'offline-app',
     pluginName: plugin?.name,
@@ -93,6 +113,7 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
     onInsertToNote: hasActiveNote ? onInsertToNote : undefined,
     onCreateNoteWithText: canCreateNote ? onCreateNoteWithText : undefined,
     onRequestAiConsent: handleRequestAiConsent,
+    onRequestCapabilityConsent: handleRequestCapabilityConsent,
     onToast
   })
 

@@ -94,7 +94,13 @@ import type {
   PluginMove,
   PluginRegistrySource,
   PluginRepeatShortcutBehavior,
+  PluginSdkCaptureResult,
+  PluginSdkClipboardImageResult,
+  PluginSdkFolderPickResult,
+  PluginSdkFolderReadResult,
+  PluginSdkFolderSearchResult,
   PluginSdkNoteSnapshot,
+  PluginSdkOcrResult,
   PluginUsageSnapshot,
   PublishTheme,
   RecoveryDraftEntry,
@@ -973,6 +979,36 @@ export const api = {
   }> => ipcRenderer.invoke('plugins:restore-ai-snapshot', pluginId, snapshotId),
   getActiveNoteForPluginSdk: (): Promise<PluginSdkNoteSnapshot | null> =>
     ipcRenderer.invoke('plugins:get-active-note-for-sdk'),
+  pluginSdkReadClipboardImage: (pluginId: string): Promise<PluginSdkClipboardImageResult> =>
+    ipcRenderer.invoke('plugins:sdk-read-clipboard-image', pluginId),
+  pluginSdkCaptureRegion: (pluginId: string): Promise<PluginSdkCaptureResult> =>
+    ipcRenderer.invoke('plugins:sdk-capture-region', pluginId),
+  pluginSdkOcrImage: (
+    pluginId: string,
+    dataUrl: string,
+    language?: 'auto' | 'zh' | 'en'
+  ): Promise<PluginSdkOcrResult> =>
+    ipcRenderer.invoke('plugins:sdk-ocr-image', pluginId, dataUrl, language),
+  pluginSdkPickFolder: (pluginId: string): Promise<PluginSdkFolderPickResult> =>
+    ipcRenderer.invoke('plugins:sdk-pick-folder', pluginId),
+  pluginSdkSearchFolder: (
+    pluginId: string,
+    scopeId: string,
+    options?: {
+      query?: string
+      mode?: 'name' | 'content'
+      extensions?: string[]
+      maxResults?: number
+    }
+  ): Promise<PluginSdkFolderSearchResult> =>
+    ipcRenderer.invoke('plugins:sdk-search-folder', pluginId, scopeId, options),
+  pluginSdkReadFolderFile: (
+    pluginId: string,
+    scopeId: string,
+    relativePath: string,
+    maxChars?: number
+  ): Promise<PluginSdkFolderReadResult> =>
+    ipcRenderer.invoke('plugins:sdk-read-folder-file', pluginId, scopeId, relativePath, maxChars),
   stageOfflineAppPreview: (htmlSource: string): Promise<string> =>
     ipcRenderer.invoke('plugins:stage-offline-preview', htmlSource),
   installPluginFromUrl: (

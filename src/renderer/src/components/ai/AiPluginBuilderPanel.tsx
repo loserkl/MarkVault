@@ -50,7 +50,8 @@ import {
 } from '@shared/ai/aiPluginRuntime'
 import {
   useOfflineAppBridge,
-  type OfflineAppRuntimeError
+  type OfflineAppRuntimeError,
+  type OfflineSdkCapabilityConsentKind
 } from '../../hooks/useOfflineAppBridge'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
 import {
@@ -365,6 +366,26 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     [confirm]
   )
 
+  const handlePreviewCapabilityConsent = useCallback(
+    async (kind: OfflineSdkCapabilityConsentKind, name: string, detail?: string) => {
+      if (kind === 'clipboardImage') {
+        return confirm({
+          title: '允许预览中的扩展读取剪贴板图片？',
+          message: `预览扩展「${name}」请求读取剪贴板图片，是否授权？`,
+          confirmText: '允许读取',
+          cancelText: '拒绝'
+        })
+      }
+      return confirm({
+        title: '确认预览扩展将本机数据发往远端 AI？',
+        message: `预览扩展「${name}」在本会话中曾读取本机目录或截图，现请求调用远端 AI：\n\n${detail || ''}`,
+        confirmText: '本次允许',
+        cancelText: '拦截'
+      })
+    },
+    [confirm]
+  )
+
   const handlePreviewRuntimeError = useCallback((err: OfflineAppRuntimeError) => {
     setRuntimeErrors((prev) => {
       if (prev.some((item) => item.message === err.message && item.line === err.line)) {
@@ -378,6 +399,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     pluginId: draft?.manifest.id ?? 'preview-draft',
     pluginName: draft?.manifest.name,
     onRequestAiConsent: handlePreviewAiConsent,
+    onRequestCapabilityConsent: handlePreviewCapabilityConsent,
     onRuntimeError: handlePreviewRuntimeError,
     onToast
   })

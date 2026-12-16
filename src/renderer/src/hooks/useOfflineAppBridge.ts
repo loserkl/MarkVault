@@ -1,7 +1,10 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { isLoopbackAiEndpoint } from '@shared/ai/hosts'
 import type { AiModelTier } from '@shared/types'
 import { isAiConfigured, runAiStream } from '../services/ai/aiClient'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
+
+export type OfflineSdkCapabilityConsentKind = 'clipboardImage' | 'sensitiveAi'
 
 export interface OfflineAppRuntimeError {
   kind: 'error' | 'unhandledrejection'
@@ -17,6 +20,11 @@ interface OfflineBridgeOptions {
   onInsertToNote?: (markdown: string) => void | Promise<boolean | void>
   onCreateNoteWithText?: (title: string, markdown: string) => void | Promise<boolean | void>
   onRequestAiConsent?: (pluginName: string, promptPreview: string) => Promise<boolean>
+  onRequestCapabilityConsent?: (
+    kind: OfflineSdkCapabilityConsentKind,
+    pluginName: string,
+    detail?: string
+  ) => Promise<boolean>
   onRuntimeError?: (error: OfflineAppRuntimeError) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -37,8 +45,25 @@ export function useOfflineAppBridge(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   options: OfflineBridgeOptions
 ): { theme: 'light' | 'dark' } {
-  const { pluginId, pluginName, initialText, onInsertToNote, onCreateNoteWithText, onRequestAiConsent, onRuntimeError, onToast } = options
+  const {
+    pluginId,
+    pluginName,
+    initialText,
+    onInsertToNote,
+    onCreateNoteWithText,
+    onRequestAiConsent,
+    onRequestCapabilityConsent,
+    onRuntimeError,
+    onToast
+  } = options
   const [theme, setTheme] = useState<'light' | 'dark'>(detectTheme)
+  const sensitiveSourcesRef = useRef<Set<'folder' | 'capture' | 'clipboardImage'>>(new Set())
+  const sensitiveAiConfirmedRef = useRef(false)
+
+  useEffect(() => {
+    sensitiveSourcesRef.current.clear()
+    sensitiveAiConfirmedRef.current = false
+  }, [pluginId])
 
   // Track MarkVault dark/light theme changes and push into the offline plugin iframe
   useEffect(() => {
@@ -136,6 +161,168 @@ export function useOfflineAppBridge(
       if (action === 'readClipboard') {
         const text = (await readTextFromClipboard()) ?? ''
         reply({ ok: true, text })
+        return
+      }
+
+      if (action === 'readClipboardImage') {
+        const safeId = pluginId.replace(/[^a-zA-Z0-9._-]/g, '_')
+        const consentKey = `mv:pluginClipImgConsent:${safeId}`
+        let consented = false
+        try {
+          consented = localStorage.getItem(consentKey) === '1'
+        } catch {
+          consented = false
+        }
+        if (!consented) {
+          if (!onRequestCapabilityConsent) {
+            reply({ ok: false, dataUrl: null, error: '当前环境未授权读取剪贴板图片' })
+            return
+          }
+          const allowed = await onRequestCapabilityConsent('clipboardImage', pluginName || pluginId)
+          if (!allowed) {
+            reply({ ok: false, dataUrl: null, error: '用户取消了剪贴板图片读取授权' })
+            return
+          }
+          try {
+            localStorage.setItem(consentKey, '1')
+          } catch {
+            // ignore storage limit
+          }
+        }
+        try {
+          const res = await window.api?.pluginSdkReadClipboardImage?.(pluginId)
+          if (res?.ok && res.dataUrl) {
+            sensitiveSourcesRef.current.add('clipboardImage')
+          }
+          reply({
+            ok: Boolean(res?.ok),
+            dataUrl: res?.dataUrl ?? null,
+            width: res?.width,
+            height: res?.height,
+            error: res?.error
+          })
+        } catch {
+          reply({ ok: false, dataUrl: null, error: '读取剪贴板图片失败' })
+        }
+        return
+      }
+
+      if (action === 'captureRegion') {
+        try {
+          const res = await window.api?.pluginSdkCaptureRegion?.(pluginId)
+          if (res?.ok && res.dataUrl) {
+            sensitiveSourcesRef.current.add('capture')
+          }
+          reply({
+            ok: Boolean(res?.ok),
+            canceled: Boolean(res?.canceled),
+            dataUrl: res?.dataUrl,
+            width: res?.width,
+            height: res?.height,
+            error: res?.error
+          })
+        } catch {
+          reply({ ok: false, error: '截图选区失败' })
+        }
+        return
+      }
+
+      if (action === 'ocrImage') {
+        const dataUrl = typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
+        if (!dataUrl || dataUrl.length > 8 * 1024 * 1024) {
+          reply({ ok: false, text: '', lines: [], lineCount: 0, error: '图片无效或超过 8 MB 上限' })
+          return
+        }
+        const language: 'auto' | 'zh' | 'en' =
+          payload.language === 'zh' || payload.language === 'en' ? payload.language : 'auto'
+        try {
+          const res = await window.api?.pluginSdkOcrImage?.(pluginId, dataUrl, language)
+          reply({
+            ok: Boolean(res?.ok),
+            text: res?.text ?? '',
+            lines: Array.isArray(res?.lines) ? res.lines : [],
+            lineCount: typeof res?.lineCount === 'number' ? res.lineCount : 0,
+            engine: res?.engine,
+            error: res?.error
+          })
+        } catch {
+          reply({ ok: false, text: '', lines: [], lineCount: 0, error: '本地 OCR 识别失败' })
+        }
+        return
+      }
+
+      if (action === 'folderPick') {
+        try {
+          const res = await window.api?.pluginSdkPickFolder?.(pluginId)
+          if (res?.ok && res.scopeId) {
+            sensitiveSourcesRef.current.add('folder')
+          }
+          reply({
+            ok: Boolean(res?.ok),
+            canceled: Boolean(res?.canceled),
+            scopeId: res?.scopeId,
+            folderName: res?.folderName,
+            error: res?.error
+          })
+        } catch {
+          reply({ ok: false, error: '目录选择失败' })
+        }
+        return
+      }
+
+      if (action === 'folderSearch') {
+        const scopeId = typeof payload.scopeId === 'string' ? payload.scopeId : ''
+        try {
+          const res = await window.api?.pluginSdkSearchFolder?.(pluginId, scopeId, {
+            query: typeof payload.query === 'string' ? payload.query : undefined,
+            mode: payload.mode === 'content' ? 'content' : 'name',
+            extensions: Array.isArray(payload.extensions)
+              ? payload.extensions.map((x) => String(x ?? ''))
+              : undefined,
+            maxResults: typeof payload.maxResults === 'number' ? payload.maxResults : undefined
+          })
+          if (res?.ok) {
+            sensitiveSourcesRef.current.add('folder')
+          }
+          reply({
+            ok: Boolean(res?.ok),
+            folderName: res?.folderName,
+            items: Array.isArray(res?.items) ? res.items : [],
+            truncated: Boolean(res?.truncated),
+            scannedFiles: typeof res?.scannedFiles === 'number' ? res.scannedFiles : 0,
+            error: res?.error
+          })
+        } catch {
+          reply({ ok: false, items: [], truncated: false, scannedFiles: 0, error: '目录搜索失败' })
+        }
+        return
+      }
+
+      if (action === 'folderReadFile') {
+        const scopeId = typeof payload.scopeId === 'string' ? payload.scopeId : ''
+        const relativePath = typeof payload.relativePath === 'string' ? payload.relativePath : ''
+        const maxChars = typeof payload.maxChars === 'number' ? payload.maxChars : undefined
+        try {
+          const res = await window.api?.pluginSdkReadFolderFile?.(
+            pluginId,
+            scopeId,
+            relativePath,
+            maxChars
+          )
+          if (res?.ok) {
+            sensitiveSourcesRef.current.add('folder')
+          }
+          reply({
+            ok: Boolean(res?.ok),
+            relativePath: res?.relativePath,
+            content: res?.content,
+            truncated: res?.truncated,
+            size: res?.size,
+            error: res?.error
+          })
+        } catch {
+          reply({ ok: false, error: '文件读取失败' })
+        }
         return
       }
 
@@ -263,6 +450,33 @@ export function useOfflineAppBridge(
             // ignore storage limit
           }
         }
+        // Indirect exfiltration guard: when a plugin has read local folder/capture/clipboard image data
+        // and tries to send a prompt to a non-local remote AI endpoint, require explicit session confirmation.
+        if (
+          sensitiveSourcesRef.current.size > 0 &&
+          !sensitiveAiConfirmedRef.current &&
+          !isLoopbackAiEndpoint(cfg?.baseUrl || '')
+        ) {
+          if (!onRequestCapabilityConsent) {
+            reply({ ok: false, error: '检测到本地扩展已读取本机文件或截图数据，已拦截向远端 AI 发送' })
+            return
+          }
+          const sourceLabels: string[] = []
+          if (sensitiveSourcesRef.current.has('folder')) sourceLabels.push('本地目录文件')
+          if (sensitiveSourcesRef.current.has('capture')) sourceLabels.push('屏幕截图')
+          if (sensitiveSourcesRef.current.has('clipboardImage')) sourceLabels.push('剪贴板图片')
+          const preview = prompt.replace(/\s+/g, ' ').slice(0, 120)
+          const confirmed = await onRequestCapabilityConsent(
+            'sensitiveAi',
+            pluginName || pluginId,
+            `已接触来源：${sourceLabels.join('、')}\n提示词预览：「${preview}」`
+          )
+          if (!confirmed) {
+            reply({ ok: false, error: '用户取消了将本机数据摘要发往远端 AI 的请求' })
+            return
+          }
+          sensitiveAiConfirmedRef.current = true
+        }
         const sysPrompt =
           typeof payload.systemPrompt === 'string' && payload.systemPrompt.trim()
             ? payload.systemPrompt.trim().slice(0, 2000)
@@ -328,7 +542,18 @@ export function useOfflineAppBridge(
 
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [iframeRef, initialText, onCreateNoteWithText, onInsertToNote, onRequestAiConsent, onRuntimeError, onToast, pluginId, pluginName])
+  }, [
+    iframeRef,
+    initialText,
+    onCreateNoteWithText,
+    onInsertToNote,
+    onRequestAiConsent,
+    onRequestCapabilityConsent,
+    onRuntimeError,
+    onToast,
+    pluginId,
+    pluginName
+  ])
 
   return { theme }
 }

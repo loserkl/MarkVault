@@ -168,6 +168,7 @@ import {
   buildOfflineAppDocument,
   OFFLINE_AI_APP_CSP
 } from '../shared/ai/aiPluginRuntime'
+import { PluginSdkBridgeService } from './plugins/pluginSdkBridgeService'
 import { LOCAL_WEB_SCHEME, resolveLocalHtmlTargetInput } from './plugins/localHtmlProtocol'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
@@ -7268,6 +7269,168 @@ function registerIpcHandlers(): void {
       tags: note.tags.map((t) => t.name)
     }
   })
+  const pluginSdkBridge = new PluginSdkBridgeService()
+  const sdkBoundOwners = new Set<number>()
+  const bindSdkOwnerLifecycle = (sender: Electron.WebContents) => {
+    const ownerId = sender.id
+    if (sdkBoundOwners.has(ownerId)) return
+    sdkBoundOwners.add(ownerId)
+    sender.once('destroyed', () => {
+      sdkBoundOwners.delete(ownerId)
+      pluginSdkBridge.revokeOwner(ownerId)
+    })
+  }
+  handle('plugins:sdk-read-clipboard-image', async (e, pluginId: string) => {
+    bindSdkOwnerLifecycle(e.sender)
+    const rate = pluginSdkBridge.checkRate(e.sender.id, pluginId, 'readClipboardImage')
+    if (!rate.allowed) {
+      return { ok: false, dataUrl: null, error: '读取剪贴板图片过于频繁，请稍候再试' }
+    }
+    try {
+      const readRes = await readSystemClipboardImage()
+      if (readRes.status !== 'image' || readRes.img.isEmpty()) {
+        return { ok: true, dataUrl: null }
+      }
+      const img = readRes.img
+      const size = img.getSize()
+      const MAX_SDK_IMAGE_CHARS = 6 * 1024 * 1024
+      let dataUrl = `data:image/png;base64,${img.toPNG().toString('base64')}`
+      if (dataUrl.length > MAX_SDK_IMAGE_CHARS) {
+        dataUrl = `data:image/jpeg;base64,${img.toJPEG(88).toString('base64')}`
+      }
+      if (dataUrl.length > MAX_SDK_IMAGE_CHARS) {
+        const resized = img.resize({ width: Math.max(320, Math.round(size.width * 0.6)) })
+        dataUrl = `data:image/jpeg;base64,${resized.toJPEG(85).toString('base64')}`
+      }
+      if (dataUrl.length > MAX_SDK_IMAGE_CHARS) {
+        return { ok: false, dataUrl: null, error: '剪贴板图片体积超过 6 MB 上限' }
+      }
+      return { ok: true, dataUrl, width: size.width, height: size.height }
+    } catch {
+      return { ok: false, dataUrl: null, error: '读取剪贴板图片失败' }
+    }
+  })
+  handle('plugins:sdk-capture-region', async (e, pluginId: string) => {
+    bindSdkOwnerLifecycle(e.sender)
+    const rate = pluginSdkBridge.checkRate(e.sender.id, pluginId, 'captureRegion')
+    if (!rate.allowed) {
+      return { ok: false, error: '截图过于频繁，请稍候再试' }
+    }
+    return requireScreenshot().captureRegionForPluginSdk(e.sender)
+  })
+  handle(
+    'plugins:sdk-ocr-image',
+    async (
+      e,
+      pluginId: string,
+      dataUrl: string,
+      language: 'auto' | 'zh' | 'en' = 'auto'
+    ) => {
+      bindSdkOwnerLifecycle(e.sender)
+      const rate = pluginSdkBridge.checkRate(e.sender.id, pluginId, 'ocrImage')
+      if (!rate.allowed) {
+        return { ok: false, text: '', lines: [], lineCount: 0, error: 'OCR 识别过于频繁，请稍候再试' }
+      }
+      if (
+        typeof dataUrl !== 'string' ||
+        !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(dataUrl) ||
+        dataUrl.length > 8 * 1024 * 1024
+      ) {
+        return {
+          ok: false,
+          text: '',
+          lines: [],
+          lineCount: 0,
+          error: '仅支持 8 MB 以内的 PNG / JPEG 图片'
+        }
+      }
+      const safeLang: 'auto' | 'zh' | 'en' =
+        language === 'zh' || language === 'en' ? language : 'auto'
+      try {
+        const res = await runWindowJob(e.sender, recognizeImage(dataUrl, safeLang))
+        const text = typeof res?.text === 'string' ? res.text : ''
+        const lines = Array.isArray(res?.regions)
+          ? res.regions.map((r) => ({ text: r.text }))
+          : text
+            ? text.split(/\r?\n/).filter(Boolean).map((line) => ({ text: line }))
+            : []
+        return {
+          ok: true,
+          text,
+          lines,
+          lineCount: lines.length,
+          engine: process.platform === 'darwin' ? 'macOS Vision' : 'Windows OCR'
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          text: '',
+          lines: [],
+          lineCount: 0,
+          error: err instanceof Error ? err.message : '本地 OCR 识别失败'
+        }
+      }
+    }
+  )
+  handle('plugins:sdk-pick-folder', async (e, pluginId: string) => {
+    bindSdkOwnerLifecycle(e.sender)
+    const rate = pluginSdkBridge.checkRate(e.sender.id, pluginId, 'pickFolder')
+    if (!rate.allowed) {
+      return { ok: false, error: '选择目录操作过于频繁，请稍候再试' }
+    }
+    const parentWin = BrowserWindow.fromWebContents(e.sender) ?? mainWindow ?? undefined
+    const res = parentWin && !parentWin.isDestroyed()
+      ? await dialog.showOpenDialog(parentWin, {
+          title: '为 AI 扩展选择只读授权目录',
+          buttonLabel: '只读授权此目录',
+          properties: ['openDirectory']
+        })
+      : await dialog.showOpenDialog({
+          title: '为 AI 扩展选择只读授权目录',
+          buttonLabel: '只读授权此目录',
+          properties: ['openDirectory']
+        })
+    if (res.canceled || !res.filePaths?.[0]) {
+      return { ok: false, canceled: true }
+    }
+    return pluginSdkBridge.folders.registerScope(e.sender.id, pluginId, res.filePaths[0])
+  })
+  handle(
+    'plugins:sdk-search-folder',
+    async (
+      e,
+      pluginId: string,
+      scopeId: string,
+      options?: {
+        query?: string
+        mode?: 'name' | 'content'
+        extensions?: string[]
+        maxResults?: number
+      }
+    ) => {
+      bindSdkOwnerLifecycle(e.sender)
+      return pluginSdkBridge.folders.searchFolder(e.sender.id, pluginId, scopeId, options)
+    }
+  )
+  handle(
+    'plugins:sdk-read-folder-file',
+    async (
+      e,
+      pluginId: string,
+      scopeId: string,
+      relativePath: string,
+      maxChars?: number
+    ) => {
+      bindSdkOwnerLifecycle(e.sender)
+      return pluginSdkBridge.folders.readFolderFile(
+        e.sender.id,
+        pluginId,
+        scopeId,
+        relativePath,
+        maxChars
+      )
+    }
+  )
   handle('plugins:stage-offline-preview', (_e, htmlSource: string) => {
     const html = typeof htmlSource === 'string' ? htmlSource.slice(0, 320 * 1024) : ''
     const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`

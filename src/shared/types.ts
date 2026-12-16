@@ -1115,6 +1115,68 @@ export interface PluginSdkSearchHit {
   updatedAt: number
 }
 
+export interface PluginSdkClipboardImageResult {
+  ok: boolean
+  dataUrl: string | null
+  width?: number
+  height?: number
+  error?: string
+}
+
+export interface PluginSdkCaptureResult {
+  ok: boolean
+  canceled?: boolean
+  dataUrl?: string
+  width?: number
+  height?: number
+  error?: string
+}
+
+export interface PluginSdkOcrResult {
+  ok: boolean
+  text: string
+  lines: Array<{ text: string }>
+  lineCount: number
+  engine?: string
+  error?: string
+}
+
+export interface PluginSdkFolderPickResult {
+  ok: boolean
+  canceled?: boolean
+  scopeId?: string
+  folderName?: string
+  error?: string
+}
+
+export interface PluginSdkFolderSearchMatch {
+  relativePath: string
+  name: string
+  size: number
+  ext: string
+  modifiedAt: number
+  line?: number
+  snippet?: string
+}
+
+export interface PluginSdkFolderSearchResult {
+  ok: boolean
+  folderName?: string
+  items: PluginSdkFolderSearchMatch[]
+  truncated: boolean
+  scannedFiles: number
+  error?: string
+}
+
+export interface PluginSdkFolderReadResult {
+  ok: boolean
+  relativePath?: string
+  content?: string
+  truncated?: boolean
+  size?: number
+  error?: string
+}
+
 export type LocalHtmlTargetResolution =
   | {
       ok: true

@@ -15,7 +15,8 @@ import {
   screen,
   shell,
   systemPreferences,
-  webContents
+  webContents,
+  type WebContents
 } from 'electron'
 import type {
   CaptureCompleteInput,
@@ -26,6 +27,7 @@ import type {
   MemoryReleaseMode,
   PinnedScreenshotDetail,
   PinnedScreenshotSummary,
+  PluginSdkCaptureResult,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotHistoryItem,
@@ -110,6 +112,8 @@ interface ActiveCaptureSession {
   windowDetection: AbortController
   windows: CaptureDetectedWindow[]
   win: BrowserWindow
+  sdkCallback?: (result: PluginSdkCaptureResult) => void
+  sdkCallerWebContents?: WebContents | null
 }
 
 export interface ScreenshotServiceDeps {
@@ -1334,6 +1338,14 @@ export class ScreenshotService {
           const mainWin = this.deps.getMainWindow()
           if (mainWin && !mainWin.isDestroyed()) mainWin.show()
         }
+        if (cur.sdkCallback) {
+          const caller = cur.sdkCallerWebContents
+          if (caller && !caller.isDestroyed()) {
+            const callerWin = BrowserWindow.fromWebContents(caller)
+            if (callerWin && !callerWin.isDestroyed()) callerWin.focus()
+          }
+          cur.sdkCallback({ ok: false, canceled: true })
+        }
       }
     })
 
@@ -1518,6 +1530,38 @@ export class ScreenshotService {
       return { buffer: cur.memoryBuffer, mime: cur.imageMime }
     }
     return null
+  }
+
+  async captureRegionForPluginSdk(callerWebContents?: WebContents | null): Promise<PluginSdkCaptureResult> {
+    if (this.destroyed) {
+      return { ok: false, error: '截图服务已关闭' }
+    }
+    if (this.activeCapture || this.capturing) {
+      return { ok: false, error: '当前已有截图会话进行中，请先完成或按 Esc 取消' }
+    }
+    return new Promise<PluginSdkCaptureResult>((resolve) => {
+      let settled = false
+      const finish = (result: PluginSdkCaptureResult) => {
+        if (settled) return
+        settled = true
+        resolve(result)
+      }
+      void this.startInteractiveCapture({ hideMain: false, restoreMainAfter: false })
+        .then((res) => {
+          if (!res.started || !this.activeCapture) {
+            finish({ ok: false, error: res.error || '未能启动截图选区' })
+            return
+          }
+          this.activeCapture.sdkCallback = finish
+          this.activeCapture.sdkCallerWebContents = callerWebContents ?? null
+        })
+        .catch((err) => {
+          finish({
+            ok: false,
+            error: err instanceof Error ? err.message : '启动截图选区失败'
+          })
+        })
+    })
   }
 
   /**
@@ -1914,6 +1958,14 @@ export class ScreenshotService {
         mainWin.show()
       }
     }
+    if (cur.sdkCallback) {
+      const caller = cur.sdkCallerWebContents
+      if (caller && !caller.isDestroyed()) {
+        const callerWin = BrowserWindow.fromWebContents(caller)
+        if (callerWin && !callerWin.isDestroyed()) callerWin.focus()
+      }
+      cur.sdkCallback({ ok: false, canceled: true })
+    }
     return true
   }
 
@@ -1925,6 +1977,8 @@ export class ScreenshotService {
     const windowBounds = cur.win.isDestroyed() ? cur.windowBounds : cur.win.getBounds()
     const restoreMainWindow = cur.restoreMainWindow
     const restoreWidget = cur.restoreWidget
+    const sdkCallback = cur.sdkCallback
+    const sdkCaller = cur.sdkCallerWebContents
     this.unregisterCaptureEscShortcut()
     if (cur.fallbackShowTimer) {
       clearTimeout(cur.fallbackShowTimer)
@@ -1945,7 +1999,48 @@ export class ScreenshotService {
       input.dataUrl.length > 32 * 1024 * 1024
     ) {
       if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+      if (sdkCallback) {
+        if (sdkCaller && !sdkCaller.isDestroyed()) {
+          const callerWin = BrowserWindow.fromWebContents(sdkCaller)
+          if (callerWin && !callerWin.isDestroyed()) callerWin.focus()
+        }
+        sdkCallback({ ok: false, error: '截图数据无效或体积过大' })
+      }
       return { ok: false, action: input.action, error: '截图数据无效或体积过大' }
+    }
+
+    if (sdkCallback) {
+      let safeDataUrl = input.dataUrl
+      const MAX_SDK_IMAGE_CHARS = 6 * 1024 * 1024
+      if (safeDataUrl.length > MAX_SDK_IMAGE_CHARS) {
+        try {
+          const img = nativeImage.createFromBuffer(dataUrlToBuffer(safeDataUrl))
+          if (!img.isEmpty()) {
+            const jpg = img.toJPEG(88)
+            const jpgUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`
+            if (jpgUrl.length <= MAX_SDK_IMAGE_CHARS) {
+              safeDataUrl = jpgUrl
+            } else {
+              const sz = img.getSize()
+              const resized = img.resize({ width: Math.max(320, Math.round(sz.width * 0.6)) })
+              safeDataUrl = `data:image/jpeg;base64,${resized.toJPEG(85).toString('base64')}`
+            }
+          }
+        } catch {
+          // fall back to clipped error below if image conversion fails
+        }
+      }
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+      if (sdkCaller && !sdkCaller.isDestroyed()) {
+        const callerWin = BrowserWindow.fromWebContents(sdkCaller)
+        if (callerWin && !callerWin.isDestroyed()) callerWin.focus()
+      }
+      if (safeDataUrl.length > MAX_SDK_IMAGE_CHARS) {
+        sdkCallback({ ok: false, error: '截图体积超过 6 MB 上限，请缩小框选区域后重试' })
+      } else {
+        sdkCallback({ ok: true, dataUrl: safeDataUrl, width: logicalW, height: logicalH })
+      }
+      return { ok: true, action: input.action }
     }
     const createdAt = Date.now()
     const histId = `shot-${createdAt.toString(36)}-${++this.seq}`

@@ -142,6 +142,7 @@ import { AiMarkdownRenderer } from './ai/AiMarkdownRenderer'
 import { AiDiffViewer } from './ai/AiDiffViewer'
 import { AiModelSwitcher } from './ai/AiModelSwitcher'
 import { AiHistoryList } from './ai/AiHistoryList'
+import { formatCompactRelativeTime } from '../utils/format'
 
 export interface AiSelectionContext {
   id: number
@@ -2801,52 +2802,58 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       <div className={isWide ? 'max-w-3xl mx-auto space-y-6 min-h-full flex flex-col' : 'space-y-5 min-h-full flex flex-col'}>
         {messages.length === 0 ? (
           isConfigured ? (
-            <div className="my-auto py-6 space-y-5 mv-view-enter">
-              <div className="text-center space-y-2 px-2">
-                <div className="w-10 h-10 mx-auto rounded-xl bg-subtle/80 flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-primary" strokeWidth={1.75} />
+            <div className={`${isWide ? 'my-auto py-6 space-y-5' : 'pt-4 pb-2 space-y-4'} mv-view-enter`}>
+              <div className="text-center space-y-1.5 px-2">
+                <div className="w-9 h-9 mx-auto rounded-xl border border-hairline bg-window shadow-xs flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
                 </div>
-                <div className="text-callout font-semibold tracking-[-0.01em] text-primary">
+                <div className="text-callout font-semibold tracking-[-0.01em] text-primary pt-0.5">
                   有什么可以帮你？
                 </div>
                 <p className="text-caption text-tertiary leading-relaxed">
-                  拖入笔记、粘贴截图，或敲 / 指令 · @ 引用
+                  拖入笔记、粘贴截图，或输入 / 指令 · @ 引用
                 </p>
               </div>
 
-              {/* Codex-style calm matte action rows */}
-              <div className="space-y-1.5">
-                {QUICK_RECIPES.filter((r) =>
-                  ['polish', 'summary', 'mermaid', 'tasks'].includes(r.id)
-                ).map((recipe) => {
-                  const Icon = recipe.icon
-                  return (
-                    <button
-                      key={recipe.id}
-                      type="button"
-                      data-composite-row
-                      disabled={isNoteLocked}
-                      title={previewForTask(recipe.taskKind)?.badge.label}
-                      onClick={() => handleRecipeClick(recipe)}
-                      className="group mv-codex-starter w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-left disabled:opacity-50"
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                        <span className="text-footnote font-medium text-primary truncate">
-                          {recipe.label}
-                        </span>
-                        <span className="text-caption text-tertiary truncate">
-                          {recipe.subtitle}
-                        </span>
-                      </span>
-                      <ArrowUpRight
-                        className="w-3.5 h-3.5 text-tertiary opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
-                        strokeWidth={1.75}
-                      />
-                    </button>
-                  )
-                })}
-                <div className="flex justify-center pt-1">
+              {/* 2×2 tactile quick-action card grid */}
+              <div className="space-y-2">
+                <div className={`grid grid-cols-2 ${isWide ? 'gap-2.5' : 'gap-2'}`}>
+                  {QUICK_RECIPES.filter((r) =>
+                    ['polish', 'summary', 'mermaid', 'tasks'].includes(r.id)
+                  ).map((recipe) => {
+                    const Icon = recipe.icon
+                    return (
+                      <button
+                        key={recipe.id}
+                        type="button"
+                        data-composite-row
+                        disabled={isNoteLocked}
+                        title={previewForTask(recipe.taskKind)?.badge.label}
+                        onClick={() => handleRecipeClick(recipe)}
+                        className="group mv-codex-starter rounded-xl p-2.5 text-left flex flex-col gap-1.5 min-w-0 disabled:opacity-50"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="w-6 h-6 rounded-lg bg-subtle/80 border border-hairline flex items-center justify-center shrink-0">
+                            <Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                          </span>
+                          <ArrowUpRight
+                            className="hidden group-hover:block w-3 h-3 text-tertiary shrink-0"
+                            strokeWidth={1.75}
+                          />
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-caption font-semibold text-primary truncate leading-tight">
+                            {recipe.label}
+                          </div>
+                          <div className="text-micro text-tertiary truncate">
+                            {recipe.subtitle}
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="flex justify-center pt-0.5">
                   <Button
                     type="button"
                     size="xs"
@@ -2997,6 +3004,49 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     ))}
                   </div>
                 )}
+                  </div>
+                </div>
+              )}
+
+              {!isWide && recentThreads.length > 0 && (
+                <div className="pt-3 border-t border-hairline space-y-1">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-micro font-medium text-tertiary">最近对话</span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="plain"
+                      onClick={() => {
+                        setHistoryOpen(true)
+                        void refreshConversations()
+                      }}
+                    >
+                      全部 ({conversations.length || recentThreads.length})
+                    </Button>
+                  </div>
+                  <div className="space-y-0.5">
+                    {recentThreads.slice(0, 4).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-composite-row
+                        onClick={() => void handleSelectConversation(item.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setThreadStripMenu({ item, point: { x: e.clientX, y: e.clientY } })
+                        }}
+                        title={`${item.title} · ${item.messageCount} 条（右键更多操作）`}
+                        className="group w-full h-8 px-2 rounded-lg hover:bg-subtle/70 flex items-center justify-between gap-2 text-left transition-colors"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-caption text-secondary group-hover:text-primary">
+                          {item.title}
+                        </span>
+                        <span className="shrink-0 text-micro text-tertiary tabular-nums">
+                          {formatCompactRelativeTime(item.updatedAt)}
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -3730,7 +3780,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
         {/* Floating Codex Composer Card: Context Pills + Textarea + Minimal Tool Strip */}
         <div
-          className={`rounded-xl px-3.5 pt-3 pb-2.5 space-y-2 ${
+          className={`rounded-xl px-3 pt-2.5 pb-2 space-y-2 ${
             isDragOverNote
               ? 'bg-accent-soft/20 border border-accent ring-2 ring-accent/20'
               : 'mv-codex-composer'
@@ -3759,7 +3809,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               )}
               {note &&
                 (includeNoteContext ? (
-                  <span className="inline-flex items-center gap-1 max-w-[220px] rounded-md border border-separator bg-sidebar/70 px-1.5 py-0.5 text-caption text-primary">
+                  <span className="inline-flex items-center gap-1 max-w-[220px] rounded-md border border-hairline bg-subtle/70 px-1.5 py-0.5 text-caption text-primary">
                     <FileText className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
                     <span className="truncate">{note.title || '当前笔记'}</span>
                     <button
@@ -4028,7 +4078,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         {/* Whisper-quiet compact disclosure line (full detail on hover) */}
         <div
           data-testid={isWide ? undefined : 'ai-presend-disclosure'}
-          className="px-1 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums"
+          className="px-1 flex items-center justify-between gap-2 text-micro text-tertiary tabular-nums"
           title={preSendPreview}
         >
           <span className="min-w-0 truncate">
@@ -4050,7 +4100,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     : '自由对话'}
             </span>
           </span>
-          <span className="max-w-[56%] shrink-0 truncate whitespace-nowrap text-tertiary" title={endpointBadge.label}>
+          <span className="max-w-[52%] shrink-0 truncate whitespace-nowrap text-tertiary" title={endpointBadge.label}>
             {endpointBadge.label}
           </span>
         </div>
@@ -4137,9 +4187,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           </div>
         </div>
 
-        {/* Persistent Active Conversations Strip */}
-        {!historyOpen && (liveThread || recentThreads.length > 0) && (
-          <div className="h-9 px-2.5 border-b border-hairline bg-window flex items-center gap-1.5 shrink-0">
+        {/* Compact Active Conversations Strip (shown only when actively chatting) */}
+        {!historyOpen && (messages.length > 0 || Boolean(streamingReqId)) && (liveThread || recentThreads.length > 0) && (
+          <div className="h-8 px-2.5 border-b border-hairline bg-subtle/40 flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               data-composite-row
@@ -4157,7 +4207,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 <button
                   type="button"
                   data-composite-row
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-subtle text-primary font-medium text-caption shrink-0 max-w-[140px]"
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-elevated border border-separator/80 shadow-xs text-primary font-medium text-caption shrink-0 max-w-[140px]"
                   title={liveThread.title}
                 >
                   <span
@@ -4186,10 +4236,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       setThreadStripMenu({ item, point: { x: e.clientX, y: e.clientY } })
                     }}
                     title={`${item.title} · ${item.messageCount} 条（右键更多操作）`}
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-caption shrink-0 max-w-[140px] transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-caption shrink-0 max-w-[140px] transition-colors ${
                       isActive
-                        ? 'bg-subtle text-primary font-medium'
-                        : 'text-secondary hover:bg-subtle/60 hover:text-primary'
+                        ? 'bg-elevated border-separator/80 shadow-xs text-primary font-medium'
+                        : 'border-transparent text-secondary hover:bg-subtle/60 hover:text-primary'
                     }`}
                   >
                     {(isLiveStreaming || isActive) && (
@@ -4205,9 +4255,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 )
               })}
             </div>
-            <IconButton size="xs" label="新建线程" onClick={handleNewChat}>
-              <Plus className="w-3 h-3" strokeWidth={1.75} />
-            </IconButton>
           </div>
         )}
 
