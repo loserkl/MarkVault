@@ -470,14 +470,14 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
           <div className="divide-y divide-hairline">
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-body font-medium text-primary">仅使用本机模型</div>
+                <div className="text-body font-medium text-primary">仅使用本地模型</div>
                 <div className="text-caption text-tertiary">
-                  拦截所有远端 API，仅保留本机与局域网服务
+                  只连接这台电脑或局域网中的模型
                 </div>
               </div>
               <Switch
                 checked={features.localOnly}
-                aria-label="仅使用本机模型"
+                aria-label="仅使用本地模型"
                 onChange={(checked) => void patchFeatures({ localOnly: checked })}
               />
             </div>

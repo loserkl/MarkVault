@@ -524,7 +524,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                 }
                 onClick={toggleRunning}
               >
-                {running ? '暂停' : '开始专注'}
+                {running ? '暂停' : mode === 'pomodoro' ? `开始${PHASE_PRESETS[phase].label}` : '开始计时'}
               </Button>
               <Button
                 size="md"

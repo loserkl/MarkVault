@@ -3898,6 +3898,7 @@ export default function App() {
                   onAiDailyReview={() => void handleAiDailySummary('review')}
                   onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
                   onOpenPlugin={handleLaunchPluginFromHub}
+                  onEditPlugin={(id) => void window.api.openPluginWindow('center', { initialText: `__ai_builder_edit__:${id}` })}
                   onOpenAiBuilder={(threadId) =>
                     void window.api.openPluginWindow('center', {
                       initialText: threadId ? `__ai_builder_thread__:${threadId}` : '__ai_builder__'
@@ -4070,14 +4071,14 @@ export default function App() {
           folderNameById={folderNameById}
           commands={paletteCommands}
           onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
-          onAskAi={(question) =>
+          onAskAi={aiConfigured ? (question) =>
             handleDispatchExternalAi({
               prompt: question,
               label: `问知识库：${question.slice(0, 24)}`,
               enableKb: true,
               capabilityId: 'kb.ask'
             })
-          }
+          : undefined}
           onSelectNote={(id, newTab) => {
             if (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts') {
               setSelection({ type: 'tree' })

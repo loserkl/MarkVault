@@ -1712,8 +1712,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   }}
                   placeholder={
                     draft
-                      ? `继续提修改要求（支持 ${pasteShortcut} 粘贴参考图），例如：增加筛选列、优化排版…`
-                      : `描述你想做的工具（支持 ${pasteShortcut} 粘贴参考图），例如：表格汇总、SQL 格式化…`
+                      ? '想改哪里？例如：按金额排序'
+                      : '你想做什么工具？例如：把每月的报销表按部门汇总'
                   }
                   className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed select-text"
                 />

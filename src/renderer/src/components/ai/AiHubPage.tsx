@@ -1019,6 +1019,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 e.preventDefault()
                 const q = quickPrompt.trim()
                 if (!q) return
+                if (!configured) {
+                  onOpenAiSettings()
+                  return
+                }
                 setQuickPrompt('')
                 onAskMyNotes(q)
               }}
@@ -1031,8 +1035,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 onChange={(e) => setQuickPrompt(e.target.value)}
                 placeholder={
                   configured
-                    ? '向笔记提问，按回车直接检索对话…'
-                    : '请先在「设置」中配置模型…'
+                    ? '问问我的笔记，例如：上周有哪些待办？'
+                    : '想从笔记里查什么？'
                 }
                 aria-label="向笔记提问"
                 className="min-w-48 flex-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
@@ -1043,10 +1047,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     type="submit"
                     size="xs"
                     variant="primary"
-                    className="mv-codex-send-btn"
-                    aria-label="发送提问"
+                    className={configured ? 'mv-codex-send-btn' : undefined}
+                    aria-label={configured ? '发送提问' : '配置模型'}
                   >
-                    <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
+                    {configured ? <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} /> : '配置模型'}
                   </Button>
                 ) : (
                   <>
@@ -1634,19 +1638,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   <div className="divide-y divide-hairline">
                     <div className="py-2.5 first:pt-0 flex items-center justify-between gap-3">
                       <div>
-                        <div className="text-caption font-medium text-primary">仅使用本机模型</div>
-                        <div className="text-micro text-tertiary">拦截所有远端 API 请求</div>
+                        <div className="text-caption font-medium text-primary">仅使用本地模型</div>
+                        <div className="text-micro text-tertiary">只连接这台电脑或局域网中的模型</div>
                       </div>
                       <Switch
                         checked={Boolean(aiConfig?.features?.localOnly)}
-                        ariaLabel="仅使用本机模型"
+                        ariaLabel="仅使用本地模型"
                         onChange={(v) => void handleTogglePrivacyFlag('localOnly', v)}
                       />
                     </div>
                     <div className="py-2.5 flex items-center justify-between gap-3">
                       <div>
                         <div className="text-caption font-medium text-primary">发送前自动脱敏</div>
-                        <div className="text-micro text-tertiary">自动遮蔽 Key / 令牌 / 口令</div>
+                        <div className="text-micro text-tertiary">隐藏文本中识别到的密钥和密码</div>
                       </div>
                       <Switch
                         checked={aiConfig?.features?.redactSensitive !== false}

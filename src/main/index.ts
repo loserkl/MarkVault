@@ -1201,6 +1201,12 @@ function isWebToolPlugin(pluginId: string): boolean {
   return manifest?.kind === 'web-tool' && !manifest.aiAppGenerated
 }
 
+function getPluginPreloadKind(pluginId: string): string | undefined {
+  if (pluginId === WARM_STANDBY_PLUGIN_ID || pluginId === '__plugin-center__') return undefined
+  const manifest = pluginStore?.getPluginManifest(pluginId)
+  return manifest?.kind === 'web-tool' && manifest.aiAppGenerated ? 'offline-app' : manifest?.kind
+}
+
 function isWebToolEntry(entry: StandalonePluginWindowEntry): boolean {
   return Boolean(entry.webToolView) || isWebToolPlugin(entry.pluginId)
 }
@@ -1879,10 +1885,7 @@ function createStandalonePluginEntry(
   })
 
   const target = new URL(getRendererEntryBaseUrl())
-  const pluginKind =
-    pluginId !== WARM_STANDBY_PLUGIN_ID && pluginId !== '__plugin-center__'
-      ? pluginStore?.getPluginManifest(pluginId)?.kind
-      : undefined
+  const pluginKind = getPluginPreloadKind(pluginId)
   const params = new URLSearchParams({
     id: pluginId,
     title: label,
@@ -2001,10 +2004,7 @@ function prewarmPluginOnIntent(id: string): void {
     // private chunk there would keep it parsed after its owner was disabled.
     if (pluginRuntimeRegistry.hasRuntime(normalized)) return
     if (standby.standbyMounted && !standby.win.webContents.isLoading()) {
-      const kind =
-        normalized === '__plugin-center__'
-          ? undefined
-          : pluginStore?.getPluginManifest(normalized)?.kind
+      const kind = getPluginPreloadKind(normalized)
       standby.win.webContents.send('plugin-window:prewarm-chunk', normalized, kind ?? null)
     }
     return
@@ -2266,14 +2266,10 @@ function openStandalonePluginWindow(
     return true
   }
 
-  // Instant first-open path: claim pre-warmed standby shell only after StandalonePluginHost has mounted IPC listeners
+  // A click can follow pointer-down before the spare renderer has even loaded.
+  // Claim it now so the same launch never starts two renderers.
   const standby = standalonePluginWindows.get(WARM_STANDBY_PLUGIN_ID)
-  if (
-    standby &&
-    standby.standbyMounted &&
-    !standby.win.isDestroyed() &&
-    !standby.win.webContents.isLoading()
-  ) {
+  if (standby && !standby.win.isDestroyed()) {
     clearStandalonePluginIdleTimer(standby)
     clearWebToolIdleTimer(standby)
     standalonePluginWindows.delete(WARM_STANDBY_PLUGIN_ID)
@@ -2281,7 +2277,7 @@ function openStandalonePluginWindow(
     standby.label = resolveStandalonePluginLabel(pluginId)
     standby.openedFromBackground = openedFromBackground
     standby.hidden = false
-    standby.revealRevision++
+    if (standby.standbyMounted) standby.revealRevision++
     standby.contentPainted = false
     standby.revealed = false
     standby.pendingEditPayload = options?.editPayload ?? null
@@ -2295,12 +2291,15 @@ function openStandalonePluginWindow(
     standby.win.setBounds(bounds, false)
     standby.win.setTitle(`${standby.label} — MarkVault`)
     standby.win.webContents.setBackgroundThrottling(false)
-    sendPluginNoteAvailabilityToEntry(standby)
-    deliverStandalonePluginInitialText(standby)
-    deliverStandalonePluginHandoff(standby)
-    // Atomic switch + revealRevision so StandalonePluginHost renders once and never fires a discarded rev=0 paint signal
-    standby.win.webContents.send('plugin-window:switch', pluginId, standby.revealRevision)
-    deliverStandalonePluginEdit(standby)
+    // Before get-init-state, leave all one-shot input on the entry. The renderer
+    // receives the claimed ID, visibility, revision and input in that snapshot.
+    if (standby.standbyMounted) {
+      sendPluginNoteAvailabilityToEntry(standby)
+      deliverStandalonePluginInitialText(standby)
+      deliverStandalonePluginHandoff(standby)
+      standby.win.webContents.send('plugin-window:switch', pluginId, standby.revealRevision)
+      deliverStandalonePluginEdit(standby)
+    }
     revealStandalonePluginWindowIfReady(standby)
     setImmediate(() => recordPluginOpen(pluginId))
     scheduleStandbyShellReplenish(600)

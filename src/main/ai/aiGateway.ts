@@ -172,7 +172,7 @@ export function resolveAiTarget(params: {
   const apiKey = params.getDecryptedKey(targetProfile?.id)
 
   if (config.features?.localOnly && !isLocal) {
-    throw new Error('已开启「仅使用本机模型」隐私模式，已拦截远端 AI 请求。请切换到本地 Ollama 或在设置中关闭此限制。')
+    throw new Error('已开启「仅使用本地模型」隐私模式，已拦截远端 AI 请求。请切换到本地 Ollama 或在设置中关闭此限制。')
   }
 
   if (!allowKeyless && !apiKey) {

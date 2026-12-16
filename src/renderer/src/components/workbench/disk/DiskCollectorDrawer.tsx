@@ -6,6 +6,7 @@ import { Button, IconButton } from '../../../ui'
 interface DiskCollectorDrawerProps {
   items: DiskStagedItem[]
   metric: DiskSizeMetric
+  trashLabel: string
   busy: boolean
   onRemoveItem: (path: string) => void
   onClear: () => void
@@ -16,6 +17,7 @@ interface DiskCollectorDrawerProps {
 export const DiskCollectorDrawer: React.FC<DiskCollectorDrawerProps> = ({
   items,
   metric,
+  trashLabel,
   busy,
   onRemoveItem,
   onClear,
@@ -87,7 +89,7 @@ export const DiskCollectorDrawer: React.FC<DiskCollectorDrawerProps> = ({
               {items.length}
             </span>
             <span>清理篮待处理</span>
-            <span className="text-secondary tabular-nums">· 预计释放 {formatBytes(totalBytes)}</span>
+            <span className="text-secondary tabular-nums">· 共 {formatBytes(totalBytes)}</span>
             {expanded ? (
               <ChevronDown className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />
             ) : (
@@ -115,7 +117,7 @@ export const DiskCollectorDrawer: React.FC<DiskCollectorDrawerProps> = ({
             disabled={busy}
             onClick={onTrashAll}
           >
-            移至废纸篓
+            移至{trashLabel}
           </Button>
         </div>
       </div>

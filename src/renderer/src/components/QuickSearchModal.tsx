@@ -335,7 +335,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       const value = parsed.folder?.toLocaleLowerCase() ?? cmdQuery
       for (const folder of folders.filter((item) => item.name.toLocaleLowerCase().includes(value))) result.push({ kind: 'folder', key: `folder-${folder.id}`, folder, group: '文件夹' })
     }
-    if (!result.length && onCreateNoteWithTitle && !hasFilters && noteSearch && parsed.text && currentSearch && !currentSearch.failed) {
+    if (!result.some((item) => item.kind !== 'ask-ai') && onCreateNoteWithTitle && !hasFilters && noteSearch && parsed.text && currentSearch && !currentSearch.failed) {
       result.push({ kind: 'create', key: 'create', title: parsed.text, group: '新建' })
     }
     return result

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -29,6 +29,7 @@ import {
 import {
   buildDiskReportMarkdown,
   dedupeStagedPaths,
+  matchRemovedDiskPaths,
   DISK_CATEGORY_META,
   formatBytes,
   formatPercent,
@@ -55,14 +56,17 @@ import {
   DropdownSelect,
   EmptyState,
   FilterChip,
+  hasOpenPortalMenu,
   IconButton,
   MenuItem,
   MenuSeparator,
   PortalMenu,
   SearchField,
   SegmentedControl,
+  StandalonePluginContext,
   useConfirm
 } from '../../ui'
+import { isConfirmDialogOpen } from '../../hooks/useHotkeys'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
 import { SplitPane } from './SplitPane'
@@ -159,6 +163,8 @@ function truncateMiddle(text: string, maxLen = 68): string {
 
 export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const confirm = useConfirm()
+  const visible = useContext(StandalonePluginContext)?.visible ?? true
+  const { onToast } = tool
   const isMac = tool.isMac ?? true
 
   const [isDark, setIsDark] = useState(() =>
@@ -178,6 +184,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const [quickLocations, setQuickLocations] = useState<DiskQuickLocation[]>([])
   const [recentScans, setRecentScans] = useState<RecentDiskScan[]>(() => readRecentScans())
   const [loadingMeta, setLoadingMeta] = useState(true)
+  const [overviewRevision, setOverviewRevision] = useState(0)
+  const refreshOverview = useCallback(() => setOverviewRevision((revision) => revision + 1), [])
 
   const [scanning, setScanning] = useState(false)
   const [scanningPath, setScanningPath] = useState<string>('')
@@ -191,10 +199,11 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const [metric, setMetric] = useState<DiskSizeMetric>('logical')
   const [hoveredPath, setHoveredPath] = useState<string | null>(null)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
-  const [checkedPaths, setCheckedPaths] = useState<Set<string>>(() => new Set())
+  const [checkedItems, setCheckedItems] = useState<Map<string, DiskStagedItem>>(() => new Map())
   const [stagedItems, setStagedItems] = useState<DiskStagedItem[]>([])
   const [deleting, setDeleting] = useState(false)
-  const [reclaimedBytes, setReclaimedBytes] = useState(0)
+  const [removedSize, setRemovedSize] = useState({ size: 0, diskSize: 0 })
+  const removedBytes = getNodeSize(removedSize, metric)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
@@ -243,25 +252,24 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
     [homeDir, inferPlatform, vaultDir]
   )
 
-  const loadOverviewMeta = useCallback(async () => {
+  useEffect(() => {
+    if (!visible) return
+    let current = true
     setLoadingMeta(true)
-    try {
-      const [vols, locs] = await Promise.all([
-        window.api.diskListVolumes(),
-        window.api.diskListQuickLocations()
-      ])
+    void Promise.all([
+      window.api.diskListVolumes(),
+      window.api.diskListQuickLocations()
+    ]).then(([vols, locs]) => {
+      if (!current) return
       setVolumes(vols)
       setQuickLocations(locs)
-    } catch (err) {
-      tool.onToast(err instanceof Error ? err.message : '读取磁盘信息失败', 'error')
-    } finally {
-      setLoadingMeta(false)
-    }
-  }, [tool])
-
-  useEffect(() => {
-    void loadOverviewMeta()
-  }, [loadOverviewMeta])
+    }).catch((err) => {
+      if (current) onToast(err instanceof Error ? err.message : '读取磁盘信息失败', 'error')
+    }).finally(() => {
+      if (current) setLoadingMeta(false)
+    })
+    return () => { current = false }
+  }, [visible, overviewRevision, onToast])
 
   useEffect(() => {
     const off = window.api.onDiskScanProgress((next) => {
@@ -277,23 +285,22 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
 
   const startScan = useCallback(
     async (targetPath: string) => {
-      const clean = targetPath.trim()
-      if (!clean) return
+      if (!targetPath.trim()) return
       const seq = ++scanSeqRef.current
       setScreen('workspace')
       setScanning(true)
-      setScanningPath(clean)
+      setScanningPath(targetPath)
       setProgress(null)
       setScanError(null)
       setSkippedBannerDismissed(false)
       setHoveredPath(null)
       setSelectedPath(null)
-      setCheckedPaths(new Set())
+      setCheckedItems(new Map())
       setCategoryFilter(null)
       setListLimit(LIST_PAGE_STEP)
 
       try {
-        const result = await window.api.diskScanDirectory(clean)
+        const result = await window.api.diskScanDirectory(targetPath)
         if (scanSeqRef.current !== seq) return
         setScanning(false)
         setProgress(null)
@@ -370,7 +377,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
       setNavIndex(truncated.length - 1)
       setHoveredPath(null)
       setSelectedPath(null)
-      setCheckedPaths(new Set())
+      setCheckedItems(new Map())
       setListLimit(LIST_PAGE_STEP)
     },
     [activeFocusPath, navHistory, navIndex, scanResult]
@@ -381,7 +388,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
     setNavIndex((i) => i - 1)
     setHoveredPath(null)
     setSelectedPath(null)
-    setCheckedPaths(new Set())
+    setCheckedItems(new Map())
     setListLimit(LIST_PAGE_STEP)
   }, [canGoBack])
 
@@ -390,7 +397,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
     setNavIndex((i) => i + 1)
     setHoveredPath(null)
     setSelectedPath(null)
-    setCheckedPaths(new Set())
+    setCheckedItems(new Map())
     setListLimit(LIST_PAGE_STEP)
   }, [canGoForward])
 
@@ -469,8 +476,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
             : `永久删除 ${deduped.length} 项？`,
         message:
           mode === 'trash'
-            ? `将把以下项目移至系统${trashWord}（可随时在${trashWord}中恢复），预计释放 ${formatBytes(expectedBytes)}：\n\n${previewLines.join('\n')}`
-            : `⚠️ 警告：彻底删除不可恢复，文件不会进入${trashWord}！\n预计立即释放 ${formatBytes(expectedBytes)}：\n\n${previewLines.join('\n')}`,
+            ? `将把以下项目（共 ${formatBytes(expectedBytes)}）移至${trashWord}。清空${trashWord}后才会释放空间：\n\n${previewLines.join('\n')}`
+            : `这些项目共 ${formatBytes(expectedBytes)}，删除后无法从${trashWord}恢复：\n\n${previewLines.join('\n')}`,
         confirmText: mode === 'trash' ? `移至${trashWord}` : '永久删除',
         cancelText: '取消',
         destructive: mode === 'permanent'
@@ -486,21 +493,20 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         const deletedOk = new Set(res.results.filter((r) => r.ok).map((r) => r.path))
         if (deletedOk.size > 0) {
           setScanResult((prev) => (prev ? pruneDeletedPathsFromScan(prev, deletedOk) : prev))
-          setStagedItems((prev) => prev.filter((item) => !deletedOk.has(item.path)))
-          setCheckedPaths((prev) => {
-            const next = new Set(prev)
-            for (const p of deletedOk) next.delete(p)
-            return next
-          })
-          const freed = metric === 'allocated' ? res.totalFreedDiskBytes : res.totalFreedBytes
-          setReclaimedBytes((prev) => prev + freed)
-          void loadOverviewMeta()
+          const wasRemoved = matchRemovedDiskPaths(deletedOk)
+          setStagedItems((prev) => prev.filter((item) => !wasRemoved(item.path)))
+          setCheckedItems((prev) => new Map([...prev].filter(([itemPath]) => !wasRemoved(itemPath))))
+          setRemovedSize((prev) => ({
+            size: prev.size + res.totalFreedBytes,
+            diskSize: prev.diskSize + res.totalFreedDiskBytes
+          }))
+          refreshOverview()
         }
 
         if (res.failedCount === 0) {
           const freed = metric === 'allocated' ? res.totalFreedDiskBytes : res.totalFreedBytes
           tool.onToast(
-            `${mode === 'trash' ? `已移至${trashWord}` : '已彻底删除'} ${res.succeededCount} 项，释放 ${formatBytes(freed)}`,
+            `${mode === 'trash' ? `已移至${trashWord}` : '已彻底删除'} ${res.succeededCount} 项，共 ${formatBytes(freed)}`,
             'success'
           )
         } else {
@@ -516,7 +522,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         setDeleting(false)
       }
     },
-    [checkProtected, confirm, deleting, isMac, loadOverviewMeta, metric, tool]
+    [checkProtected, confirm, deleting, isMac, refreshOverview, metric, tool]
   )
 
   const handleOpenItem = useCallback(
@@ -612,59 +618,41 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
     [filteredTopFiles, listLimit]
   )
 
-  const checkableVisiblePaths = useMemo(() => {
-    if (showTopFilesList) {
-      return visibleTopFiles
-        .filter((f) => !checkProtected(f.path).blocked)
-        .map((f) => f.path)
-    }
-    return visibleChildren
-      .filter((c) => c.kind !== 'other-bucket' && !checkProtected(c.path).blocked)
-      .map((c) => c.path)
+  const checkableVisibleRows = useMemo(() => {
+    const rows: readonly (DiskTreeNode | DiskTopFile)[] = showTopFilesList ? visibleTopFiles : visibleChildren
+    return rows.filter((row) => !('kind' in row && row.kind === 'other-bucket') && !checkProtected(row.path).blocked)
   }, [checkProtected, showTopFilesList, visibleChildren, visibleTopFiles])
 
   const allVisibleChecked =
-    checkableVisiblePaths.length > 0 &&
-    checkableVisiblePaths.every((p) => checkedPaths.has(p))
+    checkableVisibleRows.length > 0 && checkableVisibleRows.every((row) => checkedItems.has(row.path))
 
-  const handleToggleSelectAll = useCallback(() => {
-    if (allVisibleChecked) {
-      setCheckedPaths(new Set())
-    } else {
-      setCheckedPaths(new Set(checkableVisiblePaths))
-    }
-  }, [allVisibleChecked, checkableVisiblePaths])
-
-  const handleStageChecked = useCallback(() => {
-    if (checkedPaths.size === 0) return
-    const items: DiskStagedItem[] = []
-    if (showTopFilesList) {
-      for (const f of filteredTopFiles) {
-        if (checkedPaths.has(f.path)) {
-          items.push({ path: f.path, name: f.name, kind: 'file', size: f.size, diskSize: f.diskSize })
+  function setRowsChecked(rows: readonly (DiskTreeNode | DiskTopFile)[], checked: boolean) {
+    setCheckedItems((prev) => {
+      const next = new Map(prev)
+      for (const row of rows) {
+        if (checked) {
+          const kind = 'kind' in row ? row.kind : 'file'
+          if (kind === 'other-bucket') continue
+          const { path, name, size, diskSize } = row
+          next.set(path, { path, name, size, diskSize, kind })
+        } else {
+          next.delete(row.path)
         }
       }
-    } else {
-      for (const c of filteredChildren) {
-        if (c.kind !== 'other-bucket' && checkedPaths.has(c.path)) {
-          items.push({
-            path: c.path,
-            name: c.name,
-            kind: c.kind === 'dir' ? 'dir' : 'file',
-            size: c.size,
-            diskSize: c.diskSize
-          })
-        }
-      }
-    }
-    addItemsToStage(items)
-    setCheckedPaths(new Set())
-  }, [addItemsToStage, checkedPaths, filteredChildren, filteredTopFiles, showTopFilesList])
+      return next
+    })
+  }
+
+  function handleStageChecked() {
+    addItemsToStage([...checkedItems.values()])
+    setCheckedItems(new Map())
+  }
 
   // Keyboard navigation in workspace
   useEffect(() => {
     if (screen !== 'workspace' || !scanResult) return
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isConfirmDialogOpen() || hasOpenPortalMenu()) return
       const target = e.target as HTMLElement | null
       const inEditable = Boolean(
         target && (target.matches('input, textarea, select') || target.isContentEditable)
@@ -694,7 +682,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         }
       }
 
-      if (inEditable) return
+      if (inEditable || target?.closest('button, a, [role="button"]')) return
 
       if (e.key === 'Backspace' && !e.metaKey && !e.ctrlKey) {
         if (canGoUp) {
@@ -825,7 +813,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const handleExportReport = useCallback(
     async (action: 'copy' | 'insert' | 'create') => {
       if (!scanResult || !focusNode) return
-      const md = buildDiskReportMarkdown(scanResult, focusNode, metric, reclaimedBytes)
+      const md = buildDiskReportMarkdown(scanResult, focusNode, metric, removedBytes)
       if (action === 'copy') {
         const ok = await copyTextToClipboard(md)
         if (ok) tool.onToast('已复制 Markdown 空间分析报告', 'success')
@@ -838,7 +826,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         tool.onToast('已创建空间分析笔记', 'success')
       }
     },
-    [focusNode, metric, reclaimedBytes, scanResult, tool]
+    [focusNode, metric, removedBytes, scanResult, tool]
   )
 
   const focusTotalSize = focusNode ? getNodeSize(focusNode, metric) : 0
@@ -1043,9 +1031,9 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
               <span>扫描耗时 {(scanResult.elapsedMs / 1000).toFixed(2)}s</span>
             </div>
             <div className="flex items-center gap-2.5 shrink-0 tabular-nums text-caption">
-              {reclaimedBytes > 0 && (
+              {removedBytes > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-success-soft text-success font-medium">
-                  本次已释放 {formatBytes(reclaimedBytes)}
+                  已处理 {formatBytes(removedBytes)}
                 </span>
               )}
               {stagedItems.length > 0 && (
@@ -1068,7 +1056,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
           loading={loadingMeta}
           onScanPath={(p) => void startScan(p)}
           onChooseDirectory={() => void handleChooseDirectory()}
-          onRefresh={() => void loadOverviewMeta()}
+          onRefresh={refreshOverview}
           onClearRecent={() => {
             try {
               localStorage.removeItem(RECENT_STORAGE_KEY)
@@ -1314,7 +1302,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           placeholder={
                             showTopFilesList ? '筛选大文件名或路径…' : '筛选当前目录名称或路径…'
                           }
-                          shortcut="⌘F"
+                          shortcut={isMac ? '⌘F' : 'Ctrl+F'}
                           className="flex-1 h-7 text-footnote"
                         />
                         <DropdownSelect
@@ -1339,8 +1327,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           <Checkbox
                             aria-label="全选当前可见项目"
                             checked={allVisibleChecked}
-                            disabled={checkableVisiblePaths.length === 0}
-                            onChange={handleToggleSelectAll}
+                            disabled={checkableVisibleRows.length === 0}
+                            onChange={() => setRowsChecked(checkableVisibleRows, !allVisibleChecked)}
                           />
                           {!showTopFilesList && (
                             <div className="flex items-center gap-1 ml-1">
@@ -1379,14 +1367,14 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           )}
                         </div>
 
-                        {checkedPaths.size > 0 && (
+                        {checkedItems.size > 0 && (
                           <Button
                             size="xs"
                             variant="primary"
                             icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
                             onClick={handleStageChecked}
                           >
-                            已选 {checkedPaths.size} 项加入清理篮
+                            已选 {checkedItems.size} 项加入清理篮
                           </Button>
                         )}
                       </div>
@@ -1424,7 +1412,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                             const sz = metric === 'allocated' ? file.diskSize : file.size
                             const ratio = rootTotalSize > 0 ? sz / rootTotalSize : 0
                             const guard = checkProtected(file.path)
-                            const isChecked = checkedPaths.has(file.path)
+                            const isChecked = checkedItems.has(file.path)
                             const isStaged = stagedPathSet.has(file.path)
                             const isSelected = selectedPath === file.path
                             const catMeta = DISK_CATEGORY_META[file.category]
@@ -1450,12 +1438,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   checked={isChecked}
                                   onChange={(e) => {
                                     e.stopPropagation()
-                                    setCheckedPaths((prev) => {
-                                      const next = new Set(prev)
-                                      if (e.target.checked) next.add(file.path)
-                                      else next.delete(file.path)
-                                      return next
-                                    })
+                                    setRowsChecked([file], e.target.checked)
                                   }}
                                 />
                                 <span
@@ -1577,7 +1560,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           const ratio = focusTotalSize > 0 ? sz / focusTotalSize : 0
                           const isOther = node.kind === 'other-bucket'
                           const guard = isOther ? { blocked: true, reason: '折叠汇总项' } : checkProtected(node.path)
-                          const isChecked = !isOther && checkedPaths.has(node.path)
+                          const isChecked = !isOther && checkedItems.has(node.path)
                           const isStaged = !isOther && stagedPathSet.has(node.path)
                           const isHovered = !isOther && hoveredPath === node.path
                           const isSelected = !isOther && selectedPath === node.path
@@ -1617,12 +1600,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                 checked={isChecked}
                                 onChange={(e) => {
                                   e.stopPropagation()
-                                  setCheckedPaths((prev) => {
-                                    const next = new Set(prev)
-                                    if (e.target.checked) next.add(node.path)
-                                    else next.delete(node.path)
-                                    return next
-                                  })
+                                  setRowsChecked([node], e.target.checked)
                                 }}
                               />
                               <span
@@ -1815,6 +1793,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
 
               {/* Bottom DaisyDisk-style Collector Drawer */}
               <DiskCollectorDrawer
+                trashLabel={isMac ? '废纸篓' : '回收站'}
                 items={stagedItems}
                 metric={metric}
                 busy={deleting}

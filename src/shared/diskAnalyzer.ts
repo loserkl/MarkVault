@@ -345,9 +345,9 @@ function canonicalizePathSegments(rawPath: string): {
   isWindowsDrive: boolean
   isPosixAbs: boolean
 } {
-  const trimmed = (rawPath || '').trim()
-  if (!trimmed) return { canonical: '', isWindowsDrive: false, isPosixAbs: false }
-  const slash = trimmed.replaceAll('\\', '/').replace(/\/{2,}/g, '/')
+  if (!rawPath) return { canonical: '', isWindowsDrive: false, isPosixAbs: false }
+  const isWindows = /^[a-z]:/i.test(rawPath) || rawPath.startsWith('\\\\')
+  const slash = (isWindows ? rawPath.replaceAll('\\', '/') : rawPath).replace(/\/{2,}/g, '/')
   const winDrive = /^([A-Za-z]:)(\/.*)?$/.exec(slash)
   if (winDrive) {
     const drive = winDrive[1].toLowerCase()
@@ -406,6 +406,8 @@ const LINUX_PROTECTED_EXACT = new Set([
   '/home'
 ])
 
+const VAULT_MANAGED_ENTRIES = new Set(['.local', 'data', 'assets', '.git', '.gitignore'])
+
 const WIN_PROTECTED_ROOT_DIRS = new Set([
   'program files',
   'program files (x86)',
@@ -436,13 +438,13 @@ export function isProtectedSystemPath(
   const lower = canonical.toLowerCase()
   const parsedHome = canonicalizePathSegments(homeDir || '')
   const homeCanon = parsedHome.canonical
+  const ci = parsed.isWindowsDrive || platform === 'win32' || platform === 'darwin'
 
   if (canonical === '/' || /^[a-z]:\/$/.test(lower)) {
     return { blocked: true, reason: '不能删除系统或磁盘根目录' }
   }
 
   if (homeCanon) {
-    const ci = parsed.isWindowsDrive || platform === 'win32'
     if ((ci ? lower === homeCanon.toLowerCase() : canonical === homeCanon)) {
       return { blocked: true, reason: '不能删除用户主目录' }
     }
@@ -453,10 +455,14 @@ export function isProtectedSystemPath(
 
   if (activeVaultPath) {
     const vaultParsed = canonicalizePathSegments(activeVaultPath)
-    if (vaultParsed.canonical) {
-      const ci = parsed.isWindowsDrive || platform === 'win32'
-      if (isSameOrAncestor(canonical, vaultParsed.canonical, ci)) {
-        return { blocked: true, reason: '当前笔记库受保护，无法直接删除' }
+    const vault = vaultParsed.canonical
+    if (vault && isSameOrAncestor(canonical, vault, ci)) {
+      return { blocked: true, reason: '当前笔记库受保护，无法直接删除' }
+    }
+    if (vault && isSameOrAncestor(vault, canonical, ci)) {
+      const entry = canonical.slice(vault.length).replace(/^\/+/, '').split('/', 1)[0]
+      if (VAULT_MANAGED_ENTRIES.has(ci ? entry.toLowerCase() : entry)) {
+        return { blocked: true, reason: '当前笔记库的数据、附件和同步文件受保护' }
       }
     }
   }
@@ -559,6 +565,11 @@ function isUnderAnyKey(candidateKey: string, keys: ReadonlySet<string>): boolean
   return false
 }
 
+export function matchRemovedDiskPaths(paths: ReadonlySet<string>): (path: string) => boolean {
+  const keys = new Set([...paths].map(toCompareKey).filter(Boolean))
+  return (path) => isUnderAnyKey(toCompareKey(path), keys)
+}
+
 function collectDeletedCategoryTotals(
   node: DiskTreeNode,
   deltas: Map<DiskFileCategory, { bytes: number; diskBytes: number; count: number }>
@@ -587,22 +598,15 @@ export function pruneDeletedPathsFromScan(
   result: DiskScanResult,
   deletedPaths: ReadonlySet<string>
 ): DiskScanResult {
-  const deleteKeys = new Set<string>()
-  for (const p of deletedPaths) {
-    const k = toCompareKey(p)
-    if (k) deleteKeys.add(k)
-  }
-  if (deleteKeys.size === 0) return result
+  if (deletedPaths.size === 0) return result
+  const wasRemoved = matchRemovedDiskPaths(deletedPaths)
 
   const catDeltas = new Map<DiskFileCategory, { bytes: number; diskBytes: number; count: number }>()
 
   const pruneNode = (node: DiskTreeNode): DiskTreeNode | null => {
-    if (node.kind !== 'other-bucket') {
-      const key = toCompareKey(node.path)
-      if (key && isUnderAnyKey(key, deleteKeys)) {
-        collectDeletedCategoryTotals(node, catDeltas)
-        return null
-      }
+    if (node.kind !== 'other-bucket' && wasRemoved(node.path)) {
+      collectDeletedCategoryTotals(node, catDeltas)
+      return null
     }
     if (!node.children || node.children.length === 0) {
       return node
@@ -644,7 +648,7 @@ export function pruneDeletedPathsFromScan(
     children: []
   }
 
-  const nextTopFiles = result.topFiles.filter((f) => !isUnderAnyKey(toCompareKey(f.path), deleteKeys))
+  const nextTopFiles = result.topFiles.filter((f) => !wasRemoved(f.path))
   const nextCategories = result.categories
     .map((stat) => {
       const delta = catDeltas.get(stat.category)
@@ -1091,7 +1095,7 @@ export function buildDiskReportMarkdown(
   result: DiskScanResult,
   focusNode: DiskTreeNode,
   metric: DiskSizeMetric,
-  reclaimedBytes = 0
+  removedBytes = 0
 ): string {
   const metricLabel = metric === 'allocated' ? '实际磁盘占用' : '文件逻辑大小'
   const focusSize = getNodeSize(focusNode, metric)
@@ -1103,8 +1107,8 @@ export function buildDiskReportMarkdown(
     `- **总占用**：${formatBytes(focusSize)}（${focusNode.fileCount.toLocaleString()} 个文件，${focusNode.dirCount.toLocaleString()} 个文件夹）`,
     `- **扫描耗时**：${(result.elapsedMs / 1000).toFixed(2)}s${result.skippedCount > 0 ? `（跳过受限目录 ${result.skippedCount} 处）` : ''}`
   ]
-  if (reclaimedBytes > 0) {
-    lines.push(`- **本次已清理释放**：${formatBytes(reclaimedBytes)}`)
+  if (removedBytes > 0) {
+    lines.push(`- **已处理的项目大小**：${formatBytes(removedBytes)}`)
   }
 
   const children = [...(focusNode.children ?? [])]

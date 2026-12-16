@@ -93,9 +93,12 @@ export function preloadPluginChunk(pluginId: string, kind?: string | null): void
     trigger(WORKBENCH_TOOL_LOADERS[id as keyof typeof WORKBENCH_TOOL_LOADERS]())
     return
   }
+  if (kind === 'offline-app') {
+    trigger(import('./OfflineAppPluginModal'))
+    return
+  }
   if (kind === 'web-tool') {
     trigger(import('./WebToolPluginModal'))
-    trigger(import('./OfflineAppPluginModal'))
     return
   }
   if (kind === 'ai-tool') {

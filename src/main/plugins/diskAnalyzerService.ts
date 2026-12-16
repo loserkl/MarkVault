@@ -64,7 +64,7 @@ async function measureEntrySizeQuick(
   const toDisk = (s: fs.Stats) =>
     s.size <= 0
       ? 0
-      : platform !== 'win32' && typeof s.blocks === 'number' && s.blocks > 0
+      : platform !== 'win32' && typeof s.blocks === 'number' && s.blocks >= 0
         ? s.blocks * 512
         : Math.ceil(s.size / 4096) * 4096
 
@@ -257,7 +257,7 @@ export class DiskAnalyzerService {
       throw new Error('请选择有效的磁盘或文件夹路径')
     }
 
-    const resolved = path.resolve(targetPath.trim())
+    const resolved = path.resolve(targetPath)
     let st: fs.Stats
     try {
       st = await fs.promises.stat(resolved)
@@ -455,15 +455,30 @@ export class DiskAnalyzerService {
     }
 
     const homeDir = os.homedir()
+    const physicalHome = await fs.promises.realpath(homeDir)
+    const physicalVault = activeVaultPath ? await fs.promises.realpath(activeVaultPath) : null
     const rawItems: DiskStagedItem[] = []
     for (const raw of paths) {
       if (typeof raw !== 'string' || !raw.trim()) {
         throw new Error('存在无效的文件路径')
       }
-      const normalized = path.normalize(raw.trim())
+      if (!path.isAbsolute(raw) || path.parse(raw).root === path.resolve(raw)) {
+        throw new Error('不能删除相对路径或磁盘根目录')
+      }
+      const normalized = path.resolve(raw)
       const guard = isProtectedSystemPath(normalized, process.platform, homeDir, activeVaultPath)
       if (guard.blocked) {
         throw new Error(`${guard.reason || '受保护路径'}：${normalized}`)
+      }
+      // Resolve the parent only. Removing a symbolic link removes the link itself.
+      const parent = await fs.promises.realpath(path.dirname(normalized)).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null
+        throw err
+      })
+      if (parent) {
+        const physical = path.join(parent, path.basename(normalized))
+        const physicalGuard = isProtectedSystemPath(physical, process.platform, physicalHome, physicalVault)
+        if (physicalGuard.blocked) throw new Error(`${physicalGuard.reason}：${normalized}`)
       }
       rawItems.push({
         path: normalized,
@@ -545,7 +560,7 @@ export class DiskAnalyzerService {
     if (typeof targetPath !== 'string' || !targetPath.trim()) {
       throw new Error('路径无效')
     }
-    const normalized = path.normalize(targetPath.trim())
+    const normalized = path.normalize(targetPath)
     const st = await fs.promises.lstat(normalized).catch(() => null)
     if (!st) {
       throw new Error('目标文件或目录已移动或不存在')

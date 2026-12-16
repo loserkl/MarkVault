@@ -151,6 +151,7 @@ export const AiPluginThreadRail: React.FC<AiPluginThreadRailProps> = React.memo(
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
                     e.stopPropagation()
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     setEditingId(null)
                   }
                 }}

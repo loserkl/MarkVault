@@ -170,6 +170,45 @@ describe('Disk Analyzer Engine, Geometry, Safety & Service', () => {
     expect(isProtectedSystemPath('/home/bob/Downloads/archive.tar.gz', 'linux', '/home/bob').blocked).toBe(false)
   })
 
+  it.skipIf(process.platform === 'win32')('keeps distinct POSIX filenames intact when scanning and deleting selections', async () => {
+    const root = makeTempDir()
+    const plain = path.join(root, 'report')
+    const withSpace = path.join(root, 'report ')
+    fs.writeFileSync(plain, 'keep')
+    fs.writeFileSync(withSpace, 'remove')
+    const svc = new DiskAnalyzerService()
+    const scan = await svc.startScan(root, () => {})
+    const items = scan.root.children!.map((child) => ({
+      path: child.path, name: child.name, kind: 'file' as const, size: child.size, diskSize: child.diskSize
+    }))
+    expect(dedupeStagedPaths(items)).toHaveLength(2)
+    const result = await svc.deleteTargets([withSpace], 'permanent')
+    expect(result.results[0]).toMatchObject({ path: withSpace, ok: true })
+    expect(fs.existsSync(withSpace)).toBe(false)
+    expect(fs.readFileSync(plain, 'utf8')).toBe('keep')
+  })
+
+  it('protects vault storage while allowing cleanup of ordinary co-located files', async () => {
+    const root = makeTempDir()
+    const vault = path.join(root, 'active')
+    const assets = path.join(vault, 'assets')
+    const asset = path.join(assets, 'sample.png')
+    fs.mkdirSync(assets, { recursive: true })
+    fs.writeFileSync(asset, 'keep')
+    const svc = new DiskAnalyzerService()
+    await expect(svc.deleteTargets([asset], 'trash', vault)).rejects.toThrow('受保护')
+    if (process.platform !== 'win32') {
+      const alias = path.join(root, 'linked')
+      fs.symlinkSync(assets, alias, 'dir')
+      await expect(svc.deleteTargets([path.join(alias, 'sample.png')], 'trash', vault)).rejects.toThrow('受保护')
+    }
+    expect(trashMock).not.toHaveBeenCalled()
+    expect(fs.readFileSync(asset, 'utf8')).toBe('keep')
+    const sibling = path.join(vault, 'assets-copy')
+    fs.writeFileSync(sibling, 'copy')
+    expect((await svc.deleteTargets([sibling], 'trash', vault)).succeededCount).toBe(1)
+  })
+
   it('deduplicates staged ancestor and descendant paths cleanly', () => {
     const items: DiskStagedItem[] = [
       { path: '/tmp/work/project/node_modules/pkg', name: 'pkg', kind: 'dir', size: 100, diskSize: 4096 },

@@ -76,6 +76,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const visible = useContext(StandalonePluginContext)?.visible ?? open
   const [pageState, setPageState] = useState<WebToolPageState>({ status: 'loading' })
   const [slow, setSlow] = useState(false)
+  const [reloadAttempt, setReloadAttempt] = useState(0)
   const [copiedUrl, setCopiedUrl] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
   const [actionDrawerOpen, setActionDrawerOpen] = useState(false)
@@ -207,13 +208,12 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }, [open, loadPage, visible])
 
   useEffect(() => {
-    if (!loadPage || pageState.status !== 'loading') {
-      setSlow(false)
-      return
-    }
+    setSlow(false)
+    if (!open || !visible || !loadPage || pageState.status !== 'loading') return
+    // Title updates and redirects can arrive while the same page is still loading.
     const timer = window.setTimeout(() => setSlow(true), 6000)
     return () => window.clearTimeout(timer)
-  }, [loadPage, pageState])
+  }, [open, visible, loadPage, pageState.status, reloadAttempt])
 
   if (!displayPlugin || !displayPlugin.webUrl) return null
   const isLocalHtml = isLocalHtmlFileUrl(displayPlugin.webUrl)
@@ -328,7 +328,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }
 
   const reload = () => {
-    setSlow(false)
+    setReloadAttempt((attempt) => attempt + 1)
     void window.api.reloadWebTool().catch(() =>
       setPageState({ status: 'error', message: '网页视图不可用，请重新打开插件' })
     )

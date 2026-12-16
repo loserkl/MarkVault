@@ -210,21 +210,21 @@ export const StandalonePluginHost: React.FC = () => {
   const isPluginCenter = activeId === '__plugin-center__'
   const PluginCenterModal = centerModule?.PluginCenterModal
 
-  // 备用窗口提前加载中心的模块，直接打开时则与插件列表并行加载。
+  // 直接打开中心时，与插件列表并行加载。备用窗口等到用户指向或打开中心再加载。
   useEffect(() => {
-    if (centerModule || (pluginMounted && !isPluginCenter)) return
+    if (centerModule || !isPluginCenter) return
     let live = true
     void import('./PluginCenterModal')
       .then((module) => {
         if (live) setCenterModule(module)
       })
       .catch((error) => {
-        if (live && isPluginCenter) {
+        if (live) {
           window.api.notifyPluginWindowLoadError(error instanceof Error ? error.message : String(error))
         }
       })
     return () => { live = false }
-  }, [centerModule, isPluginCenter, pluginMounted])
+  }, [centerModule, isPluginCenter])
 
   // 备用窗口也持续跟踪主窗口当前笔记与可写状态，首次交接打开时立即可用，且避免初始快照覆盖更新后的实时广播。
   useEffect(() => {
@@ -243,10 +243,7 @@ export const StandalonePluginHost: React.FC = () => {
       .then((init) => {
         if (!live) return
         initRequest.current = null
-        if (!init) {
-          setLoading(false)
-          return
-        }
+        if (!init) throw new Error('未能读取插件启动信息')
         if (Array.isArray(init.plugins)) setPlugins(init.plugins)
         if (Array.isArray(init.customCategories)) setCustomCategories(init.customCategories)
         if (!receivedNoteAvailability.current) {
@@ -277,6 +274,11 @@ export const StandalonePluginHost: React.FC = () => {
       .catch(() => {
         if (!live) return
         initRequest.current = null
+        // A spare claimed before mount learns its ID from this snapshot alone.
+        if (activeIdRef.current === '__warm-standby__' && switchSeqRef.current === 0) {
+          window.api.notifyPluginWindowLoadError('未能读取插件启动信息，请重新打开插件。')
+          return
+        }
         void window.api
           .listPlugins()
           .then((list) => {

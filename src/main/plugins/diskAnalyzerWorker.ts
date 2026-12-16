@@ -81,7 +81,7 @@ function shouldSkipDirectory(
 
 function computeAllocatedBytes(st: fs.Stats, platform: NodeJS.Platform): number {
   if (st.size <= 0) return 0
-  if (platform !== 'win32' && typeof st.blocks === 'number' && st.blocks > 0) {
+  if (platform !== 'win32' && typeof st.blocks === 'number' && st.blocks >= 0) {
     return st.blocks * 512
   }
   return Math.ceil(st.size / 4096) * 4096
@@ -218,7 +218,7 @@ export async function scanDirectoryTree(
 
   const startedAt = Date.now()
   const rootPath = path.resolve(rawRootPath)
-  const rootStat = await fs.promises.lstat(rootPath)
+  const rootStat = await fs.promises.stat(rootPath)
   if (!rootStat.isDirectory()) {
     throw new Error('目标路径不是有效目录')
   }
@@ -524,4 +524,5 @@ if (!isMainThread && workerData && typeof workerData === 'object' && workerData.
         message: err instanceof Error ? err.message : String(err)
       })
     })
+    .finally(() => parentPort?.close())
 }

@@ -50,7 +50,7 @@ describe('AI Privacy Guards (Local-Only, Redaction & Strict Offline Loopback Exe
 
     expect(() =>
       resolveAiTarget({ config: baseCfg, getDecryptedKey: () => 'sk-12345678', profileId: 'remote' })
-    ).toThrow(/仅使用本机模型/)
+    ).toThrow(/仅使用本地模型/)
 
     const localTarget = resolveAiTarget({
       config: baseCfg,
