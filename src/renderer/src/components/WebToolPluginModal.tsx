@@ -341,11 +341,11 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       multiTerm: findMultiTerm
     })
     recordFindHistory(findQuery)
-    if (findCommittedKeyRef.current !== currentKey || !findResult) {
+    if (findCommittedKeyRef.current !== currentKey || !findResult || findResult.total <= 0) {
       await executeFindNow()
       return
     }
-    if (findResult.total <= 0 || findResult.error) return
+    if (findResult.error) return
     try {
       const res = await window.api?.jumpWebToolFind?.({
         mode: 'step',
@@ -426,6 +426,17 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       } else if (command.action === 'page-changed') {
         if (findActionsRef.current.findOpen && findActionsRef.current.findQuery.trim()) {
           void findActionsRef.current.executeFindNow()
+        }
+      } else if (command.action === 'results-updated') {
+        if (
+          findActionsRef.current.findOpen &&
+          command.result &&
+          command.result.query === findActionsRef.current.findQuery
+        ) {
+          setFindResult(command.result)
+          if (command.result.total === 0 || command.result.error || command.result.engine === 'native') {
+            setFindListOpen(false)
+          }
         }
       }
     })
@@ -705,6 +716,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
 
   const startAddressEdit = () => {
     if (isLocalHtml) return
+    if (findOpen) closeFind()
     setAddressDraft(address)
     setAddressEditing(true)
   }
@@ -1386,170 +1398,226 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           <IconButton size="xs" label={isLocalHtml ? '重新加载本地 HTML' : '重新加载网页'} onClick={reload}>
             <RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
-          <div
-            className={`flex-1 min-w-0 h-6 px-2 rounded-md border bg-window flex items-center gap-1.5 text-caption font-mono text-secondary transition-colors ${
-              addressEditing ? 'border-accent' : 'border-separator/70'
-            }`}
-          >
-            {isLocalHtml ? (
-              <FileCode2 className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
-            ) : (
-              <Globe className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-            )}
-            {addressEditing && !isLocalHtml ? (
-              <input
-                ref={addressInputRef}
-                type="text"
-                value={addressDraft}
-                data-web-tool-address-input
-                aria-label="编辑网页地址并回车跳转"
-                onChange={(e) => setAddressDraft(e.target.value)}
-                onBlur={() => setAddressEditing(false)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    void commitAddressEdit()
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    cancelAddressEdit()
-                  }
-                }}
-                placeholder="输入网址或 /路径，回车跳转…"
-                className="flex-1 min-w-0 bg-transparent text-primary focus:outline-none select-text"
-              />
-            ) : (
-              <button
-                type="button"
-                data-composite-row
-                disabled={isLocalHtml}
-                onClick={startAddressEdit}
-                title={isLocalHtml ? displayAddress : `${displayAddress}\n点击编辑网址（⌘L / Ctrl+L）`}
-                className={`flex-1 min-w-0 text-left truncate focus:outline-none ${
-                  isLocalHtml ? 'cursor-default select-text' : 'cursor-text hover:text-primary'
-                }`}
-              >
-                {displayAddress}
-              </button>
-            )}
-            {!isLocalHtml && !addressEditing && (
-              <button
-                type="button"
-                data-web-tool-bookmark-trigger
-                aria-label={activeBookmark ? '编辑当前页子书签' : '收藏当前页为子书签'}
-                title={activeBookmark ? `已收藏：${activeBookmark.title}（点击编辑或移除）` : '收藏当前页为常用子书签'}
-                onClick={() => void handleToggleCurrentBookmark()}
-                className={`shrink-0 transition-colors ${
-                  activeBookmark ? 'text-warning' : 'text-tertiary hover:text-primary'
-                }`}
-              >
-                <Star
-                  className={`w-3 h-3 ${activeBookmark ? 'fill-current' : ''}`}
-                  strokeWidth={1.75}
-                />
-              </button>
-            )}
-          </div>
-          <IconButton size="xs" label={isLocalHtml ? '复制本地文件路径' : '复制网址'} onClick={copyUrl}>
-            {copiedUrl ? (
-              <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
-            ) : (
-              <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-            )}
-          </IconButton>
-          {zoomControlsOpen || isZoomed ? (
-            <div
-              data-web-tool-zoom-controls
-              className="inline-flex items-center gap-0.5 h-6 px-1 rounded-md border border-separator/80 bg-window shrink-0"
-            >
-              <IconButton size="xs" label="缩小网页 (⌘- / Ctrl+-)" onClick={() => void stepZoom('out')}>
-                <ZoomOut className="w-3 h-3" strokeWidth={1.75} />
-              </IconButton>
-              <button
-                type="button"
-                data-composite-row
-                title="点击重置缩放为 100% (⌘0 / Ctrl+0)"
-                onClick={() => {
-                  if (isZoomed) void stepZoom('reset')
-                  else setZoomControlsOpen(false)
-                }}
-                className="px-1 font-mono text-micro tabular-nums text-secondary hover:text-primary"
-              >
-                {formatZoomPercent(zoomFactor)}
-              </button>
-              <IconButton size="xs" label="放大网页 (⌘+ / Ctrl++)" onClick={() => void stepZoom('in')}>
-                <ZoomIn className="w-3 h-3" strokeWidth={1.75} />
-              </IconButton>
-            </div>
+          {findOpen ? (
+            <WebToolFindBar
+              query={findQuery}
+              matchCase={findMatchCase}
+              wholeWord={findWholeWord}
+              useRegex={findUseRegex}
+              multiTerm={findMultiTerm}
+              termFilter={findTermFilter}
+              listOpen={findListOpen}
+              searching={findSearching}
+              result={findResult}
+              history={findHistory}
+              focusSeq={findFocusSeq}
+              hasActiveNote={hasActiveNote}
+              activeNoteTitle={activeNoteTitle}
+              canInsertToNote={Boolean(onInsertToNote)}
+              copiedFeedback={findCopied}
+              onQueryChange={(next) => {
+                setFindQuery(next)
+                setFindTermFilter(null)
+              }}
+              onToggleMatchCase={() => setFindMatchCase((v) => !v)}
+              onToggleWholeWord={() => setFindWholeWord((v) => !v)}
+              onToggleRegex={() => {
+                setFindUseRegex((v) => !v)
+                setFindTermFilter(null)
+              }}
+              onToggleMultiTerm={() => {
+                setFindMultiTerm((v) => !v)
+                setFindTermFilter(null)
+              }}
+              onSelectTermFilter={(termIdx) => {
+                setFindTermFilter(termIdx)
+                if (termIdx !== null && findResult?.items?.length) {
+                  const firstOfTerm = findResult.items.find((item) => item.termIndex === termIdx)
+                  if (firstOfTerm) void jumpFindToIndex(firstOfTerm.index)
+                }
+              }}
+              onStep={(delta) => void stepFind(delta)}
+              onRescan={() => void executeFindNow()}
+              onToggleList={() => setFindListOpen((v) => !v)}
+              onCopyMatches={() => void handleCopyFindMatches()}
+              onInsertMatches={() => void handleInsertFindMatches()}
+              onPickHistory={(val) => {
+                setFindQuery(val)
+                setFindTermFilter(null)
+                setFindFocusSeq((seq) => seq + 1)
+                void executeFindNow({ query: val })
+              }}
+              onClearHistory={clearFindHistory}
+              onClose={closeFind}
+            />
           ) : (
-            <IconButton
-              size="xs"
-              data-web-tool-zoom-trigger
-              label="网页缩放（⌘+ / ⌘- / ⌘0，按站点记忆）"
-              onClick={() => setZoomControlsOpen(true)}
-            >
-              <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
+            <>
+              <div
+                className={`flex-1 min-w-0 h-6 px-2 rounded-md border bg-window flex items-center gap-1.5 text-caption font-mono text-secondary transition-colors ${
+                  addressEditing ? 'border-accent' : 'border-separator/70'
+                }`}
+              >
+                {isLocalHtml ? (
+                  <FileCode2 className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+                ) : (
+                  <Globe className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
+                )}
+                {addressEditing && !isLocalHtml ? (
+                  <input
+                    ref={addressInputRef}
+                    type="text"
+                    value={addressDraft}
+                    data-web-tool-address-input
+                    aria-label="编辑网页地址并回车跳转"
+                    onChange={(e) => setAddressDraft(e.target.value)}
+                    onBlur={() => setAddressEditing(false)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void commitAddressEdit()
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        cancelAddressEdit()
+                      }
+                    }}
+                    placeholder="输入网址或 /路径，回车跳转…"
+                    className="flex-1 min-w-0 bg-transparent text-primary focus:outline-none select-text"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    data-composite-row
+                    disabled={isLocalHtml}
+                    onClick={startAddressEdit}
+                    title={isLocalHtml ? displayAddress : `${displayAddress}\n点击编辑网址（⌘L / Ctrl+L）`}
+                    className={`flex-1 min-w-0 text-left truncate focus:outline-none ${
+                      isLocalHtml ? 'cursor-default select-text' : 'cursor-text hover:text-primary'
+                    }`}
+                  >
+                    {displayAddress}
+                  </button>
+                )}
+                {!isLocalHtml && !addressEditing && (
+                  <button
+                    type="button"
+                    data-web-tool-bookmark-trigger
+                    aria-label={activeBookmark ? '编辑当前页子书签' : '收藏当前页为子书签'}
+                    title={activeBookmark ? `已收藏：${activeBookmark.title}（点击编辑或移除）` : '收藏当前页为常用子书签'}
+                    onClick={() => void handleToggleCurrentBookmark()}
+                    className={`shrink-0 transition-colors ${
+                      activeBookmark ? 'text-warning' : 'text-tertiary hover:text-primary'
+                    }`}
+                  >
+                    <Star
+                      className={`w-3 h-3 ${activeBookmark ? 'fill-current' : ''}`}
+                      strokeWidth={1.75}
+                    />
+                  </button>
+                )}
+              </div>
+              <IconButton size="xs" label={isLocalHtml ? '复制本地文件路径' : '复制网址'} onClick={copyUrl}>
+                {copiedUrl ? (
+                  <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )}
+              </IconButton>
+              {zoomControlsOpen || isZoomed ? (
+                <div
+                  data-web-tool-zoom-controls
+                  className="inline-flex items-center gap-0.5 h-6 px-1 rounded-md border border-separator/80 bg-window shrink-0"
+                >
+                  <IconButton size="xs" label="缩小网页 (⌘- / Ctrl+-)" onClick={() => void stepZoom('out')}>
+                    <ZoomOut className="w-3 h-3" strokeWidth={1.75} />
+                  </IconButton>
+                  <button
+                    type="button"
+                    data-composite-row
+                    title="点击重置缩放为 100% (⌘0 / Ctrl+0)"
+                    onClick={() => {
+                      if (isZoomed) void stepZoom('reset')
+                      else setZoomControlsOpen(false)
+                    }}
+                    className="px-1 font-mono text-micro tabular-nums text-secondary hover:text-primary"
+                  >
+                    {formatZoomPercent(zoomFactor)}
+                  </button>
+                  <IconButton size="xs" label="放大网页 (⌘+ / Ctrl++)" onClick={() => void stepZoom('in')}>
+                    <ZoomIn className="w-3 h-3" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+              ) : (
+                <IconButton
+                  size="xs"
+                  data-web-tool-zoom-trigger
+                  label="网页缩放（⌘+ / ⌘- / ⌘0，按站点记忆）"
+                  onClick={() => setZoomControlsOpen(true)}
+                >
+                  <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              <IconButton
+                size="xs"
+                active={findOpen}
+                aria-pressed={findOpen}
+                shortcut="Mod+F"
+                data-web-tool-find-trigger
+                label="页内搜索（多词高亮 / 正则 / 动态自动更新）"
+                onClick={() => (findOpen ? closeFind() : void openFindFromHost())}
+              >
+                <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+              {isLocalHtml && (
+                <IconButton size="xs" label="在文件夹中显示本地 HTML" onClick={() => void handleRevealLocalFile()}>
+                  <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              {!isLocalHtml && currentHttpOrigin && (
+                <IconButton
+                  size="xs"
+                  active={credOpen || savedCredentials.length > 0}
+                  data-web-tool-credentials
+                  label={
+                    savedCredentials.length > 0
+                      ? `账号密码记忆（已存 ${savedCredentials.length} 个账号，系统钥匙串加密）`
+                      : '记忆并自动填充登录账号密码（系统钥匙串加密）'
+                  }
+                  onClick={toggleCredentialPanel}
+                >
+                  <KeyRound className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              {dedicatedAction && (
+                <Button
+                  size="xs"
+                  variant={actionDrawerOpen ? 'primary' : 'secondary'}
+                  icon={<BookmarkPlus className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => (actionDrawerOpen ? setActionDrawerOpen(false) : void openDedicatedDrawer())}
+                >
+                  {dedicatedAction.actionLabel}
+                </Button>
+              )}
+              <Button
+                size="xs"
+                variant={saveOpen ? 'primary' : 'secondary'}
+                icon={<Scissors className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={() => (saveOpen ? setSaveOpen(false) : void openSavePanel())}
+              >
+                {saveActionLabel}
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                icon={<ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={() => void openExternal()}
+              >
+                浏览器打开
+              </Button>
+            </>
           )}
-          <IconButton
-            size="xs"
-            active={findOpen}
-            aria-pressed={findOpen}
-            shortcut="Mod+F"
-            data-web-tool-find-trigger
-            label="页内搜索（多词高亮 / 正则 / 命中列表）"
-            onClick={() => (findOpen ? closeFind() : void openFindFromHost())}
-          >
-            <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-          {isLocalHtml && (
-            <IconButton size="xs" label="在文件夹中显示本地 HTML" onClick={() => void handleRevealLocalFile()}>
-              <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-          )}
-          {!isLocalHtml && currentHttpOrigin && (
-            <IconButton
-              size="xs"
-              active={credOpen || savedCredentials.length > 0}
-              data-web-tool-credentials
-              label={
-                savedCredentials.length > 0
-                  ? `账号密码记忆（已存 ${savedCredentials.length} 个账号，系统钥匙串加密）`
-                  : '记忆并自动填充登录账号密码（系统钥匙串加密）'
-              }
-              onClick={toggleCredentialPanel}
-            >
-              <KeyRound className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-          )}
-          {dedicatedAction && (
-            <Button
-              size="xs"
-              variant={actionDrawerOpen ? 'primary' : 'secondary'}
-              icon={<BookmarkPlus className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={() => (actionDrawerOpen ? setActionDrawerOpen(false) : void openDedicatedDrawer())}
-            >
-              {dedicatedAction.actionLabel}
-            </Button>
-          )}
-          <Button
-            size="xs"
-            variant={saveOpen ? 'primary' : 'secondary'}
-            icon={<Scissors className="w-3 h-3" strokeWidth={1.75} />}
-            onClick={() => (saveOpen ? setSaveOpen(false) : void openSavePanel())}
-          >
-            {saveActionLabel}
-          </Button>
-          <Button
-            size="xs"
-            variant="secondary"
-            icon={<ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />}
-            onClick={() => void openExternal()}
-          >
-            浏览器打开
-          </Button>
           <span className="h-3.5 w-px bg-separator/80 mx-0.5 shrink-0" aria-hidden="true" />
           <IconButton
             size="xs"
@@ -1602,60 +1670,6 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           />
         )}
 
-        {findOpen && (
-          <WebToolFindBar
-            query={findQuery}
-            matchCase={findMatchCase}
-            wholeWord={findWholeWord}
-            useRegex={findUseRegex}
-            multiTerm={findMultiTerm}
-            termFilter={findTermFilter}
-            listOpen={findListOpen}
-            searching={findSearching}
-            result={findResult}
-            history={findHistory}
-            focusSeq={findFocusSeq}
-            hasActiveNote={hasActiveNote}
-            activeNoteTitle={activeNoteTitle}
-            canInsertToNote={Boolean(onInsertToNote)}
-            copiedFeedback={findCopied}
-            onQueryChange={(next) => {
-              setFindQuery(next)
-              setFindTermFilter(null)
-            }}
-            onToggleMatchCase={() => setFindMatchCase((v) => !v)}
-            onToggleWholeWord={() => setFindWholeWord((v) => !v)}
-            onToggleRegex={() => {
-              setFindUseRegex((v) => !v)
-              setFindTermFilter(null)
-            }}
-            onToggleMultiTerm={() => {
-              setFindMultiTerm((v) => !v)
-              setFindTermFilter(null)
-            }}
-            onSelectTermFilter={(termIdx) => {
-              setFindTermFilter(termIdx)
-              if (termIdx !== null && findResult?.items?.length) {
-                const firstOfTerm = findResult.items.find((item) => item.termIndex === termIdx)
-                if (firstOfTerm) void jumpFindToIndex(firstOfTerm.index)
-              }
-            }}
-            onStep={(delta) => void stepFind(delta)}
-            onRescan={() => void executeFindNow()}
-            onToggleList={() => setFindListOpen((v) => !v)}
-            onCopyMatches={() => void handleCopyFindMatches()}
-            onInsertMatches={() => void handleInsertFindMatches()}
-            onPickHistory={(val) => {
-              setFindQuery(val)
-              setFindTermFilter(null)
-              setFindFocusSeq((seq) => seq + 1)
-              void executeFindNow({ query: val })
-            }}
-            onClearHistory={clearFindHistory}
-            onClose={closeFind}
-          />
-        )}
-
         {!isLocalHtml && credentialPrompt && (
           <div
             data-web-tool-credential-prompt
@@ -1690,7 +1704,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-primary">账号密码记忆</span>
                 <span className="font-mono text-tertiary truncate">{currentHttpOrigin}</span>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-success-soft text-success">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-success-soft text-success">
                   <ShieldCheck className="w-3 h-3" strokeWidth={2} />
                   系统钥匙串加密
                 </span>
@@ -1954,6 +1968,13 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               activeNoteTitle={activeNoteTitle}
               canInsertToNote={Boolean(onInsertToNote)}
               copiedFeedback={findCopied}
+              onSelectTermFilter={(termIdx) => {
+                setFindTermFilter(termIdx)
+                if (termIdx !== null && findResult?.items?.length) {
+                  const firstOfTerm = findResult.items.find((item) => item.termIndex === termIdx)
+                  if (firstOfTerm) void jumpFindToIndex(firstOfTerm.index)
+                }
+              }}
               onJumpToMatch={(idx) => void jumpFindToIndex(idx)}
               onCopyItems={(items) => void handleCopyFindMatches(items)}
               onInsertItems={(items) => void handleInsertFindMatches(items)}

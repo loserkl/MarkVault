@@ -6,6 +6,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state'
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from 'lucide-react'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, useToast } from '../../ui'
 import { moveSibling } from '../../utils/blockOrder'
+import { computeBlockHandlePlacement } from '../../utils/blockHandleLayout'
 import { getMountedEditorView } from './blockKeymap'
 import { commitFocusedNodeViewDraft } from './nodeViewDraft'
 
@@ -62,6 +63,23 @@ interface HostRectCache {
   scrollHost: Element | null
 }
 
+function resolveLeftMarkerReserve(blockEl: HTMLElement): number {
+  const tag = blockEl.tagName
+  const parent = blockEl.parentElement
+  const root = blockEl.closest('.mv-rich-prosemirror') as HTMLElement | null
+  const zoomRaw = root ? parseFloat(window.getComputedStyle(root).zoom || '1') : 1
+  const zoom = Number.isFinite(zoomRaw) && zoomRaw > 0 ? zoomRaw : 1
+
+  if (/^H[1-6]$/.test(tag) && parent === root) {
+    const narrow = (root?.closest('.mv-document')?.clientWidth ?? 999) <= 640
+    return Math.round((narrow ? 17 : 24) * zoom)
+  }
+  if (tag === 'LI' && parent && parent.getAttribute('data-type') !== 'taskList') {
+    return Math.round(18 * zoom)
+  }
+  return 0
+}
+
 function applyHandleTransform(
   handleEl: HTMLDivElement | null,
   blockEl: HTMLElement | null,
@@ -74,18 +92,23 @@ function applyHandleTransform(
     return false
   }
   const rect = blockEl.getBoundingClientRect()
-  const minLeft = hostRect ? hostRect.left + 4 : 4
-  const minTop = hostRect ? hostRect.top + 6 : 56
-  const maxBottom = hostRect ? hostRect.bottom - 16 : window.innerHeight - 16
-  const visible = rect.bottom >= minTop && rect.top <= maxBottom
-  if (!visible) {
+  const placement = computeBlockHandlePlacement({
+    blockLeft: rect.left,
+    blockTop: rect.top,
+    blockBottom: rect.bottom,
+    blockHeight: rect.height,
+    hostLeft: hostRect ? hostRect.left : 0,
+    hostTop: hostRect ? hostRect.top : 50,
+    hostBottom: hostRect ? hostRect.bottom : window.innerHeight,
+    leftMarkerReserve: resolveLeftMarkerReserve(blockEl)
+  })
+  if (!placement.visible) {
     handleEl.style.opacity = '0'
     handleEl.style.pointerEvents = 'none'
     return false
   }
-  const left = Math.round(Math.max(minLeft, rect.left - 52))
-  const top = Math.round(Math.max(minTop, rect.top + 2))
-  handleEl.style.transform = `translate3d(${left}px, ${top}px, 0)`
+  handleEl.dataset.compact = placement.compact ? 'true' : 'false'
+  handleEl.style.transform = `translate3d(${placement.left}px, ${placement.top}px, 0)`
   handleEl.style.opacity = '1'
   handleEl.style.pointerEvents = 'auto'
   return true
@@ -263,11 +286,16 @@ export const BlockHandle = memo(function BlockHandle({
         if (!handleRef.current?.matches(':hover') && !menuRef.current && !drag.current) {
           hideHandle()
         }
-      }, 160)
+      }, 220)
     }
     const keyDown = () => {
       typingUntil.current = performance.now() + 800
       if (hoverElRef.current) {
+        hideHandle()
+      }
+    }
+    const mouseDown = () => {
+      if (hoverElRef.current && !menuRef.current && !drag.current) {
         hideHandle()
       }
     }
@@ -308,6 +336,7 @@ export const BlockHandle = memo(function BlockHandle({
     }
     root.addEventListener('mousemove', mouseMove, { passive: true })
     root.addEventListener('mouseleave', mouseLeave, { passive: true })
+    root.addEventListener('mousedown', mouseDown, { passive: true })
     root.addEventListener('keydown', keyDown, { passive: true })
     root.addEventListener('dragover', dragOver, true)
     root.addEventListener('drop', drop, true)
@@ -337,6 +366,7 @@ export const BlockHandle = memo(function BlockHandle({
       window.removeEventListener('resize', scheduleSyncHostRect)
       root.removeEventListener('mousemove', mouseMove)
       root.removeEventListener('mouseleave', mouseLeave)
+      root.removeEventListener('mousedown', mouseDown)
       root.removeEventListener('keydown', keyDown)
       root.removeEventListener('dragover', dragOver, true)
       root.removeEventListener('drop', drop, true)
@@ -394,7 +424,7 @@ export const BlockHandle = memo(function BlockHandle({
         onMouseLeave={() => { if (!menuRef.current && !drag.current) hideHandle() }}
         onMouseDown={(event) => { if (!(event.target as Element).closest('[draggable="true"]')) event.preventDefault() }}
       >
-        <IconButton size="xs" label="在下方插入内容块" onClick={insertAfter}><Plus size={14} strokeWidth={1.75} /></IconButton>
+        <IconButton size="xs" label="在下方插入内容块" className="mv-block-handle-add" onClick={insertAfter}><Plus size={13} strokeWidth={1.75} /></IconButton>
         <IconButton
           size="xs"
           label="块操作（可拖动）"
@@ -412,7 +442,7 @@ export const BlockHandle = memo(function BlockHandle({
             event.dataTransfer.effectAllowed = 'move'
           }}
         >
-          <GripVertical size={15}/>
+          <GripVertical size={13} strokeWidth={1.75} />
         </IconButton>
       </div>
       {indicator && <div className="pointer-events-none fixed z-editor-popover h-0.5 rounded-sm bg-accent" style={indicator}/>}
@@ -434,11 +464,12 @@ export const BlockHandle = memo(function BlockHandle({
           <MenuItem label="有序列表" onSelect={() => selectTextBlock(menu.block, (chain) => { chain.toggleOrderedList().run() })}/>
           <MenuItem label="待办清单" onSelect={() => selectTextBlock(menu.block, (chain) => { chain.toggleTaskList().run() })}/>
           <MenuSeparator/>
-          <MenuItem icon={<Copy size={14}/>} label="复制块" onSelect={() => {
+          <MenuItem icon={<Plus size={14} strokeWidth={1.75} />} label="在下方插入块" onSelect={insertAfter}/>
+          <MenuItem icon={<Copy size={14} strokeWidth={1.75} />} label="复制块" onSelect={() => {
             const block = menu.block
             if (isCurrent(block)) editor.commands.insertContentAt(block.pos + block.node.nodeSize, block.node.toJSON())
           }}/>
-          {([{ label: '上移', step: -1, Icon: ArrowUp }, { label: '下移', step: 1, Icon: ArrowDown }] as const).map(({ label, step, Icon }) => <MenuItem key={label} label={label} icon={<Icon size={14}/>} onSelect={() => {
+          {([{ label: '上移', step: -1, Icon: ArrowUp }, { label: '下移', step: 1, Icon: ArrowDown }] as const).map(({ label, step, Icon }) => <MenuItem key={label} label={label} icon={<Icon size={14} strokeWidth={1.75} />} onSelect={() => {
             const block = menu.block
             if (!isCurrent(block)) return
             const $pos = editor.state.doc.resolve(block.pos)
@@ -446,7 +477,7 @@ export const BlockHandle = memo(function BlockHandle({
             const sibling = $pos.parent.maybeChild(index)
             if (sibling) move(block, { pos: step < 0 ? block.pos - sibling.nodeSize : block.pos + block.node.nodeSize, node: sibling, element: block.element }, step > 0)
           }}/>)}
-          <MenuItem icon={<Trash2 size={14}/>} danger label="删除块" onSelect={() => {
+          <MenuItem icon={<Trash2 size={14} strokeWidth={1.75} />} danger label="删除块" onSelect={() => {
             const block = menu.block
             if (isCurrent(block)) editor.chain().focus().deleteRange({ from: block.pos, to: block.pos + block.node.nodeSize }).run()
           }}/>

@@ -26,10 +26,10 @@ const variants: Record<ButtonVariant, string> = {
 const sizes: Record<ButtonSize, string> = {
   xs: 'h-6 px-2 text-caption gap-1',
   sm: 'h-7 px-2.5 text-footnote gap-1.5',
-  md: 'h-8 px-3.5 text-body gap-2',
-  lg: 'h-9 px-5 text-body font-semibold gap-2'
+  md: 'h-8 px-3 text-footnote gap-1.5',
+  lg: 'h-8 px-4 text-body font-medium gap-1.5'
 }
-const iconSizes: Record<ButtonSize, number> = { xs: 12, sm: 14, md: 16, lg: 16 }
+const iconSizes: Record<ButtonSize, number> = { xs: 12, sm: 14, md: 14, lg: 15 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {

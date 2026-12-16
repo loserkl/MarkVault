@@ -127,31 +127,66 @@ function __mvGetFrameOffset(frameEl) {
   }
 }
 
-function __mvGetMatchViewportRect(entry) {
+function __mvGetRawMatchRect(entry) {
   if (!entry) return null;
   try {
-    const offset = __mvGetFrameOffset(entry.frameEl);
     if (entry.kind === 'input') {
       if (!entry.element || !entry.element.isConnected) return null;
       const r = entry.element.getBoundingClientRect();
       if (r.width < 1 && r.height < 1) return null;
-      return { left: r.left + offset.x, top: r.top + offset.y, width: r.width, height: r.height };
+      return r;
     }
     if (!entry.range || !entry.range.startContainer || !entry.range.startContainer.isConnected) return null;
     const rects = entry.range.getClientRects();
-    let r = null;
     for (let i = 0; i < rects.length; i++) {
       if (rects[i].width > 0.5 || rects[i].height > 0.5) {
-        r = rects[i];
-        break;
+        return rects[i];
       }
     }
-    if (!r) r = entry.range.getBoundingClientRect();
-    if (!r || (r.width < 0.5 && r.height < 0.5)) return null;
-    return { left: r.left + offset.x, top: r.top + offset.y, width: r.width, height: r.height };
+    const fallback = entry.range.getBoundingClientRect();
+    if (!fallback || (fallback.width < 0.5 && fallback.height < 0.5)) return null;
+    return fallback;
   } catch {
     return null;
   }
+}
+
+function __mvGetMatchViewportRect(entry) {
+  const r = __mvGetRawMatchRect(entry);
+  if (!r) return null;
+  const offset = __mvGetFrameOffset(entry.frameEl);
+  return { left: r.left + offset.x, top: r.top + offset.y, width: r.width, height: r.height };
+}
+
+function __mvIsMatchClippedByScrollAncestor(entry, rawRect) {
+  if (!entry || !rawRect) return false;
+  try {
+    const targetWin = (entry.doc && entry.doc.defaultView) || window;
+    const targetNode = entry.kind === 'input'
+      ? entry.element
+      : (entry.range && entry.range.startContainer
+          ? (entry.range.startContainer.nodeType === 1 ? entry.range.startContainer : entry.range.startContainer.parentElement)
+          : null);
+    let parent = targetNode ? targetNode.parentElement : null;
+    while (parent && parent !== entry.doc.body && parent !== entry.doc.documentElement) {
+      const style = targetWin.getComputedStyle(parent);
+      if (style) {
+        const oy = style.overflowY;
+        const ox = style.overflowX;
+        const clipsY = oy === 'hidden' || oy === 'auto' || oy === 'scroll' || oy === 'clip' || oy === 'overlay';
+        const clipsX = ox === 'hidden' || ox === 'auto' || ox === 'scroll' || ox === 'clip' || ox === 'overlay';
+        if (clipsY || clipsX) {
+          const pr = parent.getBoundingClientRect();
+          if (clipsY && (rawRect.bottom <= pr.top + 1 || rawRect.top >= pr.bottom - 1)) return true;
+          if (clipsX && (rawRect.right <= pr.left + 1 || rawRect.left >= pr.right - 1)) return true;
+        }
+      }
+      parent = parent.parentElement;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
 }
 
 function __mvEnsureOverlay() {
@@ -177,12 +212,11 @@ function __mvEnsureOverlay() {
     spotlight.style.position = 'fixed';
     spotlight.style.pointerEvents = 'none';
     spotlight.style.display = 'none';
-    spotlight.style.borderRadius = '4px';
-    spotlight.style.border = '2px solid #ff9500';
-    spotlight.style.boxShadow = '0 0 0 3px rgba(255, 149, 0, 0.28), 0 2px 10px rgba(0, 0, 0, 0.18)';
-    spotlight.style.backgroundColor = 'rgba(255, 149, 0, 0.14)';
+    spotlight.style.borderRadius = '3px';
+    spotlight.style.border = '1.5px solid #ff9500';
+    spotlight.style.boxShadow = '0 0 0 2px rgba(255, 149, 0, 0.24), 0 1px 6px rgba(0, 0, 0, 0.14)';
+    spotlight.style.backgroundColor = 'rgba(255, 149, 0, 0.12)';
     spotlight.style.boxSizing = 'border-box';
-    spotlight.style.willChange = 'transform, top, left, width, height';
 
     const rail = document.createElement('div');
     rail.style.position = 'fixed';
@@ -277,14 +311,16 @@ function __mvPositionSpotlight(pulse) {
     state.spotlightEl.style.display = 'none';
     return;
   }
-  const rect = __mvGetMatchViewportRect(entry);
-  if (!rect) {
+  const rawRect = __mvGetRawMatchRect(entry);
+  if (!rawRect || __mvIsMatchClippedByScrollAncestor(entry, rawRect)) {
     state.spotlightEl.style.display = 'none';
     return;
   }
+  const offset = __mvGetFrameOffset(entry.frameEl);
+  const rect = { left: rawRect.left + offset.x, top: rawRect.top + offset.y, width: rawRect.width, height: rawRect.height };
   const vh = window.innerHeight || 0;
   const vw = window.innerWidth || 0;
-  if (rect.top + rect.height < -24 || rect.top > vh + 24 || rect.left + rect.width < -24 || rect.left > vw + 24) {
+  if (rect.top + rect.height < 0 || rect.top > vh || rect.left + rect.width < 0 || rect.left > vw) {
     state.spotlightEl.style.display = 'none';
     return;
   }
@@ -360,23 +396,75 @@ function __mvApplyActiveHighlight(activeIndex, shouldScroll) {
   if (shouldScroll) {
     __mvScrollMatchIntoView(entry);
   }
-  __mvPositionSpotlight(true);
+  __mvPositionSpotlight(shouldScroll);
   __mvRenderMinimap(matches, activeIndex);
-  // Re-sync spotlight after smooth scroll settles
   if (shouldScroll) {
-    window.setTimeout(() => __mvPositionSpotlight(false), 180);
-    window.setTimeout(() => __mvPositionSpotlight(false), 380);
+    window.requestAnimationFrame(() => __mvPositionSpotlight(false));
   }
   return activeIndex;
+}
+
+function __mvClamp(value, min, max) {
+  if (max <= min) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function __mvIsScrollableOverflow(val) {
+  return val === 'auto' || val === 'scroll' || val === 'overlay';
+}
+
+function __mvDetectStickyTopInset(container, win) {
+  try {
+    const cr = container.getBoundingClientRect();
+    let maxInset = 0;
+    const stickyEls = container.querySelectorAll('thead, [style*="sticky"]');
+    for (let i = 0; i < Math.min(stickyEls.length, 6); i++) {
+      const el = stickyEls[i];
+      const st = win.getComputedStyle(el);
+      if (st && st.position === 'sticky') {
+        const er = el.getBoundingClientRect();
+        if (er.top <= cr.top + 8 && er.height > 0 && er.height < cr.height * 0.4) {
+          maxInset = Math.max(maxInset, er.bottom - cr.top);
+        }
+      }
+    }
+    return maxInset;
+  } catch {
+    return 0;
+  }
+}
+
+function __mvDetectFixedTopHeaderInset(doc, win) {
+  try {
+    const vw = win.innerWidth || 0;
+    if (vw < 40 || typeof doc.elementsFromPoint !== 'function') return 0;
+    const probePoints = [vw * 0.5, vw * 0.25];
+    let maxBottom = 0;
+    for (const x of probePoints) {
+      const els = doc.elementsFromPoint(x, 8);
+      for (let i = 0; i < Math.min(els.length, 8); i++) {
+        const el = els[i];
+        if (!el || el === doc.body || el === doc.documentElement) continue;
+        if (el.hasAttribute && el.hasAttribute('data-mv-find-overlay')) continue;
+        const st = win.getComputedStyle(el);
+        if (!st || (st.position !== 'fixed' && st.position !== 'sticky')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top <= 16 && r.height > 0 && r.height <= 120 && r.width >= vw * 0.45) {
+          maxBottom = Math.max(maxBottom, r.bottom);
+        }
+      }
+    }
+    return maxBottom;
+  } catch {
+    return 0;
+  }
 }
 
 function __mvScrollMatchIntoView(entry) {
   if (!entry) return;
   try {
-    if (entry.frameEl && entry.frameEl.isConnected) {
-      entry.frameEl.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'nearest' });
-    }
-    const targetWin = (entry.doc && entry.doc.defaultView) || window;
+    const targetDoc = entry.doc || document;
+    const targetWin = targetDoc.defaultView || window;
     const targetNode = entry.kind === 'input'
       ? entry.element
       : (entry.range && entry.range.startContainer
@@ -384,22 +472,55 @@ function __mvScrollMatchIntoView(entry) {
           : null);
     if (!targetNode || !targetNode.isConnected) return;
 
-    // Step 1: Center inside any scrollable container ancestor first (handles overflow-y containers & huge <pre> blocks)
-    const getRect = () => entry.kind === 'input' ? entry.element.getBoundingClientRect() : entry.range.getBoundingClientRect();
-    let r = getRect();
+    // Auto-open collapsed <details> ancestors so matches inside foldouts become visible before measuring
+    let walker = targetNode.parentElement;
+    while (walker && walker !== targetDoc.body && walker !== targetDoc.documentElement) {
+      if (walker.tagName === 'DETAILS' && !walker.open) {
+        walker.open = true;
+      }
+      walker = walker.parentElement;
+    }
+
+    // Step 1: Synchronously scroll inner scrollable containers (BOTH Y and X!) so subsequent measurements are exact.
     let parent = targetNode.parentElement;
-    while (parent && parent !== entry.doc.body && parent !== entry.doc.documentElement) {
+    while (parent && parent !== targetDoc.body && parent !== targetDoc.documentElement) {
       try {
         const style = targetWin.getComputedStyle(parent);
-        const overflowY = style ? style.overflowY : '';
-        if ((overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') && parent.scrollHeight > parent.clientHeight + 4) {
+        const canY = style && __mvIsScrollableOverflow(style.overflowY) && parent.scrollHeight > parent.clientHeight + 2;
+        const canX = style && __mvIsScrollableOverflow(style.overflowX) && parent.scrollWidth > parent.clientWidth + 2;
+        if (canY || canX) {
+          const r = __mvGetRawMatchRect(entry);
+          if (!r) break;
           const pr = parent.getBoundingClientRect();
-          const pad = Math.min(60, pr.height * 0.2);
-          if (r.top < pr.top + pad || r.bottom > pr.bottom - pad) {
-            const delta = (r.top + r.height / 2) - (pr.top + pr.height / 2);
-            parent.scrollTo({ top: parent.scrollTop + delta, behavior: 'smooth' });
+          const scaleX = parent.offsetWidth > 0 ? pr.width / parent.offsetWidth : 1;
+          const scaleY = parent.offsetHeight > 0 ? pr.height / parent.offsetHeight : 1;
+          const sx = scaleX > 0.1 && scaleX <= 5 ? scaleX : 1;
+          const sy = scaleY > 0.1 && scaleY <= 5 ? scaleY : 1;
+
+          if (canY) {
+            const stickyTop = __mvDetectStickyTopInset(parent, targetWin);
+            const usableH = Math.max(24, pr.height - stickyTop);
+            const padY = Math.min(44, Math.max(16, usableH * 0.16));
+            const safeTop = pr.top + stickyTop + padY;
+            const safeBottom = pr.bottom - padY;
+            if (r.top < safeTop || r.bottom > safeBottom) {
+              const idealTop = Math.max(safeTop, pr.top + stickyTop + usableH * 0.4 - r.height / 2);
+              const nextTop = __mvClamp(parent.scrollTop + (r.top - idealTop) / sy, 0, parent.scrollHeight - parent.clientHeight);
+              parent.scrollTop = nextTop;
+            }
           }
-          r = getRect();
+
+          if (canX) {
+            const rAfterY = __mvGetRawMatchRect(entry) || r;
+            const padX = Math.min(32, Math.max(12, pr.width * 0.08));
+            const safeLeft = pr.left + padX;
+            const safeRight = pr.right - padX;
+            if (rAfterY.left < safeLeft || rAfterY.right > safeRight) {
+              const idealLeft = pr.left + Math.max(padX, pr.width * 0.28);
+              const nextLeft = __mvClamp(parent.scrollLeft + (rAfterY.left - idealLeft) / sx, 0, parent.scrollWidth - parent.clientWidth);
+              parent.scrollLeft = nextLeft;
+            }
+          }
         }
       } catch {
         // ignore
@@ -407,30 +528,108 @@ function __mvScrollMatchIntoView(entry) {
       parent = parent.parentElement;
     }
 
-    // Step 2: Center inside the target window viewport (works even inside a single giant <pre> or article)
-    r = getRect();
+    // If match lives inside an iframe, ensure the iframe itself is visible only if off-screen
+    if (entry.frameEl && entry.frameEl.isConnected) {
+      const fr = entry.frameEl.getBoundingClientRect();
+      const topVh = window.innerHeight || 0;
+      if (topVh > 0 && (fr.bottom < 32 || fr.top > topVh - 32)) {
+        entry.frameEl.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
+      }
+    }
+
+    // Step 2: Check post-inner-scroll viewport rect; ONLY move the outer window when genuinely outside safe band!
+    const finalRect = __mvGetRawMatchRect(entry);
+    if (!finalRect) return;
     const vh = targetWin.innerHeight || 0;
     const vw = targetWin.innerWidth || 0;
-    const safeMarginY = Math.min(96, vh * 0.18);
-    if (vh > 0 && (r.top < safeMarginY || r.bottom > vh - safeMarginY)) {
-      const deltaY = (r.top + r.height / 2) - vh * 0.42;
-      targetWin.scrollBy({ top: deltaY, behavior: 'smooth' });
+    const fixedTop = __mvDetectFixedTopHeaderInset(targetDoc, targetWin);
+    const safeTop = Math.max(36, fixedTop + 16);
+    const safeBottom = vh - Math.max(32, Math.min(68, vh * 0.12));
+    const safeLeft = 20;
+    const safeRight = vw - 20;
+
+    let nextWinY = null;
+    let nextWinX = null;
+    if (vh > 0 && (finalRect.top < safeTop || finalRect.bottom > safeBottom)) {
+      const curY = targetWin.scrollY || targetWin.pageYOffset || 0;
+      const idealY = Math.max(safeTop + 12, vh * 0.38 - finalRect.height / 2);
+      nextWinY = Math.max(0, curY + (finalRect.top - idealY));
     }
-    if (vw > 0 && (r.left < 16 || r.right > vw - 16)) {
-      const deltaX = (r.left + r.width / 2) - vw * 0.4;
-      targetWin.scrollBy({ left: deltaX, behavior: 'smooth' });
+    if (vw > 0 && (finalRect.left < safeLeft || finalRect.right > safeRight)) {
+      const curX = targetWin.scrollX || targetWin.pageXOffset || 0;
+      const idealX = Math.max(safeLeft + 12, vw * 0.3);
+      nextWinX = Math.max(0, curX + (finalRect.left - idealX));
+    }
+    if (nextWinY !== null || nextWinX !== null) {
+      targetWin.scrollTo({
+        top: nextWinY !== null ? nextWinY : (targetWin.scrollY || targetWin.pageYOffset || 0),
+        left: nextWinX !== null ? nextWinX : (targetWin.scrollX || targetWin.pageXOffset || 0),
+        behavior: 'auto'
+      });
     }
   } catch {
-    // Fallback to standard scrollIntoView
     try {
       const fallbackEl = entry.kind === 'input'
         ? entry.element
         : (entry.range?.startContainer?.parentElement ?? null);
-      fallbackEl?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      fallbackEl?.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
     } catch {
       // ignore
     }
   }
+}
+
+function __mvInstallDomWatchers(state, docs) {
+  if (typeof MutationObserver === 'undefined') return;
+  const observers = [];
+  const markDirty = (mutations) => {
+    if (!state || globalThis.__mvFindState !== state) return;
+    let meaningful = false;
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      const t = m.target;
+      if (t && t.nodeType === 1 && (t.hasAttribute?.('data-mv-find-overlay') || t.closest?.('[data-mv-find-overlay="1"]'))) {
+        continue;
+      }
+      if (m.type === 'characterData') {
+        meaningful = true;
+        break;
+      }
+      if (m.addedNodes && m.addedNodes.length > 0) {
+        for (let j = 0; j < m.addedNodes.length; j++) {
+          const n = m.addedNodes[j];
+          if (n.nodeType === 1 && n.hasAttribute?.('data-mv-find-overlay')) continue;
+          meaningful = true;
+          break;
+        }
+      }
+      if (!meaningful && m.removedNodes && m.removedNodes.length > 0) {
+        for (let j = 0; j < m.removedNodes.length; j++) {
+          const n = m.removedNodes[j];
+          if (n.nodeType === 1 && n.hasAttribute?.('data-mv-find-overlay')) continue;
+          meaningful = true;
+          break;
+        }
+      }
+      if (meaningful) break;
+    }
+    if (!meaningful) return;
+    state.domDirty = true;
+    state.domDirtyCount = (state.domDirtyCount || 0) + 1;
+  };
+
+  for (const doc of docs) {
+    try {
+      const root = doc && (doc.body || doc.documentElement);
+      if (!root) continue;
+      const obs = new MutationObserver(markDirty);
+      obs.observe(root, { childList: true, subtree: true, characterData: true });
+      observers.push(obs);
+    } catch {
+      // ignore
+    }
+  }
+  state.mutationObservers = observers;
 }
 
 function __mvClearFindState() {
@@ -456,6 +655,12 @@ function __mvClearFindState() {
       } catch {
         // ignore
       }
+    }
+    if (Array.isArray(state.mutationObservers)) {
+      for (const obs of state.mutationObservers) {
+        try { obs.disconnect(); } catch {}
+      }
+      state.mutationObservers = [];
     }
     if (state.cancelRepositionRaf) {
       try { state.cancelRepositionRaf(); } catch {}
@@ -483,17 +688,28 @@ export function buildExecuteFindScript(params: {
   patterns: CompiledFindPattern[]
   maxMatches?: number
   maxListItems?: number
+  silent?: boolean
+  stepDelta?: number
+  termFilter?: number | null
 }): string {
   const payload = JSON.stringify({
     query: params.query,
     patterns: params.patterns,
     maxMatches: params.maxMatches ?? WEB_TOOL_FIND_MAX_MATCHES,
     maxListItems: params.maxListItems ?? WEB_TOOL_FIND_MAX_LIST_ITEMS,
+    silent: Boolean(params.silent),
+    stepDelta: typeof params.stepDelta === 'number' ? params.stepDelta : 0,
+    termFilter: typeof params.termFilter === 'number' ? params.termFilter : null,
     subframeCss: WEB_TOOL_FIND_HIGHLIGHT_CSS
   })
 
   return `(() => {
     ${FIND_ENGINE_RUNTIME}
+    const prevState = globalThis.__mvFindState;
+    const prevTotal = prevState && Array.isArray(prevState.matches) ? prevState.matches.length : 0;
+    const prevActiveIndex = prevState && typeof prevState.activeIndex === 'number' ? prevState.activeIndex : -1;
+    const prevActiveEntry = prevState && prevActiveIndex >= 0 && prevState.matches ? prevState.matches[prevActiveIndex] : null;
+    const prevAnchorKey = prevActiveEntry ? prevActiveEntry.anchorKey || '' : '';
     __mvClearFindState();
 
     const cfg = ${payload};
@@ -637,11 +853,12 @@ export function buildExecuteFindScript(params: {
 
         const idx = matches.length;
         const yRatio = computeYRatio(rect);
-        matches.push({ kind: 'range', range, doc, frameEl, termIndex: hit.termIndex, yRatio, top: rect ? rect.top : 0 });
+        const snip = buildSnippet(blockText, hit.start, hit.end);
+        const anchorKey = hit.termIndex + '|' + snip.matchedText + '|' + snip.beforeText.slice(-18) + '|' + snip.afterText.slice(0, 18);
+        matches.push({ kind: 'range', range, doc, frameEl, termIndex: hit.termIndex, yRatio, top: rect ? rect.top : 0, anchorKey });
         if (termCounts[hit.termIndex]) termCounts[hit.termIndex].count++;
 
         if (items.length < cfg.maxListItems) {
-          const snip = buildSnippet(blockText, hit.start, hit.end);
           items.push({
             index: idx,
             termIndex: hit.termIndex,
@@ -694,6 +911,8 @@ export function buildExecuteFindScript(params: {
           break;
         }
         const idx = matches.length;
+        const snip = buildSnippet(val, hit.start, hit.end);
+        const anchorKey = 'in|' + hit.termIndex + '|' + snip.matchedText + '|' + snip.beforeText.slice(-16);
         matches.push({
           kind: 'input',
           element: el,
@@ -703,11 +922,11 @@ export function buildExecuteFindScript(params: {
           frameEl,
           termIndex: hit.termIndex,
           yRatio,
-          top: rect ? rect.top : 0
+          top: rect ? rect.top : 0,
+          anchorKey
         });
         if (termCounts[hit.termIndex]) termCounts[hit.termIndex].count++;
         if (items.length < cfg.maxListItems) {
-          const snip = buildSnippet(val, hit.start, hit.end);
           items.push({
             index: idx,
             termIndex: hit.termIndex,
@@ -861,22 +1080,75 @@ export function buildExecuteFindScript(params: {
       }
     }
 
-    // Pick smart initial active match: first match currently at or below viewport top
+    // Pick smart active match:
+    // - On silent live-DOM refresh or stale-step rescan: preserve previous match anchor (plus optional stepDelta)
+    // - On fresh query: prefer first match currently visible inside viewport, then first below top, then 0
     let activeIndex = -1;
+    let shouldScrollNow = !cfg.silent;
     if (matches.length > 0) {
-      activeIndex = 0;
-      if (hasRealLayout) {
-        const nearIdx = matches.findIndex((m) => m.top >= 12);
-        if (nearIdx >= 0) activeIndex = nearIdx;
+      if ((cfg.silent || cfg.stepDelta !== 0) && prevTotal > 0) {
+        let anchored = -1;
+        if (prevAnchorKey) {
+          let bestDist = Infinity;
+          for (let i = 0; i < matches.length; i++) {
+            if (matches[i].anchorKey === prevAnchorKey) {
+              const dist = prevActiveIndex >= 0 ? Math.abs(i - prevActiveIndex) : i;
+              if (dist < bestDist) {
+                bestDist = dist;
+                anchored = i;
+              }
+            }
+          }
+        }
+        if (anchored < 0 && prevActiveIndex >= 0) {
+          anchored = Math.max(0, Math.min(matches.length - 1, prevActiveIndex));
+        }
+        if (anchored < 0) anchored = 0;
+
+        if (cfg.stepDelta !== 0) {
+          const step = cfg.stepDelta < 0 ? -1 : 1;
+          const allowed = cfg.termFilter === null
+            ? null
+            : matches.map((m, idx) => (m.termIndex === cfg.termFilter ? idx : -1)).filter((idx) => idx >= 0);
+          if (allowed && allowed.length > 0) {
+            const pos = allowed.indexOf(anchored);
+            activeIndex = pos === -1
+              ? (step > 0 ? (allowed.find((idx) => idx > anchored) ?? allowed[0]) : allowed[allowed.length - 1])
+              : allowed[(pos + step + allowed.length) % allowed.length];
+          } else {
+            activeIndex = (anchored + step + matches.length) % matches.length;
+          }
+          shouldScrollNow = true;
+        } else {
+          activeIndex = anchored;
+          shouldScrollNow = false;
+        }
+      } else {
+        const vh = window.innerHeight || 0;
+        activeIndex = 0;
+        if (hasRealLayout) {
+          const inViewIdx = matches.findIndex((m) => m.top >= 40 && m.top <= Math.max(80, vh - 24));
+          if (inViewIdx >= 0) {
+            activeIndex = inViewIdx;
+          } else {
+            const belowIdx = matches.findIndex((m) => m.top >= 12);
+            if (belowIdx >= 0) activeIndex = belowIdx;
+          }
+        }
+        // If this was a silent refresh after previously having 0 matches, highlight without jarring scroll if already visible
+        shouldScrollNow = !cfg.silent;
       }
     }
 
-    globalThis.__mvFindState = {
+    const nextState = {
       query: cfg.query,
       patterns: cfg.patterns,
       matches,
       subDocs,
       activeIndex,
+      domDirty: false,
+      domDirtyCount: 0,
+      mutationObservers: [],
       overlayHost: null,
       spotlightEl: null,
       railEl: null,
@@ -884,9 +1156,11 @@ export function buildExecuteFindScript(params: {
       repositionHandler: null,
       cancelRepositionRaf: null
     };
+    globalThis.__mvFindState = nextState;
+    __mvInstallDomWatchers(nextState, [document, ...subDocs]);
 
     if (activeIndex >= 0) {
-      __mvApplyActiveHighlight(activeIndex, true);
+      __mvApplyActiveHighlight(activeIndex, shouldScrollNow);
     }
 
     return {
@@ -897,6 +1171,19 @@ export function buildExecuteFindScript(params: {
       truncated,
       termStats: termCounts,
       items
+    };
+  })();`
+}
+
+export function buildCheckFindDirtyScript(): string {
+  return `(() => {
+    const s = globalThis.__mvFindState;
+    if (!s) return { hasState: false, dirty: true, dirtyCount: 0, total: 0 };
+    return {
+      hasState: true,
+      dirty: Boolean(s.domDirty),
+      dirtyCount: typeof s.domDirtyCount === 'number' ? s.domDirtyCount : 0,
+      total: Array.isArray(s.matches) ? s.matches.length : 0
     };
   })();`
 }
@@ -912,8 +1199,8 @@ export function buildJumpFindScript(params: {
     ${FIND_ENGINE_RUNTIME}
     const cfg = ${payload};
     const state = globalThis.__mvFindState;
-    if (!state || !Array.isArray(state.matches) || state.matches.length === 0) {
-      return { ok: false, stale: true, activeIndex: -1, total: 0 };
+    if (!state || !Array.isArray(state.matches) || state.matches.length === 0 || state.domDirty) {
+      return { ok: false, stale: true, dirty: Boolean(state && state.domDirty), activeIndex: state ? state.activeIndex : -1, total: state && state.matches ? state.matches.length : 0 };
     }
     const matches = state.matches;
     const total = matches.length;

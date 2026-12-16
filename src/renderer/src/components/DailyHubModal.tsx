@@ -419,7 +419,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           )}
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             title="发送测试提醒通知"
             icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
@@ -431,7 +431,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </Button>
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             title="打开今日日记"
             icon={<CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
@@ -443,7 +443,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </Button>
           <Button
             variant="primary"
-            size="sm"
+            size="xs"
             title="打开桌面小工具"
             icon={<PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {

@@ -127,8 +127,8 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
             <p className="text-footnote text-secondary tabular-nums">{rows.length} 行 × {columns.length} 列</p>
             {(someInvalid || error) && <p role="alert" className="mt-1 text-footnote text-danger">{error || `列宽限 ${TABLE_COLUMN_MIN}–${TABLE_COLUMN_MAX} px，留空自动`}</p>}
           </div>
-          <Button variant="secondary" size="md" onClick={onClose}>取消</Button>
-          <Button variant="primary" size="md" title={confirmLabel} shortcut="Mod+Enter" disabled={someInvalid || !!error} onClick={handleConfirm}>{confirmLabel}</Button>
+          <Button variant="secondary" size="sm" onClick={onClose}>取消</Button>
+          <Button variant="primary" size="sm" title={confirmLabel} shortcut="Mod+Enter" disabled={someInvalid || !!error} onClick={handleConfirm}>{confirmLabel}</Button>
         </>
       }
     >

@@ -32,7 +32,7 @@
   --mv-cm-active-line: rgba(0, 0, 0, 0.022);
   --mv-row-h: 32px;
   --mv-card-py: 8px;
-  --mv-rail-item-size: 34px;
+  --mv-rail-item-size: 32px;
   --mv-ui-font: 13px;
   --mv-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
   --mv-font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", SimSun, serif;
@@ -720,14 +720,14 @@
 :root[data-density="comfortable"] {
   --mv-row-h: 36px;
   --mv-card-py: 10px;
-  --mv-rail-item-size: 38px;
+  --mv-rail-item-size: 36px;
   --mv-ui-font: 15px;
 }
 
 :root[data-density="compact"] {
   --mv-row-h: 28px;
   --mv-card-py: 5px;
-  --mv-rail-item-size: 30px;
+  --mv-rail-item-size: 28px;
   --mv-ui-font: 13px;
 }
 

@@ -396,18 +396,20 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
       {settings && (
         <div className="flex gap-2 items-center">
           <DropdownSelect
+            size="sm"
             className="w-40"
             value={budgetCategory}
             options={[{ value: '', label: '月度总预算' }, ...options(meta.categories)]}
             onChange={target}
           />
           <TextField
+            controlSize="sm"
             className="w-44"
             placeholder="金额，填 0 取消"
             value={budget}
             onChange={(e) => amount(e.target.value)}
           />
-          <Button onClick={setBudget}>保存预算</Button>
+          <Button size="sm" onClick={setBudget}>保存预算</Button>
         </div>
       )}
       <section data-guide-target="ledger-input" className="space-y-2">

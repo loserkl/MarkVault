@@ -105,7 +105,7 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
   }
 
   return (
-    <div className="divide-y divide-separator">
+    <>
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
         <div>
           <div className="text-body font-medium text-primary">内存策略</div>
@@ -180,6 +180,6 @@ export function MemoryMonitorCard({ active, onToast }: MemoryMonitorCardProps) {
           </p>
         </div>
       </div>
-    </div>
+    </>
   )
 }

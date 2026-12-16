@@ -69,9 +69,9 @@
 .mv-home-date-inline {
   display: inline-flex;
   align-items: center;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--mv-radius-sm);
   background: var(--mv-bg-subtle);
   border: 1px solid var(--mv-hairline);
   color: var(--mv-text-secondary);
@@ -86,12 +86,12 @@
   flex: 1 1 240px;
   max-width: 440px;
   min-width: 180px;
-  height: 36px;
+  height: 32px;
   align-items: center;
   gap: 8px;
-  padding: 0 10px 0 13px;
+  padding: 0 9px 0 11px;
   border: 1px solid var(--mv-separator);
-  border-radius: 10px;
+  border-radius: var(--mv-radius-md);
   background: var(--mv-bg-chrome);
   box-shadow: var(--mv-shadow-inset);
   color: var(--mv-text-primary);
@@ -123,7 +123,7 @@
 .mv-home-create-main {
   border-top-right-radius: 0 !important;
   border-bottom-right-radius: 0 !important;
-  padding-inline: 12px !important;
+  padding-inline: 11px !important;
 }
 
 .mv-home-create-more {
@@ -322,13 +322,13 @@
 .mv-home-widget-link {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 32px;
+  gap: 7px;
+  height: 28px;
   padding: 0 8px;
   margin-inline-start: -8px;
   border-radius: var(--mv-radius-md);
   color: var(--mv-text-primary);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   transition: background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
@@ -462,12 +462,12 @@
 .mv-home-capture {
   display: flex;
   min-width: 0;
-  height: 36px;
+  height: 32px;
   align-items: center;
   gap: 6px;
-  padding: 0 5px 0 12px;
+  padding: 0 4px 0 11px;
   border: 1px solid var(--mv-separator);
-  border-radius: var(--mv-radius-lg);
+  border-radius: var(--mv-radius-md);
   background: var(--mv-bg-chrome);
   box-shadow: var(--mv-shadow-inset);
   transition:
@@ -681,14 +681,14 @@
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
   border: 1px solid var(--mv-separator);
-  border-radius: 999px;
+  border-radius: var(--mv-radius-sm);
   background: var(--mv-bg-chrome);
   color: var(--mv-text-primary);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),

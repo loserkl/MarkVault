@@ -109,19 +109,19 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
     <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
       <FocusClock focus={focus} paused={paused} visible={state?.open ?? true} sessions={sessions} />
       <div className="flex items-center gap-2">
-        <Button variant={confirmReset ? 'danger' : 'secondary'} size="md" onClick={reset} title={confirmReset ? '再次点击确认重置' : '重置计时器'} icon={<Icon as={RotateCcw} size="sm" />}>
+        <Button variant={confirmReset ? 'danger' : 'secondary'} size="sm" onClick={reset} title={confirmReset ? '再次点击确认重置' : '重置计时器'} icon={<Icon as={RotateCcw} size="sm" />}>
           {confirmReset ? '确认' : '重置'}
         </Button>
         <Button
           variant="primary"
-          size="md"
+          size="sm"
           className="flex-1"
           onClick={() => void startPause()}
           icon={<Icon as={focus.running ? Pause : Play} size="sm" />}
         >
           {focus.running ? '暂停' : paused ? '继续' : focus.kind === 'break' ? '开始休息' : '开始专注'}
         </Button>
-        <Button variant="secondary" size="md" onClick={skip} icon={<Icon as={SkipForward} size="sm" />}>
+        <Button variant="secondary" size="sm" onClick={skip} icon={<Icon as={SkipForward} size="sm" />}>
           跳过
         </Button>
       </div>

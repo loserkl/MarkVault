@@ -81,6 +81,7 @@ export type WebToolFindCommand =
   | { action: 'next' }
   | { action: 'prev' }
   | { action: 'page-changed' }
+  | { action: 'results-updated'; result: WebToolFindResult }
 
 export interface WebToolCredentialSummary {
   id: string

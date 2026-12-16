@@ -85,7 +85,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       pluginId={tool.pluginId}
       title="Wi-Fi 密码"
-      icon={<Wifi size={16} />}
+      icon={<Wifi size={16} strokeWidth={1.75} />}
       plugins={tool.plugins}
       hideSwitcher={Boolean(standalone?.standalone)}
       onClose={tool.onClose}
@@ -93,7 +93,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
       onOpenPluginCenter={tool.onOpenPluginCenter}
       onPrimary={primary}
       statusBar={<>
-        <LockKeyhole size={13} className="shrink-0" />
+        <LockKeyhole size={13} strokeWidth={1.75} className="shrink-0" />
         <span>密码仅在系统中显示。手动复制可能留下剪贴板历史。</span>
       </>}
     >
@@ -132,7 +132,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
             size="sm"
             loading={checking}
             onClick={refresh}
-            icon={<RefreshCw size={13} />}
+            icon={<RefreshCw size={13} strokeWidth={1.75} />}
           >
             刷新
           </Button>
@@ -179,7 +179,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
             <div className="flex flex-wrap items-center gap-2">
               {view?.showSettings && (
                 <Button
-                  size="md"
+                  size="sm"
                   variant="secondary"
                   loading={opening === 'settings'}
                   disabled={!!opening}
@@ -190,9 +190,9 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
               )}
               <Button
                 data-initial-focus
-                size="md"
+                size="sm"
                 variant="primary"
-                icon={<ArrowUpRight size={16} />}
+                icon={<ArrowUpRight size={14} strokeWidth={1.75} />}
                 loading={opening === (view?.page ?? 'viewer')}
                 disabled={!!opening || view?.supported === false}
                 onClick={primary}

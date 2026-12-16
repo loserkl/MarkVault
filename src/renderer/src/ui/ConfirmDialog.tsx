@@ -61,12 +61,12 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
           onClose={() => finish(false)}
           footer={
             <>
-              <Button variant="secondary" size="md" data-initial-focus onClick={() => finish(false)}>
+              <Button variant="secondary" size="sm" data-initial-focus onClick={() => finish(false)}>
                 {options.cancelText || '取消'}
               </Button>
               <Button
                 variant={options.destructive ? 'destructive' : 'primary'}
-                size="md"
+                size="sm"
                 onClick={() => finish(true)}
               >
                 {options.confirmText || '确认'}

@@ -58,12 +58,12 @@
   display: inline-flex;
   align-items: center;
   height: 28px;
-  padding: 0 11px;
+  padding: 0 10px;
   color: var(--mv-text-secondary);
   background: color-mix(in srgb, var(--mv-bg-subtle) 85%, transparent);
   font-size: 12px;
   font-weight: 500;
-  border-radius: var(--mv-radius-lg);
+  border-radius: var(--mv-radius-md);
   white-space: nowrap;
   transition:
     color var(--mv-dur-fast) var(--mv-ease-out),
@@ -97,7 +97,7 @@
   color: var(--mv-text-tertiary);
   background: transparent;
   border: 1px dashed var(--mv-separator);
-  border-radius: var(--mv-radius-lg);
+  border-radius: var(--mv-radius-md);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;

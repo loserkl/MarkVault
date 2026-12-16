@@ -795,9 +795,13 @@
 
 .mv-find-match-active {
   background: var(--mv-find-match-active-bg);
-  color: var(--mv-find-match-active-text);
+  color: var(--mv-find-match-active-text) !important;
   border-radius: 2px;
-  box-shadow: 0 0 0 1px var(--mv-find-match-active-bg);
+  box-shadow: 0 0 0 1.5px var(--mv-find-match-active-bg);
+}
+
+.mv-find-match-active * {
+  color: var(--mv-find-match-active-text) !important;
 }
 
 .mv-json-source-editor .cm-scroller {
@@ -2155,17 +2159,17 @@
 }
 
 .mv-codex-send-btn {
-  width: 30px !important;
-  height: 30px !important;
-  min-width: 30px !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
   padding: 0 !important;
   border-radius: 9999px !important;
 }
 
 .mv-codex-stop-btn {
-  width: 30px !important;
-  height: 30px !important;
-  min-width: 30px !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
   padding: 0 !important;
   border-radius: 9999px !important;
   background: var(--mv-bg-subtle) !important;

@@ -489,8 +489,8 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
               {mode !== 'stopwatch' && (
                 <div className="w-full max-w-xs h-1.5 rounded-full bg-subtle overflow-hidden">
                   <div
-                    className="h-full bg-accent transition-[width] duration-700 ease-out"
-                    style={{ width: `${progressPct}%` }}
+                    className="w-full h-full bg-accent origin-left transition-transform duration-700 ease-out"
+                    style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
                   />
                 </div>
               )}
@@ -513,13 +513,13 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               <Button
-                size="md"
+                size="sm"
                 variant="primary"
                 icon={
                   running ? (
-                    <Pause className="w-4 h-4" strokeWidth={1.75} />
+                    <Pause className="w-3.5 h-3.5" strokeWidth={1.75} />
                   ) : (
-                    <Play className="w-4 h-4" strokeWidth={1.75} />
+                    <Play className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )
                 }
                 onClick={toggleRunning}
@@ -527,18 +527,18 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                 {running ? '暂停' : mode === 'pomodoro' ? `开始${PHASE_PRESETS[phase].label}` : '开始计时'}
               </Button>
               <Button
-                size="md"
+                size="sm"
                 variant="secondary"
-                icon={<RotateCcw className="w-4 h-4" strokeWidth={1.75} />}
+                icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={resetTimer}
               >
                 重置
               </Button>
               {mode === 'stopwatch' ? (
                 <Button
-                  size="md"
+                  size="sm"
                   variant="secondary"
-                  icon={<Clock className="w-4 h-4" strokeWidth={1.75} />}
+                  icon={<Clock className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() =>
                     setLaps((prev) =>
                       [`#${prev.length + 1}  ${formatPomodoroClock(elapsedSec)}`, ...prev].slice(0, MAX_STOPWATCH_LAPS)
@@ -549,9 +549,9 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                 </Button>
               ) : (
                 <Button
-                  size="md"
+                  size="sm"
                   variant="plain"
-                  icon={<Plus className="w-4 h-4" strokeWidth={1.75} />}
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={addManualSession}
                 >
                   手动记 1 次

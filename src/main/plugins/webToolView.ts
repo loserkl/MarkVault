@@ -44,6 +44,7 @@ import {
   WEB_TOOL_ISOLATED_WORLD_ID
 } from './webToolCredentialScripts'
 import {
+  buildCheckFindDirtyScript,
   buildClearFindScript,
   buildExecuteFindScript,
   buildJumpFindScript,
@@ -144,6 +145,9 @@ export class WebToolView {
   private lastAutoFilledKey = ''
   private findCssKey: string | null = null
   private findActiveEngine: 'none' | 'dom' | 'native' = 'none'
+  private findQueryActive = false
+  private findRescanInFlight = false
+  private findDomPollTimer: ReturnType<typeof setInterval> | null = null
   private lastFindOptions: WebToolFindOptions | null = null
   private nativeFindPending: {
     requestId: number
@@ -257,7 +261,7 @@ export class WebToolView {
           canGoForward: this.canGoForward(),
           zoomFactor: this.zoomFactor
         })
-        if (this.findActiveEngine !== 'none') {
+        if (this.findQueryActive) {
           this.scheduleFindPageChangedNotify(220)
         }
       }
@@ -291,12 +295,15 @@ export class WebToolView {
       if (!this.isLocalHtml) {
         this.scheduleCredentialHooks()
       }
-      if (this.findActiveEngine !== 'none') {
+      if (this.findQueryActive) {
         this.scheduleFindPageChangedNotify(180)
       }
     })
     contents.on('did-finish-load', () => {
       this.applyZoomFactor()
+      if (this.findQueryActive) {
+        this.scheduleFindPageChangedNotify(200)
+      }
     })
     contents.on('context-menu', (_event, params) => {
       this.showContextMenu(params)
@@ -365,7 +372,7 @@ export class WebToolView {
           return
         }
       }
-      if (this.findActiveEngine !== 'none') {
+      if (this.findQueryActive) {
         if (mod && !input.alt && input.code === 'KeyG') {
           event.preventDefault()
           this.emitFindCommand({ action: input.shift ? 'prev' : 'next' })
@@ -1229,10 +1236,59 @@ export class WebToolView {
     if (this.findPageNotifyTimer) clearTimeout(this.findPageNotifyTimer)
     this.findPageNotifyTimer = setTimeout(() => {
       this.findPageNotifyTimer = null
-      if (!this.destroyed && this.findActiveEngine !== 'none') {
+      if (!this.destroyed && this.findQueryActive) {
         this.emitFindCommand({ action: 'page-changed' })
       }
     }, delayMs)
+  }
+
+  private stopFindDomWatcher(): void {
+    if (this.findDomPollTimer) {
+      clearInterval(this.findDomPollTimer)
+      this.findDomPollTimer = null
+    }
+  }
+
+  private ensureFindDomWatcher(): void {
+    if (this.findDomPollTimer || this.destroyed) return
+    this.findDomPollTimer = setInterval(() => {
+      if (
+        this.destroyed ||
+        !this.findQueryActive ||
+        !this.lastFindOptions ||
+        !this.showPage ||
+        this.state.status !== 'ready' ||
+        this.findActiveEngine === 'native' ||
+        this.findRescanInFlight ||
+        !this.hasLiveWebContents()
+      ) {
+        return
+      }
+      this.findRescanInFlight = true
+      void this.webContents!
+        .executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
+          { code: buildCheckFindDirtyScript() }
+        ])
+        .then(async (probe) => {
+          const info = probe as { hasState?: boolean; dirty?: boolean } | null
+          if (
+            this.destroyed ||
+            !this.findQueryActive ||
+            !this.lastFindOptions ||
+            (!info?.dirty && info?.hasState !== false)
+          ) {
+            return
+          }
+          const fresh = await this.findInPageSmart(this.lastFindOptions, { silent: true })
+          if (!this.destroyed && this.findQueryActive && !fresh.error) {
+            this.emitFindCommand({ action: 'results-updated', result: fresh })
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          this.findRescanInFlight = false
+        })
+    }, 550)
   }
 
   private cancelPendingNativeFind(): void {
@@ -1319,7 +1375,10 @@ export class WebToolView {
     }
   }
 
-  async findInPageSmart(options: WebToolFindOptions): Promise<WebToolFindResult> {
+  async findInPageSmart(
+    options: WebToolFindOptions,
+    internal?: { silent?: boolean; stepDelta?: number; termFilter?: number | null }
+  ): Promise<WebToolFindResult> {
     const rawQuery = typeof options?.query === 'string' ? options.query : ''
     const plan = compileWebToolFindPlan({ ...options, query: rawQuery })
     if (!plan.ok) {
@@ -1369,7 +1428,10 @@ export class WebToolView {
     try {
       const script = buildExecuteFindScript({
         query: rawQuery,
-        patterns: plan.patterns
+        patterns: plan.patterns,
+        silent: internal?.silent,
+        stepDelta: internal?.stepDelta,
+        termFilter: internal?.termFilter
       })
       domResult = (await wc.executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
         { code: script }
@@ -1379,21 +1441,25 @@ export class WebToolView {
     }
 
     if (domResult && (domResult.total > 0 || !plan.canFallbackNative)) {
+      this.findQueryActive = true
       this.findActiveEngine = domResult.total > 0 ? 'dom' : 'none'
       this.lastFindOptions = { ...options, query: rawQuery }
+      this.ensureFindDomWatcher()
       return domResult
     }
 
     // Fallback to Chromium native findInPage for cross-origin iframes or built-in PDF viewer
-    if (plan.canFallbackNative && plan.nativeQuery) {
+    if (plan.canFallbackNative && plan.nativeQuery && !internal?.silent) {
       const nativeRes = await this.runNativeFind(plan.nativeQuery, {
         forward: true,
         findNext: true,
         matchCase: plan.matchCase
       })
       if (nativeRes.matches > 0) {
+        this.findQueryActive = true
         this.findActiveEngine = 'native'
         this.lastFindOptions = { ...options, query: rawQuery }
+        this.stopFindDomWatcher()
         return {
           query: rawQuery,
           total: nativeRes.matches,
@@ -1405,8 +1471,10 @@ export class WebToolView {
       }
     }
 
+    this.findQueryActive = true
     this.findActiveEngine = 'none'
     this.lastFindOptions = { ...options, query: rawQuery }
+    this.ensureFindDomWatcher()
     return (
       domResult ?? {
         query: rawQuery,
@@ -1430,8 +1498,18 @@ export class WebToolView {
     engine: 'dom' | 'native'
     rescanned?: WebToolFindResult
   }> {
-    if (!this.hasLiveWebContents() || this.findActiveEngine === 'none') {
+    if (!this.hasLiveWebContents() || (!this.findQueryActive && this.findActiveEngine === 'none')) {
       return { activeIndex: -1, total: 0, engine: 'dom' }
+    }
+
+    if (this.findActiveEngine === 'none' && this.lastFindOptions) {
+      const fresh = await this.findInPageSmart(this.lastFindOptions)
+      return {
+        activeIndex: fresh.activeIndex,
+        total: fresh.total,
+        engine: fresh.engine,
+        rescanned: fresh
+      }
     }
 
     if (this.findActiveEngine === 'native' && this.lastFindOptions) {
@@ -1457,7 +1535,7 @@ export class WebToolView {
       const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
         WEB_TOOL_ISOLATED_WORLD_ID,
         [{ code: script }]
-      )) as { ok?: boolean; stale?: boolean; activeIndex?: number; total?: number } | null
+      )) as { ok?: boolean; stale?: boolean; dirty?: boolean; activeIndex?: number; total?: number } | null
 
       if (res?.ok && !res.stale) {
         return {
@@ -1467,7 +1545,20 @@ export class WebToolView {
         }
       }
       if (res?.stale && this.lastFindOptions) {
-        const fresh = await this.findInPageSmart(this.lastFindOptions)
+        const fresh = await this.findInPageSmart(this.lastFindOptions, {
+          stepDelta: params.mode === 'step' ? (params.delta ?? 1) : 0,
+          termFilter: params.termFilter ?? null
+        })
+        if (params.mode === 'index' && typeof params.index === 'number' && fresh.total > 0) {
+          const targetIdx = Math.max(0, Math.min(fresh.total - 1, Math.floor(params.index)))
+          const jumpAfter = (await this.webContents!.executeJavaScriptInIsolatedWorld(
+            WEB_TOOL_ISOLATED_WORLD_ID,
+            [{ code: buildJumpFindScript({ mode: 'index', index: targetIdx }) }]
+          )) as { activeIndex?: number } | null
+          if (typeof jumpAfter?.activeIndex === 'number') {
+            fresh.activeIndex = jumpAfter.activeIndex
+          }
+        }
         return {
           activeIndex: fresh.activeIndex,
           total: fresh.total,
@@ -1482,8 +1573,10 @@ export class WebToolView {
   }
 
   async clearFindInPage(): Promise<boolean> {
+    this.findQueryActive = false
     this.findActiveEngine = 'none'
     this.lastFindOptions = null
+    this.stopFindDomWatcher()
     this.cancelPendingNativeFind()
     if (this.findPageNotifyTimer) {
       clearTimeout(this.findPageNotifyTimer)
@@ -1519,11 +1612,13 @@ export class WebToolView {
     if (this.destroyed) return
     this.destroyed = true
     this.clearCredentialTimers()
+    this.stopFindDomWatcher()
     this.cancelPendingNativeFind()
     if (this.findPageNotifyTimer) {
       clearTimeout(this.findPageNotifyTimer)
       this.findPageNotifyTimer = null
     }
+    this.findQueryActive = false
     this.findActiveEngine = 'none'
     this.lastFindOptions = null
     this.findCssKey = null

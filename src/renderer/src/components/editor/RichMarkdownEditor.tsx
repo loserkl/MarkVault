@@ -52,6 +52,9 @@ import {
   AlignRight,
   FileSymlink,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  WholeWord,
   Replace,
   BookmarkPlus,
   RefreshCw,
@@ -110,6 +113,7 @@ import {
   serializeTable
 } from './markdownBridge'
 import { applyBatchedFindReplaceAll } from './findReplaceBatch'
+import { scrollFindMatchIntoView } from '../../utils/findScroll'
 import {
   activeBlockFocusPluginKey,
   createRichEditorExtensions,
@@ -215,10 +219,33 @@ export interface ActiveFormatState {
   taskList: boolean
 }
 
-const EMPTY_FIND_MATCH_INFO: { current: number; total: number; truncated?: boolean } = {
+const EMPTY_FIND_MATCH_INFO: {
+  current: number
+  total: number
+  truncated?: boolean
+  codeLine?: number
+} = {
   current: 0,
   total: 0,
   truncated: false
+}
+
+function getActiveFindMatchCodeLine(
+  doc: import('@tiptap/pm/model').Node,
+  from: number
+): number | undefined {
+  try {
+    const $from = doc.resolve(from)
+    if ($from.parent.type.name !== 'codeBlock') return undefined
+    const before = doc.textBetween($from.start(), from, '\n', '\n')
+    let line = 1
+    for (let i = 0; i < before.length; i++) {
+      if (before.charCodeAt(i) === 10) line++
+    }
+    return line
+  } catch {
+    return undefined
+  }
 }
 
 export const EMPTY_FORMAT_STATE: ActiveFormatState = {
@@ -875,16 +902,25 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const [findQuery, setFindQuery] = useState('')
     const [replaceQuery, setReplaceQuery] = useState('')
     const [findCaseSensitive, setFindCaseSensitive] = useState(false)
-    const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number; truncated?: boolean }>(
-      EMPTY_FIND_MATCH_INFO
-    )
+    const [findWholeWord, setFindWholeWord] = useState(false)
+    const [findMatchInfo, setFindMatchInfo] = useState<{
+      current: number
+      total: number
+      truncated?: boolean
+      codeLine?: number
+    }>(EMPTY_FIND_MATCH_INFO)
     const findInputRef = useRef<HTMLInputElement | null>(null)
+    const findBarRef = useRef<HTMLDivElement | null>(null)
     const findDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const replaceInputRef = useRef<HTMLInputElement | null>(null)
     const findQueryRef = useRef(findQuery)
     findQueryRef.current = findQuery
     const findCaseRef = useRef(findCaseSensitive)
     findCaseRef.current = findCaseSensitive
+    const findWholeWordRef = useRef(findWholeWord)
+    findWholeWordRef.current = findWholeWord
+    const findMatchInfoRef = useRef(findMatchInfo)
+    findMatchInfoRef.current = findMatchInfo
     const openLinkEditorRef = useRef<() => void>(() => {})
     const jumpToHeadingSlugRef = useRef<(slug: string) => boolean>(() => false)
     const runRichTocRef = useRef<
@@ -905,8 +941,36 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     }, [findOpen])
 
     const dispatchFindRef = useRef<
-      (query: string, activeIndex: number, scrollToMatch?: boolean, caseSensitive?: boolean) => void
+      (
+        query: string,
+        activeIndex: number,
+        scrollToMatch?: boolean,
+        caseSensitive?: boolean,
+        wholeWord?: boolean,
+        nearestFromPos?: number
+      ) => void
     >(() => {})
+
+    const resolveNearestFindPos = useCallback((): number | undefined => {
+      const ed = editorRef.current
+      const view = ed && !ed.isDestroyed ? getMountedEditorView(ed) : null
+      const wrap = editorWrapRef.current
+      if (!ed || !view || !wrap) return undefined
+      try {
+        const wrapRect = wrap.getBoundingClientRect()
+        const selCoords = view.coordsAtPos(ed.state.selection.from)
+        if (selCoords.top >= wrapRect.top && selCoords.bottom <= wrapRect.bottom) {
+          return ed.state.selection.from
+        }
+        const atTop = view.posAtCoords({
+          left: wrapRect.left + Math.min(180, wrapRect.width / 2),
+          top: wrapRect.top + 88
+        })
+        return atTop?.pos
+      } catch {
+        return undefined
+      }
+    }, [])
 
     const openFindBar = useCallback((withReplace = false) => {
       const ed = editorRef.current
@@ -928,16 +992,29 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
       if (prefill) {
         setFindQuery(prefill)
-        dispatchFindRef.current(prefill, 0, true, findCaseRef.current)
+        dispatchFindRef.current(
+          prefill,
+          0,
+          true,
+          findCaseRef.current,
+          findWholeWordRef.current,
+          resolveNearestFindPos()
+        )
       } else if (findQueryRef.current) {
         const curIdx = ed && !ed.isDestroyed ? (findHighlightPluginKey.getState(ed.state)?.activeIndex ?? 0) : 0
-        dispatchFindRef.current(findQueryRef.current, curIdx, false, findCaseRef.current)
+        dispatchFindRef.current(
+          findQueryRef.current,
+          curIdx,
+          false,
+          findCaseRef.current,
+          findWholeWordRef.current
+        )
       }
       requestAnimationFrame(() => {
         findInputRef.current?.focus({ preventScroll: true })
         findInputRef.current?.select()
       })
-    }, [])
+    }, [resolveNearestFindPos])
 
     const extensions = useMemo(
       () =>
@@ -1835,10 +1912,15 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const total = st?.matches.length ?? 0
           const current = total > 0 ? (st?.activeIndex ?? 0) + 1 : 0
           const truncated = Boolean(st?.truncated)
+          const active = total > 0 && st ? st.matches[st.activeIndex] : undefined
+          const codeLine = active ? getActiveFindMatchCodeLine(editor.state.doc, active.from) : undefined
           setFindMatchInfo((prev) =>
-            prev.current === current && prev.total === total && Boolean(prev.truncated) === truncated
+            prev.current === current &&
+            prev.total === total &&
+            Boolean(prev.truncated) === truncated &&
+            prev.codeLine === codeLine
               ? prev
-              : { current, total, truncated }
+              : { current, total, truncated, codeLine }
           )
         }
         if (!transaction.docChanged && !transaction.selectionSet && !transaction.storedMarksSet) {
@@ -1963,7 +2045,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           setFindQuery((prev) => (prev === '' ? prev : ''))
           setReplaceQuery((prev) => (prev === '' ? prev : ''))
           setFindMatchInfo((prev) =>
-            prev.current === 0 && prev.total === 0 && !prev.truncated ? prev : EMPTY_FIND_MATCH_INFO
+            prev.current === 0 && prev.total === 0 && !prev.truncated && prev.codeLine === undefined
+              ? prev
+              : EMPTY_FIND_MATCH_INFO
           )
           setWikiPromptOpen((prev) => (prev ? false : prev))
           lastActiveHeadingIdxRef.current = -1
@@ -2296,42 +2380,50 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
     }, [editor, openFindBar])
 
-    // ProseMirror Scoped Find & Replace controller (zero focus theft, atomic undoable replacement)
+    // ProseMirror Scoped Find & Replace controller (zero focus theft, inner-first isolated scrolling, atomic undoable replacement)
     const dispatchFind = useCallback(
       (
         query: string,
         activeIndex: number,
         scrollToMatch = true,
-        caseSensitive = findCaseRef.current
+        caseSensitive = findCaseRef.current,
+        wholeWord = findWholeWordRef.current,
+        nearestFromPos?: number
       ) => {
         const view = getMountedEditorView(editor)
         if (!editor || !view) return
         const tr = editor.state.tr.setMeta(findHighlightPluginKey, {
           query,
           activeIndex,
-          caseSensitive
+          caseSensitive,
+          wholeWord,
+          nearestFromPos
         })
         view.dispatch(tr)
         const state = findHighlightPluginKey.getState(editor.state)
         const total = state?.matches.length ?? 0
         const current = total > 0 ? (state?.activeIndex ?? 0) + 1 : 0
-        setFindMatchInfo({ current, total, truncated: Boolean(state?.truncated) })
+        const active = total > 0 && state ? state.matches[state.activeIndex] : undefined
+        const codeLine = active ? getActiveFindMatchCodeLine(editor.state.doc, active.from) : undefined
+        setFindMatchInfo({ current, total, truncated: Boolean(state?.truncated), codeLine })
 
-        if (scrollToMatch && total > 0 && state) {
-          const active = state.matches[state.activeIndex]
-          if (active) {
-            try {
-              unfoldHeadingEnclosingPos(view, active.from)
-              const coords = view.coordsAtPos(active.from)
-              const wrap = editorWrapRef.current
-              if (wrap) {
-                const wrapRect = wrap.getBoundingClientRect()
-                const targetTop = wrap.scrollTop + (coords.top - wrapRect.top) - wrapRect.height / 3
-                wrap.scrollTo({ top: Math.max(0, targetTop), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-              }
-            } catch {
-              // ignore
+        if (scrollToMatch && active) {
+          try {
+            unfoldHeadingEnclosingPos(view, active.from)
+            const wrap = editorWrapRef.current
+            if (wrap) {
+              const matchEl = wrap.querySelector<HTMLElement>('.mv-find-match-active')
+              const fallbackCoords = matchEl ? null : view.coordsAtPos(active.from)
+              scrollFindMatchIntoView({
+                outer: wrap,
+                matchEl,
+                fallbackCoords,
+                findBarEl: findBarRef.current,
+                reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+              })
             }
+          } catch {
+            // ignore
           }
         }
       },
@@ -2343,9 +2435,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (findDebounceTimerRef.current) {
         clearTimeout(findDebounceTimerRef.current)
         findDebounceTimerRef.current = null
-        dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
+        dispatchFind(
+          findQueryRef.current,
+          0,
+          false,
+          findCaseRef.current,
+          findWholeWordRef.current,
+          resolveNearestFindPos()
+        )
       }
-    }, [dispatchFind])
+    }, [dispatchFind, resolveNearestFindPos])
 
     const handleReplaceCurrent = useCallback(() => {
       const view = getMountedEditorView(editor)
@@ -2360,7 +2459,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         .insertText(replaceQuery, active.from, active.to)
         .setMeta('preventAutolink', true)
       view.dispatch(tr)
-      dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current)
+      dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current, findWholeWordRef.current)
     }, [editor, replaceQuery, dispatchFind, flushPendingFindIfNeeded])
 
     const handleReplaceAll = useCallback(() => {
@@ -2373,7 +2472,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       const tr = editor.state.tr.setMeta('preventAutolink', true)
       applyBatchedFindReplaceAll(tr, editor.state.doc, editor.state.schema, state.matches, replaceQuery)
       view.dispatch(tr)
-      dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
+      dispatchFind(findQueryRef.current, 0, false, findCaseRef.current, findWholeWordRef.current)
       onToastRef.current(
         `已替换 ${count.toLocaleString('zh-CN')} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`,
         'success'
@@ -2388,16 +2487,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       setFindOpen(false)
       setReplaceOpen(false)
       setFindQuery('')
-      setFindMatchInfo({ current: 0, total: 0, truncated: false })
+      setFindMatchInfo(EMPTY_FIND_MATCH_INFO)
       dispatchFind('', 0, false)
       focusEditorWithoutScroll(editor)
     }, [dispatchFind, editor])
 
-    // Allow Escape anywhere in the editor to dismiss FindBar before leaking to focus-mode Escape
+    // Allow Escape / Cmd+G / F3 anywhere in the editor while FindBar is open
     useEffect(() => {
       if (!findOpen) return
-      const onEsc = (e: KeyboardEvent) => {
-        if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
         if (
           hasOpenPortalMenu() ||
           slashMenuRef.current ||
@@ -2407,13 +2506,41 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         ) {
           return
         }
-        e.preventDefault()
-        e.stopPropagation()
-        closeFind()
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          closeFind()
+          return
+        }
+        const mod = e.metaKey || e.ctrlKey
+        const isNextPrev =
+          e.key === 'F3' || (mod && !e.altKey && (e.key.toLowerCase() === 'g' || e.code === 'KeyG'))
+        if (isNextPrev && findQueryRef.current.trim()) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (findDebounceTimerRef.current) {
+            clearTimeout(findDebounceTimerRef.current)
+            findDebounceTimerRef.current = null
+            dispatchFind(
+              findQueryRef.current,
+              0,
+              true,
+              findCaseRef.current,
+              findWholeWordRef.current,
+              resolveNearestFindPos()
+            )
+            return
+          }
+          const info = findMatchInfoRef.current
+          if (info.total > 0) {
+            const delta = e.shiftKey ? -1 : 1
+            dispatchFind(findQueryRef.current, info.current - 1 + delta, true)
+          }
+        }
       }
-      window.addEventListener('keydown', onEsc, true)
-      return () => window.removeEventListener('keydown', onEsc, true)
-    }, [findOpen, closeFind])
+      window.addEventListener('keydown', onKeyDown, true)
+      return () => window.removeEventListener('keydown', onKeyDown, true)
+    }, [findOpen, closeFind, dispatchFind, resolveNearestFindPos])
 
     // Slash commands list
     const slashItems = useMemo<RichSlashItem[]>(() => {
@@ -3706,13 +3833,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           {findPresence.present && (
             <div className="mv-find-row sticky h-0 overflow-visible z-editor-popover flex justify-end px-6 pointer-events-none">
               <div
+                ref={findBarRef}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className={`mv-find-bar max-w-[calc(100%-24px)] pointer-events-auto self-start flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
+                className={`mv-find-bar max-w-[calc(100%-24px)] pointer-events-auto self-start flex flex-col gap-1.5 px-2 py-1.5 rounded-xl mv-glass border border-separator-strong ${
                   findPresence.phase === 'closing' ? 'mv-animate-out' : 'mv-slide-down'
                 }`}
               >
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   {editor && !note.isDeleted && (
                     <IconButton size="xs"
                       type="button"
@@ -3736,51 +3864,82 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       />
                     </IconButton>
                   )}
-                  <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                  <input
-                    ref={findInputRef}
-                    value={findQuery}
-                    onChange={(e) => {
-                      const next = e.target.value
-                      setFindQuery(next)
-                      if (findDebounceTimerRef.current) {
-                        clearTimeout(findDebounceTimerRef.current)
-                        findDebounceTimerRef.current = null
-                      }
-                      const docSize = editor?.state.doc.content.size ?? 0
-                      if (docSize > 30_000 && next.trim().length > 0) {
-                        findDebounceTimerRef.current = setTimeout(() => {
-                          findDebounceTimerRef.current = null
-                          dispatchFind(next, 0, true)
-                        }, 120)
-                      } else {
-                        dispatchFind(next, 0, true)
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
+                  <div className="flex items-center gap-1.5 h-6 px-2 rounded-md bg-subtle/80 border border-separator/80 focus-within:border-accent focus-within:bg-window transition-colors">
+                    <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                    <input
+                      ref={findInputRef}
+                      value={findQuery}
+                      onChange={(e) => {
+                        const next = e.target.value
+                        setFindQuery(next)
                         if (findDebounceTimerRef.current) {
                           clearTimeout(findDebounceTimerRef.current)
                           findDebounceTimerRef.current = null
-                          dispatchFind(findQuery, 0, true)
-                          return
                         }
-                        if (findMatchInfo.total > 0) {
-                          const delta = e.shiftKey ? -1 : 1
-                          dispatchFind(findQuery, findMatchInfo.current - 1 + delta, true)
+                        const nearest = resolveNearestFindPos()
+                        const docSize = editor?.state.doc.content.size ?? 0
+                        if (docSize > 30_000 && next.trim().length > 0) {
+                          findDebounceTimerRef.current = setTimeout(() => {
+                            findDebounceTimerRef.current = null
+                            dispatchFind(next, 0, true, findCaseRef.current, findWholeWordRef.current, nearest)
+                          }, 120)
+                        } else {
+                          dispatchFind(next, 0, true, findCaseRef.current, findWholeWordRef.current, nearest)
                         }
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault()
-                        closeFind()
-                      }
-                    }}
-                    placeholder="在当前笔记中查找…"
-                    className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
-                  />
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          if (findDebounceTimerRef.current) {
+                            clearTimeout(findDebounceTimerRef.current)
+                            findDebounceTimerRef.current = null
+                            dispatchFind(
+                              findQuery,
+                              0,
+                              true,
+                              findCaseRef.current,
+                              findWholeWordRef.current,
+                              resolveNearestFindPos()
+                            )
+                            return
+                          }
+                          if (findMatchInfo.total > 0) {
+                            const delta = e.shiftKey ? -1 : 1
+                            dispatchFind(findQuery, findMatchInfo.current - 1 + delta, true)
+                          }
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          closeFind()
+                        }
+                      }}
+                      placeholder="查找…"
+                      aria-label="在当前笔记中查找"
+                      className="w-36 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
+                    />
+                    {findQuery && (
+                      <IconButton
+                        size="xs"
+                        type="button"
+                        label="清空查找"
+                        className="w-4 h-4 -mr-0.5"
+                        onClick={() => {
+                          if (findDebounceTimerRef.current) {
+                            clearTimeout(findDebounceTimerRef.current)
+                            findDebounceTimerRef.current = null
+                          }
+                          setFindQuery('')
+                          dispatchFind('', 0, false)
+                          findInputRef.current?.focus({ preventScroll: true })
+                        }}
+                      >
+                        <X className="w-3 h-3" strokeWidth={2} />
+                      </IconButton>
+                    )}
+                  </div>
                   <Button variant="plain" size="xs"
                     type="button"
+                    pressed={findCaseSensitive}
                     title={findCaseSensitive ? '区分大小写：已开启' : '区分大小写：已关闭'}
                     aria-label="区分大小写"
                     onClick={() => {
@@ -3790,56 +3949,100 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       }
                       const next = !findCaseSensitive
                       setFindCaseSensitive(next)
-                      dispatchFind(findQuery, 0, true, next)
+                      dispatchFind(findQuery, 0, true, next, findWholeWordRef.current, resolveNearestFindPos())
                     }}
-                    className={`px-1.5 py-0.5 rounded-sm text-caption font-mono font-semibold transition-colors ${
-                      findCaseSensitive
-                        ? 'bg-accent-soft text-accent'
-                        : 'text-tertiary hover:bg-subtle hover:text-primary'
-                    }`}
+                    className="px-1.5 font-mono font-semibold"
                   >
                     Aa
                   </Button>
+                  <IconButton
+                    size="xs"
+                    type="button"
+                    active={findWholeWord}
+                    label={findWholeWord ? '全词匹配：已开启' : '全词匹配：已关闭'}
+                    onClick={() => {
+                      if (findDebounceTimerRef.current) {
+                        clearTimeout(findDebounceTimerRef.current)
+                        findDebounceTimerRef.current = null
+                      }
+                      const next = !findWholeWord
+                      setFindWholeWord(next)
+                      dispatchFind(findQuery, 0, true, findCaseRef.current, next, resolveNearestFindPos())
+                    }}
+                  >
+                    <WholeWord className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
                   {findQuery.trim() && (
-                    <span className="text-caption font-mono text-tertiary tabular-nums px-1">
+                    <span
+                      title={
+                        findMatchInfo.codeLine
+                          ? `当前匹配位于代码块第 ${findMatchInfo.codeLine} 行`
+                          : undefined
+                      }
+                      className={`text-caption font-mono tabular-nums px-1 whitespace-nowrap ${
+                        findMatchInfo.total > 0 ? 'text-secondary' : 'text-danger'
+                      }`}
+                    >
                       {findMatchInfo.total > 0
-                        ? `${findMatchInfo.current}/${findMatchInfo.total}${findMatchInfo.truncated ? '+' : ''}`
-                        : '0/0'}
+                        ? `${findMatchInfo.current}/${findMatchInfo.total}${findMatchInfo.truncated ? '+' : ''}${
+                            findMatchInfo.codeLine ? ` · L${findMatchInfo.codeLine}` : ''
+                          }`
+                        : '无结果'}
                     </span>
                   )}
-                  <Button variant="plain" size="xs"
+                  <span className="h-3.5 w-px bg-separator mx-0.5 shrink-0" aria-hidden="true" />
+                  <IconButton size="xs"
                     type="button"
+                    label="上一个匹配"
+                    shortcut="Shift+Enter"
                     disabled={findMatchInfo.total === 0}
                     onClick={() => {
                       if (findDebounceTimerRef.current) {
                         clearTimeout(findDebounceTimerRef.current)
                         findDebounceTimerRef.current = null
-                        dispatchFind(findQuery, 0, true)
+                        dispatchFind(
+                          findQuery,
+                          0,
+                          true,
+                          findCaseRef.current,
+                          findWholeWordRef.current,
+                          resolveNearestFindPos()
+                        )
                         return
                       }
                       dispatchFind(findQuery, findMatchInfo.current - 2, true)
                     }}
                   >
-                    上一个
-                  </Button>
-                  <Button variant="plain" size="xs"
+                    <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+                  </IconButton>
+                  <IconButton size="xs"
                     type="button"
+                    label="下一个匹配"
+                    shortcut="Enter"
                     disabled={findMatchInfo.total === 0}
                     onClick={() => {
                       if (findDebounceTimerRef.current) {
                         clearTimeout(findDebounceTimerRef.current)
                         findDebounceTimerRef.current = null
-                        dispatchFind(findQuery, 0, true)
+                        dispatchFind(
+                          findQuery,
+                          0,
+                          true,
+                          findCaseRef.current,
+                          findWholeWordRef.current,
+                          resolveNearestFindPos()
+                        )
                         return
                       }
                       dispatchFind(findQuery, findMatchInfo.current, true)
                     }}
                   >
-                    下一个
-                  </Button>
+                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+                  </IconButton>
                   <IconButton size="xs"
                     type="button"
                     label="关闭查找"
+                    shortcut="Esc"
                     onClick={closeFind}
                   >
                     <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -3847,34 +4050,37 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 </div>
 
                 {replaceOpen && editor && !note.isDeleted && (
-                  <div className="flex items-center gap-1.5 pl-6 pt-1 border-t border-separator/70 mv-slide-down">
-                    <Replace className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                    <input
-                      ref={replaceInputRef}
-                      value={replaceQuery}
-                      onChange={(e) => setReplaceQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          if (e.metaKey || e.ctrlKey) handleReplaceAll()
-                          else handleReplaceCurrent()
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          closeFind()
-                        }
-                      }}
-                      placeholder="替换为…"
-                      className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
-                    />
-                    <Button variant="plain" size="xs"
+                  <div className="flex items-center gap-1.5 pl-7 pt-1 border-t border-hairline mv-slide-down">
+                    <div className="flex items-center gap-1.5 h-6 px-2 rounded-md bg-subtle/80 border border-separator/80 focus-within:border-accent focus-within:bg-window transition-colors">
+                      <Replace className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                      <input
+                        ref={replaceInputRef}
+                        value={replaceQuery}
+                        onChange={(e) => setReplaceQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            if (e.metaKey || e.ctrlKey) handleReplaceAll()
+                            else handleReplaceCurrent()
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            closeFind()
+                          }
+                        }}
+                        placeholder="替换为…"
+                        aria-label="替换为"
+                        className="w-36 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
+                      />
+                    </div>
+                    <Button variant="secondary" size="xs"
                       type="button"
                       disabled={findMatchInfo.total === 0}
                       onClick={handleReplaceCurrent}
                     >
                       替换
                     </Button>
-                    <Button variant="plain" size="xs"
+                    <Button variant="secondary" size="xs"
                       type="button"
                       disabled={findMatchInfo.total === 0}
                       onClick={handleReplaceAll}

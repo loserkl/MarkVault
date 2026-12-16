@@ -14,7 +14,7 @@ export function TagPill({ tag, onRemove, onSelect }: {
       {onSelect ? (
         <button
           type="button"
-          className="mv-keyboard-focus min-w-0 truncate rounded-full hover:opacity-80 transition-opacity"
+          className="mv-keyboard-focus min-w-0 truncate rounded-xs hover:opacity-80 transition-opacity"
           onClick={onSelect}
           aria-label={`按标签 ${tag.name} 筛选`}
         >
@@ -26,7 +26,7 @@ export function TagPill({ tag, onRemove, onSelect }: {
       {onRemove && (
         <button
           type="button"
-          className="mv-keyboard-focus inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full -mr-1 opacity-70 hover:opacity-100 hover:bg-subtle-hover transition-colors"
+          className="mv-keyboard-focus inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-xs -mr-1 opacity-65 hover:opacity-100 hover:bg-subtle-hover transition-colors"
           aria-label={`移除标签 ${tag.name}`}
           onClick={onRemove}
         >

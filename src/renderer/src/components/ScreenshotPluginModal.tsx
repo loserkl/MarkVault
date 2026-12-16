@@ -1234,11 +1234,11 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="primary"
-                    size="md"
+                    size="sm"
                     data-guide-target="screen-capture-launch"
                     disabled={capturing}
                     onClick={() => void handleStartInteractiveCapture()}
-                    icon={<Scissors className="h-4 w-4" strokeWidth={2} />}
+                    icon={<Scissors className="h-3.5 w-3.5" strokeWidth={1.75} />}
                   >
                     {capturing ? '准备截屏…' : '开始区域截图'}
                   </Button>

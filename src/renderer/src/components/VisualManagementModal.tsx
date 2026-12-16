@@ -440,7 +440,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
     >
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-sidebar p-4 sm:p-5 pb-6 space-y-4">
         {tab === 'memory' && (
-          <div className="mv-card overflow-hidden">
+          <div className="mv-settings-group overflow-hidden">
             <MemoryMonitorCard active={open} onToast={onToast} />
           </div>
         )}
@@ -520,7 +520,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                         key={seg.id}
                         style={{ width: `${Math.max(seg.bytes > 0 ? 3 : 0, seg.pct).toFixed(2)}%` }}
                         title={`${seg.label}：${formatBytes(seg.bytes)} (${Math.round(seg.pct)}%)`}
-                        className={`h-full rounded-full transition-[width] duration-[var(--mv-dur-base)] ${seg.barClass}`}
+                        className={`h-full rounded-full ${seg.barClass}`}
                       />
                     ))}
                   </div>
@@ -622,8 +622,8 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-accent/80 group-hover:bg-accent transition-[width] duration-[var(--mv-dur-base)]"
-                              style={{ width: `${pct}%` }}
+                              className="w-full h-full rounded-full bg-accent/80 group-hover:bg-accent origin-left transition-transform duration-[var(--mv-dur-base)]"
+                              style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
                             />
                           </div>
                         </button>
@@ -669,8 +669,8 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-success/80 group-hover:bg-success transition-[width] duration-[var(--mv-dur-base)]"
-                              style={{ width: `${pct}%` }}
+                              className="w-full h-full rounded-full bg-success/80 group-hover:bg-success origin-left transition-transform duration-[var(--mv-dur-base)]"
+                              style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
                             />
                           </div>
                         </button>

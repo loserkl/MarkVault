@@ -307,7 +307,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
 
           {tags.length >= 6 && (
             <div className="px-2 pb-1.5">
-              <label className="flex items-center gap-1.5 h-7 px-2 rounded-lg border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window transition-colors">
+              <label className="flex items-center gap-1.5 h-7 px-2 rounded-md border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window focus-within:ring-2 focus-within:ring-accent/15 transition-colors">
                 <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <input
                   data-escape-local="true"

@@ -55,18 +55,18 @@ export function FocusTimerPill() {
     <Popover label="专注计时" open={!!anchor} anchorEl={anchor} align="right" widthClass="w-[300px]" onClose={() => setAnchor(null)}>
       <div className="space-y-3 p-3">
         <div className="flex items-center justify-between text-body font-semibold">
-          <span>{resting ? '休息计时' : '专注计时'}</span><span className="text-caption font-normal text-tertiary">今天完成 {completed} 轮</span>
+          <span>{resting ? '休息计时' : '专注计时'}</span><span className="text-caption font-normal text-tertiary tabular-nums">今天完成 {completed} 轮</span>
         </div>
         <div className="py-2 text-center text-doc-title font-semibold tabular-nums tracking-tight text-primary">{time}</div>
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="primary" loading={pending} disabled={!state} icon={state?.running ? <Pause size={15}/> : <Play size={15}/>} onClick={startPause}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
-          <Button disabled={pending || !state} icon={<RotateCcw size={15}/>} onClick={() => void execute(async () => {
+          <Button variant="primary" loading={pending} disabled={!state} icon={state?.running ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />} onClick={startPause}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
+          <Button disabled={pending || !state} icon={<RotateCcw size={14} strokeWidth={1.75} />} onClick={() => void execute(async () => {
             await window.api.pauseFocusTimer()
             await window.api.resetFocusTimer(work)
             return window.api.updateFocusConfig({ kind: 'focus', presetMinutes: work, label: '专注' })
           })}>重置</Button>
         </div>
-        <Button className="w-full" disabled={pending || !!state?.running} icon={<Coffee size={15}/>} onClick={() => void execute(() => window.api.startFocusTimer({ kind: 'break', presetMinutes: rest, label: '休息' }))}>开始休息 · {rest} 分钟</Button>
+        <Button className="w-full" disabled={pending || !!state?.running} icon={<Coffee size={14} strokeWidth={1.75} />} onClick={() => void execute(() => window.api.startFocusTimer({ kind: 'break', presetMinutes: rest, label: '休息' }))}>开始休息 · {rest} 分钟</Button>
         <div className="border-t border-separator pt-3">
           <SegmentedControl label="番茄钟时长" fullWidth value={custom ? 'custom' : preset} options={[{value:'25',label:'25 / 5'},{value:'50',label:'50 / 10'},{value:'custom',label:'自定义'}]}
             onChange={(value) => {

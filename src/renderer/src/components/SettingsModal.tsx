@@ -1829,8 +1829,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   更改即保存
                 </span>
               ) : null}
-              <PageGuide guide={SETTINGS_GUIDES[tab]} active={open && (tab !== 'shortcuts' || globalShortcuts !== undefined)} />
-              <CloseButton label="关闭设置" onClick={() => void handleRequestClose()} />
+              <PageGuide size="xs" guide={SETTINGS_GUIDES[tab]} active={open && (tab !== 'shortcuts' || globalShortcuts !== undefined)} />
+              <CloseButton size="xs" label="关闭设置" onClick={() => void handleRequestClose()} />
             </div>
           </div>
 
@@ -2293,7 +2293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 return (
                   <>
                     <SettingsGroup title="界面主题">
-                      <div role="group" aria-label="界面主题" className="divide-y divide-separator">
+                      <div role="group" aria-label="界面主题" className="divide-y divide-hairline">
                         {/* Primary 4 core modes: always visible without scrolling */}
                         <div className={`grid ${themeGridCols} gap-2.5 p-4`}>
                           {CORE_THEME_MODES.map(renderThemeCard)}
@@ -2306,7 +2306,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             data-composite-row
                             aria-expanded={moreLightOpen}
                             onClick={() => setMoreLightOpen((v) => !v)}
-                            className="mv-keyboard-focus w-full h-10 px-4 flex items-center justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
+                            className="mv-keyboard-focus w-full h-9 px-4 flex items-center justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                           >
                             <span className="flex items-center gap-2">
                               <span>更多浅色主题</span>
@@ -2341,7 +2341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             data-composite-row
                             aria-expanded={moreDarkOpen}
                             onClick={() => setMoreDarkOpen((v) => !v)}
-                            className="mv-keyboard-focus w-full h-10 px-4 flex items-center justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
+                            className="mv-keyboard-focus w-full h-9 px-4 flex items-center justify-between text-footnote font-medium text-secondary hover:text-primary hover:bg-subtle/60 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                           >
                             <span className="flex items-center gap-2">
                               <span>更多深色主题</span>
@@ -4141,7 +4141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     aria-expanded={techDetailsOpen}
                     data-guide-section="核心技术"
                     onClick={() => setTechDetailsOpen((v) => !v)}
-                    className="mv-keyboard-focus w-full h-11 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
+                    className="mv-keyboard-focus w-full h-10 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle/70 active:bg-subtle transition-colors select-none focus-visible:-outline-offset-2"
                   >
                     <span>技术架构与完整功能说明</span>
                     <ChevronRight
@@ -4152,7 +4152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
 
                   <SatinCollapse open={techDetailsOpen}>
-                    <div className="border-t border-separator divide-y divide-separator">
+                    <div className="border-t border-hairline divide-y divide-hairline">
                       <SettingsRow
                         label="桌面运行时"
                         description="沙箱隔离与多窗口按需加载"

@@ -409,7 +409,7 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'} shrink-0`}
+            className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[44px]'} shrink-0`}
           >
             <div className="mv-plugin-header-inner flex h-full w-full min-w-0 items-center justify-between">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -570,13 +570,13 @@ export const Sheet: React.FC<SheetProps> = ({
             }}
             className={`mv-dialog-heading ${
               size === 'workbench'
-                ? `mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'}`
+                ? `mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[44px]'}`
                 : `${subtitle ? 'h-[50px]' : 'h-[44px]'} border-b border-separator`
             } shrink-0`}
           >
             <div
               className={`${
-                size === 'workbench' ? 'mv-plugin-header-inner' : 'gap-3 px-4'
+                size === 'workbench' ? 'mv-plugin-header-inner' : 'gap-3 px-5'
               } flex h-full w-full min-w-0 items-center justify-between`}
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -601,7 +601,7 @@ export const Sheet: React.FC<SheetProps> = ({
                 {headerExtra}
                 {pageGuide && (
                   <PageGuide
-                    size={size === 'workbench' ? 'xs' : 'sm'}
+                    size="xs"
                     guide={pageGuide}
                     active={open}
                     scope={sheetId}
@@ -612,7 +612,7 @@ export const Sheet: React.FC<SheetProps> = ({
                 <div className={size === 'workbench' ? 'mv-window-controls shrink-0' : 'flex shrink-0 items-center gap-1'}>
                   {!standaloneCtx?.standalone && popoutPluginId && (
                     <IconButton
-                      size={size === 'workbench' ? 'xs' : 'sm'}
+                      size="xs"
                       label="在独立窗口打开（脱离主窗口自由悬浮）"
                       onClick={() => {
                         void window.api?.openPluginWindow?.(popoutPluginId)
@@ -624,7 +624,7 @@ export const Sheet: React.FC<SheetProps> = ({
                   )}
                   {maximizable && (
                     <IconButton
-                      size={size === 'workbench' ? 'xs' : 'sm'}
+                      size="xs"
                       label={isMax ? '还原窗口大小' : '最大化窗口'}
                       shortcut="Mod+Shift+M"
                       onClick={toggleMaximized}
@@ -636,7 +636,7 @@ export const Sheet: React.FC<SheetProps> = ({
                       )}
                     </IconButton>
                   )}
-                  <CloseButton size={size === 'workbench' ? 'xs' : 'sm'} label={closeLabel} onClick={onClose} />
+                  <CloseButton size="xs" label={closeLabel} onClick={onClose} />
                 </div>
               </div>
             </div>

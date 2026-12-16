@@ -4,12 +4,10 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Clock,
   Copy,
   FileInput,
   List,
   Loader2,
-  RefreshCw,
   Regex,
   Search,
   Tags,
@@ -35,12 +33,12 @@ const TERM_DOT_CLASSES = [
   'bg-danger'
 ] as const
 
-const TERM_PILL_ACTIVE_CLASSES = [
-  'border-warning/60 bg-warning-soft text-warning',
-  'border-accent/60 bg-accent-soft text-accent',
-  'border-success/60 bg-success-soft text-success',
-  'border-important/60 bg-important-soft text-important',
-  'border-danger/60 bg-danger-soft text-danger'
+const TERM_CHIP_ACTIVE_CLASSES = [
+  'border-warning/50 bg-warning-soft text-warning',
+  'border-accent/50 bg-accent-soft text-accent',
+  'border-success/50 bg-success-soft text-success',
+  'border-important/50 bg-important-soft text-important',
+  'border-danger/50 bg-danger-soft text-danger'
 ] as const
 
 export interface WebToolFindBarProps {
@@ -75,17 +73,19 @@ export interface WebToolFindBarProps {
   onClose: () => void
 }
 
+/**
+ * Compact single-row inline search bar embedded directly inside the WebTool top navigation bar.
+ * Keeps toolbar height strictly invariant (h-9) so opening/closing search never shifts or resizes the webpage.
+ */
 export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
   query,
   matchCase,
   wholeWord,
   useRegex,
   multiTerm,
-  termFilter,
   listOpen,
   searching,
   result,
-  history,
   focusSeq,
   hasActiveNote,
   activeNoteTitle,
@@ -96,14 +96,10 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
   onToggleWholeWord,
   onToggleRegex,
   onToggleMultiTerm,
-  onSelectTermFilter,
   onStep,
-  onRescan,
   onToggleList,
   onCopyMatches,
   onInsertMatches,
-  onPickHistory,
-  onClearHistory,
   onClose
 }) => {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -122,89 +118,91 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
   const hasQuery = query.trim().length > 0
   const hasError = Boolean(result?.error)
   const hasMatches = total > 0 && !hasError
-  const termStats = result?.termStats ?? []
-  const showTermPills = !hasError && termStats.length > 1
-  const showHistoryRow = !hasQuery && history.length > 0
-  const showNativeHint = !hasError && result?.engine === 'native' && total > 0
 
   const countLabel = (() => {
-    if (!hasQuery || hasError) return ''
-    if (searching && !result) return '搜索中…'
+    if (!hasQuery) return ''
+    if (hasError) return '正则错误'
+    if (searching && !result) return '…'
     if (total === 0) return '无结果'
     const current = activeIndex >= 0 ? activeIndex + 1 : 0
-    return `${current} / ${total}${result?.truncated ? '+' : ''}`
+    return `${current}/${total}${result?.truncated ? '+' : ''}`
   })()
 
   return (
     <div
       data-web-tool-find-bar
-      className="shrink-0 border-b border-separator bg-list/80 dark:bg-sidebar/70 px-3 py-1.5 space-y-1.5 text-caption"
+      className="flex-1 min-w-0 flex items-center gap-1.5 text-caption"
     >
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <div
-          className={`flex-1 min-w-48 max-w-md h-7 px-2 rounded-md border bg-window flex items-center gap-1.5 transition-colors ${
-            hasError
-              ? 'border-danger/70'
-              : 'border-separator focus-within:border-accent'
-          }`}
-        >
-          <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                e.stopPropagation()
-                onClose()
-                return
-              }
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                e.stopPropagation()
-                if (hasQuery) onStep(e.shiftKey ? -1 : 1)
-              }
-            }}
-            placeholder={
-              multiTerm && !useRegex
-                ? '空格分多词彩色高亮（引号括短语），回车跳转…'
-                : useRegex
-                  ? '输入正则表达式，如 ERR-\\d+ 或 timeout|504…'
-                  : '页内搜索…（支持多词高亮、正则，回车跳下一处）'
+      <div
+        className={`flex-1 min-w-0 h-6 pl-2 pr-1 rounded-md border bg-window flex items-center gap-1 transition-colors ${
+          hasError
+            ? 'border-danger/70 focus-within:ring-2 focus-within:ring-danger/15'
+            : 'border-separator-strong/80 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15'
+        }`}
+      >
+        <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              onClose()
+              return
             }
-            aria-label="页内搜索关键词"
-            data-web-tool-find-input
-            className="flex-1 min-w-0 bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
-          />
-          {searching && (
-            <Loader2 className="w-3 h-3 text-accent animate-spin shrink-0" strokeWidth={2} />
-          )}
-          {countLabel && (
-            <span
-              data-web-tool-find-count
-              className={`shrink-0 font-mono text-micro tabular-nums ${
-                total === 0 ? 'text-danger' : 'text-secondary'
-              }`}
-            >
-              {countLabel}
-            </span>
-          )}
-          {query && (
-            <IconButton
-              size="xs"
-              label="清空搜索词"
-              onClick={() => {
-                onQueryChange('')
-                inputRef.current?.focus({ preventScroll: true })
-              }}
-            >
-              <X className="w-3 h-3" strokeWidth={1.75} />
-            </IconButton>
-          )}
-        </div>
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              e.stopPropagation()
+              if (hasQuery) onStep(e.shiftKey ? -1 : 1)
+            }
+          }}
+          placeholder={
+            multiTerm && !useRegex
+              ? '多词空格分隔…'
+              : useRegex
+                ? '输入正则，如 ERR-\\d+…'
+                : '页内搜索…（动态加载自动更新）'
+          }
+          aria-label="页内搜索关键词"
+          data-web-tool-find-input
+          className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
+        />
+
+        {searching && !result && (
+          <Loader2 className="w-3 h-3 text-accent animate-spin shrink-0" strokeWidth={2} />
+        )}
+
+        {countLabel && (
+          <span
+            data-web-tool-find-count
+            title={hasError ? result?.error : result?.engine === 'native' ? '已使用浏览器原生查找定位跨域/内嵌文档' : undefined}
+            className={`shrink-0 font-mono text-micro tabular-nums px-1 ${
+              hasError || total === 0 ? 'text-danger' : 'text-secondary'
+            }`}
+          >
+            {countLabel}
+          </span>
+        )}
+
+        {query && (
+          <IconButton
+            size="xs"
+            label="清空搜索词"
+            className="w-4 h-4"
+            onClick={() => {
+              onQueryChange('')
+              inputRef.current?.focus({ preventScroll: true })
+            }}
+          >
+            <X className="w-3 h-3" strokeWidth={1.75} />
+          </IconButton>
+        )}
+
+        <span className="h-3 w-px bg-separator/80 mx-0.5 shrink-0" aria-hidden="true" />
 
         <div className="flex items-center gap-0.5 shrink-0">
           <IconButton
@@ -213,6 +211,7 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
             aria-pressed={matchCase}
             label="区分大小写 (Aa)"
             data-web-tool-find-case
+            className="w-5 h-5"
             onClick={onToggleMatchCase}
           >
             <CaseSensitive className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -222,8 +221,9 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
             active={wholeWord}
             aria-pressed={wholeWord}
             disabled={useRegex}
-            label={useRegex ? '正则模式下不可用全词匹配' : '全词匹配（不匹配词中子串）'}
+            label={useRegex ? '正则模式下不可用全词匹配' : '全词匹配'}
             data-web-tool-find-word
+            className="w-5 h-5"
             onClick={onToggleWholeWord}
           >
             <WholeWord className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -234,6 +234,7 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
             aria-pressed={useRegex}
             label="正则表达式 (.*)"
             data-web-tool-find-regex
+            className="w-5 h-5"
             onClick={onToggleRegex}
           >
             <Regex className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -243,166 +244,89 @@ export const WebToolFindBar: React.FC<WebToolFindBarProps> = ({
             active={multiTerm && !useRegex}
             aria-pressed={multiTerm && !useRegex}
             disabled={useRegex}
-            label={
-              useRegex
-                ? '关闭正则后可开启多词彩色高亮'
-                : '多词彩色高亮（空格分多词，最多 5 色同时高亮）'
-            }
+            label={useRegex ? '关闭正则后可开启多词高亮' : '多词彩色高亮（空格分多词）'}
             data-web-tool-find-multi
+            className="w-5 h-5"
             onClick={onToggleMultiTerm}
           >
             <Tags className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
-
-        <span className="h-3.5 w-px bg-separator/80 shrink-0" aria-hidden="true" />
-
-        <div className="flex items-center gap-0.5 shrink-0">
-          <IconButton
-            size="xs"
-            disabled={!hasMatches}
-            label="上一处命中 (Shift+Enter)"
-            data-web-tool-find-prev
-            onClick={() => onStep(-1)}
-          >
-            <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton
-            size="xs"
-            disabled={!hasMatches}
-            label="下一处命中 (Enter)"
-            data-web-tool-find-next
-            onClick={() => onStep(1)}
-          >
-            <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton
-            size="xs"
-            disabled={!hasQuery}
-            label="重新扫描当前页面（适用于动态加载/异步表格）"
-            onClick={onRescan}
-          >
-            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-        </div>
-
-        <span className="h-3.5 w-px bg-separator/80 shrink-0" aria-hidden="true" />
-
-        <div className="flex items-center gap-1 shrink-0">
-          <Button
-            size="xs"
-            variant={listOpen ? 'primary' : 'secondary'}
-            disabled={!hasMatches || result?.engine === 'native'}
-            icon={<List className="w-3 h-3" strokeWidth={1.75} />}
-            data-web-tool-find-list-toggle
-            onClick={onToggleList}
-          >
-            结果列表
-          </Button>
-          <IconButton
-            size="xs"
-            disabled={!hasMatches || (result?.items?.length ?? 0) === 0}
-            label="复制全部命中所在行"
-            onClick={onCopyMatches}
-          >
-            {copiedFeedback ? (
-              <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
-            ) : (
-              <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-            )}
-          </IconButton>
-          {canInsertToNote && (
-            <IconButton
-              size="xs"
-              disabled={!hasActiveNote || !hasMatches || (result?.items?.length ?? 0) === 0}
-              label={
-                hasActiveNote
-                  ? `将命中摘录插入${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}`
-                  : '请先在主窗口打开或解锁一篇笔记'
-              }
-              onClick={onInsertMatches}
-            >
-              <FileInput className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-          )}
-          <IconButton
-            size="xs"
-            label="关闭搜索并清除高亮 (Esc)"
-            data-web-tool-find-close
-            onClick={onClose}
-          >
-            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </IconButton>
-        </div>
       </div>
 
-      {hasError && result?.error && (
-        <div className="text-micro text-danger px-0.5">{result.error}</div>
-      )}
+      <div className="flex items-center gap-0.5 shrink-0">
+        <IconButton
+          size="xs"
+          disabled={!hasMatches}
+          label="上一处命中"
+          shortcut="Shift+Enter"
+          data-web-tool-find-prev
+          onClick={() => onStep(-1)}
+        >
+          <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+        </IconButton>
+        <IconButton
+          size="xs"
+          disabled={!hasMatches}
+          label="下一处命中"
+          shortcut="Enter"
+          data-web-tool-find-next
+          onClick={() => onStep(1)}
+        >
+          <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+        </IconButton>
+      </div>
 
-      {showTermPills && (
-        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-          <span className="text-micro text-tertiary">多词分布：</span>
-          <Button
+      <span className="h-3.5 w-px bg-separator/80 shrink-0" aria-hidden="true" />
+
+      <div className="flex items-center gap-0.5 shrink-0">
+        <IconButton
+          size="xs"
+          active={listOpen}
+          aria-pressed={listOpen}
+          disabled={!hasMatches || result?.engine === 'native'}
+          label={listOpen ? '收起命中列表' : '展开命中列表'}
+          data-web-tool-find-list-toggle
+          onClick={onToggleList}
+        >
+          <List className="w-3.5 h-3.5" strokeWidth={1.75} />
+        </IconButton>
+        <IconButton
+          size="xs"
+          disabled={!hasMatches || (result?.items?.length ?? 0) === 0}
+          label="复制全部命中所在行"
+          onClick={onCopyMatches}
+        >
+          {copiedFeedback ? (
+            <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+          ) : (
+            <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+          )}
+        </IconButton>
+        {canInsertToNote && (
+          <IconButton
             size="xs"
-            variant={termFilter === null ? 'primary' : 'plain'}
-            onClick={() => onSelectTermFilter(null)}
+            disabled={!hasActiveNote || !hasMatches || (result?.items?.length ?? 0) === 0}
+            label={
+              hasActiveNote
+                ? `将命中摘录插入${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}`
+                : '请先在主窗口打开或解锁一篇笔记'
+            }
+            onClick={onInsertMatches}
           >
-            全部 {total}
-          </Button>
-          {termStats.map((stat) => {
-            const slot = stat.termIndex % 5
-            const isSelected = termFilter === stat.termIndex
-            return (
-              <button
-                key={`${stat.termIndex}-${stat.term}`}
-                type="button"
-                data-composite-row
-                aria-pressed={isSelected}
-                onClick={() => onSelectTermFilter(isSelected ? null : stat.termIndex)}
-                className={`inline-flex items-center gap-1.5 h-5 px-2 rounded-full border text-micro transition-colors ${
-                  isSelected
-                    ? TERM_PILL_ACTIVE_CLASSES[slot]
-                    : 'border-separator/80 bg-window text-secondary hover:text-primary hover:border-separator-strong'
-                }`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${TERM_DOT_CLASSES[slot]}`} />
-                <span className="max-w-28 truncate">{stat.term}</span>
-                <span className="font-mono tabular-nums opacity-80">{stat.count}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
-      {showHistoryRow && (
-        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-          <span className="inline-flex items-center gap-1 text-micro text-tertiary shrink-0">
-            <Clock className="w-3 h-3" strokeWidth={1.75} />
-            最近：
-          </span>
-          {history.map((item) => (
-            <button
-              key={item}
-              type="button"
-              data-composite-row
-              onClick={() => onPickHistory(item)}
-              className="h-5 max-w-36 truncate px-2 rounded-full border border-separator/80 bg-window text-micro text-secondary hover:text-primary hover:border-accent/60 transition-colors"
-            >
-              {item}
-            </button>
-          ))}
-          <Button size="xs" variant="plain" onClick={onClearHistory}>
-            清空
-          </Button>
-        </div>
-      )}
-
-      {showNativeHint && (
-        <div className="text-micro text-tertiary px-0.5">
-          当前命中位于跨域框架或内嵌文档中，已自动切换浏览器底层查找定位
-        </div>
-      )}
+            <FileInput className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+        )}
+        <IconButton
+          size="xs"
+          label="关闭搜索并返回地址栏"
+          shortcut="Esc"
+          data-web-tool-find-close
+          onClick={onClose}
+        >
+          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+        </IconButton>
+      </div>
     </div>
   )
 }
@@ -414,6 +338,7 @@ export interface WebToolFindListPanelProps {
   activeNoteTitle: string | null
   canInsertToNote: boolean
   copiedFeedback: boolean
+  onSelectTermFilter?: (termIndex: number | null) => void
   onJumpToMatch: (index: number) => void
   onCopyItems: (items: WebToolFindMatchItem[]) => void
   onInsertItems: (items: WebToolFindMatchItem[]) => void
@@ -427,6 +352,7 @@ export const WebToolFindListPanel: React.FC<WebToolFindListPanelProps> = ({
   activeNoteTitle,
   canInsertToNote,
   copiedFeedback,
+  onSelectTermFilter,
   onJumpToMatch,
   onCopyItems,
   onInsertItems,
@@ -449,6 +375,8 @@ export const WebToolFindListPanel: React.FC<WebToolFindListPanelProps> = ({
     activeRowRef.current?.scrollIntoView({ block: 'nearest' })
   }, [result.activeIndex])
 
+  const termStats = result.termStats ?? []
+
   return (
     <aside
       data-web-tool-find-list
@@ -468,6 +396,46 @@ export const WebToolFindListPanel: React.FC<WebToolFindListPanelProps> = ({
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
         </div>
+
+        {termStats.length > 1 && onSelectTermFilter && (
+          <div className="flex items-center gap-1 flex-wrap">
+            <button
+              type="button"
+              data-composite-row
+              aria-pressed={termFilter === null}
+              onClick={() => onSelectTermFilter(null)}
+              className={`inline-flex items-center h-5 px-1.5 rounded-sm border text-micro transition-colors ${
+                termFilter === null
+                  ? 'border-accent/50 bg-accent-soft text-accent font-medium'
+                  : 'border-separator/80 bg-window text-secondary hover:text-primary'
+              }`}
+            >
+              全部 <span className="ml-1 font-mono tabular-nums opacity-80">{result.total}</span>
+            </button>
+            {termStats.map((stat) => {
+              const slot = stat.termIndex % 5
+              const isSelected = termFilter === stat.termIndex
+              return (
+                <button
+                  key={`${stat.termIndex}-${stat.term}`}
+                  type="button"
+                  data-composite-row
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectTermFilter(isSelected ? null : stat.termIndex)}
+                  className={`inline-flex items-center gap-1 h-5 px-1.5 rounded-sm border text-micro transition-colors ${
+                    isSelected
+                      ? TERM_CHIP_ACTIVE_CLASSES[slot]
+                      : 'border-separator/80 bg-window text-secondary hover:text-primary hover:border-separator-strong'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${TERM_DOT_CLASSES[slot]}`} />
+                  <span className="max-w-24 truncate">{stat.term}</span>
+                  <span className="font-mono tabular-nums opacity-80">{stat.count}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
 
         {result.items.length > 6 && (
           <div className="h-6 px-2 rounded-md border border-separator bg-window flex items-center gap-1.5 focus-within:border-accent transition-colors">
@@ -501,7 +469,7 @@ export const WebToolFindListPanel: React.FC<WebToolFindListPanelProps> = ({
       <div
         role="listbox"
         aria-label="搜索结果项"
-        className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1"
+        className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-1.5 space-y-1"
       >
         {filteredItems.length === 0 ? (
           <div className="py-8 px-3 text-center text-micro text-tertiary">

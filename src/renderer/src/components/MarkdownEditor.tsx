@@ -2204,7 +2204,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                       }
                     }}
                     placeholder="选择或新建标签"
-                    className="h-6 w-28 px-2.5 text-caption rounded-full border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
+                    className="h-6 w-28 px-2 text-caption rounded-sm border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
                   />
                   {tagPickerOptions.length > 0 && (
                     <div
@@ -2363,17 +2363,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   从侧栏打开，或拖入文档导入
                 </p>
               </div>
-              <div className="flex flex-wrap justify-center items-center gap-2.5 pt-1">
-                <Button variant="primary" size="md" onClick={() => onCreateNote()}>
+              <div className="flex flex-wrap justify-center items-center gap-2 pt-1">
+                <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
                   新建笔记
                 </Button>
-                <Button variant="secondary" size="md" onClick={onOpenTemplates}>
+                <Button variant="secondary" size="sm" onClick={onOpenTemplates}>
                   从模板新建
                 </Button>
                 {onToggleAiPanel && (
                   <Button
                     variant="secondary"
-                    size="md"
+                    size="sm"
                     icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={onToggleAiPanel}
                   >

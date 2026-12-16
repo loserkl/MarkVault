@@ -166,10 +166,10 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
         onClose={handleClose}
       >
         {searchable && (
-          <div className="px-1 pb-1.5 mb-1 border-b border-separator">
-            <div className="relative flex items-center">
+          <div className="px-1 pb-1.5 mb-1 border-b border-hairline">
+            <div className="flex items-center gap-1.5 h-7 px-2 rounded-md border border-separator bg-chrome text-tertiary focus-within:border-accent focus-within:bg-window focus-within:ring-2 focus-within:ring-accent/15 transition-colors">
               <Search
-                className="w-3.5 h-3.5 text-tertiary absolute left-2 pointer-events-none"
+                className="w-3.5 h-3.5 shrink-0 pointer-events-none"
                 strokeWidth={1.75}
               />
               <input
@@ -192,7 +192,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                   }
                 }}
                 placeholder={searchPlaceholder}
-                className="w-full h-7 pl-7 pr-2 rounded-md bg-subtle text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:ring-1 focus:ring-accent/40 select-text"
+                className="min-w-0 flex-1 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
               />
             </div>
           </div>

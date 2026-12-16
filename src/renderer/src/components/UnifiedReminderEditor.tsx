@@ -822,7 +822,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
       {/* 2. Three Explicit Reminder Modes */}
       <SegmentedControl
         fullWidth
-        size="md"
+        size="sm"
         label="提醒模式"
         value={reminderMode}
         options={[

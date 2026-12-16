@@ -868,14 +868,14 @@ export const HomeDashboard = memo(function HomeDashboard({
       >
         {!listVisible && (
           <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
-            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}>
-              <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
+            <IconButton size="xs" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}>
+              <PanelLeftOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
           </div>
         )}
         <div className="titlebar-no-drag ml-auto flex min-w-0 items-center gap-1.5">
-          <IconButton label="AI 对话" shortcut={shortcut('ai')} onClick={onOpenAi}>
-            <Sparkles className="w-4 h-4" strokeWidth={1.75} />
+          <IconButton size="xs" label="AI 对话" shortcut={shortcut('ai')} onClick={onOpenAi}>
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           {statusControls}
           <ContentZoomControls label="首页内容缩放" preference="homeZoom" />
@@ -924,7 +924,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                   variant="primary"
                   size="md"
                   className="mv-home-create-main"
-                  icon={<Plus size={15} strokeWidth={1.75} />}
+                  icon={<Plus size={14} strokeWidth={1.75} />}
                   onClick={() => onCreateNote()}
                 >
                   新建笔记

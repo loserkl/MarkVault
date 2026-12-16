@@ -765,6 +765,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           <div className="flex items-center gap-1.5">
             <TextField
               ref={inputRef}
+              controlSize="sm"
               aria-label="快速添加待办"
               placeholder="添加待办，如：明早9点开会"
               className="min-w-0 flex-1"
@@ -792,7 +793,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
               }}
             />
             <Button
-              size="md"
+              size="sm"
               variant="primary"
               icon={<Icon as={Plus} size="sm" />}
               loading={saving}
@@ -864,7 +865,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             actions={
               <Button
                 variant="primary"
-                size="lg"
+                size="sm"
                 onClick={() => inputRef.current?.focus()}
                 icon={<Icon as={Plus} size="sm" />}
               >

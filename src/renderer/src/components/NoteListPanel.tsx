@@ -1363,20 +1363,20 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
                             <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
                               {isTrashView ? (
-                                <IconButton size="xs" nativeTooltip label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
+                                <IconButton size="xs" nativeTooltip label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} strokeWidth={1.75} /></IconButton>
                               ) : isNarrowList ? (
                                 <IconButton size="xs" nativeTooltip label="更多笔记操作" onClick={(event) => {
                                   const rect = event.currentTarget.getBoundingClientRect()
                                   setCtxMenu({ note, x: rect.left, y: rect.bottom + 4 })
-                                }}><MoreHorizontal size={14} /></IconButton>
+                                }}><MoreHorizontal size={14} strokeWidth={1.75} /></IconButton>
                               ) : (
                                 <>
-                                  <IconButton size="xs" nativeTooltip label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>
-                                  <IconButton size="xs" nativeTooltip label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} /></IconButton>
+                                  <IconButton size="xs" nativeTooltip label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} strokeWidth={1.75} /></IconButton>
+                                  <IconButton size="xs" nativeTooltip label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} strokeWidth={1.75} /></IconButton>
                                   <IconButton size="xs" nativeTooltip label="更多笔记操作" onClick={(event) => {
                                     const rect = event.currentTarget.getBoundingClientRect()
                                     setCtxMenu({ note, x: rect.left, y: rect.bottom + 4 })
-                                  }}><MoreHorizontal size={14} /></IconButton>
+                                  }}><MoreHorizontal size={14} strokeWidth={1.75} /></IconButton>
                                 </>
                               )}
                             </div>
@@ -1394,15 +1394,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         {selectedRows.length >= 2 && !isTrashView && (
           <div className="mv-batch-bar mv-slide-down" role="toolbar" aria-label="批量操作" aria-busy={batchBusy}>
             <span className="min-w-0 flex-1 truncate text-caption tabular-nums">{batchBusy ? '处理中…' : `已选 ${selectedRows.length} 篇`}</span>
-            <IconButton size="xs" label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} /></IconButton>
+            <IconButton size="xs" label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} strokeWidth={1.75} /></IconButton>
             <IconButton size="xs" label="批量加标签" disabled={batchBusy} onClick={(event) => {
               setBatchTag('')
               setBatchPopup({ type: 'tag', anchor: event.currentTarget })
-            }}><Hash size={15} /></IconButton>
-            <IconButton size="xs" label="批量固定" disabled={batchBusy} onClick={() => void runBatch({ type: 'pin', value: selectedRows.some((note) => !note.isPinned) })}><Pin size={15} /></IconButton>
-            <IconButton size="xs" label="批量收藏" disabled={batchBusy} onClick={() => void runBatch({ type: 'favorite', value: selectedRows.some((note) => !note.isFavorite) })}><Star size={15} /></IconButton>
-            <IconButton size="xs" label="批量删除" danger disabled={batchBusy} onClick={() => void runBatch({ type: 'delete' })}><Trash2 size={15} /></IconButton>
-            <IconButton size="xs" label="取消多选" disabled={batchBusy} onClick={() => setMultiSelection(multi.clear())}><X size={15} /></IconButton>
+            }}><Hash size={15} strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="批量固定" disabled={batchBusy} onClick={() => void runBatch({ type: 'pin', value: selectedRows.some((note) => !note.isPinned) })}><Pin size={15} strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="批量收藏" disabled={batchBusy} onClick={() => void runBatch({ type: 'favorite', value: selectedRows.some((note) => !note.isFavorite) })}><Star size={15} strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="批量删除" danger disabled={batchBusy} onClick={() => void runBatch({ type: 'delete' })}><Trash2 size={15} strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="取消多选" disabled={batchBusy} onClick={() => setMultiSelection(multi.clear())}><X size={15} strokeWidth={1.75} /></IconButton>
           </div>
         )}
         <PortalMenu open={batchPopup?.type === 'move'} anchorEl={batchPopup?.anchor} onClose={() => setBatchPopup(null)}>
@@ -1502,12 +1502,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               />
               <MenuSeparator />
               <MenuItem
-                icon={<Upload size={16} />}
+                icon={<Upload size={16} strokeWidth={1.75} />}
                 label="导入文件"
                 onSelect={() => onImportFiles(folderCtxMenu.folder.id)}
               />
               <MenuItem
-                icon={<FolderInput size={16} />}
+                icon={<FolderInput size={16} strokeWidth={1.75} />}
                 label="导入文件夹"
                 onSelect={() => onImportFolder(folderCtxMenu.folder.id)}
               />

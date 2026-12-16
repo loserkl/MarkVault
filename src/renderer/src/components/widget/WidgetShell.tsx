@@ -364,7 +364,7 @@ export function WidgetShell() {
                   actions={
                     <Button
                       variant="primary"
-                      size="md"
+                      size="sm"
                       onClick={() => void run('显示主窗口', () => window.api.showMainWindow())}
                     >
                       打开主窗口

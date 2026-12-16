@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { clearMarkdownPreviewCaches, renderMarkdownWithToc } from '../src/renderer/src/utils/markdown'
 import { clearMermaidCache, getCachedMermaidSvg } from '../src/renderer/src/utils/mermaidRenderer'
 import { scrollItemIntoView } from '../src/renderer/src/utils/scrollItemIntoView'
+import { computeBlockHandlePlacement } from '../src/renderer/src/utils/blockHandleLayout'
 
 describe('Rendering & UX invariants', () => {
   it('extracts plain heading text for TOC instead of raw Markdown syntax', () => {
@@ -313,5 +314,64 @@ describe('Rendering & UX invariants', () => {
     // JsonSourceEditor must reset global Markdown CodeMirror scroller bottom padding
     const indexCss = fs.readFileSync(path.join(srcRoot, 'index.css'), 'utf8')
     expect(indexCss).toMatch(/\.mv-json-source-editor\s+\.cm-scroller\s*\{[^}]*padding:\s*0/)
+  })
+
+  it('never overlaps editor content, checkboxes, or heading fold chevrons with BlockHandle', () => {
+    // 1. Standard 56px left gutter: full 44px handle fits with >= 6px gap before task checkbox / text
+    const taskFull = computeBlockHandlePlacement({
+      blockLeft: 256,
+      blockTop: 120,
+      blockBottom: 146,
+      blockHeight: 26,
+      hostLeft: 200,
+      hostTop: 80,
+      hostBottom: 700
+    })
+    expect(taskFull.visible).toBe(true)
+    expect(taskFull.compact).toBe(false)
+    expect(taskFull.left).toBeGreaterThanOrEqual(204)
+    expect(taskFull.left + 44).toBeLessThanOrEqual(256 - 6)
+
+    // 2. Heading in 56px gutter with 24px fold chevron reserve: adapts to compact 24px handle without covering chevron
+    const headingCompact = computeBlockHandlePlacement({
+      blockLeft: 256,
+      blockTop: 120,
+      blockBottom: 152,
+      blockHeight: 32,
+      hostLeft: 200,
+      hostTop: 80,
+      hostBottom: 700,
+      leftMarkerReserve: 24
+    })
+    expect(headingCompact.visible).toBe(true)
+    expect(headingCompact.compact).toBe(true)
+    expect(headingCompact.left).toBeGreaterThanOrEqual(204)
+    expect(headingCompact.left + 24).toBeLessThanOrEqual(256 - 24 - 4)
+
+    // 3. Narrow editor gutter (34px): compact handle clears task checkbox cleanly
+    const narrowTask = computeBlockHandlePlacement({
+      blockLeft: 234,
+      blockTop: 120,
+      blockBottom: 146,
+      blockHeight: 26,
+      hostLeft: 200,
+      hostTop: 80,
+      hostBottom: 700
+    })
+    expect(narrowTask.visible).toBe(true)
+    expect(narrowTask.compact).toBe(true)
+    expect(narrowTask.left + 24).toBeLessThanOrEqual(234 - 4)
+
+    // 4. Ultra-tight gutter (< 28px available): hides cleanly instead of overlapping content
+    const tight = computeBlockHandlePlacement({
+      blockLeft: 224,
+      blockTop: 120,
+      blockBottom: 146,
+      blockHeight: 26,
+      hostLeft: 200,
+      hostTop: 80,
+      hostBottom: 700
+    })
+    expect(tight.visible).toBe(false)
   })
 })

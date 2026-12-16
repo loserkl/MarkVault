@@ -87,14 +87,14 @@ export function HomeFocusCard({ embedded = false }: HomeFocusCardProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span role="timer" className="text-display tabular-nums tracking-tight" aria-label="剩余时间">{state ? time : '—:—'}</span>
         {failed ? (
-          <Button size="md" onClick={() => void reload()}>重试</Button>
+          <Button size="sm" onClick={() => void reload()}>重试</Button>
         ) : (
           <Button
             variant={running ? 'secondary' : 'primary'}
-            size="md"
+            size="sm"
             loading={pending}
             disabled={!state}
-            icon={running ? <Pause size={15} strokeWidth={1.75} /> : <Play size={15} strokeWidth={1.75} />}
+            icon={running ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}
             onClick={startPause}
           >
             {buttonLabel}

@@ -557,7 +557,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
             <div className="p-3.5 border-t border-separator bg-window flex items-center gap-2 shrink-0">
               <Button
                 variant="primary"
-                size="md"
+                size="sm"
                 data-guide-target="template-actions"
                 className="flex-1 justify-center"
                 icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -568,7 +568,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
               {canInsertToCurrent && onInsertTemplate && (
                 <Button
                   variant="secondary"
-                  size="md"
+                  size="sm"
                   title="将完整模板追加到当前笔记末尾，并附加模板标签"
                   icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => handleInsert(selectedTemplate)}

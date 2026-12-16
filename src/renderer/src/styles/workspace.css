@@ -469,7 +469,7 @@
 
 .mv-document {
   --mv-document-width: var(--mv-doc-max-width);
-  --mv-document-gutter: clamp(24px, 3cqw, 44px);
+  --mv-document-gutter: clamp(56px, 5cqw, 68px);
   container: editor / inline-size;
 }
 
@@ -483,7 +483,7 @@
 @container editor (max-width: 640px) {
   .mv-document-column,
   .mv-format-row {
-    padding-inline: 18px;
+    padding-inline: 34px 20px;
   }
 }
 
@@ -565,7 +565,7 @@
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--mv-separator);
-  border-radius: var(--mv-radius-lg);
+  border-radius: var(--mv-radius-md);
   background: var(--mv-bg-subtle);
 }
 
@@ -626,8 +626,8 @@
 }
 
 .mv-format-bar {
-  min-height: 38px;
-  padding: 4px 7px;
+  min-height: 32px;
+  padding: 3px 6px;
   border: 1px solid var(--mv-separator-strong);
   border-radius: var(--mv-format-bar-radius);
   background: var(--mv-bg-elevated);
@@ -1418,14 +1418,15 @@ textarea.mv-document-title {
 
 .mv-pref-input {
   width: min(200px, 100%);
-  min-height: 32px;
+  height: 28px;
+  min-height: 28px;
   border: 1px solid var(--mv-separator-strong);
   box-shadow: var(--mv-shadow-inset);
   border-radius: var(--mv-radius-md);
   background: var(--mv-bg-window);
   color: var(--mv-text-primary);
-  padding: 4px 10px;
-  font-size: 13.5px;
+  padding: 0 10px;
+  font-size: 13px;
   outline: none;
   transition: border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
@@ -1572,7 +1573,21 @@ textarea.mv-document-title {
   background: conic-gradient(var(--mv-fill-success) var(--goal-progress), var(--mv-bg-subtle-hover) 0);
 }
 
-.mv-block-handle { color: var(--mv-text-tertiary); }
+.mv-block-handle {
+  padding: 1px;
+  color: var(--mv-text-tertiary);
+}
+.mv-block-handle .mv-icon-button {
+  width: 20px;
+  height: 22px;
+}
+.mv-block-handle .mv-icon-button > svg {
+  width: 13px;
+  height: 13px;
+}
+.mv-block-handle[data-compact='true'] .mv-block-handle-add {
+  display: none;
+}
 .mv-block-handle button:hover { background: var(--mv-bg-subtle-hover); color: var(--mv-text-primary); }
 
 .mv-image-tools > span,

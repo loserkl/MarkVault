@@ -147,6 +147,7 @@ function stopInteractiveNodeViewEvent({ event }: { event: Event }): boolean {
 export interface FindPluginState {
   query: string
   caseSensitive: boolean
+  wholeWord: boolean
   activeIndex: number
   matches: Array<{ from: number; to: number }>
   truncated: boolean
@@ -154,54 +155,25 @@ export interface FindPluginState {
 }
 
 export const MAX_FIND_MATCHES = 10_000
+const MAX_DECORATED_MATCHES = 500
+const WORD_CHAR_RE = /[A-Za-z0-9_]/
 
 export const findHighlightPluginKey = new PluginKey<FindPluginState>('mvFindHighlight')
 
-function computeFindState(
+function buildWindowedFindDecorations(
   doc: import('@tiptap/pm/model').Node,
-  query: string,
-  requestedIndex: number,
-  caseSensitive = false
-): FindPluginState {
-  const q = query.trim()
-  if (!q) {
-    return {
-      query: '',
-      caseSensitive,
-      activeIndex: 0,
-      matches: [],
-      truncated: false,
-      decorations: DecorationSet.empty
-    }
+  matches: Array<{ from: number; to: number }>,
+  activeIndex: number
+): DecorationSet {
+  if (matches.length === 0) return DecorationSet.empty
+  const half = Math.floor(MAX_DECORATED_MATCHES / 2)
+  let winStart = Math.max(0, activeIndex - half)
+  const winEnd = Math.min(matches.length, winStart + MAX_DECORATED_MATCHES)
+  if (winEnd - winStart < MAX_DECORATED_MATCHES) {
+    winStart = Math.max(0, winEnd - MAX_DECORATED_MATCHES)
   }
-  const needle = caseSensitive ? q : q.toLowerCase()
-  const matches: Array<{ from: number; to: number }> = []
-  let truncated = false
-
-  doc.descendants((node, pos) => {
-    if (truncated) return false
-    if (!node.isText || !node.text) return true
-    const hay = caseSensitive ? node.text : node.text.toLowerCase()
-    let idx = hay.indexOf(needle)
-    while (idx !== -1) {
-      if (matches.length >= MAX_FIND_MATCHES) {
-        truncated = true
-        return false
-      }
-      matches.push({ from: pos + idx, to: pos + idx + needle.length })
-      idx = hay.indexOf(needle, idx + Math.max(1, needle.length))
-    }
-    return true
-  })
-
-  const activeIndex =
-    matches.length > 0 ? ((requestedIndex % matches.length) + matches.length) % matches.length : 0
-
-  // Cap inline decorations to 500 matches (always preserving activeIndex) so 1-char queries never create 10k+ PM Decorations
-  const MAX_DECORATED_MATCHES = 500
   const decos: Decoration[] = []
-  const limit = Math.min(matches.length, MAX_DECORATED_MATCHES)
-  for (let i = 0; i < limit; i++) {
+  for (let i = winStart; i < winEnd; i++) {
     const m = matches[i]
     decos.push(
       Decoration.inline(m.from, m.to, {
@@ -209,18 +181,80 @@ function computeFindState(
       })
     )
   }
-  if (activeIndex >= limit && activeIndex < matches.length) {
-    const m = matches[activeIndex]
-    decos.push(Decoration.inline(m.from, m.to, { class: 'mv-find-match mv-find-match-active' }))
-  }
+  return DecorationSet.create(doc, decos)
+}
 
+function resolveFindActiveIndex(
+  matches: Array<{ from: number; to: number }>,
+  requestedIndex: number,
+  nearestFromPos?: number
+): number {
+  if (matches.length === 0) return 0
+  if (typeof nearestFromPos === 'number' && Number.isFinite(nearestFromPos)) {
+    for (let i = 0; i < matches.length; i++) {
+      if (matches[i].from >= nearestFromPos) return i
+    }
+    return 0
+  }
+  return ((requestedIndex % matches.length) + matches.length) % matches.length
+}
+
+function computeFindState(
+  doc: import('@tiptap/pm/model').Node,
+  query: string,
+  requestedIndex: number,
+  caseSensitive = false,
+  wholeWord = false,
+  nearestFromPos?: number
+): FindPluginState {
+  if (!query || !query.trim()) {
+    return {
+      query: '',
+      caseSensitive,
+      wholeWord,
+      activeIndex: 0,
+      matches: [],
+      truncated: false,
+      decorations: DecorationSet.empty
+    }
+  }
+  const needle = caseSensitive ? query : query.toLowerCase()
+  const matches: Array<{ from: number; to: number }> = []
+  let truncated = false
+
+  doc.descendants((node, pos) => {
+    if (truncated) return false
+    if (!node.isText || !node.text) return true
+    const raw = node.text
+    const hay = caseSensitive ? raw : raw.toLowerCase()
+    let idx = hay.indexOf(needle)
+    while (idx !== -1) {
+      if (matches.length >= MAX_FIND_MATCHES) {
+        truncated = true
+        return false
+      }
+      const endIdx = idx + needle.length
+      const beforeOk = !wholeWord || idx === 0 || !WORD_CHAR_RE.test(raw[idx - 1])
+      const afterOk = !wholeWord || endIdx >= raw.length || !WORD_CHAR_RE.test(raw[endIdx])
+      if (beforeOk && afterOk) {
+        matches.push({ from: pos + idx, to: pos + endIdx })
+        idx = hay.indexOf(needle, idx + Math.max(1, needle.length))
+      } else {
+        idx = hay.indexOf(needle, idx + 1)
+      }
+    }
+    return true
+  })
+
+  const activeIndex = resolveFindActiveIndex(matches, requestedIndex, nearestFromPos)
   return {
-    query: q,
+    query,
     caseSensitive,
+    wholeWord,
     activeIndex,
     matches,
     truncated,
-    decorations: DecorationSet.create(doc, decos)
+    decorations: buildWindowedFindDecorations(doc, matches, activeIndex)
   }
 }
 
@@ -234,6 +268,7 @@ export const FindHighlightExtension = Extension.create({
           init: () => ({
             query: '',
             caseSensitive: false,
+            wholeWord: false,
             activeIndex: 0,
             matches: [],
             truncated: false,
@@ -241,14 +276,50 @@ export const FindHighlightExtension = Extension.create({
           }),
           apply: (tr, prev, _oldState, newState) => {
             const meta = tr.getMeta(findHighlightPluginKey) as
-              | { query?: string; activeIndex?: number; caseSensitive?: boolean; refresh?: boolean }
+              | {
+                  query?: string
+                  activeIndex?: number
+                  caseSensitive?: boolean
+                  wholeWord?: boolean
+                  nearestFromPos?: number
+                  refresh?: boolean
+                }
               | undefined
             if (meta) {
               const nextQuery = meta.query !== undefined ? meta.query : prev.query
               const nextIndex = meta.activeIndex !== undefined ? meta.activeIndex : prev.activeIndex
               const nextCase =
                 meta.caseSensitive !== undefined ? meta.caseSensitive : prev.caseSensitive
-              return computeFindState(newState.doc, nextQuery, nextIndex, nextCase)
+              const nextWhole =
+                meta.wholeWord !== undefined ? meta.wholeWord : prev.wholeWord
+              const canReuseMatches =
+                !meta.refresh &&
+                !tr.docChanged &&
+                nextQuery === prev.query &&
+                nextCase === prev.caseSensitive &&
+                nextWhole === prev.wholeWord &&
+                prev.matches.length > 0 &&
+                nextQuery.trim().length > 0
+              if (canReuseMatches) {
+                const activeIndex = resolveFindActiveIndex(
+                  prev.matches,
+                  nextIndex,
+                  meta.nearestFromPos
+                )
+                return {
+                  ...prev,
+                  activeIndex,
+                  decorations: buildWindowedFindDecorations(newState.doc, prev.matches, activeIndex)
+                }
+              }
+              return computeFindState(
+                newState.doc,
+                nextQuery,
+                nextIndex,
+                nextCase,
+                nextWhole,
+                meta.nearestFromPos
+              )
             }
             if (tr.docChanged && prev.query) {
               // Map existing highlights in O(1) while typing; view() debounces full re-scan
@@ -875,7 +946,7 @@ const createCodeBlockCardView = (
             />
 
             <span
-              className={`px-1.5 py-[1px] rounded-full bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline transition-opacity duration-[var(--mv-dur-fast)] ${
+              className={`px-1.5 py-[1px] rounded-sm bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline transition-opacity duration-[var(--mv-dur-fast)] ${
                 copied || formattedState || isLargeBlock
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'

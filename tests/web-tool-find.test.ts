@@ -12,6 +12,7 @@ import {
   WEB_TOOL_FIND_MAX_TERMS
 } from '../src/shared/webToolFind'
 import {
+  buildCheckFindDirtyScript,
   buildClearFindScript,
   buildExecuteFindScript,
   buildJumpFindScript,
@@ -174,6 +175,8 @@ describe('WebTool Find isolated-world script generation & host wiring', () => {
     const scripts = [
       buildReadSelectionForFindScript(),
       buildExecuteFindScript({ query: 'error timeout', patterns: plan.patterns }),
+      buildExecuteFindScript({ query: 'error timeout', patterns: plan.patterns, silent: true, stepDelta: 1 }),
+      buildCheckFindDirtyScript(),
       buildJumpFindScript({ mode: 'step', delta: 1, termFilter: 0 }),
       buildJumpFindScript({ mode: 'index', index: 2 }),
       buildClearFindScript()
@@ -184,6 +187,13 @@ describe('WebTool Find isolated-world script generation & host wiring', () => {
     }
     // Never searches password inputs
     expect(scripts[1]).not.toContain("'password'")
+    // Installs MutationObserver for dynamic page refresh and scrolls inner containers synchronously
+    expect(scripts[1]).toContain('MutationObserver')
+    expect(scripts[1]).toContain('parent.scrollTop = nextTop')
+    expect(scripts[1]).toContain('parent.scrollLeft = nextLeft')
+    expect(scripts[1]).not.toContain("behavior: 'smooth'")
+    // Detects domDirty during step navigation
+    expect(scripts[4]).toContain('state.domDirty')
   })
 
   it('wires Cmd/Ctrl+F, F3, Cmd/Ctrl+G, focus handoff, and IPC across WebToolView, main, preload, and modal', () => {
@@ -194,6 +204,8 @@ describe('WebTool Find isolated-world script generation & host wiring', () => {
     expect(viewSrc).toContain('this.owner.webContents.focus()')
     expect(viewSrc).toContain("wc.findInPage(text, options)")
     expect(viewSrc).toContain("insertCSS(WEB_TOOL_FIND_HIGHLIGHT_CSS")
+    expect(viewSrc).toContain('ensureFindDomWatcher')
+    expect(viewSrc).toContain("action: 'results-updated'")
 
     const mainSrc = fs.readFileSync(path.join(ROOT, 'src/main/index.ts'), 'utf8')
     expect(mainSrc).toContain("'web-tool:find-query'")
@@ -215,6 +227,9 @@ describe('WebTool Find isolated-world script generation & host wiring', () => {
     expect(modalSrc).toContain('onFind={() => void openFindFromHost()}')
     expect(modalSrc).toContain('WebToolFindBar')
     expect(modalSrc).toContain('WebToolFindListPanel')
+    expect(modalSrc).toContain("action === 'results-updated'")
     expect(modalSrc).toContain("window.addEventListener('keydown', handleKeyDown, true)")
+    // Find bar renders inline inside the h-9 top navigation bar (zero layout shift on WebContentsView)
+    expect(modalSrc).toMatch(/data-guide-target="web-tool-navigation"[\s\S]*?findOpen \? \([\s\S]*?<WebToolFindBar/)
   })
 })

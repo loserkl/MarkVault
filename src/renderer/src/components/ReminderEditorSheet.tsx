@@ -134,11 +134,11 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
       onClose={handleRequestClose}
       footer={
         <>
-          <Button size="md" onClick={handleRequestClose}>
+          <Button size="sm" onClick={handleRequestClose}>
             取消
           </Button>
           <Button
-            size="md"
+            size="sm"
             variant="primary"
             loading={saving}
             disabled={!canSubmit}

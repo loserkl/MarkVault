@@ -53,7 +53,7 @@ export default function KeepAwakeTool(tool: WorkbenchToolProps) {
   }
   const screen = mode === 'prevent-display-sleep'
   return (
-    <WorkbenchLayout {...tool} title="防止休眠" icon={<Coffee size={17} />}>
+    <WorkbenchLayout {...tool} title="防止休眠" icon={<Coffee size={17} strokeWidth={1.75} />}>
       <section className="flex items-center justify-between gap-3 rounded-xl border border-separator bg-subtle p-4">
         <div>
           <div className="text-footnote text-secondary">
@@ -65,8 +65,8 @@ export default function KeepAwakeTool(tool: WorkbenchToolProps) {
         </div>
         <Button
           variant={active ? 'secondary' : 'primary'}
-          size="lg"
-          icon={<Power size={15} />}
+          size="md"
+          icon={<Power size={14} strokeWidth={1.75} />}
           disabled={!state || busy}
           onClick={() =>
             run(() => (active ? window.api.stopKeepAwake() : window.api.startKeepAwake({ mode, duration })))
@@ -97,7 +97,7 @@ export default function KeepAwakeTool(tool: WorkbenchToolProps) {
           {(['continuous', 15, 30, 60, 120, 240, 'custom', 'until'] as const).map((p, i) => (
             <FilterChip
               key={p}
-              className="h-8 w-full justify-center"
+              className="h-7 w-full justify-center"
               disabled={active}
               active={p === preset}
               onClick={() => choose(p)}
