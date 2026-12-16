@@ -11,6 +11,15 @@ import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
 import type {
+  DiskDeleteMode,
+  DiskDeleteResponse,
+  DiskOpenItemMode,
+  DiskQuickLocation,
+  DiskScanProgress,
+  DiskScanResult,
+  DiskVolumeInfo
+} from '../shared/diskAnalyzer'
+import type {
   AiActionPlan,
   AiChatMessage,
   AiCitationItem,
@@ -208,6 +217,25 @@ export const api = {
     ipcRenderer.invoke('workbench:folder-search-open', entryPath, mode),
   checkWorkbenchPathsExist: (paths: string[]): Promise<PathExistenceCheck[]> =>
     ipcRenderer.invoke('workbench:folder-search-check-paths', paths),
+  diskListVolumes: (): Promise<DiskVolumeInfo[]> =>
+    ipcRenderer.invoke('workbench:disk-volumes'),
+  diskListQuickLocations: (): Promise<DiskQuickLocation[]> =>
+    ipcRenderer.invoke('workbench:disk-quick-locations'),
+  diskChooseDirectory: (): Promise<string | null> =>
+    ipcRenderer.invoke('workbench:disk-choose-directory'),
+  diskScanDirectory: (targetPath: string): Promise<DiskScanResult> =>
+    ipcRenderer.invoke('workbench:disk-scan', targetPath),
+  diskCancelScan: (scanId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('workbench:disk-scan-cancel', scanId),
+  diskDeleteItems: (paths: string[], mode: DiskDeleteMode): Promise<DiskDeleteResponse> =>
+    ipcRenderer.invoke('workbench:disk-delete', paths, mode),
+  diskOpenItem: (targetPath: string, mode: DiskOpenItemMode): Promise<boolean> =>
+    ipcRenderer.invoke('workbench:disk-open-item', targetPath, mode),
+  onDiskScanProgress: (callback: (progress: DiskScanProgress) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, progress: DiskScanProgress) => callback(progress)
+    ipcRenderer.on('workbench:disk-scan-progress', handler)
+    return () => ipcRenderer.removeListener('workbench:disk-scan-progress', handler)
+  },
   previewWorkbenchSearchResult: (entryPath: string, focusLine?: number): Promise<FolderSearchPreviewResult> =>
     ipcRenderer.invoke('workbench:folder-search-preview', entryPath, focusLine),
   insertWorkbenchSearchAttachment: (

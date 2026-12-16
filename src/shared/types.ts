@@ -971,6 +971,7 @@ export type PluginIconName =
   | 'package'
   | 'quote'
   | 'image-plus'
+  | 'hard-drive'
 
 export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
 

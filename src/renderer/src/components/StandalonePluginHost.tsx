@@ -1,5 +1,5 @@
 import { FeatureBoundary } from '../ui/FeatureBoundary'
-import { FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlugins'
+import { DISK_ANALYZER_PLUGIN_ID, FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import React, { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type {
@@ -60,6 +60,7 @@ const WebToolPluginModal = lazy(() =>
 
 const WORKBENCH_COMPONENTS = {
   [FOLDER_SEARCH_PLUGIN_ID]: lazy(WORKBENCH_TOOL_LOADERS[FOLDER_SEARCH_PLUGIN_ID]),
+  [DISK_ANALYZER_PLUGIN_ID]: lazy(WORKBENCH_TOOL_LOADERS[DISK_ANALYZER_PLUGIN_ID]),
   'builtin.api-client': lazy(WORKBENCH_TOOL_LOADERS['builtin.api-client']),
   'builtin.clipboard-history': lazy(WORKBENCH_TOOL_LOADERS['builtin.clipboard-history']),
   'builtin.ocr-tool': OcrTool,

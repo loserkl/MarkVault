@@ -18,6 +18,7 @@ import type { ShelfAction, ShelfPrefs, ShelfView } from '../shared/shelfWindow'
 import type { ScreenRulerService } from './plugins/screenRulerService'
 import type {RulerAction} from '../shared/rulerWindow'
 import type { WindowManagerService } from './plugins/windowManagerService'
+import type { DiskAnalyzerService } from './plugins/diskAnalyzerService'
 import { layoutLabels, type LayoutAction, type LayoutKey } from '../shared/windowManagerLayout'
 import fs from 'fs'
 import os from 'os'
@@ -133,7 +134,8 @@ import { focusSessionOutcome } from '../shared/focusSession'
 import { isPluginShortcutId, pluginShortcutId } from '../shared/pluginShortcuts'
 import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
-import { FOLDER_SEARCH_PLUGIN_ID, WIFI_PASSWORD_PLUGIN_ID } from '../shared/workbenchPlugins'
+import { FOLDER_SEARCH_PLUGIN_ID, DISK_ANALYZER_PLUGIN_ID, WIFI_PASSWORD_PLUGIN_ID } from '../shared/workbenchPlugins'
+import type { DiskDeleteMode, DiskOpenItemMode } from '../shared/diskAnalyzer'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { buildLoginItemSettingsPayload, shouldStartWindowHidden } from './core/autoLaunch'
 import {
@@ -3002,6 +3004,26 @@ pluginRuntimeRegistry.register('builtin.smart-ledger', {
     return bytes
   },
   getMemoryStats: () => ({ active: !!ledger?.bytes(), windowCount: 0, approxBytes: ledger?.bytes() ?? 0 })
+})
+
+let diskAnalyzerService: DiskAnalyzerService | undefined
+async function getOrCreateDiskAnalyzerService(): Promise<DiskAnalyzerService> {
+  if (!diskAnalyzerService) {
+    const { DiskAnalyzerService: Ctor } = await import('./plugins/diskAnalyzerService')
+    diskAnalyzerService ??= new Ctor()
+  }
+  return diskAnalyzerService
+}
+pluginRuntimeRegistry.register(DISK_ANALYZER_PLUGIN_ID, {
+  onDisable: () => {
+    diskAnalyzerService?.cancelAll()
+    diskAnalyzerService = undefined
+  },
+  onBeforeQuit: () => {
+    diskAnalyzerService?.cancelAll()
+  },
+  trimMemory: () => diskAnalyzerService?.trimMemory() ?? 0,
+  getMemoryStats: () => diskAnalyzerService?.getMemoryStats() ?? { active: false, windowCount: 0, approxBytes: 0 }
 })
 
 function createToolWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
@@ -7902,6 +7924,68 @@ function registerIpcHandlers(): void {
         return { path: str, exists: kind !== null, kind }
       })
     )
+  })
+
+  // Disk Space Analyzer & Cleaner (builtin.disk-analyzer)
+  handle('workbench:disk-volumes', async (e) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const svc = await getOrCreateDiskAnalyzerService()
+    return svc.listVolumes()
+  })
+  handle('workbench:disk-quick-locations', async (e) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const svc = await getOrCreateDiskAnalyzerService()
+    const vaultRoot = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+    return svc.listQuickLocations(vaultRoot)
+  })
+  handle('workbench:disk-choose-directory', async (e) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const result = await showOpenDialogSafe(e.sender, {
+      title: '选择要分析的文件夹',
+      properties: ['openDirectory']
+    })
+    return result.canceled ? null : result.filePaths[0] ?? null
+  })
+  handle('workbench:disk-scan', async (e, targetPath: string) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const svc = await getOrCreateDiskAnalyzerService()
+    const sender = e.sender
+    const ownerId = sender.id
+    const onDestroyed = () => {
+      svc.cancelScan(undefined, ownerId)
+    }
+    sender.once('destroyed', onDestroyed)
+    try {
+      return await svc.startScan(
+        targetPath,
+        (progress) => {
+          if (!sender.isDestroyed()) {
+            sender.send('workbench:disk-scan-progress', progress)
+          }
+        },
+        ownerId
+      )
+    } finally {
+      if (!sender.isDestroyed()) {
+        sender.removeListener('destroyed', onDestroyed)
+      }
+    }
+  })
+  handle('workbench:disk-scan-cancel', async (e, scanId?: string) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const svc = await getOrCreateDiskAnalyzerService()
+    return svc.cancelScan(typeof scanId === 'string' ? scanId : undefined, e.sender.id)
+  })
+  handle('workbench:disk-delete', async (e, paths: string[], mode: DiskDeleteMode) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const svc = await getOrCreateDiskAnalyzerService()
+    const vaultRoot = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+    return svc.deleteTargets(paths, mode, vaultRoot)
+  })
+  handle('workbench:disk-open-item', async (e, targetPath: string, mode: DiskOpenItemMode) => {
+    requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
+    const svc = await getOrCreateDiskAnalyzerService()
+    return svc.openItem(targetPath, mode)
   })
   handle('workbench:read-comparable-file', async (e, filePath: string): Promise<{ name: string; content: string }> => {
     requireWorkbench(e.sender, ['builtin.document-diff'])

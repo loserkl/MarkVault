@@ -1,11 +1,12 @@
 import type { ComponentType } from 'react'
-import { FOLDER_SEARCH_PLUGIN_ID } from '@shared/workbenchPlugins'
+import { DISK_ANALYZER_PLUGIN_ID, FOLDER_SEARCH_PLUGIN_ID } from '@shared/workbenchPlugins'
 import type { WorkbenchToolProps } from './workbench/WorkbenchLayout'
 
 type WorkbenchModule = { default: ComponentType<WorkbenchToolProps> }
 
 export const WORKBENCH_TOOL_LOADERS = {
   [FOLDER_SEARCH_PLUGIN_ID]: () => import('./workbench/FolderSearchTool'),
+  [DISK_ANALYZER_PLUGIN_ID]: () => import('./workbench/DiskAnalyzerTool'),
   'builtin.api-client': () => import('./workbench/ApiClientTool'),
   'builtin.clipboard-history': () => import('./workbench/ClipboardHistoryTool'),
   'builtin.ocr-tool': () => import('./workbench/OcrTool'),

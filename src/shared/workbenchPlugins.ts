@@ -3,6 +3,7 @@ import type { PluginManifest } from './types'
 import { MARKVAULT_AUTHOR } from './appInfo'
 
 export const FOLDER_SEARCH_PLUGIN_ID = 'builtin.folder-search'
+export const DISK_ANALYZER_PLUGIN_ID = 'builtin.disk-analyzer'
 export const WIFI_PASSWORD_PLUGIN_ID = 'builtin.wifi-password'
 
 export const EVERYDAY_PLUGINS = [
@@ -37,6 +38,14 @@ export const WORKBENCH_PLUGIN_MANIFESTS = [
   { id: 'builtin.screen-ruler', name: '屏幕标尺', shortName: '屏幕标尺', description: '桌面标尺、冻结测距、边缘吸附与放大镜取色', icon: 'ruler', category: 'format' },
   { id: 'builtin.window-manager', name: '窗口管理', shortName: '窗口管理', description: '跨屏分屏排布、窗口居中最大化、布局快照与一键复原', icon: 'layout-grid', category: 'format' },
   { id: FOLDER_SEARCH_PLUGIN_ID, name: '文件搜索', shortName: '文件搜索', description: '按名称或路径查找文件和文件夹，支持全局快捷键', icon: 'folder-search', category: 'data' },
+  {
+    id: DISK_ANALYZER_PLUGIN_ID,
+    name: '磁盘空间分析',
+    shortName: '磁盘分析',
+    description: '旭日图与矩形树图分析磁盘占用，支持安全清理',
+    icon: 'hard-drive',
+    category: 'data'
+  },
   { id: 'builtin.api-client', name: 'API 接口调试', shortName: 'API', description: 'HTTP 请求与接口联调', icon: 'code', category: 'developer' },
   { id: 'builtin.sql-workbench', name: 'SQL 工作台', shortName: 'SQL', description: 'SQL 格式化与批量生成', icon: 'database', category: 'data' },
   { id: 'builtin.log-analyzer', name: '日志分析', shortName: '日志', description: '日志筛选、搜索与异常提取', icon: 'file-text', category: 'developer' },

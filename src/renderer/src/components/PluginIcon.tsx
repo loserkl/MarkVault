@@ -23,7 +23,8 @@ import {
   Package,
   Quote,
   ImagePlus,
-  Wifi
+  Wifi,
+  HardDrive
 } from 'lucide-react'
 import type { PluginIconName } from '@shared/types'
 
@@ -54,6 +55,7 @@ function colorClassFor(icon: PluginIconName): string {
     case 'image-plus':
     case 'wifi':
     case 'folder-search':
+    case 'hard-drive':
       return 'text-accent'
     case 'hash':
       return 'text-warning'
@@ -121,6 +123,8 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
       return <Quote className={cls} strokeWidth={1.75} />
     case 'image-plus':
       return <ImagePlus className={cls} strokeWidth={1.75} />
+    case 'hard-drive':
+      return <HardDrive className={cls} strokeWidth={1.75} />
     default:
       return <Wand2 className={cls} strokeWidth={2} />
   }

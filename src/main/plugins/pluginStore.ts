@@ -57,7 +57,8 @@ const VALID_ICONS = new Set<PluginIconName>([
   'hourglass',
   'package',
   'quote',
-  'image-plus'
+  'image-plus',
+  'hard-drive'
 ])
 
 const VALID_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])

@@ -30,7 +30,8 @@ const ALLOWED_ICONS = new Set<PluginIconName>([
   'hourglass',
   'package',
   'quote',
-  'image-plus'
+  'image-plus',
+  'hard-drive'
 ])
 
 const ALLOWED_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])

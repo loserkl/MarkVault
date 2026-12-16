@@ -11,6 +11,7 @@ const PLUGIN_CATEGORY_MAP: Record<string, 'developer' | 'data' | 'text' | 'forma
   'builtin.data-converter': 'data',
   'builtin.data-compare': 'data',
   'builtin.folder-search': 'data',
+  'builtin.disk-analyzer': 'data',
   'builtin.json-extract': 'developer',
   'builtin.table-paste': 'data',
   'builtin.list-reconcile': 'data',

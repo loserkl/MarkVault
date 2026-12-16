@@ -125,7 +125,8 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     { id: 'builtin.file-shelf', category: 'format', icon: 'inbox' },
     { id: 'builtin.screen-ruler', category: 'format', icon: 'ruler' },
     { id: 'builtin.window-manager', category: 'format', icon: 'layout-grid' },
-    { id: 'builtin.wifi-password', category: 'format', icon: 'wifi' }
+    { id: 'builtin.wifi-password', category: 'format', icon: 'wifi' },
+    { id: 'builtin.disk-analyzer', category: 'data', icon: 'hard-drive' }
   ])('lists and installs $id from Plugin Center without changing existing plugins', ({ id, category, icon }) => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)

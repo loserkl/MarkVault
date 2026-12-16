@@ -19,7 +19,8 @@ export default defineConfig({
           screenRulerService: resolve('src/main/plugins/screenRulerService.ts'),
           windowManagerService: resolve('src/main/plugins/windowManagerService.ts'),
           keepAwakeService: resolve('src/main/plugins/keepAwakeService.ts'),
-          fileShelfZipWorker: resolve('src/main/plugins/fileShelfZipWorker.ts')
+          fileShelfZipWorker: resolve('src/main/plugins/fileShelfZipWorker.ts'),
+          diskAnalyzerWorker: resolve('src/main/plugins/diskAnalyzerWorker.ts')
         }
       }
     },
