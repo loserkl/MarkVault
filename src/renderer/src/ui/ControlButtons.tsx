@@ -66,10 +66,10 @@ export function FilterChip({
       type="button"
       aria-pressed={active}
       {...props}
-      className={`mv-button h-7 px-3 rounded-lg inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap text-caption font-medium ${
+      className={`mv-button h-7 px-2.5 rounded-md inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap text-caption font-medium transition-[background-color,border-color,color,box-shadow] ${
         active
-          ? 'bg-ink text-on-ink shadow-xs'
-          : 'bg-subtle/75 text-secondary hover:bg-subtle-hover hover:text-primary'
+          ? 'bg-elevated text-accent border border-accent/30 shadow-control font-semibold'
+          : 'bg-subtle/75 text-secondary border border-transparent hover:bg-subtle-hover hover:text-primary'
       } ${className}`}
     >
       {children}

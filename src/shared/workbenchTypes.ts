@@ -196,9 +196,18 @@ export interface FolderSearchOptions {
 }
 
 export interface FolderSearchQuickScope {
-  id: 'system' | 'vault' | 'desktop' | 'downloads' | 'documents' | 'home'
+  id:
+    | 'system'
+    | 'vault'
+    | 'desktop'
+    | 'downloads'
+    | 'documents'
+    | 'home'
+    | `drive:${string}`
+    | `volume:${string}`
   label: string
   path: string | null
+  kind?: 'system' | 'folder' | 'drive'
 }
 
 export interface PathSearchMatch {

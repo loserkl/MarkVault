@@ -221,11 +221,31 @@ export function isAttachableSearchEntry(
   return true
 }
 
+export function isWindowsDriveRootPath(dirPath: string | null | undefined): boolean {
+  if (!dirPath) return false
+  return /^[a-zA-Z]:[\\/]?$/.test(dirPath.trim())
+}
+
+export function isSameSearchPath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const norm = (p: string) => {
+    const trimmed = p.trim()
+    if (/^[a-zA-Z]:[\\/]?$/.test(trimmed)) return `${trimmed[0].toLowerCase()}:/`
+    const unified = trimmed.replaceAll('\\', '/').replace(/\/+$/, '') || '/'
+    return /^[a-zA-Z]:/.test(unified) ? unified.toLowerCase() : unified
+  }
+  return norm(a) === norm(b)
+}
+
 export function getParentDirLabel(entryPath: string): string {
   const cleaned = entryPath.replace(/[\\/]+$/, '')
+  if (/^[a-zA-Z]:$/.test(cleaned)) return `${cleaned}\\`
   const sepIdx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
   if (sepIdx <= 0) return cleaned.startsWith('/') ? '/' : ''
-  return cleaned.slice(0, sepIdx)
+  const parent = cleaned.slice(0, sepIdx)
+  if (/^[a-zA-Z]:$/.test(parent)) return `${parent}\\`
+  return parent
 }
 
 function splitDirSegments(dir: string | null | undefined): string[] {

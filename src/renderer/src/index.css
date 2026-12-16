@@ -90,12 +90,6 @@
   border-width: 2px;
 }
 
-/* Reserve consistent gutter on vertical scroll areas so toggling scrollbars never shifts layout horizontally */
-.mv-thin-scroll.overflow-y-auto,
-[role='dialog'] .overflow-y-auto {
-  scrollbar-gutter: stable;
-}
-
 /* Whisper-thin content & sidebar scrollbar: 3px hairline at rest -> 5px on pane hover -> 9px bold on thumb hover */
 .mv-thin-scroll::-webkit-scrollbar {
   width: 13px;
@@ -126,6 +120,26 @@
 .mv-thin-scroll::-webkit-scrollbar-thumb:active {
   background-color: var(--mv-scrollbar-thumb-active);
   border-width: 2px;
+}
+
+/* Compact menus & popovers: keep scrollbar tight to the edge and never reserve phantom blank gutters */
+.mv-portal-menu .mv-thin-scroll::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.mv-portal-menu .mv-thin-scroll::-webkit-scrollbar-thumb {
+  border-width: 3px;
+}
+
+.mv-portal-menu .mv-thin-scroll:hover::-webkit-scrollbar-thumb {
+  border-width: 2px;
+}
+
+.mv-portal-menu .mv-thin-scroll:hover::-webkit-scrollbar-thumb:hover,
+.mv-portal-menu .mv-thin-scroll::-webkit-scrollbar-thumb:hover,
+.mv-portal-menu .mv-thin-scroll::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
 }
 
 /* Keep single-row horizontal strips compact while retaining hover thickening */

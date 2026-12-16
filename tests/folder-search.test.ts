@@ -10,9 +10,12 @@ import {
   classifyWindowsSystemDir,
   clearFolderSearchCache,
   getSearchPathKind,
+  isDriveRootScope,
+  listFolderSearchVolumeScopes,
   prewarmFolderSearchScope,
   searchPaths
 } from '../src/main/plugins/folderSearchService'
+import { getParentDirLabel, isSameSearchPath } from '../src/shared/folderSearchActions'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -224,5 +227,40 @@ describe('本地文件与文件夹搜索', () => {
     const res = await request
     expect(res.items).toEqual([expect.objectContaining({ name: 'config.json', path: deepMatch, kind: 'file' })])
     expect(child.kill).not.toHaveBeenCalled()
+  })
+
+  it('支持 Windows 盘符（C/D/E 盘）与 macOS 外接卷快捷范围、盘符根目录 SQL 及路径归一', async () => {
+    const winScopes = await listFolderSearchVolumeScopes({
+      platform: 'win32',
+      systemDriveLetter: 'C',
+      checkWinDrive: async (driveRoot) => ['C:\\', 'D:\\', 'E:\\'].includes(driveRoot)
+    })
+    expect(winScopes).toEqual([
+      { id: 'drive:C', label: 'C盘', path: 'C:\\', kind: 'drive' },
+      { id: 'drive:D', label: 'D盘', path: 'D:\\', kind: 'drive' },
+      { id: 'drive:E', label: 'E盘', path: 'E:\\', kind: 'drive' }
+    ])
+
+    const macScopes = await listFolderSearchVolumeScopes({
+      platform: 'darwin',
+      readMacVolumes: async () => [{ name: 'WorkSSD', path: '/Volumes/WorkSSD' }]
+    })
+    expect(macScopes).toEqual([
+      { id: 'volume:WorkSSD', label: 'WorkSSD', path: '/Volumes/WorkSSD', kind: 'drive' }
+    ])
+
+    // Drive-root Windows Search SCOPE keeps trailing slash (file:D:/)
+    expect(buildWindowsPathQuery('合同', 'D:\\')).toContain("AND SCOPE='file:D:/'")
+    expect(buildWindowsPathQuery('合同', 'C:')).toContain("AND SCOPE='file:C:/'")
+    expect(isDriveRootScope('D:\\')).toBe(true)
+    expect(isDriveRootScope('C:/')).toBe(true)
+    expect(isDriveRootScope('/')).toBe(true)
+    expect(isDriveRootScope('D:\\Projects')).toBe(false)
+
+    // Path comparison and root parent labels handle Windows drives cleanly
+    expect(isSameSearchPath('D:\\', 'd:/')).toBe(true)
+    expect(isSameSearchPath('C:\\Users\\Alice\\', 'c:/users/alice')).toBe(true)
+    expect(getParentDirLabel('D:\\report.pdf')).toBe('D:\\')
+    expect(getParentDirLabel('D:\\')).toBe('D:\\')
   })
 })

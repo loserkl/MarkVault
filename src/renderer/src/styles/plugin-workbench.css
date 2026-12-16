@@ -144,7 +144,6 @@
 .mv-plugin-canvas {
   background: var(--mv-bg-home);
   contain: layout style paint;
-  scrollbar-gutter: stable;
   overscroll-behavior-y: contain;
 }
 

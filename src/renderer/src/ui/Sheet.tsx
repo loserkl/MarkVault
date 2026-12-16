@@ -101,20 +101,16 @@ function getSheetTabStops(panel: HTMLElement): HTMLElement[] {
 
 // Opening a sheet needs one target. Only Tab navigation needs the full list of
 // visible controls (potentially hundreds in clipboard history or plugin lists).
-function initialSheetFocus(panel: HTMLElement, firstReveal: boolean): HTMLElement {
+function initialSheetFocus(panel: HTMLElement): HTMLElement {
   for (const el of panel.querySelectorAll<HTMLElement>('[data-initial-focus]')) {
     if (canFocusInSheet(el)) return el
   }
-  let firstBodyControl: HTMLElement | undefined
   for (const el of panel.querySelectorAll<HTMLElement>(sheetFocusSelector)) {
     if (el.tabIndex < 0) continue
-    const editable = isEditableElement(el)
-    if (!editable && (!firstReveal || firstBodyControl || el.closest('.mv-dialog-heading'))) continue
-    if (!canFocusInSheet(el)) continue
-    if (editable) return el
-    firstBodyControl = el
+    if (!isEditableElement(el)) continue
+    if (canFocusInSheet(el)) return el
   }
-  return firstBodyControl ?? panel
+  return panel
 }
 
 export interface SheetProps {
@@ -314,7 +310,12 @@ export const Sheet: React.FC<SheetProps> = ({
     if (isStandaloneRoot && !standaloneVisible) return
     if (standaloneRevealSeq === 0 && panel.contains(document.activeElement)) return
 
-    const target = initialSheetFocus(panel, standaloneRevealSeq === 0)
+    const target = initialSheetFocus(panel)
+    if (!isEditableElement(target)) {
+      panel.dataset.suppressAutoFocusRing = 'true'
+    } else {
+      delete panel.dataset.suppressAutoFocusRing
+    }
     if (document.activeElement !== target) target.focus({ preventScroll: true })
   }, [open, isStandaloneRoot, sheetId, standaloneVisible, standaloneRevealSeq])
 
@@ -331,6 +332,13 @@ export const Sheet: React.FC<SheetProps> = ({
       if (e.defaultPrevented) return
       if (hasOpenPortalMenu()) return
       if (!isTopSheetLayer(sheetId)) return
+
+      if (
+        panel.dataset.suppressAutoFocusRing === 'true' &&
+        (e.key === 'Tab' || e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End')
+      ) {
+        delete panel.dataset.suppressAutoFocusRing
+      }
 
       if (maximizable && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault()

@@ -113,7 +113,11 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
   }
 
   const hasExplicitWidth = /(?:^|\s)(?:!?w-\S+|flex-1|flex-auto)(?=\s|$)/.test(className)
+  const hasExplicitRounded = /\brounded(?:-\S+)?\b/.test(className)
   const fieldWidthClass = variant === 'field' && !hasExplicitWidth ? 'w-full min-w-0' : 'min-w-0'
+  const sizeClass = hasExplicitRounded
+    ? SIZE_CLASSES[size].replace(/\brounded-\S+\s*/g, '').trim()
+    : SIZE_CLASSES[size]
 
   return (
     <>
@@ -135,7 +139,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           setOpen(!open)
         }}
         className={`mv-keyboard-focus inline-flex items-center whitespace-nowrap font-medium transition-[color,background-color,border-color,box-shadow] disabled:opacity-40 disabled:pointer-events-none select-none ${fieldWidthClass} ${
-          SIZE_CLASSES[size]
+          sizeClass
         } ${open ? VARIANT_CLASSES[variant].open : VARIANT_CLASSES[variant].closed} ${className}`}
       >
         <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
@@ -216,10 +220,10 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                     handleClose()
                   }}
                   className={`mv-menu-row w-full text-left flex items-center gap-2 select-none ${
-                    active
-                      ? 'bg-accent-soft text-accent font-medium'
-                      : highlighted
-                        ? 'bg-subtle-hover text-primary'
+                    highlighted
+                      ? 'bg-subtle-hover text-primary'
+                      : active
+                        ? 'text-primary font-medium hover:bg-subtle focus-visible:bg-subtle'
                         : 'text-primary hover:bg-subtle focus-visible:bg-subtle'
                   }`}
                 >

@@ -320,6 +320,11 @@ describe('Windows clipboard reliability, Win32 lock avoidance, and hover-thicken
     const jsonScroller = indexCss.match(/\.mv-json-source-editor\s+\.cm-scroller\s*\{([^}]+)\}/)?.[1] ?? ''
     expect(jsonScroller).not.toContain('scrollbar-width')
 
+    // Menus, popovers, and generic dialog scrollers must not force a blank right scrollbar-gutter when non-scrolling
+    expect(indexCss).not.toMatch(/\.mv-thin-scroll\.overflow-y-auto[\s\S]*?scrollbar-gutter:\s*stable/)
+    expect(indexCss).not.toMatch(/\[role='dialog'\]\s+\.overflow-y-auto[\s\S]*?scrollbar-gutter:\s*stable/)
+    expect(indexCss).toContain('.mv-portal-menu .mv-thin-scroll::-webkit-scrollbar')
+
     expect(workspaceCss).toContain('.mv-rail-scroll::-webkit-scrollbar-thumb:active')
   })
 })

@@ -7986,10 +7986,10 @@ function registerIpcHandlers(): void {
   )
   handle('workbench:folder-search-quick-scopes', async (e): Promise<FolderSearchQuickScope[]> => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
-    const scopes: FolderSearchQuickScope[] = [{ id: 'system', label: '全系统', path: null }]
+    const scopes: FolderSearchQuickScope[] = [{ id: 'system', label: '全系统', path: null, kind: 'system' }]
     const vaultRoot = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
     if (vaultRoot) {
-      scopes.push({ id: 'vault', label: '笔记库', path: vaultRoot })
+      scopes.push({ id: 'vault', label: '笔记库', path: vaultRoot, kind: 'folder' })
     }
     const candidates: Array<{ id: FolderSearchQuickScope['id']; label: string; name: 'desktop' | 'downloads' | 'documents' | 'home' }> = [
       { id: 'desktop', label: '桌面', name: 'desktop' },
@@ -8002,11 +8002,28 @@ function registerIpcHandlers(): void {
         if (!dirPath) continue
         const st = await fs.promises.stat(dirPath).catch(() => null)
         if (st?.isDirectory()) {
-          scopes.push({ id: c.id, label: c.label, path: dirPath })
+          scopes.push({ id: c.id, label: c.label, path: dirPath, kind: 'folder' })
         }
       } catch {
         // ignore missing OS path
       }
+    }
+    try {
+      const { listFolderSearchVolumeScopes } = await import('./plugins/folderSearchService')
+      const volumeScopes = await listFolderSearchVolumeScopes()
+      const seenPaths = new Set(
+        scopes
+          .map((s) => s.path?.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase())
+          .filter(Boolean)
+      )
+      for (const vol of volumeScopes) {
+        const norm = vol.path?.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+        if (norm && seenPaths.has(norm)) continue
+        if (norm) seenPaths.add(norm)
+        scopes.push(vol)
+      }
+    } catch {
+      // ignore volume enumeration error
     }
     return scopes
   })

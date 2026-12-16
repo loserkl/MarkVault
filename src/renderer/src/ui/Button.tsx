@@ -138,7 +138,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       className={`mv-button ${hasPos ? '' : 'relative'} inline-flex items-center ${
         hasJustify ? '' : 'justify-center'
       } ${!hasWhitespace && variant !== 'link' ? 'whitespace-nowrap' : ''} font-medium ${
-        hasRounded ? '' : 'rounded-lg'
+        hasRounded ? '' : size === 'xs' ? 'rounded-sm' : 'rounded-md'
       } select-none ${
         hasShrinkOrFlex ? '' : 'shrink-0'
       } ${sizeClass} ${appearanceClass} ${className}`}

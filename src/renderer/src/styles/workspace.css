@@ -453,7 +453,6 @@
 
 .mv-library-list {
   padding-top: 6px;
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   contain: layout style paint;
 }

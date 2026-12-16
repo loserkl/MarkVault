@@ -259,6 +259,7 @@
 .mv-menu-row:focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: -2px; }
 .mv-menu-icon > svg { width: 14px; height: 14px; }
 .mv-keyboard-focus:not(.mv-button, .mv-icon-button, .mv-tab-close):focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: 1px; }
+[data-suppress-auto-focus-ring='true'] :is(.mv-button, .mv-icon-button, .mv-tab-close, .mv-keyboard-focus):focus-visible { outline: none; }
 .mv-library-list:is(:focus-visible, [data-kb-nav='true']) [data-kb-cursor='true'] { box-shadow: inset 0 0 0 2px var(--mv-fill-accent); }
 .mv-drag-count { position: fixed; top: -100px; left: 0; padding: 8px 12px; background: var(--mv-bg-elevated); border: 1px solid var(--mv-separator-strong); border-radius: var(--mv-radius-lg); color: var(--mv-text-primary); box-shadow: var(--mv-shadow-card); }
 html[data-widget='true'], html[data-widget='true'] body, html[data-widget='true'] #root,

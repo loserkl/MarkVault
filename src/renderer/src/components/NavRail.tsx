@@ -6,7 +6,8 @@ import {
 import type { InstalledPluginRecord, PluginUsageSnapshot } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
-import { TagPill, useToast } from '../ui'
+import { resolveTagColor } from '../utils/tagColor'
+import { useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
@@ -332,7 +333,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
             </div>
           )}
 
-          <div className="max-h-72 overflow-y-auto mv-thin-scroll px-0.5">
+          <div className="max-h-72 overflow-y-auto mv-thin-scroll">
           {tags.length === 0 ? (
             <div className="px-3 py-5 text-center text-caption text-tertiary">
               暂无标签，可在笔记顶部添加
@@ -389,9 +390,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                     return (
                       <div
                         key={tag.id}
-                        className={`group flex items-center gap-1.5 pr-1.5 rounded-lg transition-colors ${
-                          isSelected ? 'bg-accent-soft/70' : 'hover:bg-subtle'
-                        }`}
+                        className="group flex items-center gap-1.5 pr-1.5 rounded-md hover:bg-subtle transition-colors"
                       >
                         <button
                           type="button"
@@ -403,9 +402,16 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                             )
                             setTagMenuOpen(false)
                           }}
-                          className="mv-keyboard-focus flex-1 min-w-0 h-8 px-2 flex items-center gap-1.5 rounded-lg text-footnote text-left text-primary"
+                          className={`mv-keyboard-focus flex-1 min-w-0 h-8 px-2.5 flex items-center gap-2 rounded-md text-footnote text-left text-primary ${
+                            isSelected ? 'font-medium' : ''
+                          }`}
                         >
-                          <span className="truncate flex-1"><TagPill tag={tag}/></span>
+                          <span
+                            className="mv-tag-dot shrink-0"
+                            style={{ '--tag-color': resolveTagColor(tag) } as React.CSSProperties}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate flex-1">{tag.name}</span>
                           {isSelected && (
                             <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                           )}
@@ -454,10 +460,15 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                   {unusedTags.map((tag) => (
                     <div
                       key={tag.id}
-                      className="group flex items-center gap-1.5 pr-1.5 rounded-lg hover:bg-subtle transition-colors"
+                      className="group flex items-center gap-1.5 pr-1.5 rounded-md hover:bg-subtle transition-colors"
                     >
-                      <span className="flex-1 min-w-0 h-8 px-2 flex items-center opacity-75">
-                        <span className="truncate"><TagPill tag={tag}/></span>
+                      <span className="flex-1 min-w-0 h-8 px-2.5 flex items-center gap-2 opacity-75">
+                        <span
+                          className="mv-tag-dot shrink-0"
+                          style={{ '--tag-color': resolveTagColor(tag) } as React.CSSProperties}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate text-footnote text-secondary">{tag.name}</span>
                       </span>
                       <IconButton size="xs" danger
                         type="button"

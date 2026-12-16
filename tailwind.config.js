@@ -76,7 +76,7 @@ module.exports = {
         'doc-title': ['27px', { lineHeight: '35px', fontWeight: '700' }]
       },
       borderRadius: {
-        xs: '3px',
+        xs: '4px',
         sm: 'var(--mv-radius-sm)',
         md: 'var(--mv-radius-md)',
         lg: 'var(--mv-radius-lg)',

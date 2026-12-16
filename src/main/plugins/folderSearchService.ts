@@ -1,10 +1,11 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import { open, readdir, stat } from 'node:fs/promises'
+import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import {
   isPreviewTextPath,
+  isWindowsDriveRootPath,
   matchesSearchCategory,
   parseAdvancedSearchTokens,
   type ParsedAdvancedSearchQuery
@@ -13,6 +14,7 @@ import {
   PATH_SEARCH_QUERY_LIMIT,
   type FolderSearchCategory,
   type FolderSearchOptions,
+  type FolderSearchQuickScope,
   type FolderSearchSort,
   type PathSearchMatch,
   type PathSearchResult
@@ -633,12 +635,22 @@ function queryWindowsSearchViaWorker(
   })
 }
 
+export function isDriveRootScope(dirPath: string): boolean {
+  const trimmed = dirPath.trim()
+  if (!trimmed) return false
+  return trimmed === '/' || isWindowsDriveRootPath(trimmed)
+}
+
 export function buildWindowsPathQuery(query: string, scopeDir?: string | null): string {
   const field = /[/\\]/.test(query) ? 'System.ItemPathDisplay' : 'System.FileName'
   const literal = query.replaceAll('/', '\\').replace(/[%_\[]/g, (char) => `[${char}]`).replaceAll("'", "''")
   let scopeClause = ''
   if (scopeDir && scopeDir.trim()) {
-    const cleanScope = scopeDir.trim().replaceAll('\\', '/').replace(/\/+$/, '').replaceAll("'", "''")
+    const normalizedScope = scopeDir.trim().replaceAll('\\', '/').replace(/\/+$/, '')
+    const cleanScope = (/^[a-zA-Z]:$/.test(normalizedScope) ? `${normalizedScope}/` : normalizedScope).replaceAll(
+      "'",
+      "''"
+    )
     scopeClause = ` AND SCOPE='file:${cleanScope}'`
   }
   return `SELECT TOP ${MAX_INDEX_PATHS + 1} System.ItemPathDisplay FROM SYSTEMINDEX ` +
@@ -828,7 +840,12 @@ function readIndexPaths(
   })
 }
 
-function searchIndex(parsed: ParsedQuery, signal: AbortSignal, forceRefresh = false): Promise<PathResults> {
+function searchIndex(
+  parsed: ParsedQuery,
+  signal: AbortSignal,
+  forceRefresh = false,
+  scopeDir?: string | null
+): Promise<PathResults> {
   const accept = (candidatePath: string) => scoreCandidate(candidatePath, parsed) >= 0
   if (process.platform === 'darwin') {
     const args = ['-0', '-literal']
@@ -845,7 +862,11 @@ function searchIndex(parsed: ParsedQuery, signal: AbortSignal, forceRefresh = fa
       return Promise.resolve({ paths: [], limited: false })
     }
     const pattern = (leaf || query).replace(/["*?\\\[\]]/g, '*')
-    if (query && path.posix.isAbsolute(query)) args.push('-onlyin', path.posix.dirname(query.replace(/\/+$/, '')))
+    if (query && path.posix.isAbsolute(query)) {
+      args.push('-onlyin', path.posix.dirname(query.replace(/\/+$/, '')))
+    } else if (scopeDir && scopeDir.trim()) {
+      args.push('-onlyin', scopeDir.trim())
+    }
     args.push(`kMDItemFSName == "*${pattern}*"c`)
     return readIndexPaths('/usr/bin/mdfind', args, signal, 'Spotlight 查询失败，可以选择目录搜索', undefined, accept)
   }
@@ -858,7 +879,7 @@ function searchIndex(parsed: ParsedQuery, signal: AbortSignal, forceRefresh = fa
         ? parsed.raw
         : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.raw)
     if (!winQuery) return Promise.resolve({ paths: [], limited: false })
-    const sql = buildWindowsPathQuery(winQuery)
+    const sql = buildWindowsPathQuery(winQuery, scopeDir)
     const cacheKey = `${sql}\0${parsed.folded}\0${parsed.category}\0${parsed.kindFilter ?? ''}\0${parsed.extensions.join(',')}\0${parsed.excludes.join(',')}`
     if (!forceRefresh) {
       const hit = windowsQueryCache.get(cacheKey)
@@ -911,25 +932,103 @@ function searchIndex(parsed: ParsedQuery, signal: AbortSignal, forceRefresh = fa
   throw new Error('当前系统可以通过选择目录搜索')
 }
 
+async function probeWindowsDriveRoots(
+  checkDir: (root: string) => Promise<boolean> = (root) =>
+    stat(root)
+      .then((s) => s.isDirectory())
+      .catch(() => false),
+  systemDriveLetter?: string
+): Promise<string[]> {
+  const sysLetter = (systemDriveLetter || (process.env.SystemDrive || 'C:')[0] || 'C').toUpperCase()
+  const baseOrder = 'CDEFGHIJKLMNOPQRSTUVWXYZAB'
+  const orderedLetters = sysLetter + baseOrder.replace(sysLetter, '')
+  const checks = await Promise.all(
+    Array.from(orderedLetters).map(async (ch) => {
+      const root = `${ch}:\\`
+      return (await checkDir(root)) ? root : null
+    })
+  )
+  return checks.filter((root): root is string => root !== null)
+}
+
+export async function listFolderSearchVolumeScopes(options?: {
+  platform?: NodeJS.Platform
+  checkWinDrive?: (root: string) => Promise<boolean>
+  systemDriveLetter?: string
+  readMacVolumes?: () => Promise<Array<{ name: string; path: string }>>
+}): Promise<FolderSearchQuickScope[]> {
+  const platform = options?.platform ?? process.platform
+  if (platform === 'win32') {
+    const useCache = !options?.checkWinDrive && !options?.platform && !options?.systemDriveLetter
+    let roots: string[]
+    if (useCache && cachedWindowsRoots && Date.now() - cachedWindowsRoots.cachedAt < WINDOWS_DRIVE_CACHE_TTL_MS) {
+      roots = cachedWindowsRoots.roots
+    } else {
+      roots = await probeWindowsDriveRoots(options?.checkWinDrive, options?.systemDriveLetter)
+      if (useCache && roots.length > 0) {
+        cachedWindowsRoots = { roots, cachedAt: Date.now() }
+      }
+    }
+    return roots
+      .filter((root) => /^[a-zA-Z]:\\$/.test(root))
+      .map((root) => {
+        const letter = root[0].toUpperCase()
+        return {
+          id: `drive:${letter}` as const,
+          label: `${letter}盘`,
+          path: `${letter}:\\`,
+          kind: 'drive' as const
+        }
+      })
+  }
+  if (platform === 'darwin') {
+    if (options?.readMacVolumes) {
+      const volumes = await options.readMacVolumes()
+      return volumes.map((vol) => ({
+        id: `volume:${vol.name}` as const,
+        label: vol.name,
+        path: vol.path,
+        kind: 'drive' as const
+      }))
+    }
+    const scopes: FolderSearchQuickScope[] = []
+    const seenReal = new Set<string>(['/'])
+    try {
+      const entries = await readdir('/Volumes', { withFileTypes: true })
+      for (const entry of entries) {
+        if (!entry.name || entry.name.startsWith('.')) continue
+        const volPath = path.join('/Volumes', entry.name)
+        try {
+          const real = await realpath(volPath)
+          if (seenReal.has(real) || real === '/System/Volumes/Data' || real.startsWith('/System/Volumes/')) continue
+          seenReal.add(real)
+          const st = await lstat(real)
+          if (!st.isDirectory()) continue
+          scopes.push({
+            id: `volume:${entry.name}`,
+            label: entry.name,
+            path: volPath,
+            kind: 'drive'
+          })
+        } catch {
+          // ignore inaccessible or unmounted volume
+        }
+      }
+    } catch {
+      // ignore missing /Volumes
+    }
+    return scopes
+  }
+  return []
+}
+
 async function resolveSystemScanRoots(): Promise<string[]> {
   if (process.platform !== 'win32') return ['/']
   if (cachedWindowsRoots && Date.now() - cachedWindowsRoots.cachedAt < WINDOWS_DRIVE_CACHE_TTL_MS) {
     return cachedWindowsRoots.roots
   }
-  const candidates: string[] = []
-  const home = homedir()
-  const letters = 'CDEFGHIJKLMNOPQRSTUVWXYZAB'
-  const checks = await Promise.all(
-    Array.from(letters).map(async (ch) => {
-      const root = `${ch}:\\`
-      const ok = await stat(root).then((s) => s.isDirectory()).catch(() => false)
-      return ok ? root : null
-    })
-  )
-  for (const r of checks) {
-    if (r) candidates.push(r)
-  }
-  const roots = candidates.length > 0 ? candidates : [home]
+  const candidates = await probeWindowsDriveRoots()
+  const roots = candidates.length > 0 ? candidates : [homedir()]
   cachedWindowsRoots = { roots, cachedAt: Date.now() }
   return roots
 }
@@ -1619,7 +1718,21 @@ async function scanFolderScope(
   if (await getSearchPathKind(directory) !== 'folder') throw new Error('所选目录无法读取')
   signal.throwIfAborted()
   const scopeKey = path.resolve(directory)
-  const { cached, inFlight } = getOrStartScopeBuild(scopeKey, [scopeKey], false, forceRefresh)
+  const isDriveRoot = isDriveRootScope(scopeKey)
+  if (process.platform === 'win32' && isDriveRoot) {
+    let indexResult: PathResults | null = null
+    try {
+      indexResult = await searchIndex(parsed, signal, forceRefresh, scopeKey)
+    } catch (err) {
+      if (signal.aborted) throw err
+      indexResult = null
+    }
+    signal.throwIfAborted()
+    if (indexResult && (indexResult.paths.length > 0 || indexResult.limited)) {
+      return indexResult
+    }
+  }
+  const { cached, inFlight } = getOrStartScopeBuild(scopeKey, [scopeKey], isDriveRoot, forceRefresh)
   if (!inFlight && cached) {
     return queryCompactIndexCancellable(cached, parsed, signal)
   }
@@ -1648,7 +1761,11 @@ export async function prewarmFolderSearchScope(directory: string | null): Promis
   }
   if ((await getSearchPathKind(directory)) !== 'folder') return false
   const scopeKey = path.resolve(directory)
-  getOrStartScopeBuild(scopeKey, [scopeKey], false, false)
+  const isDriveRoot = isDriveRootScope(scopeKey)
+  if (process.platform === 'win32' && isDriveRoot && !process.env.VITEST) {
+    ensureWindowsSearchWorker()
+  }
+  getOrStartScopeBuild(scopeKey, [scopeKey], isDriveRoot, false)
   return true
 }
 
@@ -1779,6 +1896,8 @@ async function searchDirectoryContents(
     throw new Error('搜内容模式请输入要查找的关键词')
   }
   const rootDir = path.resolve(directory)
+  const isDriveRoot = isDriveRootScope(rootDir)
+  const homeDir = homedir()
   const queue: string[] = [rootDir]
   const filePaths: string[] = []
   const deadline = performance.now() + CONTENT_SCAN_BUDGET_MS
@@ -1804,10 +1923,13 @@ async function searchDirectoryContents(
           continue
         }
         if (kind === 'folder') {
+          const winClass =
+            process.platform === 'win32' ? classifyWindowsSystemDir(full, entry.name, homeDir, isDriveRoot) : null
           if (
             (process.platform === 'win32'
               ? DEFERRED_DIR_NAMES_LOWER.has(entry.name.toLowerCase()) ||
-                classifyWindowsSystemDir(full, entry.name, homedir(), false) === 'skip'
+                winClass === 'skip' ||
+                (isDriveRoot && winClass === 3)
               : DEFERRED_DIR_NAMES.has(entry.name)) ||
             entry.name.startsWith('.')
           ) {

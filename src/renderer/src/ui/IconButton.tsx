@@ -53,7 +53,9 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
       data-active={active || undefined}
       aria-pressed={active ?? rest['aria-pressed']}
       data-size={size}
-      className={`mv-icon-button inline-flex items-center justify-center rounded-lg shrink-0 select-none ${resolvedSize.trim()} ${stateClass} ${className}`}
+      className={`mv-icon-button inline-flex items-center justify-center ${
+        size === 'xs' ? 'rounded-sm' : 'rounded-md'
+      } shrink-0 select-none ${resolvedSize.trim()} ${stateClass} ${className}`}
       {...rest}
     >
       {children}

@@ -69,6 +69,17 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   }
   const primary = () => void open(view?.page ?? 'viewer')
   const NetworkIcon = view && !view.connected ? WifiOff : Wifi
+  const viewerTag =
+    info?.viewer === 'passwords'
+      ? 'macOS「密码」'
+      : info?.viewer === 'keychain'
+        ? '钥匙串访问'
+        : info?.viewer === 'windows-settings'
+          ? 'Windows 设置'
+          : info?.viewer === 'windows-control'
+            ? '网络和共享中心'
+            : null
+  const ssidHiddenByOs = info?.connection.status === 'connected' && info.connection.ssid === null
 
   return (
     <WorkbenchLayout
@@ -76,6 +87,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
       title="Wi-Fi 密码"
       icon={<Wifi size={16} />}
       plugins={tool.plugins}
+      hideSwitcher={Boolean(standalone?.standalone)}
       onClose={tool.onClose}
       onSwitchPlugin={tool.onSwitchPlugin}
       onOpenPluginCenter={tool.onOpenPluginCenter}
@@ -85,43 +97,109 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
         <span>密码仅在系统中显示。手动复制可能留下剪贴板历史。</span>
       </>}
     >
-      <div className="m-auto w-full max-w-[540px] shrink-0 rounded-xl border border-separator bg-elevated shadow-xs">
-        <div data-guide-target="wifi-network" className="flex items-center gap-3.5 p-5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5">
+        <div
+          data-guide-target="wifi-network"
+          className="flex shrink-0 items-center gap-4 rounded-xl border border-separator bg-elevated px-5 py-4 shadow-xs"
+        >
+          <div
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
+              view && !view.connected ? 'bg-subtle text-tertiary' : 'bg-accent-soft text-accent'
+            }`}
+          >
             <NetworkIcon size={24} strokeWidth={1.75} />
           </div>
           <div className="min-w-0 flex-1" role="status" aria-busy={checking}>
-            <div className="mb-0.5 text-caption text-secondary">{view?.label ?? '当前网络'}</div>
-            <h4 className="text-headline text-primary">
+            <div className="mb-0.5 flex items-center gap-1.5 text-caption text-secondary">
+              {view?.connected && (
+                <span aria-hidden className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-success" />
+              )}
+              <span>{view?.label ?? '当前网络'}</span>
+            </div>
+            <h4 className="text-headline font-semibold text-primary">
               <bdi className="select-text whitespace-pre-wrap break-all">
                 {view?.name ?? (checking ? '正在识别 Wi-Fi…' : '无法确认当前网络')}
               </bdi>
             </h4>
+            {ssidHiddenByOs && (
+              <p className="mt-1 text-caption text-tertiary">
+                系统隐私策略未提供网络名称，可在系统「密码」或 Wi-Fi 设置中确认当前连接。
+              </p>
+            )}
           </div>
-          <Button variant="plain" loading={checking} onClick={refresh} icon={<RefreshCw size={14} />}>
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={checking}
+            onClick={refresh}
+            icon={<RefreshCw size={13} />}
+          >
             刷新
           </Button>
         </div>
-        <div data-guide-target="wifi-viewer" className="mx-5 border-t border-separator py-5">
-          <ol className="flex min-h-[52px] flex-col justify-center gap-3 text-body text-secondary">
-            {(view?.steps ?? ['请在系统中选择当前 Wi-Fi，按提示查看密码。']).map((step, index) => (
-              <li key={index} className="flex items-start gap-2.5">
-                <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-subtle text-caption font-semibold tabular-nums">{index + 1}</span>
-                <span>{step}</span>
-              </li>
-            ))}
-          </ol>
-          {failed && <p role="alert" className="mt-3 text-footnote text-danger">未能打开系统界面，请按上方步骤手动查看。</p>}
-          <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-            {view?.showSettings && (
-              <Button size="md" variant="plain" loading={opening === 'settings'} disabled={!!opening} onClick={() => void open('settings')}>
-                Wi-Fi 设置
-              </Button>
+
+        <div
+          data-guide-target="wifi-viewer"
+          className="flex min-h-0 flex-1 flex-col justify-between gap-4 rounded-xl border border-separator bg-elevated p-5 shadow-xs"
+        >
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-footnote font-semibold text-primary">查看步骤</span>
+              {viewerTag && (
+                <span className="rounded-md bg-subtle px-2 py-0.5 text-caption text-secondary">
+                  {viewerTag}
+                </span>
+              )}
+            </div>
+            <ol className="mt-3 flex flex-1 flex-col justify-center gap-2.5 text-body text-primary">
+              {(view?.steps ?? ['请在系统中选择当前 Wi-Fi，按提示查看密码。']).map((step, index) => (
+                <li
+                  key={index}
+                  className="flex items-center gap-3 rounded-md border border-separator/70 bg-subtle/50 px-4 py-3"
+                >
+                  <span
+                    aria-hidden
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-separator bg-elevated text-caption font-semibold text-secondary tabular-nums"
+                  >
+                    {index + 1}
+                  </span>
+                  <span className="leading-relaxed text-secondary">{step}</span>
+                </li>
+              ))}
+            </ol>
+            {failed && (
+              <p role="alert" className="mt-3 text-footnote text-danger">
+                未能打开系统界面，请按上方步骤手动查看。
+              </p>
             )}
-            <Button data-initial-focus size="md" variant="primary" icon={<ArrowUpRight size={16} />}
-              loading={opening === (view?.page ?? 'viewer')} disabled={!!opening || view?.supported === false} onClick={primary}>
-              {view?.button ?? '在系统中查看'}
-            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-separator pt-4 sm:justify-between">
+            <span className="hidden text-caption text-tertiary sm:inline">切换网络后返回此窗口会自动刷新</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {view?.showSettings && (
+                <Button
+                  size="md"
+                  variant="secondary"
+                  loading={opening === 'settings'}
+                  disabled={!!opening}
+                  onClick={() => void open('settings')}
+                >
+                  Wi-Fi 设置
+                </Button>
+              )}
+              <Button
+                data-initial-focus
+                size="md"
+                variant="primary"
+                icon={<ArrowUpRight size={16} />}
+                loading={opening === (view?.page ?? 'viewer')}
+                disabled={!!opening || view?.supported === false}
+                onClick={primary}
+              >
+                {view?.button ?? '在系统中查看'}
+              </Button>
+            </div>
           </div>
         </div>
       </div>

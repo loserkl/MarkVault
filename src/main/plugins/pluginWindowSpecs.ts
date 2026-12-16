@@ -24,7 +24,7 @@ export const STANDALONE_PLUGIN_WINDOW_SPECS: Readonly<Record<string, StandaloneP
   'builtin.window-manager': spec(780, 580, 620, 440, false, true),
   'builtin.folder-search': spec(690, 500, 620, 420),
   'builtin.disk-analyzer': spec(1160, 760, 780, 540, true, false),
-  'builtin.wifi-password': spec(690, 500, 620, 420),
+  'builtin.wifi-password': spec(640, 440, 520, 380),
   'builtin.clipboard-history': spec(400, 560, 340, 380, true, false, true)
 }
 export const NON_PREWARM_PLUGIN_IDS = new Set(Object.keys(STANDALONE_PLUGIN_WINDOW_SPECS)
