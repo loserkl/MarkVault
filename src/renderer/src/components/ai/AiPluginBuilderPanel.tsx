@@ -21,7 +21,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
   Square,
   Trash2,
   Wand2,
@@ -53,6 +52,8 @@ import {
   type OfflineAppRuntimeError,
   type OfflineSdkCapabilityConsentKind
 } from '../../hooks/useOfflineAppBridge'
+import { useStickyChatScroll } from '../../hooks/useStickyChatScroll'
+import { extractBuilderTrace } from '../../services/ai/aiBuilderTrace'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
 import {
   checkPluginDraft,
@@ -112,6 +113,7 @@ interface BuilderTurn {
 interface BuilderThread {
   id: string
   title: string
+  customTitle?: boolean
   mode: BuilderGoalMode
   pinned?: boolean
   updatedAt: number
@@ -330,6 +332,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [testInput, setTestInput] = useState('')
   const [testFields, setTestFields] = useState<Record<string, string | boolean>>({})
   const [testOutput, setTestOutput] = useState('')
+  const [copiedTestOutput, setCopiedTestOutput] = useState(false)
   const [testRunning, setTestRunning] = useState(false)
   const [testError, setTestError] = useState('')
   const [checking, setChecking] = useState(false)
@@ -341,8 +344,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const streamRef = useRef<RunningAiStreamHandle | null>(null)
   const testStreamRef = useRef<RunningAiStreamHandle | null>(null)
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
-  const isNearBottomRef = useRef(true)
-  const [showScrollBottom, setShowScrollBottom] = useState(false)
+  const chatContentRef = useRef<HTMLDivElement | null>(null)
+  const {
+    showScrollBottom,
+    handleScroll: handleChatScroll,
+    snapToBottom: snapChatToBottom,
+    stickRef: isNearBottomRef
+  } = useStickyChatScroll({
+    scrollRef: chatScrollRef,
+    contentRef: chatContentRef,
+    active: streaming,
+    viewportKey: `${activeThreadId}:${previewExpanded && Boolean(draft)}`
+  })
   const previewIframeRef = useRef<HTMLIFrameElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const reasoningStartRef = useRef<number | null>(null)
@@ -351,6 +364,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const lastReasonFlushRef = useRef<number>(0)
   const lastTestFlushRef = useRef<number>(0)
   const lastEditSigRef = useRef<string | null>(null)
+  const threadDirtyRef = useRef(false)
+  const themeRef = useRef<'light' | 'dark'>('light')
   const pasteShortcut = formatShortcut('Mod+V')
 
   const configured = isAiConfigured(aiConfig)
@@ -403,6 +418,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     onRuntimeError: handlePreviewRuntimeError,
     onToast
   })
+  themeRef.current = theme
 
   const refreshSnapshots = useCallback(async (targetId: string | null | undefined) => {
     const id = targetId?.trim()
@@ -448,6 +464,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     lastEditSigRef.current = sig
     const loaded = buildDraftFromExisting(editingManifest, editingHtmlSource)
     if (loaded) {
+      threadDirtyRef.current = false
       setDraft(loaded)
       setGoalMode(loaded.extensionKind === 'ai-tool' ? 'ai' : 'offline')
       setPreviewTab('try')
@@ -502,28 +519,12 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
   useEffect(() => {
     if (!isNearBottomRef.current) return
-    chatScrollRef.current?.scrollTo({
-      top: chatScrollRef.current.scrollHeight,
-      behavior: streaming ? 'auto' : 'smooth'
-    })
-  }, [turns, streamingPreviewText, streamingReasoning, streamingRaw, streaming])
-
-  const handleChatScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-    isNearBottomRef.current = near
-    const shouldShow = !near && el.scrollHeight > el.clientHeight + 96
-    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow))
-  }, [])
+    snapChatToBottom(false)
+  }, [isNearBottomRef, snapChatToBottom, turns.length])
 
   const handleScrollChatToBottom = useCallback(() => {
-    isNearBottomRef.current = true
-    setShowScrollBottom(false)
-    chatScrollRef.current?.scrollTo({
-      top: chatScrollRef.current.scrollHeight,
-      behavior: 'smooth'
-    })
-  }, [])
+    snapChatToBottom(true)
+  }, [snapChatToBottom])
 
   useEffect(() => {
     return () => {
@@ -646,6 +647,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
               parseError: parsed.ok ? undefined : parsed.error,
               truncated: !parsed.ok ? parsed.truncated : false
             }
+            threadDirtyRef.current = true
             setTurns((prev) =>
               replaceTurnId
                 ? prev.map((t) => (t.id === replaceTurnId ? assistantTurn : t))
@@ -817,7 +819,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         imageCount: imagesForSend.length > 0 ? imagesForSend.length : undefined
       }
       const nextTurns = [...turns, userTurn]
+      threadDirtyRef.current = true
       setTurns(nextTurns)
+      snapChatToBottom(false)
 
       const baseSystemPrompt =
         mode === 'repair' && draft?.extensionKind === 'script'
@@ -892,7 +896,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
       runBuilderStreamPipeline(messages, '', 0, draft)
     },
-    [configured, draft, goalMode, onToast, pendingImages, runBuilderStreamPipeline, streaming, turns]
+    [configured, draft, goalMode, onToast, pendingImages, runBuilderStreamPipeline, snapChatToBottom, streaming, turns]
   )
 
   const handleRepairRuntimeErrors = useCallback(() => {
@@ -1045,6 +1049,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         const res = await window.api.restoreAiExtensionSnapshot(targetId, snap.id)
         const restored = buildDraftFromExisting(res.installed.manifest, res.htmlSource)
         if (restored) {
+          threadDirtyRef.current = true
           setDraft(restored)
         }
         setInstalledId(res.installed.manifest.id)
@@ -1063,6 +1068,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const handleResetBuilder = () => {
     stopBuilderStream()
     testStreamRef.current?.abort()
+    threadDirtyRef.current = false
     setTurns([])
     setDraft(null)
     setBuilderError('')
@@ -1075,7 +1081,8 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
 
   // Persist completed studio conversations so users can jump between ongoing extension builds
   useEffect(() => {
-    if (streaming || (turns.length === 0 && !draft)) return
+    if (streaming || !threadDirtyRef.current || (turns.length === 0 && !draft)) return
+    threadDirtyRef.current = false
     const firstUserText = turns.find((t) => t.role === 'user')?.text?.trim() ?? ''
     const title =
       draft?.manifest.name ||
@@ -1083,9 +1090,15 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       (firstUserText ? firstUserText.replace(/\s+/g, ' ').slice(0, 24) : 'AI 扩展对话')
     setBuilderThreads((prev) => {
       const existing = prev.find((t) => t.id === activeThreadId)
+      const resolvedTitle = existing?.customTitle
+        ? existing.title
+        : existing?.title && existing.title !== 'AI 扩展对话' && !draft?.manifest.name
+          ? existing.title
+          : title
       const nextThread: BuilderThread = {
         id: activeThreadId,
-        title: existing?.title && existing.title !== 'AI 扩展对话' && !draft?.manifest.name ? existing.title : title,
+        title: resolvedTitle,
+        customTitle: existing?.customTitle,
         mode: goalMode,
         pinned: existing?.pinned,
         updatedAt: Date.now(),
@@ -1106,6 +1119,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       if (streaming || threadId === activeThreadId) return
       const thread = builderThreads.find((t) => t.id === threadId)
       if (!thread) return
+      threadDirtyRef.current = false
       onClearEditing?.()
       setActiveThreadId(thread.id)
       setGoalMode(thread.mode)
@@ -1133,7 +1147,9 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     const trimmed = newTitle.trim()
     if (!trimmed) return
     setBuilderThreads((prev) => {
-      const next = prev.map((t) => (t.id === threadId ? { ...t, title: trimmed } : t))
+      const next = prev.map((t) =>
+        t.id === threadId ? { ...t, title: trimmed, customTitle: true } : t
+      )
       saveBuilderThreads(next)
       return next
     })
@@ -1251,6 +1267,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   )
 
   const updateDraftManifest = (patch: Partial<PluginManifest>) => {
+    threadDirtyRef.current = true
     setDraft((prev) => (prev ? { ...prev, manifest: { ...prev.manifest, ...patch } } : prev))
     setInstalledId(null)
   }
@@ -1279,7 +1296,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       .then((token) => {
         if (alive && token) {
           setPreviewFrameUrl(
-            `mv-offline-app://preview/${encodeURIComponent(token)}?theme=${theme}&v=${iframeRefreshKey}`
+            `mv-offline-app://preview/${encodeURIComponent(token)}?theme=${themeRef.current}&v=${iframeRefreshKey}`
           )
         }
       })
@@ -1289,7 +1306,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     return () => {
       alive = false
     }
-  }, [draft?.extensionKind, draft?.htmlSource, iframeRefreshKey, theme])
+  }, [draft?.extensionKind, draft?.htmlSource, iframeRefreshKey])
 
   const activeLiveTitle = useMemo(() => {
     const firstUser = turns.find((t) => t.role === 'user')?.text?.trim() ?? ''
@@ -1314,6 +1331,16 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     },
     [onToast]
   )
+
+  const liveBuildTrace = useMemo(() => {
+    if (!streaming) return null
+    return extractBuilderTrace({
+      raw: streamingRaw,
+      streaming: true,
+      reasoning: streamingReasoning,
+      continuationHop
+    })
+  }, [continuationHop, streaming, streamingRaw, streamingReasoning])
 
   const liveActiveMeta = useMemo(
     () => ({
@@ -1447,20 +1474,19 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
             <div
               ref={chatScrollRef}
               onScroll={handleChatScroll}
-              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-4 space-y-4"
+              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-4 py-4"
             >
+              <div ref={chatContentRef} className="max-w-[720px] mx-auto space-y-5">
               {turns.length === 0 ? (
                 <div className="space-y-4">
                   <div className="space-y-1">
                     <div className="text-headline font-semibold tracking-[-0.015em] text-primary">
-                      {goalMode === 'offline'
-                        ? '像 JSON 工具一样，用对话做出 AI 扩展插件'
-                        : '用对话定制专属 AI 助手扩展'}
+                      {goalMode === 'offline' ? '描述你想做的本地工具' : '描述你想做的提示词助手'}
                     </div>
                     <p className="text-caption text-tertiary leading-relaxed">
                       {goalMode === 'offline'
-                        ? 'AI 帮你写出原生交互界面与本地算法，安装后秒开运行、支持复制粘贴与一键插入笔记。'
-                        : 'AI 自动生成参数表单与提示词模板，每次使用时调用模型流式处理，适合周报、翻译与审查。'}
+                        ? '生成离线单页工具，右侧直接运行，确认后一键安装。'
+                        : '生成参数表单与提示词模板，适合周报、翻译与文本审查。'}
                     </p>
                   </div>
 
@@ -1535,22 +1561,16 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         </div>
                       ) : (
                         <div className="w-full max-w-full space-y-2.5 select-text">
-                          {turn.reasoning && (
-                            <AiMarkdownRenderer
-                              text=""
-                              reasoning={turn.reasoning}
-                              thinkingMs={turn.thinkingMs}
-                              streaming={false}
-                            />
-                          )}
                           {(turn.rawContent.includes('```') ||
                             /(?:<!doctype\s+html|<html\b)/i.test(turn.rawContent) ||
+                            Boolean(turn.reasoning) ||
                             turn.parsedDraft ||
                             turn.parseError) && (
                             <AiBuilderAgentTrace
                               raw={turn.rawContent}
                               streaming={false}
                               reasoning={turn.reasoning}
+                              thinkingMs={turn.thinkingMs}
                               elapsedMs={turn.elapsedMs}
                               parsedOk={Boolean(turn.parsedDraft)}
                               parsedName={turn.parsedDraft?.manifest.name}
@@ -1565,17 +1585,6 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                               streaming={false}
                               onCopySuccess={handleCopyTraceToast}
                             />
-                          )}
-                          {turn.parsedDraft && (
-                            <Button
-                              size="xs"
-                              variant="plain"
-                              icon={<Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
-                              onClick={() => setPreviewTab('try')}
-                              className="bg-success-soft/60 border border-success/20 text-success hover:bg-success-soft hover:text-success font-medium"
-                            >
-                              已更新预览 · {turn.parsedDraft.manifest.name}
-                            </Button>
                           )}
                           {turn.parseError && (
                             <div className="pt-1 space-y-1.5">
@@ -1615,18 +1624,11 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   ))}
                   {streaming && (
                     <div className="w-full max-w-full space-y-2.5 select-text">
-                      {streamingReasoning && (
-                        <AiMarkdownRenderer
-                          text=""
-                          reasoning={streamingReasoning}
-                          thinkingMs={streamingThinkingMs || undefined}
-                          streaming
-                        />
-                      )}
                       <AiBuilderAgentTrace
                         raw={streamingRaw}
                         streaming
                         reasoning={streamingReasoning}
+                        thinkingMs={streamingThinkingMs || undefined}
                         continuationHop={continuationHop}
                         streamStartAt={streamStartedAt}
                         onInspectConfig={handleInspectConfigTab}
@@ -1648,27 +1650,28 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                   {builderError}
                 </div>
               )}
-            </div>
 
-            {/* Quick refinement chips after draft exists */}
-            {draft && !streaming && (
-              <div className="shrink-0 px-4 pt-1 flex flex-wrap items-center gap-1.5">
-                {(draft.extensionKind === 'html-app'
-                  ? ['优化排版与交互细节', '加搜索与快捷过滤', '支持一键插入当前笔记']
-                  : ['加一个风格下拉选项', '输出改得更结构化', '补充更贴近实战的示例']
-                ).map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    data-composite-row
-                    onClick={() => sendMessage(chip)}
-                    className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
-                  >
-                    <span>+ {chip}</span>
-                  </button>
-                ))}
+              {/* Quick refinement chips placed inside scroll flow so toggling them never shifts viewport height */}
+              {draft && !streaming && (
+                <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                  {(draft.extensionKind === 'html-app'
+                    ? ['优化排版与交互细节', '加搜索与快捷过滤', '支持一键插入当前笔记']
+                    : ['加一个风格下拉选项', '输出改得更结构化', '补充更贴近实战的示例']
+                  ).map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      data-composite-row
+                      onClick={() => sendMessage(chip)}
+                      className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
+                    >
+                      <span>+ {chip}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               </div>
-            )}
+            </div>
 
             {/* Floating Codex Composer with Bottom-Docked Model & Reasoning */}
             <div className="relative shrink-0 mv-codex-dock px-4 pb-3 pt-2">
@@ -1807,64 +1810,120 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
           </div>
         }
         second={
-          <div className="h-full flex flex-col min-h-0 mv-codex-canvas p-2.5">
+          <div className="h-full flex flex-col min-h-0 bg-window">
             {!draft ? (
-              <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-4">
-                <div className="mv-codex-stage rounded-xl p-7 max-w-md w-full text-center space-y-5">
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-subtle border border-hairline flex items-center justify-center">
-                      <Braces className="w-5 h-5 text-primary" strokeWidth={1.75} />
+              streaming && liveBuildTrace ? (
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  <div className="shrink-0 h-11 px-4 border-b border-hairline bg-window flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                      />
+                      <span className="text-footnote font-semibold text-primary truncate">
+                        正在生成预览
+                      </span>
                     </div>
-                    <div className="space-y-1 max-w-xs">
-                      <div className="text-headline font-semibold tracking-[-0.01em] text-primary">
-                        实时交互预览台
-                      </div>
-                      <p className="text-caption text-tertiary leading-relaxed">
-                        在左侧描述你想要的工具，生成的扩展会以 MarkVault 原生设计语言在这里直接运行，支持全宽试用与报错一键修复。
-                      </p>
-                    </div>
+                    {liveBuildTrace.artifacts.length > 0 && (
+                      <span className="text-micro text-tertiary font-mono tabular-nums shrink-0">
+                        {liveBuildTrace.artifacts.reduce((acc, a) => acc + a.lines, 0)} 行
+                      </span>
+                    )}
                   </div>
-
-                  {installedAiExtensions.length > 0 && onSelectExistingPlugin && (
-                    <div className="text-left space-y-2 pt-3 border-t border-hairline">
-                      <div className="text-caption font-medium text-secondary px-0.5">
-                        或继续迭代已有 AI 扩展（支持一键回退历史版本）：
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {installedAiExtensions.map((rec) => (
-                          <button
-                            key={rec.manifest.id}
-                            type="button"
-                            data-composite-row
-                            onClick={() => onSelectExistingPlugin(rec.manifest)}
-                            className="group mv-codex-starter rounded-xl px-2.5 py-2 flex items-center gap-2 text-left"
+                  <div className="mv-ai-progress-track shrink-0" aria-hidden="true">
+                    <div className="mv-ai-progress-bar" />
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll flex items-center justify-center p-6">
+                    <div className="w-full max-w-sm space-y-3">
+                      <div className="text-caption font-medium text-secondary">构建进度</div>
+                      <div className="divide-y divide-hairline border-y border-hairline">
+                        {liveBuildTrace.steps.map((step) => (
+                          <div
+                            key={step.id}
+                            className="py-2.5 flex items-center justify-between gap-2 text-caption"
                           >
-                            <div className="w-6 h-6 rounded-md bg-window border border-hairline text-primary flex items-center justify-center shrink-0">
-                              <PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5" colored={false} />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-caption font-medium text-primary truncate">
-                                {rec.manifest.name}
-                              </div>
-                              <div className="text-micro text-tertiary truncate">
-                                v{rec.manifest.version}
-                              </div>
-                            </div>
-                          </button>
+                            <span className="flex items-center gap-2 min-w-0">
+                              {step.status === 'done' ? (
+                                <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
+                              ) : (
+                                <span className="w-1.5 h-1.5 mx-1 rounded-full bg-accent mv-pulse-dot shrink-0" />
+                              )}
+                              <span
+                                className={`truncate ${
+                                  step.status === 'running'
+                                    ? 'text-primary font-medium'
+                                    : 'text-secondary'
+                                }`}
+                              >
+                                {step.label}
+                              </span>
+                            </span>
+                            {step.detail && (
+                              <span className="text-micro font-mono text-tertiary truncate max-w-[140px] tabular-nums">
+                                {step.detail}
+                              </span>
+                            )}
+                          </div>
                         ))}
                       </div>
                     </div>
-                  )}
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="mv-codex-stage flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden">
-                {/* Draft header */}
-                <div className="shrink-0 h-11 px-3.5 border-b border-hairline bg-window flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-6 h-6 rounded-md bg-accent-soft/75 text-accent flex items-center justify-center shrink-0">
-                      <PluginIcon icon={draft.manifest.icon} className="w-3.5 h-3.5" colored={false} />
+              ) : (
+                <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-6">
+                  <div className="max-w-md w-full space-y-5">
+                    <div className="space-y-1 text-center">
+                      <div className="text-footnote font-semibold text-primary">预览区</div>
+                      <p className="text-caption text-tertiary">
+                        在左侧输入需求，生成后在此直接运行
+                      </p>
                     </div>
+
+                    {installedAiExtensions.length > 0 && onSelectExistingPlugin && (
+                      <div className="space-y-2 pt-4 border-t border-hairline">
+                        <div className="text-micro font-medium text-tertiary">
+                          继续修改已有工具
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {installedAiExtensions.map((rec) => (
+                            <button
+                              key={rec.manifest.id}
+                              type="button"
+                              data-composite-row
+                              onClick={() => onSelectExistingPlugin(rec.manifest)}
+                              className="rounded-lg border border-hairline hover:bg-subtle/50 transition-colors px-2.5 py-2 flex items-center gap-2 text-left"
+                            >
+                              <PluginIcon
+                                icon={rec.manifest.icon}
+                                className="w-3.5 h-3.5 text-secondary shrink-0"
+                                colored={false}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-caption font-medium text-primary truncate">
+                                  {rec.manifest.name}
+                                </div>
+                                <div className="text-micro text-tertiary truncate">
+                                  v{rec.manifest.version}
+                                </div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                {/* Draft header */}
+                <div className="shrink-0 h-11 px-4 border-b border-hairline bg-window flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <PluginIcon
+                      icon={draft.manifest.icon}
+                      className="w-4 h-4 text-secondary shrink-0"
+                      colored={false}
+                    />
                     <span
                       title={draft.manifest.name}
                       className="text-footnote font-semibold text-primary truncate"
@@ -1872,7 +1931,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                       {draft.manifest.name}
                     </span>
                     {streaming && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent-soft text-micro text-accent font-medium shrink-0">
+                      <span className="inline-flex items-center gap-1 text-micro text-tertiary shrink-0">
                         <span className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot" />
                         更新中
                       </span>
@@ -1927,6 +1986,12 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                     </IconButton>
                   </div>
                 </div>
+
+                {streaming && (
+                  <div className="mv-ai-progress-track shrink-0" aria-hidden="true">
+                    <div className="mv-ai-progress-bar" />
+                  </div>
+                )}
 
                 {/* Preview Body */}
                 <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
@@ -2048,9 +2113,41 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                         )}
 
                         {testOutput && (
-                          <div className="rounded-xl border border-separator bg-window p-3.5 space-y-1.5 select-text">
-                            <div className="text-caption font-semibold text-secondary">试跑结果</div>
-                            <AiMarkdownRenderer text={testOutput} streaming={testRunning} />
+                          <div className="rounded-xl border border-hairline bg-window shadow-xs overflow-hidden select-text">
+                            <div className="px-3.5 py-2 border-b border-hairline bg-subtle/40 flex items-center justify-between gap-2">
+                              <span className="text-caption font-semibold text-secondary">
+                                试跑结果
+                              </span>
+                              <Button
+                                size="xs"
+                                variant="plain"
+                                icon={
+                                  copiedTestOutput ? (
+                                    <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                                  ) : (
+                                    <Copy className="w-3 h-3" strokeWidth={1.75} />
+                                  )
+                                }
+                                onClick={() => {
+                                  void copyTextToClipboard(testOutput).then((ok) => {
+                                    if (ok) {
+                                      setCopiedTestOutput(true)
+                                      window.setTimeout(() => setCopiedTestOutput(false), 1400)
+                                      onToast?.('已复制试跑结果', 'success')
+                                    }
+                                  })
+                                }}
+                              >
+                                {copiedTestOutput ? '已复制' : '复制'}
+                              </Button>
+                            </div>
+                            <div className="p-4">
+                              <AiMarkdownRenderer
+                                text={testOutput}
+                                streaming={testRunning}
+                                onCopySuccess={handleCopyTraceToast}
+                              />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -2144,6 +2241,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                               rows={13}
                               value={draft.htmlSource ?? ''}
                               onChange={(e) => {
+                                threadDirtyRef.current = true
                                 setDraft((prev) =>
                                   prev ? { ...prev, htmlSource: e.target.value } : prev
                                 )
@@ -2410,7 +2508,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
                           size="sm"
                           variant="primary"
                           loading={installing}
-                          icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          icon={<ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
                           onClick={() => void handleInstallDraft(true)}
                         >
                           {editingManifest ? '保存并打开' : '安装并打开'}
@@ -2585,7 +2683,18 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
               disabled={streaming}
               onSelect={() => {
                 const delId = turnCtxMenu.turn.id
-                setTurns((prev) => prev.filter((t) => t.id !== delId))
+                const nextTurns = turns.filter((t) => t.id !== delId)
+                if (nextTurns.length === 0 && !draft) {
+                  threadDirtyRef.current = false
+                  setBuilderThreads((prev) => {
+                    const next = prev.filter((t) => t.id !== activeThreadId)
+                    saveBuilderThreads(next)
+                    return next
+                  })
+                } else {
+                  threadDirtyRef.current = true
+                }
+                setTurns(nextTurns)
                 onToast?.('已移除该条消息', 'info')
               }}
             />

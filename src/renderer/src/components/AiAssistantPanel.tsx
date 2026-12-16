@@ -13,6 +13,7 @@ import {
   useConfirm
 } from '../ui'
 import { usePresence } from '../hooks/usePresence'
+import { useStickyChatScroll } from '../hooks/useStickyChatScroll'
 import { AiScrollToBottomPill } from './ai/AiScrollToBottomPill'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { usePref, useStoredBool } from '../utils/prefs'
@@ -700,6 +701,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [expandedMaterialIds, setExpandedMaterialIds] = useState<Set<string>>(() => new Set())
   const [expandedDiffIds, setExpandedDiffIds] = useState<Set<string>>(() => new Set())
+  const [expandedTraceIds, setExpandedTraceIds] = useState<Set<string>>(() => new Set())
   const [materialNotice, setMaterialNotice] = useState<string | null>(null)
   const [pendingOverLimit, setPendingOverLimit] = useState<{
     promptText: string
@@ -723,7 +725,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [historySearch, setHistorySearch] = useState('')
   const [wideModalOpen, setWideModalOpen] = useState(false)
   const wideStudioPresence = usePresence(wideModalOpen)
-  const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [wideSidebarOpen, setWideSidebarOpen] = usePref('aiWideSidebarOpen')
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null)
   const [editingUserDraft, setEditingUserDraft] = useState('')
@@ -1131,13 +1132,27 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const wideScrollRef = useRef<HTMLDivElement | null>(null)
+  const streamContentRef = useRef<HTMLDivElement | null>(null)
+  const wideStreamContentRef = useRef<HTMLDivElement | null>(null)
+  const activeScrollRef = wideModalOpen ? wideScrollRef : scrollRef
+  const activeContentRef = wideModalOpen ? wideStreamContentRef : streamContentRef
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const wideInputRef = useRef<HTMLTextAreaElement | null>(null)
   const activeReqIdRef = useRef<string | null>(null)
   const activeAssistantIdRef = useRef<string | null>(null)
   const thinkingStartedAtRef = useRef<Map<string, number>>(new Map())
   const clearBufferedDeltaRef = useRef<() => void>(() => undefined)
-  const isNearBottomRef = useRef(true)
+  const {
+    showScrollBottom,
+    handleScroll: handleStreamScroll,
+    snapToBottom: snapStreamToBottom,
+    stickRef: isNearBottomRef
+  } = useStickyChatScroll({
+    scrollRef: activeScrollRef,
+    contentRef: activeContentRef,
+    active: Boolean(streamingReqId),
+    viewportKey: `${wideModalOpen}:${wideStudioPresence.present}:${historyOpen}:${activeConversationId ?? 'new'}`
+  })
   const lastHandledSelectionIdRef = useRef(0)
   const messagesRef = useRef<UiMessage[]>(messages)
   messagesRef.current = messages
@@ -1408,9 +1423,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   useEffect(() => {
     if (!isNearBottomRef.current) return
-    const target = wideModalOpen ? wideScrollRef.current : scrollRef.current
-    if (target) target.scrollTop = target.scrollHeight
-  }, [messages, wideModalOpen])
+    snapStreamToBottom(false)
+  }, [isNearBottomRef, messages.length, snapStreamToBottom, wideModalOpen])
 
   useEffect(() => {
     for (const el of [inputRef.current, wideInputRef.current]) {
@@ -2523,20 +2537,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return map
   }, [messages])
 
-  const handleStreamScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-    isNearBottomRef.current = near
-    const shouldShow = !near && el.scrollHeight > el.clientHeight + 96
-    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow))
-  }, [])
-
   const handleScrollToBottom = useCallback(() => {
-    isNearBottomRef.current = true
-    setShowScrollBottom(false)
-    const target = wideModalOpen ? wideScrollRef.current : scrollRef.current
-    target?.scrollTo({ top: target.scrollHeight, behavior: 'smooth' })
-  }, [wideModalOpen])
+    snapStreamToBottom(true)
+  }, [snapStreamToBottom])
 
   const handleAiCopySuccess = useCallback(
     (msg: string) => onToast(msg, 'success'),
@@ -2799,13 +2802,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         isWide ? 'px-6 py-5' : 'px-4 py-4'
       }`}
     >
-      <div className={isWide ? 'max-w-3xl mx-auto space-y-6 min-h-full flex flex-col' : 'space-y-5 min-h-full flex flex-col'}>
+      <div
+        ref={isWide ? wideStreamContentRef : streamContentRef}
+        className={isWide ? 'max-w-3xl mx-auto space-y-6 min-h-full flex flex-col' : 'space-y-5 min-h-full flex flex-col'}
+      >
         {messages.length === 0 ? (
           isConfigured ? (
-            <div className={`${isWide ? 'my-auto py-6 space-y-5' : 'pt-4 pb-2 space-y-4'} mv-view-enter`}>
+            <div className={`${isWide ? 'my-auto py-6 max-w-2xl mx-auto w-full space-y-5' : 'pt-4 pb-2 space-y-4'} mv-view-enter`}>
               <div className="text-center space-y-1.5 px-2">
-                <div className="w-9 h-9 mx-auto rounded-xl border border-hairline bg-window shadow-xs flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
+                <div className="w-9 h-9 mx-auto rounded-xl border border-hairline bg-subtle/60 flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-primary" strokeWidth={1.75} />
                 </div>
                 <div className="text-callout font-semibold tracking-[-0.01em] text-primary pt-0.5">
                   有什么可以帮你？
@@ -3156,15 +3162,25 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               .join(' · ')
 
             return (
-              <div key={msg.id} className="space-y-2 mv-note-enter">
-                <div className="flex items-center justify-between gap-2 min-w-0 text-caption text-tertiary">
+              <div key={msg.id} className="group space-y-2 mv-note-enter">
+                <div className="flex items-center justify-between gap-2 min-w-0 text-micro text-tertiary">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <Sparkles className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
+                    {msg.streaming ? (
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="w-1.5 h-1.5 rounded-full bg-tertiary/50 shrink-0"
+                      />
+                    )}
                     <span className="min-w-0 truncate font-medium text-secondary">
                       {msg.model || aiConfig?.model || 'AI 助手'}
                     </span>
                     {metricLabel && (
-                      <span className="text-tertiary tabular-nums shrink-0">· {metricLabel}</span>
+                      <span className="font-mono text-tertiary tabular-nums shrink-0">· {metricLabel}</span>
                     )}
                   </div>
                   {msg.usedMaterial && (
@@ -3179,7 +3195,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                           return next
                         })
                       }
-                      className="inline-flex items-center gap-0.5 text-caption text-secondary hover:text-primary shrink-0"
+                      className="inline-flex items-center gap-0.5 text-micro text-tertiary hover:text-primary shrink-0 transition-colors"
                     >
                       <span>所用材料 ({msg.usedMaterial.charCount} 字)</span>
                       <ChevronRight
@@ -3247,21 +3263,55 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   </div>
                 ) : (
                   <div className="px-0.5">
-                    {msg.toolTraces && msg.toolTraces.length > 0 && (
-                      <details className="mb-2 rounded-lg border border-separator bg-sidebar/60 px-2.5 py-1.5 text-caption">
-                        <summary className="cursor-pointer font-medium text-secondary select-none">
-                          助手查阅与准备（{msg.toolTraces.length} 步）
-                        </summary>
-                        <ul className="mt-1.5 space-y-1 text-tertiary">
-                          {msg.toolTraces.map((tr) => (
-                            <li key={tr.id} className="flex items-center gap-1.5">
-                              <span className="w-1.5 h-1.5 rounded-full bg-accent/70 shrink-0" />
-                              <span>{tr.summary}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
+                    {msg.toolTraces && msg.toolTraces.length > 0 && (() => {
+                      const traceOpen = expandedTraceIds.has(msg.id)
+                      return (
+                        <div className="mb-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTraceIds((prev) => {
+                                const next = new Set(prev)
+                                if (next.has(msg.id)) next.delete(msg.id)
+                                else next.add(msg.id)
+                                return next
+                              })
+                            }
+                            aria-expanded={traceOpen}
+                            className="inline-flex items-center gap-1.5 py-0.5 text-caption text-tertiary hover:text-primary transition-colors"
+                          >
+                            {msg.streaming ? (
+                              <span
+                                aria-hidden="true"
+                                className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                              />
+                            ) : (
+                              <Check className="w-3 h-3 text-success shrink-0" strokeWidth={2} />
+                            )}
+                            <span className="font-medium text-secondary">
+                              已执行 {msg.toolTraces.length} 步工具调用
+                            </span>
+                            <ChevronRight
+                              className="mv-chevron w-3 h-3 text-tertiary shrink-0"
+                              data-open={traceOpen ? 'true' : undefined}
+                              strokeWidth={1.75}
+                            />
+                          </button>
+                          <div className="mv-accordion" data-open={traceOpen ? 'true' : 'false'}>
+                            <div className="mv-accordion-inner">
+                              <ul className="mt-1 border-l border-hairline ml-1.5 pl-3 py-0.5 space-y-1 text-caption text-tertiary">
+                                {msg.toolTraces.map((tr) => (
+                                  <li key={tr.id} className="flex items-baseline gap-1.5 min-w-0">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-accent/70 shrink-0 translate-y-[-1px]" />
+                                    <span className="break-words">{tr.summary}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })()}
 
                     <AiMarkdownRenderer
                       text={msg.content}
@@ -3397,7 +3447,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
                 {/* Clean Single-Row Message Action Toolbar */}
                 {!msg.streaming && !msg.error && msg.content.trim() && (
-                  <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                  <div
+                    className={`flex items-center flex-wrap gap-1 pt-0.5 transition-opacity ${
+                      msg.id === lastAssistantId
+                        ? 'opacity-100'
+                        : 'opacity-60 group-hover:opacity-100 focus-within:opacity-100'
+                    }`}
+                  >
                     {onReplaceSelection && msg.selectionTarget && (
                       <Button
                         variant={msg.applied ? 'plain' : 'primary'}
@@ -4050,14 +4106,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
             {streamingReqId ? (
               <Button
-                variant="danger"
+                variant="secondary"
                 size="xs"
                 type="button"
                 aria-label="停止生成"
-                className="mv-codex-send-btn"
+                title="停止生成"
+                className="mv-codex-stop-btn"
                 onClick={handleStop}
               >
-                <Square className="w-3 h-3 fill-current" strokeWidth={2} />
+                <Square className="w-2.5 h-2.5 fill-current rounded-xs" strokeWidth={2} />
               </Button>
             ) : (
               <Button

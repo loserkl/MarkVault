@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Brain, Check, ChevronRight, Copy, Download, Maximize2 } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, Maximize2 } from 'lucide-react'
 import { splitReasoningAndAnswer } from '@shared/aiTextDiff'
 import { Button, CloseButton } from '../../ui'
 import { renderMarkdownChunksWithToc } from '../../utils/markdown'
@@ -134,7 +134,21 @@ const AiMarkdownChunk = React.memo<{
     if (!streaming) {
       const tables = el.querySelectorAll<HTMLTableElement>('table')
       tables.forEach((table) => {
-        if (table.closest('.mv-ai-table-card')) return
+        if (table.closest('.mv-ai-table-card')) {
+          const card = table.closest('.mv-ai-table-card')!
+          const actions = card.querySelector('.mv-ai-code-actions')
+          const existingInsert = actions?.querySelector('.mv-ai-table-insert-btn')
+          if (!canInsert) {
+            existingInsert?.remove()
+          } else if (actions && !existingInsert) {
+            const insertTblBtn = document.createElement('button')
+            insertTblBtn.type = 'button'
+            insertTblBtn.className = 'code-copy-btn mv-ai-table-insert-btn'
+            insertTblBtn.textContent = '插入'
+            actions.insertBefore(insertTblBtn, actions.firstChild)
+          }
+          return
+        }
         const parent = table.parentNode
         if (!parent) return
         const card = document.createElement('div')
@@ -308,18 +322,18 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
       return () => window.removeEventListener('keydown', onKey, true)
     }, [lightbox])
 
-    // Throttle markdown re-compilation to ~80ms during active streaming to prevent O(N²) 30fps DOM thrash
+    // Throttle markdown re-compilation to ~50ms during active streaming for silky cadence without DOM thrash
     const [throttledAnswer, setThrottledAnswer] = useState(() => parsed.answer)
     const lastRenderAtRef = useRef(0)
     useEffect(() => {
-      if (!streaming) {
+      if (!streaming || !parsed.answer || parsed.answer.length < throttledAnswer.length) {
         lastRenderAtRef.current = performance.now()
         setThrottledAnswer(parsed.answer)
         return
       }
       const now = performance.now()
       const elapsed = now - lastRenderAtRef.current
-      if (elapsed >= 80) {
+      if (elapsed >= 50) {
         lastRenderAtRef.current = now
         setThrottledAnswer(parsed.answer)
         return
@@ -327,17 +341,23 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
       const timer = window.setTimeout(() => {
         lastRenderAtRef.current = performance.now()
         setThrottledAnswer(parsed.answer)
-      }, 80 - elapsed)
+      }, 50 - elapsed)
       return () => window.clearTimeout(timer)
-    }, [parsed.answer, streaming])
+    }, [parsed.answer, streaming, throttledAnswer.length])
 
     const effectiveAnswer = streaming ? throttledAnswer : parsed.answer
 
-    // Auto-open thinking while actively reasoning with no answer yet; auto-collapse once answer arrives
-    const effectiveThinkOpen =
-      thinkExpanded !== null
-        ? thinkExpanded
-        : parsed.thinkingInProgress && !parsed.answer.trim()
+    // Keep thinking collapsed by default (with a live single-line preview while thinking)
+    // to eliminate the abrupt 240px upward jump when the first answer token arrives.
+    const effectiveThinkOpen = thinkExpanded === true
+    const liveThinkExcerpt = useMemo(() => {
+      if (!parsed.thinkingInProgress || !parsed.reasoning) return ''
+      const lines = parsed.reasoning
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+      return lines[lines.length - 1] ?? ''
+    }, [parsed.reasoning, parsed.thinkingInProgress])
 
     const compiled = useMemo(() => {
       void katexTick
@@ -453,7 +473,9 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
           const a = document.createElement('a')
           a.href = url
           a.download = `markvault-table-${Date.now()}.csv`
+          document.body.appendChild(a)
           a.click()
+          a.remove()
           window.setTimeout(() => URL.revokeObjectURL(url), 1000)
           onCopySuccess?.('已导出 CSV 表格')
         }
@@ -561,27 +583,36 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
       effectiveThinkMs >= 100 ? `${(effectiveThinkMs / 1000).toFixed(1)}s` : ''
 
     return (
-      <div className="space-y-2.5 select-text">
+      <div className="space-y-2 select-text">
         {parsed.reasoning && (
-          <div className="space-y-1">
-            <div className="group flex items-center justify-between gap-1">
+          <div>
+            <div className="group flex items-center justify-between gap-1.5">
               <button
                 type="button"
-                data-composite-row
                 onClick={() => setThinkExpanded(!effectiveThinkOpen)}
-                className="flex-1 min-w-0 py-0.5 flex items-center gap-1.5 text-caption text-tertiary hover:text-primary transition-colors"
+                aria-expanded={effectiveThinkOpen}
+                className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5 text-caption text-tertiary hover:text-primary transition-colors text-left"
               >
-                <Brain className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                <span className="font-medium truncate">
-                  {parsed.thinkingInProgress
-                    ? `正在深度思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}…`
-                    : `思考了 ${thinkSecLabel || '片刻'} · ${parsed.reasoning.length.toLocaleString()} 字`}
-                </span>
-                {parsed.thinkingInProgress && (
+                {parsed.thinkingInProgress ? (
                   <span
                     aria-hidden="true"
                     className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
                   />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-tertiary/50 shrink-0"
+                  />
+                )}
+                <span className="font-medium text-secondary shrink-0 tabular-nums">
+                  {parsed.thinkingInProgress
+                    ? `正在思考${thinkSecLabel ? ` · ${thinkSecLabel}` : ''}`
+                    : `已思考 ${thinkSecLabel || '片刻'} · ${parsed.reasoning.length.toLocaleString()} 字`}
+                </span>
+                {parsed.thinkingInProgress && !effectiveThinkOpen && liveThinkExcerpt && (
+                  <span className="min-w-0 flex-1 truncate text-micro text-tertiary">
+                    — {liveThinkExcerpt}
+                  </span>
                 )}
                 <ChevronRight
                   className="mv-chevron w-3 h-3 text-tertiary shrink-0"
@@ -615,7 +646,7 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
             </div>
             <div className="mv-accordion" data-open={effectiveThinkOpen ? 'true' : 'false'}>
               <div className="mv-accordion-inner">
-                <div className="border-l-2 border-separator/80 pl-3 ml-1.5 py-0.5 text-caption text-tertiary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans">
+                <div className="mt-1 border-l-2 border-hairline ml-1 pl-3 py-1 text-caption text-tertiary leading-relaxed whitespace-pre-wrap break-words max-h-60 overflow-y-auto mv-thin-scroll font-sans">
                   {parsed.reasoning}
                 </div>
               </div>
@@ -627,7 +658,9 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
           <div
             ref={containerRef}
             onClick={handleContentClick}
-            className="markdown-preview mv-ai-markdown text-body text-primary break-words"
+            className={`markdown-preview mv-ai-markdown text-body text-primary break-words ${
+              streaming ? 'mv-ai-streaming' : ''
+            }`}
           >
             {compiled.chunks.map((chunk) => (
               <AiMarkdownChunk
@@ -647,12 +680,6 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
             </div>
           )
         ) : null}
-
-        {streaming && hasContent && (
-          <div className="inline-flex items-center gap-1.5 pt-0.5 text-micro text-tertiary" aria-hidden="true">
-            <span className="w-1.5 h-1.5 rounded-full bg-accent/80 mv-pulse-dot" />
-          </div>
-        )}
 
         {lightbox &&
           typeof document !== 'undefined' &&
@@ -704,7 +731,9 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
                           const a = document.createElement('a')
                           a.href = url
                           a.download = `markvault-table-${Date.now()}.csv`
+                          document.body.appendChild(a)
                           a.click()
+                          a.remove()
                           window.setTimeout(() => URL.revokeObjectURL(url), 1000)
                           onCopySuccess?.('已导出 CSV 表格')
                         }}

@@ -1,17 +1,12 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import {
-  Activity,
   AlertTriangle,
   BookOpen,
-  Calculator,
   ChevronDown,
-  Coins,
   Download,
-  Gauge,
   Plus,
   RefreshCw,
-  Trash2,
-  Wand2
+  Trash2
 } from 'lucide-react'
 import type { AiConfig, AiModelPricing, AiUsageSummary, NoteSummary } from '@shared/types'
 import {
@@ -50,11 +45,29 @@ type CurrencyMode = 'both' | 'usd' | 'cny'
 
 const CAPABILITY_LABELS: Record<string, string> = {
   chat: '自由对话',
+  'write.chat': '自由对话',
   'write.polish': '润色文采',
   'write.concise': '精简提炼',
   'write.translate': '中英翻译',
   'write.continue': '续写灵感',
   'write.summary': '提炼摘要',
+  'write.meeting': '会议纪要',
+  'write.explain': '深度解读',
+  'write.tasks': '提取待办',
+  'write.outline': '生成大纲',
+  'write.expand': '扩写细化',
+  'write.rewrite': '重写改写',
+  'write.mindmap': '思维导图',
+  'write.sequence': '时序图',
+  'write.critique': '批判审校',
+  'write.feynman': '费曼讲解',
+  'write.brainstorm': '头脑风暴',
+  'write.flashcards': '记忆闪卡',
+  'write.social-post': '社媒文案',
+  'write.email': '专业邮件',
+  'write.code-explain': '代码解读',
+  'write.sql-gen': 'SQL 生成',
+  'write.compare-notes': '多篇对比',
   'write.flowchart': 'AI 流程图',
   'write.ghost': '幽灵补全',
   'write.title-tags-auto': '标题标签建议',
@@ -274,9 +287,14 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
   const budgetExceeded = Boolean(monthlyBudget && totalCostUsd > monthlyBudget)
 
   const dailySeries = useMemo(() => (usage?.byDay ?? []).slice(-30), [usage?.byDay])
-  const maxDayTokens = useMemo(
-    () => Math.max(1, ...dailySeries.map((d) => d.totalTokens)),
-    [dailySeries]
+  const useRequestsFallback = totalTok === 0 && totalReq > 0
+  const maxDayMetric = useMemo(
+    () =>
+      Math.max(
+        1,
+        ...dailySeries.map((d) => (useRequestsFallback ? d.requests : d.totalTokens))
+      ),
+    [dailySeries, useRequestsFallback]
   )
 
   // Interactive calculator computation (deferred so typing stays 60fps even on huge notes)
@@ -486,24 +504,19 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
   )
 
   return (
-    <div className="space-y-5">
-      {/* Section A: Real Usage Analytics */}
-      <section className="mv-codex-stage rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
-              <h2 className="text-headline font-semibold text-primary">Token 真实消耗账本</h2>
-              {budgetExceeded && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-soft text-warning text-micro font-medium">
-                  <AlertTriangle className="w-3 h-3" strokeWidth={2} />
-                  已超月度预算
-                </span>
-              )}
-            </div>
-            <p className="text-caption text-tertiary">
-              本地账本实时统计输入/输出 Tokens、调用分布与参考/自定义价格估算（不同步云端）
-            </p>
+    <div className="w-full bg-window">
+      {/* Section A: Flat Edge-to-Edge Usage Ledger */}
+      <section className="border-b border-hairline">
+        <div className="px-6 py-3.5 border-b border-hairline flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 className="text-headline font-semibold text-primary">用量账本</h2>
+            <span className="text-caption text-tertiary hidden sm:inline">仅本地记录</span>
+            {budgetExceeded && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-warning-soft text-warning text-micro font-medium">
+                <AlertTriangle className="w-3 h-3" strokeWidth={2} />
+                已超预算
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -549,21 +562,22 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             {usage && usage.totalRequests > 0 && (
               <Button
                 size="xs"
-                variant="danger"
+                variant="plain"
+                className="text-danger hover:text-danger"
                 icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => void handleClearUsage()}
               >
-                清空记录
+                清空
               </Button>
             )}
           </div>
         </div>
 
-        {/* 4 Summary KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-hairline bg-subtle/40 px-4 py-3 space-y-1">
-            <div className="text-caption text-tertiary">总调用次数</div>
-            <div className="text-title font-semibold text-primary tabular-nums">
+        {/* Flush Hairline-Divided KPI Band (Zero Nested Boxes) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-hairline border-b border-hairline">
+          <div className="px-6 py-4 space-y-1">
+            <div className="text-caption text-tertiary">调用次数</div>
+            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
               {totalReq.toLocaleString()}
             </div>
             <div className="text-micro text-tertiary tabular-nums">
@@ -571,124 +585,158 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl border border-hairline bg-subtle/40 px-4 py-3 space-y-1.5">
-            <div className="text-caption text-tertiary">累计 Token 消耗</div>
-            <div className="text-title font-semibold text-primary tabular-nums">
+          <div className="px-6 py-4 space-y-1.5">
+            <div className="text-caption text-tertiary">累计 Tokens</div>
+            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
               {formatTokenCount(totalTok)}
             </div>
-            <div className="space-y-1">
-              <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden flex">
-                <div
-                  className="h-full bg-accent"
-                  style={{ width: `${promptPct}%` }}
-                />
-                <div
-                  className="h-full bg-ink/60"
-                  style={{ width: `${100 - promptPct}%` }}
-                />
+            {useRequestsFallback ? (
+              <div className="text-micro text-tertiary">接口未回传 usage · 按调用统计</div>
+            ) : (
+              <div className="space-y-1">
+                <div className="h-1 w-full rounded-full bg-subtle overflow-hidden flex">
+                  <div className="h-full bg-ink/80" style={{ width: `${promptPct}%` }} />
+                  <div className="h-full bg-ink/30" style={{ width: `${100 - promptPct}%` }} />
+                </div>
+                <div className="text-micro text-tertiary tabular-nums">
+                  入 {formatTokenCount(totalPromptTok)} · 出 {formatTokenCount(totalCompletionTok)}
+                </div>
               </div>
-              <div className="text-micro text-tertiary tabular-nums">
-                入 {formatTokenCount(totalPromptTok)} · 出 {formatTokenCount(totalCompletionTok)}
-              </div>
-            </div>
+            )}
           </div>
 
-          <div className="rounded-xl border border-hairline bg-subtle/40 px-4 py-3 space-y-1.5">
+          <div className="px-6 py-4 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-tertiary">预估累计费用</span>
-              <div className="flex items-center gap-1">
-                <input
-                  type="text"
-                  value={budgetDraft}
-                  onChange={(e) => setBudgetDraft(e.target.value)}
-                  onBlur={() => void handleSaveBudget()}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void handleSaveBudget()
-                  }}
-                  aria-label="月度预算美元上限"
-                  placeholder="预算$"
-                  className="mv-field w-14 h-5 px-1.5 rounded-sm border border-separator bg-window text-micro text-primary text-right tabular-nums focus:outline-none focus:border-accent"
-                />
-              </div>
+              <span className="text-caption text-tertiary">预估费用</span>
+              <input
+                type="text"
+                value={budgetDraft}
+                onChange={(e) => setBudgetDraft(e.target.value)}
+                onBlur={() => void handleSaveBudget()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleSaveBudget()
+                }}
+                aria-label="月度预算美元上限"
+                placeholder="预算 $"
+                className="mv-field w-14 h-5 px-1.5 rounded-sm border border-separator bg-window text-micro text-primary text-right tabular-nums focus:outline-none focus:border-accent"
+              />
             </div>
-            <div className="text-title font-semibold text-primary tabular-nums truncate">
+            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums truncate">
               {formatCurrencyValue(totalCostUsd, currencyMode, usdRate)}
             </div>
             {monthlyBudget && monthlyBudget > 0 ? (
               <div className="space-y-1">
-                <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
+                <div className="h-1 w-full rounded-full bg-subtle overflow-hidden">
                   <div
-                    className={`h-full ${budgetExceeded ? 'bg-danger' : 'bg-success'}`}
+                    className={`h-full ${budgetExceeded ? 'bg-danger' : 'bg-ink/80'}`}
                     style={{ width: `${budgetPct}%` }}
                   />
                 </div>
                 <div className="text-micro text-tertiary tabular-nums">
-                  已用月度预算 ${monthlyBudget} 的 {budgetPct}%
+                  月度预算 ${monthlyBudget} · 已用 {budgetPct}%
                 </div>
               </div>
             ) : (
-              <div className="text-micro text-tertiary">支持输入 USD 月度预算上限</div>
+              <div className="text-micro text-tertiary">输入上限可开启预算提醒</div>
             )}
           </div>
 
-          <div className="rounded-xl border border-hairline bg-subtle/40 px-4 py-3 space-y-1">
-            <div className="text-caption text-tertiary">平均响应耗时</div>
-            <div className="text-title font-semibold text-primary tabular-nums">
+          <div className="px-6 py-4 space-y-1">
+            <div className="text-caption text-tertiary">平均耗时</div>
+            <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
               {formatDurationMs(usage?.avgElapsedMs)}
             </div>
             <div className="text-micro text-tertiary tabular-nums">
-              覆盖 {usage?.byModel.length ?? 0} 个模型 · {usage?.bySurface?.length ?? 0} 个入口
+              {usage?.byModel.length ?? 0} 个模型 · {usage?.bySurface?.length ?? 0} 个入口
             </div>
           </div>
         </div>
 
-        {/* Daily Token Trend Bar Chart */}
-        {dailySeries.length > 0 && (
-          <div className="rounded-xl border border-hairline bg-window p-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-caption">
-              <span className="font-medium text-secondary">每日消耗趋势</span>
-              <span className="text-micro text-tertiary tabular-nums truncate">
-                {hoveredDay
-                  ? `${hoveredDay.date} · ${hoveredDay.requests} 次 · 入 ${formatTokenCount(hoveredDay.promptTokens)} / 出 ${formatTokenCount(hoveredDay.completionTokens)} · ${formatCurrencyValue(hoveredDay.estimatedCostUsd, currencyMode, usdRate)}`
-                  : `最近 ${dailySeries.length} 个活跃日`}
-              </span>
-            </div>
-            <div
-              onMouseLeave={() => setHoveredDay(null)}
-              className="h-24 flex items-end gap-1 pt-2"
-            >
-              {dailySeries.map((day) => {
-                const heightPct = Math.max(8, Math.round((day.totalTokens / maxDayTokens) * 100))
-                const isHovered = hoveredDay?.date === day.date
-                return (
-                  <div
-                    key={day.date}
-                    onMouseEnter={() => setHoveredDay(day)}
-                    className="flex-1 min-w-0 h-full flex flex-col justify-end items-center group cursor-default"
-                  >
-                    <div
-                      className={`w-full max-w-6 rounded-t-sm transition-colors ${
-                        isHovered ? 'bg-accent' : 'bg-accent/60 group-hover:bg-accent'
-                      }`}
-                      style={{ height: `${heightPct}%` }}
-                    />
-                  </div>
-                )
-              })}
-            </div>
-            <div className="flex items-center justify-between text-micro text-tertiary tabular-nums">
-              <span>{dailySeries[0]?.date}</span>
-              <span>{dailySeries[dailySeries.length - 1]?.date}</span>
-            </div>
-          </div>
-        )}
-
-        {/* By-Model & By-Capability/Surface Breakdown */}
+        {/* Full-Width Hairline-Split Analytics Row */}
         {totalReq > 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-xl border border-hairline bg-window overflow-hidden">
-              <div className="px-3.5 py-2 border-b border-hairline text-caption font-semibold text-secondary">
-                按模型统计
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-hairline">
+            {dailySeries.length > 0 && (
+              <div className="lg:col-span-2 xl:col-span-5 px-6 py-4 flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <span className="font-semibold text-primary">
+                    {useRequestsFallback ? '每日调用' : '每日消耗'}
+                  </span>
+                  <span className="text-micro text-tertiary tabular-nums truncate">
+                    {hoveredDay
+                      ? `${hoveredDay.date} · ${hoveredDay.requests} 次${
+                          hoveredDay.totalTokens > 0
+                            ? ` · ${formatTokenCount(hoveredDay.totalTokens)} tok`
+                            : ''
+                        }`
+                      : `近 ${dailySeries.length} 个活跃日`}
+                  </span>
+                </div>
+
+                <div
+                  onMouseLeave={() => setHoveredDay(null)}
+                  className="relative h-36 flex items-end justify-around gap-2 pt-5 pb-1 border-b border-hairline"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-hairline"
+                  />
+                  {dailySeries.map((day) => {
+                    const metric = useRequestsFallback ? day.requests : day.totalTokens
+                    const heightPct =
+                      metric > 0 ? Math.max(14, Math.round((metric / maxDayMetric) * 100)) : 6
+                    const isHovered = hoveredDay?.date === day.date
+                    const showInlineMeta = dailySeries.length <= 10
+                    return (
+                      <div
+                        key={day.date}
+                        onMouseEnter={() => setHoveredDay(day)}
+                        className="relative z-10 flex-1 min-w-0 h-full flex flex-col justify-end items-center gap-1 group cursor-default"
+                      >
+                        {showInlineMeta && (
+                          <span
+                            className={`text-micro tabular-nums transition-colors ${
+                              isHovered ? 'text-primary font-medium' : 'text-tertiary'
+                            }`}
+                          >
+                            {useRequestsFallback ? `${day.requests}` : formatTokenCount(day.totalTokens)}
+                          </span>
+                        )}
+                        <div
+                          className={`w-full ${
+                            dailySeries.length <= 5 ? 'max-w-12' : 'max-w-7'
+                          } rounded-t-sm transition-colors ${
+                            isHovered ? 'bg-ink' : 'bg-ink/70 group-hover:bg-ink'
+                          }`}
+                          style={{ height: `${heightPct}%` }}
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {dailySeries.length <= 10 ? (
+                  <div className="flex items-center justify-around gap-2 text-micro text-tertiary tabular-nums">
+                    {dailySeries.map((day) => (
+                      <span key={day.date} className="flex-1 text-center truncate">
+                        {day.date.slice(5)}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between text-micro text-tertiary tabular-nums">
+                    <span>{dailySeries[0]?.date}</span>
+                    <span>{dailySeries[dailySeries.length - 1]?.date}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="xl:col-span-3 px-6 py-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between text-caption">
+                <span className="font-semibold text-primary">按模型</span>
+                <span className="text-micro text-tertiary tabular-nums">
+                  {usage?.byModel.length ?? 0} 个
+                </span>
               </div>
               <div className="divide-y divide-hairline">
                 {(usage?.byModel ?? []).map((m) => {
@@ -698,15 +746,21 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                     m.completionTokens,
                     customPricing
                   )
-                  const sharePct = totalTok > 0 ? Math.round((m.totalTokens / totalTok) * 100) : 0
+                  const sharePct = useRequestsFallback
+                    ? totalReq > 0
+                      ? Math.round((m.requests / totalReq) * 100)
+                      : 0
+                    : totalTok > 0
+                      ? Math.round((m.totalTokens / totalTok) * 100)
+                      : 0
                   return (
-                    <div key={m.model} className="px-3.5 py-2.5 space-y-1">
+                    <div key={m.model} className="py-2.5 first:pt-0 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-mono text-caption font-medium text-primary truncate">
                             {m.model}
                           </span>
-                          <span className="px-1.5 py-px rounded-sm bg-subtle text-micro text-tertiary shrink-0">
+                          <span className="text-micro text-tertiary shrink-0">
                             {pricingSourceLabel(info.source)}
                           </span>
                         </div>
@@ -714,13 +768,23 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                           {formatCurrencyValue(m.estimatedCostUsd, currencyMode, usdRate)}
                         </span>
                       </div>
+                      <div className="h-1 rounded-full bg-subtle overflow-hidden">
+                        <div
+                          className="h-full bg-ink/70"
+                          style={{ width: `${Math.max(4, sharePct)}%` }}
+                        />
+                      </div>
                       <div className="flex items-center justify-between gap-2 text-micro text-tertiary tabular-nums">
                         <span>
-                          {m.requests} 次 · 入 {formatTokenCount(m.promptTokens)} / 出{' '}
-                          {formatTokenCount(m.completionTokens)}
+                          {m.requests} 次
+                          {m.totalTokens > 0
+                            ? ` · 入 ${formatTokenCount(m.promptTokens)} / 出 ${formatTokenCount(m.completionTokens)}`
+                            : ''}
                         </span>
                         <span>
-                          {formatTokenCount(m.totalTokens)} ({sharePct}%)
+                          {useRequestsFallback
+                            ? `${sharePct}%`
+                            : `${formatTokenCount(m.totalTokens)} (${sharePct}%)`}
                         </span>
                       </div>
                     </div>
@@ -729,34 +793,52 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               </div>
             </div>
 
-            <div className="rounded-xl border border-hairline bg-window p-3.5 space-y-3">
-              <div className="text-caption font-semibold text-secondary">按功能与使用入口</div>
-              <div className="space-y-2">
-                {(usage?.byCapability ?? []).slice(0, 7).map((c) => {
-                  const pct = totalTok > 0 ? Math.max(4, Math.round((c.totalTokens / totalTok) * 100)) : 0
-                  return (
-                    <div key={c.capability} className="space-y-1">
-                      <div className="flex items-center justify-between text-caption">
-                        <span className="text-primary">{formatCapabilityLabel(c.capability)}</span>
-                        <span className="text-tertiary tabular-nums">
-                          {c.requests} 次 · {formatTokenCount(c.totalTokens)}
-                        </span>
+            <div className="xl:col-span-4 px-6 py-4 flex flex-col justify-between gap-3">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-caption">
+                  <span className="font-semibold text-primary">按功能</span>
+                  <span className="text-micro text-tertiary tabular-nums">
+                    {useRequestsFallback ? '调用占比' : 'Token 占比'}
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  {(usage?.byCapability ?? []).slice(0, 6).map((c) => {
+                    const pct = useRequestsFallback
+                      ? totalReq > 0
+                        ? Math.max(4, Math.round((c.requests / totalReq) * 100))
+                        : 0
+                      : totalTok > 0
+                        ? Math.max(4, Math.round((c.totalTokens / totalTok) * 100))
+                        : 0
+                    return (
+                      <div key={c.capability} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-caption">
+                          <span className="text-primary truncate">
+                            {formatCapabilityLabel(c.capability)}
+                          </span>
+                          <span className="text-tertiary tabular-nums shrink-0">
+                            {c.requests} 次
+                            {c.totalTokens > 0
+                              ? ` · ${formatTokenCount(c.totalTokens)}`
+                              : ` · ${pct}%`}
+                          </span>
+                        </div>
+                        <div className="h-1 rounded-full bg-subtle overflow-hidden">
+                          <div
+                            className="h-full bg-ink/70"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-1.5 rounded-full bg-subtle overflow-hidden">
-                        <div className="h-full bg-ink/70" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  )
-                })}
+                    )
+                  })}
+                </div>
               </div>
               {(usage?.bySurface?.length ?? 0) > 0 && (
-                <div className="pt-2 border-t border-hairline flex flex-wrap gap-1.5">
+                <div className="pt-2.5 border-t border-hairline flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-tertiary tabular-nums">
                   {usage!.bySurface!.map((s) => (
-                    <span
-                      key={s.surface}
-                      className="px-2 py-0.5 rounded-full bg-subtle text-micro text-secondary tabular-nums"
-                    >
-                      {formatSurfaceLabel(s.surface)} · {s.requests} 次
+                    <span key={s.surface}>
+                      {formatSurfaceLabel(s.surface)} {s.requests} 次
                     </span>
                   ))}
                 </div>
@@ -764,21 +846,21 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border border-hairline bg-subtle/30 px-4 py-6 text-center text-caption text-tertiary">
-            近 {usageDays} 天暂无 AI 调用账本记录；开始对话或运行 AI 扩展后将自动记录真实消耗。
+          <div className="px-6 py-8 text-center text-caption text-tertiary">
+            近 {usageDays} 天暂无调用记录
           </div>
         )}
 
-        {/* Collapsible Recent Ledger Entries */}
+        {/* Flush Collapsible Ledger Entries */}
         {(usage?.recentEntries?.length ?? 0) > 0 && (
-          <div className="rounded-xl border border-hairline bg-window overflow-hidden">
+          <div className="border-t border-hairline">
             <button
               type="button"
               data-composite-row
               onClick={() => setRecentOpen((v) => !v)}
-              className="w-full px-3.5 py-2 flex items-center justify-between text-caption font-medium text-secondary hover:bg-subtle/50 transition-colors"
+              className="w-full px-6 py-2.5 flex items-center justify-between text-caption font-medium text-secondary hover:bg-subtle/40 transition-colors"
             >
-              <span>最近调用明细（{usage!.recentEntries!.length} 条）</span>
+              <span>最近调用明细（{usage!.recentEntries!.length}）</span>
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform ${recentOpen ? 'rotate-180' : ''}`}
                 strokeWidth={1.75}
@@ -796,9 +878,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   return (
                     <div
                       key={`${entry.ts}-${i}`}
-                      className="px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-micro tabular-nums"
+                      className="px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-micro tabular-nums hover:bg-subtle/30"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span
                           aria-hidden="true"
                           className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -811,7 +893,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                         </span>
                         <span className="font-mono text-secondary truncate">{entry.model}</span>
                       </div>
-                      <div className="flex items-center gap-2.5 text-tertiary shrink-0">
+                      <div className="flex items-center gap-3 text-tertiary shrink-0">
                         <span>
                           入 {entry.promptTokens} / 出 {entry.completionTokens}
                         </span>
@@ -829,20 +911,12 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
         )}
       </section>
 
-      {/* Section B: Interactive Token & Multi-Model Cost Calculator */}
-      <section className="mv-codex-stage rounded-xl p-5 space-y-4">
+      {/* Section B: Flat Edge-to-Edge Cost Calculator */}
+      <section className="px-6 py-5 border-b border-hairline space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <Calculator className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
-              <h2 className="text-headline font-semibold text-primary">Token 估算与多模型费用计算器</h2>
-            </div>
-            <p className="text-caption text-tertiary">
-              粘贴文本或直接载入笔记，实时估算上下文大小、多轮对话膨胀量及各模型单次/日/月费用对比
-            </p>
-          </div>
+          <h2 className="text-headline font-semibold text-primary">费用估算</h2>
           <div className="flex items-center gap-2">
-            <span className="text-micro text-tertiary">USD→CNY 汇率</span>
+            <span className="text-micro text-tertiary">USD→CNY</span>
             <input
               type="text"
               value={usdRateDraft}
@@ -853,11 +927,11 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left: Text Input & Simulation Parameters */}
-          <div className="lg:col-span-5 space-y-3">
+          <div className="lg:col-span-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span className="text-caption font-semibold text-secondary">输入样本文本</span>
+              <span className="text-caption font-medium text-secondary">样本文本</span>
               <div className="flex items-center gap-1">
                 <Button
                   size="xs"
@@ -868,12 +942,11 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                     setNotePickerOpen((v) => !v)
                   }}
                 >
-                  载入笔记计算
+                  载入笔记
                 </Button>
                 <Button
                   size="xs"
                   variant="plain"
-                  icon={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => setCalcText(SAMPLE_ESTIMATE_TEXT)}
                 >
                   示例
@@ -894,33 +967,23 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               rows={7}
               value={calcText}
               onChange={(e) => setCalcText(e.target.value)}
-              placeholder="在此粘贴任意笔记正文、代码、系统提示词或合同文档，即时计算 Token 与费用…"
-              className="w-full resize-none rounded-xl border border-separator bg-window px-3 py-2.5 text-caption text-primary placeholder:text-tertiary leading-relaxed focus:outline-none focus:border-accent/60 select-text mv-thin-scroll"
+              placeholder="粘贴文本、代码或提示词，实时估算 Token 与费用…"
+              className="w-full resize-none rounded-lg border border-separator bg-window px-3 py-2.5 text-caption text-primary placeholder:text-tertiary leading-relaxed focus:outline-none focus:border-accent/60 select-text mv-thin-scroll"
             />
 
-            {/* Live text stats bar */}
-            <div className="rounded-xl bg-subtle/50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-micro tabular-nums">
-              <div className="flex flex-wrap items-center gap-2 text-tertiary">
-                <span>{textStats.chars} 字符</span>
-                <span>·</span>
-                <span>{textStats.cjkChars} 中文</span>
-                <span>·</span>
-                <span>{textStats.latinWords} 英文词</span>
-                <span>·</span>
-                <span>{textStats.lines} 行</span>
-              </div>
-              <span className="font-semibold text-accent">
-                估算输入 {formatTokenCount(textStats.tokens)} tok
+            <div className="flex flex-wrap items-center justify-between gap-2 text-micro tabular-nums text-tertiary">
+              <span>
+                {textStats.chars} 字 · {textStats.cjkChars} 中文 · {textStats.lines} 行
+              </span>
+              <span className="font-semibold text-primary">
+                约 {formatTokenCount(textStats.tokens)} tok
               </span>
             </div>
 
-            {/* Scenario parameters */}
-            <div className="rounded-xl border border-hairline bg-window p-3 space-y-2.5">
+            <div className="pt-2 border-t border-hairline space-y-2.5">
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1">
-                  <label className="text-micro font-medium text-secondary block">
-                    单轮输出 Tokens
-                  </label>
+                  <label className="text-micro text-tertiary block">输出 Tokens</label>
                   <TextField
                     controlSize="sm"
                     value={outputPerTurn}
@@ -928,9 +991,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-micro font-medium text-secondary block">
-                    对话轮数
-                  </label>
+                  <label className="text-micro text-tertiary block">轮数</label>
                   <TextField
                     controlSize="sm"
                     value={calcTurns}
@@ -938,9 +999,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-micro font-medium text-secondary block">
-                    每天执行次数
-                  </label>
+                  <label className="text-micro text-tertiary block">每天次数</label>
                   <TextField
                     controlSize="sm"
                     value={dailyCalls}
@@ -948,62 +1007,56 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                   />
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-hairline text-micro text-tertiary tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-tertiary tabular-nums">
                 <span>
-                  {parsedTurns > 1
-                    ? `${parsedTurns} 轮累计：入 ${formatTokenCount(simulation.totalPromptTokens)} · 出 ${formatTokenCount(simulation.totalCompletionTokens)}`
-                    : `单轮总计：入 ${formatTokenCount(simulation.totalPromptTokens)} · 出 ${formatTokenCount(simulation.totalCompletionTokens)}`}
+                  入 {formatTokenCount(simulation.totalPromptTokens)} · 出{' '}
+                  {formatTokenCount(simulation.totalCompletionTokens)}
                 </span>
-                <span className="font-medium text-primary">
-                  峰值上下文 {formatTokenCount(simulation.peakContextTokens)} tok
+                <span className="text-primary font-medium">
+                  峰值 {formatTokenCount(simulation.peakContextTokens)} tok
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Right: Multi-Model Cost & Context Comparison Table */}
-          <div className="lg:col-span-7 rounded-xl border border-hairline bg-window overflow-hidden flex flex-col">
-            <div className="px-3.5 py-2 border-b border-hairline flex items-center justify-between gap-2 text-caption">
-              <span className="font-semibold text-secondary flex items-center gap-1.5">
-                <Gauge className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                <span>主流模型与已配档案费用对比</span>
-              </span>
+          {/* Right: Clean Hairline Model Cost Comparison Table */}
+          <div className="lg:col-span-8 rounded-lg border border-hairline bg-window overflow-hidden flex flex-col">
+            <div className="px-3.5 py-2 border-b border-hairline bg-subtle/40 flex items-center justify-between gap-2 text-caption">
+              <span className="font-medium text-secondary">模型费用对比</span>
               <span className="text-micro text-tertiary tabular-nums">
-                合计 {formatTokenCount(simulation.totalTokens)} tok / 次 · {parsedDailyCalls} 次/天
+                {formatTokenCount(simulation.totalTokens)} tok / 次 · {parsedDailyCalls} 次/天
               </span>
             </div>
             <div className="flex-1 min-h-0 overflow-x-auto mv-thin-scroll">
               <table className="w-full text-left border-collapse text-caption">
-                <thead className="sticky top-0 z-10 bg-chrome/90 backdrop-blur-sm">
-                  <tr className="border-b border-separator text-micro text-tertiary">
-                    <th className="py-2 px-3 font-medium">模型</th>
-                    <th className="py-2 px-2 font-medium text-right">窗口占用</th>
-                    <th className="py-2 px-2 font-medium text-right">单次费用</th>
-                    <th className="py-2 px-2 font-medium text-right">日预估</th>
-                    <th className="py-2 px-3 font-medium text-right">30天月费</th>
+                <thead>
+                  <tr className="border-b border-hairline text-micro text-tertiary">
+                    <th className="py-2 px-3.5 font-medium">模型</th>
+                    <th className="py-2 px-2.5 font-medium text-right">上下文</th>
+                    <th className="py-2 px-2.5 font-medium text-right">单次</th>
+                    <th className="py-2 px-2.5 font-medium text-right">日估</th>
+                    <th className="py-2 px-3.5 font-medium text-right">30 天</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hairline tabular-nums">
                   {comparisonRows.map((row) => (
                     <tr key={row.model} className="hover:bg-subtle/40 transition-colors">
-                      <td className="py-2 px-3">
+                      <td className="py-2 px-3.5">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-mono text-caption font-medium text-primary truncate">
                             {row.model}
                           </span>
                           {row.isConfiguredModel && (
-                            <span className="px-1.5 py-px rounded-sm bg-accent-soft text-accent text-micro shrink-0">
+                            <span className="px-1.5 py-px rounded-sm bg-subtle text-primary text-micro font-medium shrink-0">
                               已配
                             </span>
                           )}
                           {row.source === 'custom' && (
-                            <span className="px-1.5 py-px rounded-sm bg-subtle text-secondary text-micro shrink-0">
-                              自定义价
-                            </span>
+                            <span className="text-micro text-tertiary shrink-0">自定义</span>
                           )}
                         </div>
                       </td>
-                      <td className="py-2 px-2 text-right">
+                      <td className="py-2 px-2.5 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           <span className="w-10 h-1 rounded-full bg-subtle overflow-hidden shrink-0">
                             <span
@@ -1012,17 +1065,17 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                                   ? 'bg-danger'
                                   : row.ctxPct >= 75
                                     ? 'bg-warning'
-                                    : 'bg-accent'
+                                    : 'bg-ink/60'
                               }`}
                               style={{ width: `${Math.max(4, Math.min(100, row.ctxPct))}%` }}
                             />
                           </span>
                           <span
-                            className={`inline-flex items-center px-1.5 py-px rounded-sm text-micro ${
+                            className={`text-micro ${
                               row.overflow
-                                ? 'bg-danger-soft text-danger font-medium'
+                                ? 'text-danger font-medium'
                                 : row.ctxPct >= 75
-                                  ? 'bg-warning-soft text-warning font-medium'
+                                  ? 'text-warning font-medium'
                                   : 'text-tertiary'
                             }`}
                           >
@@ -1031,17 +1084,17 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                           </span>
                         </div>
                       </td>
-                      <td className="py-2 px-2 text-right text-secondary">
+                      <td className="py-2 px-2.5 text-right text-secondary">
                         {row.source === 'local'
-                          ? '本机免费'
+                          ? '免费'
                           : formatCurrencyValue(row.singleUsd, currencyMode, usdRate)}
                       </td>
-                      <td className="py-2 px-2 text-right text-secondary">
+                      <td className="py-2 px-2.5 text-right text-secondary">
                         {row.source === 'local'
                           ? '$0'
                           : formatCurrencyValue(row.dailyUsd, currencyMode, usdRate)}
                       </td>
-                      <td className="py-2 px-3 text-right font-medium text-primary">
+                      <td className="py-2 px-3.5 text-right font-medium text-primary">
                         {row.source === 'local'
                           ? '$0'
                           : formatCurrencyValue(row.monthlyUsd, currencyMode, usdRate)}
@@ -1055,57 +1108,50 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
         </div>
       </section>
 
-      {/* Section C: Custom Model Pricing Overrides */}
-      <section className="mv-codex-stage rounded-xl p-5 space-y-3">
+      {/* Section C: Flat Custom Model Pricing */}
+      <section className="px-6 py-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <Coins className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
-              <h2 className="text-footnote font-semibold text-primary">自定义模型单价配置（USD / 百万 Tokens）</h2>
-            </div>
-            <p className="text-micro text-tertiary">
-              中转站、私有部署或特殊折扣模型可在此覆盖内置参考价，保存后实时更新账本与计算器
-            </p>
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="text-footnote font-semibold text-primary">自定义单价</h2>
+            <span className="text-micro text-tertiary">USD / 百万 Tokens · 覆盖内置参考价</span>
           </div>
+          {quickPriceCandidates.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {quickPriceCandidates.map((m) => (
+                <Button
+                  key={m}
+                  size="xs"
+                  variant="plain"
+                  className="font-mono text-tertiary hover:text-primary"
+                  onClick={() => {
+                    const builtin = Object.entries(DEFAULT_AI_MODEL_PRICING).find(([k]) =>
+                      m.toLowerCase().includes(k.toLowerCase())
+                    )?.[1]
+                    const existing = customPricing?.[m]
+                    setPriceModelDraft(m)
+                    setPriceInDraft(String(existing?.inputPerMillion ?? builtin?.inputPerMillion ?? 0.5))
+                    setPriceOutDraft(String(existing?.outputPerMillion ?? builtin?.outputPerMillion ?? 2.0))
+                  }}
+                >
+                  + {m}
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {quickPriceCandidates.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-micro text-tertiary">快速填入已配/用过模型：</span>
-            {quickPriceCandidates.map((m) => (
-              <button
-                key={m}
-                type="button"
-                data-composite-row
-                onClick={() => {
-                  const builtin = Object.entries(DEFAULT_AI_MODEL_PRICING).find(([k]) =>
-                    m.toLowerCase().includes(k.toLowerCase())
-                  )?.[1]
-                  const existing = customPricing?.[m]
-                  setPriceModelDraft(m)
-                  setPriceInDraft(String(existing?.inputPerMillion ?? builtin?.inputPerMillion ?? 0.5))
-                  setPriceOutDraft(String(existing?.outputPerMillion ?? builtin?.outputPerMillion ?? 2.0))
-                }}
-                className="mv-codex-starter px-2 py-0.5 rounded-full text-micro text-secondary hover:text-primary font-mono"
-              >
-                + {m}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <form onSubmit={(e) => void handleSaveCustomPrice(e)} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+        <form onSubmit={(e) => void handleSaveCustomPrice(e)} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
           <div className="sm:col-span-5 space-y-1">
-            <label className="text-micro text-secondary block">模型名称或匹配前缀</label>
+            <label className="text-micro text-tertiary block">模型名称或前缀</label>
             <TextField
               controlSize="sm"
-              placeholder="例如 deepseek-chat 或 gpt-5"
+              placeholder="如 deepseek-chat / gpt-5"
               value={priceModelDraft}
               onChange={(e) => setPriceModelDraft(e.target.value)}
             />
           </div>
           <div className="sm:col-span-3 space-y-1">
-            <label className="text-micro text-secondary block">输入 $/1M Tokens</label>
+            <label className="text-micro text-tertiary block">输入 $/1M</label>
             <TextField
               controlSize="sm"
               placeholder="0.27"
@@ -1114,7 +1160,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             />
           </div>
           <div className="sm:col-span-3 space-y-1">
-            <label className="text-micro text-secondary block">输出 $/1M Tokens</label>
+            <label className="text-micro text-tertiary block">输出 $/1M</label>
             <TextField
               controlSize="sm"
               placeholder="1.10"
@@ -1136,11 +1182,11 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
         </form>
 
         {customPricingEntries.length > 0 && (
-          <div className="rounded-xl border border-hairline bg-window divide-y divide-hairline">
+          <div className="border-t border-hairline divide-y divide-hairline">
             {customPricingEntries.map(([modelKey, p]) => (
               <div
                 key={modelKey}
-                className="px-3.5 py-2 flex items-center justify-between gap-2 text-caption"
+                className="py-2 flex items-center justify-between gap-2 text-caption"
               >
                 <span className="font-mono font-medium text-primary truncate">{modelKey}</span>
                 <div className="flex items-center gap-3 shrink-0 tabular-nums">

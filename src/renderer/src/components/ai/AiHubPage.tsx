@@ -4,12 +4,8 @@ import {
   ArrowUp,
   ArrowUpRight,
   BookOpen,
-  Calculator,
   Check,
-  Coins,
   Copy,
-  Cpu,
-  Database,
   Download,
   ExternalLink,
   FileDown,
@@ -20,12 +16,10 @@ import {
   PinOff,
   Play,
   Plus,
-  Puzzle,
   RefreshCw,
+  Search,
   Settings2,
-  Sparkles,
-  Trash2,
-  Wand2
+  Trash2
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -551,24 +545,21 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 h-full w-full flex flex-col bg-window overflow-hidden">
-      {/* Unified Codex Top Chrome */}
+      {/* Clean Native Top Chrome */}
       <header
         data-scrolled={headerScrolled ? 'true' : undefined}
-        className={`mv-tabs mv-toolbar titlebar-drag shrink-0 h-10 px-4 border-b border-hairline bg-window flex items-center justify-between gap-3 ${
+        className={`mv-tabs mv-toolbar titlebar-drag shrink-0 h-11 px-5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${
           isMac ? 'mv-tabs-mac-collapsed' : ''
         }`}
       >
         <div className="titlebar-no-drag flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0">
-            <Sparkles className="w-4 h-4" strokeWidth={1.75} />
-          </div>
           <span className="text-headline font-semibold text-primary shrink-0">AI 中心</span>
           <button
             type="button"
             data-composite-row
             onClick={onOpenAiSettings}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-subtle/80 hover:bg-subtle text-caption text-secondary hover:text-primary transition-colors max-w-xs"
-            title="前往设置管理模型档案与 API Key"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-hairline bg-subtle/40 hover:bg-subtle text-caption text-secondary hover:text-primary transition-colors max-w-xs"
+            title="管理模型档案与 API Key"
           >
             <span
               aria-hidden="true"
@@ -576,7 +567,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 configured ? 'bg-success' : 'bg-warning'
               }`}
             />
-            <span className="truncate">{activeModelDisplay}</span>
+            <span className="truncate font-mono text-micro">{activeModelDisplay}</span>
           </button>
         </div>
 
@@ -587,9 +578,9 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             onChange={setTab}
             options={[
               { value: 'overview', label: '总览' },
-              { value: 'tokens', label: 'Token 与费用' },
-              { value: 'conversations', label: `对话管理 (${unifiedConversations.length})` },
-              { value: 'extensions', label: '扩展与引擎' }
+              { value: 'tokens', label: '用量与费用' },
+              { value: 'conversations', label: `对话 (${unifiedConversations.length})` },
+              { value: 'extensions', label: '扩展' }
             ]}
           />
         </div>
@@ -598,10 +589,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
           <Button
             size="xs"
             variant="secondary"
-            icon={<Wand2 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+            icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={onOpenAiBuilder}
           >
-            AI 造插件
+            造插件
           </Button>
           <Button
             size="xs"
@@ -609,37 +600,35 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={onOpenAiSettings}
           >
-            AI 设置
+            设置
           </Button>
         </div>
       </header>
 
-      {/* Main Content Stage on Studio Mat */}
-      <div className="flex-1 min-h-0 mv-codex-canvas flex flex-col overflow-hidden">
+      {/* Pure Native Full-Bleed Workspace */}
+      <div className="flex-1 min-h-0 bg-window flex flex-col overflow-hidden">
         {tab === 'overview' && (
           <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
-            <div className="max-w-6xl mx-auto p-6 space-y-5">
-              {/* 4 Overview KPI Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="w-full">
+              {/* Flush Hairline-Divided 4-Column KPI Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-hairline border-b border-hairline">
                 <button
                   type="button"
                   data-composite-row
                   onClick={() => setTab('tokens')}
-                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
+                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
                     <span>近 {usageDays} 天 Tokens</span>
-                    <span className="inline-flex items-center gap-1">
-                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                      <Coins className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                    </span>
+                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
                   </div>
-                  <div className="text-title font-semibold text-primary tabular-nums">
+                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
                     {formatTokenCount(usage?.totalTokens ?? 0)}
                   </div>
                   <div className="text-micro text-tertiary tabular-nums">
-                    入 {formatTokenCount(usage?.totalPromptTokens ?? 0)} · 出{' '}
-                    {formatTokenCount(usage?.totalCompletionTokens ?? 0)}
+                    {(usage?.totalTokens ?? 0) === 0 && (usage?.totalRequests ?? 0) > 0
+                      ? `${usage?.totalRequests ?? 0} 次调用`
+                      : `入 ${formatTokenCount(usage?.totalPromptTokens ?? 0)} · 出 ${formatTokenCount(usage?.totalCompletionTokens ?? 0)}`}
                   </div>
                 </button>
 
@@ -647,20 +636,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('tokens')}
-                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
+                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>预估累计费用</span>
-                    <span className="inline-flex items-center gap-1">
-                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                      <Calculator className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                    </span>
+                    <span>预估费用</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
                   </div>
-                  <div className="text-title font-semibold text-primary tabular-nums">
+                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
                     ${(usage?.estimatedCostUsd ?? 0).toFixed((usage?.estimatedCostUsd ?? 0) >= 1 ? 2 : 3)}
                   </div>
                   <div className="text-micro text-tertiary tabular-nums">
-                    约 ¥{((usage?.estimatedCostUsd ?? 0) * USD_TO_CNY_DEFAULT).toFixed(2)} · 点击打开计算器
+                    约 ¥{((usage?.estimatedCostUsd ?? 0) * USD_TO_CNY_DEFAULT).toFixed(2)}
                   </div>
                 </button>
 
@@ -668,20 +654,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('conversations')}
-                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
+                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>全平台 AI 对话</span>
-                    <span className="inline-flex items-center gap-1">
-                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                      <MessageSquare className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                    </span>
+                    <span>历史对话</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
                   </div>
-                  <div className="text-title font-semibold text-primary tabular-nums">
+                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
                     {unifiedConversations.length}
                   </div>
                   <div className="text-micro text-tertiary tabular-nums">
-                    笔记 {noteConversations.length} · 扩展/工坊{' '}
+                    笔记 {noteConversations.length} · 扩展{' '}
                     {unifiedConversations.length - noteConversations.length}
                   </div>
                 </button>
@@ -690,17 +673,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   type="button"
                   data-composite-row
                   onClick={() => setTab('extensions')}
-                  className="group mv-codex-stage mv-keyboard-focus cursor-pointer rounded-xl p-4 text-left hover:border-separator-strong hover:shadow-card-hover transition-[border-color,box-shadow,background-color] space-y-1.5"
+                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
                 >
                   <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>AI 扩展与知识库</span>
-                    <span className="inline-flex items-center gap-1">
-                      <ArrowUpRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                      <Puzzle className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                    </span>
+                    <span>已装扩展</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
                   </div>
-                  <div className="text-title font-semibold text-primary tabular-nums">
-                    {aiExtensions.length} 个扩展
+                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+                    {aiExtensions.length}
                   </div>
                   <div className="text-micro text-tertiary tabular-nums">
                     已索引 {indexStatus?.indexedNotes ?? 0} / {indexStatus?.totalNotes ?? 0} 篇笔记
@@ -708,7 +688,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 </button>
               </div>
 
-              {/* Codex Command Strip */}
+              {/* Clean Flush Command Bar */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault()
@@ -717,19 +697,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   setQuickPrompt('')
                   onAskMyNotes(q)
                 }}
-                className="mv-codex-composer rounded-xl px-4 py-3 flex flex-wrap items-center gap-2.5"
+                className="px-6 py-3 border-b border-hairline bg-subtle/20 flex flex-wrap items-center gap-2.5"
               >
-                <Sparkles className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
+                <Search className="w-4 h-4 text-tertiary shrink-0" strokeWidth={1.75} />
                 <input
                   type="text"
                   value={quickPrompt}
                   onChange={(e) => setQuickPrompt(e.target.value)}
                   placeholder={
                     configured
-                      ? '直接向全部未加密笔记提问，或让 AI 检索归纳结论…'
-                      : '请先在「AI 设置」连接云端模型或本机 Ollama…'
+                      ? '输入问题检索全部未加密笔记…'
+                      : '请先在「设置」中配置模型…'
                   }
-                  aria-label="在 AI 中心提问"
+                  aria-label="向笔记提问"
                   className="min-w-48 flex-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -751,19 +731,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                       <Button size="xs" variant="plain" onClick={onAiWeeklyReport}>
                         七日周报
                       </Button>
-                      <Button
-                        size="xs"
-                        variant="secondary"
-                        icon={<Calculator className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => setTab('tokens')}
-                      >
-                        Token 计算器
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="plain"
-                        onClick={onOpenAiSidebar}
-                      >
+                      <Button size="xs" variant="plain" onClick={onOpenAiSidebar}>
                         自由对话
                       </Button>
                     </>
@@ -771,27 +739,22 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 </div>
               </form>
 
-              {/* Lower Overview Grid: Cross-Surface Conversations | Usage Snapshot & AI Extensions */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-6 mv-codex-stage rounded-xl p-4 flex flex-col space-y-3">
+              {/* Lower Overview Hairline Split */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
+                <div className="lg:col-span-6 px-6 py-4 flex flex-col space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-footnote font-semibold text-primary">最近 AI 对话</span>
+                    <span className="text-footnote font-semibold text-primary">最近对话</span>
                     <Button
                       size="xs"
-                      variant="link"
+                      variant="plain"
                       onClick={() => setTab('conversations')}
                     >
-                      管理全部 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
+                      全部 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
                     </Button>
                   </div>
 
                   {unifiedConversations.length === 0 ? (
-                    <EmptyState
-                      compact
-                      icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
-                      title="暂无保存的 AI 对话"
-                      description="在笔记侧栏、AI 扩展或工坊对话后会自动汇总到这里"
-                    />
+                    <div className="py-8 text-center text-caption text-tertiary">暂无对话记录</div>
                   ) : (
                     <div className="divide-y divide-hairline">
                       {unifiedConversations.slice(0, 6).map((c) => (
@@ -808,17 +771,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             e.stopPropagation()
                             setConvCtxMenu({ item: c, point: { x: e.clientX, y: e.clientY } })
                           }}
-                          className="w-full py-2 px-1.5 rounded-lg hover:bg-subtle/60 transition-colors text-left flex items-center justify-between gap-2"
+                          className="w-full py-2.5 px-1 hover:bg-subtle/40 transition-colors text-left flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex items-center gap-1.5 min-w-0">
                               {c.pinned && (
-                                <Pin className="w-3 h-3 text-accent shrink-0" strokeWidth={2} />
+                                <Pin className="w-3 h-3 text-secondary shrink-0" strokeWidth={2} />
                               )}
                               <span className="text-caption font-medium text-primary truncate">
                                 {c.title}
                               </span>
-                              <span className="px-1.5 py-px rounded-sm bg-subtle text-micro text-tertiary shrink-0">
+                              <span className="text-micro text-tertiary shrink-0">
                                 {c.badge}
                               </span>
                             </div>
@@ -835,33 +798,37 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   )}
                 </div>
 
-                <div className="lg:col-span-6 space-y-4">
-                  {/* Mini Token Trend Preview */}
-                  <div className="mv-codex-stage rounded-xl p-4 space-y-3">
+                <div className="lg:col-span-6 divide-y divide-hairline">
+                  {/* Mini Trend */}
+                  <div className="px-6 py-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-footnote font-semibold text-primary">Token 趋势速览</span>
-                      <Button size="xs" variant="link" onClick={() => setTab('tokens')}>
-                        详细报表与计算 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
+                      <span className="text-footnote font-semibold text-primary">近期趋势</span>
+                      <Button size="xs" variant="plain" onClick={() => setTab('tokens')}>
+                        账本与估算 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
                       </Button>
                     </div>
                     {dailyMiniSeries.length > 0 ? (
                       <div className="space-y-1.5">
                         <div
                           onMouseLeave={() => setHoveredMiniDay(null)}
-                          className="h-20 flex items-end gap-1.5"
+                          className="h-24 flex items-end justify-around gap-2 border-b border-hairline pb-1"
                         >
                           {dailyMiniSeries.map((d) => {
-                            const hPct = Math.max(10, Math.round((d.totalTokens / maxDailyMini) * 100))
+                            const useReq = (usage?.totalTokens ?? 0) === 0 && (usage?.totalRequests ?? 0) > 0
+                            const maxReq = Math.max(1, ...dailyMiniSeries.map((x) => x.requests))
+                            const val = useReq ? d.requests : d.totalTokens
+                            const maxV = useReq ? maxReq : maxDailyMini
+                            const hPct = val > 0 ? Math.max(14, Math.round((val / maxV) * 100)) : 6
                             const isHovered = hoveredMiniDay?.date === d.date
                             return (
                               <div
                                 key={d.date}
                                 onMouseEnter={() => setHoveredMiniDay(d)}
-                                className="flex-1 h-full flex flex-col justify-end cursor-default"
+                                className="flex-1 h-full flex flex-col justify-end items-center cursor-default"
                               >
                                 <div
-                                  className={`w-full rounded-t-sm transition-colors ${
-                                    isHovered ? 'bg-accent' : 'bg-accent/70'
+                                  className={`w-full max-w-10 rounded-t-sm transition-colors ${
+                                    isHovered ? 'bg-ink' : 'bg-ink/70'
                                   }`}
                                   style={{ height: `${hPct}%` }}
                                 />
@@ -872,43 +839,40 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         <div className="flex items-center justify-between text-micro text-tertiary tabular-nums min-h-4">
                           {hoveredMiniDay ? (
                             <span className="text-primary font-medium truncate">
-                              {hoveredMiniDay.date} · {hoveredMiniDay.requests} 次 ·{' '}
-                              {formatTokenCount(hoveredMiniDay.totalTokens)} tok · $
-                              {hoveredMiniDay.estimatedCostUsd.toFixed(
-                                hoveredMiniDay.estimatedCostUsd >= 0.01 ? 2 : 4
-                              )}
+                              {hoveredMiniDay.date} · {hoveredMiniDay.requests} 次
+                              {hoveredMiniDay.totalTokens > 0
+                                ? ` · ${formatTokenCount(hoveredMiniDay.totalTokens)} tok`
+                                : ''}
                             </span>
                           ) : (
                             <>
-                              <span>共 {usage?.totalRequests ?? 0} 次请求</span>
-                              <span>
-                                合计 {formatTokenCount(usage?.totalTokens ?? 0)} tokens
-                              </span>
+                              <span>{usage?.totalRequests ?? 0} 次调用</span>
+                              <span>{formatTokenCount(usage?.totalTokens ?? 0)} tokens</span>
                             </>
                           )}
                         </div>
                       </div>
                     ) : (
                       <div className="py-4 text-center text-caption text-tertiary">
-                        暂无真实调用数据，可点击「Token 计算器」提前测算各模型费用
+                        暂无调用记录
                       </div>
                     )}
                   </div>
 
-                  {/* Quick AI Extensions Launcher */}
-                  <div className="mv-codex-stage rounded-xl p-4 space-y-3">
+                  {/* Installed Tools */}
+                  <div className="px-6 py-4 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-footnote font-semibold text-primary">AI 扩展与本地工具</span>
-                      <Button size="xs" variant="link" onClick={onOpenAiBuilder}>
-                        去 AI 造插件 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
+                      <span className="text-footnote font-semibold text-primary">已装工具</span>
+                      <Button size="xs" variant="plain" onClick={onOpenAiBuilder}>
+                        新建 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
                       </Button>
                     </div>
                     {aiExtensions.length === 0 ? (
                       <div className="py-3 text-center text-caption text-tertiary">
-                        暂无自定义 AI 扩展，用自然语言对话即可 1 分钟生成一个
+                        暂无自定义工具
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-2 gap-1.5">
                         {aiExtensions.slice(0, 6).map((rec) => (
                           <button
                             key={rec.manifest.id}
@@ -920,23 +884,16 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                               e.stopPropagation()
                               setExtCtxMenu({ rec, point: { x: e.clientX, y: e.clientY } })
                             }}
-                            className="mv-codex-starter rounded-xl px-3 py-2 flex items-center gap-2 text-left"
+                            className="rounded-lg border border-hairline hover:bg-subtle/50 transition-colors px-2.5 py-2 flex items-center gap-2 text-left"
                           >
-                            <div className="w-7 h-7 rounded-lg bg-window border border-hairline flex items-center justify-center shrink-0">
-                              <PluginIcon
-                                icon={rec.manifest.icon}
-                                className="w-3.5 h-3.5"
-                                colored={false}
-                              />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-caption font-medium text-primary truncate">
-                                {rec.manifest.name}
-                              </div>
-                              <div className="text-micro text-tertiary truncate">
-                                {rec.manifest.kind === 'ai-tool' ? 'AI 扩展' : '本地工具'}
-                              </div>
-                            </div>
+                            <PluginIcon
+                              icon={rec.manifest.icon}
+                              className="w-3.5 h-3.5 text-secondary shrink-0"
+                              colored={false}
+                            />
+                            <span className="text-caption font-medium text-primary truncate flex-1">
+                              {rec.manifest.name}
+                            </span>
                           </button>
                         ))}
                       </div>
@@ -950,25 +907,23 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
         {tab === 'tokens' && (
           <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
-            <div className="max-w-6xl mx-auto p-6">
-              <AiTokenCalculatorTab
-                aiConfig={aiConfig}
-                usage={usage}
-                usageDays={usageDays}
-                loadingUsage={loadingUsage}
-                onUsageDaysChange={setUsageDays}
-                onRefreshUsage={() => void loadUsage(usageDays)}
-                onConfigUpdated={setAiConfig}
-                onToast={onToast}
-              />
-            </div>
+            <AiTokenCalculatorTab
+              aiConfig={aiConfig}
+              usage={usage}
+              usageDays={usageDays}
+              loadingUsage={loadingUsage}
+              onUsageDaysChange={setUsageDays}
+              onRefreshUsage={() => void loadUsage(usageDays)}
+              onConfigUpdated={setAiConfig}
+              onToast={onToast}
+            />
           </div>
         )}
 
         {tab === 'conversations' && (
-          <div className="flex-1 min-h-0 flex overflow-hidden p-4 gap-3 max-w-6xl w-full mx-auto">
+          <div className="flex-1 min-h-0 flex overflow-hidden divide-x divide-hairline w-full">
             {/* Left Cross-Surface Conversations List */}
-            <aside className="mv-codex-stage w-64 shrink-0 rounded-xl flex flex-col overflow-hidden select-none">
+            <aside className="w-64 shrink-0 bg-sidebar/30 flex flex-col overflow-hidden select-none">
               <div className="shrink-0 p-2.5 border-b border-hairline space-y-2">
                 <SegmentedControl<ConvSourceFilter>
                   size="sm"
@@ -1068,28 +1023,28 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             </aside>
 
             {/* Right Conversation Transcript Preview */}
-            <div className="mv-codex-stage flex-1 min-h-0 rounded-xl flex flex-col overflow-hidden">
+            <div className="flex-1 min-h-0 bg-window flex flex-col overflow-hidden">
               {!selectedConv ? (
                 <div className="flex-1 flex items-center justify-center p-6">
                   <EmptyState
-                    icon={<MessageSquare className="w-6 h-6" strokeWidth={1.75} />}
+                    icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
                     title="选择左侧对话查看详情"
-                    description="可跨笔记、AI 扩展和造插件工坊统一检索、导出或一键续聊"
+                    description="支持按来源检索、导出 Markdown 或直接续聊"
                   />
                 </div>
               ) : (
                 <>
-                  <div className="shrink-0 px-4 py-2.5 border-b border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
+                  <div className="shrink-0 px-5 py-2.5 border-b border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="text-footnote font-semibold text-primary truncate">
                           {selectedConv.title}
                         </span>
-                        <span className="px-2 py-0.5 rounded-full bg-subtle text-micro text-secondary shrink-0">
+                        <span className="text-micro text-tertiary shrink-0">
                           {selectedConv.badge}
                         </span>
                         {selectedConv.model && (
-                          <span className="px-1.5 py-px rounded-sm bg-accent-soft text-accent text-micro font-mono shrink-0">
+                          <span className="text-micro font-mono text-secondary shrink-0">
                             {selectedConv.model}
                           </span>
                         )}
@@ -1205,38 +1160,29 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
         {tab === 'extensions' && (
           <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
-            <div className="max-w-6xl mx-auto p-6 space-y-5">
-              {/* Installed AI Extensions */}
-              <section className="mv-codex-stage rounded-xl p-5 space-y-4">
+            <div className="w-full divide-y divide-hairline">
+              {/* Installed Extensions */}
+              <section className="px-6 py-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <Puzzle className="w-4 h-4 text-accent" strokeWidth={1.75} />
-                      <h2 className="text-headline font-semibold text-primary">AI 扩展生态 ({aiExtensions.length})</h2>
-                    </div>
-                    <p className="text-caption text-tertiary">
-                      管理已生成的本地交互工具与 AI 助手扩展，支持一键打开、导出分享或继续对话改造
-                    </p>
-                  </div>
+                  <h2 className="text-headline font-semibold text-primary">
+                    已装扩展 ({aiExtensions.length})
+                  </h2>
                   <Button
                     size="sm"
                     variant="primary"
                     icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
                     onClick={onOpenAiBuilder}
                   >
-                    AI 对话新建扩展
+                    新建工具
                   </Button>
                 </div>
 
                 {aiExtensions.length === 0 ? (
-                  <EmptyState
-                    compact
-                    icon={<Wand2 className="w-6 h-6" strokeWidth={1.75} />}
-                    title="尚未安装 AI 扩展"
-                    description="进入「AI 造插件工坊」，用一句话即可做出专属工具或 AI 工作流扩展"
-                  />
+                  <div className="py-8 text-center text-caption text-tertiary">
+                    尚未安装自定义扩展
+                  </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                     {aiExtensions.map((rec) => (
                       <div
                         key={rec.manifest.id}
@@ -1245,19 +1191,21 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                           e.stopPropagation()
                           setExtCtxMenu({ rec, point: { x: e.clientX, y: e.clientY } })
                         }}
-                        className="rounded-xl border border-hairline bg-window p-3.5 flex flex-col justify-between gap-3"
+                        className="rounded-lg border border-hairline bg-window p-3.5 flex flex-col justify-between gap-3 hover:border-separator transition-colors"
                       >
                         <div className="flex items-start gap-2.5 min-w-0">
-                          <div className="w-8 h-8 rounded-lg bg-subtle/80 flex items-center justify-center shrink-0">
-                            <PluginIcon icon={rec.manifest.icon} className="w-4 h-4 text-accent" />
-                          </div>
+                          <PluginIcon
+                            icon={rec.manifest.icon}
+                            className="w-4 h-4 text-secondary shrink-0 mt-0.5"
+                            colored={false}
+                          />
                           <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
+                            <div className="flex items-center justify-between gap-1.5 min-w-0">
                               <span className="text-footnote font-semibold text-primary truncate">
                                 {rec.manifest.name}
                               </span>
-                              <span className="px-1.5 py-px rounded-sm bg-accent-soft text-accent text-micro shrink-0">
-                                {rec.manifest.kind === 'ai-tool' ? 'AI 扩展' : '本地工具'}
+                              <span className="text-micro text-tertiary shrink-0">
+                                {rec.manifest.kind === 'ai-tool' ? '提示词' : '本地'}
                               </span>
                             </div>
                             <p className="text-caption text-tertiary line-clamp-2 leading-snug">
@@ -1296,27 +1244,24 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                 )}
               </section>
 
-              {/* Models & Routing + Semantic Knowledge Index & Privacy */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <section className="mv-codex-stage rounded-xl p-5 space-y-3">
+              {/* Models & Routing + Knowledge Index & Privacy */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
+                <section className="px-6 py-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Cpu className="w-4 h-4 text-accent" strokeWidth={1.75} />
-                      <h2 className="text-footnote font-semibold text-primary">模型档案与 5 档智能路由</h2>
-                    </div>
+                    <h2 className="text-footnote font-semibold text-primary">模型与路由</h2>
                     <Button size="xs" variant="secondary" onClick={onOpenAiSettings}>
                       管理档案
                     </Button>
                   </div>
 
-                  <div className="divide-y divide-hairline rounded-xl border border-hairline bg-window">
+                  <div className="divide-y divide-hairline border-y border-hairline">
                     {(aiConfig?.profiles ?? []).length === 0 ? (
-                      <div className="p-3 text-caption text-tertiary">尚未添加模型档案</div>
+                      <div className="py-3 text-caption text-tertiary">尚未添加模型档案</div>
                     ) : (
                       (aiConfig?.profiles ?? []).map((p) => (
                         <div
                           key={p.id}
-                          className="px-3.5 py-2 flex items-center justify-between gap-2 text-caption"
+                          className="py-2 flex items-center justify-between gap-2 text-caption"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span
@@ -1329,8 +1274,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             <span className="font-mono text-tertiary truncate">{p.model}</span>
                           </div>
                           {p.id === aiConfig?.activeProfileId && (
-                            <span className="px-1.5 py-px rounded-sm bg-success-soft text-success text-micro shrink-0">
-                              当前主力
+                            <span className="text-micro text-success font-medium shrink-0">
+                              默认
                             </span>
                           )}
                         </div>
@@ -1338,7 +1283,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5 pt-1">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-micro text-tertiary">
                     {TIER_META.map((tm) => {
                       const routed = aiConfig?.routing?.[tm.tier]
                       const prof = routed
@@ -1347,23 +1292,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                       const modelLabel =
                         routed?.model || prof?.model || (tm.tier === 'main' ? aiConfig?.model : '')
                       return (
-                        <span
-                          key={tm.tier}
-                          className="px-2 py-1 rounded-lg bg-subtle/60 text-micro text-secondary"
-                        >
-                          {tm.label}：{modelLabel || '跟随主力'}
+                        <span key={tm.tier}>
+                          {tm.label}：<span className="text-secondary font-mono">{modelLabel || '默认'}</span>
                         </span>
                       )
                     })}
                   </div>
                 </section>
 
-                <section className="mv-codex-stage rounded-xl p-5 space-y-3">
+                <section className="px-6 py-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Database className="w-4 h-4 text-accent" strokeWidth={1.75} />
-                      <h2 className="text-footnote font-semibold text-primary">知识库索引与隐私护栏</h2>
-                    </div>
+                    <h2 className="text-footnote font-semibold text-primary">索引与隐私</h2>
                     {indexStatus && (
                       <div className="flex items-center gap-1">
                         {indexStatus.state === 'indexing' ? (
@@ -1403,11 +1342,11 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   </div>
 
                   {indexStatus && (
-                    <div className="rounded-xl border border-hairline bg-window px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-caption">
+                    <div className="py-2 border-y border-hairline flex flex-wrap items-center justify-between gap-2 text-caption">
                       <div className="flex items-center gap-2">
-                        <BookOpen className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+                        <BookOpen className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                         <span className="text-primary tabular-nums">
-                          已收录 {indexStatus.indexedNotes} / {indexStatus.totalNotes} 篇笔记（
+                          已索引 {indexStatus.indexedNotes} / {indexStatus.totalNotes} 篇（
                           {indexStatus.totalChunks} 分块）
                         </span>
                       </div>
@@ -1524,8 +1463,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               onSelect={() => onOpenPlugin(extCtxMenu.rec.manifest.id)}
             />
             <MenuItem
-              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="去 AI 造插件工坊"
+              icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="在造插件中编辑"
               onSelect={onOpenAiBuilder}
             />
             {onExportPlugin && (

@@ -414,5 +414,48 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
     expect(builderSrc).toContain('previewExpanded')
     expect(builderSrc).toContain('handleRepairRuntimeErrors')
     expect(builderSrc).toContain('mergedSystemPrompt')
+    expect(builderSrc).toContain('useStickyChatScroll')
+
+    const componentsCss = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/styles/components.css'),
+      'utf8'
+    )
+    expect(componentsCss).toMatch(/\.mv-ai-scroll-pane\s*\{[^}]*overflow-anchor:\s*none;/)
+
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-stats')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-code-block')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-pill-group')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-callout')
+
+    const offlineModalSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/OfflineAppPluginModal.tsx'),
+      'utf8'
+    )
+    expect(offlineModalSrc).not.toContain('?theme=${theme}')
+    expect(offlineModalSrc).toContain('lastLoadedSourceRef')
+    expect(builderSrc).not.toMatch(/useEffect\(\(\)\s*=>\s*\{[\s\S]*?stageOfflineAppPreview[\s\S]*?\[draft\?\.extensionKind,\s*draft\?\.htmlSource,\s*iframeRefreshKey,\s*theme\]/)
+
+    const bridgeSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/hooks/useOfflineAppBridge.ts'),
+      'utf8'
+    )
+    expect(bridgeSrc).toContain('activeAiHandlesRef')
+    expect(bridgeSrc).toContain('coalesceConsent')
+
+    const assistantSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/AiAssistantPanel.tsx'),
+      'utf8'
+    )
+    expect(assistantSrc).toContain('mv-codex-stop-btn')
+    expect(assistantSrc).toContain('expandedTraceIds')
+    expect(assistantSrc).not.toContain('助手查阅与准备')
+    expect(assistantSrc).toContain('wideStudioPresence.present')
+
+    const runnerSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/AiToolPluginRunnerModal.tsx'),
+      'utf8'
+    )
+    expect(runnerSrc).toContain('mv-codex-stop-btn')
+    expect(runnerSrc).toContain('${open}:${plugin?.id ?? \'\'}:${activeThreadId}:${splitMode}:${outputView}')
   })
 })

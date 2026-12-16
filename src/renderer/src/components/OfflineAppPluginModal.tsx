@@ -49,14 +49,23 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
   const [loading, setLoading] = useState(true)
   const [reloadSeq, setReloadSeq] = useState(0)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const lastLoadedSourceRef = useRef<{ pluginId: string; source: string } | null>(null)
+  const initialThemeRef = useRef<'light' | 'dark'>('light')
 
-  const checkHtml = useCallback(async () => {
+  const checkHtml = useCallback(async (forceReload = false) => {
     if (!plugin?.id) return
-    setLoading(true)
+    const prev = lastLoadedSourceRef.current
+    const isInitialLoad = !prev || prev.pluginId !== plugin.id
+    if (isInitialLoad) setLoading(true)
     try {
-      const src = await window.api.readAiHtmlAppSource(plugin.id)
-      setHasHtml(Boolean(src?.trim()))
-      setReloadSeq((n) => n + 1)
+      const src = (await window.api.readAiHtmlAppSource(plugin.id)) ?? ''
+      const hasContent = Boolean(src.trim())
+      setHasHtml(hasContent)
+      const changed = isInitialLoad || prev.source !== src
+      lastLoadedSourceRef.current = { pluginId: plugin.id, source: src }
+      if (forceReload || changed) {
+        setReloadSeq((n) => n + 1)
+      }
     } catch {
       setHasHtml(false)
     } finally {
@@ -65,10 +74,13 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
   }, [plugin?.id])
 
   useEffect(() => {
-    if (!open || !plugin?.id) return
-    void checkHtml()
+    if (!open || !plugin?.id) {
+      lastLoadedSourceRef.current = null
+      return
+    }
+    void checkHtml(false)
     const offChanged = window.api?.onPluginsChanged?.(() => {
-      void checkHtml()
+      void checkHtml(false)
     })
     return () => {
       offChanged?.()
@@ -117,9 +129,15 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
     onToast
   })
 
+  const [frameTheme, setFrameTheme] = useState<'light' | 'dark'>(theme)
+  initialThemeRef.current = theme
+  useEffect(() => {
+    setFrameTheme(initialThemeRef.current)
+  }, [plugin?.id, reloadSeq])
+
   if (!open || !plugin) return null
 
-  const frameUrl = `mv-offline-app://installed/${encodeURIComponent(plugin.id)}?theme=${theme}&v=${reloadSeq}`
+  const frameUrl = `mv-offline-app://installed/${encodeURIComponent(plugin.id)}?theme=${frameTheme}&v=${reloadSeq}`
 
   return (
     <PluginSheet

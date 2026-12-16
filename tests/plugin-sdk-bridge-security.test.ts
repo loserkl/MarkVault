@@ -39,6 +39,7 @@ describe('Plugin SDK v2 Security Boundaries & Bridge Hardening', () => {
     expect(isSensitiveRootDir(home)).toBe(true)
     expect(isSensitiveRootDir(path.join(home, '.ssh'))).toBe(true)
     expect(isSensitiveRootDir(path.join(home, '.aws'))).toBe(true)
+    expect(isSensitiveRootDir(path.join(home, 'Library'))).toBe(true)
     expect(isSensitiveRootDir(path.join(home, 'Library', 'Keychains'))).toBe(true)
 
     const homePick = bridge.folders.registerScope(1, 'ext.demo', home)
@@ -187,5 +188,25 @@ describe('Plugin SDK v2 Security Boundaries & Bridge Hardening', () => {
     expect(AI_EXTENSION_BUILDER_SYSTEM_PROMPT).toContain('MarkVault.captureRegion()')
     expect(AI_EXTENSION_BUILDER_SYSTEM_PROMPT).toContain('MarkVault.ocrImage(')
     expect(AI_EXTENSION_BUILDER_SYSTEM_PROMPT).toContain('MarkVault.folder.pick()')
+  })
+
+  it('prevents internal symlink cycles and duplicate file hits during folder search', async () => {
+    const work = makeTempDir('mv-cycle-')
+    fs.mkdirSync(path.join(work, 'sub'))
+    fs.writeFileSync(path.join(work, 'sub', 'readme.md'), '# hello world\n')
+    try {
+      await fsp.symlink(work, path.join(work, 'sub', 'loop'))
+      await fsp.symlink(path.join(work, 'sub', 'readme.md'), path.join(work, 'alias.md'))
+    } catch {
+      return
+    }
+
+    const bridge = new PluginSdkBridgeService()
+    const picked = bridge.folders.registerScope(31, 'ext.cycle', work)
+    expect(picked.ok).toBe(true)
+
+    const res = await bridge.folders.searchFolder(31, 'ext.cycle', picked.scopeId!, { mode: 'name' })
+    expect(res.ok).toBe(true)
+    expect(res.items.map((i) => i.relativePath)).toEqual(['sub/readme.md'])
   })
 })

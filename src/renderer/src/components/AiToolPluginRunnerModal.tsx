@@ -34,6 +34,7 @@ import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { renderAiPluginPrompt } from '@shared/ai/aiPluginRuntime'
 import { estimateTokens, formatTokenCount } from '@shared/ai/tokens'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../services/ai/aiClient'
+import { useStickyChatScroll } from '../hooks/useStickyChatScroll'
 import {
   buildPluginApiMessages,
   createThreadId,
@@ -218,8 +219,18 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
   const pendingDeltaRef = useRef<{ output: string; reasoning: string } | null>(null)
   const lastPluginIdRef = useRef<string | null>(null)
   const outputScrollRef = useRef<HTMLDivElement | null>(null)
-  const isNearBottomRef = useRef(true)
-  const [showScrollBottom, setShowScrollBottom] = useState(false)
+  const outputContentRef = useRef<HTMLDivElement | null>(null)
+  const {
+    showScrollBottom,
+    handleScroll: handleOutputScroll,
+    snapToBottom: snapOutputToBottom,
+    stickRef: isNearBottomRef
+  } = useStickyChatScroll({
+    scrollRef: outputScrollRef,
+    contentRef: outputContentRef,
+    active: running,
+    viewportKey: `${open}:${plugin?.id ?? ''}:${activeThreadId}:${splitMode}:${outputView}`
+  })
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const reasoningStartRef = useRef<number | null>(null)
   const pasteShortcut = formatShortcut('Mod+V')
@@ -331,31 +342,15 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
     return () => window.clearInterval(timer)
   }, [running, hasStreamingReasoning])
 
-  // Scroll output timeline smoothly only while following bottom
+  // Keep output timeline pinned smoothly only while user is following bottom
   useEffect(() => {
     if (!isNearBottomRef.current) return
-    outputScrollRef.current?.scrollTo({
-      top: outputScrollRef.current.scrollHeight,
-      behavior: running ? 'auto' : 'smooth'
-    })
-  }, [turns.length, streamingOutput, streamingReasoning, running])
-
-  const handleOutputScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-    isNearBottomRef.current = near
-    const shouldShow = !near && el.scrollHeight > el.clientHeight + 96
-    setShowScrollBottom((prev) => (prev === shouldShow ? prev : shouldShow))
-  }, [])
+    snapOutputToBottom(false)
+  }, [isNearBottomRef, snapOutputToBottom, turns.length])
 
   const handleScrollOutputToBottom = useCallback(() => {
-    isNearBottomRef.current = true
-    setShowScrollBottom(false)
-    outputScrollRef.current?.scrollTo({
-      top: outputScrollRef.current.scrollHeight,
-      behavior: 'smooth'
-    })
-  }, [])
+    snapOutputToBottom(true)
+  }, [snapOutputToBottom])
 
   // Fetch unlocked notes for `@ 引用笔记` Popover
   useEffect(() => {
@@ -1474,9 +1469,9 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
               <div className="h-full flex flex-col min-h-0 mv-codex-canvas p-3">
                 <div className="mv-codex-stage flex-1 min-h-0 flex flex-col rounded-xl overflow-hidden">
                   {/* Codex Stage Output Header */}
-                  <div className="shrink-0 px-4 py-2 border-b border-hairline bg-window flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-caption font-semibold text-primary truncate max-w-xs">
+                  <div className="shrink-0 h-11 px-3.5 border-b border-hairline bg-window flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-caption font-semibold text-primary truncate">
                         {turns.length > 0 ? activeThreadTitle : 'AI 对话结果'}
                       </span>
                       {roundCount > 0 && (
@@ -1484,26 +1479,25 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                           {roundCount} 轮
                         </span>
                       )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
                       <SegmentedControl<'preview' | 'raw'>
                         size="sm"
                         value={outputView}
                         onChange={setOutputView}
                         options={[
-                          { value: 'preview', label: '排版预览' },
+                          { value: 'preview', label: '排版' },
                           { value: 'raw', label: '源码' }
                         ]}
                       />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Button
+                      <IconButton
                         size="xs"
-                        variant="plain"
+                        label="重新运行"
                         disabled={turns.length === 0 || running}
-                        icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                         onClick={() => void handleRun({ rerun: true })}
                       >
-                        重跑
-                      </Button>
+                        <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                       <Button
                         size="xs"
                         variant="secondary"
@@ -1519,11 +1513,10 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                       >
                         {copiedId === 'latest' ? '已复制' : '复制'}
                       </Button>
-                      <Button
+                      <IconButton
                         size="xs"
-                        variant="plain"
+                        label="导出 Markdown (.md)"
                         disabled={turns.length === 0}
-                        icon={<FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
                         onClick={() => {
                           const md = formatPluginConversationMarkdown(
                             plugin.name,
@@ -1534,10 +1527,9 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                           downloadMarkdownFile(`${safeName}.md`, md)
                           onToast?.('已导出对话 Markdown 文档', 'success')
                         }}
-                        title="将本轮完整对话导出为 .md 文件"
                       >
-                        导出 .md
-                      </Button>
+                        <FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                       {hasActiveNote && onInsertToNote && (
                         <Button
                           size="xs"
@@ -1553,11 +1545,10 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                         </Button>
                       )}
                       {canCreateNote && onCreateNoteWithText && (
-                        <Button
+                        <IconButton
                           size="xs"
-                          variant="plain"
+                          label="另存为新笔记"
                           disabled={turns.length === 0 && !latestAssistantOutput.trim()}
-                          icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                           onClick={() => {
                             const contentToSave =
                               roundCount > 1
@@ -1574,8 +1565,8 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                             onToast?.('已另存为新笔记', 'success')
                           }}
                         >
-                          存为新笔记
-                        </Button>
+                          <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </IconButton>
                       )}
                     </div>
                   </div>
@@ -1584,8 +1575,9 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                   <div
                     ref={outputScrollRef}
                     onScroll={handleOutputScroll}
-                    className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-4 space-y-5 select-text"
+                    className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-4 select-text"
                   >
+                    <div ref={outputContentRef} className="max-w-3xl mx-auto space-y-5 min-h-full">
                     {errorMsg && (
                       <div className="rounded-xl border border-danger/30 bg-danger-soft/40 px-3.5 py-2.5 text-caption text-danger">
                         {errorMsg}
@@ -1723,7 +1715,13 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex items-center gap-1 opacity-75 group-hover:opacity-100 transition-opacity">
+                                <div
+                                  className={`flex items-center gap-1 transition-opacity ${
+                                    isLastAssistant
+                                      ? 'opacity-100'
+                                      : 'opacity-60 group-hover:opacity-100 focus-within:opacity-100'
+                                  }`}
+                                >
                                   <Button
                                     size="xs"
                                     variant="plain"
@@ -1790,8 +1788,24 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                             )}
                           </div>
                         )}
+                        {quickFollowUps.length > 0 && !running && turns.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {quickFollowUps.map((q) => (
+                              <button
+                                key={q}
+                                type="button"
+                                data-composite-row
+                                onClick={() => void handleRun({ followUpText: q })}
+                                className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
+                              >
+                                <span>+ {q}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </>
                     )}
+                    </div>
                   </div>
 
                   {/* Floating Codex Follow-Up Composer */}
@@ -1803,21 +1817,6 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                         onClick={handleScrollOutputToBottom}
                         className="absolute -top-9 inset-x-0 z-10"
                       />
-                      {quickFollowUps.length > 0 && !running && turns.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {quickFollowUps.map((q) => (
-                            <button
-                              key={q}
-                              type="button"
-                              data-composite-row
-                              onClick={() => void handleRun({ followUpText: q })}
-                              className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
-                            >
-                              <span>+ {q}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
 
                       <div className="mv-codex-composer rounded-xl px-3 pt-2.5 pb-2 flex flex-col gap-1.5">
                         <textarea
@@ -1864,12 +1863,13 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                           {running ? (
                             <Button
                               size="xs"
-                              variant="danger"
+                              variant="secondary"
                               aria-label="停止生成"
-                              className="mv-codex-send-btn"
+                              title="停止生成"
+                              className="mv-codex-stop-btn"
                               onClick={stopStream}
                             >
-                              <Square className="w-3 h-3 fill-current" strokeWidth={2} />
+                              <Square className="w-2.5 h-2.5 fill-current rounded-xs" strokeWidth={2} />
                             </Button>
                           ) : (
                             <Button

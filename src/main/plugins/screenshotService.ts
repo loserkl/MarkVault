@@ -1539,21 +1539,38 @@ export class ScreenshotService {
     if (this.activeCapture || this.capturing) {
       return { ok: false, error: '当前已有截图会话进行中，请先完成或按 Esc 取消' }
     }
+    if (callerWebContents?.isDestroyed()) {
+      return { ok: false, error: '发起截图的窗口已关闭' }
+    }
     return new Promise<PluginSdkCaptureResult>((resolve) => {
       let settled = false
+      const onCallerDestroyed = () => {
+        if (this.activeCapture?.sdkCallback === finish) {
+          this.cancelInteractiveCapture(this.activeCapture.id)
+        }
+        finish({ ok: false, canceled: true })
+      }
       const finish = (result: PluginSdkCaptureResult) => {
         if (settled) return
         settled = true
+        if (callerWebContents && !callerWebContents.isDestroyed()) {
+          callerWebContents.removeListener('destroyed', onCallerDestroyed)
+        }
         resolve(result)
       }
-      void this.startInteractiveCapture({ hideMain: false, restoreMainAfter: false })
+      if (callerWebContents) {
+        callerWebContents.once('destroyed', onCallerDestroyed)
+      }
+      void this.startInteractiveCapture({
+        hideMain: false,
+        restoreMainAfter: false,
+        sdkCallback: finish,
+        sdkCallerWebContents: callerWebContents ?? null
+      })
         .then((res) => {
           if (!res.started || !this.activeCapture) {
             finish({ ok: false, error: res.error || '未能启动截图选区' })
-            return
           }
-          this.activeCapture.sdkCallback = finish
-          this.activeCapture.sdkCallerWebContents = callerWebContents ?? null
         })
         .catch((err) => {
           finish({
@@ -1573,6 +1590,8 @@ export class ScreenshotService {
     hideMain?: boolean
     restoreMainAfter?: boolean
     delayMs?: number
+    sdkCallback?: (result: PluginSdkCaptureResult) => void
+    sdkCallerWebContents?: WebContents | null
   }): Promise<{ started: boolean; error?: string }> {
     if (this.destroyed) {
       return { started: false }
@@ -1825,7 +1844,9 @@ export class ScreenshotService {
         fallbackShowTimer: null,
         windowDetection,
         windows: [],
-        win
+        win,
+        sdkCallback: options?.sdkCallback,
+        sdkCallerWebContents: options?.sdkCallerWebContents
       }
       this.activeCapture = session
 
@@ -2011,6 +2032,8 @@ export class ScreenshotService {
 
     if (sdkCallback) {
       let safeDataUrl = input.dataUrl
+      let outW = logicalW
+      let outH = logicalH
       const MAX_SDK_IMAGE_CHARS = 6 * 1024 * 1024
       if (safeDataUrl.length > MAX_SDK_IMAGE_CHARS) {
         try {
@@ -2023,6 +2046,9 @@ export class ScreenshotService {
             } else {
               const sz = img.getSize()
               const resized = img.resize({ width: Math.max(320, Math.round(sz.width * 0.6)) })
+              const rsz = resized.getSize()
+              outW = rsz.width
+              outH = rsz.height
               safeDataUrl = `data:image/jpeg;base64,${resized.toJPEG(85).toString('base64')}`
             }
           }
@@ -2038,7 +2064,7 @@ export class ScreenshotService {
       if (safeDataUrl.length > MAX_SDK_IMAGE_CHARS) {
         sdkCallback({ ok: false, error: '截图体积超过 6 MB 上限，请缩小框选区域后重试' })
       } else {
-        sdkCallback({ ok: true, dataUrl: safeDataUrl, width: logicalW, height: logicalH })
+        sdkCallback({ ok: true, dataUrl: safeDataUrl, width: outW, height: outH })
       }
       return { ok: true, action: input.action }
     }

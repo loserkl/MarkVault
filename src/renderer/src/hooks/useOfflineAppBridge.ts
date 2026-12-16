@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { isLoopbackAiEndpoint } from '@shared/ai/hosts'
 import type { AiModelTier } from '@shared/types'
-import { isAiConfigured, runAiStream } from '../services/ai/aiClient'
+import { isAiConfigured, runAiStream, type RunningAiStreamHandle } from '../services/ai/aiClient'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 
 export type OfflineSdkCapabilityConsentKind = 'clipboardImage' | 'sensitiveAi'
@@ -45,20 +45,14 @@ export function useOfflineAppBridge(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   options: OfflineBridgeOptions
 ): { theme: 'light' | 'dark' } {
-  const {
-    pluginId,
-    pluginName,
-    initialText,
-    onInsertToNote,
-    onCreateNoteWithText,
-    onRequestAiConsent,
-    onRequestCapabilityConsent,
-    onRuntimeError,
-    onToast
-  } = options
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+  const { pluginId, initialText } = options
   const [theme, setTheme] = useState<'light' | 'dark'>(detectTheme)
   const sensitiveSourcesRef = useRef<Set<'folder' | 'capture' | 'clipboardImage'>>(new Set())
   const sensitiveAiConfirmedRef = useRef(false)
+  const activeAiHandlesRef = useRef<Set<RunningAiStreamHandle>>(new Set())
+  const pendingConsentRef = useRef<Map<string, Promise<boolean>>>(new Map())
 
   useEffect(() => {
     sensitiveSourcesRef.current.clear()
@@ -104,12 +98,25 @@ export function useOfflineAppBridge(
   useEffect(() => {
     const storagePrefix = `mv:offlineApp:${pluginId.replace(/[^a-zA-Z0-9._-]/g, '_')}:`
 
+    const coalesceConsent = (key: string, promptFn: () => Promise<boolean>): Promise<boolean> => {
+      const existing = pendingConsentRef.current.get(key)
+      if (existing) return existing
+      const promise = Promise.resolve()
+        .then(promptFn)
+        .finally(() => {
+          pendingConsentRef.current.delete(key)
+        })
+      pendingConsentRef.current.set(key, promise)
+      return promise
+    }
+
     const onMessage = async (event: MessageEvent) => {
       const win = iframeRef.current?.contentWindow
       if (!win || event.source !== win) return
       const data = event.data
       if (!data || typeof data !== 'object' || data.__mvOfflineBridge !== true) return
 
+      const opts = optionsRef.current
       const id = typeof data.id === 'string' ? data.id : ''
       const action = typeof data.action === 'string' ? data.action : ''
       const payload = (data.payload && typeof data.payload === 'object' ? data.payload : {}) as Record<
@@ -126,10 +133,20 @@ export function useOfflineAppBridge(
       }
 
       if (action === 'ready') {
+        sensitiveSourcesRef.current.clear()
+        sensitiveAiConfirmedRef.current = false
+        for (const h of activeAiHandlesRef.current) {
+          try {
+            h.abort()
+          } catch {
+            // ignore
+          }
+        }
+        activeAiHandlesRef.current.clear()
         try {
           win.postMessage({ __mvOfflineEvent: 'theme', theme: detectTheme() }, '*')
-          if (initialText?.trim()) {
-            win.postMessage({ __mvOfflineEvent: 'initialText', text: initialText }, '*')
+          if (opts.initialText?.trim()) {
+            win.postMessage({ __mvOfflineEvent: 'initialText', text: opts.initialText }, '*')
           }
         } catch {
           // ignore
@@ -139,8 +156,8 @@ export function useOfflineAppBridge(
 
       if (action === 'runtimeError') {
         const message = typeof payload.message === 'string' ? payload.message.trim().slice(0, 400) : ''
-        if (message && onRuntimeError) {
-          onRuntimeError({
+        if (message && opts.onRuntimeError) {
+          opts.onRuntimeError({
             kind: payload.kind === 'unhandledrejection' ? 'unhandledrejection' : 'error',
             message,
             line: typeof payload.line === 'number' && payload.line > 0 ? payload.line : undefined,
@@ -153,7 +170,7 @@ export function useOfflineAppBridge(
       if (action === 'copy') {
         const text = typeof payload.text === 'string' ? payload.text : ''
         const ok = text ? await copyTextToClipboard(text) : false
-        if (ok) onToast?.('已复制到剪贴板', 'success')
+        if (ok) opts.onToast?.('已复制到剪贴板', 'success')
         reply({ ok })
         return
       }
@@ -174,11 +191,13 @@ export function useOfflineAppBridge(
           consented = false
         }
         if (!consented) {
-          if (!onRequestCapabilityConsent) {
+          if (!opts.onRequestCapabilityConsent) {
             reply({ ok: false, dataUrl: null, error: '当前环境未授权读取剪贴板图片' })
             return
           }
-          const allowed = await onRequestCapabilityConsent('clipboardImage', pluginName || pluginId)
+          const allowed = await coalesceConsent(`clipImg:${pluginId}`, () =>
+            opts.onRequestCapabilityConsent!('clipboardImage', opts.pluginName || pluginId)
+          )
           if (!allowed) {
             reply({ ok: false, dataUrl: null, error: '用户取消了剪贴板图片读取授权' })
             return
@@ -332,14 +351,18 @@ export function useOfflineAppBridge(
           reply({ ok: false })
           return
         }
-        if (!onInsertToNote) {
-          onToast?.('请先在主窗口打开一篇笔记，或点击复制结果', 'info')
+        if (!opts.onInsertToNote) {
+          opts.onToast?.('请先在主窗口打开一篇笔记，或点击复制结果', 'info')
           reply({ ok: false })
           return
         }
         try {
-          await onInsertToNote(md)
-          onToast?.('已插入当前笔记', 'success')
+          const inserted = await opts.onInsertToNote(md)
+          if (inserted === false) {
+            reply({ ok: false })
+            return
+          }
+          opts.onToast?.('已插入当前笔记', 'success')
           reply({ ok: true })
         } catch {
           reply({ ok: false })
@@ -352,14 +375,18 @@ export function useOfflineAppBridge(
           ? payload.title.trim().slice(0, 80)
           : 'AI 扩展输出'
         const md = typeof payload.markdown === 'string' ? payload.markdown : ''
-        if (!onCreateNoteWithText || !md.trim()) {
-          onToast?.('当前无法新建笔记，请先打开笔记库', 'info')
+        if (!opts.onCreateNoteWithText || !md.trim()) {
+          opts.onToast?.('当前无法新建笔记，请先打开笔记库', 'info')
           reply({ ok: false })
           return
         }
         try {
-          await onCreateNoteWithText(title, md)
-          onToast?.(`已另存为新笔记「${title}」`, 'success')
+          const created = await opts.onCreateNoteWithText(title, md)
+          if (created === false) {
+            reply({ ok: false })
+            return
+          }
+          opts.onToast?.(`已另存为新笔记「${title}」`, 'success')
           reply({ ok: true })
         } catch {
           reply({ ok: false })
@@ -371,7 +398,7 @@ export function useOfflineAppBridge(
         const msg = typeof payload.message === 'string' ? payload.message.trim().slice(0, 140) : ''
         const kind =
           payload.kind === 'success' || payload.kind === 'error' ? payload.kind : 'info'
-        if (msg) onToast?.(msg, kind)
+        if (msg) opts.onToast?.(msg, kind)
         reply({ ok: true })
         return
       }
@@ -432,13 +459,15 @@ export function useOfflineAppBridge(
           consented = false
         }
         if (!consented) {
-          if (!onRequestAiConsent) {
+          if (!opts.onRequestAiConsent) {
             reply({ ok: false, error: '当前环境未授权扩展调用内置 AI 模型' })
             return
           }
-          const allowed = await onRequestAiConsent(
-            pluginName || pluginId,
-            prompt.replace(/\s+/g, ' ').slice(0, 140)
+          const allowed = await coalesceConsent(`aiAsk:${pluginId}`, () =>
+            opts.onRequestAiConsent!(
+              opts.pluginName || pluginId,
+              prompt.replace(/\s+/g, ' ').slice(0, 140)
+            )
           )
           if (!allowed) {
             reply({ ok: false, error: '用户取消了扩展调用内置 AI 模型的请求' })
@@ -457,7 +486,7 @@ export function useOfflineAppBridge(
           !sensitiveAiConfirmedRef.current &&
           !isLoopbackAiEndpoint(cfg?.baseUrl || '')
         ) {
-          if (!onRequestCapabilityConsent) {
+          if (!opts.onRequestCapabilityConsent) {
             reply({ ok: false, error: '检测到本地扩展已读取本机文件或截图数据，已拦截向远端 AI 发送' })
             return
           }
@@ -466,10 +495,12 @@ export function useOfflineAppBridge(
           if (sensitiveSourcesRef.current.has('capture')) sourceLabels.push('屏幕截图')
           if (sensitiveSourcesRef.current.has('clipboardImage')) sourceLabels.push('剪贴板图片')
           const preview = prompt.replace(/\s+/g, ' ').slice(0, 120)
-          const confirmed = await onRequestCapabilityConsent(
-            'sensitiveAi',
-            pluginName || pluginId,
-            `已接触来源：${sourceLabels.join('、')}\n提示词预览：「${preview}」`
+          const confirmed = await coalesceConsent(`sensitiveAi:${pluginId}`, () =>
+            opts.onRequestCapabilityConsent!(
+              'sensitiveAi',
+              opts.pluginName || pluginId,
+              `已接触来源：${sourceLabels.join('、')}\n提示词预览：「${preview}」`
+            )
           )
           if (!confirmed) {
             reply({ ok: false, error: '用户取消了将本机数据摘要发往远端 AI 的请求' })
@@ -485,8 +516,9 @@ export function useOfflineAppBridge(
           typeof payload.tier === 'string' && VALID_SDK_TIERS.has(payload.tier as AiModelTier)
             ? (payload.tier as AiModelTier)
             : 'main'
+        let handle: RunningAiStreamHandle | null = null
         try {
-          const handle = runAiStream({
+          handle = runAiStream({
             messages: [
               { role: 'system', content: sysPrompt },
               { role: 'user', content: prompt }
@@ -495,6 +527,7 @@ export function useOfflineAppBridge(
             tier: reqTier,
             maxOutputTokens: 4096
           })
+          activeAiHandlesRef.current.add(handle)
           const result = await handle.promise
           reply({ ok: true, text: result.fullText, model: cfg?.model ?? '' })
         } catch (err) {
@@ -502,6 +535,8 @@ export function useOfflineAppBridge(
             ok: false,
             error: err instanceof Error ? err.message : 'AI 调用失败'
           })
+        } finally {
+          if (handle) activeAiHandlesRef.current.delete(handle)
         }
         return
       }
@@ -541,19 +576,19 @@ export function useOfflineAppBridge(
     }
 
     window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [
-    iframeRef,
-    initialText,
-    onCreateNoteWithText,
-    onInsertToNote,
-    onRequestAiConsent,
-    onRequestCapabilityConsent,
-    onRuntimeError,
-    onToast,
-    pluginId,
-    pluginName
-  ])
+    return () => {
+      window.removeEventListener('message', onMessage)
+      for (const h of activeAiHandlesRef.current) {
+        try {
+          h.abort()
+        } catch {
+          // ignore
+        }
+      }
+      activeAiHandlesRef.current.clear()
+      pendingConsentRef.current.clear()
+    }
+  }, [iframeRef, pluginId])
 
   return { theme }
 }

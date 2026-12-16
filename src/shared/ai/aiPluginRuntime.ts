@@ -116,10 +116,31 @@ html[data-theme="dark"] {
 html, body {
   margin: 0; padding: 0; height: 100%;
   background: var(--mv-bg); color: var(--mv-text);
-  font-family: var(--mv-sans); font-size: 13px; line-height: 1.5;
+  font-family: var(--mv-sans); font-size: 13px; line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+::selection { background: var(--mv-accent-soft); color: var(--mv-text); }
+:focus-visible { outline: none; box-shadow: 0 0 0 2.5px var(--mv-accent-soft); }
+h1, h2, h3, h4 { margin: 0; color: var(--mv-text); letter-spacing: -0.015em; font-weight: 600; }
+h1 { font-size: 17px; }
+h2 { font-size: 14.5px; }
+h3 { font-size: 13px; }
+p { margin: 0; }
+label { font-size: 12px; font-weight: 500; color: var(--mv-text-secondary); }
+hr { border: 0; border-top: 1px solid var(--mv-border); margin: 12px 0; }
+code {
+  font-family: var(--mv-mono); font-size: 12px; padding: 1px 5px; border-radius: 5px;
+  background: var(--mv-bg-subtle); border: 1px solid var(--mv-border);
+}
+pre {
+  margin: 0; padding: 10px 12px; border-radius: var(--mv-radius);
+  border: 1px solid var(--mv-border); background: var(--mv-bg-subtle);
+  font-family: var(--mv-mono); font-size: 12px; line-height: 1.65; overflow: auto;
+}
+pre code { padding: 0; border: 0; background: transparent; font-size: inherit; }
+input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--mv-accent); }
+details > summary { cursor: pointer; font-weight: 500; color: var(--mv-text-secondary); }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(128, 128, 138, 0.26); border-radius: 999px; }
@@ -261,6 +282,43 @@ html, body {
 .mv-tree-toggle:hover { background: var(--mv-bg-active); color: var(--mv-text); }
 .mv-tree-key { color: var(--mv-text); font-weight: 500; }
 .mv-tree-val { color: var(--mv-accent); word-break: break-all; }
+.mv-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px;
+}
+.mv-stat {
+  border: 1px solid var(--mv-border); border-radius: var(--mv-radius);
+  background: var(--mv-bg-subtle); padding: 8px 11px; display: flex; flex-direction: column; gap: 2px;
+}
+.mv-stat-label { font-size: 11px; color: var(--mv-text-tertiary); font-weight: 500; }
+.mv-stat-value { font-size: 16px; font-weight: 650; color: var(--mv-text); font-variant-numeric: tabular-nums; letter-spacing: -0.015em; }
+.mv-section { display: flex; flex-direction: column; gap: 8px; }
+.mv-section-title { font-size: 11.5px; font-weight: 600; color: var(--mv-text-secondary); letter-spacing: 0.01em; }
+.mv-code-block {
+  border: 1px solid var(--mv-border); border-radius: var(--mv-radius); background: var(--mv-bg-subtle);
+  padding: 10px 12px; font-family: var(--mv-mono); font-size: 12px; line-height: 1.65;
+  white-space: pre-wrap; word-break: break-word; overflow: auto;
+}
+.mv-list { display: flex; flex-direction: column; gap: 4px; }
+.mv-list-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border-radius: var(--mv-radius); border: 1px solid transparent;
+  background: transparent; transition: background .12s ease, border-color .12s ease;
+}
+.mv-list-item:hover { background: var(--mv-bg-subtle); border-color: var(--mv-border); }
+.mv-list-item.is-active { background: var(--mv-accent-soft); border-color: transparent; color: var(--mv-accent); }
+.mv-pill-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mv-pill {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px;
+  border-radius: 999px; border: 1px solid var(--mv-border); background: var(--mv-bg);
+  color: var(--mv-text-secondary); font-family: inherit; font-size: 11.5px; font-weight: 500;
+  cursor: pointer; transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.mv-pill:hover { background: var(--mv-bg-hover); color: var(--mv-text); }
+.mv-pill.is-active { background: var(--mv-accent-soft); border-color: transparent; color: var(--mv-accent); }
+.mv-callout {
+  padding: 9px 12px; border-radius: var(--mv-radius); border: 1px solid var(--mv-border);
+  background: var(--mv-bg-subtle); color: var(--mv-text-secondary); font-size: 12px; line-height: 1.55;
+}
 .mv-mono { font-family: var(--mv-mono); }
 .mv-num { font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) {
@@ -1057,7 +1115,7 @@ export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「AI 扩
   - 容器与布局：\`.mv-app\`（全高 flex 列布局）、\`.mv-toolbar\` + \`.mv-toolbar-group\` + \`.mv-divider\`、\`.mv-split\`（左右双栏）+ \`.mv-pane\`（含 \`.mv-pane-head\` 与 \`.mv-editor\` / \`.mv-pane-body\`）、\`.mv-status\`
   - 分段与导航：\`.mv-segmented\` + \`.mv-seg-btn\`（激活加 \`.is-active\`）、\`.mv-tabs\` + \`.mv-tab\`（激活加 \`.is-active\`）
   - 按钮与输入：\`.mv-btn\`、\`.mv-btn-sm\`、\`.mv-btn-icon\`、\`.mv-btn-primary\`、\`.mv-btn-accent\`、\`.mv-btn-ghost\`、\`.mv-input\`、\`.mv-select\`、\`.mv-textarea\`
-  - 数据展示与反馈：\`.mv-card\`、\`.mv-badge\` / \`.mv-badge-ok\` / \`.mv-badge-err\` / \`.mv-badge-accent\` / \`.mv-badge-warn\`、\`.mv-kbd\`、\`.mv-table\`、\`.mv-tree\` / \`.mv-tree-row\` / \`.mv-tree-toggle\` / \`.mv-tree-key\` / \`.mv-tree-val\`、\`.mv-empty\`、\`.mv-error\`、\`.mv-mono\`、\`.mv-num\`
+  - 数据展示与反馈：\`.mv-card\`、\`.mv-stats\` + \`.mv-stat\`（\`.mv-stat-label\` / \`.mv-stat-value\`）、\`.mv-section\` + \`.mv-section-title\`、\`.mv-list\` + \`.mv-list-item\`、\`.mv-pill-group\` + \`.mv-pill\`、\`.mv-code-block\`、\`.mv-callout\`、\`.mv-badge\` / \`.mv-badge-ok\` / \`.mv-badge-err\` / \`.mv-badge-accent\` / \`.mv-badge-warn\`、\`.mv-kbd\`、\`.mv-table\`、\`.mv-tree\` / \`.mv-tree-row\` / \`.mv-tree-toggle\` / \`.mv-tree-key\` / \`.mv-tree-val\`、\`.mv-empty\`、\`.mv-error\`、\`.mv-mono\`、\`.mv-num\`
   - 可直接使用主题变量：\`var(--mv-bg)\`、\`var(--mv-bg-subtle)\`、\`var(--mv-bg-hover)\`、\`var(--mv-border)\`、\`var(--mv-text)\`、\`var(--mv-text-secondary)\`、\`var(--mv-text-tertiary)\`、\`var(--mv-accent)\`、\`var(--mv-accent-soft)\`、\`var(--mv-success)\`、\`var(--mv-danger)\`、\`var(--mv-mono)\`。
 - 宿主机已自动注入安全的 \`window.MarkVault\` 桥接 API，**务必按需接入**：
   - \`MarkVault.copy(text)\` —— 复制到剪贴板并弹原生提示
@@ -1078,9 +1136,10 @@ export const AI_EXTENSION_BUILDER_SYSTEM_PROMPT = `你是 MarkVault 的「AI 扩
       - \`await MarkVault.folder.search(scopeId, { query, mode: 'name' | 'content', extensions, maxResults })\` —— 在该目录内只读搜索，返回 \`{ ok, items: [{ relativePath, name, size, ext, modifiedAt, line?, snippet? }], truncated }\`
       - \`await MarkVault.folder.readFile(scopeId, relativePath, maxChars)\` —— 只读文本预览（<= 256KB，自动脱敏凭据），返回 \`{ ok, relativePath, content, truncated }\`
 
-#### 视觉审美与交互品质红线（必须全部满足）
-1. **克制统一的视觉层级**：同一界面最多 1 个主色强调按钮（\`mv-btn-primary\` 或 \`mv-btn-accent\` 二选一，**绝不把纯黑大按钮和亮蓝大按钮并排混用**）；次要操作用 \`.mv-btn\` 或 \`.mv-btn-ghost\`，模式与视图切换统一使用 \`.mv-segmented\` 或 \`.mv-tabs\`。
-2. **一屏聚焦、信息呼吸感**：顶部工具栏保持单行简洁（高频主动作在左，次要操作在右并以 \`.mv-divider\` 分组）；拒绝无意义的营销大标题或装饰性卡片，把空间留给真正的工作内容。
+#### 视觉审美与去 AI 味红线（必须全部满足）
+1. **拒绝 AI 模板感（极重要）**：严禁灰底套多层圆角白卡（套娃卡片）、严禁蓝/紫底色图标小方块与星星（✨）装饰图标、严禁顶部堆砌“产品介绍大标题 + 营销副标题”、严禁满屏彩色圆胶囊标签；遵循 **macOS / Linear 原生桌面工具美学**——纯白主画布 + 1px 发丝线（\`var(--mv-border)\`）直接分区，打开即直奔工作区，以低饱和石墨中性灰为主。
+2. **克制统一的视觉层级**：同一界面最多 1 个主色强调按钮（\`mv-btn-primary\` 或 \`mv-btn-accent\` 二选一，**绝不把纯黑大按钮和亮蓝大按钮并排混用**）；次要操作用 \`.mv-btn\` 或 \`.mv-btn-ghost\`，模式与视图切换统一使用 \`.mv-segmented\` 或 \`.mv-tabs\`。
+3. **一屏聚焦、铺满舒展**：内容区充分利用整屏宽高（\`.mv-app\` + \`.mv-split\` 全宽铺满，绝不缩在窄居中盒子里留大片空白）；顶部工具栏单行克制（高频主动作在左，次要操作在右并以 \`.mv-divider\` 分组）。
 3. **即时响应与顺手交互**：输入变更时自动防抖实时计算/预览（不必每次手动点运行）；提供实用快捷键（如 \`⌘/Ctrl+Enter\` 执行、\`Esc\` 清空搜索）与点击复制单项结果/路径；空状态用 \`.mv-empty\`，错误用 \`.mv-error\` 明确指出行列或原因。
 4. **完整可靠、绝不简陋凑数**：不要刻意把代码压缩成玩具 Demo——按需写足完整算法、边界处理、持久化状态与交互细节（一般 220~600 行即可兼顾丰富体验与一次完整闭合）；渲染用户内容必须做 HTML 转义，所有解析/正则/计算必须 \`try/catch\` 防崩溃，确保打开即预填真实好用的示例并完成首次渲染，绝不白屏、绝无死按钮。
 5. **离线安全与权限铁律**：

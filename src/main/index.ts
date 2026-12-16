@@ -7293,6 +7293,8 @@ function registerIpcHandlers(): void {
       }
       const img = readRes.img
       const size = img.getSize()
+      let outWidth = size.width
+      let outHeight = size.height
       const MAX_SDK_IMAGE_CHARS = 6 * 1024 * 1024
       let dataUrl = `data:image/png;base64,${img.toPNG().toString('base64')}`
       if (dataUrl.length > MAX_SDK_IMAGE_CHARS) {
@@ -7300,12 +7302,15 @@ function registerIpcHandlers(): void {
       }
       if (dataUrl.length > MAX_SDK_IMAGE_CHARS) {
         const resized = img.resize({ width: Math.max(320, Math.round(size.width * 0.6)) })
+        const rsz = resized.getSize()
+        outWidth = rsz.width
+        outHeight = rsz.height
         dataUrl = `data:image/jpeg;base64,${resized.toJPEG(85).toString('base64')}`
       }
       if (dataUrl.length > MAX_SDK_IMAGE_CHARS) {
         return { ok: false, dataUrl: null, error: '剪贴板图片体积超过 6 MB 上限' }
       }
-      return { ok: true, dataUrl, width: size.width, height: size.height }
+      return { ok: true, dataUrl, width: outWidth, height: outHeight }
     } catch {
       return { ok: false, dataUrl: null, error: '读取剪贴板图片失败' }
     }

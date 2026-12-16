@@ -16,6 +16,7 @@ interface AiBuilderAgentTraceProps {
   raw: string
   streaming: boolean
   reasoning?: string
+  thinkingMs?: number
   elapsedMs?: number
   streamStartAt?: number | null
   continuationHop?: number
@@ -35,6 +36,7 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
     raw,
     streaming,
     reasoning,
+    thinkingMs,
     elapsedMs,
     streamStartAt,
     continuationHop = 0,
@@ -86,6 +88,7 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
     )
 
     const [stepsOverride, setStepsOverride] = useState<boolean | null>(null)
+    const [reasoningOpen, setReasoningOpen] = useState(false)
     const [artifactExpanded, setArtifactExpanded] = useState<Record<string, boolean>>({})
     const [copiedId, setCopiedId] = useState<string | null>(null)
 
@@ -94,9 +97,15 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
         ? stepsOverride
         : defaultStepsExpanded !== undefined
           ? defaultStepsExpanded
-          : streaming
+          : false
 
     const hasError = trace.steps.some((s) => s.status === 'error')
+    const completedStepCount = trace.steps.filter((s) => s.status === 'done').length
+    const trimmedReasoning = reasoning?.trim() ?? ''
+    const thinkSecLabel =
+      typeof thinkingMs === 'number' && thinkingMs >= 100
+        ? ` ${(thinkingMs / 1000).toFixed(1)}s`
+        : ''
 
     const handleCopyCode = async (id: string, filename: string, code: string) => {
       if (!code.trim()) return
@@ -108,40 +117,48 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
       }
     }
 
-    if (trace.steps.length === 0 && trace.artifacts.length === 0) return null
+    if (trace.steps.length === 0 && trace.artifacts.length === 0 && !trimmedReasoning) return null
 
     return (
       <div className="space-y-2">
-        {/* Lightweight Codex Agent Step Timeline */}
+        {/* Frameless Codex-style Agent Timeline Disclosure */}
         <div className="space-y-1">
           <button
             type="button"
-            data-composite-row
             onClick={() => setStepsOverride(!stepsExpanded)}
             aria-expanded={stepsExpanded}
-            className="inline-flex items-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-colors text-left"
+            className="w-full py-0.5 flex items-center justify-between gap-2 text-caption text-tertiary hover:text-primary transition-colors text-left"
           >
-            {streaming ? (
-              <span
-                aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+            <span className="flex items-center gap-2 min-w-0 flex-1">
+              {streaming ? (
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
+                />
+              ) : hasError ? (
+                <AlertCircle className="w-3.5 h-3.5 text-danger shrink-0" strokeWidth={1.75} />
+              ) : (
+                <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
+              )}
+              <span className="font-medium text-secondary truncate tabular-nums">
+                {trace.activeSummary}
+              </span>
+            </span>
+            <span className="flex items-center gap-1.5 shrink-0">
+              <span className="text-micro font-mono text-tertiary tabular-nums">
+                {completedStepCount}/{trace.steps.length}
+              </span>
+              <ChevronRight
+                className="mv-chevron w-3 h-3 text-tertiary shrink-0"
+                data-open={stepsExpanded ? 'true' : undefined}
+                strokeWidth={1.75}
               />
-            ) : hasError ? (
-              <AlertCircle className="w-3.5 h-3.5 text-danger shrink-0" strokeWidth={1.75} />
-            ) : (
-              <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
-            )}
-            <span className="truncate">{trace.activeSummary}</span>
-            <ChevronRight
-              className="mv-chevron w-3.5 h-3.5 text-tertiary shrink-0"
-              data-open={stepsExpanded ? 'true' : undefined}
-              strokeWidth={1.75}
-            />
+            </span>
           </button>
 
           <div className="mv-accordion" data-open={stepsExpanded ? 'true' : 'false'}>
             <div className="mv-accordion-inner">
-              <div className="border-l border-hairline ml-1.5 pl-3 py-0.5 space-y-1">
+              <div className="border-l border-hairline ml-1 pl-3 py-0.5 space-y-1">
                 {trace.steps.map((step) => (
                   <div
                     key={step.id}
@@ -177,44 +194,69 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                     )}
                   </div>
                 ))}
+
+                {trimmedReasoning && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setReasoningOpen((v) => !v)}
+                      aria-expanded={reasoningOpen}
+                      className="inline-flex items-center gap-1 text-micro text-tertiary hover:text-primary transition-colors"
+                    >
+                      <span>
+                        {reasoningOpen ? '收起思考过程' : `查看思考过程${thinkSecLabel} (${trimmedReasoning.length.toLocaleString()} 字)`}
+                      </span>
+                      <ChevronRight
+                        className="mv-chevron w-3 h-3"
+                        data-open={reasoningOpen ? 'true' : undefined}
+                        strokeWidth={1.75}
+                      />
+                    </button>
+                    <div className="mv-accordion" data-open={reasoningOpen ? 'true' : 'false'}>
+                      <div className="mv-accordion-inner">
+                        <div className="mt-1 border-l-2 border-hairline pl-2.5 py-0.5 text-micro text-tertiary leading-relaxed whitespace-pre-wrap break-words max-h-48 overflow-y-auto mv-thin-scroll select-text">
+                          {trimmedReasoning}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Unified Collapsible File Artifact Group */}
+        {/* Compact Flat File Artifact Group — never auto-expands/collapses during streaming */}
         {trace.artifacts.length > 0 && (
-          <div className="mv-builder-artifact-card rounded-xl overflow-hidden divide-y divide-hairline">
+          <div className="mv-builder-artifact-card rounded-lg overflow-hidden divide-y divide-hairline">
             {trace.artifacts.map((art, idx) => {
               const explicit = artifactExpanded[art.id]
-              // While streaming an active unclosed artifact, show live lightweight tail unless user collapsed;
-              // once complete, stay compact by default unless expanded by user or defaultCodeExpanded.
-              const isLiveTail = Boolean(streaming && !art.complete && explicit !== false)
-              const isFullExpanded = explicit !== undefined ? explicit : defaultCodeExpanded
-              const showBody = isLiveTail || isFullExpanded
-              const allLines = art.code.split('\n')
-              const skippedCount = Math.max(0, allLines.length - TAIL_WINDOW_LINES)
-              const displayedCode =
-                isLiveTail && !isFullExpanded
+              const isExpanded = explicit !== undefined ? explicit : defaultCodeExpanded
+              const isLiveTail = Boolean(streaming && !art.complete && isExpanded)
+              const allLines = isExpanded ? art.code.split('\n') : []
+              const skippedCount = isLiveTail ? Math.max(0, allLines.length - TAIL_WINDOW_LINES) : 0
+              const displayedCode = isExpanded
+                ? isLiveTail
                   ? allLines.slice(-TAIL_WINDOW_LINES).join('\n')
                   : art.code
+                : ''
               const isPrimaryArtifact =
                 art.language === 'html' ||
                 (idx === trace.artifacts.length - 1 && !trace.artifacts.some((a) => a.language === 'html'))
 
               return (
                 <div key={art.id} className="min-w-0">
-                  <div className="mv-builder-artifact-head px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                  <div className="mv-builder-artifact-head px-2.5 py-1 flex items-center justify-between gap-2 min-w-0">
                     <button
                       type="button"
                       data-composite-row
                       onClick={() =>
                         setArtifactExpanded((prev) => ({
                           ...prev,
-                          [art.id]: !isFullExpanded
+                          [art.id]: !isExpanded
                         }))
                       }
-                      aria-expanded={showBody}
+                      aria-expanded={isExpanded}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left py-0.5"
                     >
                       {art.language === 'json' ? (
@@ -233,12 +275,12 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                           className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
                         />
                       )}
-                      <span className="text-micro text-tertiary tabular-nums shrink-0">
-                        {art.lines} 行 · {(Math.max(1, art.bytes) / 1024).toFixed(1)} KB
+                      <span className="text-micro font-mono text-tertiary tabular-nums shrink-0">
+                        +{art.lines} 行 · {(Math.max(1, art.bytes) / 1024).toFixed(1)} KB
                       </span>
                       <ChevronRight
                         className="mv-chevron w-3 h-3 text-tertiary shrink-0"
-                        data-open={showBody ? 'true' : undefined}
+                        data-open={isExpanded ? 'true' : undefined}
                         strokeWidth={1.75}
                       />
                     </button>
@@ -268,16 +310,20 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                     </div>
                   </div>
 
-                  <div className="mv-accordion" data-open={showBody ? 'true' : 'false'}>
+                  <div className="mv-accordion" data-open={isExpanded ? 'true' : 'false'}>
                     <div className="mv-accordion-inner">
-                      <div className="border-t border-hairline bg-window/70">
-                        {isLiveTail && !isFullExpanded && skippedCount > 0 && (
-                          <div className="px-3 py-1 border-b border-hairline bg-subtle/40 text-micro font-mono text-tertiary">
-                            … 已写入前 {skippedCount} 行
+                      <div className="border-t border-hairline bg-subtle/40">
+                        {isLiveTail && skippedCount > 0 && (
+                          <div className="px-3 py-1 border-b border-hairline bg-subtle/60 text-micro font-mono text-tertiary tabular-nums">
+                            … 实时写入中，已跳过前 {skippedCount} 行
                           </div>
                         )}
-                        <pre className="max-h-72 overflow-auto mv-thin-scroll px-3 py-2 text-micro font-mono text-primary leading-relaxed select-text whitespace-pre">
-                          {showBody ? displayedCode : ''}
+                        <pre
+                          className={`${
+                            isLiveTail ? 'h-44' : 'max-h-72'
+                          } overflow-auto mv-thin-scroll px-3 py-2 text-micro font-mono text-primary leading-relaxed select-text whitespace-pre`}
+                        >
+                          {displayedCode}
                         </pre>
                       </div>
                     </div>

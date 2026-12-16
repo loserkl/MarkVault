@@ -123,7 +123,7 @@ export function isSensitiveRootDir(realDir: string, homeDir = os.homedir()): boo
     path.join(realHome, '.aws'),
     path.join(realHome, '.gnupg'),
     path.join(realHome, '.kube'),
-    path.join(realHome, 'Library', 'Keychains')
+    path.join(realHome, 'Library')
   ]
   const sensitiveSystemDirs = [
     '/etc',
@@ -418,6 +418,8 @@ export class PluginSdkFolderScopeManager {
 
     const deadline = Date.now() + MAX_SEARCH_BUDGET_MS
     const items: PluginSdkFolderSearchMatch[] = []
+    const visitedDirs = new Set<string>([scope.realRoot])
+    const visitedFiles = new Set<string>()
     let visitedEntries = 0
     let scannedFiles = 0
     let contentScanned = 0
@@ -446,17 +448,7 @@ export class PluginSdkFolderScopeManager {
         visitedEntries++
         const candidatePath = path.join(current.dirReal, dirent.name)
 
-        if (dirent.isSymbolicLink()) {
-          let resolvedTarget = ''
-          try {
-            resolvedTarget = await fsp.realpath(candidatePath)
-          } catch {
-            continue
-          }
-          if (!isInsideDir(resolvedTarget, scope.realRoot)) continue
-        }
-
-        let targetReal = candidatePath
+        let targetReal = ''
         let st: fs.Stats
         try {
           targetReal = await fsp.realpath(candidatePath)
@@ -469,21 +461,30 @@ export class PluginSdkFolderScopeManager {
         if (st.isDirectory()) {
           if (
             current.depth < MAX_WALK_DEPTH &&
+            !visitedDirs.has(targetReal) &&
             !this.isBlockedDirName(dirent.name, targetReal) &&
             !this.isBlockedResolvedRelative(scope.realRoot, targetReal, true)
           ) {
+            visitedDirs.add(targetReal)
             queue.push({ dirReal: targetReal, depth: current.depth + 1 })
           }
           continue
         }
 
         if (!st.isFile()) continue
-        if (isBlockedSdkFilename(dirent.name) || this.isBlockedResolvedRelative(scope.realRoot, targetReal, false)) {
+        if (visitedFiles.has(targetReal)) continue
+        const realName = path.basename(targetReal)
+        if (
+          isBlockedSdkFilename(dirent.name) ||
+          isBlockedSdkFilename(realName) ||
+          this.isBlockedResolvedRelative(scope.realRoot, targetReal, false)
+        ) {
           continue
         }
+        visitedFiles.add(targetReal)
 
         scannedFiles++
-        const ext = path.extname(dirent.name).toLowerCase()
+        const ext = path.extname(realName).toLowerCase()
         if (extFilter.size > 0 && !extFilter.has(ext)) continue
 
         const relativePath = toPosixRelative(scope.realRoot, targetReal)
@@ -493,7 +494,7 @@ export class PluginSdkFolderScopeManager {
           if (!queryLower || relativePath.toLowerCase().includes(queryLower)) {
             items.push({
               relativePath,
-              name: dirent.name,
+              name: realName,
               size: st.size,
               ext,
               modifiedAt: Math.round(st.mtimeMs)
@@ -537,7 +538,7 @@ export class PluginSdkFolderScopeManager {
 
           items.push({
             relativePath,
-            name: dirent.name,
+            name: realName,
             size: st.size,
             ext,
             modifiedAt: Math.round(st.mtimeMs),

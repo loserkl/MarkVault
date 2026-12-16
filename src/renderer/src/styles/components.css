@@ -133,6 +133,7 @@
 .mv-ai-scroll-pane {
   contain: layout style;
   overscroll-behavior: contain;
+  overflow-anchor: none;
 }
 
 .mv-scroll-pill {
