@@ -10,6 +10,7 @@ import {
 } from './lowlightSetup'
 import { BoundedCache } from '../../utils/boundedCache'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
+import { hasLineLongerThan, MAX_SAFE_HIGHLIGHT_LINE_LEN } from '../../utils/largePasteGuard'
 
 interface HighlightSpan {
   from: number
@@ -30,8 +31,10 @@ interface CodeBlockEntry {
 }
 
 const spanCache = new BoundedCache<string, HighlightSpan[]>(180, 4 * 1024 * 1024)
-const MAX_CACHED_CODE_LEN = 32_000
-const MAX_HIGHLIGHT_CODE_LEN = 48_000
+const MAX_CACHED_CODE_LEN = 24_000
+const MAX_HIGHLIGHT_CODE_LEN = 24_000
+/** 单块 inline Decoration 上限：防止密集 JSON（如 24KB = 5,000+ token）在 contenteditable 中生成数千个 span 锁死 Blink */
+const MAX_HIGHLIGHT_SPANS = 2_000
 
 // Frame-0 synchronous budget for uncached code blocks on note open/switch:
 // highlights visible above-the-fold blocks immediately while deferring offscreen blocks 32ms post-paint.
@@ -78,7 +81,7 @@ function hashCodeKey(lang: string, code: string): string {
 
 function isBlockHighlightCached(entry: CodeBlockEntry): boolean {
   const code = entry.node.textContent
-  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN) {
+  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN || hasLineLongerThan(code, MAX_SAFE_HIGHLIGHT_LINE_LEN)) {
     return true
   }
   const lang = String(entry.node.attrs.language || '').trim().toLowerCase()
@@ -95,15 +98,20 @@ function collectSpans(
   nodes: HastNode[],
   inheritedClasses: string[],
   out: HighlightSpan[],
-  cursor: { offset: number }
+  cursor: { offset: number; overflowed: boolean }
 ): void {
   for (const node of nodes) {
+    if (cursor.overflowed) return
     const nodeClasses = node.properties?.className || []
     const classes = nodeClasses.length > 0 ? [...inheritedClasses, ...nodeClasses] : inheritedClasses
 
     if (node.type === 'text' && typeof node.value === 'string') {
       const len = node.value.length
       if (len > 0 && classes.length > 0) {
+        if (out.length >= MAX_HIGHLIGHT_SPANS) {
+          cursor.overflowed = true
+          return
+        }
         out.push({
           from: cursor.offset,
           to: cursor.offset + len,
@@ -118,7 +126,7 @@ function collectSpans(
 }
 
 export function computeCodeHighlightSpans(code: string, rawLang: string): HighlightSpan[] {
-  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN) {
+  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN || hasLineLongerThan(code, MAX_SAFE_HIGHLIGHT_LINE_LEN)) {
     return []
   }
   const lang = rawLang.trim().toLowerCase()
@@ -155,15 +163,18 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
   }
 
   const spans: HighlightSpan[] = []
+  const cursor = { offset: 0, overflowed: false }
   if (tree?.children) {
-    collectSpans(tree.children, [], spans, { offset: 0 })
+    collectSpans(tree.children, [], spans, cursor)
   }
+  // 若 token 密度极高（如超密集 JSON）越过安全上限，直接回退纯文本渲染以免半截高亮或 DOM 爆炸
+  const resultSpans = cursor.overflowed ? [] : spans
 
   if (cacheKey) {
-    const bytes = cacheKey.length * 2 + spans.reduce((total, span) => total + 64 + span.cls.length * 2, 0)
-    spanCache.set(cacheKey, spans, bytes)
+    const bytes = cacheKey.length * 2 + resultSpans.reduce((total, span) => total + 64 + span.cls.length * 2, 0)
+    spanCache.set(cacheKey, resultSpans, bytes)
   }
-  return spans
+  return resultSpans
 }
 
 function collectCodeBlocks(doc: PMNode, nodeTypeName: string): CodeBlockEntry[] {

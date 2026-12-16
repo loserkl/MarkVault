@@ -110,9 +110,14 @@ export class AutosaveQueue {
     }
   }
 
-  private scheduleDraftPersist(): void {
+  private scheduleDraftPersist(contentLength = 0): void {
     if (this.draftPersistTimer) return
-    const delay = this.deps.draftPersistDebounceMs ?? 600
+    const delay =
+      this.deps.draftPersistDebounceMs !== undefined
+        ? this.deps.draftPersistDebounceMs
+        : contentLength > 40_000
+          ? 1500
+          : 600
     this.draftPersistTimer = setTimeout(() => {
       this.draftPersistTimer = null
       this.persistPendingDraftsNow()
@@ -169,10 +174,17 @@ export class AutosaveQueue {
     }
     this.pendingMap.set(note.id, patch)
     if (!note.isLocked) {
-      this.scheduleDraftPersist()
+      this.scheduleDraftPersist(nextContentMd.length)
     }
     this.clearSaveTimer()
-    const delay = this.deps.debounceMs ?? 240
+    const delay =
+      this.deps.debounceMs !== undefined
+        ? this.deps.debounceMs
+        : nextContentMd.length > 150_000
+          ? 1200
+          : nextContentMd.length > 40_000
+            ? 750
+            : 240
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
       void this.drain()

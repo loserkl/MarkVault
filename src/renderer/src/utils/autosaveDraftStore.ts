@@ -3,11 +3,11 @@ import type { RecoveryDraftEntry } from '@shared/types'
 export const RECOVERY_DRAFT_STORAGE_KEY = 'markvault.recovery-drafts.v1'
 const MAX_LOCAL_DRAFTS = 24
 /**
- * 单条 localStorage 草稿上限（约 512 KB 字符 / ~1 MB UTF-16）。
- * 超过此体积的超大笔记（如粘贴 10,000 行数据库数据）交由主进程磁盘 recovery-drafts.json 异步兜底，
- * 避免同步 JSON.stringify + localStorage.setItem 阻塞主线程或撑爆 5 MB localStorage 配额。
+ * 单条 localStorage 草稿上限（64 KB 字符 / ~128 KB UTF-16）。
+ * 超过此体积的长文档（如 10 万字长文或 10,000 行数据库数据）交由主进程磁盘 recovery-drafts.json 异步兜底，
+ * 避免同步 JSON.stringify + localStorage.setItem 在打字停顿时阻塞渲染主线程或撑爆 5 MB 配额。
  */
-export const MAX_LOCAL_DRAFT_CHARS = 512_000
+export const MAX_LOCAL_DRAFT_CHARS = 64_000
 
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 

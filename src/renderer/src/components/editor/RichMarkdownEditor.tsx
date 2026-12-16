@@ -68,6 +68,7 @@ import { convertTabularPasteToMarkdown, detectTabularPaste } from '../../utils/s
 import {
   exceedsRichTableLimit,
   formatLargePasteSummary,
+  inspectJsonPaste,
   inspectRawHtmlTableSize,
   LARGE_PLAIN_PASTE_MAX_CHARS,
   peekOversizedTabularPaste,
@@ -662,24 +663,56 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
     }, [])
 
+    const lastDocEditAtRef = useRef(0)
+    const largeDocAttrRef = useRef<boolean | null>(null)
+    const spellcheckPrefRef = useRef(false)
+
+    const syncLargeDocDomAttrs = useCallback(
+      (view: import('@tiptap/pm/view').EditorView | null, spellcheckPref: boolean) => {
+        if (!view) return
+        const doc = view.state.doc
+        const isLarge = doc.content.size > 30_000 || doc.childCount > 120
+        if (largeDocAttrRef.current !== isLarge) {
+          largeDocAttrRef.current = isLarge
+          if (isLarge) {
+            view.dom.dataset.largeDoc = 'true'
+          } else {
+            delete view.dom.dataset.largeDoc
+          }
+        }
+        // 超 5 万字文档自动临时禁用 Chromium 原生整篇 spellcheck，避免打字时触发全篇拼写扫描卡顿
+        const effectiveSpellcheck = spellcheckPref && doc.content.size <= 50_000
+        if (view.dom.spellcheck !== effectiveSpellcheck) {
+          view.dom.spellcheck = effectiveSpellcheck
+        }
+      },
+      []
+    )
+
     const startAsyncLargePaste = useCallback(
       (params: {
         text: string
         html?: string
-        reason: 'large-table' | 'large-text' | 'large-code'
+        reason: 'large-table' | 'large-text' | 'large-code' | 'large-json'
         wrapAsCodeBlock: boolean
         language?: string
+        formatJson?: boolean
       }) => {
         cancelActiveLargePaste(false)
         const controller = new AbortController()
         pasteAbortRef.current = controller
         const startNoteId = loadedNoteIdRef.current
-        const showProgress = shouldShowPasteProgress({ text: params.text, html: params.html })
+        const showProgress = shouldShowPasteProgress({
+          text: params.text,
+          html: params.html,
+          formatJson: params.formatJson
+        })
 
         void processLargePasteAsync({
           text: params.text,
           html: params.html,
           reason: params.reason,
+          formatJson: params.formatJson,
           signal: controller.signal,
           onProgress: showProgress
             ? (p) => {
@@ -718,7 +751,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
           try {
             if (!params.wrapAsCodeBlock || currentlyInCodeBlock) {
-              liveView.dispatch(state.tr.insertText(res.normalizedText, from, to).scrollIntoView())
+              liveView.dispatch(
+                state.tr
+                  .insertText(res.normalizedText, from, to)
+                  .setMeta('preventAutolink', true)
+                  .scrollIntoView()
+              )
             } else {
               const codeBlockType = state.schema.nodes.codeBlock
               if (codeBlockType) {
@@ -727,13 +765,28 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   { language: lang },
                   state.schema.text(res.normalizedText)
                 )
-                liveView.dispatch(state.tr.replaceSelectionWith(node).scrollIntoView())
+                liveView.dispatch(
+                  state.tr
+                    .replaceSelectionWith(node)
+                    .setMeta('preventAutolink', true)
+                    .scrollIntoView()
+                )
               } else {
-                liveView.dispatch(state.tr.insertText(res.normalizedText, from, to).scrollIntoView())
+                liveView.dispatch(
+                  state.tr
+                    .insertText(res.normalizedText, from, to)
+                    .setMeta('preventAutolink', true)
+                    .scrollIntoView()
+                )
               }
             }
           } catch {
-            liveView.dispatch(state.tr.insertText(res.normalizedText, from, to).scrollIntoView())
+            liveView.dispatch(
+              state.tr
+                .insertText(res.normalizedText, from, to)
+                .setMeta('preventAutolink', true)
+                .scrollIntoView()
+            )
           }
 
           pasteAbortRef.current = null
@@ -753,7 +806,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             }, 700)
           }
           onToastRef.current(
-            formatLargePasteSummary(res.rows, res.cols, params.reason),
+            formatLargePasteSummary(res.rows, res.cols, params.reason, Boolean(params.formatJson)),
             'info'
           )
         })
@@ -1051,15 +1104,19 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const inTableCell = Boolean(editorRef.current?.isActive('table'))
           const isInternalPm = isInternalProseMirrorClipboard(html)
 
-          // 超大代码块内粘贴（例如向代码块直接粘贴 10,000 行 SQL/日志/TSV）：走分片异步处理并显示进度条
-          if (inCodeBlock && text && shouldShowPasteProgress({ text })) {
-            event.preventDefault()
-            startAsyncLargePaste({
-              text,
-              reason: 'large-code',
-              wrapAsCodeBlock: false
-            })
-            return true
+          // 代码块内粘贴：压缩 JSON（自动流式换行避免单行百万像素卡死 Blink）或超大代码（分片展示进度条）
+          if (inCodeBlock && text) {
+            const jsonInside = inspectJsonPaste(text)
+            if (jsonInside?.needsFormat || shouldShowPasteProgress({ text, formatJson: Boolean(jsonInside?.needsFormat) })) {
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                reason: jsonInside ? 'large-json' : 'large-code',
+                wrapAsCodeBlock: false,
+                formatJson: Boolean(jsonInside?.needsFormat)
+              })
+              return true
+            }
           }
 
           // O(1) 零 DOM 极速预检：超大 HTML 表格（Navicat/Excel/WPS/DataGrip 万行结果集）立刻接管，绝不进入 DOMParser 或 ProseMirror 默认 HTML 表格解析
@@ -1083,7 +1140,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             }
           }
 
-          // O(1) 极速预检：超大 TSV / 超大 Markdown 管道表格 / 超长批量数据（900～10,000+ 行数据库结果、ID 列表、SQL、CSV）
+          // O(1) 极速预检：超大 TSV / JSON（含压缩单行 JSON 自动流式换行）/ 超大 Markdown 管道表格 / 超长批量数据
           if (!inCodeBlock && text && !isInternalPm) {
             const oversizedTsv = peekOversizedTabularPaste(text)
             if (oversizedTsv) {
@@ -1093,6 +1150,19 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 reason: 'large-table',
                 wrapAsCodeBlock: true,
                 language: 'text'
+              })
+              return true
+            }
+
+            const jsonPaste = inspectJsonPaste(text)
+            if (jsonPaste) {
+              event.preventDefault()
+              startAsyncLargePaste({
+                text,
+                reason: 'large-json',
+                wrapAsCodeBlock: true,
+                language: 'json',
+                formatJson: jsonPaste.needsFormat
               })
               return true
             }
@@ -1369,6 +1439,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     )
 
     const [spellcheck] = usePref('spellcheck')
+    spellcheckPrefRef.current = spellcheck
     const editor = useEditor({
       extensions,
       content: initialHtml,
@@ -1378,11 +1449,17 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       editorProps,
       onUpdate: ({ editor: ed, transaction }) => {
         if (syncingExternalRef.current) return
+        lastDocEditAtRef.current = performance.now()
+        const liveView = getMountedEditorView(ed)
+        if (liveView) {
+          syncLargeDocDomAttrs(liveView, spellcheckPrefRef.current)
+        }
         if (tablePasteBannerRef.current && tablePasteBannerRef.current.docRef !== ed.state.doc) {
           setTablePasteBanner(null)
         }
         hasPendingSerializeRef.current = true
         onDirtyRef.current?.()
+        const docSize = ed.state.doc.content.size
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
           // Skip full-document heading scan when editing plain text inside a non-heading block
           // and top-level block count did not change.
@@ -1395,6 +1472,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             transaction.steps.length > 1
           if (headingLikelyTouched) {
             if (outlineUpdateTimerRef.current) clearTimeout(outlineUpdateTimerRef.current)
+            const outlineDelay = docSize > 30_000 ? 700 : 160
             outlineUpdateTimerRef.current = setTimeout(() => {
               outlineUpdateTimerRef.current = null
               if (ed.isDestroyed || !trackActiveHeadingRef.current || !onHeadingsChangeRef.current) return
@@ -1406,11 +1484,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 onHeadingsChangeRef.current(noteId, headings)
               }
               rebuildHeadingOffsetCacheRef.current(positions)
-            }, 160)
+            }, outlineDelay)
           }
         }
         if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
-        const serializeDelay = ed.state.doc.content.size > 200_000 ? 600 : 320
+        const serializeDelay = docSize > 150_000 ? 1200 : docSize > 40_000 ? 800 : 320
         serializeTimerRef.current = setTimeout(flushSerializedMarkdown, serializeDelay)
       }
     })
@@ -1679,11 +1757,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (wikiMenuRef.current !== null) setWikiMenu(null)
     }, [editor, computeTableToolbarPos, ensureWikiCandidates])
 
-    // Sync spellcheck & pending scroll/focus synchronously BEFORE paint
+    // Sync spellcheck, large-doc containment & pending scroll/focus synchronously BEFORE paint
     useLayoutEffect(() => {
       const view = getMountedEditorView(editor)
       if (!view) return
-      view.dom.spellcheck = spellcheck
+      largeDocAttrRef.current = null
+      syncLargeDocDomAttrs(view, spellcheck)
       if (pendingScrollRatioRef.current !== null) {
         const ratio = pendingScrollRatioRef.current
         pendingScrollRatioRef.current = null
@@ -1697,7 +1776,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         pendingFocusRef.current = false
         focusViewWithoutScroll(view)
       }
-    }, [editor, spellcheck])
+    }, [editor, spellcheck, syncLargeDocDomAttrs])
 
     useEffect(() => {
       if (showFormatBar) updateUiOverlays()
@@ -1791,8 +1870,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         !noteChanged &&
         !externalRevisionChanged &&
         (note.contentMd === lastEmittedMdRef.current ||
-          recentEmittedMdRef.current.has(fingerprintMarkdown(note.contentMd)) ||
-          hasPendingSerializeRef.current)
+          hasPendingSerializeRef.current ||
+          recentEmittedMdRef.current.has(fingerprintMarkdown(note.contentMd)))
       const externalMdChanged = !noteChanged && !isRecentLocalEcho
       lastKnownRevisionRef.current = note.revision
       if (noteChanged || externalMdChanged) {
@@ -1848,6 +1927,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           if (editor.isEditable !== !note.isDeleted) {
             editor.setEditable(!note.isDeleted, false)
           }
+          largeDocAttrRef.current = null
+          syncLargeDocDomAttrs(getMountedEditorView(editor), spellcheckPrefRef.current)
         } finally {
           syncingExternalRef.current = false
         }
@@ -2005,21 +2086,27 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         syncLiveOutlineAndActiveHeading(true)
       })
       let layoutTimer: number | null = null
-      const ro = wrapEl
-        ? new ResizeObserver(() => {
-            if (layoutTimer !== null) window.clearTimeout(layoutTimer)
-            // A pending edit refresh already updates offsets; coalesce rapid layout changes.
-            if (outlineUpdateTimerRef.current) {
-              layoutTimer = null
-              return
-            }
-            layoutTimer = window.setTimeout(() => {
-              layoutTimer = null
-              rebuildHeadingOffsetCache()
-              updateActiveHeadingFromScroll(false)
-            }, 80)
-          })
-        : null
+      const scheduleHeadingCacheRebuild = () => {
+        if (layoutTimer !== null) window.clearTimeout(layoutTimer)
+        // A pending edit refresh already updates offsets; coalesce rapid layout changes.
+        if (outlineUpdateTimerRef.current) {
+          layoutTimer = null
+          return
+        }
+        const docSize = editor.state.doc.content.size
+        const isLarge = docSize > 30_000
+        const delayMs = isLarge ? 750 : 80
+        layoutTimer = window.setTimeout(() => {
+          layoutTimer = null
+          if (isLarge && performance.now() - lastDocEditAtRef.current < 600) {
+            scheduleHeadingCacheRebuild()
+            return
+          }
+          rebuildHeadingOffsetCache()
+          updateActiveHeadingFromScroll(false)
+        }, delayMs)
+      }
+      const ro = wrapEl ? new ResizeObserver(scheduleHeadingCacheRebuild) : null
       if (wrapEl && ro) {
         ro.observe(wrapEl)
         const content = getMountedEditorView(editor)?.dom

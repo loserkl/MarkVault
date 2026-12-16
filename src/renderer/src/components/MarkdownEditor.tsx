@@ -2073,8 +2073,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [])
 
   const autoTagContentMd = aiFlags.autoTitleTags && note && !note.isDeleted ? note.contentMd : ''
+  // Stabilize relative time text ("刚刚" stays identical across 60s of autosaves!)
+  // so documentHeading doesn't create a new React element and break RichMarkdownEditor's React.memo on every save.
+  const updatedAtLabel = note ? formatRelativeTime(note.updatedAt) : ''
 
-  // Memoize document heading so RichMarkdownEditor & PreviewPane React.memo are NOT broken on activeFormat/cursor updates
+  // Memoize document heading so RichMarkdownEditor & PreviewPane React.memo are NOT broken on activeFormat/cursor/autosave updates
   const documentHeading = useMemo(() => {
     if (!note) return null
     return (
@@ -2106,7 +2109,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             />
 
             <span className="px-1 text-tertiary tabular-nums">
-              {formatRelativeTime(note.updatedAt)}编辑
+              {updatedAtLabel}编辑
             </span>
 
             {note.tags.map((tag) => (
@@ -2247,7 +2250,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     autoTagContentMd,
     note?.isDeleted,
     note?.folderId,
-    note?.updatedAt,
+    updatedAtLabel,
     note?.tags,
     aiFlags.autoTitleTags,
     isAiNoteLocked,

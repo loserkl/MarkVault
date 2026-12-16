@@ -3,7 +3,10 @@ import {
   buildSafeFencedCodeBlock,
   exceedsRichTableLimit,
   extractPlainTsvFromHtml,
+  formatJsonLexical,
   formatLargePasteSummary,
+  hasLineLongerThan,
+  inspectJsonPaste,
   inspectMarkdownTablePaste,
   inspectRawHtmlTableSize,
   peekOversizedTabularPaste,
@@ -15,6 +18,8 @@ import {
   shouldShowPasteProgress,
   type LargePasteProgress
 } from '../src/renderer/src/utils/largePasteGuard'
+import { computeCodeHighlightSpans } from '../src/renderer/src/components/editor/codeHighlightPlugin'
+import { extractSummaryAndWordCount } from '../src/main/core/pathUtils'
 import { detectTabularPaste } from '../src/renderer/src/utils/smartTablePaste'
 import {
   LocalRecoveryDraftStore,
@@ -306,5 +311,101 @@ describe('large note persistence & preview safeguards', () => {
     expect(rendered.html).not.toContain('data-copy-code="col_1')
     expect(rendered.html).toContain('109999\t用户_9999')
     expect(elapsed).toBeLessThan(400)
+  })
+})
+
+describe('JSON paste freeze protection & 100k-char optimizations', () => {
+  const buildMinifiedJson = (count: number) =>
+    JSON.stringify({
+      code: 200,
+      message: 'success',
+      emptyObj: {},
+      emptyArr: [],
+      data: Array.from({ length: count }, (_, i) => ({
+        id: 10000 + i,
+        user_name: `用户_${i}`,
+        email: `user_${i}@example.com`,
+        url: `https://api.example.com/v1/items/${i}`,
+        note: `quoted "hello" \\ path_${i}`
+      }))
+    })
+
+  it('inspectJsonPaste detects minified & pretty JSON in O(1) without misclassifying JS/WikiLink/short prose', () => {
+    const mini40k = buildMinifiedJson(250)
+    const t0 = performance.now()
+    const res = inspectJsonPaste(mini40k)
+    expect(performance.now() - t0).toBeLessThan(10)
+    expect(res).toEqual({ isJson: true, needsFormat: true, length: mini40k.length })
+
+    const pretty50k = JSON.stringify(JSON.parse(buildMinifiedJson(150)), null, 2)
+    const prettyRes = inspectJsonPaste(pretty50k)
+    expect(prettyRes?.isJson).toBe(true)
+    expect(prettyRes?.needsFormat).toBe(false)
+
+    // Must NOT misclassify JS blocks, WikiLinks, or short inline snippets
+    expect(inspectJsonPaste('{"id": 1}')).toBeNull()
+    expect(inspectJsonPaste('[[这是一篇很长的双链笔记标题名称用来测试不会误判为JSON数组'.repeat(4) + ']]')).toBeNull()
+    expect(inspectJsonPaste('{\n  const x = 1;\n  const y = "a: b";\n  return x + y;\n}'.repeat(5))).toBeNull()
+  })
+
+  it('formatJsonLexical & processLargePasteAsync preserve 64-bit Snowflake IDs and stream 200KB+ JSON with progress', async () => {
+    const rawWithBigInt =
+      '{"orderId":1849302948573920192,"empty":{},"list":[],"items":[{"name":"a\\"b","ok":true,"n":null}]}'
+    const formatted = formatJsonLexical(rawWithBigInt)
+    expect(formatted).toContain('"orderId": 1849302948573920192')
+    expect(formatted).toContain('"empty": {}')
+    expect(formatted).toContain('"list": []')
+    expect(formatted).toContain('"name": "a\\"b"')
+
+    const mini200k = buildMinifiedJson(1200)
+    expect(mini200k.length).toBeGreaterThan(150_000)
+    expect(shouldShowPasteProgress({ text: mini200k, formatJson: true })).toBe(true)
+
+    const updates: LargePasteProgress[] = []
+    const res = await processLargePasteAsync({
+      text: mini200k,
+      reason: 'large-json',
+      formatJson: true,
+      onProgress: (p) => updates.push(p)
+    })
+
+    expect(res.cancelled).toBe(false)
+    expect(res.rows).toBeGreaterThan(5_000)
+    expect(hasLineLongerThan(res.normalizedText, 600)).toBe(false)
+    expect(JSON.parse(res.normalizedText)).toEqual(JSON.parse(mini200k))
+    expect(updates.length).toBeGreaterThanOrEqual(3)
+    expect(formatLargePasteSummary(res.rows, 1, 'large-json', true)).toContain('自动换行格式化并粘贴 JSON')
+  })
+
+  it('blocks syntax highlight span explosion on minified & dense JSON while keeping normal code highlighted', () => {
+    const mini20k = buildMinifiedJson(120)
+    expect(computeCodeHighlightSpans(mini20k, 'json')).toEqual([])
+
+    // Dense ~21KB pretty JSON (< 24KB char cap) still produces > 2,000 tokens -> blocked by MAX_HIGHLIGHT_SPANS
+    const densePretty = JSON.stringify(JSON.parse(buildMinifiedJson(110)), null, 2)
+    expect(densePretty.length).toBeLessThan(24_000)
+    expect(computeCodeHighlightSpans(densePretty, 'json')).toEqual([])
+
+    // Small JSON & normal code still highlight cleanly
+    const smallJson = '{\n  "code": 200,\n  "message": "ok"\n}'
+    expect(computeCodeHighlightSpans(smallJson, 'json').length).toBeGreaterThan(0)
+    expect(computeCodeHighlightSpans('const x = 42\nreturn x', 'ts').length).toBeGreaterThan(0)
+  })
+
+  it('extractSummaryAndWordCount stays exact and fast on 100,000-char CJK+English documents', () => {
+    const para =
+      '这是一段十万字长文档性能测试段落，包含 **加粗**、`code`、以及 English words 123 和 [链接](https://example.com)。'
+    const doc100k = Array.from({ length: 1_400 }, (_, i) =>
+      i % 35 === 0 ? `## 第 ${i / 35 + 1} 章` : `${para}`
+    ).join('\n\n')
+    expect(doc100k.length).toBeGreaterThan(100_000)
+
+    const t0 = performance.now()
+    const res = extractSummaryAndWordCount(doc100k)
+    const elapsed = performance.now() - t0
+    expect(res.wordCount).toBeGreaterThan(40_000)
+    expect(res.summary.length).toBe(180)
+    expect(res.summary).not.toContain('##')
+    expect(elapsed).toBeLessThan(30)
   })
 })

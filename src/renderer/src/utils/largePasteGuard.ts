@@ -20,6 +20,13 @@ export const LARGE_PLAIN_PASTE_MAX_CHARS = 50_000
 export const LARGE_PASTE_PROGRESS_MIN_LINES = 400
 export const LARGE_PASTE_PROGRESS_MIN_CHARS = 60_000
 export const LARGE_PASTE_PROGRESS_MIN_HTML_CHARS = 200_000
+export const LARGE_JSON_PROGRESS_MIN_CHARS = 25_000
+
+/** 单行超长文本快速降级阈值（避免压缩 JSON / Base64 / SQL 单行触发 Markdown linkify 或排版卡顿） */
+export const LARGE_SINGLE_LINE_PASTE_CHARS = 4_000
+
+/** 语法高亮安全单行上限（超过此行宽的压缩代码/JSON 跳过语法高亮，避免单行生成数千个 span 锁死 Blink） */
+export const MAX_SAFE_HIGHLIGHT_LINE_LEN = 2_000
 
 /** 大代码块在富文本与预览中启用独立滚动视口的行数阈值，防止 10,000 行撑出 22 万像素页面回流 */
 export const LARGE_CODE_BLOCK_CLAMP_LINES = 120
@@ -36,10 +43,17 @@ export interface TableSizeEstimate {
 
 export interface LargePasteDecision {
   fastPaste: boolean
-  reason?: 'large-table' | 'large-text'
+  reason?: 'large-table' | 'large-text' | 'large-json'
   rows?: number
   cols?: number
   lines?: number
+}
+
+export interface JsonPasteInspection {
+  isJson: true
+  /** 是否包含超长压缩行（需要自动流式换行缩进，避免单行百万像素卡死 Chromium） */
+  needsFormat: boolean
+  length: number
 }
 
 export interface OversizedTabularPeek {
@@ -68,7 +82,9 @@ export interface LargePasteAsyncOptions {
   /** 优先使用纯文本；若纯文本为空且提供了 html，则按 </tr> 边界分片从 HTML 表格提取 TSV */
   text: string
   html?: string
-  reason: 'large-table' | 'large-text' | 'large-code'
+  reason: 'large-table' | 'large-text' | 'large-code' | 'large-json'
+  /** 若为 true，通过流式词法器安全换行缩进压缩 JSON（100% 保留 64 位长整型精度与字段顺序） */
+  formatJson?: boolean
   /** 每时间片预算（ms），默认 10ms，保证 60fps 渲染与取消按钮实时响应 */
   sliceBudgetMs?: number
   /** 进度回调 */
@@ -106,11 +122,123 @@ export function countLinesUpTo(text: string, stopAt = Number.POSITIVE_INFINITY):
 }
 
 /**
+ * 极速检查文本中是否存在长度超过 `maxLen` 的单行（V8 SIMD indexOf('\n')，命中立即返回）。
+ */
+export function hasLineLongerThan(text: string, maxLen: number): boolean {
+  if (!text || text.length <= maxLen) return false
+  let pos = 0
+  const len = text.length
+  while (pos < len) {
+    const nl = text.indexOf('\n', pos)
+    const end = nl === -1 ? len : nl
+    if (end - pos > maxLen) return true
+    if (nl === -1) break
+    pos = nl + 1
+  }
+  return false
+}
+
+/**
+ * O(1) 极速识别 JSON 剪贴板粘贴（支持 200B～10MB 压缩/多行 JSON，绝不对大文本同步 JSON.parse）。
+ * - 避免 JSON 被当成 Markdown 正文跑排版润色 / linkify / autolink 导致内容被破坏或卡死；
+ * - 对含超长单行（> 600 字符）的压缩 JSON 标记 `needsFormat: true`，交由流式词法器分片格式化。
+ */
+export function inspectJsonPaste(text: string): JsonPasteInspection | null {
+  if (!text || text.length < 120) return null
+
+  const len = text.length
+  let start = 0
+  while (start < len && text.charCodeAt(start) <= 32) start++
+  let end = len - 1
+  while (end > start && text.charCodeAt(end) <= 32) end--
+
+  const trimmedLen = end - start + 1
+  if (trimmedLen < 120) return null
+
+  const first = text.charCodeAt(start)
+  const last = text.charCodeAt(end)
+  const isObj = first === 123 /* { */ && last === 125 /* } */
+  const isArr = first === 91 /* [ */ && last === 93 /* ] */
+  if (!isObj && !isArr) return null
+
+  // 仅检查前 2,048 字符的结构特征
+  const sampleEnd = Math.min(end + 1, start + 2048)
+  let p = start + 1
+  while (p < sampleEnd && text.charCodeAt(p) <= 32) p++
+  if (p >= sampleEnd) return null
+
+  const second = text.charCodeAt(p)
+  if (isObj) {
+    // JSON 对象首键必须以双引号 `"` 开头（彻底排除 JS/Java/CSS 代码块 `{ const a = 1; }`）
+    if (second !== 34 /* " */) return null
+    const sample = text.slice(p, sampleEnd)
+    if (!/"\s*:/.test(sample)) return null
+  } else {
+    // 排除 WikiLink `[[笔记名]]` 或 Markdown 脚注
+    if (second === 91 /* [ */) {
+      let q = p + 1
+      while (q < sampleEnd && text.charCodeAt(q) <= 32) q++
+      const third = q < sampleEnd ? text.charCodeAt(q) : 0
+      const validNestedJson =
+        third === 123 ||
+        third === 91 ||
+        third === 34 ||
+        third === 45 ||
+        (third >= 48 && third <= 57) ||
+        third === 116 ||
+        third === 102 ||
+        third === 110
+      if (!validNestedJson) return null
+    } else {
+      const validArrFirst =
+        second === 123 ||
+        second === 34 ||
+        second === 45 ||
+        (second >= 48 && second <= 57) ||
+        second === 116 ||
+        second === 102 ||
+        second === 110
+      if (!validArrFirst) return null
+    }
+    const sample = text.slice(p, sampleEnd)
+    if (second === 123) {
+      if (!/"\s*:/.test(sample)) return null
+    } else if (!sample.includes(',')) {
+      return null
+    }
+  }
+
+  // 对小体量（<= 4 KB）用原生 JSON.parse 做 100% 精确确认，杜绝误判普通文本
+  if (trimmedLen <= 4_000) {
+    try {
+      JSON.parse(text.slice(start, end + 1))
+    } catch {
+      return null
+    }
+  }
+
+  const needsFormat = hasLineLongerThan(text.slice(start, end + 1), 600)
+  // 小体量且单行很短（例如行内引用的一小段 JSON）不强制截断，超过 200 字符的完整 JSON 走代码块保护
+  if (trimmedLen < 200 && !needsFormat) return null
+
+  return {
+    isJson: true,
+    needsFormat,
+    length: trimmedLen
+  }
+}
+
+/**
  * 判断本次大粘贴是否应展示可视化进度条 HUD。
  */
-export function shouldShowPasteProgress(input: { text?: string; html?: string }): boolean {
+export function shouldShowPasteProgress(input: {
+  text?: string
+  html?: string
+  formatJson?: boolean
+}): boolean {
   const text = input.text ?? ''
   const html = input.html ?? ''
+  if (input.formatJson && text.length >= LARGE_JSON_PROGRESS_MIN_CHARS) return true
   if (text.length >= LARGE_PASTE_PROGRESS_MIN_CHARS) return true
   if (html.length >= LARGE_PASTE_PROGRESS_MIN_HTML_CHARS) return true
   if (text.length > 0 && countLinesUpTo(text, LARGE_PASTE_PROGRESS_MIN_LINES) >= LARGE_PASTE_PROGRESS_MIN_LINES) {
@@ -439,6 +567,18 @@ export function shouldFastPastePlainAsCodeBlock(text: string): LargePasteDecisio
   }
 
   const isCharLarge = text.length >= LARGE_PLAIN_PASTE_MAX_CHARS
+  const hasMegaSingleLine =
+    !isCharLarge &&
+    text.length >= LARGE_SINGLE_LINE_PASTE_CHARS &&
+    hasLineLongerThan(text, LARGE_SINGLE_LINE_PASTE_CHARS)
+  if (hasMegaSingleLine) {
+    return {
+      fastPaste: true,
+      reason: 'large-text',
+      lines: countLinesUpTo(text)
+    }
+  }
+
   const sampledLines = isCharLarge
     ? LARGE_PLAIN_PASTE_MAX_LINES
     : countLinesUpTo(text, LARGE_PLAIN_PASTE_MAX_LINES)
@@ -642,8 +782,205 @@ function findNextHtmlChunkBoundary(html: string, start: number, targetEnd: numbe
   return Math.min(len, cut)
 }
 
+const INDENT_CACHE: string[] = Array.from({ length: 33 }, (_, i) => '  '.repeat(i))
+
+function getIndent(depth: number): string {
+  const clamped = depth < 0 ? 0 : depth > 32 ? 32 : depth
+  return INDENT_CACHE[clamped]
+}
+
 /**
- * 异步分片处理超大规模粘贴数据（10,000+ 行 TSV / HTML 表格 / SQL / 日志），
+ * 同步版本：流式词法级 JSON 换行缩进（100% 保留 64 位长整型精度、键顺序与转义，不调用 JSON.parse）。
+ */
+export function formatJsonLexical(input: string): string {
+  const state = {
+    inString: false,
+    escaped: false,
+    depth: 0,
+    pendingOpen: '' as '' | '{' | '[',
+    rows: 1,
+    maxBackticks: 2,
+    trailingTicks: 0
+  }
+  const out: string[] = []
+  formatJsonChunkInto(input, state, out)
+  if (state.pendingOpen) {
+    out.push(state.pendingOpen)
+  }
+  return out.join('').trim()
+}
+
+function formatJsonChunkInto(
+  chunk: string,
+  state: {
+    inString: boolean
+    escaped: boolean
+    depth: number
+    pendingOpen: '' | '{' | '['
+    rows: number
+    maxBackticks: number
+    trailingTicks: number
+  },
+  out: string[]
+): void {
+  const len = chunk.length
+  let i = 0
+
+  const flushPendingOpen = () => {
+    if (!state.pendingOpen) return
+    out.push(state.pendingOpen, '\n', getIndent(state.depth))
+    state.rows++
+    state.pendingOpen = ''
+  }
+
+  while (i < len) {
+    if (state.inString) {
+      const segStart = i
+      while (i < len) {
+        const ch = chunk.charCodeAt(i)
+        if (ch === 96 /* ` */) {
+          state.trailingTicks++
+          if (state.trailingTicks > state.maxBackticks) state.maxBackticks = state.trailingTicks
+        } else {
+          state.trailingTicks = 0
+        }
+        if (state.escaped) {
+          state.escaped = false
+          i++
+          continue
+        }
+        if (ch === 92 /* \ */) {
+          state.escaped = true
+          i++
+          continue
+        }
+        if (ch === 34 /* " */) {
+          i++
+          state.inString = false
+          break
+        }
+        i++
+      }
+      out.push(chunk.slice(segStart, i))
+      continue
+    }
+
+    const ch = chunk.charCodeAt(i)
+    if (ch <= 32) {
+      state.trailingTicks = 0
+      i++
+      continue
+    }
+    state.trailingTicks = 0
+
+    if (ch === 34 /* " */) {
+      flushPendingOpen()
+      state.inString = true
+      const segStart = i
+      i++
+      while (i < len) {
+        const c = chunk.charCodeAt(i)
+        if (c === 96 /* ` */) {
+          state.trailingTicks++
+          if (state.trailingTicks > state.maxBackticks) state.maxBackticks = state.trailingTicks
+        } else {
+          state.trailingTicks = 0
+        }
+        if (state.escaped) {
+          state.escaped = false
+          i++
+          continue
+        }
+        if (c === 92 /* \ */) {
+          state.escaped = true
+          i++
+          continue
+        }
+        if (c === 34 /* " */) {
+          i++
+          state.inString = false
+          break
+        }
+        i++
+      }
+      out.push(chunk.slice(segStart, i))
+      continue
+    }
+
+    if (ch === 123 /* { */ || ch === 91 /* [ */) {
+      flushPendingOpen()
+      state.depth++
+      state.pendingOpen = ch === 123 ? '{' : '['
+      i++
+      continue
+    }
+
+    if (ch === 125 /* } */ || ch === 93 /* ] */) {
+      const closeChar = ch === 125 ? '}' : ']'
+      if (
+        (ch === 125 && state.pendingOpen === '{') ||
+        (ch === 93 && state.pendingOpen === '[')
+      ) {
+        state.depth = Math.max(0, state.depth - 1)
+        out.push(state.pendingOpen, closeChar)
+        state.pendingOpen = ''
+      } else {
+        flushPendingOpen()
+        state.depth = Math.max(0, state.depth - 1)
+        out.push('\n', getIndent(state.depth), closeChar)
+        state.rows++
+      }
+      i++
+      continue
+    }
+
+    if (ch === 44 /* , */) {
+      flushPendingOpen()
+      out.push(',\n', getIndent(state.depth))
+      state.rows++
+      i++
+      continue
+    }
+
+    if (ch === 58 /* : */) {
+      flushPendingOpen()
+      out.push(': ')
+      i++
+      continue
+    }
+
+    // 拷贝连续字面量（数字、true/false/null 等），避免逐字符拼接
+    flushPendingOpen()
+    const litStart = i
+    i++
+    while (i < len) {
+      const c = chunk.charCodeAt(i)
+      if (
+        c <= 32 ||
+        c === 34 ||
+        c === 44 ||
+        c === 58 ||
+        c === 91 ||
+        c === 93 ||
+        c === 123 ||
+        c === 125
+      ) {
+        break
+      }
+      if (c === 96) {
+        state.trailingTicks++
+        if (state.trailingTicks > state.maxBackticks) state.maxBackticks = state.trailingTicks
+      } else {
+        state.trailingTicks = 0
+      }
+      i++
+    }
+    out.push(chunk.slice(litStart, i))
+  }
+}
+
+/**
+ * 异步分片处理超大规模粘贴数据（10,000+ 行 TSV / HTML 表格 / 压缩 JSON / SQL / 日志），
  * 按时间片让出主线程并持续回调进度，支持 AbortSignal 随时取消。
  */
 export async function processLargePasteAsync(
@@ -653,6 +990,7 @@ export async function processLargePasteAsync(
     text,
     html = '',
     reason,
+    formatJson = false,
     sliceBudgetMs = 10,
     onProgress,
     signal
@@ -663,7 +1001,7 @@ export async function processLargePasteAsync(
     return { normalizedText: '', rows: 0, cols: 1, maxBackticks: 2, cancelled: true }
   }
 
-  const useHtmlExtraction = (!text || !text.trim()) && Boolean(html)
+  const useHtmlExtraction = !formatJson && (!text || !text.trim()) && Boolean(html)
   const source = useHtmlExtraction ? html : text
   const totalLen = source.length
   if (totalLen === 0) {
@@ -671,15 +1009,21 @@ export async function processLargePasteAsync(
   }
 
   const stageLabel =
-    reason === 'large-table'
-      ? '正在解析表格数据…'
-      : reason === 'large-code'
-        ? '正在处理大段代码…'
-        : '正在处理批量文本…'
+    formatJson
+      ? '正在格式化 JSON 数据…'
+      : reason === 'large-json'
+        ? '正在解析 JSON 数据…'
+        : reason === 'large-table'
+          ? '正在解析表格数据…'
+          : reason === 'large-code'
+            ? '正在处理大段代码…'
+            : '正在处理批量文本…'
 
-  const chunkTargetSize = useHtmlExtraction
-    ? 65_536
-    : Math.max(48_000, Math.min(196_608, Math.ceil(totalLen / 8)))
+  const chunkTargetSize = formatJson
+    ? Math.max(32_768, Math.min(98_304, Math.ceil(totalLen / 8)))
+    : useHtmlExtraction
+      ? 65_536
+      : Math.max(48_000, Math.min(196_608, Math.ceil(totalLen / 8)))
 
   const outParts: string[] = []
   const stats = {
@@ -688,6 +1032,15 @@ export async function processLargePasteAsync(
     maxBackticks: 2,
     trailingTicks: 0,
     sampleColsLeft: 40
+  }
+  const jsonState = {
+    inString: false,
+    escaped: false,
+    depth: 0,
+    pendingOpen: '' as '' | '{' | '[',
+    rows: 1,
+    maxBackticks: 2,
+    trailingTicks: 0
   }
 
   onProgress?.({
@@ -712,7 +1065,7 @@ export async function processLargePasteAsync(
     let cut = Math.min(totalLen, pos + chunkTargetSize)
     if (useHtmlExtraction) {
       cut = findNextHtmlChunkBoundary(source, pos, cut)
-    } else if (cut < totalLen) {
+    } else if (!formatJson && cut < totalLen) {
       // 纯文本在换行符边界切分，避免拆断 \r\n 或多字节行
       const nextNl = source.indexOf('\n', cut)
       if (nextNl !== -1 && nextNl - cut <= 16_384) {
@@ -725,15 +1078,21 @@ export async function processLargePasteAsync(
     const rawChunk = source.slice(pos, cut)
     pos = cut
 
-    const normalizedChunk = useHtmlExtraction
-      ? convertHtmlChunkToTsv(rawChunk)
-      : rawChunk.includes('\r')
-        ? rawChunk.replace(/\r\n?/g, '\n')
-        : rawChunk
+    if (formatJson) {
+      formatJsonChunkInto(rawChunk, jsonState, outParts)
+      stats.rows = jsonState.rows
+      stats.maxBackticks = jsonState.maxBackticks
+    } else {
+      const normalizedChunk = useHtmlExtraction
+        ? convertHtmlChunkToTsv(rawChunk)
+        : rawChunk.includes('\r')
+          ? rawChunk.replace(/\r\n?/g, '\n')
+          : rawChunk
 
-    if (normalizedChunk) {
-      scanChunkStats(normalizedChunk, stats)
-      outParts.push(normalizedChunk)
+      if (normalizedChunk) {
+        scanChunkStats(normalizedChunk, stats)
+        outParts.push(normalizedChunk)
+      }
     }
 
     chunksSinceYield++
@@ -769,17 +1128,23 @@ export async function processLargePasteAsync(
     return { normalizedText: '', rows: 0, cols: 1, maxBackticks: 2, cancelled: true }
   }
 
+  if (formatJson && jsonState.pendingOpen) {
+    outParts.push(jsonState.pendingOpen)
+  }
+
   let normalizedText = outParts.length === 1 ? outParts[0] : outParts.join('')
   if (useHtmlExtraction) {
     normalizedText = normalizedText
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
+  } else if (formatJson) {
+    normalizedText = normalizedText.trim()
   } else {
     normalizedText = normalizedText.replace(/\n+$/, '')
   }
 
-  // 精确最终行数（非空尾行 +1）
+  // 精确最终行数
   const exactRows = normalizedText ? countLinesUpTo(normalizedText) : 0
 
   onProgress?.({
@@ -804,9 +1169,15 @@ export async function processLargePasteAsync(
 export function formatLargePasteSummary(
   rows: number,
   cols: number,
-  reason: 'large-table' | 'large-text' | 'large-code'
+  reason: 'large-table' | 'large-text' | 'large-code' | 'large-json',
+  formattedJson = false
 ): string {
   const rowText = rows.toLocaleString('zh-CN')
+  if (reason === 'large-json') {
+    return formattedJson
+      ? `已自动换行格式化并粘贴 JSON（${rowText} 行，数据完整保留）`
+      : `JSON 数据较大（${rowText} 行），已以 JSON 代码块快速粘贴防卡顿（数据完整保留）`
+  }
   if (reason === 'large-code') {
     return `已粘贴 ${rowText} 行代码内容`
   }

@@ -105,25 +105,55 @@ export function extFromMimeType(mime: string): string {
 
 /**
  * Extract Markdown plain-text summary (first ~180 chars) and word/character count (CJK + Latin aware).
+ * Uses conditional regex fast paths and a single-pass zero-allocation charCode counter for 100k+ char notes.
  */
 export function extractSummaryAndWordCount(md: string): { summary: string; wordCount: number } {
-  const plain = stripTableLayoutComments(md)
-    .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') // Strip frontmatter (LF & CRLF)
-    .replace(/```[\s\S]*?```/g, ' ') // Strip fenced code
-    .replace(/`[^`]*`/g, ' ') // Strip inline code
-    .replace(/!\[[^\]]*\]\([^)]+\)/g, '') // Strip images
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // Keep link label
-    .replace(/^\s*#{1,6}\s+/gm, '') // Strip heading hashes (even when indented)
+  if (!md) {
+    return { summary: '', wordCount: 0 }
+  }
+  let s = md.includes('<!--') ? stripTableLayoutComments(md) : md
+  if (s.startsWith('---')) {
+    s = s.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') // Strip frontmatter (LF & CRLF)
+  }
+  if (s.includes('```')) {
+    s = s.replace(/```[\s\S]*?```/g, ' ') // Strip fenced code
+  }
+  if (s.includes('`')) {
+    s = s.replace(/`[^`]*`/g, ' ') // Strip inline code
+  }
+  if (s.includes('](')) {
+    s = s.replace(/!\[[^\]]*\]\([^)]+\)/g, '') // Strip images
+    s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // Keep link label
+  }
+  if (s.includes('#')) {
+    s = s.replace(/^\s*#{1,6}\s+/gm, '') // Strip heading hashes (even when indented)
+  }
+  const plain = s
     .replace(/[*_~>|-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
   const summary = plain.slice(0, 180)
-  // Count CJK characters individually + Latin/number words
-  const cjkMatches = plain.match(/[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g)
-  const cjkCount = cjkMatches ? cjkMatches.length : 0
-  const nonCjk = plain.replace(/[\u4E00-\u9FFF\u3400-\u4DBF\uF900-\uFAFF]/g, ' ').trim()
-  const latinWords = nonCjk ? nonCjk.split(/\s+/).filter(Boolean).length : 0
+  // Single-pass zero-allocation count: CJK characters individually + Latin/number whitespace-delimited words
+  let cjkCount = 0
+  let latinWords = 0
+  let inLatinWord = false
+  for (let i = 0; i < plain.length; i++) {
+    const ch = plain.charCodeAt(i)
+    const isCjk =
+      (ch >= 0x4e00 && ch <= 0x9fff) ||
+      (ch >= 0x3400 && ch <= 0x4dbf) ||
+      (ch >= 0xf900 && ch <= 0xfaff)
+    if (isCjk) {
+      cjkCount++
+      inLatinWord = false
+    } else if (ch <= 32 || ch === 0x00a0 || ch === 0x3000) {
+      inLatinWord = false
+    } else if (!inLatinWord) {
+      latinWords++
+      inLatinWord = true
+    }
+  }
 
   return { summary, wordCount: cjkCount + latinWords }
 }

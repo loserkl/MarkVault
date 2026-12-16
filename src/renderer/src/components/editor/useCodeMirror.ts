@@ -26,6 +26,7 @@ import {
   buildSafeFencedCodeBlock,
   exceedsRichTableLimit,
   formatLargePasteSummary,
+  inspectJsonPaste,
   inspectRawHtmlTableSize,
   LARGE_PLAIN_PASTE_MAX_CHARS,
   peekOversizedTabularPaste,
@@ -347,9 +348,19 @@ export function useCodeMirror(params: {
       const baseScrollTop = previewEl.scrollTop
       const els = (articleEl ?? previewEl).querySelectorAll<HTMLElement>('[data-source-line]')
       const items: Array<{ line: number; top: number }> = []
+      const stride = els.length > 150 ? Math.ceil(els.length / 100) : 1
       for (let i = 0; i < els.length; i++) {
         const el = els[i]
         if (el.classList.contains('mv-folded-block')) continue
+        if (
+          stride > 1 &&
+          i > 0 &&
+          i < els.length - 1 &&
+          i % stride !== 0 &&
+          !/^H[1-6]$/.test(el.tagName)
+        ) {
+          continue
+        }
         items.push({
           line: parseInt(el.getAttribute('data-source-line') || '0', 10),
           top: el.getBoundingClientRect().top - previewRectTop + baseScrollTop
@@ -547,7 +558,8 @@ export function useCodeMirror(params: {
             onDirtyRef.current?.()
             hasPendingDocEmitRef.current = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
-            const emitDelay = update.state.doc.length > 200_000 ? 480 : 160
+            const docLen = update.state.doc.length
+            const emitDelay = docLen > 150_000 ? 800 : docLen > 40_000 ? 450 : 160
             emitTimer = window.setTimeout(flushPendingEmit, emitDelay)
           }
 
@@ -671,9 +683,10 @@ export function useCodeMirror(params: {
             const startAsyncLargePaste = (params: {
               rawText: string
               rawHtml?: string
-              reason: 'large-table' | 'large-text' | 'large-code'
+              reason: 'large-table' | 'large-text' | 'large-code' | 'large-json'
               wrapAsFence: boolean
               language?: string
+              formatJson?: boolean
             }) => {
               if (!view) return
               cancelActiveLargePaste(false)
@@ -683,13 +696,15 @@ export function useCodeMirror(params: {
               const startNoteId = ownedNoteId
               const showProgress = shouldShowPasteProgress({
                 text: params.rawText,
-                html: params.rawHtml
+                html: params.rawHtml,
+                formatJson: params.formatJson
               })
 
               void processLargePasteAsync({
                 text: params.rawText,
                 html: params.rawHtml,
                 reason: params.reason,
+                formatJson: params.formatJson,
                 signal: controller.signal,
                 onProgress: showProgress
                   ? (p) => {
@@ -768,7 +783,7 @@ export function useCodeMirror(params: {
                   }, 700)
                 }
                 onToastRef.current(
-                  formatLargePasteSummary(res.rows, res.cols, params.reason),
+                  formatLargePasteSummary(res.rows, res.cols, params.reason, Boolean(params.formatJson)),
                   'info'
                 )
               })
@@ -779,15 +794,22 @@ export function useCodeMirror(params: {
               const { from, to } = view.state.selection.main
               inFence = isDocPosInsideCodeFence(view.state.doc, from)
 
-              // 已在代码围栏内粘贴万行大段内容 -> 分片异步写入并展示进度条
-              if (inFence && text && shouldShowPasteProgress({ text })) {
-                event.preventDefault()
-                startAsyncLargePaste({
-                  rawText: text,
-                  reason: 'large-code',
-                  wrapAsFence: false
-                })
-                return true
+              // 已在代码围栏内粘贴压缩 JSON 或万行大段内容 -> 分片异步写入并展示进度条
+              if (inFence && text) {
+                const jsonInside = inspectJsonPaste(text)
+                if (
+                  jsonInside?.needsFormat ||
+                  shouldShowPasteProgress({ text, formatJson: Boolean(jsonInside?.needsFormat) })
+                ) {
+                  event.preventDefault()
+                  startAsyncLargePaste({
+                    rawText: text,
+                    reason: jsonInside ? 'large-json' : 'large-code',
+                    wrapAsFence: false,
+                    formatJson: Boolean(jsonInside?.needsFormat)
+                  })
+                  return true
+                }
               }
 
               if (text) {
@@ -832,7 +854,7 @@ export function useCodeMirror(params: {
                 }
               }
 
-              // O(1) 极速预检：超大 TSV / 超大 Markdown 管道表格 / 万行批量数据 -> 包裹为受保护代码块防预览卡顿
+              // O(1) 极速预检：超大 TSV / JSON（含压缩单行 JSON 自动流式换行）/ 超大 Markdown 管道表格 / 万行批量数据
               if (!inFence && text) {
                 const oversizedTsv = peekOversizedTabularPaste(text)
                 if (oversizedTsv) {
@@ -842,6 +864,19 @@ export function useCodeMirror(params: {
                     reason: 'large-table',
                     wrapAsFence: true,
                     language: 'text'
+                  })
+                  return true
+                }
+
+                const jsonPaste = inspectJsonPaste(text)
+                if (jsonPaste) {
+                  event.preventDefault()
+                  startAsyncLargePaste({
+                    rawText: text,
+                    reason: 'large-json',
+                    wrapAsFence: true,
+                    language: 'json',
+                    formatJson: jsonPaste.needsFormat
                   })
                   return true
                 }
@@ -1082,9 +1117,10 @@ export function useCodeMirror(params: {
   }, [note?.id, note?.isDeleted, enabled])
 
   useEffect(() => {
+    const effectiveSpellcheck = spellcheck && (note?.contentMd.length ?? 0) <= 50_000
     viewRef.current?.dispatch({
       effects: inputOptions.reconfigure([
-        EditorView.contentAttributes.of({ spellcheck: String(spellcheck) }),
+        EditorView.contentAttributes.of({ spellcheck: String(effectiveSpellcheck) }),
         indentUnit.of(' '.repeat(Number(tabIndent))),
         ...(autoPair ? [selectionWrapInputHandler, closeBrackets(), keymap.of(closeBracketsKeymap)] : [])
       ])

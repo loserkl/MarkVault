@@ -947,6 +947,15 @@
   word-break: break-word;
 }
 
+/* 大文档（10 万字 / 120+ 块）启用顶层块级布局隔离，将单段输入引发的 Blink 重排控制在当前段内（不使用 content-visibility 避免滚动条抖动） */
+.mv-rich-prosemirror[data-large-doc='true'] > p,
+.mv-rich-prosemirror[data-large-doc='true'] > blockquote,
+.mv-rich-prosemirror[data-large-doc='true'] > pre,
+.mv-rich-prosemirror[data-large-doc='true'] > ul,
+.mv-rich-prosemirror[data-large-doc='true'] > ol {
+  contain: layout style;
+}
+
 .mv-rich-prosemirror ::selection,
 .mv-rich-prosemirror::selection {
   background-color: var(--mv-cm-selection);

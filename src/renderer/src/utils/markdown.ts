@@ -17,6 +17,7 @@ import {
 import { getLoadedKatex } from './katexLoader'
 import { BoundedCache } from './boundedCache'
 import { registerMemoryCache } from './cacheRegistry'
+import { hasLineLongerThan, MAX_SAFE_HIGHLIGHT_LINE_LEN } from './largePasteGuard'
 
 export interface CompiledMarkdownChunk {
   key: string
@@ -511,11 +512,18 @@ function getPreviewMarkdownIt(): MarkdownIt {
       return `<div class="mermaid-block"${lineAttr} data-mermaid="${encoded}"><div class="mermaid-loading">正在渲染 Mermaid 图表...</div></div>\n`
     }
 
-    const MAX_PREVIEW_HIGHLIGHT_LEN = 48_000
+    const MAX_PREVIEW_HIGHLIGHT_LEN = 24_000
     const MAX_INLINE_COPY_CODE_LEN = 32_000
 
     let highlighted = ''
-    if (lang && lang !== 'text' && lang !== 'plaintext' && code.length <= MAX_PREVIEW_HIGHLIGHT_LEN && hljs.getLanguage(lang)) {
+    if (
+      lang &&
+      lang !== 'text' &&
+      lang !== 'plaintext' &&
+      code.length <= MAX_PREVIEW_HIGHLIGHT_LEN &&
+      !hasLineLongerThan(code, MAX_SAFE_HIGHLIGHT_LINE_LEN) &&
+      hljs.getLanguage(lang)
+    ) {
       const cacheKey = `${lang}\u0000${code}`
       const cached = hljsPreviewCache.get(cacheKey)
       if (cached !== undefined) {
