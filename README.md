@@ -86,13 +86,14 @@
 
 | 电脑系统 | 直接下载（GitHub） | 国内下载（Gitee） | 适合谁 |
 | --- | --- | --- | --- |
-| **Windows 普通电脑（x64）** | [**安装版 setup-x64.exe**（142 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-setup-x64.exe)<br>[免安装版 win-x64.zip（142 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-win-x64.zip) | [**分卷 1**（75 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.2/MarkVault-0.3.2-setup-x64.exe.7z.001) + [**分卷 2**（67 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.2/MarkVault-0.3.2-setup-x64.exe.7z.002) | 绝大多数 Windows 电脑（推荐安装版） |
+| **Windows 普通电脑（x64）** | [**安装版 setup-x64.exe**（142 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-setup-x64.exe)<br>[免安装版 win-x64.zip（142 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-win-x64.zip) | [**一键在线安装版**（436 KB，自动下载合并）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.2/MarkVault-0.3.2-online-setup-x64.exe)<br><sub>手动分卷：[分卷 1（75 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.2/MarkVault-0.3.2-setup-x64.exe.7z.001) + [分卷 2（67 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.2/MarkVault-0.3.2-setup-x64.exe.7z.002)</sub> | 绝大多数 Windows 电脑（国内推荐点「一键在线安装版」） |
 | **Windows ARM 电脑** | [**安装版 setup-arm64.exe**（140 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-setup-arm64.exe)<br>[免安装版 win-arm64.zip（139 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-win-arm64.zip) | — | Surface Pro X 等 ARM 芯片电脑 |
 | **苹果电脑（M1–M4 芯片）** | [**MarkVault-0.3.2-arm64.dmg**（91 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-arm64.dmg) | [**直接下载**（91 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.2/MarkVault-0.3.2-arm64.dmg) | 2020 年后的新款 Mac |
 | **苹果电脑（Intel 芯片）** | [**MarkVault-0.3.2-x64.dmg**（101 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.2/MarkVault-0.3.2-x64.dmg) | — | 旧款 Intel Mac |
 
 > **说明**：
-> - **Gitee 分卷用法**：Windows 分卷需把「分卷 1」和「分卷 2」下载到同一个文件夹，右键 `.001` 文件解压（使用 7-Zip / WinRAR / Bandizip 等解压软件）即可得到安装程序；苹果 M 芯片版为单文件直接下载，无需解压分卷。
+> - **国内一键安装（推荐）**：Windows 点击 **「一键在线安装版」** 下载 436 KB 引导程序，双击后会自动从 Gitee 拉取、校验 SHA-256 并自动合并启动安装（无需装解压软件；国内节点异常时自动切换 GitHub 备用通道）；苹果 M 芯片版为 91 MB 单文件直接下载。
+> - **离线手动分卷用法**：如需提前下载离线拷贝，把「分卷 1」和「分卷 2」放到同一文件夹，右键 `.001` 文件用 7-Zip / WinRAR / Bandizip 解压即可。
 > - **后续一键热更新**：装好后打开软件 → **设置 → 关于与隐私 → 软件更新** → 点检查更新，几秒即可自动升级（约 4.6 MB），以后不用反复下载大安装包。
 > - **查看全部版本和校验码**：[GitHub Releases](https://github.com/loserkl/MarkVault/releases) · [Gitee Releases](https://gitee.com/losertangxuesong/mark-vault/releases)
 

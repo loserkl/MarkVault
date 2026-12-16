@@ -22,6 +22,7 @@
     "sign:mac": "node scripts/sign-mac-local.mjs /Applications/MarkVault.app",
     "install:mac": "npm run build && electron-builder --mac dir --arm64 && rm -rf /Applications/MarkVault.app && cp -R dist/mac-arm64/MarkVault.app /Applications/MarkVault.app && xattr -cr /Applications/MarkVault.app && npm run sign:mac",
     "build:win": "npm run build && electron-builder --publish never --win",
+    "build:win:online": "node scripts/build-win-online-installer.mjs",
     "release:hot": "node scripts/build-hot-update.mjs"
   },
   "dependencies": {
