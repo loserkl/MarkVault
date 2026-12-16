@@ -1,9 +1,32 @@
 // 网站与本地 HTML 在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头与目录隔离边界。
-import { session, shell, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
+import {
+  clipboard,
+  Menu,
+  session,
+  shell,
+  WebContentsView,
+  type BrowserWindow,
+  type MenuItemConstructorOptions,
+  type Rectangle
+} from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { isHttpWebUrl, isLocalHtmlFileUrl } from '../../shared/localHtmlUrl'
-import type { WebToolCredentialPrompt, WebToolPageState } from '../../shared/workbenchTypes'
+import {
+  clampWebToolZoom,
+  formatZoomPercent,
+  resolveWebToolAddressInput,
+  stepWebToolZoom
+} from '../../shared/webToolEnhancements'
+import { compileWebToolFindPlan, normalizeSelectionForFind } from '../../shared/webToolFind'
+import type {
+  WebToolContextAction,
+  WebToolCredentialPrompt,
+  WebToolFindCommand,
+  WebToolFindOptions,
+  WebToolFindResult,
+  WebToolPageState
+} from '../../shared/workbenchTypes'
 import { networkGuard } from '../core/networkGuard'
 import {
   fileUrlToLocalPathAndParts,
@@ -12,6 +35,7 @@ import {
   LocalHtmlFileError,
   localHtmlScopeRegistry
 } from './localHtmlProtocol'
+import { buildExtractClipHtmlScript } from './webToolClipperScripts'
 import {
   buildConsumeSubmittedCredentialScript,
   buildFillCredentialScript,
@@ -19,6 +43,13 @@ import {
   buildReadLiveCredentialScript,
   WEB_TOOL_ISOLATED_WORLD_ID
 } from './webToolCredentialScripts'
+import {
+  buildClearFindScript,
+  buildExecuteFindScript,
+  buildJumpFindScript,
+  buildReadSelectionForFindScript,
+  WEB_TOOL_FIND_HIGHLIGHT_CSS
+} from './webToolFindScripts'
 
 export interface WebToolCredentialBridge {
   findAutoFill(pluginId: string, origin: string): { username: string; password: string } | null
@@ -98,7 +129,9 @@ export class WebToolView {
   readonly pluginId: string
   private readonly view: WebContentsView
   private readonly credentialBridge?: WebToolCredentialBridge
+  private readonly onZoomChanged?: (factor: number) => void
   private state: WebToolPageState = { status: 'loading' }
+  private zoomFactor = 1.0
   private showPage = false
   private loadSequence = 0
   private destroyed = false
@@ -109,15 +142,31 @@ export class WebToolView {
   private captureCheckTimer: ReturnType<typeof setTimeout> | null = null
   private pendingCredential: PendingCapturedCredential | null = null
   private lastAutoFilledKey = ''
+  private findCssKey: string | null = null
+  private findActiveEngine: 'none' | 'dom' | 'native' = 'none'
+  private lastFindOptions: WebToolFindOptions | null = null
+  private nativeFindPending: {
+    requestId: number
+    resolve: (res: { activeMatchOrdinal: number; matches: number }) => void
+    timer: ReturnType<typeof setTimeout>
+  } | null = null
+  private findPageNotifyTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     private readonly owner: BrowserWindow,
     readonly url: string,
-    options?: { pluginId?: string; credentialBridge?: WebToolCredentialBridge }
+    options?: {
+      pluginId?: string
+      credentialBridge?: WebToolCredentialBridge
+      initialZoomFactor?: number
+      onZoomChanged?: (factor: number) => void
+    }
   ) {
     this.isLocalHtml = isLocalHtmlFileUrl(url)
     this.pluginId = options?.pluginId ?? ''
     this.credentialBridge = options?.credentialBridge
+    this.onZoomChanged = options?.onZoomChanged
+    this.zoomFactor = clampWebToolZoom(options?.initialZoomFactor ?? 1.0)
     this.view = new WebContentsView({
       webPreferences: {
         session: this.isLocalHtml ? getLocalHtmlSession() : getWebToolSession(),
@@ -177,6 +226,9 @@ export class WebToolView {
       return { action: 'deny' }
     })
     contents.on('did-navigate', (_event, navUrl) => {
+      this.findCssKey = null
+      this.cancelPendingNativeFind()
+      this.applyZoomFactor()
       const publicUrl = this.toPublicUrl(navUrl)
       if (publicUrl) {
         if (this.isLocalHtml) this.currentInternalUrl = navUrl
@@ -185,7 +237,9 @@ export class WebToolView {
           ...this.state,
           url: publicUrl,
           title: contents.getTitle() || this.state.title,
-          canGoBack: this.canGoBack()
+          canGoBack: this.canGoBack(),
+          canGoForward: this.canGoForward(),
+          zoomFactor: this.zoomFactor
         })
       }
     })
@@ -199,16 +253,28 @@ export class WebToolView {
           ...this.state,
           url: publicUrl,
           title: contents.getTitle() || this.state.title,
-          canGoBack: this.canGoBack()
+          canGoBack: this.canGoBack(),
+          canGoForward: this.canGoForward(),
+          zoomFactor: this.zoomFactor
         })
+        if (this.findActiveEngine !== 'none') {
+          this.scheduleFindPageChangedNotify(220)
+        }
       }
     })
     contents.on('page-title-updated', (_event, title) => {
       if (title?.trim()) {
-        this.updateState({ ...this.state, title: title.trim(), canGoBack: this.canGoBack() })
+        this.updateState({
+          ...this.state,
+          title: title.trim(),
+          canGoBack: this.canGoBack(),
+          canGoForward: this.canGoForward(),
+          zoomFactor: this.zoomFactor
+        })
       }
     })
     contents.on('dom-ready', () => {
+      this.applyZoomFactor()
       const liveUrl = contents.getURL()
       const publicUrl = this.toPublicUrl(liveUrl)
       if (this.state.status === 'loading' && publicUrl) {
@@ -217,19 +283,105 @@ export class WebToolView {
           status: 'ready',
           url: publicUrl,
           title: contents.getTitle() || this.state.title,
-          canGoBack: this.canGoBack()
+          canGoBack: this.canGoBack(),
+          canGoForward: this.canGoForward(),
+          zoomFactor: this.zoomFactor
         })
       }
       if (!this.isLocalHtml) {
         this.scheduleCredentialHooks()
       }
+      if (this.findActiveEngine !== 'none') {
+        this.scheduleFindPageChangedNotify(180)
+      }
+    })
+    contents.on('did-finish-load', () => {
+      this.applyZoomFactor()
+    })
+    contents.on('context-menu', (_event, params) => {
+      this.showContextMenu(params)
+    })
+    contents.on('found-in-page', (_event, result) => {
+      if (!this.nativeFindPending) return
+      if (result.requestId !== this.nativeFindPending.requestId) return
+      if (!result.finalUpdate) return
+      const pending = this.nativeFindPending
+      this.nativeFindPending = null
+      clearTimeout(pending.timer)
+      pending.resolve({
+        activeMatchOrdinal: result.activeMatchOrdinal,
+        matches: result.matches
+      })
+    })
+    contents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      const isMac = process.platform === 'darwin'
+      const mod = isMac ? input.meta && !input.control : input.control && !input.meta
+      if (mod && !input.alt && !input.shift && input.code === 'KeyF') {
+        event.preventDefault()
+        void this.triggerFindOpenFromPage()
+        return
+      }
+      if (mod && !input.alt) {
+        if (input.code === 'Equal' || input.code === 'NumpadAdd' || input.key === '+') {
+          event.preventDefault()
+          this.stepZoom('in')
+          return
+        }
+        if (input.code === 'Minus' || input.code === 'NumpadSubtract' || input.key === '-') {
+          event.preventDefault()
+          this.stepZoom('out')
+          return
+        }
+        if (!input.shift && (input.code === 'Digit0' || input.code === 'Numpad0')) {
+          event.preventDefault()
+          this.stepZoom('reset')
+          return
+        }
+        if (isMac && !input.shift && input.code === 'BracketLeft') {
+          if (this.canGoBack()) {
+            event.preventDefault()
+            this.goBack()
+          }
+          return
+        }
+        if (isMac && !input.shift && input.code === 'BracketRight') {
+          if (this.canGoForward()) {
+            event.preventDefault()
+            this.goForward()
+          }
+          return
+        }
+      }
+      if (!mod && input.alt && !input.shift) {
+        if (input.code === 'ArrowLeft' && this.canGoBack()) {
+          event.preventDefault()
+          this.goBack()
+          return
+        }
+        if (input.code === 'ArrowRight' && this.canGoForward()) {
+          event.preventDefault()
+          this.goForward()
+          return
+        }
+      }
+      if (this.findActiveEngine !== 'none') {
+        if (mod && !input.alt && input.code === 'KeyG') {
+          event.preventDefault()
+          this.emitFindCommand({ action: input.shift ? 'prev' : 'next' })
+          return
+        }
+        if (!mod && !input.alt && input.code === 'F3') {
+          event.preventDefault()
+          this.emitFindCommand({ action: input.shift ? 'prev' : 'next' })
+          return
+        }
+      }
+      if (!this.isLocalHtml && this.credentialBridge && (input.key === 'Enter' || input.code === 'NumpadEnter')) {
+        this.scheduleSubmittedCredentialCheck(140)
+      }
     })
     if (!this.isLocalHtml && this.credentialBridge) {
-      contents.on('before-input-event', (_event, input) => {
-        if (input.type === 'keyDown' && (input.key === 'Enter' || input.code === 'NumpadEnter')) {
-          this.scheduleSubmittedCredentialCheck(140)
-        }
-      })
       contents.on('input-event', (_event, inputEvent) => {
         if (inputEvent.type === 'mouseUp') {
           this.scheduleSubmittedCredentialCheck(160)
@@ -272,6 +424,16 @@ export class WebToolView {
     }
   }
 
+  private canGoForward(): boolean {
+    if (!this.hasLiveWebContents()) return false
+    const wc = this.webContents!
+    try {
+      return wc.navigationHistory?.canGoForward() ?? false
+    } catch {
+      return false
+    }
+  }
+
   goBack(): boolean {
     if (!this.canGoBack()) return false
     const wc = this.webContents!
@@ -281,6 +443,62 @@ export class WebToolView {
     } catch {
       return false
     }
+  }
+
+  goForward(): boolean {
+    if (!this.canGoForward()) return false
+    const wc = this.webContents!
+    try {
+      wc.navigationHistory.goForward()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  navigateTo(rawInput: string): { ok: boolean; url?: string; error?: string } {
+    if (this.isLocalHtml) {
+      return { ok: false, error: '本地 HTML 工具不支持手动输入外部网址' }
+    }
+    const resolved = resolveWebToolAddressInput(rawInput, this.state.url ?? this.url)
+    if (!resolved.ok) return resolved
+    this.loadWebsite(resolved.url)
+    return { ok: true, url: resolved.url }
+  }
+
+  private applyZoomFactor(): void {
+    if (!this.hasLiveWebContents()) return
+    try {
+      this.webContents!.setZoomFactor(this.zoomFactor)
+    } catch {
+      // ignore
+    }
+  }
+
+  getZoomFactor(): number {
+    return this.zoomFactor
+  }
+
+  setZoomFactor(factor: number): number {
+    const next = clampWebToolZoom(factor)
+    this.zoomFactor = next
+    this.applyZoomFactor()
+    try {
+      this.onZoomChanged?.(next)
+    } catch {
+      // ignore
+    }
+    this.updateState({
+      ...this.state,
+      canGoBack: this.canGoBack(),
+      canGoForward: this.canGoForward(),
+      zoomFactor: next
+    })
+    return next
+  }
+
+  stepZoom(direction: 'in' | 'out' | 'reset'): number {
+    return this.setZoomFactor(stepWebToolZoom(this.zoomFactor, direction))
   }
 
   private isAllowedMainFrameUrl(rawUrl: string): boolean {
@@ -671,10 +889,644 @@ export class WebToolView {
     this.emitCredentialPrompt(null)
   }
 
+  private emitFindCommand(command: WebToolFindCommand): void {
+    if (this.destroyed || this.owner.isDestroyed()) return
+    this.owner.webContents.send('web-tool:find-command', command)
+  }
+
+  private emitContextAction(action: WebToolContextAction, focusOwner = false): void {
+    if (this.destroyed || this.owner.isDestroyed()) return
+    if (focusOwner) {
+      try {
+        this.owner.webContents.focus()
+      } catch {
+        // ignore
+      }
+    }
+    this.owner.webContents.send('web-tool:context-action', action)
+  }
+
+  private async fetchImageAsDataUrl(srcUrl: string): Promise<string | null> {
+    if (!srcUrl || !this.hasLiveWebContents()) return null
+    if (srcUrl.startsWith('data:image/')) {
+      return srcUrl.length <= 14_000_000 ? srcUrl : null
+    }
+    if (!isWebsiteUrl(srcUrl)) return null
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    try {
+      const response = await this.webContents!.session.fetch(srcUrl, {
+        signal: controller.signal
+      })
+      if (!response.ok) return null
+      const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+      if (!contentType.startsWith('image/')) return null
+      const buf = Buffer.from(await response.arrayBuffer())
+      if (buf.length === 0 || buf.length > 10 * 1024 * 1024) return null
+      return `data:${contentType};base64,${buf.toString('base64')}`
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private showContextMenu(params: Electron.ContextMenuParams): void {
+    if (this.destroyed || this.owner.isDestroyed() || !this.hasLiveWebContents()) return
+    const wc = this.webContents!
+    const pageInfo = this.getPageInfo()
+    const selectedText = String(params.selectionText ?? '').trim()
+    const linkUrl = String(params.linkURL ?? '').trim()
+    const hasHttpLink = isWebsiteUrl(linkUrl)
+    const isImage = params.mediaType === 'image'
+    const imageSrc = String(params.srcURL ?? '').trim()
+    const template: MenuItemConstructorOptions[] = []
+
+    if (selectedText) {
+      const shortFind = normalizeSelectionForFind(selectedText)
+      const findPreview = shortFind.length > 18 ? `${shortFind.slice(0, 18)}…` : shortFind
+      template.push(
+        {
+          label: '摘录到当前笔记',
+          click: () =>
+            this.emitContextAction({
+              action: 'insert-selection',
+              text: selectedText,
+              url: pageInfo.url,
+              title: pageInfo.title
+            })
+        },
+        {
+          label: '剪藏选中区域为 Markdown',
+          click: () => this.emitContextAction({ action: 'clip-page', mode: 'selection' }, true)
+        }
+      )
+      if (shortFind) {
+        template.push({
+          label: `页内搜索「${findPreview}」`,
+          click: () => {
+            try {
+              this.owner.webContents.focus()
+            } catch {
+              // ignore
+            }
+            this.emitFindCommand({ action: 'open', initialQuery: shortFind })
+          }
+        })
+      }
+      template.push(
+        { type: 'separator' },
+        {
+          label: '发给 AI 助手解释 / 总结',
+          click: () =>
+            this.emitContextAction({
+              action: 'send-to-ai',
+              text: selectedText,
+              url: pageInfo.url,
+              title: pageInfo.title
+            })
+        },
+        {
+          label: '发送到内置工具',
+          submenu: [
+            {
+              label: 'JSON 工作台（格式化 / 解析）',
+              click: () =>
+                this.emitContextAction({
+                  action: 'send-to-plugin',
+                  targetPluginId: 'builtin.json-workbench',
+                  text: selectedText,
+                  url: pageInfo.url,
+                  title: pageInfo.title
+                })
+            },
+            {
+              label: 'SQL 工作台（格式化 / 分析）',
+              click: () =>
+                this.emitContextAction({
+                  action: 'send-to-plugin',
+                  targetPluginId: 'builtin.sql-workbench',
+                  text: selectedText,
+                  url: pageInfo.url,
+                  title: pageInfo.title
+                })
+            },
+            {
+              label: '日志分析器',
+              click: () =>
+                this.emitContextAction({
+                  action: 'send-to-plugin',
+                  targetPluginId: 'builtin.log-analyzer',
+                  text: selectedText,
+                  url: pageInfo.url,
+                  title: pageInfo.title
+                })
+            }
+          ]
+        },
+        { type: 'separator' },
+        { label: '复制', role: 'copy' }
+      )
+      if (params.isEditable) {
+        template.push({ label: '剪切', role: 'cut' }, { label: '粘贴', role: 'paste' })
+      }
+    } else if (params.isEditable) {
+      template.push(
+        { label: '撤销', role: 'undo' },
+        { label: '重做', role: 'redo' },
+        { type: 'separator' },
+        { label: '剪切', role: 'cut' },
+        { label: '复制', role: 'copy' },
+        { label: '粘贴', role: 'paste' },
+        { label: '全选', role: 'selectAll' }
+      )
+    }
+
+    if (hasHttpLink) {
+      if (template.length > 0) template.push({ type: 'separator' })
+      if (!this.isLocalHtml) {
+        template.push({
+          label: '在当前窗口打开链接',
+          click: () => {
+            this.loadWebsite(linkUrl)
+          }
+        })
+      }
+      template.push(
+        {
+          label: '在外部浏览器打开链接',
+          click: () => {
+            void shell.openExternal(linkUrl).catch(() => undefined)
+          }
+        },
+        {
+          label: '复制链接地址',
+          click: () => clipboard.writeText(linkUrl)
+        }
+      )
+      if (!this.isLocalHtml) {
+        template.push({
+          label: '收藏链接为子书签',
+          click: () =>
+            this.emitContextAction(
+              {
+                action: 'add-bookmark',
+                url: linkUrl,
+                title: String(params.linkText ?? '').trim() || linkUrl
+              },
+              true
+            )
+        })
+      }
+    }
+
+    if (isImage) {
+      if (template.length > 0) template.push({ type: 'separator' })
+      template.push({
+        label: '复制图片',
+        click: () => {
+          try {
+            wc.copyImageAt(params.x, params.y)
+          } catch {
+            // ignore
+          }
+        }
+      })
+      if (imageSrc) {
+        template.push(
+          {
+            label: '复制图片地址',
+            click: () => clipboard.writeText(imageSrc)
+          },
+          {
+            label: '用 OCR 识别图片文字',
+            click: () => {
+              void this.fetchImageAsDataUrl(imageSrc).then((dataUrl) => {
+                if (dataUrl) {
+                  this.emitContextAction({ action: 'ocr-image', dataUrl, srcUrl: imageSrc })
+                }
+              })
+            }
+          }
+        )
+      }
+    }
+
+    if (template.length > 0) template.push({ type: 'separator' })
+    template.push(
+      { label: '返回上一页', enabled: this.canGoBack(), click: () => this.goBack() },
+      { label: '前进下一页', enabled: this.canGoForward(), click: () => this.goForward() },
+      { label: '重新加载', click: () => this.reload() },
+      { type: 'separator' },
+      {
+        label: '页内搜索',
+        click: () => void this.triggerFindOpenFromPage()
+      },
+      {
+        label: '剪藏本页正文为 Markdown',
+        click: () => this.emitContextAction({ action: 'clip-page', mode: 'article' }, true)
+      }
+    )
+    if (!this.isLocalHtml && isWebsiteUrl(pageInfo.url)) {
+      template.push({
+        label: '收藏当前页为子书签',
+        click: () =>
+          this.emitContextAction(
+            {
+              action: 'add-bookmark',
+              url: pageInfo.url,
+              title: pageInfo.title || pageInfo.url
+            },
+            true
+          )
+      })
+    }
+    template.push(
+      {
+        label: `页面缩放（${formatZoomPercent(this.zoomFactor)}）`,
+        submenu: [
+          { label: '放大', click: () => this.stepZoom('in') },
+          { label: '缩小', click: () => this.stepZoom('out') },
+          { label: '重置为 100%', enabled: Math.abs(this.zoomFactor - 1) > 0.005, click: () => this.stepZoom('reset') }
+        ]
+      },
+      {
+        label: '在外部浏览器打开',
+        click: () => void this.openExternal()
+      }
+    )
+
+    try {
+      const menu = Menu.buildFromTemplate(template)
+      menu.popup({ window: this.owner })
+    } catch {
+      // ignore if owner window was closed mid-click
+    }
+  }
+
+  async extractClipHtml(mode: 'selection' | 'article'): Promise<{
+    ok: boolean
+    mode: 'selection' | 'article'
+    hasSelection: boolean
+    truncated: boolean
+    title: string
+    url: string
+    html: string
+    error?: string
+  }> {
+    const info = this.getPageInfo()
+    if (!this.hasLiveWebContents()) {
+      return {
+        ok: false,
+        mode,
+        hasSelection: false,
+        truncated: false,
+        title: info.title,
+        url: info.url,
+        html: '',
+        error: '网页视图不可用，请重新加载后再试'
+      }
+    }
+    try {
+      const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
+        WEB_TOOL_ISOLATED_WORLD_ID,
+        [{ code: buildExtractClipHtmlScript(mode) }]
+      )) as {
+        ok?: boolean
+        mode?: 'selection' | 'article'
+        hasSelection?: boolean
+        truncated?: boolean
+        title?: string
+        url?: string
+        html?: string
+        error?: string
+      } | null
+      return {
+        ok: Boolean(res?.ok),
+        mode: res?.mode === 'selection' ? 'selection' : 'article',
+        hasSelection: Boolean(res?.hasSelection),
+        truncated: Boolean(res?.truncated),
+        title: String(res?.title || info.title || ''),
+        url: this.toPublicUrl(String(res?.url || '')) ?? info.url,
+        html: String(res?.html || ''),
+        error: res?.error
+      }
+    } catch {
+      return {
+        ok: false,
+        mode,
+        hasSelection: false,
+        truncated: false,
+        title: info.title,
+        url: info.url,
+        html: '',
+        error: '提取当前网页正文失败，请等待页面加载完成后重试'
+      }
+    }
+  }
+
+  private scheduleFindPageChangedNotify(delayMs: number): void {
+    if (this.findPageNotifyTimer) clearTimeout(this.findPageNotifyTimer)
+    this.findPageNotifyTimer = setTimeout(() => {
+      this.findPageNotifyTimer = null
+      if (!this.destroyed && this.findActiveEngine !== 'none') {
+        this.emitFindCommand({ action: 'page-changed' })
+      }
+    }, delayMs)
+  }
+
+  private cancelPendingNativeFind(): void {
+    if (!this.nativeFindPending) return
+    const pending = this.nativeFindPending
+    this.nativeFindPending = null
+    clearTimeout(pending.timer)
+    pending.resolve({ activeMatchOrdinal: 0, matches: 0 })
+  }
+
+  private async runNativeFind(
+    text: string,
+    options: { forward: boolean; findNext: boolean; matchCase: boolean }
+  ): Promise<{ activeMatchOrdinal: number; matches: number }> {
+    if (!this.hasLiveWebContents() || !text) {
+      return { activeMatchOrdinal: 0, matches: 0 }
+    }
+    this.cancelPendingNativeFind()
+    const wc = this.webContents!
+    return new Promise((resolve) => {
+      try {
+        const requestId = wc.findInPage(text, options)
+        const timer = setTimeout(() => {
+          if (this.nativeFindPending?.requestId === requestId) {
+            this.nativeFindPending = null
+            resolve({ activeMatchOrdinal: 0, matches: 0 })
+          }
+        }, 650)
+        this.nativeFindPending = { requestId, resolve, timer }
+      } catch {
+        resolve({ activeMatchOrdinal: 0, matches: 0 })
+      }
+    })
+  }
+
+  private async ensureFindHighlightCss(): Promise<void> {
+    if (!this.hasLiveWebContents() || this.findCssKey) return
+    try {
+      this.findCssKey = await this.webContents!.insertCSS(WEB_TOOL_FIND_HIGHLIGHT_CSS, {
+        cssOrigin: 'author'
+      })
+    } catch {
+      this.findCssKey = null
+    }
+  }
+
+  async readSelectionForFind(): Promise<string> {
+    if (!this.hasLiveWebContents()) return ''
+    try {
+      const raw = await this.webContents!.executeJavaScriptInIsolatedWorld(
+        WEB_TOOL_ISOLATED_WORLD_ID,
+        [{ code: buildReadSelectionForFindScript() }]
+      )
+      return normalizeSelectionForFind(typeof raw === 'string' ? raw : '')
+    } catch {
+      return ''
+    }
+  }
+
+  private async triggerFindOpenFromPage(): Promise<void> {
+    if (this.destroyed || this.owner.isDestroyed()) return
+    const initialQuery = await this.readSelectionForFind()
+    if (this.destroyed || this.owner.isDestroyed()) return
+    // Move Chromium keyboard focus from child WebContentsView back to owner BrowserWindow
+    // so the React Find input receives focus deterministically on the first Cmd/Ctrl+F press.
+    try {
+      this.owner.webContents.focus()
+    } catch {
+      // ignore
+    }
+    this.emitFindCommand({
+      action: 'open',
+      initialQuery: initialQuery || undefined
+    })
+  }
+
+  focusPage(): boolean {
+    if (!this.hasLiveWebContents()) return false
+    try {
+      this.webContents!.focus()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async findInPageSmart(options: WebToolFindOptions): Promise<WebToolFindResult> {
+    const rawQuery = typeof options?.query === 'string' ? options.query : ''
+    const plan = compileWebToolFindPlan({ ...options, query: rawQuery })
+    if (!plan.ok) {
+      await this.clearFindInPage()
+      return {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        error: plan.error,
+        termStats: [],
+        items: []
+      }
+    }
+    if (plan.empty) {
+      await this.clearFindInPage()
+      return {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        termStats: [],
+        items: []
+      }
+    }
+    if (!this.hasLiveWebContents()) {
+      return {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        termStats: [],
+        items: []
+      }
+    }
+
+    const wc = this.webContents!
+    this.cancelPendingNativeFind()
+    try {
+      wc.stopFindInPage('clearSelection')
+    } catch {
+      // ignore
+    }
+    await this.ensureFindHighlightCss()
+
+    let domResult: WebToolFindResult | null = null
+    try {
+      const script = buildExecuteFindScript({
+        query: rawQuery,
+        patterns: plan.patterns
+      })
+      domResult = (await wc.executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
+        { code: script }
+      ])) as WebToolFindResult | null
+    } catch {
+      domResult = null
+    }
+
+    if (domResult && (domResult.total > 0 || !plan.canFallbackNative)) {
+      this.findActiveEngine = domResult.total > 0 ? 'dom' : 'none'
+      this.lastFindOptions = { ...options, query: rawQuery }
+      return domResult
+    }
+
+    // Fallback to Chromium native findInPage for cross-origin iframes or built-in PDF viewer
+    if (plan.canFallbackNative && plan.nativeQuery) {
+      const nativeRes = await this.runNativeFind(plan.nativeQuery, {
+        forward: true,
+        findNext: true,
+        matchCase: plan.matchCase
+      })
+      if (nativeRes.matches > 0) {
+        this.findActiveEngine = 'native'
+        this.lastFindOptions = { ...options, query: rawQuery }
+        return {
+          query: rawQuery,
+          total: nativeRes.matches,
+          activeIndex: Math.max(0, nativeRes.activeMatchOrdinal - 1),
+          engine: 'native',
+          termStats: [{ term: plan.nativeQuery, termIndex: 0, count: nativeRes.matches }],
+          items: []
+        }
+      }
+    }
+
+    this.findActiveEngine = 'none'
+    this.lastFindOptions = { ...options, query: rawQuery }
+    return (
+      domResult ?? {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        termStats: plan.patterns.map((p) => ({ term: p.term, termIndex: p.termIndex, count: 0 })),
+        items: []
+      }
+    )
+  }
+
+  async stepFindMatch(params: {
+    mode: 'index' | 'step'
+    index?: number
+    delta?: number
+    termFilter?: number | null
+  }): Promise<{
+    activeIndex: number
+    total: number
+    engine: 'dom' | 'native'
+    rescanned?: WebToolFindResult
+  }> {
+    if (!this.hasLiveWebContents() || this.findActiveEngine === 'none') {
+      return { activeIndex: -1, total: 0, engine: 'dom' }
+    }
+
+    if (this.findActiveEngine === 'native' && this.lastFindOptions) {
+      const plan = compileWebToolFindPlan(this.lastFindOptions)
+      if (!plan.ok || plan.empty || !plan.nativeQuery) {
+        return { activeIndex: -1, total: 0, engine: 'native' }
+      }
+      const forward = (params.delta ?? 1) >= 0
+      const nativeRes = await this.runNativeFind(plan.nativeQuery, {
+        forward,
+        findNext: false,
+        matchCase: plan.matchCase
+      })
+      return {
+        activeIndex: nativeRes.matches > 0 ? Math.max(0, nativeRes.activeMatchOrdinal - 1) : -1,
+        total: nativeRes.matches,
+        engine: 'native'
+      }
+    }
+
+    try {
+      const script = buildJumpFindScript(params)
+      const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
+        WEB_TOOL_ISOLATED_WORLD_ID,
+        [{ code: script }]
+      )) as { ok?: boolean; stale?: boolean; activeIndex?: number; total?: number } | null
+
+      if (res?.ok && !res.stale) {
+        return {
+          activeIndex: typeof res.activeIndex === 'number' ? res.activeIndex : -1,
+          total: typeof res.total === 'number' ? res.total : 0,
+          engine: 'dom'
+        }
+      }
+      if (res?.stale && this.lastFindOptions) {
+        const fresh = await this.findInPageSmart(this.lastFindOptions)
+        return {
+          activeIndex: fresh.activeIndex,
+          total: fresh.total,
+          engine: fresh.engine,
+          rescanned: fresh
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { activeIndex: -1, total: 0, engine: 'dom' }
+  }
+
+  async clearFindInPage(): Promise<boolean> {
+    this.findActiveEngine = 'none'
+    this.lastFindOptions = null
+    this.cancelPendingNativeFind()
+    if (this.findPageNotifyTimer) {
+      clearTimeout(this.findPageNotifyTimer)
+      this.findPageNotifyTimer = null
+    }
+    if (!this.hasLiveWebContents()) return false
+    const wc = this.webContents!
+    try {
+      wc.stopFindInPage('clearSelection')
+    } catch {
+      // ignore
+    }
+    try {
+      await wc.executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
+        { code: buildClearFindScript() }
+      ])
+    } catch {
+      // ignore
+    }
+    if (this.findCssKey) {
+      const cssKey = this.findCssKey
+      this.findCssKey = null
+      try {
+        await wc.removeInsertedCSS(cssKey)
+      } catch {
+        // ignore
+      }
+    }
+    return true
+  }
+
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
     this.clearCredentialTimers()
+    this.cancelPendingNativeFind()
+    if (this.findPageNotifyTimer) {
+      clearTimeout(this.findPageNotifyTimer)
+      this.findPageNotifyTimer = null
+    }
+    this.findActiveEngine = 'none'
+    this.lastFindOptions = null
+    this.findCssKey = null
     this.pendingCredential = null
     this.releaseLocalScope()
     if (!this.owner.isDestroyed()) {
@@ -701,8 +1553,14 @@ export class WebToolView {
 
   private updateState(state: WebToolPageState): void {
     if (this.destroyed) return
-    this.state = state
+    const enriched: WebToolPageState = {
+      ...state,
+      canGoBack: state.canGoBack ?? this.canGoBack(),
+      canGoForward: state.canGoForward ?? this.canGoForward(),
+      zoomFactor: state.zoomFactor ?? this.zoomFactor
+    }
+    this.state = enriched
     this.applyVisibility()
-    if (!this.owner.isDestroyed()) this.owner.webContents.send('web-tool:state', state)
+    if (!this.owner.isDestroyed()) this.owner.webContents.send('web-tool:state', enriched)
   }
 }

@@ -1,8 +1,86 @@
 // 插件窗口与主进程共用请求结果及笔记插入结构。
-export type WebToolPageState = { url?: string; title?: string; canGoBack?: boolean } & (
+export type WebToolPageState = {
+  url?: string
+  title?: string
+  canGoBack?: boolean
+  canGoForward?: boolean
+  zoomFactor?: number
+} & (
   | { status: 'loading' | 'ready' }
   | { status: 'error'; message: string }
 )
+
+export interface WebToolBookmarkItem {
+  id: string
+  title: string
+  url: string
+  createdAt: number
+}
+
+export interface WebToolClipResult {
+  ok: boolean
+  mode: 'selection' | 'article'
+  title: string
+  url: string
+  markdown: string
+  charCount: number
+  hasSelection?: boolean
+  truncated?: boolean
+  error?: string
+}
+
+export type WebToolContextAction =
+  | { action: 'insert-selection'; text: string; url: string; title: string }
+  | { action: 'send-to-ai'; text: string; url: string; title: string }
+  | { action: 'send-to-plugin'; targetPluginId: string; text: string; url: string; title: string }
+  | { action: 'ocr-image'; dataUrl: string; srcUrl?: string }
+  | { action: 'clip-page'; mode: 'selection' | 'article' }
+  | { action: 'add-bookmark'; url: string; title: string }
+
+export interface WebToolFindOptions {
+  query: string
+  matchCase?: boolean
+  wholeWord?: boolean
+  useRegex?: boolean
+  multiTerm?: boolean
+  /** Optional term index filter (0..4) when stepping or filtering in multi-term mode. */
+  termFilter?: number | null
+}
+
+export interface WebToolFindTermStat {
+  term: string
+  termIndex: number
+  count: number
+}
+
+export interface WebToolFindMatchItem {
+  index: number
+  termIndex: number
+  matchedText: string
+  beforeText: string
+  afterText: string
+  lineText: string
+  heading?: string
+  yRatio?: number
+  isInputValue?: boolean
+}
+
+export interface WebToolFindResult {
+  query: string
+  total: number
+  activeIndex: number
+  engine: 'dom' | 'native'
+  truncated?: boolean
+  error?: string
+  termStats: WebToolFindTermStat[]
+  items: WebToolFindMatchItem[]
+}
+
+export type WebToolFindCommand =
+  | { action: 'open'; initialQuery?: string }
+  | { action: 'next' }
+  | { action: 'prev' }
+  | { action: 'page-changed' }
 
 export interface WebToolCredentialSummary {
   id: string

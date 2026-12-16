@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { AiMemory, MemoryChange } from '../shared/ai/assistantTasks'
 import type { GitDigest, GitDigestPeriod } from '../shared/ai/gitDigest'
 import type { OrganizationReport } from '../shared/ai/organize'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolBookmarkItem, WebToolClipResult, WebToolContextAction, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolFindCommand, WebToolFindOptions, WebToolFindResult, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
@@ -1080,6 +1080,30 @@ export const api = {
     ipcRenderer.send('web-tool:layout', bounds, visible),
   reloadWebTool: (): Promise<void> => ipcRenderer.invoke('web-tool:reload'),
   goBackWebTool: (): Promise<boolean> => ipcRenderer.invoke('web-tool:go-back'),
+  goForwardWebTool: (): Promise<boolean> => ipcRenderer.invoke('web-tool:go-forward'),
+  navigateWebTool: (url: string): Promise<{ ok: boolean; url?: string; error?: string }> =>
+    ipcRenderer.invoke('web-tool:navigate', url),
+  getWebToolZoom: (pluginId?: string): Promise<number> =>
+    ipcRenderer.invoke('web-tool:get-zoom', pluginId),
+  setWebToolZoom: (factor: number, pluginId?: string): Promise<number> =>
+    ipcRenderer.invoke('web-tool:set-zoom', factor, pluginId),
+  stepWebToolZoom: (direction: 'in' | 'out' | 'reset'): Promise<number> =>
+    ipcRenderer.invoke('web-tool:step-zoom', direction),
+  listWebToolBookmarks: (pluginId: string): Promise<WebToolBookmarkItem[]> =>
+    ipcRenderer.invoke('web-tool:list-bookmarks', pluginId),
+  saveWebToolBookmark: (
+    pluginId: string,
+    input: { id?: string; title: string; url: string }
+  ): Promise<WebToolBookmarkItem[]> => ipcRenderer.invoke('web-tool:save-bookmark', pluginId, input),
+  deleteWebToolBookmark: (pluginId: string, bookmarkId: string): Promise<WebToolBookmarkItem[]> =>
+    ipcRenderer.invoke('web-tool:delete-bookmark', pluginId, bookmarkId),
+  clipWebToolMarkdown: (mode?: 'selection' | 'article'): Promise<WebToolClipResult> =>
+    ipcRenderer.invoke('web-tool:clip-markdown', mode ?? 'article'),
+  onWebToolContextAction: (callback: (action: WebToolContextAction) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, action: WebToolContextAction) => callback(action)
+    ipcRenderer.on('web-tool:context-action', handler)
+    return () => ipcRenderer.removeListener('web-tool:context-action', handler)
+  },
   openWebToolExternal: (): Promise<boolean> => ipcRenderer.invoke('web-tool:open-external'),
   revealWebToolLocalFile: (): Promise<boolean> => ipcRenderer.invoke('web-tool:reveal-local-file'),
   getWebToolPageInfo: (): Promise<{ url: string; title: string } | null> =>
@@ -1139,6 +1163,27 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, state: WebToolPageState) => callback(state)
     ipcRenderer.on('web-tool:state', handler)
     return () => ipcRenderer.removeListener('web-tool:state', handler)
+  },
+  findInWebTool: (options: WebToolFindOptions): Promise<WebToolFindResult> =>
+    ipcRenderer.invoke('web-tool:find-query', options),
+  jumpWebToolFind: (params: {
+    mode: 'index' | 'step'
+    index?: number
+    delta?: number
+    termFilter?: number | null
+  }): Promise<{
+    activeIndex: number
+    total: number
+    engine: 'dom' | 'native'
+    rescanned?: WebToolFindResult
+  }> => ipcRenderer.invoke('web-tool:find-jump', params),
+  clearWebToolFind: (): Promise<boolean> => ipcRenderer.invoke('web-tool:find-clear'),
+  readWebToolSelection: (): Promise<string> => ipcRenderer.invoke('web-tool:read-selection'),
+  focusWebToolPage: (): Promise<boolean> => ipcRenderer.invoke('web-tool:focus-page'),
+  onWebToolFindCommand: (callback: (command: WebToolFindCommand) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, command: WebToolFindCommand) => callback(command)
+    ipcRenderer.on('web-tool:find-command', handler)
+    return () => ipcRenderer.removeListener('web-tool:find-command', handler)
   },
   notifyPluginWindowReady: (pluginId: string, revealRevision: number): void =>
     ipcRenderer.send('plugin-window:ready', pluginId, revealRevision),

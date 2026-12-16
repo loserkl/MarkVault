@@ -116,7 +116,8 @@ import type {
   PluginNoteInsertRequest,
   PluginNoteInsertResponse,
   PluginToAiHandoffPayload,
-  WebToolCredentialUpsertInput
+  WebToolCredentialUpsertInput,
+  WebToolFindOptions
 } from '../shared/workbenchTypes'
 import {
   canDirectOpenSearchEntry,
@@ -127,6 +128,7 @@ import {
   isMacPackagePath,
   isOcrImagePath
 } from '../shared/folderSearchActions'
+import { assembleClippedArticleMarkdown } from '../shared/webToolEnhancements'
 import { mergeConfiguredSystemPrompt } from '../shared/aiPromptAssembly'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
@@ -8641,7 +8643,8 @@ function registerIpcHandlers(): void {
   )
   handle('plugin-window:send-to-ai', (e, payload: PluginToAiHandoffPayload) => {
     const isMainSender = Boolean(mainWindow && !mainWindow.isDestroyed() && e.sender === mainWindow.webContents)
-    if (!isMainSender) {
+    const senderEntry = findStandalonePluginEntryBySender(e.sender)
+    if (!isMainSender && !(senderEntry && isWebToolEntry(senderEntry))) {
       requireWorkbench(e.sender, [
         'builtin.ocr-tool',
         'builtin.document-diff',
@@ -9337,6 +9340,10 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       try {
         entry.webToolView = new WebToolView(entry.win, manifest.webUrl, {
           pluginId: entry.pluginId,
+          initialZoomFactor: configStore.getWebToolZoomFactor(entry.pluginId),
+          onZoomChanged: (factor) => {
+            configStore.setWebToolZoomFactor(entry.pluginId, factor)
+          },
           credentialBridge: {
             findAutoFill: (pluginId, origin) =>
               configStore.findAutoFillWebToolCredential(pluginId, origin),
@@ -9366,6 +9373,104 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('web-tool:go-back', (e) => {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
     return view ? view.goBack() : false
+  })
+  handle('web-tool:go-forward', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    return view ? view.goForward() : false
+  })
+  handle('web-tool:navigate', (e, rawUrl: string) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return { ok: false, error: '网页视图不可用，请重新打开插件' }
+    return view.navigateTo(String(rawUrl ?? ''))
+  })
+  handle('web-tool:get-zoom', (e, pluginId?: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (entry?.webToolView) return entry.webToolView.getZoomFactor()
+    const key = typeof pluginId === 'string' && pluginId.trim() ? pluginId.trim() : entry?.pluginId ?? ''
+    return key ? configStore.getWebToolZoomFactor(key) : 1.0
+  })
+  handle('web-tool:set-zoom', (e, factor: number, pluginId?: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (entry?.webToolView) return entry.webToolView.setZoomFactor(Number(factor))
+    const key = typeof pluginId === 'string' && pluginId.trim() ? pluginId.trim() : entry?.pluginId ?? ''
+    return key ? configStore.setWebToolZoomFactor(key, Number(factor)) : 1.0
+  })
+  handle('web-tool:step-zoom', (e, direction: 'in' | 'out' | 'reset') => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return 1.0
+    const safeDir = direction === 'in' || direction === 'out' ? direction : 'reset'
+    return view.stepZoom(safeDir)
+  })
+  handle('web-tool:list-bookmarks', (_e, pluginId: string) =>
+    typeof pluginId === 'string' ? configStore.listWebToolBookmarks(pluginId) : []
+  )
+  handle(
+    'web-tool:save-bookmark',
+    (_e, pluginId: string, input: { id?: string; title: string; url: string }) =>
+      configStore.upsertWebToolBookmark(String(pluginId ?? ''), input)
+  )
+  handle('web-tool:delete-bookmark', (_e, pluginId: string, bookmarkId: string) =>
+    configStore.deleteWebToolBookmark(String(pluginId ?? ''), String(bookmarkId ?? ''))
+  )
+  handle('web-tool:clip-markdown', async (e, mode: 'selection' | 'article' = 'article') => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) {
+      return {
+        ok: false,
+        mode,
+        title: '',
+        url: '',
+        markdown: '',
+        charCount: 0,
+        error: '网页视图不可用，请重新打开插件'
+      }
+    }
+    const safeMode = mode === 'selection' ? 'selection' : 'article'
+    const extracted = await view.extractClipHtml(safeMode)
+    if (!extracted.ok || !extracted.html.trim()) {
+      return {
+        ok: false,
+        mode: extracted.mode,
+        title: extracted.title,
+        url: extracted.url,
+        markdown: '',
+        charCount: 0,
+        hasSelection: extracted.hasSelection,
+        error: extracted.error || '当前页面未提取到有效正文'
+      }
+    }
+    try {
+      const { createTurndown } = await loadConverter()
+      const td = createTurndown()
+      const rawMarkdown = td.turndown(extracted.html)
+      const assembled = assembleClippedArticleMarkdown({
+        title: extracted.title,
+        url: extracted.url,
+        bodyMarkdown: rawMarkdown,
+        mode: extracted.mode
+      })
+      return {
+        ok: true,
+        mode: extracted.mode,
+        title: extracted.title,
+        url: extracted.url,
+        markdown: assembled.markdown,
+        charCount: assembled.charCount,
+        hasSelection: extracted.hasSelection,
+        truncated: extracted.truncated || assembled.truncated
+      }
+    } catch {
+      return {
+        ok: false,
+        mode: extracted.mode,
+        title: extracted.title,
+        url: extracted.url,
+        markdown: '',
+        charCount: 0,
+        hasSelection: extracted.hasSelection,
+        error: '转换网页正文为 Markdown 失败，请重试'
+      }
+    }
   })
   handle('web-tool:open-external', async (e) => {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
@@ -9457,6 +9562,45 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
     view?.dismissPendingCredential()
     return true
+  })
+  handle('web-tool:find-query', async (e, options: WebToolFindOptions) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) {
+      return {
+        query: typeof options?.query === 'string' ? options.query : '',
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom' as const,
+        termStats: [],
+        items: []
+      }
+    }
+    return view.findInPageSmart(options)
+  })
+  handle(
+    'web-tool:find-jump',
+    async (
+      e,
+      params: { mode: 'index' | 'step'; index?: number; delta?: number; termFilter?: number | null }
+    ) => {
+      const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+      if (!view) return { activeIndex: -1, total: 0, engine: 'dom' as const }
+      return view.stepFindMatch(params)
+    }
+  )
+  handle('web-tool:find-clear', async (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return false
+    return view.clearFindInPage()
+  })
+  handle('web-tool:read-selection', async (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) return ''
+    return view.readSelectionForFind()
+  })
+  handle('web-tool:focus-page', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    return view ? view.focusPage() : false
   })
   handle('plugin-window:get-init-state', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)

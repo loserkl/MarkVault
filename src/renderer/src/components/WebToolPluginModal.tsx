@@ -3,6 +3,7 @@ import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BookmarkPlus,
   Check,
@@ -10,33 +11,55 @@ import {
   Eye,
   EyeOff,
   FileCode2,
-  FileInput,
-  FilePlus2,
   FolderOpen,
   Globe,
   KeyRound,
   Loader2,
   Power,
   RotateCw,
+  Scissors,
+  Search,
   ShieldCheck,
+  Star,
   Trash2,
   X,
-  Zap
+  Zap,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type {
   PluginHandoffPayload,
+  WebToolBookmarkItem,
+  WebToolContextAction,
   WebToolCredentialPrompt,
   WebToolCredentialSummary,
+  WebToolFindMatchItem,
+  WebToolFindOptions,
+  WebToolFindResult,
   WebToolPageState
 } from '@shared/workbenchTypes'
 import { formatLocalHtmlDisplayPath, isHttpWebUrl, isLocalHtmlFileUrl } from '@shared/localHtmlUrl'
 import { formatWebDocLinkMarkdown, isSameAsHomepageUrl } from '@shared/pluginCandidateHelpers'
 import { getWebToolActionMeta } from '@shared/webToolActions'
+import {
+  formatSelectionExcerptMarkdown,
+  formatZoomPercent,
+  isSameBookmarkUrl,
+  normalizeBookmarkTitle
+} from '@shared/webToolEnhancements'
+import {
+  formatFindMatchesAsMarkdown,
+  formatFindMatchesAsPlainText,
+  pushFindHistory
+} from '@shared/webToolFind'
 import { Button, IconButton, PluginSheet, StandalonePluginContext, Switch } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { WebToolActionDrawer } from './WebToolActionDrawer'
+import { WebToolBookmarkBar } from './WebToolBookmarkBar'
+import { WebToolClipPanel, type WebToolSaveTab } from './WebToolClipPanel'
+import { WebToolFindBar, WebToolFindListPanel } from './WebToolFindBar'
 
 interface WebToolPluginModalProps {
   open: boolean
@@ -79,6 +102,24 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const [reloadAttempt, setReloadAttempt] = useState(0)
   const [copiedUrl, setCopiedUrl] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
+  const [saveTab, setSaveTab] = useState<WebToolSaveTab>('clip')
+  const [clipMode, setClipMode] = useState<'article' | 'selection'>('article')
+  const [clipTitle, setClipTitle] = useState('')
+  const [clipMarkdown, setClipMarkdown] = useState('')
+  const [clipCharCount, setClipCharCount] = useState(0)
+  const [clipTruncated, setClipTruncated] = useState(false)
+  const [clipLoading, setClipLoading] = useState(false)
+  const [clipError, setClipError] = useState('')
+  const [zoomFactor, setZoomFactor] = useState(1.0)
+  const [zoomControlsOpen, setZoomControlsOpen] = useState(false)
+  const [addressEditing, setAddressEditing] = useState(false)
+  const [addressDraft, setAddressDraft] = useState('')
+  const [bookmarks, setBookmarks] = useState<WebToolBookmarkItem[]>([])
+  const [bookmarkEditorOpen, setBookmarkEditorOpen] = useState(false)
+  const [bookmarkEditingId, setBookmarkEditingId] = useState<string | null>(null)
+  const [bookmarkDraftTitle, setBookmarkDraftTitle] = useState('')
+  const [bookmarkDraftUrl, setBookmarkDraftUrl] = useState('')
+  const [bookmarkDraftError, setBookmarkDraftError] = useState('')
   const [actionDrawerOpen, setActionDrawerOpen] = useState(false)
   const [drawerSnapshot, setDrawerSnapshot] = useState<{ url: string; title: string }>({ url: '', title: '' })
   const [saveTitle, setSaveTitle] = useState('')
@@ -97,15 +138,338 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const [credShowPwd, setCredShowPwd] = useState(false)
   const [credSaving, setCredSaving] = useState(false)
   const [credError, setCredError] = useState('')
+  const [findOpen, setFindOpen] = useState(false)
+  const [findListOpen, setFindListOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findMatchCase, setFindMatchCase] = useState(false)
+  const [findWholeWord, setFindWholeWord] = useState(false)
+  const [findUseRegex, setFindUseRegex] = useState(false)
+  const [findMultiTerm, setFindMultiTerm] = useState(false)
+  const [findTermFilter, setFindTermFilter] = useState<number | null>(null)
+  const [findSearching, setFindSearching] = useState(false)
+  const [findResult, setFindResult] = useState<WebToolFindResult | null>(null)
+  const [findFocusSeq, setFindFocusSeq] = useState(0)
+  const [findCopied, setFindCopied] = useState(false)
+  const [findHistory, setFindHistory] = useState<string[]>([])
   const viewportRef = useRef<HTMLDivElement>(null)
+  const addressInputRef = useRef<HTMLInputElement>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const findCopyTimerRef = useRef<number | null>(null)
+  const findDebounceTimerRef = useRef<number | null>(null)
+  const findHistoryTimerRef = useRef<number | null>(null)
+  const findRequestSeqRef = useRef(0)
+  const findCommittedKeyRef = useRef('')
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
   if (plugin && plugin.webUrl) lastPluginRef.current = plugin
   const displayPlugin = plugin?.webUrl ? plugin : lastPluginRef.current
 
+  const findHistoryStorageKey = displayPlugin?.id
+    ? `mv:webToolFindHistory:${displayPlugin.id}`
+    : ''
+
   useEffect(() => () => {
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    if (findCopyTimerRef.current !== null) window.clearTimeout(findCopyTimerRef.current)
+    if (findDebounceTimerRef.current !== null) window.clearTimeout(findDebounceTimerRef.current)
+    if (findHistoryTimerRef.current !== null) window.clearTimeout(findHistoryTimerRef.current)
   }, [])
+
+  useEffect(() => {
+    if (!findHistoryStorageKey) {
+      setFindHistory([])
+      return
+    }
+    try {
+      const raw = localStorage.getItem(findHistoryStorageKey)
+      const parsed = raw ? JSON.parse(raw) : []
+      setFindHistory(
+        Array.isArray(parsed)
+          ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, 8)
+          : []
+      )
+    } catch {
+      setFindHistory([])
+    }
+  }, [findHistoryStorageKey])
+
+  const recordFindHistory = (queryValue: string) => {
+    const cleaned = queryValue.trim()
+    if (!cleaned) return
+    setFindHistory((prev) => {
+      const next = pushFindHistory(prev, cleaned)
+      if (findHistoryStorageKey) {
+        try {
+          localStorage.setItem(findHistoryStorageKey, JSON.stringify(next))
+        } catch {
+          // ignore
+        }
+      }
+      return next
+    })
+  }
+
+  const clearFindHistory = () => {
+    setFindHistory([])
+    if (findHistoryStorageKey) {
+      try {
+        localStorage.removeItem(findHistoryStorageKey)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const buildFindKey = (opts: WebToolFindOptions) =>
+    `${opts.query}\0${opts.matchCase ? 1 : 0}${opts.wholeWord ? 1 : 0}${opts.useRegex ? 1 : 0}${opts.multiTerm ? 1 : 0}`
+
+  const executeFindNow = async (override?: Partial<WebToolFindOptions>) => {
+    const opts: WebToolFindOptions = {
+      query: override?.query ?? findQuery,
+      matchCase: override?.matchCase ?? findMatchCase,
+      wholeWord: override?.wholeWord ?? findWholeWord,
+      useRegex: override?.useRegex ?? findUseRegex,
+      multiTerm: override?.multiTerm ?? findMultiTerm
+    }
+    if (findDebounceTimerRef.current !== null) {
+      window.clearTimeout(findDebounceTimerRef.current)
+      findDebounceTimerRef.current = null
+    }
+    if (findHistoryTimerRef.current !== null) {
+      window.clearTimeout(findHistoryTimerRef.current)
+      findHistoryTimerRef.current = null
+    }
+    const seq = ++findRequestSeqRef.current
+    const key = buildFindKey(opts)
+    if (!opts.query.trim()) {
+      findCommittedKeyRef.current = ''
+      setFindSearching(false)
+      setFindResult(null)
+      setFindTermFilter(null)
+      setFindListOpen(false)
+      void window.api?.clearWebToolFind?.()
+      return null
+    }
+    setFindSearching(true)
+    try {
+      const res = await window.api?.findInWebTool?.(opts)
+      if (seq !== findRequestSeqRef.current) return null
+      findCommittedKeyRef.current = key
+      setFindSearching(false)
+      if (res) {
+        setFindResult(res)
+        if (res.total === 0 || res.error || res.engine === 'native') {
+          setFindListOpen(false)
+        }
+        if (res.total > 0 && !res.error) {
+          findHistoryTimerRef.current = window.setTimeout(() => {
+            findHistoryTimerRef.current = null
+            recordFindHistory(opts.query)
+          }, 1100)
+        }
+        return res
+      }
+      return null
+    } catch {
+      if (seq === findRequestSeqRef.current) {
+        setFindSearching(false)
+      }
+      return null
+    }
+  }
+
+  const closeFind = () => {
+    if (findDebounceTimerRef.current !== null) {
+      window.clearTimeout(findDebounceTimerRef.current)
+      findDebounceTimerRef.current = null
+    }
+    if (findHistoryTimerRef.current !== null) {
+      window.clearTimeout(findHistoryTimerRef.current)
+      findHistoryTimerRef.current = null
+    }
+    findRequestSeqRef.current += 1
+    findCommittedKeyRef.current = ''
+    setFindOpen(false)
+    setFindListOpen(false)
+    setFindTermFilter(null)
+    setFindSearching(false)
+    setFindResult(null)
+    void window.api?.clearWebToolFind?.()
+    void window.api?.focusWebToolPage?.()
+  }
+
+  const openFind = (initialQuery?: string) => {
+    setFindOpen(true)
+    setFindFocusSeq((seq) => seq + 1)
+    if (typeof initialQuery === 'string' && initialQuery.trim()) {
+      const nextQuery = initialQuery.trim()
+      setFindQuery(nextQuery)
+      setFindTermFilter(null)
+      void executeFindNow({ query: nextQuery })
+    } else if (findQuery.trim() && !findResult) {
+      void executeFindNow({ query: findQuery })
+    }
+  }
+
+  const openFindFromHost = async () => {
+    setFindOpen(true)
+    setFindFocusSeq((seq) => seq + 1)
+    try {
+      const sel = await window.api?.readWebToolSelection?.()
+      if (typeof sel === 'string' && sel.trim() && sel.trim() !== findQuery.trim()) {
+        const nextQuery = sel.trim()
+        setFindQuery(nextQuery)
+        setFindTermFilter(null)
+        setFindFocusSeq((seq) => seq + 1)
+        void executeFindNow({ query: nextQuery })
+        return
+      }
+    } catch {
+      // ignore
+    }
+    if (findQuery.trim() && !findResult) {
+      void executeFindNow({ query: findQuery })
+    }
+  }
+
+  const stepFind = async (delta: -1 | 1) => {
+    if (!findQuery.trim()) return
+    const currentKey = buildFindKey({
+      query: findQuery,
+      matchCase: findMatchCase,
+      wholeWord: findWholeWord,
+      useRegex: findUseRegex,
+      multiTerm: findMultiTerm
+    })
+    recordFindHistory(findQuery)
+    if (findCommittedKeyRef.current !== currentKey || !findResult) {
+      await executeFindNow()
+      return
+    }
+    if (findResult.total <= 0 || findResult.error) return
+    try {
+      const res = await window.api?.jumpWebToolFind?.({
+        mode: 'step',
+        delta,
+        termFilter: findTermFilter
+      })
+      if (!res) return
+      if (res.rescanned) {
+        setFindResult(res.rescanned)
+        return
+      }
+      setFindResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeIndex: res.activeIndex,
+              total: res.total
+            }
+          : prev
+      )
+    } catch {
+      // ignore
+    }
+  }
+
+  const jumpFindToIndex = async (index: number) => {
+    if (!findResult || findResult.total <= 0) return
+    recordFindHistory(findQuery)
+    try {
+      const res = await window.api?.jumpWebToolFind?.({
+        mode: 'index',
+        index
+      })
+      if (!res) return
+      if (res.rescanned) {
+        setFindResult(res.rescanned)
+        return
+      }
+      setFindResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeIndex: res.activeIndex,
+              total: res.total
+            }
+          : prev
+      )
+    } catch {
+      // ignore
+    }
+  }
+
+  const findActionsRef = useRef({
+    findOpen,
+    findQuery,
+    openFind,
+    closeFind,
+    stepFind,
+    executeFindNow
+  })
+  findActionsRef.current = {
+    findOpen,
+    findQuery,
+    openFind,
+    closeFind,
+    stepFind,
+    executeFindNow
+  }
+
+  useEffect(() => {
+    return window.api?.onWebToolFindCommand?.((command) => {
+      if (command.action === 'open') {
+        findActionsRef.current.openFind(command.initialQuery)
+      } else if (command.action === 'next') {
+        void findActionsRef.current.stepFind(1)
+      } else if (command.action === 'prev') {
+        void findActionsRef.current.stepFind(-1)
+      } else if (command.action === 'page-changed') {
+        if (findActionsRef.current.findOpen && findActionsRef.current.findQuery.trim()) {
+          void findActionsRef.current.executeFindNow()
+        }
+      }
+    })
+  }, [])
+
+  // Debounced live search whenever query or search modes change while Find bar is open
+  useEffect(() => {
+    if (!findOpen) return
+    const opts: WebToolFindOptions = {
+      query: findQuery,
+      matchCase: findMatchCase,
+      wholeWord: findWholeWord,
+      useRegex: findUseRegex,
+      multiTerm: findMultiTerm
+    }
+    const key = buildFindKey(opts)
+    if (key === findCommittedKeyRef.current) return
+    if (findDebounceTimerRef.current !== null) {
+      window.clearTimeout(findDebounceTimerRef.current)
+    }
+    if (!findQuery.trim()) {
+      void executeFindNow(opts)
+      return
+    }
+    findDebounceTimerRef.current = window.setTimeout(() => {
+      findDebounceTimerRef.current = null
+      void executeFindNow(opts)
+    }, 110)
+    return () => {
+      if (findDebounceTimerRef.current !== null) {
+        window.clearTimeout(findDebounceTimerRef.current)
+        findDebounceTimerRef.current = null
+      }
+    }
+  }, [findOpen, findQuery, findMatchCase, findWholeWord, findUseRegex, findMultiTerm])
+
+  useEffect(() => {
+    setFindOpen(false)
+    setFindListOpen(false)
+    setFindQuery('')
+    setFindResult(null)
+    setFindTermFilter(null)
+    findCommittedKeyRef.current = ''
+  }, [displayPlugin?.id])
 
   useLayoutEffect(() => window.api.onWebToolState(setPageState), [])
 
@@ -152,10 +516,60 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
         if (active) setKeepAlive(Boolean(value))
       })
       .catch(() => {})
+    void window.api?.getWebToolZoom?.(id)
+      .then((factor) => {
+        if (active && typeof factor === 'number' && Number.isFinite(factor)) {
+          setZoomFactor(factor)
+        }
+      })
+      .catch(() => {})
+    void window.api?.listWebToolBookmarks?.(id)
+      .then((list) => {
+        if (active && Array.isArray(list)) setBookmarks(list)
+      })
+      .catch(() => {})
     return () => {
       active = false
     }
   }, [displayPlugin?.id])
+
+  useEffect(() => {
+    if (typeof pageState.zoomFactor === 'number' && Number.isFinite(pageState.zoomFactor)) {
+      setZoomFactor(pageState.zoomFactor)
+    }
+  }, [pageState.zoomFactor])
+
+  useEffect(() => {
+    setAddressEditing(false)
+    setBookmarkEditorOpen(false)
+    setZoomControlsOpen(false)
+  }, [displayPlugin?.id])
+
+  useEffect(() => {
+    if (!addressEditing) return
+    const input = addressInputRef.current
+    if (!input) return
+    input.focus({ preventScroll: true })
+    input.select()
+  }, [addressEditing])
+
+  const contextActionHandlerRef = useRef<(action: WebToolContextAction) => void>(() => {})
+
+  useEffect(() => {
+    return window.api?.onWebToolContextAction?.((action) => {
+      contextActionHandlerRef.current(action)
+    })
+  }, [])
+
+  const hostEnhancementRef = useRef({
+    isLocalHtml: false,
+    address: '',
+    addressEditing: false,
+    bookmarkEditorOpen: false,
+    cancelAddressEdit: () => {},
+    startAddressEdit: () => {},
+    closeBookmarkEditor: () => {}
+  })
 
   useEffect(() => {
     if (!open || !visible) return
@@ -166,10 +580,73 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
         event.preventDefault()
         event.stopPropagation()
         void window.api?.destroyWebTool?.()
+        return
+      }
+      if (mod && !event.altKey) {
+        if (event.code === 'Equal' || event.code === 'NumpadAdd' || event.key === '+') {
+          event.preventDefault()
+          event.stopPropagation()
+          void window.api?.stepWebToolZoom?.('in').then((next) => {
+            if (typeof next === 'number') setZoomFactor(next)
+          })
+          return
+        }
+        if (event.code === 'Minus' || event.code === 'NumpadSubtract' || event.key === '-') {
+          event.preventDefault()
+          event.stopPropagation()
+          void window.api?.stepWebToolZoom?.('out').then((next) => {
+            if (typeof next === 'number') setZoomFactor(next)
+          })
+          return
+        }
+        if (!event.shiftKey && (event.code === 'Digit0' || event.code === 'Numpad0')) {
+          event.preventDefault()
+          event.stopPropagation()
+          void window.api?.stepWebToolZoom?.('reset').then((next) => {
+            if (typeof next === 'number') setZoomFactor(next)
+          })
+          return
+        }
+        if (!event.shiftKey && event.code === 'KeyL' && !hostEnhancementRef.current.isLocalHtml) {
+          event.preventDefault()
+          event.stopPropagation()
+          hostEnhancementRef.current.startAddressEdit()
+          return
+        }
+      }
+      if (event.key === 'Escape') {
+        if (document.body.querySelector('[data-page-guide], .mv-portal-menu, [role="alertdialog"]')) return
+        if (hostEnhancementRef.current.addressEditing) {
+          event.preventDefault()
+          event.stopPropagation()
+          hostEnhancementRef.current.cancelAddressEdit()
+          return
+        }
+        if (hostEnhancementRef.current.bookmarkEditorOpen) {
+          event.preventDefault()
+          event.stopPropagation()
+          hostEnhancementRef.current.closeBookmarkEditor()
+          return
+        }
+        if (findActionsRef.current.findOpen) {
+          const activeEl = document.activeElement
+          if (activeEl instanceof HTMLElement && activeEl.hasAttribute('data-web-tool-find-subfilter')) return
+          event.preventDefault()
+          event.stopPropagation()
+          findActionsRef.current.closeFind()
+          return
+        }
+      }
+      if (!findActionsRef.current.findOpen) return
+      if ((mod && !event.altKey && event.code === 'KeyG') || (!mod && !event.altKey && event.code === 'F3')) {
+        event.preventDefault()
+        event.stopPropagation()
+        void findActionsRef.current.stepFind(event.shiftKey ? -1 : 1)
       }
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    // Use capture phase so Escape closes inner docked editors/Find bar before Sheet closes the window.
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [open, visible])
 
   useLayoutEffect(() => {
@@ -222,12 +699,54 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const isDevDocs = displayPlugin.id === 'web.devdocs'
   const dedicatedAction = getWebToolActionMeta(displayPlugin.id)
   const isHomepage = !isLocalHtml && isSameAsHomepageUrl(saveUrl || address, displayPlugin.webUrl)
-  const saveActionLabel = isDevDocs ? '保存本条文档到…' : isLocalHtml ? '保存路径到笔记…' : '保存本页链接到…'
-  const targetNoteLabel = activeNoteTitle ? `插入《${activeNoteTitle}》` : '插入笔记'
+  const saveActionLabel = isDevDocs ? '剪藏 / 保存' : isLocalHtml ? '剪藏 / 引用' : '剪藏 / 保存'
+  const activeBookmark = !isLocalHtml ? bookmarks.find((b) => isSameBookmarkUrl(b.url, address)) ?? null : null
+  const isZoomed = Math.abs(zoomFactor - 1) > 0.005
 
-  const openDedicatedDrawer = async () => {
-    setSaveOpen(false)
-    setCredOpen(false)
+  const startAddressEdit = () => {
+    if (isLocalHtml) return
+    setAddressDraft(address)
+    setAddressEditing(true)
+  }
+
+  const cancelAddressEdit = () => {
+    setAddressEditing(false)
+    void window.api?.focusWebToolPage?.()
+  }
+
+  const commitAddressEdit = async () => {
+    if (isLocalHtml) return
+    const res = await window.api?.navigateWebTool?.(addressDraft)
+    if (!res?.ok) {
+      onToast?.(res?.error || '网址格式不正确', 'error')
+      return
+    }
+    setAddressEditing(false)
+    void window.api?.focusWebToolPage?.()
+  }
+
+  const stepZoom = async (direction: 'in' | 'out' | 'reset') => {
+    try {
+      const next = await window.api?.stepWebToolZoom?.(direction)
+      if (typeof next === 'number' && Number.isFinite(next)) {
+        setZoomFactor(next)
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const openBookmarkEditorFor = (params: { id?: string | null; title: string; url: string }) => {
+    if (isLocalHtml) return
+    setBookmarkEditingId(params.id ?? null)
+    setBookmarkDraftTitle(normalizeBookmarkTitle(params.title, params.url))
+    setBookmarkDraftUrl(params.url)
+    setBookmarkDraftError('')
+    setBookmarkEditorOpen(true)
+  }
+
+  const handleToggleCurrentBookmark = async () => {
+    if (isLocalHtml) return
     let liveUrl = address
     let liveTitle = pageState.title?.trim() || displayPlugin.name
     try {
@@ -237,11 +756,79 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     } catch {
       // fallback
     }
-    setDrawerSnapshot({ url: liveUrl, title: liveTitle })
-    setActionDrawerOpen(true)
+    const existing = bookmarks.find((b) => isSameBookmarkUrl(b.url, liveUrl))
+    openBookmarkEditorFor({
+      id: existing?.id ?? null,
+      title: existing?.title ?? liveTitle,
+      url: existing?.url ?? liveUrl
+    })
   }
 
-  const openSavePanel = async () => {
+  const handleSaveBookmarkDraft = async () => {
+    if (!displayPlugin?.id) return
+    setBookmarkDraftError('')
+    try {
+      const next = await window.api.saveWebToolBookmark(displayPlugin.id, {
+        id: bookmarkEditingId ?? undefined,
+        title: bookmarkDraftTitle,
+        url: bookmarkDraftUrl
+      })
+      setBookmarks(next)
+      setBookmarkEditorOpen(false)
+      onToast?.(bookmarkEditingId ? '已更新子书签' : '已收藏到子书签', 'success')
+    } catch (err) {
+      setBookmarkDraftError(err instanceof Error ? err.message : '保存书签失败')
+    }
+  }
+
+  const handleDeleteBookmark = async (bookmarkId: string) => {
+    if (!displayPlugin?.id) return
+    try {
+      const next = await window.api.deleteWebToolBookmark(displayPlugin.id, bookmarkId)
+      setBookmarks(next)
+      onToast?.('已移除子书签', 'info')
+    } catch {
+      onToast?.('移除子书签失败', 'error')
+    }
+  }
+
+  const handleNavigateBookmark = async (targetUrl: string) => {
+    const res = await window.api?.navigateWebTool?.(targetUrl)
+    if (res && !res.ok) {
+      onToast?.(res.error || '打开书签失败', 'error')
+    }
+  }
+
+  const runClipExtract = async (mode: 'article' | 'selection') => {
+    setClipMode(mode)
+    setClipLoading(true)
+    setClipError('')
+    try {
+      const res = await window.api?.clipWebToolMarkdown?.(mode)
+      if (!res || !res.ok) {
+        setClipMarkdown('')
+        setClipCharCount(0)
+        setClipTruncated(false)
+        setClipError(res?.error || '提取网页正文失败')
+        return
+      }
+      setClipTitle(res.title || pageState.title?.trim() || displayPlugin.name)
+      setClipMarkdown(res.markdown)
+      setClipCharCount(res.charCount)
+      setClipTruncated(Boolean(res.truncated))
+    } catch {
+      setClipMarkdown('')
+      setClipCharCount(0)
+      setClipError('提取网页正文失败，请重试')
+    } finally {
+      setClipLoading(false)
+    }
+  }
+
+  const openSavePanel = async (
+    initialTab: WebToolSaveTab = isDevDocs ? 'link' : 'clip',
+    initialClipMode: 'article' | 'selection' = 'article'
+  ) => {
     setActionDrawerOpen(false)
     setCredOpen(false)
     setSaveError('')
@@ -257,7 +844,169 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     setSaveUrl(liveUrl)
     setSaveTitle(liveTitle)
     setSaveVersion('')
+    setClipTitle(liveTitle)
+    setSaveTab(initialTab)
     setSaveOpen(true)
+    if (initialTab === 'clip') {
+      void runClipExtract(initialClipMode)
+    }
+  }
+
+  const handleCopyClipMarkdown = async () => {
+    if (!clipMarkdown.trim()) return
+    const ok = await copyTextToClipboard(clipMarkdown)
+    onToast?.(ok ? '已复制剪藏 Markdown' : '复制失败', ok ? 'success' : 'error')
+  }
+
+  const handleInsertClipMarkdown = async () => {
+    if (!onInsertToNote || !hasActiveNote || saving || !clipMarkdown.trim()) return
+    setSaving(true)
+    try {
+      const ok = await onInsertToNote(clipMarkdown)
+      if (ok !== false) {
+        setSaveOpen(false)
+        onToast?.(`已剪藏到${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}`, 'success')
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCreateNoteWithClip = async () => {
+    if (!onCreateNoteWithText || !canCreateNote || saving || !clipMarkdown.trim()) return
+    setSaving(true)
+    try {
+      const noteTitle = clipTitle.trim() || displayPlugin.name
+      const body = `# ${noteTitle}\n\n${clipMarkdown}`
+      const ok = await onCreateNoteWithText(noteTitle, body)
+      if (ok !== false) {
+        setSaveOpen(false)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  hostEnhancementRef.current = {
+    isLocalHtml,
+    address,
+    addressEditing,
+    bookmarkEditorOpen,
+    cancelAddressEdit,
+    startAddressEdit,
+    closeBookmarkEditor: () => setBookmarkEditorOpen(false)
+  }
+
+  contextActionHandlerRef.current = (action) => {
+    if (action.action === 'insert-selection') {
+      const md = formatSelectionExcerptMarkdown({
+        text: action.text,
+        pageTitle: action.title || displayPlugin.name,
+        pageUrl: action.url || address
+      })
+      if (!md) return
+      if (hasActiveNote && onInsertToNote) {
+        void Promise.resolve(onInsertToNote(md)).then((ok) => {
+          if (ok !== false) {
+            onToast?.(`已摘录到${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}`, 'success')
+          }
+        })
+      } else {
+        void copyTextToClipboard(md).then((ok) => {
+          onToast?.(
+            ok ? '主窗口暂无解锁笔记，已复制带出处的摘录到剪贴板' : '复制摘录失败',
+            ok ? 'info' : 'error'
+          )
+        })
+      }
+      return
+    }
+    if (action.action === 'send-to-ai') {
+      void window.api
+        ?.sendPluginMaterialToAi?.({
+          id: `web-ai-${Date.now()}`,
+          sourcePluginId: displayPlugin.id,
+          sourceLabel: displayPlugin.name,
+          taskPreset: 'file-analyze',
+          instruction: '请结合以下来自在线网页的摘录内容，简明扼要地解释核心含义并整理要点。',
+          items: [
+            {
+              id: 'web-selection',
+              label: action.title || action.url || displayPlugin.name,
+              text: action.text
+            }
+          ],
+          createdAt: Date.now()
+        })
+        .then(() => onToast?.('已发送选中内容到 AI 助手', 'success'))
+        .catch((err) => onToast?.(err instanceof Error ? err.message : '发送到 AI 助手失败', 'error'))
+      return
+    }
+    if (action.action === 'send-to-plugin') {
+      if (!onOpenPluginWithHandoff) return
+      const createdAt = Date.now()
+      const id = `web-handoff-${createdAt}`
+      const payload: PluginHandoffPayload =
+        action.targetPluginId === 'builtin.json-workbench'
+          ? {
+              id,
+              kind: 'json-response-snippet',
+              sourcePluginId: displayPlugin.id,
+              title: action.title || displayPlugin.name,
+              jsonText: action.text,
+              sourcePath: action.url,
+              createdAt
+            }
+          : {
+              id,
+              kind: 'text-transfer',
+              sourcePluginId: displayPlugin.id,
+              label: action.title || displayPlugin.name,
+              text: action.text,
+              createdAt
+            }
+      void onOpenPluginWithHandoff(action.targetPluginId, payload)
+      return
+    }
+    if (action.action === 'ocr-image') {
+      if (!onOpenPluginWithHandoff) return
+      void onOpenPluginWithHandoff('builtin.ocr-tool', {
+        id: `web-ocr-${Date.now()}`,
+        kind: 'ocr-image-data',
+        sourcePluginId: displayPlugin.id,
+        dataUrl: action.dataUrl,
+        createdAt: Date.now()
+      })
+      return
+    }
+    if (action.action === 'clip-page') {
+      void openSavePanel('clip', action.mode)
+      return
+    }
+    if (action.action === 'add-bookmark') {
+      const existing = bookmarks.find((b) => isSameBookmarkUrl(b.url, action.url))
+      openBookmarkEditorFor({
+        id: existing?.id ?? null,
+        title: existing?.title ?? action.title,
+        url: action.url
+      })
+    }
+  }
+
+  const openDedicatedDrawer = async () => {
+    setSaveOpen(false)
+    setCredOpen(false)
+    let liveUrl = address
+    let liveTitle = pageState.title?.trim() || displayPlugin.name
+    try {
+      const info = await window.api.getWebToolPageInfo?.()
+      if (info?.url) liveUrl = info.url
+      if (info?.title?.trim()) liveTitle = info.title.trim()
+    } catch {
+      // fallback
+    }
+    setDrawerSnapshot({ url: liveUrl, title: liveTitle })
+    setActionDrawerOpen(true)
   }
 
   const buildSaveResult = () =>
@@ -335,6 +1084,9 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }
   const goBack = () => {
     void window.api?.goBackWebTool?.().catch(() => undefined)
+  }
+  const goForward = () => {
+    void window.api?.goForwardWebTool?.().catch(() => undefined)
   }
   const openExternal = async () => {
     if (window.api?.openWebToolExternal) {
@@ -537,6 +1289,60 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     void window.api?.dismissPendingWebToolCredential?.()
   }
 
+  const getExportFindItems = (overrideItems?: WebToolFindMatchItem[]): WebToolFindMatchItem[] => {
+    if (overrideItems) return overrideItems
+    const raw = findResult?.items ?? []
+    if (findTermFilter === null) return raw
+    return raw.filter((item) => item.termIndex === findTermFilter)
+  }
+
+  const handleCopyFindMatches = async (overrideItems?: WebToolFindMatchItem[]) => {
+    const items = getExportFindItems(overrideItems)
+    const text = formatFindMatchesAsPlainText(items)
+    if (!text) return
+    recordFindHistory(findQuery)
+    const ok = await copyTextToClipboard(text)
+    if (!ok) {
+      onToast?.('复制命中结果失败', 'error')
+      return
+    }
+    setFindCopied(true)
+    if (findCopyTimerRef.current !== null) window.clearTimeout(findCopyTimerRef.current)
+    findCopyTimerRef.current = window.setTimeout(() => setFindCopied(false), 1400)
+    const lineCount = text.split('\n').length
+    onToast?.(`已复制 ${lineCount} 条命中所在行`, 'success')
+  }
+
+  const handleInsertFindMatches = async (overrideItems?: WebToolFindMatchItem[]) => {
+    if (!onInsertToNote || !hasActiveNote) return
+    const items = getExportFindItems(overrideItems)
+    if (items.length === 0) return
+    recordFindHistory(findQuery)
+    let liveUrl = address
+    let liveTitle = pageState.title?.trim() || displayPlugin.name
+    try {
+      const info = await window.api.getWebToolPageInfo?.()
+      if (info?.url) liveUrl = info.url
+      if (info?.title?.trim()) liveTitle = info.title.trim()
+    } catch {
+      // fallback to state
+    }
+    const markdown = formatFindMatchesAsMarkdown({
+      pageTitle: liveTitle,
+      pageUrl: liveUrl,
+      query: findQuery,
+      total: findTermFilter === null ? (findResult?.total ?? items.length) : items.length,
+      items
+    })
+    const ok = await onInsertToNote(markdown)
+    if (ok !== false) {
+      onToast?.(
+        `已将搜索摘录插入${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}`,
+        'success'
+      )
+    }
+  }
+
   return (
     <PluginSheet
       pluginId={displayPlugin.id}
@@ -554,6 +1360,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       preventEscInEditable
       maximizable
       closeLabel={keepAlive ? '隐藏到后台（保活中）' : '关闭并释放内存'}
+      onFind={() => void openFindFromHost()}
       headerExtra={
         <PluginQuickSwitcher
           plugins={plugins}
@@ -571,18 +1378,79 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
           )}
+          {pageState.canGoForward && (
+            <IconButton size="xs" label="前进下一页" onClick={goForward}>
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
           <IconButton size="xs" label={isLocalHtml ? '重新加载本地 HTML' : '重新加载网页'} onClick={reload}>
             <RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
-          <div className="flex-1 min-w-0 h-6 px-2.5 rounded-md border border-separator/70 bg-window flex items-center gap-1.5 text-caption font-mono text-secondary">
+          <div
+            className={`flex-1 min-w-0 h-6 px-2 rounded-md border bg-window flex items-center gap-1.5 text-caption font-mono text-secondary transition-colors ${
+              addressEditing ? 'border-accent' : 'border-separator/70'
+            }`}
+          >
             {isLocalHtml ? (
               <FileCode2 className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
             ) : (
               <Globe className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
             )}
-            <span className="truncate select-text" title={displayAddress}>
-              {displayAddress}
-            </span>
+            {addressEditing && !isLocalHtml ? (
+              <input
+                ref={addressInputRef}
+                type="text"
+                value={addressDraft}
+                data-web-tool-address-input
+                aria-label="编辑网页地址并回车跳转"
+                onChange={(e) => setAddressDraft(e.target.value)}
+                onBlur={() => setAddressEditing(false)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void commitAddressEdit()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    cancelAddressEdit()
+                  }
+                }}
+                placeholder="输入网址或 /路径，回车跳转…"
+                className="flex-1 min-w-0 bg-transparent text-primary focus:outline-none select-text"
+              />
+            ) : (
+              <button
+                type="button"
+                data-composite-row
+                disabled={isLocalHtml}
+                onClick={startAddressEdit}
+                title={isLocalHtml ? displayAddress : `${displayAddress}\n点击编辑网址（⌘L / Ctrl+L）`}
+                className={`flex-1 min-w-0 text-left truncate focus:outline-none ${
+                  isLocalHtml ? 'cursor-default select-text' : 'cursor-text hover:text-primary'
+                }`}
+              >
+                {displayAddress}
+              </button>
+            )}
+            {!isLocalHtml && !addressEditing && (
+              <button
+                type="button"
+                data-web-tool-bookmark-trigger
+                aria-label={activeBookmark ? '编辑当前页子书签' : '收藏当前页为子书签'}
+                title={activeBookmark ? `已收藏：${activeBookmark.title}（点击编辑或移除）` : '收藏当前页为常用子书签'}
+                onClick={() => void handleToggleCurrentBookmark()}
+                className={`shrink-0 transition-colors ${
+                  activeBookmark ? 'text-warning' : 'text-tertiary hover:text-primary'
+                }`}
+              >
+                <Star
+                  className={`w-3 h-3 ${activeBookmark ? 'fill-current' : ''}`}
+                  strokeWidth={1.75}
+                />
+              </button>
+            )}
           </div>
           <IconButton size="xs" label={isLocalHtml ? '复制本地文件路径' : '复制网址'} onClick={copyUrl}>
             {copiedUrl ? (
@@ -590,6 +1458,51 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             ) : (
               <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
             )}
+          </IconButton>
+          {zoomControlsOpen || isZoomed ? (
+            <div
+              data-web-tool-zoom-controls
+              className="inline-flex items-center gap-0.5 h-6 px-1 rounded-md border border-separator/80 bg-window shrink-0"
+            >
+              <IconButton size="xs" label="缩小网页 (⌘- / Ctrl+-)" onClick={() => void stepZoom('out')}>
+                <ZoomOut className="w-3 h-3" strokeWidth={1.75} />
+              </IconButton>
+              <button
+                type="button"
+                data-composite-row
+                title="点击重置缩放为 100% (⌘0 / Ctrl+0)"
+                onClick={() => {
+                  if (isZoomed) void stepZoom('reset')
+                  else setZoomControlsOpen(false)
+                }}
+                className="px-1 font-mono text-micro tabular-nums text-secondary hover:text-primary"
+              >
+                {formatZoomPercent(zoomFactor)}
+              </button>
+              <IconButton size="xs" label="放大网页 (⌘+ / Ctrl++)" onClick={() => void stepZoom('in')}>
+                <ZoomIn className="w-3 h-3" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+          ) : (
+            <IconButton
+              size="xs"
+              data-web-tool-zoom-trigger
+              label="网页缩放（⌘+ / ⌘- / ⌘0，按站点记忆）"
+              onClick={() => setZoomControlsOpen(true)}
+            >
+              <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
+          <IconButton
+            size="xs"
+            active={findOpen}
+            aria-pressed={findOpen}
+            shortcut="Mod+F"
+            data-web-tool-find-trigger
+            label="页内搜索（多词高亮 / 正则 / 命中列表）"
+            onClick={() => (findOpen ? closeFind() : void openFindFromHost())}
+          >
+            <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           {isLocalHtml && (
             <IconButton size="xs" label="在文件夹中显示本地 HTML" onClick={() => void handleRevealLocalFile()}>
@@ -624,7 +1537,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           <Button
             size="xs"
             variant={saveOpen ? 'primary' : 'secondary'}
-            icon={<BookmarkPlus className="w-3 h-3" strokeWidth={1.75} />}
+            icon={<Scissors className="w-3 h-3" strokeWidth={1.75} />}
             onClick={() => (saveOpen ? setSaveOpen(false) : void openSavePanel())}
           >
             {saveActionLabel}
@@ -661,6 +1574,87 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             </IconButton>
           )}
         </div>
+
+        {!isLocalHtml && (
+          <WebToolBookmarkBar
+            bookmarks={bookmarks}
+            currentUrl={address}
+            editorOpen={bookmarkEditorOpen}
+            editingId={bookmarkEditingId}
+            draftTitle={bookmarkDraftTitle}
+            draftUrl={bookmarkDraftUrl}
+            draftError={bookmarkDraftError}
+            onDraftTitleChange={(val) => {
+              setBookmarkDraftTitle(val)
+              setBookmarkDraftError('')
+            }}
+            onDraftUrlChange={(val) => {
+              setBookmarkDraftUrl(val)
+              setBookmarkDraftError('')
+            }}
+            onSaveDraft={() => void handleSaveBookmarkDraft()}
+            onDeleteBookmark={(id) => void handleDeleteBookmark(id)}
+            onNavigateBookmark={(url) => void handleNavigateBookmark(url)}
+            onEditBookmark={(bm) =>
+              openBookmarkEditorFor({ id: bm.id, title: bm.title, url: bm.url })
+            }
+            onCloseEditor={() => setBookmarkEditorOpen(false)}
+          />
+        )}
+
+        {findOpen && (
+          <WebToolFindBar
+            query={findQuery}
+            matchCase={findMatchCase}
+            wholeWord={findWholeWord}
+            useRegex={findUseRegex}
+            multiTerm={findMultiTerm}
+            termFilter={findTermFilter}
+            listOpen={findListOpen}
+            searching={findSearching}
+            result={findResult}
+            history={findHistory}
+            focusSeq={findFocusSeq}
+            hasActiveNote={hasActiveNote}
+            activeNoteTitle={activeNoteTitle}
+            canInsertToNote={Boolean(onInsertToNote)}
+            copiedFeedback={findCopied}
+            onQueryChange={(next) => {
+              setFindQuery(next)
+              setFindTermFilter(null)
+            }}
+            onToggleMatchCase={() => setFindMatchCase((v) => !v)}
+            onToggleWholeWord={() => setFindWholeWord((v) => !v)}
+            onToggleRegex={() => {
+              setFindUseRegex((v) => !v)
+              setFindTermFilter(null)
+            }}
+            onToggleMultiTerm={() => {
+              setFindMultiTerm((v) => !v)
+              setFindTermFilter(null)
+            }}
+            onSelectTermFilter={(termIdx) => {
+              setFindTermFilter(termIdx)
+              if (termIdx !== null && findResult?.items?.length) {
+                const firstOfTerm = findResult.items.find((item) => item.termIndex === termIdx)
+                if (firstOfTerm) void jumpFindToIndex(firstOfTerm.index)
+              }
+            }}
+            onStep={(delta) => void stepFind(delta)}
+            onRescan={() => void executeFindNow()}
+            onToggleList={() => setFindListOpen((v) => !v)}
+            onCopyMatches={() => void handleCopyFindMatches()}
+            onInsertMatches={() => void handleInsertFindMatches()}
+            onPickHistory={(val) => {
+              setFindQuery(val)
+              setFindTermFilter(null)
+              setFindFocusSeq((seq) => seq + 1)
+              void executeFindNow({ query: val })
+            }}
+            onClearHistory={clearFindHistory}
+            onClose={closeFind}
+          />
+        )}
 
         {!isLocalHtml && credentialPrompt && (
           <div
@@ -866,135 +1860,105 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
         )}
 
         {saveOpen && (
-          <div className="shrink-0 border-b border-separator bg-list/70 dark:bg-sidebar/60 px-3 py-2.5 space-y-2 text-caption">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-primary">
-                {isDevDocs ? '保存文档条目到笔记' : isLocalHtml ? '保存本地 HTML 引用到笔记' : '保存网页链接到笔记'}
-              </span>
-              <IconButton size="xs" label="关闭保存面板" onClick={() => setSaveOpen(false)}>
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-            {isHomepage && (
-              <div className="rounded-md border border-warning/40 bg-warning-soft/60 px-2.5 py-1.5 text-warning">
-                当前地址仍停留在站点首页，可手动粘贴具体条目链接，或仅作为「参考站点来源」保存（不会标为具体条目直达）。
-              </div>
-            )}
-            {saveError && (
-              <div className="rounded-md border border-danger/40 bg-danger-soft/60 px-2.5 py-1.5 text-danger">
-                {saveError}
-              </div>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="flex flex-col gap-1 min-w-0">
-                <span className="text-secondary">条目名称（可编辑）</span>
-                <input
-                  type="text"
-                  value={saveTitle}
-                  onChange={(e) => setSaveTitle(e.target.value)}
-                  placeholder="输入文档标题…"
-                  className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent"
-                />
-              </label>
-              <label className="flex flex-col gap-1 min-w-0">
-                <span className="text-secondary">页面地址（含锚点片段）</span>
-                <input
-                  type="text"
-                  value={saveUrl}
-                  onChange={(e) => {
-                    setSaveUrl(e.target.value)
-                    setSaveError('')
-                  }}
-                  placeholder="https://…"
-                  className="h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
-                />
-              </label>
-            </div>
-            {isDevDocs && (
-              <label className="flex items-center gap-2">
-                <span className="text-secondary shrink-0">文档版本（可选，留空表示不标版本）：</span>
-                <input
-                  type="text"
-                  value={saveVersion}
-                  onChange={(e) => setSaveVersion(e.target.value)}
-                  placeholder="例如 React 19 / PostgreSQL 16"
-                  className="w-56 max-w-full h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent"
-                />
-              </label>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <span className="text-tertiary truncate">
-                目标：{hasActiveNote ? (activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记') : '主窗口当前无解锁笔记（可复制或新建笔记）'}
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
-                  onClick={() => void handleCopyDocLink()}
-                >
-                  复制链接
-                </Button>
-                {canCreateNote && onCreateNoteWithText && (
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={saving}
-                    icon={<FilePlus2 className="w-3 h-3" strokeWidth={1.75} />}
-                    onClick={() => void handleCreateNoteWithDocLink()}
-                  >
-                    另存为新笔记
-                  </Button>
-                )}
-                <Button
-                  size="xs"
-                  variant="primary"
-                  disabled={!hasActiveNote || !onInsertToNote || saving}
-                  title={hasActiveNote ? `保存到${activeNoteTitle ? `《${activeNoteTitle}》` : '当前笔记'}` : '请先在主窗口打开或解锁一篇笔记'}
-                  icon={<FileInput className="w-3 h-3" strokeWidth={1.75} />}
-                  onClick={() => void handleInsertDocLink()}
-                >
-                  {saving ? '保存中…' : targetNoteLabel}
-                </Button>
-              </div>
-            </div>
-          </div>
+          <WebToolClipPanel
+            tab={saveTab}
+            isLocalHtml={isLocalHtml}
+            isDevDocs={isDevDocs}
+            isHomepage={isHomepage}
+            hasActiveNote={hasActiveNote}
+            activeNoteTitle={activeNoteTitle}
+            canCreateNote={Boolean(canCreateNote && onCreateNoteWithText)}
+            saving={saving}
+            saveTitle={saveTitle}
+            saveUrl={saveUrl}
+            saveVersion={saveVersion}
+            saveError={saveError}
+            clipMode={clipMode}
+            clipTitle={clipTitle}
+            clipMarkdown={clipMarkdown}
+            clipCharCount={clipCharCount}
+            clipTruncated={clipTruncated}
+            clipLoading={clipLoading}
+            clipError={clipError}
+            onTabChange={(nextTab) => {
+              setSaveTab(nextTab)
+              if (nextTab === 'clip' && !clipMarkdown && !clipLoading) {
+                void runClipExtract(clipMode)
+              }
+            }}
+            onSaveTitleChange={setSaveTitle}
+            onSaveUrlChange={(val) => {
+              setSaveUrl(val)
+              setSaveError('')
+            }}
+            onSaveVersionChange={setSaveVersion}
+            onCopyLink={() => void handleCopyDocLink()}
+            onInsertLink={() => void handleInsertDocLink()}
+            onCreateNoteWithLink={() => void handleCreateNoteWithDocLink()}
+            onClipModeChange={(nextMode) => void runClipExtract(nextMode)}
+            onClipTitleChange={setClipTitle}
+            onClipMarkdownChange={(val) => {
+              setClipMarkdown(val)
+              setClipCharCount(val.length)
+            }}
+            onReclip={() => void runClipExtract(clipMode)}
+            onCopyClip={() => void handleCopyClipMarkdown()}
+            onInsertClip={() => void handleInsertClipMarkdown()}
+            onCreateNoteWithClip={() => void handleCreateNoteWithClip()}
+            onClose={() => setSaveOpen(false)}
+          />
         )}
 
-        <div ref={viewportRef} data-native-web-viewport className="relative flex-1 min-h-0 overflow-hidden">
-          {pageState.status === 'loading' && (
-            <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-footnote text-secondary">
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-accent" strokeWidth={2} />
-              <span>
-                {slow
-                  ? isLocalHtml
-                    ? '本地页面加载较慢，可尝试重新加载或在浏览器中打开'
-                    : '网页响应较慢，可尝试重新加载或在浏览器中打开'
-                  : (isLocalHtml ? '正在加载本地 HTML：' : '正在加载 ') + displayPlugin.name + '…'}
-              </span>
-            </div>
-          )}
-          {pageState.status === 'error' && (
-            <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
-              <AlertCircle className="w-5 h-5 text-warning" strokeWidth={1.75} />
-              <p className="text-body font-medium text-primary">
-                {isLocalHtml ? '本地 HTML 加载失败' : '网页加载失败'}
-              </p>
-              <p className="text-caption text-secondary max-w-md break-all">{pageState.message}</p>
-              <div className="flex items-center gap-2 pt-1">
-                <Button size="sm" variant="secondary" onClick={reload}>重试</Button>
-                {isLocalHtml && (
-                  <Button
-                    size="sm"
-                    variant="plain"
-                    icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => void handleRevealLocalFile()}
-                  >
-                    定位文件目录
-                  </Button>
-                )}
+        <div className="relative flex-1 min-h-0 flex flex-row overflow-hidden">
+          <div ref={viewportRef} data-native-web-viewport className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
+            {pageState.status === 'loading' && (
+              <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 px-4 text-center text-footnote text-secondary">
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin text-accent" strokeWidth={2} />
+                <span>
+                  {slow
+                    ? isLocalHtml
+                      ? '本地页面加载较慢，可尝试重新加载或在浏览器中打开'
+                      : '网页响应较慢，可尝试重新加载或在浏览器中打开'
+                    : (isLocalHtml ? '正在加载本地 HTML：' : '正在加载 ') + displayPlugin.name + '…'}
+                </span>
               </div>
-            </div>
+            )}
+            {pageState.status === 'error' && (
+              <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
+                <AlertCircle className="w-5 h-5 text-warning" strokeWidth={1.75} />
+                <p className="text-body font-medium text-primary">
+                  {isLocalHtml ? '本地 HTML 加载失败' : '网页加载失败'}
+                </p>
+                <p className="text-caption text-secondary max-w-md break-all">{pageState.message}</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <Button size="sm" variant="secondary" onClick={reload}>重试</Button>
+                  {isLocalHtml && (
+                    <Button
+                      size="sm"
+                      variant="plain"
+                      icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => void handleRevealLocalFile()}
+                    >
+                      定位文件目录
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          {findOpen && findListOpen && findResult && findResult.total > 0 && findResult.engine !== 'native' && (
+            <WebToolFindListPanel
+              result={findResult}
+              termFilter={findTermFilter}
+              hasActiveNote={hasActiveNote}
+              activeNoteTitle={activeNoteTitle}
+              canInsertToNote={Boolean(onInsertToNote)}
+              copiedFeedback={findCopied}
+              onJumpToMatch={(idx) => void jumpFindToIndex(idx)}
+              onCopyItems={(items) => void handleCopyFindMatches(items)}
+              onInsertItems={(items) => void handleInsertFindMatches(items)}
+              onClose={() => setFindListOpen(false)}
+            />
           )}
         </div>
       </div>

@@ -33,9 +33,16 @@ import type {
 import type { UpdatePreferences } from '../../shared/updateTypes'
 import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
 import type {
+  WebToolBookmarkItem,
   WebToolCredentialSummary,
   WebToolCredentialUpsertInput
 } from '../../shared/workbenchTypes'
+import {
+  clampWebToolZoom,
+  isSameBookmarkUrl,
+  normalizeBookmarkTitle,
+  WEB_TOOL_BOOKMARK_LIMIT
+} from '../../shared/webToolEnhancements'
 import { MEMORY_POLICY_PROFILES } from './memoryManager'
 
 export interface HistoryRetentionConfig {
@@ -133,6 +140,8 @@ interface PersistedAppConfig {
   memoryPolicy?: MemoryPolicy
   webToolKeepAliveIds?: string[]
   webToolCredentials?: PersistedWebToolCredential[]
+  webToolZoomFactors?: Record<string, number>
+  webToolBookmarks?: Record<string, WebToolBookmarkItem[]>
   historyRetention?: HistoryRetentionConfig
   updatePrefs?: UpdatePreferences
   privacyNetwork?: PrivacyNetworkConfig
@@ -297,6 +306,58 @@ function sanitizePersistedWebToolCredentials(raw: unknown): PersistedWebToolCred
   return out
 }
 
+function sanitizeWebToolZoomFactors(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, number> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim()
+    if (!key || typeof v !== 'number' || !Number.isFinite(v)) continue
+    const clamped = clampWebToolZoom(v)
+    if (Math.abs(clamped - 1) > 0.005) {
+      out[key] = clamped
+    }
+  }
+  return out
+}
+
+function sanitizeWebToolBookmarks(raw: unknown): Record<string, WebToolBookmarkItem[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, WebToolBookmarkItem[]> = {}
+  for (const [pluginKey, list] of Object.entries(raw as Record<string, unknown>)) {
+    const pluginId = pluginKey.trim()
+    if (!pluginId || !Array.isArray(list)) continue
+    const items: WebToolBookmarkItem[] = []
+    const seenIds = new Set<string>()
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue
+      const obj = entry as Partial<WebToolBookmarkItem>
+      const id = typeof obj.id === 'string' ? obj.id.trim() : ''
+      const rawUrl = typeof obj.url === 'string' ? obj.url.trim() : ''
+      if (!id || !rawUrl || seenIds.has(id)) continue
+      let parsed: URL
+      try {
+        parsed = new URL(rawUrl)
+      } catch {
+        continue
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue
+      const url = parsed.toString()
+      seenIds.add(id)
+      items.push({
+        id,
+        title: normalizeBookmarkTitle(String(obj.title ?? ''), url),
+        url,
+        createdAt: typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : 0
+      })
+      if (items.length >= WEB_TOOL_BOOKMARK_LIMIT) break
+    }
+    if (items.length > 0) {
+      out[pluginId] = items
+    }
+  }
+  return out
+}
+
 export function defaultGitConfig(): GitConfig {
   return {
     remoteUrl: '',
@@ -385,6 +446,8 @@ export class ConfigStore {
               )
             : [],
           webToolCredentials: sanitizePersistedWebToolCredentials(parsed.webToolCredentials),
+          webToolZoomFactors: sanitizeWebToolZoomFactors(parsed.webToolZoomFactors),
+          webToolBookmarks: sanitizeWebToolBookmarks(parsed.webToolBookmarks),
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
           vaultGitConfigs: parsed.vaultGitConfigs || {}
         },
@@ -681,12 +744,118 @@ export class ConfigStore {
   }
 
   public clearWebToolCredentialsForPlugin(pluginId: string): void {
+    let changed = false
     const prev = this.data.webToolCredentials ?? []
     const next = prev.filter((item) => item.pluginId !== pluginId)
     if (next.length !== prev.length) {
       this.data.webToolCredentials = next
+      changed = true
+    }
+    if (this.data.webToolZoomFactors && pluginId in this.data.webToolZoomFactors) {
+      delete this.data.webToolZoomFactors[pluginId]
+      changed = true
+    }
+    if (this.data.webToolBookmarks && pluginId in this.data.webToolBookmarks) {
+      delete this.data.webToolBookmarks[pluginId]
+      changed = true
+    }
+    if (changed) {
       this.save()
     }
+  }
+
+  public getWebToolZoomFactor(pluginId: string): number {
+    const key = pluginId.trim()
+    if (!key) return 1.0
+    const raw = this.data.webToolZoomFactors?.[key]
+    return typeof raw === 'number' && Number.isFinite(raw) ? clampWebToolZoom(raw) : 1.0
+  }
+
+  public setWebToolZoomFactor(pluginId: string, factor: number): number {
+    const key = pluginId.trim()
+    if (!key) return 1.0
+    const next = clampWebToolZoom(factor)
+    const map = { ...(this.data.webToolZoomFactors ?? {}) }
+    const prev = typeof map[key] === 'number' ? map[key] : 1.0
+    if (Math.abs(next - 1) <= 0.005) {
+      if (key in map) {
+        delete map[key]
+        this.data.webToolZoomFactors = map
+        this.save()
+      }
+      return 1.0
+    }
+    if (Math.abs(prev - next) > 0.005) {
+      map[key] = next
+      this.data.webToolZoomFactors = map
+      this.save()
+    }
+    return next
+  }
+
+  public listWebToolBookmarks(pluginId: string): WebToolBookmarkItem[] {
+    const key = pluginId.trim()
+    if (!key) return []
+    const list = this.data.webToolBookmarks?.[key]
+    return Array.isArray(list) ? list.map((item) => ({ ...item })) : []
+  }
+
+  public upsertWebToolBookmark(
+    pluginId: string,
+    input: { id?: string; title: string; url: string }
+  ): WebToolBookmarkItem[] {
+    const key = pluginId.trim()
+    if (!key) return []
+    let parsed: URL
+    try {
+      parsed = new URL(String(input.url ?? '').trim())
+    } catch {
+      throw new Error('书签地址格式不正确')
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('仅支持收藏 http / https 网页地址')
+    }
+    const url = parsed.toString()
+    const title = normalizeBookmarkTitle(input.title, url)
+    const existingList = this.listWebToolBookmarks(key)
+    const byId = input.id ? existingList.find((b) => b.id === input.id) : undefined
+    const byUrl = existingList.find((b) => isSameBookmarkUrl(b.url, url))
+    const target = byId ?? byUrl
+    let nextList: WebToolBookmarkItem[]
+    if (target) {
+      nextList = existingList.map((item) =>
+        item.id === target.id ? { ...item, title, url } : item
+      )
+    } else {
+      const created: WebToolBookmarkItem = {
+        id: crypto.randomUUID(),
+        title,
+        url,
+        createdAt: Date.now()
+      }
+      nextList = [...existingList, created].slice(-WEB_TOOL_BOOKMARK_LIMIT)
+    }
+    this.data.webToolBookmarks = {
+      ...(this.data.webToolBookmarks ?? {}),
+      [key]: nextList
+    }
+    this.save()
+    return nextList.map((item) => ({ ...item }))
+  }
+
+  public deleteWebToolBookmark(pluginId: string, bookmarkId: string): WebToolBookmarkItem[] {
+    const key = pluginId.trim()
+    if (!key) return []
+    const existingList = this.listWebToolBookmarks(key)
+    const nextList = existingList.filter((item) => item.id !== bookmarkId)
+    if (nextList.length !== existingList.length) {
+      const map = { ...(this.data.webToolBookmarks ?? {}) }
+      if (nextList.length > 0) map[key] = nextList
+      else delete map[key]
+      this.data.webToolBookmarks = map
+      this.save()
+    }
+    return nextList.map((item) => ({ ...item }))
   }
 
   public getAppConfig(): AppConfig {
