@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { useStoredBool } from '../../utils/prefs'
 import {
@@ -242,6 +242,11 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
 
   const totalCount = streamFile ? (streamResult?.total ?? 0) : parsedLines.length
 
+  const deferredQuery = useDeferredValue(query)
+  const deferredExclude = useDeferredValue(exclude)
+  const effectiveQuery = parsedLines.length > 5_000 ? deferredQuery : query
+  const effectiveExclude = parsedLines.length > 5_000 ? deferredExclude : exclude
+
   const filtered = useMemo(() => {
     if (streamFile) {
       return {
@@ -252,14 +257,14 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
     }
     return filterLogAdvanced(parsedLines, {
       levels: selectedLevels.size > 0 ? selectedLevels : null,
-      query,
-      exclude,
+      query: effectiveQuery,
+      exclude: effectiveExclude,
       regex: useRegex,
       caseSensitive,
       exceptionsOnly,
       contextLines
     })
-  }, [streamFile, streamResult, parsedLines, selectedLevels, query, exclude, useRegex, caseSensitive, exceptionsOnly, contextLines])
+  }, [streamFile, streamResult, parsedLines, selectedLevels, effectiveQuery, effectiveExclude, useRegex, caseSensitive, exceptionsOnly, contextLines])
 
   const clusters = useMemo(
     () => (streamFile ? [] : aggregateLogErrors(parsedLines)),
@@ -271,7 +276,16 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   const excerptBase = useMemo(() => {
     if (!excerptEventRow) return null
     const pool = streamFile ? (streamResult?.rows ?? []) : parsedLines
-    const mapped = pool.map((l) => {
+    // Slice ONLY the ±context window around targetLineNo instead of mapping & regex-scanning all 100k+ log lines
+    const windowRadius = Math.max(1, excerptCtxLines) + 2
+    let windowed = pool
+    if (pool.length > windowRadius * 2 + 16) {
+      const targetIdx = pool.findIndex((l) => l.number === excerptEventRow.number)
+      if (targetIdx >= 0) {
+        windowed = pool.slice(Math.max(0, targetIdx - windowRadius), Math.min(pool.length, targetIdx + windowRadius + 1))
+      }
+    }
+    const mapped = windowed.map((l) => {
       const tsMatch = /^\s*(?:\[)?(\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)/.exec(l.text)
       return {
         lineNo: l.number,
@@ -286,7 +300,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
       contextCount: excerptCtxLines,
       sourceLabel: streamFile ? streamFile.name : undefined,
       coverageNote: streamFile
-        ? `大文件流式切片（当前页第 ${(streamResult?.page ?? 0) + 1} 页，共加载 ${mapped.length} 行）`
+        ? `大文件流式切片（当前页第 ${(streamResult?.page ?? 0) + 1} 页，共加载 ${pool.length} 行）`
         : undefined
     })
   }, [excerptEventRow, excerptCtxLines, parsedLines, streamFile, streamResult])

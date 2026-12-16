@@ -129,7 +129,6 @@ import {
   isOcrImagePath
 } from '../shared/folderSearchActions'
 import { assembleClippedArticleMarkdown } from '../shared/webToolEnhancements'
-import { mergeConfiguredSystemPrompt } from '../shared/aiPromptAssembly'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import { focusSessionOutcome } from '../shared/focusSession'

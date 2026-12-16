@@ -1,9 +1,9 @@
 import mammoth from 'mammoth'
 import * as XLSX from 'xlsx'
 
-const OFFICE_FILE_LIMIT = 8 * 1024 * 1024
-const MAX_ROWS = 5000
-const MAX_CELLS = 100_000
+const OFFICE_FILE_LIMIT = 16 * 1024 * 1024
+const MAX_ROWS = 120_000
+const MAX_CELLS = 2_400_000
 
 function validateOfficeArchive(bytes: Uint8Array): void {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -28,7 +28,7 @@ function validateOfficeArchive(bytes: Uint8Array): void {
     }
     const size = view.getUint32(entry + 24, true)
     total += size
-    if (size > 16 * 1024 * 1024 || total > 32 * 1024 * 1024) {
+    if (size > 64 * 1024 * 1024 || total > 96 * 1024 * 1024) {
       throw new Error('Office 文档解压体积过大，请分批处理')
     }
     entry += 46 + view.getUint16(entry + 28, true) + view.getUint16(entry + 30, true) + view.getUint16(entry + 32, true)
@@ -54,7 +54,7 @@ export function parseExcelForWorkbench(
 ): { rows: string[][]; sheetName: string; sheets: string[] } {
   const bytes = toUint8Array(rawBytes)
   if (bytes.byteLength > OFFICE_FILE_LIMIT) {
-    throw new Error('Excel 文件超过 8 MiB 上限')
+    throw new Error('Excel 文件超过 16 MiB 上限')
   }
   const safeName = typeof fileName === 'string' ? fileName : ''
   const ext = safeName.toLowerCase().split('.').pop()

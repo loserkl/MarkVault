@@ -737,13 +737,15 @@ const createCodeBlockCardView = (
     const isLargeBlock = lineCount > LARGE_CODE_BLOCK_CLAMP_LINES
     const canExpand = isLargeBlock && lineCount <= 1_500
     const isClamped = isLargeBlock && (!expanded || !canExpand)
+    // 超 2,000 行大代码块隐藏左侧行号列（标题栏已展示精确行数），避免 Chromium 在 flex 容器中重复布局数十万字符的行号 DOM
+    const showLineGutter = !wordWrap && lineCount <= 2_000
 
     const gutterLinesText = useMemo(() => {
-      const capped = Math.min(lineCount, 50_000)
-      const arr = new Array<string>(capped)
-      for (let i = 0; i < capped; i++) arr[i] = String(i + 1)
+      if (!showLineGutter) return ''
+      const arr = new Array<string>(lineCount)
+      for (let i = 0; i < lineCount; i++) arr[i] = String(i + 1)
       return arr.join('\n')
-    }, [lineCount])
+    }, [lineCount, showLineGutter])
 
     // Debounce 'auto' language detection so typing never runs 29-grammar highlightAuto synchronously in React render
     const [detectedLang, setDetectedLang] = useState<string | null>(null)
@@ -1022,7 +1024,7 @@ const createCodeBlockCardView = (
               : 'overflow-hidden'
           }`}
         >
-          {!wordWrap && (
+          {showLineGutter && (
             <div
               contentEditable={false}
               aria-hidden="true"
@@ -2546,7 +2548,7 @@ const createVaultImageView = (
           }}
           className={`${
             widthAttr ? 'w-full' : 'max-w-full'
-          } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-sm transition-colors duration-[var(--mv-dur-base)]`}
+          } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-control transition-colors duration-[var(--mv-dur-base)]`}
         />
         <span
           onMouseDown={(e) => e.preventDefault()}

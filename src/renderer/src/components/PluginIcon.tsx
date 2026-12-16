@@ -38,7 +38,7 @@ interface PluginIconProps {
 function colorClassFor(icon: PluginIconName): string {
   switch (icon) {
     case 'braces':
-      return 'text-[var(--mv-fill-important)]'
+      return 'text-important'
     case 'database':
     case 'code':
     case 'sparkles':
@@ -66,7 +66,7 @@ function colorClassFor(icon: PluginIconName): string {
     case 'file-text':
       return 'text-secondary'
     default:
-      return 'text-[var(--mv-fill-important)]'
+      return 'text-important'
   }
 }
 

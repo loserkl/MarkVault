@@ -147,7 +147,7 @@
   display: flex;
   flex-direction: column;
   padding: 15px 18px;
-  border-radius: 14px;
+  border-radius: var(--mv-radius-xl);
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
@@ -211,9 +211,9 @@
   align-items: center;
   gap: 10px;
   min-height: 40px;
-  padding: 6px 10px;
-  margin-inline: -6px;
-  width: calc(100% + 12px);
+  padding: 6px 8px;
+  margin-inline: -8px;
+  width: calc(100% + 16px);
   border-radius: var(--mv-radius-lg);
   border-bottom: 1px solid var(--mv-hairline);
   text-align: left;
@@ -235,9 +235,9 @@
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  padding: 4px 6px;
-  margin-inline: -6px;
-  width: calc(100% + 12px);
+  padding: 4px 8px;
+  margin-inline: -8px;
+  width: calc(100% + 16px);
   border-radius: var(--mv-radius-lg);
   border-bottom: 1px solid var(--mv-hairline);
   transition: background-color var(--mv-dur-fast) var(--mv-ease-out);
@@ -422,7 +422,7 @@
   min-width: 0;
   padding: 14px 16px;
   border: 1px solid var(--mv-separator);
-  border-radius: 13px;
+  border-radius: var(--mv-radius-xl);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
   transition: border-color var(--mv-dur-fast) var(--mv-ease-out);

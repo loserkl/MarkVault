@@ -383,7 +383,7 @@ export const BlockHandle = memo(function BlockHandle({
     <>
       <div
         ref={handleRef}
-        className="mv-block-handle fixed left-0 top-0 z-editor-float flex items-center rounded-md bg-window border border-separator/80 shadow-sm"
+        className="mv-block-handle fixed left-0 top-0 z-editor-float flex items-center rounded-md bg-window border border-separator/80 shadow-control"
         style={{ opacity: 0, pointerEvents: 'none', transform: 'translate3d(4px, 56px, 0)' }}
         onMouseEnter={() => {
           if (hideTimer.current) {
@@ -394,7 +394,7 @@ export const BlockHandle = memo(function BlockHandle({
         onMouseLeave={() => { if (!menuRef.current && !drag.current) hideHandle() }}
         onMouseDown={(event) => { if (!(event.target as Element).closest('[draggable="true"]')) event.preventDefault() }}
       >
-        <IconButton size="xs" label="在下方插入内容块" onClick={insertAfter}><Plus size={14}/></IconButton>
+        <IconButton size="xs" label="在下方插入内容块" onClick={insertAfter}><Plus size={14} strokeWidth={1.75} /></IconButton>
         <IconButton
           size="xs"
           label="块操作（可拖动）"

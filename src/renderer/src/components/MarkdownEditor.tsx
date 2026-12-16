@@ -35,6 +35,7 @@ import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
 import { findMatchingHeadingIndex } from '@shared/wikiLinks'
 import {
+  extractFencedCodeAtSourceLine,
   extractHeadingsFromMarkdown,
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdownLight'
@@ -927,11 +928,33 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [inspectorOpen, outlineEverOpened, aiEverOpened])
 
   const handleRichHeadingsChange = useCallback((noteId: string, items: TocHeading[]) => {
-    setRichHeadingsState({ noteId, items })
+    setRichHeadingsState((prev) => {
+      if (
+        prev.noteId === noteId &&
+        prev.items.length === items.length &&
+        prev.items.every(
+          (h, i) => h.id === items[i].id && h.level === items[i].level && h.text === items[i].text
+        )
+      ) {
+        return prev
+      }
+      return { noteId, items }
+    })
   }, [])
 
   const handlePreviewHeadingsChange = useCallback((noteId: string, items: TocHeading[]) => {
-    setPreviewHeadingsState({ noteId, items })
+    setPreviewHeadingsState((prev) => {
+      if (
+        prev.noteId === noteId &&
+        prev.items.length === items.length &&
+        prev.items.every(
+          (h, i) => h.id === items[i].id && h.level === items[i].level && h.text === items[i].text
+        )
+      ) {
+        return prev
+      }
+      return { noteId, items }
+    })
   }, [])
 
   useEffect(() => {
@@ -960,7 +983,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       if (!atts || atts.length === 0) return
       if (currentNoteIdRef.current !== targetNoteId) return
 
-      if (isRichMode && richRef.current) {
+      if (viewModeRef.current === 'edit' && richRef.current) {
         for (const a of atts) {
           richRef.current.insertImage(a.relPath, a.originalName)
         }
@@ -970,11 +993,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       const mdLines = atts.map((a) => `![${a.originalName}](${a.relPath})`).join('\n')
       if (splitRef.current) {
         splitRef.current.insertTextAtCursor(mdLines, replaceFrom, replaceTo)
-      } else if (note && note.id === targetNoteId) {
-        onChangeContent(`${note.contentMd}\n${mdLines}`)
+      } else {
+        const cur = noteRef.current
+        if (cur && cur.id === targetNoteId) {
+          onChangeContent(`${cur.contentMd}\n${mdLines}`)
+        }
       }
     },
-    [isRichMode, note, onChangeContent]
+    [onChangeContent]
   )
 
   const titleRef = useRef<HTMLTextAreaElement>(null)
@@ -1029,6 +1055,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     richHeadingsState,
     previewHeadingsState
   ])
+  const headingsRef = useRef(headings)
+  headingsRef.current = headings
 
   const folderOptions = useMemo(() => {
     const hierarchy = buildFolderHierarchy(folders)
@@ -1184,6 +1212,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handlePreviewClick = useCallback(
     async (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement
+      const curNote = noteRef.current
+      const curViewMode = viewModeRef.current
 
       // Never trigger link/image navigation if user just finished dragging a text selection
       const domSel = window.getSelection()
@@ -1194,8 +1224,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       if (
         target.tagName === 'INPUT' &&
         target.getAttribute('type') === 'checkbox' &&
-        note &&
-        !note.isDeleted
+        curNote &&
+        !curNote.isDeleted
       ) {
         const idxAttr = target.getAttribute('data-task-index')
         if (idxAttr !== null) {
@@ -1203,10 +1233,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           if (!Number.isNaN(idx)) {
             commitFocusedNodeViewDraft()
             const liveMd =
-              viewMode === 'split' && splitRef.current
+              curViewMode === 'split' && splitRef.current
                 ? splitRef.current.getMarkdown()
-                : note.contentMd
-            onChangeContent(toggleTaskCheckboxInMarkdown(liveMd, idx), note.id)
+                : curNote.contentMd
+            onChangeContent(toggleTaskCheckboxInMarkdown(liveMd, idx), curNote.id)
           }
         }
         return
@@ -1215,15 +1245,31 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       const copyBtn = target.closest<HTMLButtonElement>('.code-copy-btn')
       if (copyBtn) {
         const encoded = copyBtn.getAttribute('data-copy-code')
-        const rawCode = encoded
-          ? (() => {
-              try {
-                return decodeURIComponent(encoded)
-              } catch {
-                return null
-              }
-            })()
-          : (copyBtn.closest('.code-card')?.querySelector('pre code')?.textContent ?? '')
+        const codeCard = copyBtn.closest<HTMLElement>('.code-card')
+        let rawCode: string | null = null
+        if (encoded) {
+          try {
+            rawCode = decodeURIComponent(encoded)
+          } catch {
+            rawCode = null
+          }
+        } else {
+          // For mega truncated preview cards (>15k lines / >1.5 MB), extract the full lossless fence body from live Markdown
+          const sourceLineAttr = codeCard?.getAttribute('data-source-line')
+          if (codeCard?.classList.contains('code-card-truncated') && sourceLineAttr !== null && sourceLineAttr !== undefined) {
+            const sourceLine = Number(sourceLineAttr)
+            if (Number.isInteger(sourceLine) && sourceLine >= 0) {
+              const liveMd =
+                curViewMode === 'split' && splitRef.current
+                  ? splitRef.current.getMarkdown()
+                  : (curNote?.contentMd ?? '')
+              rawCode = extractFencedCodeAtSourceLine(liveMd, sourceLine)
+            }
+          }
+          if (rawCode === null) {
+            rawCode = codeCard?.querySelector('pre code')?.textContent ?? ''
+          }
+        }
         if (rawCode !== null) {
           try {
             const ok = await copyTextToClipboard(rawCode)
@@ -1269,9 +1315,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           } catch {
             // keep raw fragment
           }
-          const idx = headings.findIndex((h) => h.slug === targetSlug || h.id === targetSlug)
+          const curHeadings = headingsRef.current
+          const idx = curHeadings.findIndex((h) => h.slug === targetSlug || h.id === targetSlug)
           if (idx >= 0) {
-            handleJumpHeading(headings[idx], idx)
+            handleJumpHeading(curHeadings[idx], idx)
             return
           }
           const container = previewRef.current
@@ -1303,7 +1350,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (src) setLightboxSrc(src)
       }
     },
-    [note, viewMode, headings, handleJumpHeading, onChangeContent, onOpenWikiLink, onToast]
+    [handleJumpHeading, onChangeContent, onOpenWikiLink, onToast]
   )
 
   const handlePreviewClickEvent = useCallback(

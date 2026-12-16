@@ -459,7 +459,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Pane: Pending / Completed List */}
         <div className="w-[45%] min-w-[270px] flex flex-col min-h-0 border-r border-separator bg-sidebar">
-          <div className="shrink-0 h-11 px-3.5 border-b border-hairline flex items-center justify-between gap-2 bg-chrome">
+          <div className="shrink-0 h-11 px-4 border-b border-hairline flex items-center justify-between gap-2 bg-chrome">
             <SegmentedControl<'pending' | 'done'>
               size="sm"
               value={filter}
@@ -747,7 +747,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           }}
           className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden bg-window"
         >
-          <div className="shrink-0 h-11 px-4 border-b border-separator/70 flex items-center justify-between gap-2 bg-chrome/40">
+          <div className="shrink-0 h-11 px-4 border-b border-hairline flex items-center justify-between gap-2 bg-chrome">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-footnote font-semibold text-primary shrink-0">
                 {editingItem ? '编辑提醒' : '新建提醒'}

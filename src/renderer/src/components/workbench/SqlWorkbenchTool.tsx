@@ -37,11 +37,10 @@ import {
 } from '../../utils/workbenchAnalysis'
 import {
   asDataRows,
+  extractPreviewColumnsFast,
   parseData,
-  parseDelimited,
   readLocalDataFile,
   readTextFile,
-  rowsToData,
   type DataFormat,
   type DataValue,
   unwrapTabularRecords
@@ -223,24 +222,26 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
 
   const parsedBatchColumns = useMemo(() => {
     if (mode !== 'batch' || !batchText.trim()) return [] as string[]
-    try {
-      const records =
-        batchFormat === 'json'
-          ? asDataRows(unwrapTabularRecords(JSON.parse(batchText) as DataValue))
-          : rowsToData(parseDelimited(batchText, batchFormat === 'tsv' ? '\t' : ','))
-      return [...new Set(records.slice(0, 50).flatMap((r) => Object.keys(r)))]
-    } catch {
-      return []
-    }
+    return extractPreviewColumnsFast(batchText, batchFormat)
   }, [mode, batchText, batchFormat])
 
-  const statementCount = useMemo(() => {
-    if (!output.trim()) return 0
-    return output
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean).length
-  }, [output])
+  const countStatementsFast = (sqlText: string): number => {
+    let count = 0
+    let hasNonSpace = false
+    for (let i = 0; i < sqlText.length; i++) {
+      const ch = sqlText.charCodeAt(i)
+      if (ch === 59 /* ; */) {
+        if (hasNonSpace) count++
+        hasNonSpace = false
+      } else if (ch > 32) {
+        hasNonSpace = true
+      }
+    }
+    if (hasNonSpace) count++
+    return count
+  }
+
+  const statementCount = useMemo(() => countStatementsFast(output), [output])
 
   const execute = async () => {
     const seq = ++runSeqRef.current
@@ -306,10 +307,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
           batchSize,
           wrapTransaction: wrapTx
         })
-        const stmts = generatedSql
-          .split(';')
-          .map((s) => s.trim())
-          .filter(Boolean).length
+        const stmts = countStatementsFast(generatedSql)
         setOutput(generatedSql)
         setBatchSummary({
           inputRows: check.inputRows,

@@ -217,13 +217,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [defaultEditorView] = usePref('defaultView')
   const [toastVerbosity, setToastVerbosity] = usePref('toastVerbosity')
   const sheetBodyRef = useRef<HTMLDivElement | null>(null)
-  const [sheetWidth, setSheetWidth] = useState<number>(0)
+  const [isNarrow, setIsNarrow] = useState(false)
   const contentScrollRef = useRef<HTMLDivElement | null>(null)
+  const headerBarRef = useRef<HTMLDivElement | null>(null)
+  const headerScrolledRef = useRef(false)
   const searchContainerRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
-  const [headerScrolled, setHeaderScrolled] = useState(false)
   useLayoutEffect(() => {
-    setHeaderScrolled(false)
+    headerScrolledRef.current = false
+    if (headerBarRef.current) delete headerBarRef.current.dataset.scrolled
     if (contentScrollRef.current) {
       contentScrollRef.current.scrollTop = 0
     }
@@ -232,12 +234,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return
     const el = sheetBodyRef.current
     if (!el) return
-    const updateWidth = () => {
-      const next = Math.round(el.getBoundingClientRect().width)
-      if (next > 0) setSheetWidth(next)
+    const updateNarrow = () => {
+      const width = el.getBoundingClientRect().width
+      if (width > 0) {
+        const next = width < 720
+        setIsNarrow((prev) => (prev === next ? prev : next))
+      }
     }
-    updateWidth()
-    const observer = new ResizeObserver(updateWidth)
+    updateNarrow()
+    const observer = new ResizeObserver(updateNarrow)
     observer.observe(el)
     return () => observer.disconnect()
   }, [open])
@@ -1528,7 +1533,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const searchHits = settingsSearch.trim() ? searchSettingsIndex(settingsSearch) : []
   const activeTabIsDirty = (tab === 'sync' && isGitDirty) || (tab === 'ai' && isAiDirty)
   const activeTabIsInstant = tab !== 'sync' && tab !== 'ai' && tab !== 'tools'
-  const isNarrow = sheetWidth > 0 && sheetWidth < 720
+  const intervalStartOptions = React.useMemo(
+    () => buildHalfHourTimeOptions(notifPrefs?.defaultIntervalWindowStart),
+    [notifPrefs?.defaultIntervalWindowStart]
+  )
+  const intervalEndOptions = React.useMemo(
+    () => buildHalfHourTimeOptions(notifPrefs?.defaultIntervalWindowEnd),
+    [notifPrefs?.defaultIntervalWindowEnd]
+  )
   const activeThemeLabel =
     appConfig.theme === 'system' ? '跟随系统' : THEME_PALETTES[appConfig.theme].label
   const defaultEditorViewLabel =
@@ -1768,8 +1780,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Right Panel with Clean Section Header & Pure White Canvas */}
         <div className={`flex-1 min-h-0 min-w-0 flex flex-col bg-window ${isNarrow ? 'rounded-xl' : 'rounded-r-xl'}`}>
           <div
-            data-scrolled={headerScrolled ? 'true' : undefined}
-            className={`mv-toolbar relative z-10 min-h-[58px] h-auto shrink-0 px-4 sm:px-7 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
+            ref={headerBarRef}
+            className={`mv-toolbar relative z-10 min-h-[58px] h-auto shrink-0 px-4 md:px-7 py-2.5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               {isNarrow ? (
@@ -1826,7 +1838,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             ref={contentScrollRef}
             onScroll={(e) => {
               const next = e.currentTarget.scrollTop > 4
-              setHeaderScrolled((prev) => (prev === next ? prev : next))
+              if (headerScrolledRef.current === next) return
+              headerScrolledRef.current = next
+              const el = headerBarRef.current
+              if (!el) return
+              if (next) el.dataset.scrolled = 'true'
+              else delete el.dataset.scrolled
             }}
             className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-7"
           >
@@ -1939,8 +1956,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <SettingsGroup title="工作台"><GeneralPreferences /></SettingsGroup>
                   <SettingsGroup title="启动与托盘">
-                    <SettingsRow
+                    <SwitchSettingsRow
                       label="开机自动启动"
+                      ariaLabel="开机自动启动"
                       description={
                         !autoLaunch
                           ? '正在读取系统登录项状态…'
@@ -1950,44 +1968,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               ? '登录系统后自动启动 MarkVault（便携版绑定当前 .exe 路径，移动文件位置后需重新开关一次）'
                               : '登录系统后自动启动 MarkVault，随时使用全局快捷键与桌面小组件'
                       }
-                      control={
-                        <Switch
-                          ariaLabel="开机自动启动"
-                          checked={Boolean(autoLaunch?.openAtLogin)}
-                          disabled={!autoLaunch || !autoLaunch.supported || autoLaunchSaving}
-                          onChange={(checked) => void handleUpdateAutoLaunch({ openAtLogin: checked })}
-                        />
-                      }
+                      checked={Boolean(autoLaunch?.openAtLogin)}
+                      disabled={!autoLaunch || !autoLaunch.supported || autoLaunchSaving}
+                      onChange={(checked) => void handleUpdateAutoLaunch({ openAtLogin: checked })}
                     />
                     {autoLaunch?.openAtLogin && (
-                      <SettingsRow
+                      <SwitchSettingsRow
                         label="开机自启时静默到托盘"
+                        ariaLabel="开机自启时静默到托盘"
                         description={
                           appConfig.platform === 'darwin'
                             ? '开机自动启动时不弹出主窗口，常驻顶部菜单栏'
                             : '开机自动启动时不弹出主窗口，常驻右下角系统托盘'
                         }
-                        control={
-                          <Switch
-                            ariaLabel="开机自启时静默到托盘"
-                            checked={Boolean(autoLaunch.openAsHidden)}
-                            disabled={!autoLaunch.supported || autoLaunchSaving}
-                            onChange={(checked) => void handleUpdateAutoLaunch({ openAsHidden: checked })}
-                          />
-                        }
+                        checked={Boolean(autoLaunch.openAsHidden)}
+                        disabled={!autoLaunch.supported || autoLaunchSaving}
+                        onChange={(checked) => void handleUpdateAutoLaunch({ openAsHidden: checked })}
                       />
                     )}
                     {appConfig.platform !== 'darwin' && (
-                      <SettingsRow
+                      <SwitchSettingsRow
                         label="关闭主窗口时最小化到托盘"
+                        ariaLabel="关闭主窗口时最小化到托盘"
                         description="点击窗口右上角关闭按钮后继续在系统托盘运行，以便响应截图与快捷插件"
-                        control={
-                          <Switch
-                            ariaLabel="关闭主窗口时最小化到托盘"
-                            checked={keepInTrayOnClose}
-                            onChange={(checked) => void handleToggleKeepInTray(checked)}
-                          />
-                        }
+                        checked={keepInTrayOnClose}
+                        onChange={(checked) => void handleToggleKeepInTray(checked)}
                       />
                     )}
                   </SettingsGroup>
@@ -2161,6 +2166,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           control={
                             <div className="w-32">
                               <DropdownSelect
+                                size="sm"
                                 ariaLabel="默认间隔"
                                 value={String(notifPrefs.defaultIntervalMinutes ?? 45)}
                                 options={DEFAULT_INTERVAL_OPTIONS}
@@ -2175,6 +2181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           control={
                             <div className="w-32">
                               <DropdownSelect
+                                size="sm"
                                 ariaLabel="稍后提醒时长"
                                 value={String(notifPrefs.defaultSnoozeMinutes ?? 5)}
                                 options={DEFAULT_SNOOZE_OPTIONS}
@@ -2198,9 +2205,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="flex items-center gap-1.5">
                               <div className="w-24">
                                 <DropdownSelect
+                                  size="sm"
                                   ariaLabel="默认生效开始时间"
                                   value={String(notifPrefs.defaultIntervalWindowStart ?? 540)}
-                                  options={buildHalfHourTimeOptions(notifPrefs.defaultIntervalWindowStart)}
+                                  options={intervalStartOptions}
                                   onChange={(v) =>
                                     void patchNotifPrefs({ defaultIntervalWindowStart: Number(v) })
                                   }
@@ -2209,9 +2217,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <span className="text-caption text-tertiary">–</span>
                               <div className="w-24">
                                 <DropdownSelect
+                                  size="sm"
                                   ariaLabel="默认生效结束时间"
                                   value={String(notifPrefs.defaultIntervalWindowEnd ?? 1080)}
-                                  options={buildHalfHourTimeOptions(notifPrefs.defaultIntervalWindowEnd)}
+                                  options={intervalEndOptions}
                                   onChange={(v) =>
                                     void patchNotifPrefs({ defaultIntervalWindowEnd: Number(v) })
                                   }
@@ -3039,7 +3048,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {aiSubTab === 'models' && (
                     <SettingsGroup title="模型档案与连接">
                       {/* Compact single-strip profile switcher */}
-                      <div className="px-4 py-2.5 border-b border-hairline bg-chrome/40 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="px-4 py-2.5 bg-chrome/40 flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
                           <span className="text-caption font-medium text-tertiary shrink-0 mr-0.5">
                             档案：
@@ -3834,8 +3843,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-separator overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-accent transition-[width] duration-150"
-                              style={{ width: `${Math.min(100, Math.max(4, updateStatus.downloadPercent ?? 0))}%` }}
+                              className="h-full w-full origin-left bg-accent transition-transform duration-150"
+                              style={{ transform: `scaleX(${Math.min(1, Math.max(0.04, (updateStatus.downloadPercent ?? 0) / 100))})` }}
                             />
                           </div>
                         </div>

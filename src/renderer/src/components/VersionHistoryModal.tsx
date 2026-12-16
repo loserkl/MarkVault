@@ -248,7 +248,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   key={v.id}
                   type="button"
                   onClick={() => setSelectedId(v.id)}
-                  className={`w-full text-left p-2.5 rounded-lg border transition-colors ${
+                  className={`mv-keyboard-focus w-full text-left p-2.5 rounded-lg border transition-colors ${
                     selected?.id === v.id
                       ? 'bg-accent-soft/40 border-accent/40 shadow-xs'
                       : 'border-transparent hover:bg-subtle'

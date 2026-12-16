@@ -3,54 +3,84 @@ export type DataRow = Record<string, DataValue>
 export type DataFormat = 'json' | 'xml' | 'yaml' | 'csv' | 'tsv' | 'excel' | 'markdown'
 
 export async function readTextFile(file: File): Promise<string> {
-  if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')
-  return checkText(await file.text())
+  if (file.size > LARGE_DATA_TEXT_LIMIT) throw new Error('文本文件超过 16 MiB 上限')
+  return checkLargeDataText(await file.text())
 }
 
 export function detectDataFormat(text: string): DataFormat {
-  const t = text.replace(/^\uFEFF/, '').trim()
-  if (!t) return 'json'
-  if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
-    try {
-      JSON.parse(t)
-      return 'json'
-    } catch {
-      // fall through
+  const cleanHead = (text.startsWith('\uFEFF') ? text.slice(1) : text)
+  const trimmedHead = cleanHead.slice(0, 8192).trimStart()
+  if (!trimmedHead) return 'json'
+  const firstChar = trimmedHead[0]
+  if (firstChar === '{' || firstChar === '[') {
+    const trimmedTail = cleanHead.slice(-64).trimEnd()
+    const lastChar = trimmedTail[trimmedTail.length - 1]
+    if ((firstChar === '{' && lastChar === '}') || (firstChar === '[' && lastChar === ']')) {
+      if (cleanHead.length <= 256_000) {
+        try {
+          JSON.parse(cleanHead)
+          return 'json'
+        } catch {
+          // fall through
+        }
+      } else {
+        return 'json'
+      }
     }
   }
-  if (t.startsWith('<') && t.endsWith('>')) return 'xml'
-  const lines = t.split(/\r?\n/).filter((l) => l.trim())
+  if (firstChar === '<') {
+    const trimmedTail = cleanHead.slice(-64).trimEnd()
+    if (trimmedTail.endsWith('>')) return 'xml'
+  }
+  const sampleLines: string[] = []
+  let pos = 0
+  const sampleLimit = Math.min(cleanHead.length, 8192)
+  while (pos < sampleLimit && sampleLines.length < 3) {
+    const nl = cleanHead.indexOf('\n', pos)
+    const end = nl === -1 || nl > sampleLimit ? sampleLimit : nl
+    const line = cleanHead.slice(pos, end).trim()
+    if (line) sampleLines.push(line)
+    if (nl === -1) break
+    pos = nl + 1
+  }
   if (
-    lines.length >= 2 &&
-    lines[0].includes('|') &&
-    /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[1])
+    sampleLines.length >= 2 &&
+    sampleLines[0].includes('|') &&
+    /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(sampleLines[1])
   ) {
     return 'markdown'
   }
-  if (lines.length >= 2 && lines[0].includes('\t') && lines[1].includes('\t')) return 'tsv'
-  if (lines.length >= 2 && lines[0].includes(',') && !lines[0].includes(': ')) return 'csv'
+  if (sampleLines.length >= 2 && sampleLines[0].includes('\t') && sampleLines[1].includes('\t')) return 'tsv'
+  if (sampleLines.length >= 2 && sampleLines[0].includes(',') && !sampleLines[0].includes(': ')) return 'csv'
   return 'yaml'
 }
 
 export const TEXT_LIMIT = 2 * 1024 * 1024
-export const OFFICE_FILE_LIMIT = 8 * 1024 * 1024
-const MAX_ROWS = 5000
-const MAX_CELLS = 100_000
-const MAX_NODES = 100_000
+export const LARGE_DATA_TEXT_LIMIT = 16 * 1024 * 1024
+export const OFFICE_FILE_LIMIT = 16 * 1024 * 1024
+const MAX_ROWS = 120_000
+const MAX_CELLS = 2_400_000
+const MAX_NODES = 2_400_000
 
 export function checkText(text: string): string {
   if (text.length > TEXT_LIMIT) throw new Error('文本超出 2 Mi 字符的处理上限，请分批处理')
   return text
 }
 
-function normalize(value: unknown): DataValue {
+export function checkLargeDataText(text: string): string {
+  if (text.length > LARGE_DATA_TEXT_LIMIT) throw new Error('文本超出 16 Mi 字符的处理上限，请分批处理')
+  return text
+}
+
+function normalize(value: unknown, maxTextBudget = LARGE_DATA_TEXT_LIMIT): DataValue {
   let nodes = 0
   let textBudget = 0
   const ancestors = new Set<object>()
+  const limitLabel = maxTextBudget <= TEXT_LIMIT ? '2 Mi' : '16 Mi'
   function visit(item: unknown, depth: number): DataValue {
     if (++nodes > MAX_NODES || depth > 80) throw new Error('数据结构过大或嵌套过深')
     if (typeof item === 'string') {
-      if ((textBudget += item.length) > TEXT_LIMIT) throw new Error('数据展开后超过 2 Mi 字符处理上限')
+      if ((textBudget += item.length) > maxTextBudget) throw new Error(`数据展开后超过 ${limitLabel} 字符处理上限`)
       return item
     }
     if (item === null || typeof item === 'boolean') return item
@@ -61,7 +91,7 @@ function normalize(value: unknown): DataValue {
       if (Array.isArray(item)) return item.map((child) => visit(child, depth + 1))
       const result: DataRow = Object.create(null)
       for (const [key, child] of Object.entries(item)) {
-        if ((textBudget += key.length) > TEXT_LIMIT) throw new Error('数据展开后超过 2 Mi 字符处理上限')
+        if ((textBudget += key.length) > maxTextBudget) throw new Error(`数据展开后超过 ${limitLabel} 字符处理上限`)
         result[key] = visit(child, depth + 1)
       }
       return result
@@ -73,97 +103,282 @@ function normalize(value: unknown): DataValue {
 }
 
 export function parseDelimited(text: string, delimiter = ','): string[][] {
-  checkText(text)
-  text = text.replace(/^\uFEFF/, '')
+  checkLargeDataText(text)
+  const src = text.startsWith('\uFEFF') ? text.slice(1) : text
+  const len = src.length
+  const delimCode = delimiter.charCodeAt(0)
+  const isTab = delimCode === 9
   const rows: string[][] = []
   let row: string[] = []
-  let cell = ''
-  let quoting = false
-  let closedQuote = false
-  let content = false
   let cells = 0
-  const flushCell = () => {
+  let pos = 0
+
+  const pushCell = (val: string) => {
     if (++cells > MAX_CELLS) throw new Error('表格单元格过多，请分批处理')
-    row.push(cell)
-    cell = ''
-    closedQuote = false
-    content = false
+    row.push(val)
   }
-  const flushRow = () => {
-    const quotedEmpty = closedQuote && row.length === 0
-    flushCell()
-    if (quotedEmpty || row.some((value) => value !== '') || row.length > 1) {
-      if (rows.length >= MAX_ROWS + 1) throw new Error('表格最多支持 5000 条数据，请分批处理')
+
+  const flushRow = (quotedEmptyRow: boolean) => {
+    if (quotedEmptyRow || row.length > 1 || (row.length === 1 && row[0] !== '')) {
+      if (rows.length >= MAX_ROWS + 1) throw new Error(`表格最多支持 ${MAX_ROWS.toLocaleString()} 条数据，请分批处理`)
       rows.push(row)
     }
     row = []
   }
 
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index]
-    if (quoting) {
-      if (char !== '"') cell += char
-      else if (text[index + 1] === '"') { cell += '"'; index++ }
-      else { quoting = false; closedQuote = true }
+  let rowHasQuotedEmpty = false
+  let expectCellAfterDelim = false
+
+  while (pos < len) {
+    const ch = src.charCodeAt(pos)
+    // Skip leading spaces before an opening quote in non-tab CSV
+    let quoteCheckPos = pos
+    if (!isTab && (ch === 32 || ch === 9)) {
+      while (quoteCheckPos < len) {
+        const wc = src.charCodeAt(quoteCheckPos)
+        if (wc !== 32 && wc !== 9) break
+        quoteCheckPos++
+      }
+    }
+
+    if (quoteCheckPos < len && src.charCodeAt(quoteCheckPos) === 34 /* " */ && (quoteCheckPos === pos || !isTab)) {
+      pos = quoteCheckPos + 1
+      let cell = ''
+      let segStart = pos
+      let closed = false
+      while (pos < len) {
+        const c = src.charCodeAt(pos)
+        if (c === 34) {
+          if (pos + 1 < len && src.charCodeAt(pos + 1) === 34) {
+            cell += src.slice(segStart, pos + 1)
+            pos += 2
+            segStart = pos
+            continue
+          }
+          cell += src.slice(segStart, pos)
+          pos++
+          closed = true
+          break
+        }
+        pos++
+      }
+      if (!closed) throw new Error('表格字段中的双引号未闭合')
+      if (cell === '' && row.length === 0) rowHasQuotedEmpty = true
+      pushCell(cell)
+      expectCellAfterDelim = false
+      // Consume trailing spaces/tabs after closing quote before delimiter or newline
+      while (pos < len) {
+        const c = src.charCodeAt(pos)
+        if (c === delimCode) {
+          pos++
+          expectCellAfterDelim = true
+          break
+        }
+        if (c === 13 || c === 10) {
+          if (c === 13 && pos + 1 < len && src.charCodeAt(pos + 1) === 10) pos += 2
+          else pos++
+          flushRow(rowHasQuotedEmpty && row.length === 1)
+          rowHasQuotedEmpty = false
+          break
+        }
+        if (c === 32 || c === 9) {
+          pos++
+          continue
+        }
+        throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
+      }
       continue
     }
-    if (char === delimiter) flushCell()
-    else if (char === '\r' || char === '\n') {
-      if (char === '\r' && text[index + 1] === '\n') index++
-      flushRow()
-    } else if (char === '"' && !closedQuote && (!content || (delimiter !== '\t' && !cell.trim()))) {
-      cell = ''
-      quoting = true
-      content = true
-    } else if (closedQuote) {
-      if (char === ' ' || char === '\t') continue
-      throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
-    } else {
-      if (char === '"' && delimiter !== '\t') throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
-      cell += char
-      content = true
+
+    // Fast slice scan for unquoted cell
+    const start = pos
+    while (pos < len) {
+      const c = src.charCodeAt(pos)
+      if (c === delimCode || c === 13 || c === 10) break
+      if (c === 34 && !isTab) throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
+      pos++
+    }
+    pushCell(src.slice(start, pos))
+    expectCellAfterDelim = false
+
+    if (pos < len) {
+      const sep = src.charCodeAt(pos)
+      if (sep === delimCode) {
+        pos++
+        expectCellAfterDelim = true
+      } else {
+        if (sep === 13 && pos + 1 < len && src.charCodeAt(pos + 1) === 10) pos += 2
+        else pos++
+        flushRow(rowHasQuotedEmpty && row.length === 1)
+        rowHasQuotedEmpty = false
+      }
     }
   }
-  if (quoting) throw new Error('表格字段中的双引号未闭合')
-  if (content || closedQuote || row.length || cell.length) flushRow()
+
+  if (expectCellAfterDelim) {
+    pushCell('')
+  }
+  if (row.length > 0) {
+    flushRow(rowHasQuotedEmpty && row.length === 1)
+  }
   return rows
+}
+
+/**
+ * O(1) fast column-header preview extractor for 100k-row CSV/TSV/JSON inputs
+ * so workbench dropdowns never re-parse multi-MB payloads on every keystroke.
+ */
+export function extractPreviewColumnsFast(text: string, fmt: DataFormat): string[] {
+  if (!text) return []
+  const cleaned = text.startsWith('\uFEFF') ? text.slice(1) : text
+  if (!cleaned.trimStart()) return []
+  try {
+    if (fmt === 'csv' || fmt === 'tsv') {
+      const delim = fmt === 'tsv' ? '\t' : ','
+      // Slice only the first ~16 KB containing the header row + a couple sample rows
+      const maxLen = Math.min(cleaned.length, 16_384)
+      let cut = maxLen
+      let nlCount = 0
+      for (let i = 0; i < maxLen; i++) {
+        if (cleaned.charCodeAt(i) === 10) {
+          nlCount++
+          if (nlCount >= 4) {
+            cut = i
+            break
+          }
+        }
+      }
+      const headSlice = cleaned.slice(0, cut)
+      const parsed = parseDelimited(headSlice, delim)
+      if (!parsed.length) return []
+      const seen = new Set<string>()
+      for (const h of parsed[0]) {
+        const trimmed = h.trim()
+        if (trimmed) seen.add(trimmed)
+      }
+      return Array.from(seen)
+    }
+    if (fmt === 'json') {
+      if (cleaned.length <= 128_000) {
+        const rows = asDataRows(unwrapTabularRecords(JSON.parse(cleaned) as DataValue))
+        const seen = new Set<string>()
+        const limit = Math.min(rows.length, 40)
+        for (let i = 0; i < limit; i++) {
+          for (const k in rows[i]) seen.add(k)
+        }
+        return Array.from(seen)
+      }
+      // For huge JSON (>128 KB), locate and parse ONLY the first few flat record objects in the first 32 KB
+      const head = cleaned.slice(0, 32_768)
+      const arrStart = head.indexOf('[')
+      const searchFrom = arrStart !== -1 ? arrStart + 1 : 0
+      const objStart = head.indexOf('{', searchFrom)
+      if (objStart === -1) return []
+      let depth = 0
+      let inStr = false
+      let esc = false
+      let objEnd = -1
+      for (let i = objStart; i < head.length; i++) {
+        const c = head.charCodeAt(i)
+        if (inStr) {
+          if (esc) { esc = false; continue }
+          if (c === 92) { esc = true; continue }
+          if (c === 34) inStr = false
+          continue
+        }
+        if (c === 34) { inStr = true; continue }
+        if (c === 123) depth++
+        else if (c === 125) {
+          depth--
+          if (depth === 0) {
+            objEnd = i + 1
+            break
+          }
+        }
+      }
+      if (objEnd === -1) return []
+      const firstObj = JSON.parse(head.slice(objStart, objEnd)) as unknown
+      if (firstObj && typeof firstObj === 'object' && !Array.isArray(firstObj)) {
+        return Object.keys(firstObj as Record<string, unknown>)
+      }
+      return []
+    }
+    return []
+  } catch {
+    return []
+  }
 }
 
 export function rowsToData(rows: string[][]): DataRow[] {
   if (!rows.length) throw new Error('表格为空，第一行需要字段名')
   let colCount = rows[0].length
-  while (colCount > 0 && rows.every((r) => !(r[colCount - 1] ?? '').trim())) {
+  while (colCount > 0) {
+    let anyNonEmpty = false
+    for (let r = 0; r < rows.length; r++) {
+      const cell = rows[r][colCount - 1]
+      if (cell && cell.trim()) {
+        anyNonEmpty = true
+        break
+      }
+    }
+    if (anyNonEmpty) break
     colCount--
   }
-  const headers = rows[0].slice(0, colCount).map((name) => name.trim())
+  const headers: string[] = new Array(colCount)
+  const headerSet = new Set<string>()
+  for (let c = 0; c < colCount; c++) {
+    const name = (rows[0][c] ?? '').trim()
+    if (!name) throw new Error('表头包含空字段名')
+    if (headerSet.has(name)) throw new Error('表头字段名不能重复')
+    headerSet.add(name)
+    headers[c] = name
+  }
   if (!headers.length) throw new Error('表格为空，第一行需要字段名')
-  if (headers.some((name) => !name)) throw new Error('表头包含空字段名')
-  if (new Set(headers).size !== headers.length) throw new Error('表头字段名不能重复')
   if (rows.length > MAX_ROWS + 1 || rows.length * headers.length > MAX_CELLS) throw new Error('表格过大，请分批处理')
-  return rows.slice(1).map((values, index) => {
-    const trimmedValues = values.length > headers.length && values.slice(headers.length).every((v) => !v.trim())
-      ? values.slice(0, headers.length)
-      : values
-    if (trimmedValues.length > headers.length) throw new Error(`第 ${index + 2} 行字段数量超过表头`)
+  const out: DataRow[] = new Array(rows.length - 1)
+  for (let r = 1; r < rows.length; r++) {
+    const values = rows[r]
+    if (values.length > colCount) {
+      for (let extra = colCount; extra < values.length; extra++) {
+        if (values[extra] && values[extra].trim()) {
+          throw new Error(`第 ${r + 1} 行字段数量超过表头`)
+        }
+      }
+    }
     const row: DataRow = Object.create(null)
-    headers.forEach((header, column) => { row[header] = trimmedValues[column] ?? '' })
-    return row
-  })
+    for (let c = 0; c < colCount; c++) {
+      row[headers[c]] = values[c] ?? ''
+    }
+    out[r - 1] = row
+  }
+  return out
 }
 
 export function asDataRows(value: DataValue): DataRow[] {
   const records = Array.isArray(value) ? value : [value]
-  if (records.length > MAX_ROWS) throw new Error('最多支持 5000 条记录，请分批处理')
+  if (records.length > MAX_ROWS) throw new Error(`最多支持 ${MAX_ROWS.toLocaleString()} 条记录，请分批处理`)
   let cells = 0
-  return records.map((row, index) => {
+  const out: DataRow[] = new Array(records.length)
+  for (let index = 0; index < records.length; index++) {
+    const row = records[index]
     if (row === null || typeof row !== 'object' || Array.isArray(row)) throw new Error(`第 ${index + 1} 条记录需要是对象`)
-    if ((cells += Object.keys(row).length) > MAX_CELLS) throw new Error('数据字段过多，请分批处理')
-    return row
-  })
+    for (const _k in row) {
+      if (++cells > MAX_CELLS) throw new Error('数据字段过多，请分批处理')
+    }
+    out[index] = row as DataRow
+  }
+  return out
 }
 
 export function rowHeaders(records: DataRow[]): string[] {
-  return Array.from(new Set(records.flatMap((row) => Object.keys(row))))
+  const seen = new Set<string>()
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i]
+    for (const key in row) {
+      seen.add(key)
+    }
+  }
+  return Array.from(seen)
 }
 
 function cellText(value: DataValue | undefined): string {
@@ -257,7 +472,17 @@ export function dataToDelimited(value: DataValue, delimiter = ',', flatten = fal
   if (headers.length * (records.length + 1) > MAX_CELLS) throw new Error('输出表格过大，请分批处理')
   if (!records.length || !headers.length) throw new Error('没有可转换为表格的数据行')
   const quote = (field: string) => field.includes(delimiter) || /["\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field
-  return checkText([headers, ...records.map((row) => headers.map((header) => cellText(row[header])))].map((row) => row.map(quote).join(delimiter)).join('\n'))
+  const outLines: string[] = new Array(records.length + 1)
+  outLines[0] = headers.map(quote).join(delimiter)
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i]
+    const cells: string[] = new Array(headers.length)
+    for (let c = 0; c < headers.length; c++) {
+      cells[c] = quote(cellText(row[headers[c]]))
+    }
+    outLines[i + 1] = cells.join(delimiter)
+  }
+  return checkLargeDataText(outLines.join('\n'))
 }
 
 function xmlToData(text: string): DataValue {
@@ -323,10 +548,11 @@ export function dataToXml(value: DataValue, options?: { rootTag?: string; itemTa
 }
 
 export async function parseData(text: string, format: DataFormat): Promise<DataValue> {
-  checkText(text)
-  const cleaned = text.replace(/^\uFEFF/, '')
+  if (format === 'yaml' || format === 'xml') checkText(text)
+  else checkLargeDataText(text)
+  const cleaned = text.startsWith('\uFEFF') ? text.slice(1) : text
   if (!cleaned.trim()) throw new Error('请先输入数据')
-  if (format === 'json') return normalize(JSON.parse(cleaned))
+  if (format === 'json') return normalize(JSON.parse(cleaned), LARGE_DATA_TEXT_LIMIT)
   if (format === 'xml') return xmlToData(cleaned)
   if (format === 'markdown') return parseMarkdownTable(cleaned)
   if (format === 'yaml') {
@@ -335,7 +561,7 @@ export async function parseData(text: string, format: DataFormat): Promise<DataV
     if (loaded === undefined || (loaded === null && cleaned.trim() !== 'null')) {
       throw new Error('YAML 内容为空')
     }
-    return normalize(loaded)
+    return normalize(loaded, TEXT_LIMIT)
   }
   return rowsToData(parseDelimited(cleaned, format === 'tsv' ? '\t' : ','))
 }
@@ -357,7 +583,7 @@ export async function stringifyData(
   const prepared = options?.sortKeys ? sortDataKeys(value) : value
   if (format === 'json') {
     const indent = options?.jsonIndent ?? 2
-    return checkText(JSON.stringify(prepared, null, indent > 0 ? indent : undefined))
+    return checkLargeDataText(JSON.stringify(prepared, null, indent > 0 ? indent : undefined))
   }
   if (format === 'xml') {
     return dataToXml(prepared, { rootTag: options?.xmlRoot, itemTag: options?.xmlItem })
@@ -389,7 +615,7 @@ export function validateOfficeArchive(buffer: ArrayBuffer): void {
     if (entry + 46 > end || bytes.getUint32(entry, true) !== 0x02014b50) throw new Error('Office 文件目录损坏')
     const size = bytes.getUint32(entry + 24, true)
     total += size
-    if (size > 16 * 1024 * 1024 || total > 32 * 1024 * 1024) throw new Error('Office 文档解压体积过大，请分批处理')
+    if (size > 64 * 1024 * 1024 || total > 96 * 1024 * 1024) throw new Error('Office 文档解压体积过大，请分批处理')
     entry += 46 + bytes.getUint16(entry + 28, true) + bytes.getUint16(entry + 30, true) + bytes.getUint16(entry + 32, true)
   }
   if (entry !== end) throw new Error('Office 文件目录损坏')
@@ -401,20 +627,30 @@ export async function readLocalDataFile(
 ): Promise<{ text: string; format: DataFormat; info: string; sheets?: string[] }> {
   const extension = file.name.toLowerCase().split('.').pop()
   if (extension === 'xlsx' || extension === 'xls') {
-    if (file.size > OFFICE_FILE_LIMIT) throw new Error('Excel 文件超过 8 MiB 上限')
+    if (file.size > OFFICE_FILE_LIMIT) throw new Error('Excel 文件超过 16 MiB 上限')
     const buffer = await file.arrayBuffer()
     if (extension === 'xlsx') validateOfficeArchive(buffer)
     const parser = typeof window !== 'undefined' ? window.api?.workbenchParseExcel : undefined
     if (!parser) throw new Error('当前环境不支持解析 Excel 文件')
     const { rows, sheetName, sheets } = await parser(new Uint8Array(buffer), file.name, sheetIndex)
+    const dataRows = rowsToData(rows)
+    // Large sheets (> 5,000 rows) serialize compactly as TSV instead of multi-MB pretty JSON to stay snappy
+    if (dataRows.length > 5_000) {
+      return {
+        text: dataToDelimited(dataRows, '\t', false),
+        format: 'tsv',
+        info: `${file.name} · ${sheetName}`,
+        sheets
+      }
+    }
     return {
-      text: checkText(JSON.stringify(rowsToData(rows), null, 2)),
+      text: checkLargeDataText(JSON.stringify(dataRows, null, 2)),
       format: 'json',
       info: `${file.name} · ${sheetName}`,
       sheets
     }
   }
-  if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')
+  if (file.size > LARGE_DATA_TEXT_LIMIT) throw new Error('文本文件超过 16 MiB 上限')
   const formats: Record<string, DataFormat> = {
     json: 'json',
     yaml: 'yaml',
@@ -426,7 +662,7 @@ export async function readLocalDataFile(
     markdown: 'markdown'
   }
   if (!extension || !formats[extension]) throw new Error('请选择 JSON、XML、YAML、CSV、TSV、Markdown 或 Excel 文件')
-  return { text: checkText(await file.text()), format: formats[extension], info: file.name }
+  return { text: checkLargeDataText(await file.text()), format: formats[extension], info: file.name }
 }
 
 export async function buildExcelFile(csvText: string, sheetName = '数据'): Promise<Blob> {
@@ -442,15 +678,15 @@ export async function buildExcelFile(csvText: string, sheetName = '数据'): Pro
 
 export async function readComparableDocument(file: File): Promise<string> {
   if (/\.docx$/i.test(file.name)) {
-    if (file.size > OFFICE_FILE_LIMIT) throw new Error('Word 文件超过 8 MiB 上限')
+    if (file.size > OFFICE_FILE_LIMIT) throw new Error('Word 文件超过 16 MiB 上限')
     const buffer = await file.arrayBuffer()
     validateOfficeArchive(buffer)
     const extractor = typeof window !== 'undefined' ? window.api?.workbenchExtractDocx : undefined
     if (!extractor) throw new Error('当前环境不支持读取 Word 文档')
     const text = await extractor(new Uint8Array(buffer))
-    return checkText(text)
+    return checkLargeDataText(text)
   }
   if (!/\.(?:md|markdown|txt)$/i.test(file.name)) throw new Error('请选择 Markdown、TXT 或 .docx 文件')
-  if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')
-  return checkText(await file.text())
+  if (file.size > LARGE_DATA_TEXT_LIMIT) throw new Error('文本文件超过 16 MiB 上限')
+  return checkLargeDataText(await file.text())
 }

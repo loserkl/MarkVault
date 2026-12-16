@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useStoredBool, useStoredChoice } from '../../utils/prefs'
 import {
   AlertTriangle,
@@ -34,8 +34,8 @@ import {
 } from '../../utils/workbenchAnalysis'
 import {
   asDataRows,
+  extractPreviewColumnsFast,
   parseData,
-  parseDelimited,
   readLocalDataFile,
   rowsToData,
   type DataFormat,
@@ -85,17 +85,12 @@ function displayCell(val: DataValue | undefined): string {
   return typeof val === 'object' ? JSON.stringify(val) : String(val)
 }
 
+const DUP_RENDER_PAGE_SIZE = 100
+const TABLE_RENDER_PAGE_SIZE = 300
+const CARD_RENDER_PAGE_SIZE = 200
+
 function quickExtractCols(text: string, fmt: DataFormat): string[] {
-  if (!text.trim()) return []
-  try {
-    const rows =
-      fmt === 'json'
-        ? asDataRows(unwrapTabularRecords(JSON.parse(text) as DataValue))
-        : rowsToData(parseDelimited(text, fmt === 'tsv' ? '\t' : ','))
-    return [...new Set(rows.slice(0, 40).flatMap((r) => Object.keys(r)))]
-  } catch {
-    return []
-  }
+  return extractPreviewColumnsFast(text, fmt)
 }
 
 interface DataSourceCardState {
@@ -138,6 +133,8 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
   const [query, setQuery] = useState('')
   const [viewMode, setViewMode] = useStoredChoice('mv:dataCompare:viewMode', ['cards', 'table'] as const, 'cards')
   const [exportFormat, setExportFormat] = useState<ExportFormat>('markdown')
+  const [dupRenderLimit, setDupRenderLimit] = useState(DUP_RENDER_PAGE_SIZE)
+  const [resultRenderLimit, setResultRenderLimit] = useState(TABLE_RENDER_PAGE_SIZE)
   const [error, setError] = useState('')
   const [activePathSide, setActivePathSide] = useState<'old' | 'new' | null>(null)
 
@@ -380,8 +377,19 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
     return [...map.entries()].sort((a, b) => b[1] - a[1])
   }, [rows])
 
+  const deferredQuery = useDeferredValue(query)
+  const effectiveQuery = rows.length > 2_000 ? deferredQuery : query
+
+  useEffect(() => {
+    setResultRenderLimit(viewMode === 'table' ? TABLE_RENDER_PAGE_SIZE : CARD_RENDER_PAGE_SIZE)
+  }, [rows, kindFilter, fieldFilter, effectiveQuery, viewMode])
+
+  useEffect(() => {
+    setDupRenderLimit(DUP_RENDER_PAGE_SIZE)
+  }, [duplicates])
+
   const filteredRows = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = effectiveQuery.trim().toLowerCase()
     return rows.filter((r) => {
       if (kindFilter !== 'all' && r.kind !== kindFilter) return false
       if (fieldFilter && !r.fields.some((f) => f.field === fieldFilter)) return false
@@ -394,9 +402,12 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           displayCell(f.newValue).toLowerCase().includes(q)
       )
     })
-  }, [rows, kindFilter, fieldFilter, query])
+  }, [rows, kindFilter, fieldFilter, effectiveQuery])
 
-  const exportPayload = useMemo(() => {
+  const hasExportableChanges = stats.added > 0 || stats.removed > 0 || stats.changed > 0 || duplicates.length > 0
+
+  // Lazy export builder: never materialize multi-MB JSON/CSV/SQL/Markdown strings on every render
+  const buildExportPayload = useCallback(() => {
     const nonSame = rows.filter((r) => r.kind !== 'same')
     if (!nonSame.length && !duplicates.length) return ''
     if (exportFormat === 'json') {
@@ -708,9 +719,11 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!exportPayload.trim()}
+            disabled={!hasExportableChanges}
             icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() =>
+            onClick={() => {
+              const payload = buildExportPayload()
+              if (!payload.trim()) return
               void sendWorkbenchTextToAi({
                 sourcePluginId: tool.pluginId,
                 sourceLabel: `${oldSource.name} vs ${newSource.name}`,
@@ -718,10 +731,10 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                 instruction:
                   '请总结下方两份数据的关键变更特征（新增、删除、修改高频字段与异常值），给出需重点复核的核对结论。',
                 itemLabel: '数据比对差异报告',
-                text: exportPayload,
+                text: payload,
                 onToast: tool.onToast
               })
-            }
+            }}
           >
             AI 总结
           </Button>
@@ -740,11 +753,13 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!exportPayload}
+            disabled={!hasExportableChanges}
             icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => {
+              const payload = buildExportPayload()
+              if (!payload) return
               const ext = exportFormat === 'markdown' ? 'md' : exportFormat
-              const content = exportFormat === 'csv' ? `\uFEFF${exportPayload}` : exportPayload
+              const content = exportFormat === 'csv' ? `\uFEFF${payload}` : payload
               downloadLocalFile(new Blob([content], { type: 'text/plain;charset=utf-8' }), `comparison.${ext}`)
             }}
           >
@@ -752,7 +767,9 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           </Button>
           <TextResultActions
             compact
-            text={exportPayload}
+            text=""
+            getText={buildExportPayload}
+            disabled={!hasExportableChanges}
             title="数据比对报告"
             language={exportFormat === 'markdown' ? '' : exportFormat}
             tool={tool}
@@ -1159,18 +1176,29 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
               <span>待核对：发现 {duplicates.length} 组重复或缺失主键（仅唯一键行计入下方确定变更统计）</span>
             </div>
             <div className="space-y-1 font-mono">
-              {duplicates.map((d, idx) => (
+              {duplicates.slice(0, dupRenderLimit).map((d, idx) => (
                 <div key={`${d.key}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-window border border-separator/70">
                   <span className="font-semibold text-primary">
                     {compareMeta.key} = {d.key}
                   </span>
                   <span className="text-secondary">
-                    {d.oldRowNumbers.length > 0 && `旧表行号：${d.oldRowNumbers.join('、')}`}
+                    {d.oldRowNumbers.length > 0 && `旧表行号：${d.oldRowNumbers.slice(0, 20).join('、')}${d.oldRowNumbers.length > 20 ? ` 等 ${d.oldRowNumbers.length} 行` : ''}`}
                     {d.oldRowNumbers.length > 0 && d.newRowNumbers.length > 0 && ' · '}
-                    {d.newRowNumbers.length > 0 && `新表行号：${d.newRowNumbers.join('、')}`}
+                    {d.newRowNumbers.length > 0 && `新表行号：${d.newRowNumbers.slice(0, 20).join('、')}${d.newRowNumbers.length > 20 ? ` 等 ${d.newRowNumbers.length} 行` : ''}`}
                   </span>
                 </div>
               ))}
+              {duplicates.length > dupRenderLimit && (
+                <div className="pt-1 flex justify-center font-sans">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => setDupRenderLimit((n) => n + DUP_RENDER_PAGE_SIZE)}
+                  >
+                    加载更多重复键（已显示 {dupRenderLimit.toLocaleString()} / {duplicates.length.toLocaleString()} 组）
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1193,7 +1221,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-separator/40">
-              {filteredRows.slice(0, 300).flatMap((row) =>
+              {filteredRows.slice(0, resultRenderLimit).flatMap((row) =>
                 row.fields.length === 0
                   ? [
                       <tr key={row.key} className="hover:bg-subtle-hover/40">
@@ -1234,15 +1262,15 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           </table>
         ) : (
           <div className="space-y-2">
-            {filteredRows.length > 200 && (
+            {filteredRows.length > resultRenderLimit && (
               <div className="rounded-lg border border-warning/30 bg-warning-soft/50 px-3 py-1.5 text-caption text-warning flex items-center justify-between gap-2">
-                <span>当前命中 {filteredRows.length.toLocaleString()} 条，卡片模式仅展示前 200 条以保持流畅</span>
+                <span>当前命中 {filteredRows.length.toLocaleString()} 条，已分批展示前 {resultRenderLimit.toLocaleString()} 条以保持流畅</span>
                 <Button size="xs" variant="secondary" onClick={() => setViewMode('table')}>
                   切换明细表格
                 </Button>
               </div>
             )}
-            {filteredRows.slice(0, 200).map((row) => {
+            {filteredRows.slice(0, resultRenderLimit).map((row) => {
               const badge =
                 row.kind === 'added'
                   ? { label: '新增', cls: 'bg-success-soft text-success border-success/25' }
@@ -1283,6 +1311,21 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                 </div>
               )
             })}
+          </div>
+        )}
+        {filteredRows.length > resultRenderLimit && (
+          <div className="pt-2 flex justify-center">
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() =>
+                setResultRenderLimit(
+                  (n) => n + (viewMode === 'table' ? TABLE_RENDER_PAGE_SIZE : CARD_RENDER_PAGE_SIZE)
+                )
+              }
+            >
+              加载更多记录（已显示 {resultRenderLimit.toLocaleString()} / {filteredRows.length.toLocaleString()} 条）
+            </Button>
           </div>
         )}
       </div>

@@ -215,6 +215,7 @@ export function formatByteCount(bytes: number): string {
 const MAX_HIGHLIGHT_CHARS = 32_000
 const MAX_HIGHLIGHT_LINES = 500
 const VIRTUALIZE_LINE_THRESHOLD = 350
+const WRAP_PREVIEW_PAGE_LINES = 2_000
 const CODE_LINE_HEIGHT = 21
 const VIRTUAL_OVERSCAN = 24
 
@@ -224,6 +225,20 @@ function countCodeLinesFast(code: string): number {
   let idx = -1
   while ((idx = code.indexOf('\n', idx + 1)) !== -1) count++
   return count
+}
+
+function sliceFirstLinesFast(code: string, maxLines: number): string {
+  if (!code || maxLines <= 0) return ''
+  let count = 0
+  let pos = 0
+  while (pos < code.length) {
+    const nl = code.indexOf('\n', pos)
+    if (nl === -1) return code
+    count++
+    if (count >= maxLines) return code.slice(0, nl)
+    pos = nl + 1
+  }
+  return code
 }
 
 export const CodeBlockViewer: React.FC<{
@@ -240,6 +255,7 @@ export const CodeBlockViewer: React.FC<{
       scrollTop: 0,
       height: 560
     })
+    const [wrapLineLimit, setWrapLineLimit] = useState(WRAP_PREVIEW_PAGE_LINES)
 
     const totalLineCount = useMemo(() => countCodeLinesFast(code), [code])
     const isLargeOutput = totalLineCount > VIRTUALIZE_LINE_THRESHOLD || code.length > MAX_HIGHLIGHT_CHARS
@@ -321,6 +337,7 @@ export const CodeBlockViewer: React.FC<{
     }, [useVirtualizedRows])
 
     useEffect(() => {
+      setWrapLineLimit(WRAP_PREVIEW_PAGE_LINES)
       if (scrollRef.current) {
         scrollRef.current.scrollTop = 0
       }
@@ -334,19 +351,35 @@ export const CodeBlockViewer: React.FC<{
       )
     }
 
-    // Large wrapped outputs render as a single native text node (< 4ms paint even for 10,000+ rows)
+    // Large wrapped outputs progressively paginate lines (preventing 100k-line Chromium wrap layout stall)
     if (useSinglePreWrap) {
+      const isTruncatedWrap = totalLineCount > wrapLineLimit
+      const wrappedDisplay = isTruncatedWrap ? sliceFirstLinesFast(code, wrapLineLimit) : code
       return (
         <div
           ref={scrollRef}
           className={`flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] select-text ${className}`}
         >
-          <div className="sticky top-0 px-3.5 py-1 border-b border-separator/50 bg-list text-caption text-tertiary tabular-nums">
-            大结果极速模式 · {totalLineCount.toLocaleString()} 行
+          <div className="sticky top-0 px-3.5 py-1 border-b border-separator/50 bg-list text-caption text-tertiary tabular-nums flex items-center justify-between gap-2">
+            <span>
+              大结果极速模式 · {totalLineCount.toLocaleString()} 行
+              {isTruncatedWrap ? `（换行模式已显示前 ${wrapLineLimit.toLocaleString()} 行，关闭换行可 60fps 虚拟滚动浏览全部）` : ''}
+            </span>
           </div>
           <pre className="mv-rich-code-pre m-0 px-3.5 py-2.5 text-footnote font-mono leading-[21px] text-primary whitespace-pre-wrap break-words">
-            {code}
+            {wrappedDisplay}
           </pre>
+          {isTruncatedWrap && (
+            <div className="px-3.5 py-3 flex justify-center border-t border-separator/50">
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => setWrapLineLimit((n) => n + WRAP_PREVIEW_PAGE_LINES)}
+              >
+                加载更多（已显示 {wrapLineLimit.toLocaleString()} / {totalLineCount.toLocaleString()} 行）
+              </Button>
+            </div>
+          )}
         </div>
       )
     }
@@ -465,14 +498,19 @@ export function resultForNote(text: string, pluginId: string, languageOverride?:
   if (!language) return text
   let backticks = 2
   let tildes = 2
-  for (const match of text.matchAll(/`{3,}/g)) backticks = Math.max(backticks, match[0].length)
-  for (const match of text.matchAll(/~{3,}/g)) tildes = Math.max(tildes, match[0].length)
+  if (text.includes('```')) {
+    for (const match of text.matchAll(/`{3,}/g)) backticks = Math.max(backticks, match[0].length)
+  }
+  if (text.includes('~~~')) {
+    for (const match of text.matchAll(/~{3,}/g)) tildes = Math.max(tildes, match[0].length)
+  }
   const fence = backticks <= tildes ? '`'.repeat(backticks + 1) : '~'.repeat(tildes + 1)
   return fence + language + '\n' + text + '\n' + fence
 }
 
 export function TextResultActions({
   text,
+  getText,
   title,
   tool,
   language,
@@ -481,6 +519,8 @@ export function TextResultActions({
   copyLabel = '复制结果'
 }: {
   text: string
+  /** Optional lazy text builder for 100k+ row outputs so export strings are built only on user click. */
+  getText?: () => string
   title: string
   tool: WorkbenchToolProps
   language?: string
@@ -495,7 +535,8 @@ export function TextResultActions({
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
   }, [])
-  const blocked = disabled || !text
+  const blocked = disabled || (!getText && !text)
+  const resolvePayload = () => (getText ? getText() : text)
   const canInsert = tool.hasActiveNote
   const canCreate = tool.canCreateNote ?? tool.hasActiveNote
   const targetNoteLabel = tool.activeNoteTitle?.trim()
@@ -506,7 +547,9 @@ export function TextResultActions({
   const noAnyNoteTip = !canInsert && !canCreate ? '请先在主窗口打开笔记仓库' : undefined
 
   const handleCopy = () => {
-    void copyTextToClipboard(text).then((ok) => {
+    const payload = resolvePayload()
+    if (!payload) return
+    void copyTextToClipboard(payload).then((ok) => {
       if (!ok) {
         tool.onToast('复制失败', 'error')
         return
@@ -560,13 +603,19 @@ export function TextResultActions({
             icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label={targetNoteLabel}
             disabled={!canInsert}
-            onSelect={() => tool.onInsertToNote(resultForNote(text, tool.pluginId, language))}
+            onSelect={() => {
+              const payload = resolvePayload()
+              if (payload) tool.onInsertToNote(resultForNote(payload, tool.pluginId, language))
+            }}
           />
           <MenuItem
             icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label="另存为新笔记"
             disabled={!canCreate}
-            onSelect={() => tool.onCreateNoteWithText(title, resultForNote(text, tool.pluginId, language))}
+            onSelect={() => {
+              const payload = resolvePayload()
+              if (payload) tool.onCreateNoteWithText(title, resultForNote(payload, tool.pluginId, language))
+            }}
           />
         </PortalMenu>
       </>
@@ -593,7 +642,10 @@ export function TextResultActions({
         size="sm"
         disabled={blocked || !canInsert}
         title={noInsertTip ?? targetNoteLabel}
-        onClick={() => tool.onInsertToNote(resultForNote(text, tool.pluginId, language))}
+        onClick={() => {
+          const payload = resolvePayload()
+          if (payload) tool.onInsertToNote(resultForNote(payload, tool.pluginId, language))
+        }}
       >
         {targetNoteLabel}
       </Button>
@@ -602,7 +654,10 @@ export function TextResultActions({
         variant="primary"
         disabled={blocked || !canCreate}
         title={noCreateTip}
-        onClick={() => tool.onCreateNoteWithText(title, resultForNote(text, tool.pluginId, language))}
+        onClick={() => {
+          const payload = resolvePayload()
+          if (payload) tool.onCreateNoteWithText(title, resultForNote(payload, tool.pluginId, language))
+        }}
       >
         另存笔记
       </Button>

@@ -35,10 +35,10 @@ type ShowToastFn = (input: string | ToastInput) => void
 
 const ToastContext = createContext<ShowToastFn>(() => {})
 const kinds = {
-  info: { Icon: Info, accentVar: '#60a5fa' },
-  success: { Icon: Check, accentVar: '#4ade80' },
-  warning: { Icon: TriangleAlert, accentVar: '#fbbf24' },
-  error: { Icon: AlertCircle, accentVar: '#f87171' }
+  info: { Icon: Info, accentVar: 'var(--mv-hud-info)' },
+  success: { Icon: Check, accentVar: 'var(--mv-hud-success)' },
+  warning: { Icon: TriangleAlert, accentVar: 'var(--mv-hud-warning)' },
+  error: { Icon: AlertCircle, accentVar: 'var(--mv-hud-danger)' }
 }
 
 function Toast({
@@ -128,7 +128,7 @@ function Toast({
             dismiss(item.id)
             item.action?.onClick()
           }}
-          className="ml-0.5 shrink-0 px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-hud-text text-caption font-medium transition-colors"
+          className="ml-0.5 shrink-0 px-2 py-0.5 rounded-md bg-hud-text/15 hover:bg-hud-text/25 text-hud-text text-caption font-medium transition-colors"
         >
           {item.action.label}
         </button>
@@ -138,7 +138,7 @@ function Toast({
           type="button"
           aria-label="关闭通知"
           onClick={() => dismiss(item.id)}
-          className="ml-0.5 shrink-0 w-5 h-5 rounded-md inline-flex items-center justify-center text-hud-text/60 hover:text-hud-text hover:bg-white/12 transition-colors"
+          className="ml-0.5 shrink-0 w-5 h-5 rounded-md inline-flex items-center justify-center text-hud-text/60 hover:text-hud-text hover:bg-hud-text/15 transition-colors"
         >
           <X className="w-3 h-3" strokeWidth={2} />
         </button>

@@ -230,6 +230,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
           {statsPresence.present && detailStats && (
             <div
+              data-side="top"
               className={`absolute bottom-8 left-0 z-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong space-y-3 ${
                 statsPresence.phase === 'closing'
                   ? 'mv-animate-out pointer-events-none'
@@ -238,7 +239,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             >
               <div className="flex items-center justify-between text-caption font-semibold text-primary">
                 <span>文档统计</span>
-                <span className="text-tertiary font-normal">
+                <span className="text-tertiary font-normal tabular-nums">
                   约 {readingMinutes} 分钟读完
                 </span>
               </div>

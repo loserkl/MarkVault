@@ -174,7 +174,7 @@ function getTypeBadgeStyle(type: JsonValueType): { label: string; cls: string } 
     case 'array':
       return {
         label: 'Array',
-        cls: 'bg-[var(--mv-fill-important-soft)] text-[var(--mv-fill-important)]'
+        cls: 'bg-important-soft text-important'
       }
     case 'string':
       return { label: 'String', cls: 'bg-success-soft text-success' }
@@ -1786,7 +1786,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
           <div className="flex items-center gap-1.5">
             {/* Indent Selector */}
-            <div className="inline-flex items-center p-0.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] text-caption">
+            <div className="mv-control-track inline-flex items-center p-0.5 rounded-md text-caption">
               {([2, 4, 'tab'] as JsonIndent[]).map((opt) => (
                 <Button variant="plain" size="sm"
                   key={String(opt)}
@@ -1800,7 +1800,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                   }}
                   className={`h-6 px-2 rounded-sm font-medium transition-colors ${
                     indent === opt
-                      ? 'bg-window dark:bg-elevated text-primary shadow-card'
+                      ? 'bg-window dark:bg-elevated text-primary shadow-control'
                       : 'text-secondary hover:text-primary'
                   }`}
                 >

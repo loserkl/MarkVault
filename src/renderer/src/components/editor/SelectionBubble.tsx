@@ -187,7 +187,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
         </>
       ) : mode === 'plugin' && onPluginAction ? (
         <>
-          <span className="inline-flex items-center gap-1 pl-1.5 pr-1 text-caption font-semibold text-[var(--mv-fill-important)] shrink-0">
+          <span className="inline-flex items-center gap-1 pl-1.5 pr-1 text-caption font-semibold text-important shrink-0">
             <Puzzle className="w-3.5 h-3.5" strokeWidth={2} />
             <span>工具</span>
           </span>
@@ -337,7 +337,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
                 aria-label="用插件处理选中文本"
                 onClick={() => setMode('plugin')}
               >
-                <Puzzle className="w-3.5 h-3.5 text-[var(--mv-fill-important)]" strokeWidth={2} />
+                <Puzzle className="w-3.5 h-3.5 text-important" strokeWidth={1.75} />
                 <span>工具</span>
               </Button>
             </Tooltip>

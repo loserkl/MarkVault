@@ -11,13 +11,13 @@
 .mv-page-guide-backdrop {
   position: absolute;
   inset: 0;
-  background: rgb(13 19 31 / 57%);
+  background: var(--mv-bg-tour-scrim);
 }
 
 .mv-page-guide-spotlight {
   position: absolute;
-  box-shadow: 0 0 0 2px var(--mv-fill-accent), 0 0 0 200vmax rgb(13 19 31 / 57%);
-  border-radius: 8px;
+  box-shadow: 0 0 0 2px var(--mv-fill-accent), 0 0 0 200vmax var(--mv-bg-tour-scrim);
+  border-radius: var(--mv-radius-md);
 }
 
 .mv-page-guide-card {

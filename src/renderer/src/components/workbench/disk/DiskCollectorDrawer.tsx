@@ -36,7 +36,7 @@ export const DiskCollectorDrawer: React.FC<DiskCollectorDrawerProps> = ({
   return (
     <div
       data-guide-target="disk-collector"
-      className="shrink-0 border-t border-separator bg-elevated/95 backdrop-blur-sm"
+      className="shrink-0 border-t border-separator bg-elevated"
     >
       {expanded && (
         <div className="max-h-56 overflow-y-auto mv-thin-scroll border-b border-separator divide-y divide-separator">

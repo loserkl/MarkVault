@@ -217,8 +217,8 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
       <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-1.5 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
           <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
-            <IconButton size="xs" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeftOpen className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
-            <IconButton size="xs" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+            <IconButton size="sm" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           </div>
         )}
         {/* Clean Borderless Back / Forward Navigation */}
@@ -466,7 +466,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         >
           {ctxMenu && (
             <>
-              <MenuItem label={pinnedTabs.includes(ctxMenu.tab.id) ? '取消固定标签页' : '固定标签页'} icon={<Pin size={14}/>} onSelect={() => onTogglePinned(ctxMenu.tab.id)}/>
+              <MenuItem label={pinnedTabs.includes(ctxMenu.tab.id) ? '取消固定标签页' : '固定标签页'} icon={<Pin size={14} strokeWidth={1.75} />} onSelect={() => onTogglePinned(ctxMenu.tab.id)}/>
               <MenuSeparator/>
               <MenuItem
                 icon={<X className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -496,7 +496,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
               )}
               <MenuSeparator />
               {noteMenu ? <NoteMenuItems {...noteMenu} /> : (
-                <MenuItem label="复制文件" icon={<ClipboardCopy size={14} />} onSelect={() => void onCopyNoteFile(ctxMenu.tab.id)} />
+                <MenuItem label="复制文件" icon={<ClipboardCopy size={14} strokeWidth={1.75} />} onSelect={() => void onCopyNoteFile(ctxMenu.tab.id)} />
               )}
             </>
           )}

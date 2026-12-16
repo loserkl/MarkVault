@@ -1,5 +1,5 @@
 import { PLUGIN_CENTER_GUIDES } from '../data/pageGuides'
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -121,7 +121,7 @@ function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cl
   if (rec.kind === 'script') {
     return {
       label: 'Boop / JS 沙箱',
-      cls: 'bg-[var(--mv-fill-important-soft)] text-[var(--mv-fill-important)]'
+      cls: 'bg-important-soft text-important'
     }
   }
   return { label: '流水线插件', cls: 'bg-success-soft text-success' }
@@ -256,7 +256,21 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [batchBusy, setBatchBusy] = useState(false)
   const [urlInstallerOpen, setUrlInstallerOpen] = useState(false)
-  const [toolbarScrolled, setToolbarScrolled] = useState(false)
+  const toolbarRef = useRef<HTMLDivElement | null>(null)
+  const toolbarScrolledRef = useRef(false)
+  const updateToolbarScrolled = useCallback((scrollTop: number) => {
+    const next = scrollTop > 4
+    if (toolbarScrolledRef.current === next) return
+    toolbarScrolledRef.current = next
+    const el = toolbarRef.current
+    if (!el) return
+    if (next) el.dataset.scrolled = 'true'
+    else delete el.dataset.scrolled
+  }, [])
+  useEffect(() => {
+    toolbarScrolledRef.current = false
+    if (toolbarRef.current) delete toolbarRef.current.dataset.scrolled
+  }, [tab])
   const [customPreview, setCustomPreview] = useState<
     { ok: true; output: string; stepCount: number } | { ok: false; error: string }
   >({ ok: true, output: '', stepCount: 0 })
@@ -438,8 +452,58 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     }
   }, [installedFilter, customCategories])
 
+  const deferredInstalledSearch = useDeferredValue(installedSearch)
+  const deferredCatalogSearch = useDeferredValue(catalogSearch)
+
+  const installedCounts = useMemo(() => {
+    let enabled = 0
+    let pinned = 0
+    let developer = 0
+    let data = 0
+    let text = 0
+    let format = 0
+    let external = 0
+    const custom = new Map<string, number>()
+    for (const p of plugins) {
+      if (p.enabled) enabled++
+      if (p.pinned) pinned++
+      if (!p.builtin) external++
+      if (p.manifest.category === 'developer') developer++
+      else if (p.manifest.category === 'data') data++
+      else if (p.manifest.category === 'text') text++
+      else if (p.manifest.category === 'format') format++
+      if (p.customCategories) {
+        for (const catId of p.customCategories) {
+          custom.set(catId, (custom.get(catId) ?? 0) + 1)
+        }
+      }
+    }
+    return { enabled, pinned, developer, data, text, format, external, custom }
+  }, [plugins])
+
+  const installedFilterChips = useMemo(
+    () =>
+      [
+        { id: 'all', label: '全部', count: plugins.length },
+        { id: 'pinned', label: '已固定', count: installedCounts.pinned },
+        { id: 'developer', label: '开发', count: installedCounts.developer },
+        { id: 'data', label: '数据', count: installedCounts.data },
+        { id: 'text', label: '文本', count: installedCounts.text },
+        { id: 'format', label: '效率', count: installedCounts.format },
+        ...(installedCounts.external > 0
+          ? [{ id: 'external' as const, label: '扩展', count: installedCounts.external }]
+          : []),
+        ...customCategories.map((cat) => ({
+          id: `custom:${cat.id}` as const,
+          label: cat.name,
+          count: installedCounts.custom.get(cat.id) ?? 0
+        }))
+      ] as Array<{ id: InstalledFilter; label: string; count: number }>,
+    [plugins.length, installedCounts, customCategories]
+  )
+
   const filteredInstalled = useMemo(() => {
-    const q = installedSearch.trim().toLowerCase()
+    const q = deferredInstalledSearch.trim().toLowerCase()
     return plugins.filter((rec) => {
       if (installedFilter === 'pinned' && !rec.pinned) return false
       if (installedFilter === 'external' && rec.builtin) return false
@@ -462,7 +526,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         rec.manifest.id.toLowerCase().includes(q)
       )
     })
-  }, [plugins, installedSearch, installedFilter])
+  }, [plugins, deferredInstalledSearch, installedFilter])
   const activeInstalledCustomCategory = useMemo(() => {
     if (!installedFilter.startsWith('custom:')) return null
     const catId = installedFilter.slice('custom:'.length)
@@ -706,7 +770,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   }, [open, tab])
 
   const filteredCatalog = useMemo(() => {
-    const q = catalogSearch.trim().toLowerCase()
+    const q = deferredCatalogSearch.trim().toLowerCase()
     const officialItems = [...OPTIONAL_WORKBENCH_CATALOG, ...OFFICIAL_PLUGIN_CATALOG].map((manifest) => ({
       sourceName: '',
       manifest,
@@ -734,11 +798,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         manifest.id.toLowerCase().includes(q)
       )
     })
-  }, [catalogSearch, catalogFilter, remotePlugins])
-
-  useEffect(() => {
-    setToolbarScrolled(false)
-  }, [tab])
+  }, [deferredCatalogSearch, catalogFilter, remotePlugins])
 
   useEffect(() => {
     if (tab !== 'create' || createMode !== 'transform') {
@@ -1175,11 +1235,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         <div
-          data-scrolled={toolbarScrolled ? 'true' : undefined}
+          ref={toolbarRef}
           className="mv-plugin-toolbar shrink-0 px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap"
         >
           <div className="flex items-center gap-3 min-w-0">
             <SegmentedControl<CenterTab>
+              size="sm"
               label="插件中心导航"
               value={tab}
               onChange={(next) => {
@@ -1195,7 +1256,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               ]}
             />
             <span className="hidden md:inline text-caption text-tertiary tabular-nums">
-              已启用 <span className="font-semibold text-primary">{plugins.filter((p) => p.enabled).length}</span> / {plugins.length}
+              已启用 <span className="font-semibold text-primary">{installedCounts.enabled}</span> / {plugins.length}
             </span>
             {tab === 'installed' && (
               <span className="hidden lg:inline text-caption text-tertiary">拖动排序 · 右键管理</span>
@@ -1204,7 +1265,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           <div className="flex items-center gap-1.5">
             <Button
               variant="plain"
-              size="xs"
+              size="sm"
               data-plugin-center-home
               icon={<House className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => (onOpenHome ? onOpenHome() : void window.api?.openHomeWindow?.())}
@@ -1213,7 +1274,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             </Button>
             <Button
               variant="plain"
-              size="xs"
+              size="sm"
               icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void onOpenPluginsDir()}
             >
@@ -1221,7 +1282,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             </Button>
             <Button
               variant="secondary"
-              size="xs"
+              size="sm"
               data-guide-target="local-plugin-install"
               icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void onInstallFromFile()}
@@ -1235,24 +1296,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           <>
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-window flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-1 flex-wrap">
-                {(
-                  [
-                    { id: 'all', label: '全部', count: plugins.length },
-                    { id: 'pinned', label: '已固定', count: plugins.filter((p) => p.pinned).length },
-                    { id: 'developer', label: '开发', count: plugins.filter((p) => p.manifest.category === 'developer').length },
-                    { id: 'data', label: '数据', count: plugins.filter((p) => p.manifest.category === 'data').length },
-                    { id: 'text', label: '文本', count: plugins.filter((p) => p.manifest.category === 'text').length },
-                    { id: 'format', label: '效率', count: plugins.filter((p) => p.manifest.category === 'format').length },
-                    ...(plugins.some((p) => !p.builtin)
-                      ? [{ id: 'external' as const, label: '扩展', count: plugins.filter((p) => !p.builtin).length }]
-                      : []),
-                    ...customCategories.map((cat) => ({
-                      id: `custom:${cat.id}` as const,
-                      label: cat.name,
-                      count: plugins.filter((p) => p.customCategories?.includes(cat.id)).length
-                    }))
-                  ] as Array<{ id: InstalledFilter; label: string; count: number }>
-                ).map((f) => (
+                {installedFilterChips.map((f) => (
                   <FilterChip
                     key={f.id}
                     active={installedFilter === f.id}
@@ -1264,8 +1308,8 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 ))}
                 <Button
                   variant="plain"
-                  size="xs"
-                  icon={<Plus className="w-3 h-3" strokeWidth={2} />}
+                  size="sm"
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => {
                     setCategoryManagerPluginId(null)
                     setCategoryManagerCatId(
@@ -1329,10 +1373,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             )}
 
             <div
-              onScroll={(e) => {
-                const next = e.currentTarget.scrollTop > 4
-                setToolbarScrolled((prev) => (prev === next ? prev : next))
-              }}
+              onScroll={(e) => updateToolbarScrolled(e.currentTarget.scrollTop)}
               className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5"
             >
               {filteredInstalled.length === 0 ? (
@@ -1670,10 +1711,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {/* Tab 2: Online Plugin Market — Search First, URL/Registry Install Collapsible */}
         {tab === 'catalog' && (
           <div
-            onScroll={(e) => {
-              const next = e.currentTarget.scrollTop > 4
-              setToolbarScrolled((prev) => (prev === next ? prev : next))
-            }}
+            onScroll={(e) => updateToolbarScrolled(e.currentTarget.scrollTop)}
             className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 sm:p-5 space-y-4"
           >
             {/* Primary Hero Search Row (default auto-focused cursor) */}
@@ -1844,20 +1882,25 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               <div className="flex items-center gap-1 flex-wrap">
                 {(
                   [
-                    { id: 'all', label: `全部 (${OPTIONAL_WORKBENCH_CATALOG.length + OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length})` },
+                    {
+                      id: 'all',
+                      label: '全部',
+                      count: OPTIONAL_WORKBENCH_CATALOG.length + OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length
+                    },
                     { id: 'developer', label: '开发' },
                     { id: 'data', label: '数据 / SQL' },
                     { id: 'text', label: '文本' },
                     { id: 'format', label: '图片 / 效率' },
                     { id: 'web', label: '在线 Web' },
                     ...(remotePlugins.length > 0
-                      ? [{ id: 'remote' as const, label: `线上订阅 (${remotePlugins.length})` }]
+                      ? [{ id: 'remote' as const, label: '线上订阅', count: remotePlugins.length }]
                       : [])
-                  ] as Array<{ id: CatalogFilter; label: string }>
+                  ] as Array<{ id: CatalogFilter; label: string; count?: number }>
                 ).map((f) => (
                   <FilterChip
                     key={f.id}
                     active={catalogFilter === f.id}
+                    count={f.count}
                     onClick={() => setCatalogFilter(f.id)}
                   >
                     {f.label}

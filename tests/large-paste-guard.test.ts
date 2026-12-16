@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildSafeFencedCodeBlock,
@@ -33,6 +36,12 @@ import { computeVersionDiff } from '../src/shared/versionDiff'
 import { computeAiInlineDiff, computeAiSideBySideDiff } from '../src/shared/aiTextDiff'
 import { findMarkdownHeadingFoldRange } from '../src/renderer/src/utils/headingFold'
 import { applyBatchedFindReplaceAll } from '../src/renderer/src/components/editor/findReplaceBatch'
+import { VaultDatabase } from '../src/main/core/database'
+import { chunkMarkdownNote } from '../src/main/ai/aiIndex/chunker'
+import { parseCsvTsvTextFast } from '../src/main/core/converter'
+import { markdownToTiptapHtml } from '../src/renderer/src/components/editor/markdownBridge'
+import { extractFencedCodeAtSourceLine } from '../src/renderer/src/utils/markdownLight'
+import { extractPreviewColumnsFast, parseDelimited, rowsToData } from '../src/renderer/src/utils/workbenchData'
 
 function buildTsvRows(rowCount: number, colCount: number): string {
   const header = Array.from({ length: colCount }, (_, c) => `col_${c + 1}`).join('\t')
@@ -592,5 +601,113 @@ describe('bulk-data safeguards across diff, preview chunks, and folding', () => 
     const vDiff = computeVersionDiff(withTrailingNlOld, withTrailingNlNew)
     expect(vDiff.removedLines).toBe(2_500)
     expect(vDiff.addedLines).toBe(2_500)
+  })
+})
+
+describe('100,000+ rows & multi-MB large-file optimizations', () => {
+  it('VaultDatabase caps FTS5 trigram indexing for mega notes while keeping tail full-text search 100% lossless', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-mega-fts-'))
+    const db = new VaultDatabase(dir)
+    try {
+      const filler = Array.from({ length: 12_000 }, (_, i) => `row_${i}\t订单编号_${100000 + i}\t华东区测试记录`).join('\n')
+      const megaBody = `# 超大报表\n\n\`\`\`text\n${filler}\nFINAL_TAIL_NEEDLE_99999\n\`\`\`\n`
+      expect(megaBody.length).toBeGreaterThan(280_000)
+
+      const t0 = performance.now()
+      const created = db.createNote({ title: '十万级大表', contentMd: megaBody })
+      const createMs = performance.now() - t0
+      expect(createMs).toBeLessThan(600)
+
+      const searchHits = db.searchNotes('FINAL_TAIL_NEEDLE_99999')
+      expect(searchHits.map((r) => r.note.id)).toContain(created.id)
+      const listHits = db.listNotes({ search: 'FINAL_TAIL_NEEDLE_99999' })
+      expect(listHits.map((n) => n.id)).toContain(created.id)
+    } finally {
+      db.close()
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('chunkMarkdownNote bounds 100,000-row mega code blocks quickly without multi-MB chunk bloat', () => {
+    const hugeLines = Array.from({ length: 100_000 }, (_, i) => `${i}\tuser_${i}\t2026-12-17\tok`).join('\n')
+    const md = `# 报表说明\n\n这里是核心业务摘要。\n\n\`\`\`text\n${hugeLines}\n\`\`\`\n`
+    const t0 = performance.now()
+    const chunks = chunkMarkdownNote('mega-note', '大表笔记', md)
+    const elapsed = performance.now() - t0
+
+    expect(chunks.length).toBeGreaterThan(0)
+    expect(chunks.length).toBeLessThanOrEqual(120)
+    expect(Math.max(...chunks.map((c) => c.text.length))).toBeLessThanOrEqual(4_200)
+    expect(elapsed).toBeLessThan(150)
+  })
+
+  it('parseCsvTsvTextFast parses 100,000-row CSV with quotes quickly and accurately', async () => {
+    const lines = new Array<string>(100_001)
+    lines[0] = 'id,name,note'
+    for (let i = 1; i <= 100_000; i++) {
+      lines[i] = i % 1000 === 0 ? `${i},"用户,${i}","带""引号""说明"` : `${i},user_${i},ok`
+    }
+    const csv = lines.join('\n')
+
+    const t0 = performance.now()
+    const res = await parseCsvTsvTextFast(csv, ',', 100_000)
+    const elapsed = performance.now() - t0
+
+    expect(res.rows.length).toBe(100_000)
+    expect(res.truncated).toBe(true)
+    expect(res.rows[0]).toEqual(['id', 'name', 'note'])
+    expect(res.rows[1000]).toEqual(['1000', '用户,1000', '带"引号"说明'])
+    expect(elapsed).toBeLessThan(600)
+  })
+
+  it('previews 100,000-row fenced code block via head+tail truncation while preserving lossless full copy and fast Tiptap HTML bridge', () => {
+    const rows = Array.from({ length: 100_000 }, (_, i) => `row_${i + 1}\tval_${i + 1}`).join('\n')
+    const md = `# 10万行数据\n\n\`\`\`text\n${rows}\n\`\`\`\n`
+
+    const t0 = performance.now()
+    const preview = renderMarkdownWithToc(md)
+    const previewMs = performance.now() - t0
+    expect(preview.html).toContain('code-card-truncated')
+    expect(preview.html).toContain('100,000 行')
+    expect(preview.html).toContain('row_1\tval_1')
+    expect(preview.html).toContain('row_100000\tval_100000')
+    expect(preview.html.length).toBeLessThan(500_000)
+    expect(previewMs).toBeLessThan(400)
+
+    // Full lossless extraction by data-source-line (line 2 is ```text)
+    const extracted = extractFencedCodeAtSourceLine(md, 2)
+    expect(extracted).toBe(`${rows}\n`)
+
+    // markdownToTiptapHtml bypasses sanitize-html on huge code blocks while still sanitizing surrounding XSS
+    const md50k = `# Safe\n\n<script>alert(1)</script>\n\n\`\`\`text\n${Array.from({ length: 50_000 }, (_, i) => `r_${i}`).join('\n')}\n\`\`\`\n`
+    const t1 = performance.now()
+    const tiptapHtml = markdownToTiptapHtml(md50k)
+    const bridgeMs = performance.now() - t1
+    expect(tiptapHtml).not.toContain('<script>')
+    expect(tiptapHtml).toContain('r_0')
+    expect(tiptapHtml).toContain('r_49999')
+    expect(bridgeMs).toBeLessThan(400)
+  })
+
+  it('workbenchData parses 100,000-row CSV and previews columns in O(1)', () => {
+    const lines = new Array<string>(100_001)
+    lines[0] = 'order_id,customer,amount,status'
+    for (let i = 1; i <= 100_000; i++) {
+      lines[i] = `ORD${i},客户${i},${(i * 1.5).toFixed(2)},paid`
+    }
+    const csv = lines.join('\n')
+
+    const tCol = performance.now()
+    const cols = extractPreviewColumnsFast(csv, 'csv')
+    expect(cols).toEqual(['order_id', 'customer', 'amount', 'status'])
+    expect(performance.now() - tCol).toBeLessThan(15)
+
+    const tParse = performance.now()
+    const parsedRows = parseDelimited(csv, ',')
+    const records = rowsToData(parsedRows)
+    const parseMs = performance.now() - tParse
+    expect(records.length).toBe(100_000)
+    expect(records[99_999].order_id).toBe('ORD100000')
+    expect(parseMs).toBeLessThan(1_500)
   })
 })

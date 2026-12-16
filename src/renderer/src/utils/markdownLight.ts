@@ -212,6 +212,59 @@ export function extractHeadingsFromMarkdown(markdown: string): TocHeading[] {
 }
 
 /**
+ * Extract the exact raw body of a fenced code block starting at 0-based `sourceLine`
+ * without allocating a full-document lines array (handles 100,000+ line mega-blocks in O(N)).
+ */
+export function extractFencedCodeAtSourceLine(markdown: string, sourceLine: number): string | null {
+  if (!markdown || sourceLine < 0) return null
+  const len = markdown.length
+  let lineNo = 0
+  let pos = 0
+
+  while (lineNo < sourceLine && pos < len) {
+    const nl = markdown.indexOf('\n', pos)
+    if (nl === -1) return null
+    pos = nl + 1
+    lineNo++
+  }
+  if (lineNo !== sourceLine || pos >= len) return null
+
+  const openEndRaw = markdown.indexOf('\n', pos)
+  const openEnd = openEndRaw === -1 ? len : openEndRaw
+  const openLine =
+    openEnd > pos && markdown.charCodeAt(openEnd - 1) === 13
+      ? markdown.slice(pos, openEnd - 1)
+      : markdown.slice(pos, openEnd)
+  const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(openLine)
+  if (!openMatch) return null
+  const fenceChar = openMatch[1][0]
+  const fenceLen = openMatch[1].length
+  if (fenceChar === '`' && openMatch[2].includes('`')) return null
+
+  if (openEndRaw === -1) return ''
+  const bodyStart = openEndRaw + 1
+  let scan = bodyStart
+
+  while (scan < len) {
+    const nl = markdown.indexOf('\n', scan)
+    const lineEnd = nl === -1 ? len : nl
+    const rawLine =
+      lineEnd > scan && markdown.charCodeAt(lineEnd - 1) === 13
+        ? markdown.slice(scan, lineEnd - 1)
+        : markdown.slice(scan, lineEnd)
+    const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(rawLine)
+    if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+      const body = markdown.slice(bodyStart, scan)
+      return body.replace(/\r\n?/g, '\n')
+    }
+    if (nl === -1) break
+    scan = nl + 1
+  }
+
+  return markdown.slice(bodyStart).replace(/\r\n?/g, '\n')
+}
+
+/**
  * Toggle the N-th Markdown task list checkbox (- [ ] <-> - [x]) safely outside fenced code blocks.
  */
 export function toggleTaskCheckboxInMarkdown(md: string, targetIndex: number): string {

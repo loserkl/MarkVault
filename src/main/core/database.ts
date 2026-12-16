@@ -233,9 +233,13 @@ export class VaultDatabase {
   private searchDb!: Database.Database
   private historyDb!: Database.Database
   private static readonly MAX_STMT_CACHE_SIZE = 96
+  /** Cap synchronous FTS5 trigram body indexing per note at 256 KB to prevent 5-15s main-process stalls on 100k-row data notes; oversized notes are seamlessly unioned via `getOversizedFtsNoteIds()`. */
+  private static readonly MAX_FTS_INDEX_CHARS = 256_000
+  private static readonly LARGE_NOTE_VERSION_THRESHOLD_CHARS = 500_000
   private stmtCache = new Map<string, Database.Statement>()
   private searchStmtCache = new Map<string, Database.Statement>()
   private historyStmtCache = new Map<string, Database.Statement>()
+  private oversizedFtsIdsCache: { version: number; ids: string[] } | null = null
   private closed = false
   private periodicBackupPending = false
   private pendingFtsRetryTimer: ReturnType<typeof setTimeout> | null = null
@@ -464,6 +468,7 @@ export class VaultDatabase {
     this.stmtCache.clear()
     this.searchStmtCache.clear()
     this.historyStmtCache.clear()
+    this.oversizedFtsIdsCache = null
     this.db = new Database(this.paths.workingDb)
     try {
       this.db.pragma('trusted_schema = OFF')
@@ -1256,6 +1261,7 @@ flowchart LR
       throw new Error('VaultDatabase is closed')
     }
     this.stmtCache.clear()
+    this.oversizedFtsIdsCache = null
     this.db = new Database(this.paths.workingDb)
     try {
       this.db.pragma('trusted_schema = OFF')
@@ -1323,7 +1329,55 @@ flowchart LR
   public bumpDataVersion(): number {
     const next = this.getDataVersion() + 1
     this.setMeta('data_version', String(next))
+    this.oversizedFtsIdsCache = null
     return next
+  }
+
+  private clipFtsBody(contentMd: string): string {
+    return contentMd.length <= VaultDatabase.MAX_FTS_INDEX_CHARS
+      ? contentMd
+      : contentMd.slice(0, VaultDatabase.MAX_FTS_INDEX_CHARS)
+  }
+
+  private getOversizedFtsNoteIds(): string[] {
+    const ver = this.getDataVersion()
+    if (this.oversizedFtsIdsCache && this.oversizedFtsIdsCache.version === ver) {
+      return this.oversizedFtsIdsCache.ids
+    }
+    const rows = this.prep(
+      `SELECT id FROM notes WHERE is_deleted = 0 AND is_locked = 0 AND LENGTH(content_md) > ?`
+    ).all(VaultDatabase.MAX_FTS_INDEX_CHARS) as Array<{ id: string }>
+    const ids = rows.map((r) => r.id)
+    this.oversizedFtsIdsCache = { version: ver, ids }
+    return ids
+  }
+
+  private queryOversizedMatchingIds(
+    tokens: string[],
+    scope?: { conditions: string[]; params: unknown[] },
+    limit?: number
+  ): string[] {
+    const oversizedIds = this.getOversizedFtsNoteIds()
+    if (oversizedIds.length === 0) return []
+    const tokenWhere = this.buildTokenMatchWhere(tokens, true)
+    const whereParts: string[] = [
+      ...(scope ? scope.conditions : ['n.is_deleted = 0']),
+      `n.id IN (SELECT value FROM json_each(?))`,
+      ...tokenWhere.conditions
+    ]
+    const params: unknown[] = [
+      ...(scope ? scope.params : []),
+      JSON.stringify(oversizedIds),
+      ...tokenWhere.params
+    ]
+    const limitSql = limit !== undefined ? ' LIMIT ?' : ''
+    if (limit !== undefined) params.push(limit)
+    const rows = this.db
+      .prepare(
+        `SELECT n.id FROM notes n WHERE ${whereParts.join(' AND ')} ORDER BY n.updated_at DESC${limitSql}`
+      )
+      .all(...params) as Array<{ id: string }>
+    return rows.map((r) => r.id)
   }
 
   public hasUnsnapshottedChanges(): boolean {
@@ -2611,6 +2665,11 @@ flowchart LR
           `SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 200`
         ).all(escaped) as Array<{ note_id: string }>
         candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== noteId)
+        for (const bigId of this.getOversizedFtsNoteIds()) {
+          if (bigId !== noteId && !candidateIds.includes(bigId)) {
+            candidateIds.push(bigId)
+          }
+        }
       } catch {
         candidateIds = null
       }
@@ -2801,6 +2860,11 @@ flowchart LR
           .all(ftsToken) as Array<{ note_id: string }>
         if (ftsRows.length < 500) {
           candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== renamedNoteId)
+          for (const bigId of this.getOversizedFtsNoteIds()) {
+            if (bigId !== renamedNoteId && !candidateIds.includes(bigId)) {
+              candidateIds.push(bigId)
+            }
+          }
         }
       } catch {
         candidateIds = null
@@ -3433,12 +3497,13 @@ flowchart LR
       }>) {
         const tagsText = (tagsMap.get(n.id) || []).map((t) => t.name).join(' ')
         // Locked notes index only title & tags so secret content never leaks in search
-        const indexedBody = n.is_locked ? '' : n.content_md
+        const indexedBody = n.is_locked ? '' : this.clipFtsBody(n.content_md)
         const info = ins.run(n.id, n.title, indexedBody, tagsText)
         insMap.run(n.id, Number(info.lastInsertRowid))
       }
     })
     tx()
+    this.oversizedFtsIdsCache = null
     this.prep(`DELETE FROM fts_pending_updates`).run()
   }
 
@@ -3482,7 +3547,7 @@ flowchart LR
       if (!isDeleted) {
         const info = this.prepSearch(
           `INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`
-        ).run(noteId, title, isLocked ? '' : contentMd, tagsText)
+        ).run(noteId, title, isLocked ? '' : this.clipFtsBody(contentMd), tagsText)
         this.prepSearch(`INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`).run(
           noteId,
           Number(info.lastInsertRowid)
@@ -3512,7 +3577,18 @@ flowchart LR
       const rows = this.searchDb
         .prepare(`SELECT note_id FROM notes_fts WHERE notes_fts MATCH ?`)
         .all(ftsQuery) as Array<{ note_id: string }>
-      return rows.map((r) => r.note_id)
+      const ids = rows.map((r) => r.note_id)
+      const extraOversized = this.queryOversizedMatchingIds(tokens)
+      if (extraOversized.length > 0) {
+        const seen = new Set(ids)
+        for (const id of extraOversized) {
+          if (!seen.has(id)) {
+            seen.add(id)
+            ids.push(id)
+          }
+        }
+      }
+      return ids
     } catch {
       return null
     }
@@ -3563,6 +3639,20 @@ flowchart LR
           }
           if (batch.length < batchSize) break
           offset += batch.length
+        }
+        if (collected.length < maxResults) {
+          const extraOversized = this.queryOversizedMatchingIds(
+            tokens,
+            scope,
+            maxResults - collected.length
+          )
+          for (const id of extraOversized) {
+            if (!seen.has(id)) {
+              seen.add(id)
+              collected.push(id)
+              if (collected.length >= maxResults) break
+            }
+          }
         }
         return collected
       } catch {
@@ -3738,8 +3828,11 @@ flowchart LR
         if (latestMeta) {
           const elapsedMs = now - latestMeta.created_at
           const charDelta = Math.abs(contentMd.length - latestMeta.content_len)
-          // Throttle automatic versions: save every 90s OR when substantial edit (>= 80 chars)
-          if (elapsedMs < 90_000 && charDelta < 80) {
+          const isLargeNote = contentMd.length > VaultDatabase.LARGE_NOTE_VERSION_THRESHOLD_CHARS
+          const minIntervalMs = isLargeNote ? 300_000 : 90_000
+          const minCharDelta = isLargeNote ? 4_000 : 80
+          // Throttle automatic versions: normal notes 90s / 80 chars; >500KB mega-notes 5min / 4,000 chars
+          if (elapsedMs < minIntervalMs && charDelta < minCharDelta) {
             return
           }
           if (latestMeta.title === title && latestMeta.content_len === contentMd.length) {
@@ -3758,13 +3851,15 @@ flowchart LR
          VALUES (?, ?, ?, ?, ?, ?)`
       ).run(noteId, title, contentMd, wordCount, reason, now)
 
-      // Keep latest 50 versions per note to stay lightweight
+      // Keep latest 50 versions for normal notes, or latest 15 for >500KB mega-notes to prevent history.sqlite bloat
+      const keepLimit =
+        contentMd.length > VaultDatabase.LARGE_NOTE_VERSION_THRESHOLD_CHARS ? 15 : 50
       this.prepHistory(
         `DELETE FROM note_versions
          WHERE note_id = ? AND id NOT IN (
-           SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 50
+           SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT ?
          )`
-      ).run(noteId, noteId)
+      ).run(noteId, noteId, keepLimit)
     } catch {
       // Never block note editing if local history logging fails
     }

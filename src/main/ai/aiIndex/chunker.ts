@@ -14,6 +14,10 @@ export interface NoteChunk {
 const MIN_CHUNK_CHARS = 300
 const TARGET_CHUNK_CHARS = 760
 const OVERLAP_CHARS = 80
+/** Bound AI chunking on multi-MB / 100k-row data notes so indexing never stalls or bloats SQLite/embeddings. */
+const MAX_AI_CHUNK_SOURCE_CHARS = 120_000
+const MAX_ATOMIC_BLOCK_CHARS = 3_200
+const MAX_CHUNKS_PER_NOTE = 120
 
 interface AtomicBlock {
   text: string
@@ -32,8 +36,12 @@ function hashChunk(headingPath: string, text: string): string {
  * - Preserves fenced code blocks and Markdown tables as atomic blocks (never split mid-block)
  */
 export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: string): NoteChunk[] {
-  const src = (contentMd || '').replace(/\r\n?/g, '\n')
+  let src = (contentMd || '').replace(/\r\n?/g, '\n')
   if (!src.trim()) return []
+  if (src.length > MAX_AI_CHUNK_SOURCE_CHARS) {
+    const cutNl = src.lastIndexOf('\n', MAX_AI_CHUNK_SOURCE_CHARS)
+    src = src.slice(0, cutNl > MAX_AI_CHUNK_SOURCE_CHARS - 8_000 ? cutNl : MAX_AI_CHUNK_SOURCE_CHARS)
+  }
 
   const scanned = scanMarkdownLines(src)
   const headingStack: Array<{ level: number; title: string }> = []
@@ -46,20 +54,42 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
   let offset = 0
   let blockStart = 0
   let blockLines: string[] = []
+  let blockChars = 0
   let blockPath = currentPath()
   let inTable = false
 
   const flushBlock = () => {
-    const text = blockLines.join('\n').trim()
-    if (text) {
-      blocks.push({
-        text,
-        start: blockStart,
-        end: offset,
-        headingPath: blockPath
-      })
+    const rawText = blockLines.join('\n').trim()
+    if (rawText) {
+      if (rawText.length <= MAX_ATOMIC_BLOCK_CHARS) {
+        blocks.push({
+          text: rawText,
+          start: blockStart,
+          end: offset,
+          headingPath: blockPath
+        })
+      } else {
+        // Bound oversized code/table blocks (e.g. 100k-row DB dumps) into a compact representative slice
+        const cut = rawText.lastIndexOf('\n', MAX_ATOMIC_BLOCK_CHARS)
+        const clipped = rawText.slice(0, cut > MAX_ATOMIC_BLOCK_CHARS - 400 ? cut : MAX_ATOMIC_BLOCK_CHARS).trimEnd()
+        blocks.push({
+          text: `${clipped}\n…（数据块较长，已截断用于语义索引）`,
+          start: blockStart,
+          end: Math.min(offset, blockStart + clipped.length),
+          headingPath: blockPath
+        })
+      }
     }
     blockLines = []
+    blockChars = 0
+  }
+
+  const pushBlockLine = (line: string) => {
+    // Stop accumulating lines inside a giant single code/table block once well past MAX_ATOMIC_BLOCK_CHARS
+    if (blockChars <= MAX_ATOMIC_BLOCK_CHARS + 512) {
+      blockLines.push(line)
+      blockChars += line.length + 1
+    }
   }
 
   for (let i = 0; i < scanned.length; i++) {
@@ -78,7 +108,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
         blockStart = lineStart
         blockPath = currentPath()
       }
-      blockLines.push(line)
+      pushBlockLine(line)
       offset += lineLen
       // Closing fence: flush complete code block as one atomic unit
       if (i > 0 && scanned[i - 1]?.inFence && !scanned[i + 1]?.inFence) {
@@ -92,7 +122,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
         blockStart = lineStart
         blockPath = currentPath()
       }
-      blockLines.push(line)
+      pushBlockLine(line)
       offset += lineLen
       continue
     }
@@ -109,7 +139,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
       headingStack.push({ level, title })
       blockStart = lineStart
       blockPath = currentPath()
-      blockLines.push(line)
+      pushBlockLine(line)
       offset += lineLen
       continue
     }
@@ -126,7 +156,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
         blockStart = lineStart
         blockPath = currentPath()
       }
-      blockLines.push(line)
+      pushBlockLine(line)
       offset += lineLen
       continue
     } else if (inTable) {
@@ -144,7 +174,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
       blockStart = lineStart
       blockPath = currentPath()
     }
-    blockLines.push(line)
+    pushBlockLine(line)
     offset += lineLen
   }
   flushBlock()
@@ -155,7 +185,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
   let accLen = 0
 
   const emitChunk = () => {
-    if (accBlocks.length === 0) return
+    if (accBlocks.length === 0 || chunks.length >= MAX_CHUNKS_PER_NOTE) return
     const text = accBlocks.map((b) => b.text).join('\n\n').trim()
     if (!text) return
     const first = accBlocks[0]
@@ -174,6 +204,7 @@ export function chunkMarkdownNote(noteId: string, noteTitle: string, contentMd: 
   }
 
   for (const blk of blocks) {
+    if (chunks.length >= MAX_CHUNKS_PER_NOTE) break
     const switchingHeading =
       accBlocks.length > 0 &&
       accBlocks[0].headingPath !== blk.headingPath &&

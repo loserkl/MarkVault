@@ -177,10 +177,10 @@ const TypographyPopoverContent: React.FC<{
         />
       </div>
 
-      <div className="flex items-center justify-between pt-1 border-t border-separator">
+      <label className="flex items-center justify-between pt-1.5 border-t border-separator cursor-pointer select-none">
         <span className="text-caption text-secondary">中文首行缩进</span>
         <Switch ariaLabel="中文首行缩进" checked={firstLineIndent} onChange={setFirstLineIndent} />
-      </div>
+      </label>
     </div>
   )
 })
@@ -596,5 +596,29 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
       </PortalMenu>
     </header>
   )
+}, (prev, next) => {
+  const keys = Object.keys(next) as Array<keyof EditorHeaderProps>
+  if (keys.length !== Object.keys(prev).length) return false
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    if (k === 'note') {
+      const a = prev.note
+      const b = next.note
+      if (
+        a !== b &&
+        (a.id !== b.id ||
+          a.title !== b.title ||
+          a.isDeleted !== b.isDeleted ||
+          a.isLocked !== b.isLocked ||
+          a.isPinned !== b.isPinned ||
+          a.isFavorite !== b.isFavorite)
+      ) {
+        return false
+      }
+      continue
+    }
+    if (!Object.is(prev[k], next[k])) return false
+  }
+  return true
 })
 EditorHeader.displayName = 'EditorHeader'

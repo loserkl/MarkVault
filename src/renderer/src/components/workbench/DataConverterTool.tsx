@@ -201,24 +201,28 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
     return () => window.clearTimeout(timer)
   }, [sourceText, sourceFormat, targetFormat, autoConvert, jsonIndent, sortKeys, flatten, csvDelimiter, xmlRoot, xmlItem])
 
+  // Lazy: only flatten & scan 100k+ rows when user actually opens "表格" view or "差异核对"
+  const needTabularInspection = outputView === 'table' || showDiffCheck
+
   const normalizedRows = useMemo<DataRow[] | null>(() => {
-    if (parsedPreview === null) return null
+    if (!needTabularInspection || parsedPreview === null) return null
     try {
       const raw = asDataRows(unwrapTabularRecords(parsedPreview))
       return raw.length > 0 ? (flatten ? flattenDataRows(raw) : raw) : null
     } catch {
       return null
     }
-  }, [parsedPreview, flatten])
+  }, [needTabularInspection, parsedPreview, flatten])
 
   const previewTable = useMemo<{ headers: string[]; rows: DataRow[]; totalRows: number } | null>(() => {
-    if (!normalizedRows) return null
+    if (outputView !== 'table' || !normalizedRows) return null
     const headers = rowHeaders(normalizedRows)
     if (!headers.length) return null
     return { headers, rows: normalizedRows.slice(0, 300), totalRows: normalizedRows.length }
-  }, [normalizedRows])
+  }, [outputView, normalizedRows])
 
   const conversionDiff = useMemo(() => {
+    if (!showDiffCheck) return { issues: [], summary: '' }
     if (parsedPreview === null) return { issues: [], summary: '请先执行转换后核对差异' }
     if (!normalizedRows) return { issues: [], summary: '当前数据结构非表格行数组，无需行列差异核对' }
     try {
@@ -229,7 +233,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
     } catch {
       return { issues: [], summary: '当前数据结构非表格行数组，无需行列差异核对' }
     }
-  }, [parsedPreview, normalizedRows, targetFormat])
+  }, [showDiffCheck, parsedPreview, normalizedRows, targetFormat])
 
   const handleFile = async (file: File, sheetIdx = 0) => {
     setError('')
@@ -402,9 +406,12 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           <div className="font-semibold text-primary">{conversionDiff.summary}</div>
           {conversionDiff.issues.length > 0 && (
             <ul className="space-y-1 text-secondary">
-              {conversionDiff.issues.map((issue, idx) => (
+              {conversionDiff.issues.slice(0, 200).map((issue, idx) => (
                 <li key={`${issue.field}-${issue.kind}-${idx}`}>• {issue.detail}</li>
               ))}
+              {conversionDiff.issues.length > 200 && (
+                <li className="text-tertiary">… 其余 {(conversionDiff.issues.length - 200).toLocaleString()} 条提示已折叠</li>
+              )}
             </ul>
           )}
         </div>

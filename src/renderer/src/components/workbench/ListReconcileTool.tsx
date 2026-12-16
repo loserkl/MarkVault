@@ -1,5 +1,5 @@
 // 用清理后的值比对两侧清单，分别展示缺项和重复值。
-import { useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeftRight, ClipboardPaste, Eraser, GitCompare, ListTree, Sparkles } from 'lucide-react'
 import {
   analyzeListReconcileProvenance,
@@ -24,6 +24,9 @@ type ReconcileView = 'left' | 'right' | 'shared' | 'duplicates' | 'countDifferen
 const SAMPLE_LEFT = `SO20261201\nSO20261202\nSO20261203\nSO20261203\nSO20261204`
 const SAMPLE_RIGHT = `SO20261202\nSO20261203\nSO20261205\nSO20261206`
 
+const PROVENANCE_PAGE_SIZE = 200
+const MAX_INLINE_HITS_PER_SIDE = 40
+
 export default function ListReconcileTool(tool: WorkbenchToolProps) {
   const [left, setLeft] = useState(SAMPLE_LEFT)
   useInitialToolText(tool.initialText, setLeft)
@@ -35,26 +38,41 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
   const [view, setView] = useState<ReconcileView>('left')
   const [showProvenance, setShowProvenance] = useState(false)
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
+  const [provenanceLimit, setProvenanceLimit] = useState(PROVENANCE_PAGE_SIZE)
   const [dismissedError, setDismissedError] = useState('')
   const leftTextareaRef = useRef<HTMLTextAreaElement>(null)
   const rightTextareaRef = useRef<HTMLTextAreaElement>(null)
 
+  const deferredLeft = useDeferredValue(left)
+  const deferredRight = useDeferredValue(right)
+  const isLargeInput = left.length + right.length > 40_000
+  const effectiveLeft = isLargeInput ? deferredLeft : left
+  const effectiveRight = isLargeInput ? deferredRight : right
+
+  useEffect(() => {
+    setProvenanceLimit(PROVENANCE_PAGE_SIZE)
+  }, [effectiveLeft, effectiveRight, ignoreCase, stripQuotes, view, showProvenance])
+
+  // Lazy: only allocate 100k+ line provenance objects when the user actually enables "查看出处"
   const provenanceMap = useMemo(
-    () => analyzeListReconcileProvenance(left, right, { ignoreCase, stripQuotes }),
-    [left, right, ignoreCase, stripQuotes]
+    () => (showProvenance ? analyzeListReconcileProvenance(effectiveLeft, effectiveRight, { ignoreCase, stripQuotes }) : null),
+    [showProvenance, effectiveLeft, effectiveRight, ignoreCase, stripQuotes]
   )
 
+  // Lazy: only build full Markdown provenance report when "完整报告" tab is active
   const provenanceReport = useMemo(
     () =>
-      buildReconcileProvenanceReport({
-        leftRaw: left,
-        rightRaw: right,
-        ignoreCase,
-        stripQuotes,
-        leftLabel,
-        rightLabel
-      }),
-    [left, right, ignoreCase, stripQuotes, leftLabel, rightLabel]
+      view === 'report'
+        ? buildReconcileProvenanceReport({
+            leftRaw: effectiveLeft,
+            rightRaw: effectiveRight,
+            ignoreCase,
+            stripQuotes,
+            leftLabel,
+            rightLabel
+          })
+        : '',
+    [view, effectiveLeft, effectiveRight, ignoreCase, stripQuotes, leftLabel, rightLabel]
   )
 
   const jumpToSideLine = (side: 'left' | 'right', lineNo: number) => {
@@ -73,11 +91,11 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
   }
 
   const result = useMemo(() => {
-    if (!left.trim() && !right.trim()) {
+    if (!effectiveLeft.trim() && !effectiveRight.trim()) {
       return { ok: true as const, empty: true, text: '', status: '请粘贴左右两份清单，每行一项', data: null }
     }
     try {
-      const data = reconcilePastedLists(left, right, ignoreCase, view, stripQuotes)
+      const data = reconcilePastedLists(effectiveLeft, effectiveRight, ignoreCase, view, stripQuotes)
       return { ok: true as const, empty: data.empty, text: data.text, status: data.status, data }
     } catch (err) {
       return {
@@ -89,7 +107,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
         data: null
       }
     }
-  }, [left, right, ignoreCase, view, stripQuotes])
+  }, [effectiveLeft, effectiveRight, ignoreCase, view, stripQuotes])
 
   const errorMsg = !result.ok && result.error !== dismissedError ? result.error : ''
 
@@ -115,6 +133,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
   }, [result.ok, result.text, view, provenanceReport])
 
   const provenanceRows = useMemo(() => {
+    if (!provenanceMap) return []
     const all = Array.from(provenanceMap.values())
     if (view === 'left') return all.filter((i) => i.leftHits.length > 0 && i.rightHits.length === 0)
     if (view === 'right') return all.filter((i) => i.rightHits.length > 0 && i.leftHits.length === 0)
@@ -310,68 +329,95 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
                 {provenanceRows.length === 0 ? (
                   <div className="py-10 text-center text-caption text-tertiary">当前分组暂无记录</div>
                 ) : (
-                  provenanceRows.map((item) => {
-                    const expanded = expandedKey === item.key
-                    return (
-                      <div key={item.key} className="rounded-lg border border-separator/70 bg-elevated/60 p-2.5 space-y-1.5 text-caption">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <code className="font-mono font-semibold text-primary break-all">{item.display}</code>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-secondary">
-                              {leftLabel} ×{item.leftHits.length} · {rightLabel} ×{item.rightHits.length}
-                            </span>
-                            <Button
-                              size="xs"
-                              variant="plain"
-                              onClick={() => setExpandedKey(expanded ? null : item.key)}
-                            >
-                              {expanded ? '收起行号' : '展开行号'}
-                            </Button>
+                  <>
+                    {provenanceRows.slice(0, provenanceLimit).map((item) => {
+                      const expanded = expandedKey === item.key
+                      return (
+                        <div key={item.key} className="rounded-lg border border-separator/70 bg-elevated/60 p-2.5 space-y-1.5 text-caption">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <code className="font-mono font-semibold text-primary break-all">{item.display}</code>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-secondary">
+                                {leftLabel} ×{item.leftHits.length} · {rightLabel} ×{item.rightHits.length}
+                              </span>
+                              <Button
+                                size="xs"
+                                variant="plain"
+                                onClick={() => setExpandedKey(expanded ? null : item.key)}
+                              >
+                                {expanded ? '收起行号' : '展开行号'}
+                              </Button>
+                            </div>
                           </div>
+                          {expanded && (
+                            <div className="pt-1 border-t border-separator/50 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-tertiary shrink-0">{leftLabel}：</span>
+                                {item.leftHits.length === 0 ? (
+                                  <span className="text-tertiary">未出现</span>
+                                ) : (
+                                  <>
+                                    {item.leftHits.slice(0, MAX_INLINE_HITS_PER_SIDE).map((h) => (
+                                      <Button
+                                        key={`L-${h.lineNo}`}
+                                        size="xs"
+                                        variant="secondary"
+                                        title={`原始行：${h.raw}`}
+                                        onClick={() => jumpToSideLine('left', h.lineNo)}
+                                      >
+                                        L{h.lineNo}: {h.raw.trim()}
+                                      </Button>
+                                    ))}
+                                    {item.leftHits.length > MAX_INLINE_HITS_PER_SIDE && (
+                                      <span className="text-tertiary">
+                                        … 其余 {(item.leftHits.length - MAX_INLINE_HITS_PER_SIDE).toLocaleString()} 处
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-tertiary shrink-0">{rightLabel}：</span>
+                                {item.rightHits.length === 0 ? (
+                                  <span className="text-tertiary">未出现</span>
+                                ) : (
+                                  <>
+                                    {item.rightHits.slice(0, MAX_INLINE_HITS_PER_SIDE).map((h) => (
+                                      <Button
+                                        key={`R-${h.lineNo}`}
+                                        size="xs"
+                                        variant="secondary"
+                                        title={`原始行：${h.raw}`}
+                                        onClick={() => jumpToSideLine('right', h.lineNo)}
+                                      >
+                                        L{h.lineNo}: {h.raw.trim()}
+                                      </Button>
+                                    ))}
+                                    {item.rightHits.length > MAX_INLINE_HITS_PER_SIDE && (
+                                      <span className="text-tertiary">
+                                        … 其余 {(item.rightHits.length - MAX_INLINE_HITS_PER_SIDE).toLocaleString()} 处
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        {expanded && (
-                          <div className="pt-1 border-t border-separator/50 space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-tertiary shrink-0">{leftLabel}：</span>
-                              {item.leftHits.length === 0 ? (
-                                <span className="text-tertiary">未出现</span>
-                              ) : (
-                                item.leftHits.map((h) => (
-                                  <Button
-                                    key={`L-${h.lineNo}`}
-                                    size="xs"
-                                    variant="secondary"
-                                    title={`原始行：${h.raw}`}
-                                    onClick={() => jumpToSideLine('left', h.lineNo)}
-                                  >
-                                    L{h.lineNo}: {h.raw.trim()}
-                                  </Button>
-                                ))
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-tertiary shrink-0">{rightLabel}：</span>
-                              {item.rightHits.length === 0 ? (
-                                <span className="text-tertiary">未出现</span>
-                              ) : (
-                                item.rightHits.map((h) => (
-                                  <Button
-                                    key={`R-${h.lineNo}`}
-                                    size="xs"
-                                    variant="secondary"
-                                    title={`原始行：${h.raw}`}
-                                    onClick={() => jumpToSideLine('right', h.lineNo)}
-                                  >
-                                    L{h.lineNo}: {h.raw.trim()}
-                                  </Button>
-                                ))
-                              )}
-                            </div>
-                          </div>
-                        )}
+                      )
+                    })}
+                    {provenanceRows.length > provenanceLimit && (
+                      <div className="pt-2 flex justify-center">
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => setProvenanceLimit((n) => n + PROVENANCE_PAGE_SIZE)}
+                        >
+                          加载更多（已显示 {provenanceLimit.toLocaleString()} / {provenanceRows.length.toLocaleString()} 项）
+                        </Button>
                       </div>
-                    )
-                  })
+                    )}
+                  </>
                 )}
               </div>
             ) : (

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from './Button'
 import { IconButton } from './IconButton'
@@ -67,6 +67,7 @@ export const DateField: React.FC<DateFieldProps> = ({
   disabled = false,
   className = ''
 }) => {
+  const fieldId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const today = getTodayParts()
@@ -144,7 +145,7 @@ export const DateField: React.FC<DateFieldProps> = ({
   }
 
   const display = formatDisplay(value, mode, placeholder)
-  const heightCls = controlSize === 'sm' ? 'h-8 px-2.5 text-footnote' : 'h-9 px-3 text-body'
+  const heightCls = controlSize === 'sm' ? 'h-7 px-2.5 text-footnote' : 'h-8 px-3 text-body'
   const todayIso = formatDate(today.year, today.month, today.day)
   const thisMonthIso = formatMonth(today.year, today.month)
   const hasExplicitWidth = /\b(?:!?w-|flex-)/.test(className)
@@ -152,6 +153,7 @@ export const DateField: React.FC<DateFieldProps> = ({
   const control = (
     <>
       <button
+        id={fieldId}
         ref={triggerRef}
         type="button"
         disabled={disabled}
@@ -203,7 +205,7 @@ export const DateField: React.FC<DateFieldProps> = ({
                         onChange(iso)
                         setOpen(false)
                       }}
-                      className={`h-8 rounded-lg text-caption font-medium tabular-nums transition-colors disabled:opacity-35 disabled:pointer-events-none ${
+                      className={`mv-keyboard-focus h-8 rounded-lg text-caption font-medium tabular-nums transition-colors disabled:opacity-35 disabled:pointer-events-none ${
                         active
                           ? 'bg-ink text-on-ink shadow-xs'
                           : iso === thisMonthIso
@@ -276,7 +278,7 @@ export const DateField: React.FC<DateFieldProps> = ({
                         onChange(cell.iso)
                         setOpen(false)
                       }}
-                      className={`h-7 rounded-md text-caption tabular-nums transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+                      className={`mv-keyboard-focus h-7 rounded-md text-caption tabular-nums transition-colors disabled:opacity-30 disabled:pointer-events-none ${
                         value === cell.iso
                           ? 'bg-ink text-on-ink font-semibold shadow-xs'
                           : cell.iso === todayIso
@@ -328,7 +330,7 @@ export const DateField: React.FC<DateFieldProps> = ({
   if (!label) return control
   return (
     <div className={`space-y-1 min-w-0 ${className}`}>
-      <label className="block text-footnote font-medium text-secondary">{label}</label>
+      <label htmlFor={fieldId} className="block text-footnote font-medium text-secondary">{label}</label>
       {control}
     </div>
   )

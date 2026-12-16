@@ -129,7 +129,7 @@
 }
 
 .mv-home-plugin-search input {
-  height: 30px;
+  height: 28px;
   border-radius: var(--mv-radius-md);
   background: var(--mv-bg-window);
 }
@@ -173,7 +173,7 @@
   padding: 0 10px 0 11px;
   text-align: left;
   border: 1px solid var(--mv-separator);
-  border-radius: 11px;
+  border-radius: var(--mv-radius-lg);
   color: var(--mv-text-primary);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
@@ -232,7 +232,7 @@
   height: 32px;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: var(--mv-radius-md);
   color: var(--mv-text-primary);
   background: var(--mv-bg-subtle);
   transition:

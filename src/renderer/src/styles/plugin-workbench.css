@@ -242,10 +242,12 @@
 /* Plugin Center elevated Craft cards */
 .mv-plugin-card {
   position: relative;
-  border-radius: 13px;
+  border-radius: var(--mv-radius-xl);
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px;
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     box-shadow 150ms var(--mv-ease-out),

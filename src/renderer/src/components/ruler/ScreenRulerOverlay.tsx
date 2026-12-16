@@ -417,22 +417,22 @@ function Inspector({ frameUrl, run }: { frameUrl: string; run: Run }) {
   return <main className="fixed inset-0 select-none">
     <canvas ref={base} className="absolute inset-0 w-full h-full" />
     <canvas ref={layer} className="absolute inset-0 w-full h-full cursor-crosshair" />
-    <div ref={loupe} className="absolute left-0 top-0 pointer-events-none rounded-xl shadow-lg text-on-ink bg-ink p-2 flex flex-col items-center"
+    <div ref={loupe} className="absolute left-0 top-0 pointer-events-none rounded-xl shadow-popover text-on-ink bg-ink p-2 flex flex-col items-center"
       style={{ width: 198, visibility: ready ? 'visible' : 'hidden' }}>
       <canvas ref={lens} width={136} height={136} className="rounded-md" />
       <div ref={details} className="mt-1.5 whitespace-pre text-center text-micro font-mono tabular-nums leading-relaxed" />
     </div>
-    <div className={'absolute left-1/2 -translate-x-1/2 bg-window text-primary shadow-xl rounded-xl p-2 flex items-center gap-1 whitespace-nowrap ' + (top ? 'top-4' : 'bottom-4')}>
+    <div className={'absolute left-1/2 -translate-x-1/2 bg-window text-primary border border-separator shadow-modal rounded-xl p-2 flex items-center gap-1 whitespace-nowrap ' + (top ? 'top-4' : 'bottom-4')}>
       <Button size="xs" variant="plain" title="移动工具栏 (M)" onClick={() => dock(!top)}>{top ? '移到底部' : '移到顶部'}</Button>
-      <span className="text-caption text-secondary px-2">
+      <span className="text-caption text-secondary px-2 tabular-nums">
         {error || (ready ? '滚轮调容差 ' + threshold + ' · Alt 暂停吸附 · Shift 拖动测距' : '正在读取画面…')}
       </span>
-      <IconButton nativeTooltip size="sm" label="清除测量 (Delete)" onClick={() => commands.current('clear')}><Eraser size={15} /></IconButton>
+      <IconButton nativeTooltip size="sm" label="清除测量 (Delete)" onClick={() => commands.current('clear')}><Eraser size={15} strokeWidth={1.75} /></IconButton>
       <Button size="sm" disabled={!ready} onClick={() => commands.current('color')}>取色 C</Button>
-      <Button size="sm" disabled={!ready} icon={<Copy size={14} />} onClick={() => commands.current('copy-image')}>复制 PNG</Button>
-      <Button size="sm" disabled={!ready} icon={<Pin size={14} />} onClick={() => commands.current('pin')}>贴屏 P</Button>
+      <Button size="sm" disabled={!ready} icon={<Copy size={14} strokeWidth={1.75} />} onClick={() => commands.current('copy-image')}>复制 PNG</Button>
+      <Button size="sm" disabled={!ready} icon={<Pin size={14} strokeWidth={1.75} />} onClick={() => commands.current('pin')}>贴屏 P</Button>
       <Button size="sm" variant="plain" onClick={() => run({ type: 'open', mode: 'bar' })}>直尺</Button>
-      <IconButton nativeTooltip label="退出 (Esc)" danger onClick={() => run({ type: 'close' })}><X size={16} /></IconButton>
+      <IconButton nativeTooltip label="退出 (Esc)" danger onClick={() => run({ type: 'close' })}><X size={16} strokeWidth={1.75} /></IconButton>
     </div>
   </main>
 }

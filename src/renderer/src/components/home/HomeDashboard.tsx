@@ -1292,7 +1292,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 setAskNotesInput('')
                 onAskMyNotes(q)
               }}
-              className="mt-4 mv-surface-card flex items-center gap-2 rounded-xl px-3.5 py-2 hover:border-separator-strong focus-within:border-accent/60 focus-within:shadow-sm transition-[border-color,box-shadow]"
+              className="mt-4 mv-surface-card flex items-center gap-2 rounded-xl px-3.5 py-2 hover:border-separator-strong focus-within:border-accent/60 focus-within:ring-[3px] focus-within:ring-accent/15 transition-[border-color,box-shadow]"
             >
               <Sparkles size={15} strokeWidth={1.75} className="text-accent shrink-0" aria-hidden="true" />
               {onAskMyNotes ? (
@@ -1583,7 +1583,11 @@ export const HomeDashboard = memo(function HomeDashboard({
                               aria-label={`筛选标签 ${tag.name}`}
                               onClick={() => onNavigate({ type: 'tag', tagId: tag.id })}
                             >
-                              <span className="mv-tag-dot" style={{ background: resolveTagColor(tag) }} aria-hidden="true" />
+                              <span
+                                className="mv-tag-dot"
+                                style={{ ['--tag-color' as string]: resolveTagColor(tag) }}
+                                aria-hidden="true"
+                              />
                               <span className="truncate">{tag.name}</span>
                               <span className="shrink-0 text-caption tabular-nums text-tertiary">{tag.noteCount}</span>
                             </button>
@@ -1742,4 +1746,15 @@ export const HomeDashboard = memo(function HomeDashboard({
       </LazyPresence>
     </main>
   )
+}, (prev, next) => {
+  // Skip parent-driven re-renders while HomeDashboard is hidden behind Editor or AI Hub.
+  if (!prev.active && !next.active) return true
+  const keys = Object.keys(next) as Array<keyof HomeDashboardProps>
+  if (keys.length !== Object.keys(prev).length) return false
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    if (k === 'currentNote') continue
+    if (!Object.is(prev[k], next[k])) return false
+  }
+  return true
 })

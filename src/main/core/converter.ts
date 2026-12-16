@@ -3113,6 +3113,164 @@ function escapeMdTableCell(val: unknown): string {
 /**
  * Import Excel (.xlsx / .xls) or CSV / TSV spreadsheets as clean GFM Markdown tables.
  */
+function decodeSpreadsheetTextBuffer(buf: Buffer): string {
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf8')
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(buf.subarray(2))
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(buf.subarray(2))
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf)
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(buf)
+    } catch {
+      return buf.toString('utf8')
+    }
+  }
+}
+
+/**
+ * Fast slice-based RFC-4180 CSV/TSV parser supporting 100,000+ rows without SheetJS heap bloat.
+ * Cooperatively yields to the event loop so Electron's main process stays responsive.
+ */
+export async function parseCsvTsvTextFast(
+  text: string,
+  delimiter: ',' | '\t',
+  maxRows: number,
+  maybeYield?: () => Promise<void>
+): Promise<{ rows: string[][]; totalRows: number; truncated: boolean }> {
+  const len = text.length
+  const delimCode = delimiter.charCodeAt(0)
+  const rows: string[][] = []
+  let row: string[] = []
+  let rowNonEmpty = false
+  let pos = 0
+  let truncated = false
+  let extraRows = 0
+
+  const flushRow = () => {
+    if (rowNonEmpty) {
+      if (rows.length < maxRows) {
+        rows.push(row)
+      } else {
+        truncated = true
+        extraRows++
+      }
+    }
+    row = []
+    rowNonEmpty = false
+  }
+
+  let parsedRowCounter = 0
+  while (pos < len) {
+    if (truncated) {
+      // Count remaining non-empty lines quickly via indexOf without allocating cells
+      let scan = pos
+      while (scan < len) {
+        const nl = text.indexOf('\n', scan)
+        const lineEnd = nl === -1 ? len : nl
+        if (lineEnd > scan) extraRows++
+        if (nl === -1) break
+        scan = nl + 1
+      }
+      break
+    }
+
+    const ch = text.charCodeAt(pos)
+    let quoteCheckPos = pos
+    if (delimiter === ',' && (ch === 32 || ch === 9)) {
+      while (quoteCheckPos < len) {
+        const wc = text.charCodeAt(quoteCheckPos)
+        if (wc !== 32 && wc !== 9) break
+        quoteCheckPos++
+      }
+    }
+    if (quoteCheckPos < len && text.charCodeAt(quoteCheckPos) === 34 /* " */) {
+      pos = quoteCheckPos + 1
+      const parts: string[] = []
+      let segStart = pos
+      let closed = false
+      while (pos < len) {
+        const c = text.charCodeAt(pos)
+        if (c === 34) {
+          if (pos + 1 < len && text.charCodeAt(pos + 1) === 34) {
+            parts.push(text.slice(segStart, pos + 1))
+            pos += 2
+            segStart = pos
+            continue
+          }
+          parts.push(text.slice(segStart, pos))
+          pos++
+          closed = true
+          break
+        }
+        pos++
+      }
+      if (!closed && segStart < len) {
+        parts.push(text.slice(segStart, len))
+      }
+      const cell = parts.length === 1 ? parts[0] : parts.join('')
+      if (cell.length > 0) rowNonEmpty = true
+      row.push(cell)
+      // Consume optional whitespace until delimiter or newline
+      while (pos < len) {
+        const c = text.charCodeAt(pos)
+        if (c === delimCode) {
+          pos++
+          if (pos === len) row.push('')
+          break
+        }
+        if (c === 13 || c === 10) {
+          if (c === 13 && pos + 1 < len && text.charCodeAt(pos + 1) === 10) pos += 2
+          else pos++
+          flushRow()
+          if (++parsedRowCounter % 2048 === 0 && maybeYield) await maybeYield()
+          break
+        }
+        pos++
+      }
+      continue
+    }
+
+    const start = pos
+    while (pos < len) {
+      const c = text.charCodeAt(pos)
+      if (c === delimCode || c === 13 || c === 10) break
+      pos++
+    }
+    const cell = text.slice(start, pos)
+    if (cell.length > 0) rowNonEmpty = true
+    row.push(cell)
+
+    if (pos < len) {
+      const sep = text.charCodeAt(pos)
+      if (sep === delimCode) {
+        pos++
+        if (pos === len) row.push('')
+      } else {
+        if (sep === 13 && pos + 1 < len && text.charCodeAt(pos + 1) === 10) pos += 2
+        else pos++
+        flushRow()
+        if (++parsedRowCounter % 2048 === 0 && maybeYield) await maybeYield()
+      }
+    }
+  }
+  if (!truncated && row.length > 0) {
+    flushRow()
+  }
+
+  return {
+    rows,
+    totalRows: rows.length + extraRows,
+    truncated
+  }
+}
+
 export async function importExcelOrCsvFiles(
   db: VaultDatabase,
   filePaths: string[],
@@ -3123,7 +3281,7 @@ export async function importExcelOrCsvFiles(
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let skippedDuplicates = 0
-  const MAX_ROWS_PER_SHEET = 10_000
+  const MAX_ROWS_PER_SHEET = 100_000
   const RICH_TABLE_MAX_ROWS = 120
   const RICH_TABLE_MAX_COLS = 30
   const RICH_TABLE_MAX_CELLS = 1_500
@@ -3146,30 +3304,64 @@ export async function importExcelOrCsvFiles(
       warningsCount: warnings.length
     })
     try {
+      const ext = path.extname(filePath).toLowerCase()
       const title = path.basename(filePath, path.extname(filePath)) || '导入表格'
       const buf = fs.readFileSync(filePath)
-      const workbook = XLSX.read(buf, { type: 'buffer' })
+
+      const sheetEntries: Array<{
+        sheetName: string
+        rows: unknown[][]
+        totalRows: number
+        truncated: boolean
+      }> = []
+
+      if (ext === '.csv' || ext === '.tsv') {
+        const decoded = decodeSpreadsheetTextBuffer(buf)
+        const firstNl = decoded.indexOf('\n')
+        const firstLine = firstNl === -1 ? decoded.slice(0, 4096) : decoded.slice(0, Math.min(firstNl, 4096))
+        const delimiter: ',' | '\t' =
+          ext === '.tsv' || (firstLine.includes('\t') && !firstLine.includes(',')) ? '\t' : ','
+        const parsed = await parseCsvTsvTextFast(decoded, delimiter, MAX_ROWS_PER_SHEET, maybeYield)
+        if (parsed.rows.length > 0) {
+          sheetEntries.push({
+            sheetName: title,
+            rows: parsed.rows,
+            totalRows: parsed.totalRows,
+            truncated: parsed.truncated
+          })
+        }
+      } else {
+        // Cap SheetJS row decoding to MAX_ROWS_PER_SHEET + 1 so huge 500k-row .xlsx files don't OOM
+        const workbook = XLSX.read(buf, { type: 'buffer', sheetRows: MAX_ROWS_PER_SHEET + 1 })
+        for (const sheetName of workbook.SheetNames) {
+          const sheet = workbook.Sheets[sheetName]
+          if (!sheet) continue
+          const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+            header: 1,
+            defval: '',
+            blankrows: false
+          })
+          if (rawRows.length === 0) continue
+          const truncated = rawRows.length > MAX_ROWS_PER_SHEET
+          sheetEntries.push({
+            sheetName,
+            rows: truncated ? rawRows.slice(0, MAX_ROWS_PER_SHEET) : rawRows,
+            totalRows: rawRows.length,
+            truncated
+          })
+        }
+      }
 
       const sections: string[] = [`# ${title}`, '']
       let nonEmptySheets = 0
 
-      for (const sheetName of workbook.SheetNames) {
-        const sheet = workbook.Sheets[sheetName]
-        if (!sheet) continue
-        const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
-          header: 1,
-          defval: '',
-          blankrows: false
-        })
-        if (rawRows.length === 0) continue
-
+      for (const entry of sheetEntries) {
+        const { sheetName, rows, totalRows, truncated } = entry
         nonEmptySheets++
-        if (workbook.SheetNames.length > 1) {
+        if (sheetEntries.length > 1) {
           sections.push(`## ${sheetName}`, '')
         }
 
-        const truncated = rawRows.length > MAX_ROWS_PER_SHEET
-        const rows = rawRows.slice(0, MAX_ROWS_PER_SHEET)
         let colCount = 1
         for (let r = 0; r < rows.length; r++) {
           const row = rows[r]
@@ -3206,6 +3398,9 @@ export async function importExcelOrCsvFiles(
               }
             }
             tsvLines[r] = line
+            if ((r & 2047) === 2047) {
+              await maybeYield()
+            }
           }
           const fence = '`'.repeat(maxBackticks + 1)
           sections.push(
@@ -3234,7 +3429,7 @@ export async function importExcelOrCsvFiles(
           sections.push(
             '',
             `> [!NOTE]`,
-            `> 原工作表共 ${rawRows.length} 行，为保障轻量流畅体验已截取前 ${MAX_ROWS_PER_SHEET} 行。`
+            `> 原工作表超过 ${MAX_ROWS_PER_SHEET.toLocaleString('zh-CN')} 行（检测到至少 ${totalRows.toLocaleString('zh-CN')} 行），为保障轻量流畅体验已截取前 ${MAX_ROWS_PER_SHEET.toLocaleString('zh-CN')} 行。`
           )
           warnings.push(`${fileName} (${sheetName}) 超过 ${MAX_ROWS_PER_SHEET} 行已自动截取`)
         }

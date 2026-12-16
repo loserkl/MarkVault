@@ -344,7 +344,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                         setCalMonth(new Date(item.date.getFullYear(), item.date.getMonth(), 1))
                       }}
                       className={`h-7 px-1 active:scale-[0.97] ${
-                        active ? 'shadow-sm' : 'bg-elevated text-secondary hover:text-primary'
+                        active ? 'shadow-control' : 'bg-elevated text-secondary hover:text-primary'
                       }`}
                     >
                       {item.top}

@@ -4,6 +4,8 @@ import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteH
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
 import { AUTO_TOC_END, AUTO_TOC_START } from '../../utils/markdownLight'
+import { BoundedCache } from '../../utils/boundedCache'
+import { registerMemoryCache } from '../../utils/cacheRegistry'
 
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
 
@@ -419,7 +421,7 @@ function createEditorMarkdownParser(): MarkdownIt {
     return `<div data-type="details-block" data-summary="${escapeHtml(meta.summary)}">${innerHtml}</div>\n`
   }
 
-  md.renderer.rules.fence = (tokens, idx) => {
+  md.renderer.rules.fence = (tokens, idx, _options, env?: { safeCodeBlocks?: string[]; codePlaceholderPrefix?: string }) => {
     const token = tokens[idx]
     const info = token.info ? token.info.trim() : ''
     const lang = info.split(/\s+/)[0].toLowerCase()
@@ -429,7 +431,14 @@ function createEditorMarkdownParser(): MarkdownIt {
       return `<div data-type="mermaid-block" data-code="${escapeHtml(code)}"></div>\n`
     }
     const cls = lang ? ` class="language-${escapeHtml(lang)}"` : ''
-    return `<pre><code${cls}>${escapeHtml(code)}</code></pre>\n`
+    const html = `<pre><code${cls}>${escapeHtml(code)}</code></pre>\n`
+    // Bypass htmlparser2 character-by-character sanitization on huge already-escaped code blocks (>32 KB)
+    if (code.length > 32_768 && env?.safeCodeBlocks && env.codePlaceholderPrefix) {
+      const slot = env.safeCodeBlocks.length
+      env.safeCodeBlocks.push(html)
+      return `<pre>${env.codePlaceholderPrefix}${slot}__</pre>\n`
+    }
+    return html
   }
 
   const defaultImage =
@@ -456,16 +465,62 @@ function createEditorMarkdownParser(): MarkdownIt {
 
 let cachedParser: MarkdownIt | null = null
 
+const TIPTAP_HTML_CACHE_MAX_BYTES = 3 * 1024 * 1024
+const TIPTAP_HTML_CACHE_MAX_INPUT = 256 * 1024
+const tiptapHtmlCache = new BoundedCache<string, string>(32, TIPTAP_HTML_CACHE_MAX_BYTES)
+
+registerMemoryCache({
+  id: 'tiptap-html-bridge',
+  label: '富文本 Markdown 解析缓存',
+  getStats: () => {
+    const st = tiptapHtmlCache.getStats()
+    return { entries: st.entries, approxBytes: st.bytes }
+  },
+  trim: (mode) => {
+    if (mode === 'gentle') {
+      tiptapHtmlCache.trimTo(8, 768 * 1024)
+    } else {
+      tiptapHtmlCache.clear()
+    }
+  }
+})
+
 export function markdownToTiptapHtml(markdown: string): string {
   if (!markdown || !markdown.trim()) {
     return '<p></p>'
+  }
+  const cacheable = markdown.length <= TIPTAP_HTML_CACHE_MAX_INPUT
+  if (cacheable) {
+    const cached = tiptapHtmlCache.get(markdown)
+    if (cached !== undefined) {
+      return cached
+    }
   }
   if (!cachedParser) {
     cachedParser = createEditorMarkdownParser()
   }
   try {
-    const rendered = sanitizeNoteHtml(cachedParser.render(markdown), { vaultPreview: true })
-    return rendered || '<p></p>'
+    const safeCodeBlocks: string[] = []
+    const codePlaceholderPrefix = `__MV_SAFE_CODE_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}_`
+    const rawHtml = cachedParser.render(markdown, { safeCodeBlocks, codePlaceholderPrefix })
+    let rendered = sanitizeNoteHtml(rawHtml, { vaultPreview: true })
+    if (safeCodeBlocks.length > 0) {
+      for (let i = 0; i < safeCodeBlocks.length; i++) {
+        const marker = `<pre>${codePlaceholderPrefix}${i}__</pre>`
+        const pos = rendered.indexOf(marker)
+        if (pos !== -1) {
+          rendered =
+            rendered.slice(0, pos) +
+            safeCodeBlocks[i].trimEnd() +
+            rendered.slice(pos + marker.length)
+        }
+      }
+    }
+    const result = rendered || '<p></p>'
+    if (cacheable) {
+      tiptapHtmlCache.set(markdown, result, (markdown.length + result.length) * 2)
+    }
+    return result
   } catch (err) {
     console.error('[markdownBridge] parse error:', err)
     return `<pre><code>${escapeHtml(markdown)}</code></pre>`
@@ -701,10 +756,12 @@ export function serializeTable(table: PMNode): string {
 
 function serializeFencedCode(lang: string, code: string): string {
   let maxBackticks = 2
-  const matches = code.match(/`{3,}/g)
-  if (matches) {
-    for (const m of matches) {
-      if (m.length > maxBackticks) maxBackticks = m.length
+  if (code.includes('```')) {
+    const matches = code.match(/`{3,}/g)
+    if (matches) {
+      for (const m of matches) {
+        if (m.length > maxBackticks) maxBackticks = m.length
+      }
     }
   }
   const fence = '`'.repeat(maxBackticks + 1)

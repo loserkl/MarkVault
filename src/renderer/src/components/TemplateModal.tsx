@@ -421,8 +421,8 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`relative py-2.5 text-footnote transition-colors duration-[var(--mv-dur-fast)] shrink-0 select-none ${
-                  active ? 'text-primary font-semibold' : 'text-secondary hover:text-primary'
+                className={`relative py-2.5 text-footnote font-medium transition-colors duration-[var(--mv-dur-fast)] shrink-0 select-none ${
+                  active ? 'text-primary' : 'text-secondary hover:text-primary'
                 }`}
               >
                 <span>{cat}</span>

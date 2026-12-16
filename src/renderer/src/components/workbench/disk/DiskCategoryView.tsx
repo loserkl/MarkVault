@@ -123,8 +123,11 @@ export const DiskCategoryView: React.FC<DiskCategoryViewProps> = ({
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
                   <div
-                    className="h-full rounded-full transition-[width]"
-                    style={{ width: `${Math.min(100, Math.max(0.5, pct)).toFixed(2)}%`, backgroundColor: color }}
+                    className="h-full w-full origin-left transition-transform duration-[var(--mv-dur-base)]"
+                    style={{
+                      transform: `scaleX(${Math.min(1, Math.max(0.005, pct / 100))})`,
+                      backgroundColor: color
+                    }}
                   />
                 </div>
               </button>

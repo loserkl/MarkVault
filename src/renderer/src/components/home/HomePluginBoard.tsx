@@ -51,7 +51,7 @@ import type {
   PluginMove
 } from '@shared/types'
 import { buildPluginWorkbenchGuide, PLUGIN_WORKBENCH_GUIDE } from '../../data/pageGuides'
-import { Button, Kbd, SearchField, Skeleton, useDelayedLoading, useToast } from '../../ui'
+import { Button, IconButton, Kbd, SearchField, Skeleton, useDelayedLoading, useToast } from '../../ui'
 import { PageGuide, type PageGuideStepAction } from '../../ui/PageGuide'
 import { usePluginCustomCategories } from '../../hooks/usePluginCustomCategories'
 import { useRunningWebTools } from '../../hooks/useRunningWebTools'
@@ -979,24 +979,26 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       )}
 
       {pages > 1 && (
-        <div className="flex items-center justify-end gap-2 text-caption text-secondary mt-2 tabular-nums">
-          <span>
+        <div className="flex items-center justify-end gap-1.5 text-caption text-secondary mt-2 tabular-nums">
+          <span className="mr-0.5">
             {visiblePage + 1}/{pages}
           </span>
-          <Button
+          <IconButton
             size="xs"
-            icon={<ChevronLeft size={14} strokeWidth={1.75} />}
-            aria-label="上一页插件"
+            label="上一页插件"
             disabled={visiblePage === 0}
             onClick={() => setPage(visiblePage - 1)}
-          />
-          <Button
+          >
+            <ChevronLeft size={14} strokeWidth={1.75} />
+          </IconButton>
+          <IconButton
             size="xs"
-            icon={<ChevronRight size={14} strokeWidth={1.75} />}
-            aria-label="下一页插件"
+            label="下一页插件"
             disabled={visiblePage === pages - 1}
             onClick={() => setPage(visiblePage + 1)}
-          />
+          >
+            <ChevronRight size={14} strokeWidth={1.75} />
+          </IconButton>
         </div>
       )}
 

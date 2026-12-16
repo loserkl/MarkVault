@@ -47,7 +47,7 @@
   --mv-brand-text: #ffffff;
   --mv-brand-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.14);
   --mv-list-width-default: 276px;
-  --mv-format-bar-radius: 9px;
+  --mv-format-bar-radius: var(--mv-radius-lg);
   --mv-tab-height: 40px;
   --mv-editor-header-height: 40px;
   --mv-statusbar-height: 28px;
@@ -64,9 +64,14 @@
   --mv-bg-subtle: rgba(15, 23, 42, 0.042);
   --mv-bg-subtle-hover: rgba(15, 23, 42, 0.075);
   --mv-bg-overlay: rgba(15, 23, 42, 0.32);
+  --mv-bg-tour-scrim: rgb(13 19 31 / 57%);
   --mv-bg-hud: rgba(24, 24, 27, 0.94);
   --mv-bg-home: #ffffff;
   --mv-text-hud: #fafafa;
+  --mv-hud-info: #60a5fa;
+  --mv-hud-success: #4ade80;
+  --mv-hud-warning: #fbbf24;
+  --mv-hud-danger: #f87171;
   --mv-switch-thumb: #ffffff;
 
   --mv-text-on-ink: #ffffff;
@@ -618,6 +623,11 @@
   --mv-bg-hud: #161616;
   --mv-switch-thumb: var(--mv-text-on-accent);
   --mv-bg-overlay: rgb(0 0 0 / 72%);
+  --mv-bg-tour-scrim: rgb(0 0 0 / 72%);
+  --mv-hud-info: #d4d4d4;
+  --mv-hud-success: #ffffff;
+  --mv-hud-warning: #d4d4d4;
+  --mv-hud-danger: #ffffff;
   --mv-bg-subtle: rgb(255 255 255 / 8%);
   --mv-bg-subtle-hover: rgb(255 255 255 / 14%);
   --mv-text-primary: #fff;

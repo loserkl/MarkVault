@@ -741,7 +741,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             />
           )}
 
-          <span className="text-footnote font-medium truncate min-w-0 flex-1">
+          <span className="text-body font-medium truncate min-w-0 flex-1">
             {note.title || '无标题笔记'}
           </span>
 
@@ -942,7 +942,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                 if (newFolderName.trim()) void submitCreateFolder()
                                 else setCreatingParentId(undefined)
                               }}
-                              className="flex-1 min-w-0 h-7 text-caption px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
+                              className="flex-1 min-w-0 h-7 text-footnote px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
                             />
                             <IconButton label="确认" onMouseDown={(e) => e.preventDefault()} onClick={() => void submitCreateFolder()}>
                               <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
@@ -1294,7 +1294,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <div className="pt-0.5">
                 {visibleGroupedNotes.map(group => (
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
-                    {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}
+                    {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />}{group.label}</h3>}
                     {group.notes.map(note => {
                       const isSelected = note.id === selectedNoteId
 

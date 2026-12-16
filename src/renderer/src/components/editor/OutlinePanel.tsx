@@ -367,7 +367,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       {node.taskState !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`mt-[2.5px] w-3.5 h-3.5 rounded-sm border shrink-0 flex items-center justify-center ${
+                          className={`w-3.5 h-3.5 rounded-sm border shrink-0 flex items-center justify-center ${
                             node.taskState === 'checked'
                               ? 'bg-success/15 border-success text-success'
                               : 'border-separator-strong bg-window/90'
@@ -392,7 +392,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       </span>
 
                       {isCollapsed && node.descendantCount > 0 && (
-                        <span className="mt-[2px] px-1 py-0 rounded-sm bg-subtle text-caption font-mono tabular-nums text-tertiary shrink-0">
+                        <span className="px-1 py-0 rounded-sm bg-subtle text-caption font-mono tabular-nums text-tertiary shrink-0">
                           +{node.descendantCount}
                         </span>
                       )}

@@ -402,6 +402,94 @@ interface PreviewRenderEnv {
   tocLineRanges: AutoTocBlockRange[]
   hasMermaid: boolean
   hasMath: boolean
+  safeCodeSlots?: string[]
+  codePlaceholderPrefix?: string
+}
+
+const PREVIEW_MEGA_CODE_MAX_LINES = 15_000
+const PREVIEW_MEGA_CODE_MAX_CHARS = 1_500_000
+const PREVIEW_MEGA_CODE_HEAD_LINES = 1_200
+const PREVIEW_MEGA_CODE_TAIL_LINES = 200
+
+function slicePreviewCodeHeadTail(
+  code: string,
+  headLines: number,
+  tailLines: number,
+  totalLines: number
+): { previewCode: string; omittedLines: number; omittedChars: number } {
+  const len = code.length
+  const effectiveLen = len > 0 && code.charCodeAt(len - 1) === 10 ? len - 1 : len
+  // Find end of `headLines`
+  let headEnd = effectiveLen
+  let count = 0
+  let pos = 0
+  while (pos < effectiveLen && count < headLines) {
+    const nl = code.indexOf('\n', pos)
+    if (nl === -1 || nl >= effectiveLen) {
+      headEnd = effectiveLen
+      break
+    }
+    count++
+    pos = nl + 1
+    if (count === headLines) {
+      headEnd = nl
+      break
+    }
+  }
+  if (headEnd > 320_000) {
+    const cut = code.lastIndexOf('\n', 320_000)
+    headEnd = cut > 0 ? cut : 320_000
+  }
+
+  // Find start of last `tailLines`
+  let tailStart = effectiveLen
+  let backCount = 0
+  let rpos = effectiveLen - 1
+  while (rpos > headEnd && backCount < tailLines) {
+    const nl = code.lastIndexOf('\n', rpos)
+    if (nl === -1 || nl <= headEnd) {
+      tailStart = headEnd + 1
+      break
+    }
+    backCount++
+    if (backCount === tailLines) {
+      tailStart = nl + 1
+      break
+    }
+    rpos = nl - 1
+  }
+  if (effectiveLen - tailStart > 80_000) {
+    const cut = code.indexOf('\n', effectiveLen - 80_000)
+    tailStart = cut !== -1 && cut < effectiveLen ? cut + 1 : effectiveLen - 80_000
+  }
+
+  const headPart = code.slice(0, headEnd)
+  const tailPart = tailStart > headEnd + 1 && tailStart < effectiveLen ? code.slice(tailStart, effectiveLen) : ''
+  const omittedLines = Math.max(0, totalLines - count - (tailPart ? backCount : 0))
+  const omittedChars = Math.max(0, effectiveLen - headPart.length - tailPart.length)
+  const omitDesc =
+    totalLines > 5 && omittedLines > 0
+      ? `中间 ${omittedLines.toLocaleString('zh-CN')} 行`
+      : `中间 ${omittedChars.toLocaleString('zh-CN')} 字符`
+  const marker = `\n\n··· 已省略${omitDesc}以保持极速预览（数据完整无损，点右上角「复制」可复制全部） ···\n\n`
+  return {
+    previewCode: tailPart ? `${headPart}${marker}${tailPart}\n` : `${headPart}\n`,
+    omittedLines,
+    omittedChars
+  }
+}
+
+function restoreSafeCodeSlots(html: string, prefix: string, slots: string[]): string {
+  if (slots.length === 0) return html
+  let out = html
+  for (let i = 0; i < slots.length; i++) {
+    const marker = `<pre>${prefix}${i}__</pre>`
+    const idx = out.indexOf(marker)
+    if (idx !== -1) {
+      out = out.slice(0, idx) + slots[i] + out.slice(idx + marker.length)
+    }
+  }
+  return out
 }
 
 let cachedPreviewMd: MarkdownIt | null = null
@@ -515,31 +603,6 @@ function getPreviewMarkdownIt(): MarkdownIt {
     const MAX_PREVIEW_HIGHLIGHT_LEN = 24_000
     const MAX_INLINE_COPY_CODE_LEN = 32_000
 
-    let highlighted = ''
-    if (
-      lang &&
-      lang !== 'text' &&
-      lang !== 'plaintext' &&
-      code.length <= MAX_PREVIEW_HIGHLIGHT_LEN &&
-      !hasLineLongerThan(code, MAX_SAFE_HIGHLIGHT_LINE_LEN) &&
-      hljs.getLanguage(lang)
-    ) {
-      const cacheKey = `${lang}\u0000${code}`
-      const cached = hljsPreviewCache.get(cacheKey)
-      if (cached !== undefined) {
-        highlighted = cached
-      } else {
-        try {
-          highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-          hljsPreviewCache.set(cacheKey, highlighted, highlighted.length * 2)
-        } catch {
-          highlighted = md.utils.escapeHtml(code)
-        }
-      }
-    } else {
-      highlighted = md.utils.escapeHtml(code)
-    }
-
     let lineCount = 0
     if (code.length > 0) {
       const effectiveLen = code.endsWith('\n') ? code.length - 1 : code.length
@@ -553,14 +616,72 @@ function getPreviewMarkdownIt(): MarkdownIt {
       }
     }
     const isLargeCode = lineCount > 120
+    const isMegaTruncated =
+      lineCount > PREVIEW_MEGA_CODE_MAX_LINES || code.length > PREVIEW_MEGA_CODE_MAX_CHARS
+
+    let highlighted = ''
+    let truncNoticeHtml = ''
+    let usedHljs = false
+    if (isMegaTruncated) {
+      const { previewCode, omittedLines, omittedChars } = slicePreviewCodeHeadTail(
+        code,
+        PREVIEW_MEGA_CODE_HEAD_LINES,
+        PREVIEW_MEGA_CODE_TAIL_LINES,
+        lineCount
+      )
+      highlighted = md.utils.escapeHtml(previewCode)
+      const omitSummary =
+        lineCount > 5 && omittedLines > 0
+          ? `省略中间 ${omittedLines.toLocaleString('zh-CN')} 行 / 共 ${lineCount.toLocaleString('zh-CN')} 行`
+          : `省略中间 ${omittedChars.toLocaleString('zh-CN')} 字符 / 共 ${code.length.toLocaleString('zh-CN')} 字符`
+      truncNoticeHtml = `<div class="code-card-trunc-notice">超大代码块极速预览：已展示首尾内容（${omitSummary}）· 原文完整无损，点右上角「复制」可复制全部</div>`
+    } else if (
+      lang &&
+      lang !== 'text' &&
+      lang !== 'plaintext' &&
+      code.length <= MAX_PREVIEW_HIGHLIGHT_LEN &&
+      !hasLineLongerThan(code, MAX_SAFE_HIGHLIGHT_LINE_LEN) &&
+      hljs.getLanguage(lang)
+    ) {
+      const cacheKey = `${lang}\u0000${code}`
+      const cached = hljsPreviewCache.get(cacheKey)
+      if (cached !== undefined) {
+        highlighted = cached
+        usedHljs = true
+      } else {
+        try {
+          highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+          hljsPreviewCache.set(cacheKey, highlighted, highlighted.length * 2)
+          usedHljs = true
+        } catch {
+          highlighted = md.utils.escapeHtml(code)
+        }
+      }
+    } else {
+      highlighted = md.utils.escapeHtml(code)
+    }
 
     const displayLang = lang || 'text'
-    const encodedRaw = code.length <= MAX_INLINE_COPY_CODE_LEN ? encodeURIComponent(code) : ''
-    const cardClass = isLargeCode ? 'code-card code-card-large' : 'code-card'
+    const encodedRaw = !isMegaTruncated && code.length <= MAX_INLINE_COPY_CODE_LEN ? encodeURIComponent(code) : ''
+    const cardClass = isMegaTruncated
+      ? 'code-card code-card-large code-card-truncated'
+      : isLargeCode
+        ? 'code-card code-card-large'
+        : 'code-card'
     const metaHtml = isLargeCode
       ? `<span class="code-card-meta">${lineCount.toLocaleString('zh-CN')} 行</span>`
       : ''
-    return `<div class="${cardClass}"${lineAttr}><div class="code-card-header"><span class="code-card-title"><span class="code-lang">${md.utils.escapeHtml(displayLang)}</span>${metaHtml}</span><button type="button" class="code-copy-btn" data-copy-code="${encodedRaw}">复制</button></div><pre class="hljs"><code>${highlighted}</code></pre></div>\n`
+    const preHtml = `<pre class="hljs"><code>${highlighted}</code></pre>`
+    // Bypass htmlparser2 character-by-character sanitization ONLY on huge pure escapeHtml() code blocks (>32 KB, zero tags)
+    const bodyHtml =
+      !usedHljs && highlighted.length > 32_768 && env?.safeCodeSlots && env.codePlaceholderPrefix
+        ? (() => {
+            const slot = env.safeCodeSlots.length
+            env.safeCodeSlots.push(preHtml)
+            return `<pre>${env.codePlaceholderPrefix}${slot}__</pre>`
+          })()
+        : preHtml
+    return `<div class="${cardClass}"${lineAttr}><div class="code-card-header"><span class="code-card-title"><span class="code-lang">${md.utils.escapeHtml(displayLang)}</span>${metaHtml}</span><button type="button" class="code-copy-btn" data-copy-code="${encodedRaw}">复制</button></div>${bodyHtml}${truncNoticeHtml}</div>\n`
   }
 
   // Rewrite local vault relative paths assets/... -> vault-asset://vault/assets/... + enable Lightbox
@@ -607,13 +728,17 @@ export function renderMarkdownWithToc(
   }
 
   const md = getPreviewMarkdownIt()
+  const safeCodeSlots: string[] = []
+  const codePlaceholderPrefix = `__MV_PREV_CODE_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}_`
   const env: PreviewRenderEnv = {
     headings: [],
     headingCounter: 0,
     slugGen: createHeadingSlugGenerator(),
     tocLineRanges: findAutoTocBlocks(raw),
     hasMermaid: false,
-    hasMath: false
+    hasMath: false,
+    safeCodeSlots,
+    codePlaceholderPrefix
   }
 
   let html = ''
@@ -649,7 +774,11 @@ export function renderMarkdownWithToc(
     return `<input data-task-index="${taskIdx++}"${cleaned}>`
   })
 
-  const safeHtml = sanitizeNoteHtml(html, { vaultPreview: true })
+  const safeHtml = restoreSafeCodeSlots(
+    sanitizeNoteHtml(html, { vaultPreview: true }),
+    codePlaceholderPrefix,
+    safeCodeSlots
+  )
   if (cacheable && !renderFailed) {
     const approxBytes = (raw.length + safeHtml.length) * 2 + env.headings.length * 96
     compiledMarkdownCache.set(
@@ -783,13 +912,17 @@ function compileMarkdownSectionBase(
   if (cached) return cached
 
   const md = getPreviewMarkdownIt()
+  const safeCodeSlots: string[] = []
+  const codePlaceholderPrefix = `__MV_SEC_CODE_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}_`
   const env: PreviewRenderEnv = {
     headings: [],
     headingCounter: 0,
     slugGen: createHeadingSlugGenerator(),
     tocLineRanges: findAutoTocBlocks(segment),
     hasMermaid: false,
-    hasMath: false
+    hasMath: false,
+    safeCodeSlots,
+    codePlaceholderPrefix
   }
 
   let html = ''
@@ -829,7 +962,11 @@ function compileMarkdownSectionBase(
     }
   )
 
-  const safeHtml = sanitizeNoteHtml(html, { vaultPreview: true })
+  const safeHtml = restoreSafeCodeSlots(
+    sanitizeNoteHtml(html, { vaultPreview: true }),
+    codePlaceholderPrefix,
+    safeCodeSlots
+  )
   const entry: CachedSectionBase = {
     templateHtml: safeHtml,
     headings: env.headings,

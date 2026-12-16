@@ -629,7 +629,7 @@
   min-height: 38px;
   padding: 4px 7px;
   border: 1px solid var(--mv-separator-strong);
-  border-radius: 11px;
+  border-radius: var(--mv-format-bar-radius);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-floating-bar);
   pointer-events: auto;

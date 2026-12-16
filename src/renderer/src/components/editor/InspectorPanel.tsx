@@ -182,7 +182,7 @@ function NoteInfo({ open = true, note, folders, tags, onChangeFolder, onAddTag, 
       <div className="my-2 border-t border-separator" />
       <InfoRow label="文件夹">
         {note.isDeleted ? folderOptions.find((option) => option.value === note.folderId)?.label || '根目录' :
-          <DropdownSelect options={folderOptions} value={note.folderId || ''} onChange={(value) => onChangeFolder(value || null)} searchable size="xs" />}
+          <DropdownSelect options={folderOptions} value={note.folderId || ''} onChange={(value) => onChangeFolder(value || null)} searchable size="sm" />}
       </InfoRow>
       <InfoRow label="标签">
         <div className="flex flex-wrap gap-1">
@@ -224,11 +224,17 @@ function NoteInfo({ open = true, note, folders, tags, onChangeFolder, onAddTag, 
           const value = Number(event.target.value)
           if (Number.isSafeInteger(value) && value >= 0) setGoal(value)
         }} />
-        {!!goal && <><div className="mt-2 h-1 overflow-hidden rounded-full bg-subtle"><div className="h-full rounded-full bg-accent transition-[width] duration-[var(--mv-dur-base)]" style={{ width: `${percent}%` }} /></div><p className="mt-1 text-caption text-tertiary tabular-nums">{note.wordCount} / {goal} 字 · {percent}%</p></>}
+        {!!goal && <><div className="mt-2 h-1 overflow-hidden rounded-full bg-subtle"><div className="h-full w-full origin-left rounded-full bg-accent transition-transform duration-[var(--mv-dur-base)]" style={{ transform: `scaleX(${Math.max(0, Math.min(1, percent / 100))})` }} /></div><p className="mt-1 text-caption text-tertiary tabular-nums">{note.wordCount} / {goal} 字 · {percent}%</p></>}
         <p className="mt-1 text-caption text-tertiary">仅在本机保存</p>
       </InfoRow>
-      <InfoRow label="固定"><Switch ariaLabel="固定笔记" disabled={note.isDeleted} checked={note.isPinned} onChange={() => onTogglePin(note)} /></InfoRow>
-      <InfoRow label="收藏"><Switch ariaLabel="收藏笔记" disabled={note.isDeleted} checked={note.isFavorite} onChange={() => onToggleFavorite(note)} /></InfoRow>
+      <label className={`flex min-h-8 items-center gap-2 py-1.5 select-none ${note.isDeleted ? 'cursor-default' : 'cursor-pointer'}`}>
+        <span className="w-[74px] shrink-0 whitespace-nowrap text-caption leading-5 text-tertiary">固定</span>
+        <Switch ariaLabel="固定笔记" disabled={note.isDeleted} checked={note.isPinned} onChange={() => onTogglePin(note)} />
+      </label>
+      <label className={`flex min-h-8 items-center gap-2 py-1.5 select-none ${note.isDeleted ? 'cursor-default' : 'cursor-pointer'}`}>
+        <span className="w-[74px] shrink-0 whitespace-nowrap text-caption leading-5 text-tertiary">收藏</span>
+        <Switch ariaLabel="收藏笔记" disabled={note.isDeleted} checked={note.isFavorite} onChange={() => onToggleFavorite(note)} />
+      </label>
       {!note.isDeleted && <div className="mt-3 flex flex-col items-start gap-1 border-t border-separator pt-3">
         <Button size="sm" variant="plain" onClick={() => void attempt(() => onDuplicate(note.id))}>创建副本</Button>
         {onSaveTemplate && <Button size="sm" variant="plain" onClick={() => void attempt(() => onSaveTemplate(note.id))}>存为模板</Button>}
@@ -269,4 +275,14 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}
     </aside>
   )
+}, (prev, next) => {
+  // Skip parent-driven re-renders while the inspector drawer is closed (AI streaming still updates via internal state).
+  if (!prev.open && !next.open) return true
+  const keys = Object.keys(next) as Array<keyof InspectorProps>
+  if (keys.length !== Object.keys(prev).length) return false
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    if (!Object.is(prev[k], next[k])) return false
+  }
+  return true
 })

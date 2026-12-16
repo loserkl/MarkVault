@@ -443,7 +443,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         return
       }
       let scrollRaf: number | null = null
-      let resizeRaf: number | null = null
+      let resizeTimer: number | null = null
       lastActiveIdxRef.current = -1
       let headingEls: HTMLElement[] = []
       let headingOffsets: number[] = []
@@ -519,14 +519,15 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
 
       const scheduleMetricsRefresh = () => {
         metricsDirty = true
-        if (resizeRaf !== null) {
-          return
+        if (resizeTimer !== null) {
+          window.clearTimeout(resizeTimer)
         }
-        resizeRaf = requestAnimationFrame(() => {
-          resizeRaf = null
+        // Coalesce multi-frame sidebar/inspector drawer transitions into one layout read after settling
+        resizeTimer = window.setTimeout(() => {
+          resizeTimer = null
           refreshMetrics()
           computeActive(false)
-        })
+        }, 120)
       }
 
       const unlockScrollSpy = () => {
@@ -563,8 +564,8 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         if (scrollRaf !== null) {
           cancelAnimationFrame(scrollRaf)
         }
-        if (resizeRaf !== null) {
-          cancelAnimationFrame(resizeRaf)
+        if (resizeTimer !== null) {
+          window.clearTimeout(resizeTimer)
         }
         observer?.disconnect()
         container.removeEventListener('scroll', onScroll)

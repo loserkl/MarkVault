@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react'
 import { ArrowUp, Square } from 'lucide-react'
 import type { AiConfig, AiReasoningEffort } from '@shared/types'
+import { Button } from '../../ui'
 import { AiModelSwitcher } from './AiModelSwitcher'
 
 export interface AiHubChatComposerProps {
@@ -92,28 +93,28 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
 
             <div className="shrink-0 flex items-center gap-1.5">
               {streaming ? (
-                <button
-                  type="button"
-                  data-composite-row
+                <Button
+                  variant="secondary"
+                  size="xs"
                   onClick={onStop}
                   aria-label="停止生成"
                   title="停止生成"
-                  className="mv-codex-stop-btn w-7 h-7 rounded-full inline-flex items-center justify-center transition-colors"
+                  className="mv-codex-stop-btn"
                 >
                   <Square className="w-3 h-3 fill-current" strokeWidth={2} />
-                </button>
+                </Button>
               ) : (
-                <button
-                  type="button"
-                  data-composite-row
+                <Button
+                  variant="primary"
+                  size="xs"
                   disabled={!canSend}
                   onClick={onSend}
                   aria-label="发送消息"
                   title="发送消息 (Enter)"
-                  className="mv-codex-send-btn w-7 h-7 rounded-full inline-flex items-center justify-center transition-[opacity,transform,background-color] disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="mv-codex-send-btn"
                 >
                   <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
-                </button>
+                </Button>
               )}
             </div>
           </div>

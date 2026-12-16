@@ -80,10 +80,10 @@ export const PasteProgressOverlay: React.FC<PasteProgressOverlayProps> = ({
 
       <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
         <div
-          className={`h-full rounded-full transition-[width] duration-[var(--mv-dur-fast)] ${
+          className={`h-full w-full origin-left transition-transform duration-[var(--mv-dur-fast)] ${
             isDone ? 'bg-success' : 'bg-accent'
           }`}
-          style={{ width: `${clampedPercent}%` }}
+          style={{ transform: `scaleX(${Math.max(0, Math.min(1, clampedPercent / 100))})` }}
         />
       </div>
 

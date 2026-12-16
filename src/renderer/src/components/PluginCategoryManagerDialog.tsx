@@ -253,13 +253,14 @@ export const PluginCategoryManagerDialog: React.FC<PluginCategoryManagerDialogPr
                       <>
                         <button
                           type="button"
+                          data-composite-row
                           onClick={() => setSelectedId(cat.id)}
-                          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left"
+                          className="mv-keyboard-focus rounded-sm flex-1 min-w-0 flex items-center justify-between gap-2 text-left"
                         >
                           <span className="truncate">{cat.name}</span>
                           <span className="text-caption text-tertiary tabular-nums shrink-0">{count}</span>
                         </button>
-                        <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
+                        <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
                           <IconButton
                             size="xs"
                             label={`重命名分类 ${cat.name}`}
@@ -286,7 +287,7 @@ export const PluginCategoryManagerDialog: React.FC<PluginCategoryManagerDialogPr
               })}
             </div>
 
-            <div className="rounded-lg border border-separator bg-window flex flex-col min-h-0 overflow-hidden">
+            <div className="rounded-xl border border-separator bg-window flex flex-col min-h-0 overflow-hidden">
               {selectedCategory ? (
                 <>
                   <div className="shrink-0 px-3 py-2 border-b border-separator/70 flex items-center justify-between gap-2 flex-wrap">
@@ -319,7 +320,7 @@ export const PluginCategoryManagerDialog: React.FC<PluginCategoryManagerDialogPr
                           data-composite-row
                           disabled={busy}
                           onClick={() => void handleToggleMember(rec.manifest.id)}
-                          className={`flex items-center gap-2 px-2.5 py-2 rounded-md border text-left text-footnote transition-colors duration-[var(--mv-dur-fast)] ${
+                          className={`mv-keyboard-focus flex items-center gap-2 px-2.5 py-2 rounded-md border text-left text-footnote transition-colors duration-[var(--mv-dur-fast)] ${
                             checked
                               ? 'border-accent/60 bg-accent-soft/50 text-primary font-medium'
                               : 'border-separator/70 bg-window hover:bg-subtle text-secondary'

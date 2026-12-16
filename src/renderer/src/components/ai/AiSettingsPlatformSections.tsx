@@ -266,7 +266,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
       {/* 3. Feature Toggles (all default OFF, concise 1-line copy) */}
       {showCapabilities && (
         <section id="mv-ai-sec-features" className="mv-settings-group overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
+          <div className="px-4 py-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Bot className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">AI 功能开关</span>
@@ -274,7 +274,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
             <span className="text-caption text-tertiary">按需开启 · 关闭零占用</span>
           </div>
           <div className="divide-y divide-hairline">
-            <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">正文幽灵补全</div>
                 <div className="text-caption text-tertiary">
@@ -283,10 +283,10 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
               <Switch
                 checked={features.inlineGhost}
-                aria-label="开启正文幽灵补全"
+                ariaLabel="开启正文幽灵补全"
                 onChange={(checked) => void patchFeatures({ inlineGhost: checked })}
               />
-            </div>
+            </label>
 
             {features.inlineGhost && (
               <div className="px-4 py-2 bg-sidebar/40 flex items-center justify-between gap-3">
@@ -309,7 +309,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
             )}
 
-            <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">自动标题与标签建议</div>
                 <div className="text-caption text-tertiary">
@@ -318,13 +318,13 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
               <Switch
                 checked={features.autoTitleTags}
-                aria-label="开启自动标题与标签建议"
+                ariaLabel="开启自动标题与标签建议"
                 onChange={(checked) => void patchFeatures({ autoTitleTags: checked })}
               />
-            </div>
+            </label>
 
             <div className="px-4 py-2.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
+              <label className="flex items-center justify-between gap-3 cursor-pointer select-none">
                 <div className="min-w-0">
                   <div className="text-body font-medium text-primary">语义知识库索引</div>
                   <div className="text-caption text-tertiary">
@@ -333,10 +333,10 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
                 </div>
                 <Switch
                   checked={features.semanticIndex}
-                  aria-label="开启语义知识库索引"
+                  ariaLabel="开启语义知识库索引"
                   onChange={(checked) => void handleToggleSemanticIndex(checked)}
                 />
-              </div>
+              </label>
 
               {indexConsent && !features.semanticIndex && (
                 <div className="rounded-lg border border-accent/40 bg-accent-soft/40 p-3 space-y-2 text-caption">
@@ -440,7 +440,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               )}
             </div>
 
-            <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">助手工作台操作（工具调用）</div>
                 <div className="text-caption text-tertiary">
@@ -449,10 +449,10 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
               <Switch
                 checked={features.agentTools}
-                aria-label="开启助手工作台操作"
+                ariaLabel="开启助手工作台操作"
                 onChange={(checked) => void patchFeatures({ agentTools: checked })}
               />
-            </div>
+            </label>
           </div>
         </section>
       )}
@@ -460,7 +460,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
       {/* 4. Privacy & Usage Hub Link (usage & budget consolidated solely in AI Hub) */}
       {showPrivacy && (
         <section id="mv-ai-sec-privacy" className="mv-settings-group overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
+          <div className="px-4 py-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-accent" strokeWidth={1.75} />
               <span className="text-footnote font-semibold text-primary">隐私与安全</span>
@@ -468,7 +468,7 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
           </div>
 
           <div className="divide-y divide-hairline">
-            <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">仅使用本地模型</div>
                 <div className="text-caption text-tertiary">
@@ -477,12 +477,12 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
               <Switch
                 checked={features.localOnly}
-                aria-label="仅使用本地模型"
+                ariaLabel="仅使用本地模型"
                 onChange={(checked) => void patchFeatures({ localOnly: checked })}
               />
-            </div>
+            </label>
 
-            <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">严格离线时放行本机环回</div>
                 <div className="text-caption text-tertiary">
@@ -491,12 +491,12 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
               <Switch
                 checked={features.allowLocalOffline}
-                aria-label="严格离线时允许本机模型"
+                ariaLabel="严格离线时允许本机模型"
                 onChange={(checked) => void patchFeatures({ allowLocalOffline: checked })}
               />
-            </div>
+            </label>
 
-            <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+            <label className="px-4 py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-subtle/60 transition-colors">
               <div className="min-w-0">
                 <div className="text-body font-medium text-primary">发送至远端前自动脱敏</div>
                 <div className="text-caption text-tertiary">
@@ -505,10 +505,10 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               </div>
               <Switch
                 checked={features.redactSensitive}
-                aria-label="发送前自动脱敏"
+                ariaLabel="发送前自动脱敏"
                 onChange={(checked) => void patchFeatures({ redactSensitive: checked })}
               />
-            </div>
+            </label>
 
             {onOpenAiHub && (
               <div className="px-4 py-2.5 flex items-center justify-between gap-3">

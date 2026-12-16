@@ -68,14 +68,18 @@ export function useNoteAutosave({
   const refreshBacklinks = useCallback(async (noteId: string | null) => {
     const seq = ++backlinksSeqRef.current
     if (!noteId) {
-      setBacklinks([])
+      setBacklinks((prev) => (prev.length === 0 ? prev : []))
       return
     }
     try {
       const bl = await window.api.getBacklinks(noteId)
-      if (seq === backlinksSeqRef.current) setBacklinks(bl)
+      if (seq === backlinksSeqRef.current) {
+        setBacklinks((prev) => (prev.length === 0 && bl.length === 0 ? prev : bl))
+      }
     } catch {
-      if (seq === backlinksSeqRef.current) setBacklinks([])
+      if (seq === backlinksSeqRef.current) {
+        setBacklinks((prev) => (prev.length === 0 ? prev : []))
+      }
     }
   }, [])
 
@@ -164,13 +168,18 @@ export function useNoteAutosave({
 
         setActiveNoteState((prev) =>
           prev && prev.id === saved.id
-            ? {
-                ...prev,
-                summary: saved.summary,
-                wordCount: saved.wordCount,
-                updatedAt: saved.updatedAt,
-                revision: saved.revision
-              }
+            ? prev.summary === saved.summary &&
+              prev.wordCount === saved.wordCount &&
+              prev.updatedAt === saved.updatedAt &&
+              prev.revision === saved.revision
+              ? prev
+              : {
+                  ...prev,
+                  summary: saved.summary,
+                  wordCount: saved.wordCount,
+                  updatedAt: saved.updatedAt,
+                  revision: saved.revision
+                }
             : prev
         )
         if (onNoteSavedRef.current) {
@@ -218,8 +227,25 @@ export function useNoteAutosave({
   }, [setSavingState])
 
   useEffect(() => {
-    void refreshBacklinks(activeNote?.id ?? null)
+    const noteId = activeNote?.id ?? null
+    if (!noteId) {
+      void refreshBacklinks(null)
+      return
+    }
+    // Defer SQLite FTS5 backlink scan briefly so rapid tab/arrow note switching skips intermediate queries
+    const timer = window.setTimeout(() => {
+      void refreshBacklinks(noteId)
+    }, 150)
+    return () => {
+      window.clearTimeout(timer)
+      backlinksSeqRef.current++
+    }
   }, [activeNote?.id, refreshBacklinks])
+
+  const hasPendingSave = useCallback(() => {
+    const queue = queueRef.current
+    return Boolean(queue && (queue.hasPending() || queue.isInFlight()))
+  }, [])
 
   const drainPendingSaves = useCallback(() => {
     return queueRef.current!.drain()
@@ -365,7 +391,7 @@ export function useNoteAutosave({
   }, [clearRecoveryDraftEverywhere])
 
   const selectNote = useCallback(
-    async (id: string) => {
+    async (id: string, onBeforeCommit?: (loaded: Note) => void) => {
       const seq = ++selectSeqRef.current
       const isDifferentNote = activeNoteRef.current?.id !== id
       setPendingNoteId(activeNoteRef.current?.id === id ? null : id)
@@ -417,6 +443,7 @@ export function useNoteAutosave({
 
         activeNoteRef.current = finalNote
         setPendingNoteId(null)
+        onBeforeCommit?.(finalNote)
         setActiveNoteState(finalNote)
         return true
       } catch (err) {
@@ -502,6 +529,7 @@ export function useNoteAutosave({
     markDirty,
     markClean,
     cancelPendingSelect,
+    hasPendingSave,
     flushPendingSave,
     discardPendingForNote,
     selectNote,

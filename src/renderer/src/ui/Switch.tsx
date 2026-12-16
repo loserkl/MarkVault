@@ -7,15 +7,23 @@ interface SwitchProps {
   onChange: (checked: boolean) => void
   disabled?: boolean
   ariaLabel?: string
+  'aria-label'?: string
 }
 
-export const Switch: React.FC<SwitchProps> = ({ id, checked, onChange, disabled = false, ariaLabel }) => (
+export const Switch: React.FC<SwitchProps> = ({
+  id,
+  checked,
+  onChange,
+  disabled = false,
+  ariaLabel,
+  'aria-label': ariaLabelAttr
+}) => (
   <button
     id={id}
     type="button"
     role="switch"
     aria-checked={checked}
-    aria-label={ariaLabel}
+    aria-label={ariaLabel ?? ariaLabelAttr}
     disabled={disabled}
     onClick={() => onChange(!checked)}
     className={`mv-switch mv-keyboard-focus relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-[background-color,transform,box-shadow] duration-[var(--mv-dur-base)] active:scale-[0.95] disabled:opacity-40 ${

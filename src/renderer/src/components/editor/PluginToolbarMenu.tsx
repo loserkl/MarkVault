@@ -37,8 +37,8 @@ export const PluginToolbarMenu: React.FC<PluginToolbarMenuProps> = React.memo(
             }`}
           >
             <Puzzle
-              className="w-3.5 h-3.5 text-[var(--mv-fill-important)] shrink-0"
-              strokeWidth={2}
+              className="w-3.5 h-3.5 text-important shrink-0"
+              strokeWidth={1.75}
             />
             <span className="mv-editor-action-label">插件</span>
             <ChevronDown

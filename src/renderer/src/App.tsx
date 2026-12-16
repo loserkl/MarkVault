@@ -146,6 +146,7 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false)
   const [mainView, setMainView] = usePref('mainView')
   const [aiHubOpen, setAiHubOpen] = useState(false)
+  const [aiHubEverOpened, setAiHubEverOpened] = useState(false)
   const [aiHubTab, setAiHubTab] = useState<AiHubTab>('overview')
   const [aiHubTabSeq, setAiHubTabSeq] = useState(0)
   const startupView = useRef<'home' | 'editor'>(resolveInitialWorkspaceView(window.location.hash))
@@ -326,7 +327,11 @@ export default function App() {
   }>({ open: false, mode: 'setup', pendingNoteId: null })
 
   const vaultPath = appConfig?.currentVaultPath ?? null
-  useEffect(() => { undoStack.current.clear(); closedTabs.current = [] }, [vaultPath])
+  useEffect(() => {
+    undoStack.current.clear()
+    closedTabs.current = []
+    setAiHubEverOpened(false)
+  }, [vaultPath])
 
   const {
     folders,
@@ -481,6 +486,7 @@ export default function App() {
     markDirty,
     markClean,
     cancelPendingSelect,
+    hasPendingSave,
     flushPendingSave,
     discardPendingForNote,
     selectNote: selectNoteInternal,
@@ -503,11 +509,10 @@ export default function App() {
 
   const selectNote = useCallback(async (id: string) => {
     preloadEditor(viewModeRef.current)
-    const selected = await selectNoteInternal(id)
-    if (selected) {
+    const selected = await selectNoteInternal(id, () => {
       setAiHubOpen(false)
       setMainView('editor')
-    }
+    })
     return selected
   }, [selectNoteInternal, setMainView])
 
@@ -532,6 +537,13 @@ export default function App() {
   const handleOpenHome = useCallback(() => {
     userNavigatedWorkspace.current = true
     cancelPendingSelect()
+    commitFocusedNodeViewDraft()
+    if (!hasPendingSave()) {
+      setFocusMode(false)
+      setAiHubOpen(false)
+      setMainView('home')
+      return
+    }
     void flushPendingSave().then((saved) => {
       if (saved) {
         setFocusMode(false)
@@ -539,7 +551,7 @@ export default function App() {
         setMainView('home')
       }
     })
-  }, [cancelPendingSelect, flushPendingSave, setMainView])
+  }, [cancelPendingSelect, flushPendingSave, hasPendingSave, setMainView])
 
   // Stable sidebar navigation callback (defined early so sync/toast/create handlers can route cleanly)
   const handleSelectNav = useCallback(
@@ -984,15 +996,24 @@ export default function App() {
     (tab: AiHubTab = 'overview') => {
       userNavigatedWorkspace.current = true
       cancelPendingSelect()
-      void flushPendingSave().then((saved) => {
-        if (!saved) return
+      commitFocusedNodeViewDraft()
+      const commitOpen = () => {
         setFocusMode(false)
         setAiHubTab(tab)
         setAiHubTabSeq((s) => s + 1)
+        setAiHubEverOpened(true)
         setAiHubOpen(true)
+      }
+      if (!hasPendingSave()) {
+        commitOpen()
+        return
+      }
+      void flushPendingSave().then((saved) => {
+        if (!saved) return
+        commitOpen()
       })
     },
-    [cancelPendingSelect, flushPendingSave]
+    [cancelPendingSelect, flushPendingSave, hasPendingSave]
   )
 
   const handleOpenNoteWithAi = useCallback(
@@ -2961,6 +2982,7 @@ export default function App() {
       try {
         runMemoryTrimHandlers(mode)
         undoStack.current.pruneExpired()
+        setAiHubEverOpened((prev) => (prev && !aiHubOpenRef.current ? false : prev))
         // Preserve Blink decoded image cache on foreground visible windows during gentle trim
         const shouldClearBlink =
           meta?.clearBlinkCache ??
@@ -3400,6 +3422,44 @@ export default function App() {
         ? { id: activeNote.id, title: activeNote.title }
         : null,
     [activeNote?.id, activeNote?.title, activeNote?.isDeleted]
+  )
+
+  const aiHubOpenRef = useRef(aiHubOpen)
+  aiHubOpenRef.current = aiHubOpen
+
+  const handleAskMyNotesFromHub = useCallback(
+    (q: string) =>
+      handleDispatchExternalAi({
+        prompt: q,
+        label: `问知识库：${q.slice(0, 24)}`,
+        enableKb: true,
+        capabilityId: 'kb.ask'
+      }),
+    [handleDispatchExternalAi]
+  )
+  const handleAiDailyReviewFromHub = useCallback(
+    () => void handleAiDailySummary('review'),
+    [handleAiDailySummary]
+  )
+  const handleAiWeeklyReportFromHub = useCallback(
+    () => void handleAiDailySummary('weekly'),
+    [handleAiDailySummary]
+  )
+  const handleEditPluginFromHub = useCallback(
+    (id: string) =>
+      void window.api.openPluginWindow('center', { initialText: `__ai_builder_edit__:${id}` }),
+    []
+  )
+  const handleOpenAiBuilderFromHub = useCallback(
+    (threadId?: string) =>
+      void window.api.openPluginWindow('center', {
+        initialText: threadId ? `__ai_builder_thread__:${threadId}` : '__ai_builder__'
+      }),
+    []
+  )
+  const handleExportPluginFromHubCb = useCallback(
+    (id: string) => void handleExportPluginFromHub(id),
+    [handleExportPluginFromHub]
   )
 
   const handleRetrySaveCb = useCallback(() => {
@@ -3877,7 +3937,7 @@ export default function App() {
             aria-hidden={!showAiHubLayer}
             inert={!showAiHubLayer}
           >
-            {aiHubOpen && (
+            {(aiHubOpen || aiHubEverOpened) && (
               <React.Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 中心" subtitle="" compact />}>
                 <AiHubPage
                   active={showAiHubLayer}
@@ -3887,25 +3947,14 @@ export default function App() {
                   plugins={plugins}
                   onOpenNoteWithAi={handleOpenNoteWithAi}
                   onOpenAiSidebar={handleOpenAiPanel}
-                  onAskMyNotes={(q) =>
-                    handleDispatchExternalAi({
-                      prompt: q,
-                      label: `问知识库：${q.slice(0, 24)}`,
-                      enableKb: true,
-                      capabilityId: 'kb.ask'
-                    })
-                  }
-                  onAiDailyReview={() => void handleAiDailySummary('review')}
-                  onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
+                  onAskMyNotes={handleAskMyNotesFromHub}
+                  onAiDailyReview={handleAiDailyReviewFromHub}
+                  onAiWeeklyReport={handleAiWeeklyReportFromHub}
                   onOpenPlugin={handleLaunchPluginFromHub}
-                  onEditPlugin={(id) => void window.api.openPluginWindow('center', { initialText: `__ai_builder_edit__:${id}` })}
-                  onOpenAiBuilder={(threadId) =>
-                    void window.api.openPluginWindow('center', {
-                      initialText: threadId ? `__ai_builder_thread__:${threadId}` : '__ai_builder__'
-                    })
-                  }
+                  onEditPlugin={handleEditPluginFromHub}
+                  onOpenAiBuilder={handleOpenAiBuilderFromHub}
                   onOpenAiSettings={handleOpenAiSettings}
-                  onExportPlugin={(id) => void handleExportPluginFromHub(id)}
+                  onExportPlugin={handleExportPluginFromHubCb}
                   onToast={handleToastCb}
                 />
               </React.Suspense>

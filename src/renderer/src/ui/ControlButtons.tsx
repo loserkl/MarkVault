@@ -68,7 +68,7 @@ export function FilterChip({
       {...props}
       className={`mv-button h-7 px-2.5 rounded-md inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap text-caption font-medium transition-[background-color,border-color,color,box-shadow] ${
         active
-          ? 'bg-elevated text-accent border border-accent/30 shadow-control font-semibold'
+          ? 'bg-elevated text-accent border border-accent/30 shadow-control'
           : 'bg-subtle/75 text-secondary border border-transparent hover:bg-subtle-hover hover:text-primary'
       } ${className}`}
     >

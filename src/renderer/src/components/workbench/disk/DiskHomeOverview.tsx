@@ -97,7 +97,7 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
       className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-6 relative"
     >
       {dragOver && (
-        <div className="absolute inset-3 z-20 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-2 pointer-events-none">
+        <div className="absolute inset-3 z-20 rounded-xl border-2 border-dashed border-accent bg-accent-soft/95 flex flex-col items-center justify-center gap-2 pointer-events-none">
           <Upload className="w-8 h-8 text-accent" strokeWidth={1.75} />
           <div className="text-headline text-primary">释放以立即分析此文件夹</div>
           <div className="text-caption text-secondary">支持任意本地磁盘或目录</div>
@@ -193,8 +193,8 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
                   <div className="space-y-1.5">
                     <div className="h-2 w-full rounded-full bg-subtle overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-[width] ${barColor}`}
-                        style={{ width: `${pct.toFixed(1)}%` }}
+                        className={`h-full w-full origin-left transition-transform duration-[var(--mv-dur-base)] ${barColor}`}
+                        style={{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }}
                       />
                     </div>
                     <div className="flex items-center justify-between text-caption text-secondary tabular-nums">

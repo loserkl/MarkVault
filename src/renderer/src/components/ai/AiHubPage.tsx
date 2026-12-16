@@ -155,7 +155,7 @@ function deriveChatTitle(text: string): string {
   return firstLine.length > 28 ? `${firstLine.slice(0, 28)}…` : firstLine
 }
 
-export const AiHubPage: React.FC<AiHubPageProps> = ({
+export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
   active,
   initialTab = 'overview',
   tabSeq = 0,
@@ -194,7 +194,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [loadingConvDetail, setLoadingConvDetail] = useState(false)
   const [localStorageVersion, setLocalStorageVersion] = useState(0)
   const [copiedConv, setCopiedConv] = useState(false)
-  const [headerScrolled, setHeaderScrolled] = useState(false)
+  const headerRef = useRef<HTMLElement | null>(null)
+  const headerScrolledRef = useRef(false)
   const [isNewChatDraft, setIsNewChatDraft] = useState(false)
   const [chatInput, setChatInput] = useState('')
   const [chatStreaming, setChatStreaming] = useState(false)
@@ -257,7 +258,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   }, [])
 
   useEffect(() => {
-    setHeaderScrolled(false)
+    headerScrolledRef.current = false
+    if (headerRef.current) delete headerRef.current.dataset.scrolled
   }, [tab])
 
   useEffect(() => {
@@ -290,7 +292,12 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
   const handleTabScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const next = e.currentTarget.scrollTop > 4
-    setHeaderScrolled((prev) => (prev === next ? prev : next))
+    if (headerScrolledRef.current === next) return
+    headerScrolledRef.current = next
+    const el = headerRef.current
+    if (!el) return
+    if (next) el.dataset.scrolled = 'true'
+    else delete el.dataset.scrolled
   }, [])
 
   const configured = isAiConfigured(aiConfig)
@@ -937,10 +944,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
   return (
     <div className="flex-1 min-h-0 h-full w-full flex flex-col mv-ai-surface overflow-hidden">
-      {/* Clean Frosted Top Header (3 Consolidated Tabs) */}
+      {/* Clean Top Header aligned to --mv-tab-height (3 Consolidated Tabs) */}
       <header
-        data-scrolled={headerScrolled ? 'true' : undefined}
-        className={`mv-tabs mv-toolbar mv-ai-header titlebar-drag shrink-0 px-5 flex items-center justify-between gap-3 ${
+        ref={headerRef}
+        className={`mv-tabs mv-ai-header titlebar-drag shrink-0 px-5 flex items-center justify-between gap-3 ${
           isMac ? 'mv-tabs-mac-collapsed' : ''
         }`}
       >
@@ -1150,16 +1157,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                           >
                             <div className="flex items-center justify-between gap-1.5 min-w-0">
                               <span
-                                className={`min-w-0 flex-1 text-caption truncate ${
+                                className={`min-w-0 flex-1 text-caption truncate font-medium ${
                                   isActive
-                                    ? 'font-semibold text-primary'
+                                    ? 'text-primary'
                                     : 'text-secondary group-hover:text-primary'
                                 }`}
                               >
                                 {c.title}
-                              </span>
-                              <span className="shrink-0 text-micro text-tertiary tabular-nums group-hover:hidden group-focus-within:hidden">
-                                {formatCompactRelativeTime(c.updatedAt)}
                               </span>
                             </div>
                             <div
@@ -1171,21 +1175,26 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             </div>
                           </button>
 
-                          <div className="hidden group-hover:flex group-focus-within:flex items-center shrink-0">
-                            <IconButton
-                              size="xs"
-                              label="对话操作"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                const rect = e.currentTarget.getBoundingClientRect()
-                                setConvCtxMenu({
-                                  item: c,
-                                  point: { x: rect.right, y: rect.bottom + 4 }
-                                })
-                              }}
-                            >
-                              <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            </IconButton>
+                          <div className="relative flex items-center justify-end shrink-0">
+                            <span className="text-micro text-tertiary tabular-nums transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
+                              {formatCompactRelativeTime(c.updatedAt)}
+                            </span>
+                            <div className="absolute right-0 flex items-center opacity-0 pointer-events-none transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto">
+                              <IconButton
+                                size="xs"
+                                label="对话操作"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  const rect = e.currentTarget.getBoundingClientRect()
+                                  setConvCtxMenu({
+                                    item: c,
+                                    point: { x: rect.right, y: rect.bottom + 4 }
+                                  })
+                                }}
+                              >
+                                <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              </IconButton>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1636,7 +1645,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   )}
 
                   <div className="divide-y divide-hairline">
-                    <div className="py-2.5 first:pt-0 flex items-center justify-between gap-3">
+                    <label className="py-2.5 first:pt-0 flex items-center justify-between gap-3 cursor-pointer select-none">
                       <div>
                         <div className="text-caption font-medium text-primary">仅使用本地模型</div>
                         <div className="text-micro text-tertiary">只连接这台电脑或局域网中的模型</div>
@@ -1646,8 +1655,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         ariaLabel="仅使用本地模型"
                         onChange={(v) => void handleTogglePrivacyFlag('localOnly', v)}
                       />
-                    </div>
-                    <div className="py-2.5 flex items-center justify-between gap-3">
+                    </label>
+                    <label className="py-2.5 flex items-center justify-between gap-3 cursor-pointer select-none">
                       <div>
                         <div className="text-caption font-medium text-primary">发送前自动脱敏</div>
                         <div className="text-micro text-tertiary">隐藏文本中识别到的密钥和密码</div>
@@ -1657,8 +1666,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         ariaLabel="发送前自动脱敏"
                         onChange={(v) => void handleTogglePrivacyFlag('redactSensitive', v)}
                       />
-                    </div>
-                    <div className="py-2.5 last:pb-0 flex items-center justify-between gap-3">
+                    </label>
+                    <label className="py-2.5 last:pb-0 flex items-center justify-between gap-3 cursor-pointer select-none">
                       <div>
                         <div className="text-caption font-medium text-primary">允许读写笔记</div>
                         <div className="text-micro text-tertiary">读取与修改笔记前先经确认</div>
@@ -1668,7 +1677,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         ariaLabel="允许读写笔记"
                         onChange={(v) => void handleTogglePrivacyFlag('agentTools', v)}
                       />
-                    </div>
+                    </label>
                   </div>
                 </section>
               </div>
@@ -1756,4 +1765,14 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       </PortalMenu>
     </div>
   )
-}
+}, (prev, next) => {
+  if (!prev.active && !next.active) return true
+  const keys = Object.keys(next) as Array<keyof AiHubPageProps>
+  if (keys.length !== Object.keys(prev).length) return false
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    if (!Object.is(prev[k], next[k])) return false
+  }
+  return true
+})
+AiHubPage.displayName = 'AiHubPage'

@@ -215,6 +215,12 @@ export interface ActiveFormatState {
   taskList: boolean
 }
 
+const EMPTY_FIND_MATCH_INFO: { current: number; total: number; truncated?: boolean } = {
+  current: 0,
+  total: 0,
+  truncated: false
+}
+
 export const EMPTY_FORMAT_STATE: ActiveFormatState = {
   h1: false,
   h2: false,
@@ -869,11 +875,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const [findQuery, setFindQuery] = useState('')
     const [replaceQuery, setReplaceQuery] = useState('')
     const [findCaseSensitive, setFindCaseSensitive] = useState(false)
-    const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number; truncated?: boolean }>({
-      current: 0,
-      total: 0,
-      truncated: false
-    })
+    const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number; truncated?: boolean }>(
+      EMPTY_FIND_MATCH_INFO
+    )
     const findInputRef = useRef<HTMLInputElement | null>(null)
     const findDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const replaceInputRef = useRef<HTMLInputElement | null>(null)
@@ -1954,12 +1958,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             findDebounceTimerRef.current = null
           }
           cancelActiveLargePaste(false)
-          setFindOpen(false)
-          setReplaceOpen(false)
-          setFindQuery('')
-          setReplaceQuery('')
-          setFindMatchInfo({ current: 0, total: 0, truncated: false })
-          setWikiPromptOpen(false)
+          setFindOpen((prev) => (prev ? false : prev))
+          setReplaceOpen((prev) => (prev ? false : prev))
+          setFindQuery((prev) => (prev === '' ? prev : ''))
+          setReplaceQuery((prev) => (prev === '' ? prev : ''))
+          setFindMatchInfo((prev) =>
+            prev.current === 0 && prev.total === 0 && !prev.truncated ? prev : EMPTY_FIND_MATCH_INFO
+          )
+          setWikiPromptOpen((prev) => (prev ? false : prev))
           lastActiveHeadingIdxRef.current = -1
         }
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {

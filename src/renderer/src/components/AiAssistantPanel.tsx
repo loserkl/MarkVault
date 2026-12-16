@@ -85,6 +85,8 @@ import type {
   UsedMaterialRecord
 } from './ai/aiPanelTypes'
 
+const EMPTY_STRINGS: readonly string[] = []
+
 export interface AiSelectionContext {
   id: number
   noteId: string
@@ -1337,6 +1339,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   useEffect(() => {
     for (const el of [inputRef.current, wideInputRef.current]) {
       if (!el) continue
+      if (!input) {
+        if (el.style.height !== '46px') el.style.height = '46px'
+        continue
+      }
       el.style.height = 'auto'
       el.style.height = `${Math.max(46, Math.min(el.scrollHeight, 144))}px`
     }
@@ -2474,9 +2480,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       if (!onReplaceSelection || !msg.selectionTarget || msg.applied) return
       const outcome = onReplaceSelection(msg.id, msg.content, msg.selectionTarget)
       if (outcome.status === 'replaced' || outcome.status === 'already-applied') {
-        const next = messages.map((m) =>
+        const next = messagesRef.current.map((m) =>
           m.id === msg.id ? { ...m, applied: true, replaceConflict: null } : m
         )
+        messagesRef.current = next
         setMessages(next)
         if (activeConversationId) void persistCurrentConversation(next)
         if (onUndoNoteApply) {
@@ -2493,7 +2500,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: outcome.message } : m))
       )
     },
-    [activeConversationId, messages, onReplaceSelection, onUndoNoteApply, persistCurrentConversation, pushUndoBanner]
+    [activeConversationId, onReplaceSelection, onUndoNoteApply, persistCurrentConversation, pushUndoBanner]
   )
 
   const handleConvertTasksToReminders = useCallback(
@@ -2909,6 +2916,63 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [atHighlightIdx, handleSelectInlineAtNote, refCandidates]
   )
 
+  const handleStartEditUserMsg = useCallback((m: UiMessage) => {
+    setEditingUserMsgId(m.id)
+    setEditingUserDraft(m.rawPrompt || m.content)
+  }, [])
+  const handleCancelEditUserMsg = useCallback(() => setEditingUserMsgId(null), [])
+  const handleCopyMsg = useCallback((id: string, txt: string) => {
+    void handleCopy(id, txt)
+  }, [handleCopy])
+  const handleToggleMaterialMsg = useCallback((id: string) => {
+    setExpandedMaterialIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+  const handleToggleDiffMsg = useCallback((id: string) => {
+    setExpandedDiffIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+  const handleToggleTraceMsg = useCallback((id: string) => {
+    setExpandedTraceIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+  const handleRegenerateMsg = useCallback((id: string) => {
+    handleRegenerate(id)
+  }, [handleRegenerate])
+  const handleOpenRetryModelMenuMsg = useCallback((id: string, anchor: HTMLElement) => {
+    setRetryModelMenu({ msgId: id, anchor })
+  }, [])
+  const handleOpenSettingsMsg = useCallback(() => {
+    setWideModalOpen(false)
+    onOpenSettings()
+  }, [onOpenSettings])
+  const handleSaveAsNewNoteMsg = useCallback((txt: string) => {
+    void handleSaveAsNewNote(txt)
+  }, [handleSaveAsNewNote])
+  const handleConvertTasksMsg = useCallback((id: string, tasks: readonly string[]) => {
+    void handleConvertTasksToReminders(id, tasks)
+  }, [handleConvertTasksToReminders])
+  const handleClearReplaceConflictMsg = useCallback((id: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, replaceConflict: null } : m))
+    )
+  }, [])
+  const handleRunFollowUpMsg = useCallback((p: string, lbl?: string) => {
+    void sendPrompt(p, { promptLabel: lbl })
+  }, [sendPrompt])
+
   // Single unified workspace body shared seamlessly between Dock & Studio
   const renderWorkspace = (isWide: boolean) => (
     <div
@@ -2919,7 +2983,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       className="relative flex-1 min-w-0 min-h-0 flex flex-col mv-ai-surface"
     >
       {isDragOverNote && (
-        <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
+        <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/95 flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
           <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
           <div className="text-footnote font-semibold text-primary">松手加入上下文</div>
           <div className="text-caption text-secondary">支持笔记与截图图片</div>
@@ -2962,6 +3026,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           ) : (
             messages.map((msg) => {
               const extracted = extractedMetaByMsgId.get(msg.id)
+              const isDiffOpen = expandedDiffIds.has(msg.id)
+              const isEditingThisUser = editingUserMsgId === msg.id
               return (
                 <AiMessageItem
                   key={msg.id}
@@ -2976,79 +3042,48 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   hasMultiNotes={referencedNotes.length >= 1}
                   copied={copiedId === msg.id}
                   materialOpen={expandedMaterialIds.has(msg.id)}
-                  diffOpen={expandedDiffIds.has(msg.id)}
+                  diffOpen={isDiffOpen}
                   traceOpen={expandedTraceIds.has(msg.id)}
-                  extractedTasks={extracted?.tasks ?? []}
-                  extractedTags={extracted?.tags ?? []}
+                  extractedTasks={extracted?.tasks ?? EMPTY_STRINGS}
+                  extractedTags={extracted?.tags ?? EMPTY_STRINGS}
                   tasksConverted={convertedReminderIds.has(msg.id)}
                   tagsApplied={appliedTagMsgIds.has(msg.id)}
                   creatingReminders={creatingRemindersForId === msg.id}
-                  editingUserMsgId={editingUserMsgId}
-                  editingUserDraft={editingUserDraft}
+                  editingUserMsgId={isEditingThisUser ? editingUserMsgId : null}
+                  editingUserDraft={isEditingThisUser ? editingUserDraft : ''}
                   selectionRefinements={SELECTION_REFINEMENTS}
-                  onStartEditUser={(m) => {
-                    setEditingUserMsgId(m.id)
-                    setEditingUserDraft(m.rawPrompt || m.content)
-                  }}
+                  onStartEditUser={handleStartEditUserMsg}
                   onChangeEditUserDraft={setEditingUserDraft}
-                  onCancelEditUser={() => setEditingUserMsgId(null)}
+                  onCancelEditUser={handleCancelEditUserMsg}
                   onCommitEditUser={handleCommitUserEdit}
-                  onCopy={(id, txt) => void handleCopy(id, txt)}
-                  onToggleMaterial={(id) =>
-                    setExpandedMaterialIds((prev) => {
-                      const next = new Set(prev)
-                      if (next.has(id)) next.delete(id)
-                      else next.add(id)
-                      return next
-                    })
-                  }
-                  onToggleDiff={(id) =>
-                    setExpandedDiffIds((prev) => {
-                      const next = new Set(prev)
-                      if (next.has(id)) next.delete(id)
-                      else next.add(id)
-                      return next
-                    })
-                  }
-                  onToggleTrace={(id) =>
-                    setExpandedTraceIds((prev) => {
-                      const next = new Set(prev)
-                      if (next.has(id)) next.delete(id)
-                      else next.add(id)
-                      return next
-                    })
-                  }
+                  onCopy={handleCopyMsg}
+                  onToggleMaterial={handleToggleMaterialMsg}
+                  onToggleDiff={handleToggleDiffMsg}
+                  onToggleTrace={handleToggleTraceMsg}
                   onSwitchVariant={handleSwitchVariant}
-                  onRegenerate={(id) => handleRegenerate(id)}
-                  onOpenRetryModelMenu={(id, anchor) => setRetryModelMenu({ msgId: id, anchor })}
-                  onOpenSettings={() => {
-                    if (isWide) setWideModalOpen(false)
-                    onOpenSettings()
-                  }}
+                  onRegenerate={handleRegenerateMsg}
+                  onOpenRetryModelMenu={handleOpenRetryModelMenuMsg}
+                  onOpenSettings={handleOpenSettingsMsg}
                   onApplyReplace={handleApplyReplace}
                   onInsertToNote={handleInsertWithUndo}
                   onAppendToNote={onAppendToNote ? handleAppendWithUndo : undefined}
-                  onSaveAsNewNote={(txt) => void handleSaveAsNewNote(txt)}
+                  onSaveAsNewNote={handleSaveAsNewNoteMsg}
                   onContinueReply={handleContinueReply}
                   onRefineSelection={handleRefineSelection}
-                  onConvertTasksToReminders={(id, tasks) => void handleConvertTasksToReminders(id, tasks)}
+                  onConvertTasksToReminders={handleConvertTasksMsg}
                   onApplySuggestedTags={handleApplySuggestedTags}
                   onDeleteMessage={handleDeleteMessage}
-                  onClearReplaceConflict={(id) =>
-                    setMessages((prev) =>
-                      prev.map((m) => (m.id === id ? { ...m, replaceConflict: null } : m))
-                    )
-                  }
+                  onClearReplaceConflict={handleClearReplaceConflictMsg}
                   onFocusEditor={onFocusEditor}
                   onSelectNote={onSelectNote}
                   onOpenHtmlAsOfflinePlugin={handleOpenHtmlAsOfflinePlugin}
                   onExecuteActionPlan={handleExecuteActionPlan}
                   onUndoActionPlan={handleUndoActionPlan}
                   onDismissActionPlan={handleDismissActionPlan}
-                  onRunFollowUp={(p, lbl) => void sendPrompt(p, { promptLabel: lbl })}
+                  onRunFollowUp={handleRunFollowUpMsg}
                   onAddTagAvailable={Boolean(onAddTag)}
                   hasReplaceSelection={Boolean(onReplaceSelection)}
-                  noteContentFallback={note?.contentMd}
+                  noteContentFallback={isDiffOpen ? note?.contentMd : undefined}
                 />
               )
             })

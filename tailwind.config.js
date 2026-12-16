@@ -88,6 +88,7 @@ module.exports = {
         inset: 'var(--mv-shadow-inset)',
         'floating-bar': 'var(--mv-shadow-floating-bar)',
         card: 'var(--mv-shadow-card)',
+        'card-hover': 'var(--mv-shadow-card-hover)',
         popover: 'var(--mv-shadow-popover)',
         modal: 'var(--mv-shadow-modal)'
       }

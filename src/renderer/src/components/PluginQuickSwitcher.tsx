@@ -104,9 +104,9 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 onClick={() => {
                   if (!isActive) onSwitchPlugin?.(rec.manifest.id)
                 }}
-                className={`mv-plugin-switcher-pill px-2 text-caption rounded-md ${
+                className={`mv-plugin-switcher-pill px-2 text-caption rounded-md font-medium ${
                   isActive
-                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-primary hover:text-primary shadow-card border border-separator/80 font-semibold'
+                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-primary hover:text-primary shadow-control border border-separator/80'
                     : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
                 }`}
               >
@@ -128,13 +128,13 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               onClick={() => {
                 if (activeId !== 'plugin-center') onOpenPluginCenter()
               }}
-              className={`mv-plugin-switcher-pill px-2 text-caption rounded-md ${
+              className={`mv-plugin-switcher-pill px-2 text-caption rounded-md font-medium ${
                 activeId === 'plugin-center'
-                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-control border border-separator/80'
                   : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
               }`}
             >
-              <Puzzle className="w-3 h-3 shrink-0" strokeWidth={2} />
+              <Puzzle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
               <span className="mv-plugin-switcher-label">中心</span>
             </Button>
           </Tooltip>
@@ -150,9 +150,9 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               onClick={() => setMenuScope((prev) => (prev === 'overflow' ? null : 'overflow'))}
               aria-expanded={menuScope === 'overflow'}
               aria-label="更多插件"
-              className={`mv-plugin-switcher-pill px-1.5 gap-0.5 text-caption rounded-md ${
+              className={`mv-plugin-switcher-pill px-1.5 gap-0.5 text-caption rounded-md font-medium ${
                 menuScope === 'overflow' || activeInOverflow
-                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-control border border-separator/80'
                   : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
               }`}
             >
@@ -173,9 +173,9 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             onClick={() => setMenuScope((prev) => (prev === 'all' ? null : 'all'))}
             aria-expanded={menuScope === 'all'}
             aria-label="切换插件"
-            className={`mv-plugin-switcher-collapsed px-1.5 gap-0.5 text-caption rounded-md ${
+            className={`mv-plugin-switcher-collapsed px-1.5 gap-0.5 text-caption rounded-md font-medium ${
               menuScope === 'all'
-                ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-control border border-separator/80'
                 : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
             }`}
           >
@@ -211,7 +211,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                     }
                   }}
                   placeholder={`搜索 ${menuPlugins.length} 个插件…`}
-                  className="w-full bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
+                  className="w-full bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
               </div>
             </div>
