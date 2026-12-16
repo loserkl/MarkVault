@@ -82,16 +82,19 @@
 
 ## 下载和安装
 
-去 [**GitHub（全平台单文件）**](https://github.com/loserkl/MarkVault/releases) 或 [**Gitee（国内下载更快）**](https://gitee.com/losertangxuesong/mark-vault/releases) 下最新安装包：
+按你的电脑系统直接点下面链接即可下载（当前完整安装包 `v0.3.0`，装好后应用内一键升至最新 `v0.3.1`）：
 
-| 电脑系统 | 下载这个文件 | 说明 |
-| --- | --- | --- |
-| **Windows 普通电脑（x64）** | `MarkVault-*-setup-x64.exe` | 绝大多数 Windows 电脑选这个（也有解压即用的 `win-x64.zip`） |
-| **Windows ARM 电脑** | `MarkVault-*-setup-arm64.exe` | ARM 芯片设备选这个（也有 `win-arm64.zip`） |
-| **苹果电脑（M1–M4 芯片）** | `MarkVault-*-arm64.dmg` | 2020 年后的新款 Mac 基本都是这个 |
-| **苹果电脑（Intel 芯片）** | `MarkVault-*-x64.dmg` | 旧款 Intel Mac 选这个 |
+| 电脑系统 | 直接下载（点击即下） | 国内备用（Gitee） | 适合谁 |
+| --- | --- | --- | --- |
+| **Windows 普通电脑（x64）** | [**安装版 setup-x64.exe**（142 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.0/MarkVault-0.3.0-setup-x64.exe)<br>[免安装版 win-x64.zip（141 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.0/MarkVault-0.3.0-win-x64.zip) | [**分卷 1**（75 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.0/MarkVault-0.3.0-setup-x64.exe.7z.001) + [**分卷 2**（67 MB）](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.0/MarkVault-0.3.0-setup-x64.exe.7z.002) | 绝大多数 Windows 电脑（推荐安装版） |
+| **Windows ARM 电脑** | [**安装版 setup-arm64.exe**（140 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.0/MarkVault-0.3.0-setup-arm64.exe)<br>[免安装版 win-arm64.zip（139 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.0/MarkVault-0.3.0-win-arm64.zip) | — | Surface Pro X 等 ARM 芯片电脑 |
+| **苹果电脑（M1–M4 芯片）** | [**MarkVault-0.3.0-arm64.dmg**（118 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.0/MarkVault-0.3.0-arm64.dmg) | — | 2020 年后的新款 Mac |
+| **苹果电脑（Intel 芯片）** | [**MarkVault-0.3.0-x64.dmg**（123 MB）](https://github.com/loserkl/MarkVault/releases/download/v0.3.0/MarkVault-0.3.0-x64.dmg) | — | 旧款 Intel Mac |
 
-> **在 Gitee 下载 Windows 安装包**：因为 Gitee 单个文件限制 100 MB，这里把安装包拆成了 `.7z.001` 和 `.7z.002` 两个文件，把两个都下到同一个文件夹里，右键 `.001` 解压就能得到安装程序。
+> **说明**：
+> - **Gitee 分卷用法**：把「分卷 1」和「分卷 2」都下载到同一个文件夹里，右键 `.001` 文件解压即可得到安装程序。
+> - **升到最新小版本**：装好后打开软件 → **设置 → 关于与隐私 → 软件更新** → 点检查更新，几秒就会自动升到最新 `v0.3.1`，以后也不用重新下大安装包。
+> - **查看全部版本和校验码**：[GitHub Releases](https://github.com/loserkl/MarkVault/releases) · [Gitee Releases](https://gitee.com/losertangxuesong/mark-vault/releases)
 
 <details>
 <summary><b>第一次打开如果电脑提示安全拦截怎么办？（点这里看）</b></summary>
