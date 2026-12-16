@@ -1399,7 +1399,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             onScroll={handleTabScroll}
             className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-canvas"
           >
-            <div className="max-w-5xl mx-auto px-6 py-6 space-y-5">
+            <div className="w-full px-6 py-5 space-y-4">
               {/* Installed Tools Card */}
               <section className="mv-card p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
