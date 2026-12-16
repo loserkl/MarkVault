@@ -642,17 +642,16 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
         ) : streaming ? (
           !parsed.reasoning && (
             <div className="flex items-center gap-2 text-caption text-tertiary py-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-ink mv-pulse-dot" />
+              <span className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot" />
               <span>正在思考与构思…</span>
             </div>
           )
         ) : null}
 
         {streaming && hasContent && (
-          <span
-            aria-hidden="true"
-            className="inline-block w-1.5 h-3.5 align-middle rounded-xs bg-ink mv-pulse-dot"
-          />
+          <div className="inline-flex items-center gap-1.5 pt-0.5 text-micro text-tertiary" aria-hidden="true">
+            <span className="w-1.5 h-1.5 rounded-full bg-accent/80 mv-pulse-dot" />
+          </div>
         )}
 
         {lightbox &&

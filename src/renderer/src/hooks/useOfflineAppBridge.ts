@@ -3,6 +3,13 @@ import type { AiModelTier } from '@shared/types'
 import { isAiConfigured, runAiStream } from '../services/ai/aiClient'
 import { copyTextToClipboard, readTextFromClipboard } from '../utils/clipboardWrite'
 
+export interface OfflineAppRuntimeError {
+  kind: 'error' | 'unhandledrejection'
+  message: string
+  line?: number
+  col?: number
+}
+
 interface OfflineBridgeOptions {
   pluginId: string
   pluginName?: string
@@ -10,6 +17,7 @@ interface OfflineBridgeOptions {
   onInsertToNote?: (markdown: string) => void | Promise<boolean | void>
   onCreateNoteWithText?: (title: string, markdown: string) => void | Promise<boolean | void>
   onRequestAiConsent?: (pluginName: string, promptPreview: string) => Promise<boolean>
+  onRuntimeError?: (error: OfflineAppRuntimeError) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -29,7 +37,7 @@ export function useOfflineAppBridge(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   options: OfflineBridgeOptions
 ): { theme: 'light' | 'dark' } {
-  const { pluginId, pluginName, initialText, onInsertToNote, onCreateNoteWithText, onRequestAiConsent, onToast } = options
+  const { pluginId, pluginName, initialText, onInsertToNote, onCreateNoteWithText, onRequestAiConsent, onRuntimeError, onToast } = options
   const [theme, setTheme] = useState<'light' | 'dark'>(detectTheme)
 
   // Track MarkVault dark/light theme changes and push into the offline plugin iframe
@@ -100,6 +108,19 @@ export function useOfflineAppBridge(
           }
         } catch {
           // ignore
+        }
+        return
+      }
+
+      if (action === 'runtimeError') {
+        const message = typeof payload.message === 'string' ? payload.message.trim().slice(0, 400) : ''
+        if (message && onRuntimeError) {
+          onRuntimeError({
+            kind: payload.kind === 'unhandledrejection' ? 'unhandledrejection' : 'error',
+            message,
+            line: typeof payload.line === 'number' && payload.line > 0 ? payload.line : undefined,
+            col: typeof payload.col === 'number' && payload.col > 0 ? payload.col : undefined
+          })
         }
         return
       }
@@ -307,7 +328,7 @@ export function useOfflineAppBridge(
 
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [iframeRef, initialText, onCreateNoteWithText, onInsertToNote, onRequestAiConsent, onToast, pluginId, pluginName])
+  }, [iframeRef, initialText, onCreateNoteWithText, onInsertToNote, onRequestAiConsent, onRuntimeError, onToast, pluginId, pluginName])
 
   return { theme }
 }

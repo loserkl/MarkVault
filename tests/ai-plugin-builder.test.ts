@@ -390,4 +390,29 @@ describe('AI Extension Builder, ai-tool manifest, and offline HTML apps', () => 
     expect(claudeBody.temperature).toBeUndefined()
     expect(Number(claudeBody.max_tokens)).toBeGreaterThan(12288)
   })
+
+  it('ships upgraded offline SDK primitives, iframe runtime error reporting, deduplicated thread rail, and single-system builder prompt', () => {
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-segmented')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-tabs')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('.mv-tree')
+    expect(MARKVAULT_OFFLINE_SDK_CSS).toContain('@media (max-width: 520px)')
+
+    const doc = buildOfflineAppDocument('<!DOCTYPE html><html><body><div class="mv-app">ok</div></body></html>')
+    expect(doc).toContain("action: 'runtimeError'")
+    expect(doc).toContain('unhandledrejection')
+
+    const railSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/ai/AiPluginThreadRail.tsx'),
+      'utf8'
+    )
+    expect(railSrc).toContain('!activeIsSaved && (liveActive.streaming || liveActive.turnCount > 0)')
+
+    const builderSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/ai/AiPluginBuilderPanel.tsx'),
+      'utf8'
+    )
+    expect(builderSrc).toContain('previewExpanded')
+    expect(builderSrc).toContain('handleRepairRuntimeErrors')
+    expect(builderSrc).toContain('mergedSystemPrompt')
+  })
 })

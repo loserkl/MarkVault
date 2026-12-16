@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { extractBuilderTrace } from '../../services/ai/aiBuilderTrace'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
-import { Button } from '../../ui'
+import { Button, IconButton } from '../../ui'
 
 interface AiBuilderAgentTraceProps {
   raw: string
@@ -182,10 +182,10 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
           </div>
         </div>
 
-        {/* Codex Collapsible File / Code Block Cards */}
+        {/* Unified Collapsible File Artifact Group */}
         {trace.artifacts.length > 0 && (
-          <div className="space-y-1.5">
-            {trace.artifacts.map((art) => {
+          <div className="mv-builder-artifact-card rounded-xl overflow-hidden divide-y divide-hairline">
+            {trace.artifacts.map((art, idx) => {
               const explicit = artifactExpanded[art.id]
               // While streaming an active unclosed artifact, show live lightweight tail unless user collapsed;
               // once complete, stay compact by default unless expanded by user or defaultCodeExpanded.
@@ -198,13 +198,13 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                 isLiveTail && !isFullExpanded
                   ? allLines.slice(-TAIL_WINDOW_LINES).join('\n')
                   : art.code
+              const isPrimaryArtifact =
+                art.language === 'html' ||
+                (idx === trace.artifacts.length - 1 && !trace.artifacts.some((a) => a.language === 'html'))
 
               return (
-                <div
-                  key={art.id}
-                  className="mv-builder-artifact-card rounded-xl overflow-hidden"
-                >
-                  <div className="mv-builder-artifact-head px-3 py-1.5 flex items-center justify-between gap-2 min-w-0">
+                <div key={art.id} className="min-w-0">
+                  <div className="mv-builder-artifact-head px-2.5 py-1.5 flex items-center justify-between gap-2 min-w-0">
                     <button
                       type="button"
                       data-composite-row
@@ -215,10 +215,10 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                         }))
                       }
                       aria-expanded={showBody}
-                      className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left py-0.5"
                     >
                       {art.language === 'json' ? (
-                        <Braces className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+                        <Braces className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
                       ) : art.language === 'html' ? (
                         <FileCode2 className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
                       ) : (
@@ -237,31 +237,29 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
                         {art.lines} 行 · {(Math.max(1, art.bytes) / 1024).toFixed(1)} KB
                       </span>
                       <ChevronRight
-                        className="mv-chevron w-3.5 h-3.5 text-tertiary shrink-0"
+                        className="mv-chevron w-3 h-3 text-tertiary shrink-0"
                         data-open={showBody ? 'true' : undefined}
                         strokeWidth={1.75}
                       />
                     </button>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <Button
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <IconButton
                         size="xs"
-                        variant="plain"
-                        icon={
-                          copiedId === art.id ? (
-                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                          ) : (
-                            <Copy className="w-3 h-3" strokeWidth={1.75} />
-                          )
-                        }
+                        label={copiedId === art.id ? `已复制 ${art.filename}` : `复制 ${art.filename}`}
                         onClick={() => void handleCopyCode(art.id, art.filename, art.code)}
                       >
-                        {copiedId === art.id ? '已复制' : '复制'}
-                      </Button>
-                      {art.complete && onInspectConfig && (
+                        {copiedId === art.id ? (
+                          <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        )}
+                      </IconButton>
+                      {art.complete && isPrimaryArtifact && onInspectConfig && (
                         <Button
                           size="xs"
                           variant="plain"
+                          className="text-secondary hover:text-primary"
                           onClick={onInspectConfig}
                         >
                           查看源码
@@ -272,10 +270,10 @@ export const AiBuilderAgentTrace: React.FC<AiBuilderAgentTraceProps> = React.mem
 
                   <div className="mv-accordion" data-open={showBody ? 'true' : 'false'}>
                     <div className="mv-accordion-inner">
-                      <div className="border-t border-hairline">
+                      <div className="border-t border-hairline bg-window/70">
                         {isLiveTail && !isFullExpanded && skippedCount > 0 && (
-                          <div className="px-3 py-1 border-b border-hairline bg-subtle/30 text-micro font-mono text-tertiary">
-                            … 前面已写入 {skippedCount} 行
+                          <div className="px-3 py-1 border-b border-hairline bg-subtle/40 text-micro font-mono text-tertiary">
+                            … 已写入前 {skippedCount} 行
                           </div>
                         )}
                         <pre className="max-h-72 overflow-auto mv-thin-scroll px-3 py-2 text-micro font-mono text-primary leading-relaxed select-text whitespace-pre">

@@ -99,7 +99,7 @@ export const AiPluginThreadRail: React.FC<AiPluginThreadRailProps> = React.memo(
 
     const activeIsSaved = useMemo(() => items.some((i) => i.id === activeId), [items, activeId])
     const showLiveCard = Boolean(
-      liveActive && (liveActive.streaming || (liveActive.turnCount > 0 && !activeIsSaved))
+      liveActive && !activeIsSaved && (liveActive.streaming || liveActive.turnCount > 0)
     )
 
     const startRename = (item: AiPluginThreadRailItem) => {
@@ -195,9 +195,9 @@ export const AiPluginThreadRail: React.FC<AiPluginThreadRailProps> = React.memo(
                   {item.title}
                 </span>
                 <span
-                  className={`shrink-0 text-micro text-tertiary tabular-nums ${
-                    hasActions ? 'group-hover:hidden group-focus-within:hidden' : ''
-                  }`}
+                  className={`shrink-0 text-micro tabular-nums ${
+                    isLiveStreaming ? 'text-accent font-medium' : 'text-tertiary'
+                  } ${hasActions ? 'group-hover:hidden group-focus-within:hidden' : ''}`}
                 >
                   {isLiveStreaming ? '生成中' : formatCompactRelativeTime(item.updatedAt)}
                 </span>
@@ -227,13 +227,15 @@ export const AiPluginThreadRail: React.FC<AiPluginThreadRailProps> = React.memo(
     return (
       <aside
         aria-label={title}
-        className="w-[188px] shrink-0 border-r border-hairline bg-window flex flex-col min-h-0 select-none"
+        className="w-[196px] shrink-0 border-r border-hairline bg-sidebar/40 flex flex-col min-h-0 select-none"
       >
         <div className="shrink-0 px-2.5 pt-2.5 pb-2 border-b border-hairline space-y-2">
           <div className="flex items-center justify-between gap-1 px-0.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-caption font-semibold text-primary truncate">{title}</span>
-              <span className="text-micro text-tertiary tabular-nums shrink-0">{items.length}</span>
+              <span className="px-1.5 py-px rounded-full bg-subtle text-micro text-tertiary tabular-nums shrink-0">
+                {items.length}
+              </span>
             </div>
             {(items.length >= 2 || searchOpen || search.length > 0) && (
               <IconButton
@@ -249,11 +251,11 @@ export const AiPluginThreadRail: React.FC<AiPluginThreadRailProps> = React.memo(
             )}
           </div>
           <Button
-            size="sm"
+            size="xs"
             variant="secondary"
             disabled={disabledSwitch}
             icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            className="w-full justify-start"
+            className="w-full justify-start h-7 bg-window"
             onClick={onNew}
           >
             {newButtonLabel}
@@ -272,7 +274,7 @@ export const AiPluginThreadRail: React.FC<AiPluginThreadRailProps> = React.memo(
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-1.5 py-2 space-y-2">
           {showLiveCard && liveActive && (
             <div className="space-y-0.5">
-              <div className="px-2 pt-0.5 pb-0.5 text-micro font-medium text-tertiary">正在对话</div>
+              <div className="px-2 pt-0.5 pb-0.5 text-micro font-medium text-tertiary">当前对话</div>
               <button
                 type="button"
                 data-composite-row

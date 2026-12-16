@@ -1770,7 +1770,7 @@
 
 .mv-codex-composer {
   background: var(--mv-bg-window);
-  border: 1px solid var(--mv-separator-strong);
+  border: 1px solid var(--mv-separator);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
@@ -1779,7 +1779,7 @@
 }
 
 .mv-codex-composer:focus-within {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 48%, var(--mv-separator-strong));
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 42%, var(--mv-separator-strong));
   box-shadow:
     var(--mv-surface-sheen),
     0 0 0 3px var(--mv-fill-accent-soft),
@@ -1797,8 +1797,9 @@
 }
 
 .mv-codex-starter {
-  background: var(--mv-bg-subtle);
-  border: 1px solid transparent;
+  background: var(--mv-bg-elevated);
+  border: 1px solid var(--mv-separator);
+  box-shadow: var(--mv-surface-sheen);
   transition:
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
@@ -1807,8 +1808,8 @@
 }
 
 .mv-codex-starter:hover:not(:disabled) {
-  background: var(--mv-bg-elevated);
-  border-color: var(--mv-separator);
+  background: var(--mv-bg-elevated-hover);
+  border-color: var(--mv-separator-strong);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-control);
 }
 
@@ -1817,13 +1818,18 @@
 }
 
 .mv-builder-artifact-card {
-  background: var(--mv-code-card-bg);
-  border: 1px solid var(--mv-code-card-border);
-  box-shadow: var(--mv-code-card-shadow);
+  background: var(--mv-bg-subtle);
+  border: 1px solid var(--mv-separator);
+  box-shadow: var(--mv-shadow-control);
 }
 
 .mv-builder-artifact-head {
-  background: var(--mv-code-card-header-bg);
+  background: transparent;
+  transition: background-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-builder-artifact-head:hover {
+  background: color-mix(in srgb, var(--mv-bg-hover) 55%, transparent);
 }
 
 :root[data-theme="monochrome"] .mv-codex-composer:focus-within {
@@ -1841,6 +1847,23 @@
   min-width: 28px !important;
   padding: 0 !important;
   border-radius: 9999px !important;
+}
+
+.mv-codex-stop-btn {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+  background: var(--mv-bg-subtle) !important;
+  color: var(--mv-text-primary) !important;
+  border: 1px solid var(--mv-separator-strong) !important;
+}
+
+.mv-codex-stop-btn:hover {
+  background: var(--mv-fill-danger-soft) !important;
+  color: var(--mv-fill-danger) !important;
+  border-color: color-mix(in srgb, var(--mv-fill-danger) 35%, transparent) !important;
 }
 
 .mv-codex-thread-strip {
