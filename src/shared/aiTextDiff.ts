@@ -47,8 +47,40 @@ function mergeAdjacentSegments(segments: AiInlineDiffSegment[]): AiInlineDiffSeg
   return out
 }
 
+const MAX_CHAR_INLINE_DIFF_LEN = 12_000
+const MAX_LINE_DIFF_EDIT_LENGTH = 1_200
+const MAX_LINE_DIFF_TIMEOUT_MS = 60
+
+function computePrefixSuffixLineChanges(
+  normOrig: string,
+  normNext: string
+): Array<{ added?: boolean; removed?: boolean; value: string }> {
+  const oldLines = normOrig ? normOrig.split('\n') : []
+  const newLines = normNext ? normNext.split('\n') : []
+  const minLen = Math.min(oldLines.length, newLines.length)
+  let prefix = 0
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++
+  let suffix = 0
+  while (
+    suffix < minLen - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++
+  }
+  const out: Array<{ added?: boolean; removed?: boolean; value: string }> = []
+  if (prefix > 0) out.push({ value: oldLines.slice(0, prefix).join('\n') + '\n' })
+  const oldMid = oldLines.slice(prefix, oldLines.length - suffix)
+  const newMid = newLines.slice(prefix, newLines.length - suffix)
+  if (oldMid.length > 0) out.push({ removed: true, value: oldMid.join('\n') + '\n' })
+  if (newMid.length > 0) out.push({ added: true, value: newMid.join('\n') + '\n' })
+  if (suffix > 0) out.push({ value: oldLines.slice(oldLines.length - suffix).join('\n') })
+  return out
+}
+
 /**
  * Computes a CJK-aware inline diff between original selected text and AI suggestion.
+ * Automatically switches to bounded line-level diff on huge inputs (> 12,000 chars)
+ * so 100k-char documents never freeze inside O(N*D) token-array Myers diff.
  */
 export function computeAiInlineDiff(original: string, suggested: string): AiInlineDiffResult {
   const normOrig = (original || '').replace(/\r\n?/g, '\n')
@@ -64,9 +96,57 @@ export function computeAiInlineDiff(original: string, suggested: string): AiInli
     }
   }
 
+  if (normOrig.length + normNext.length > MAX_CHAR_INLINE_DIFF_LEN) {
+    const lineChanges =
+      diffLines(normOrig, normNext, {
+        maxEditLength: MAX_LINE_DIFF_EDIT_LENGTH,
+        timeout: MAX_LINE_DIFF_TIMEOUT_MS
+      }) ??
+      computePrefixSuffixLineChanges(normOrig, normNext)
+    const segments: AiInlineDiffSegment[] = []
+    let addedChars = 0
+    let removedChars = 0
+    let unchangedChars = 0
+    for (const part of lineChanges) {
+      if (!part.value) continue
+      if (part.added) {
+        segments.push({ kind: 'added', text: part.value })
+        addedChars += part.value.length
+      } else if (part.removed) {
+        segments.push({ kind: 'removed', text: part.value })
+        removedChars += part.value.length
+      } else {
+        segments.push({ kind: 'same', text: part.value })
+        unchangedChars += part.value.length
+      }
+    }
+    return {
+      segments: mergeAdjacentSegments(segments),
+      addedChars,
+      removedChars,
+      unchangedChars,
+      hasChanges: addedChars > 0 || removedChars > 0
+    }
+  }
+
   const origTokens = tokenizeForAiDiff(normOrig)
   const nextTokens = tokenizeForAiDiff(normNext)
-  const rawChanges = diffArrays(origTokens, nextTokens)
+  const rawChanges = diffArrays(origTokens, nextTokens, {
+    maxEditLength: MAX_LINE_DIFF_EDIT_LENGTH,
+    timeout: MAX_LINE_DIFF_TIMEOUT_MS
+  })
+  if (!rawChanges) {
+    return {
+      segments: mergeAdjacentSegments([
+        { kind: 'removed', text: normOrig },
+        { kind: 'added', text: normNext }
+      ]),
+      addedChars: normNext.length,
+      removedChars: normOrig.length,
+      unchangedChars: 0,
+      hasChanges: true
+    }
+  }
 
   const segments: AiInlineDiffSegment[] = []
   let addedChars = 0
@@ -112,7 +192,12 @@ function splitDiffChunkLines(value: string): string[] {
 export function computeAiSideBySideDiff(original: string, suggested: string): AiSideBySideDiffRow[] {
   const normOrig = (original || '').replace(/\r\n?/g, '\n')
   const normNext = (suggested || '').replace(/\r\n?/g, '\n')
-  const changes = diffLines(normOrig, normNext)
+  const changes =
+    diffLines(normOrig, normNext, {
+      maxEditLength: MAX_LINE_DIFF_EDIT_LENGTH,
+      timeout: MAX_LINE_DIFF_TIMEOUT_MS
+    }) ??
+    computePrefixSuffixLineChanges(normOrig, normNext)
 
   const rows: AiSideBySideDiffRow[] = []
   let leftLine = 1

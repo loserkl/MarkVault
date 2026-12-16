@@ -149,8 +149,11 @@ export interface FindPluginState {
   caseSensitive: boolean
   activeIndex: number
   matches: Array<{ from: number; to: number }>
+  truncated: boolean
   decorations: DecorationSet
 }
+
+export const MAX_FIND_MATCHES = 10_000
 
 export const findHighlightPluginKey = new PluginKey<FindPluginState>('mvFindHighlight')
 
@@ -167,17 +170,24 @@ function computeFindState(
       caseSensitive,
       activeIndex: 0,
       matches: [],
+      truncated: false,
       decorations: DecorationSet.empty
     }
   }
   const needle = caseSensitive ? q : q.toLowerCase()
   const matches: Array<{ from: number; to: number }> = []
+  let truncated = false
 
   doc.descendants((node, pos) => {
+    if (truncated) return false
     if (!node.isText || !node.text) return true
     const hay = caseSensitive ? node.text : node.text.toLowerCase()
     let idx = hay.indexOf(needle)
     while (idx !== -1) {
+      if (matches.length >= MAX_FIND_MATCHES) {
+        truncated = true
+        return false
+      }
       matches.push({ from: pos + idx, to: pos + idx + needle.length })
       idx = hay.indexOf(needle, idx + Math.max(1, needle.length))
     }
@@ -209,6 +219,7 @@ function computeFindState(
     caseSensitive,
     activeIndex,
     matches,
+    truncated,
     decorations: DecorationSet.create(doc, decos)
   }
 }
@@ -225,6 +236,7 @@ export const FindHighlightExtension = Extension.create({
             caseSensitive: false,
             activeIndex: 0,
             matches: [],
+            truncated: false,
             decorations: DecorationSet.empty
           }),
           apply: (tr, prev, _oldState, newState) => {

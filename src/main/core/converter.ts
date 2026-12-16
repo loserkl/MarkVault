@@ -3123,7 +3123,10 @@ export async function importExcelOrCsvFiles(
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let skippedDuplicates = 0
-  const MAX_ROWS_PER_SHEET = 2000
+  const MAX_ROWS_PER_SHEET = 10_000
+  const RICH_TABLE_MAX_ROWS = 120
+  const RICH_TABLE_MAX_COLS = 30
+  const RICH_TABLE_MAX_CELLS = 1_500
   const total = filePaths.length
   const maybeYield = createYieldClock()
 
@@ -3167,23 +3170,65 @@ export async function importExcelOrCsvFiles(
 
         const truncated = rawRows.length > MAX_ROWS_PER_SHEET
         const rows = rawRows.slice(0, MAX_ROWS_PER_SHEET)
-        const colCount = Math.max(
-          1,
-          ...rows.map((r) => (Array.isArray(r) ? r.length : 0))
-        )
-
-        const formatRow = (row: unknown[]) => {
-          const cells: string[] = []
-          for (let c = 0; c < colCount; c++) {
-            cells.push(escapeMdTableCell(row[c]))
-          }
-          return `| ${cells.join(' | ')} |`
+        let colCount = 1
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r]
+          if (Array.isArray(row) && row.length > colCount) colCount = row.length
         }
 
-        sections.push(formatRow(rows[0] || []))
-        sections.push(`| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`)
-        for (let r = 1; r < rows.length; r++) {
-          sections.push(formatRow(rows[r] || []))
+        const totalCells = rows.length * colCount
+        const useSafeCodeBlock =
+          rows.length > RICH_TABLE_MAX_ROWS ||
+          colCount > RICH_TABLE_MAX_COLS ||
+          totalCells > RICH_TABLE_MAX_CELLS
+
+        if (useSafeCodeBlock) {
+          const tsvLines: string[] = new Array(rows.length)
+          let maxBackticks = 2
+          for (let r = 0; r < rows.length; r++) {
+            const row = Array.isArray(rows[r]) ? rows[r] : []
+            const cells: string[] = new Array(colCount)
+            for (let c = 0; c < colCount; c++) {
+              const rawCell = row[c]
+              const str =
+                rawCell === null || rawCell === undefined
+                  ? ''
+                  : String(rawCell).replace(/\r\n?|\n|\t/g, ' ')
+              cells[c] = str
+            }
+            const line = cells.join('\t')
+            if (line.includes('```')) {
+              const ticks = line.match(/`{3,}/g)
+              if (ticks) {
+                for (const t of ticks) {
+                  if (t.length > maxBackticks) maxBackticks = t.length
+                }
+              }
+            }
+            tsvLines[r] = line
+          }
+          const fence = '`'.repeat(maxBackticks + 1)
+          sections.push(
+            `> 共 ${rows.length.toLocaleString('zh-CN')} 行 × ${colCount} 列（数据较大，已以代码块格式保存以防编辑器卡顿）`,
+            '',
+            `${fence}text`,
+            tsvLines.join('\n'),
+            fence
+          )
+        } else {
+          const formatRow = (row: unknown[]) => {
+            const cells: string[] = []
+            for (let c = 0; c < colCount; c++) {
+              cells.push(escapeMdTableCell(row[c]))
+            }
+            return `| ${cells.join(' | ')} |`
+          }
+
+          sections.push(formatRow(rows[0] || []))
+          sections.push(`| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`)
+          for (let r = 1; r < rows.length; r++) {
+            sections.push(formatRow(rows[r] || []))
+          }
         }
         if (truncated) {
           sections.push(

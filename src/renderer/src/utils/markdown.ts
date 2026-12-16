@@ -882,7 +882,10 @@ export function renderMarkdownChunksWithToc(
     }
   }
 
-  const rawChunks = splitMarkdownIntoSafeChunks(raw, isStreaming ? STREAMING_SECTION_TARGET_CHARS : 0)
+  // Even headingless 100k-char prose documents split cleanly on blank lines (~6 KB chunks)
+  // so editing paragraph #500 only recompiles and patches ONE 6 KB PreviewChunk!
+  const targetChunkChars = isStreaming ? STREAMING_SECTION_TARGET_CHARS : 6_000
+  const rawChunks = splitMarkdownIntoSafeChunks(raw, targetChunkChars)
   if (rawChunks.length <= 1) {
     const single = renderMarkdownWithToc(raw, { cacheable })
     return {

@@ -1,5 +1,5 @@
 import { PAGE_GUIDES } from '../data/pageGuides'
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { History, RotateCcw, Save, Clock, FileText, CheckCircle2 } from 'lucide-react'
 import type { NoteVersion } from '@shared/types'
 import { computeVersionDiff } from '@shared/versionDiff'
@@ -142,11 +142,21 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
       : selectedMeta?.contentMd
   const canDiff = currentContentMd !== undefined
   const activeMode: 'diff' | 'snapshot' = canDiff ? viewMode : 'snapshot'
+  const deferredSelectedMd = useDeferredValue(selectedContentMd)
+  const deferredCurrentMd = useDeferredValue(currentContentMd)
+  const isLargeVersion = (selectedContentMd?.length ?? 0) + (currentContentMd?.length ?? 0) > 40_000
+  const diffOldMd = isLargeVersion ? deferredSelectedMd : selectedContentMd
+  const diffNewMd = isLargeVersion ? deferredCurrentMd : currentContentMd
 
   const diffResult = useMemo(() => {
-    if (!selected || selectedContentMd === undefined || !canDiff || activeMode !== 'diff') return null
-    return computeVersionDiff(selectedContentMd, currentContentMd || '')
-  }, [selected, selectedContentMd, canDiff, activeMode, currentContentMd])
+    if (!selected || diffOldMd === undefined || !canDiff || activeMode !== 'diff') return null
+    return computeVersionDiff(diffOldMd, diffNewMd || '')
+  }, [selected, diffOldMd, canDiff, activeMode, diffNewMd])
+
+  const snapshotLines = useMemo(() => {
+    if (activeMode !== 'snapshot' || !selectedContentMd) return []
+    return selectedContentMd.split('\n')
+  }, [activeMode, selectedContentMd])
 
   const handleSaveManual = async () => {
     if (!noteId || snapshotting || restoring) return
@@ -404,8 +414,21 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                 ) : (
                   <div className="p-5">
                     <pre className="text-footnote font-mono leading-relaxed text-primary whitespace-pre-wrap break-words select-text">
-                      {selectedContentMd || '（空白内容）'}
+                      {snapshotLines.length > 0
+                        ? snapshotLines.slice(0, diffRenderLimit).join('\n')
+                        : '（空白内容）'}
                     </pre>
+                    {snapshotLines.length > diffRenderLimit && (
+                      <div className="pt-4 flex justify-center">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setDiffRenderLimit((n) => n + DIFF_PAGE_SIZE)}
+                        >
+                          加载更多原文（已显示 {diffRenderLimit.toLocaleString('zh-CN')} / {snapshotLines.length.toLocaleString('zh-CN')} 行）
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

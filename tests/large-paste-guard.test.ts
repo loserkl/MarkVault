@@ -26,7 +26,10 @@ import {
   MAX_LOCAL_DRAFT_CHARS,
   type StorageLike
 } from '../src/renderer/src/utils/autosaveDraftStore'
-import { renderMarkdownWithToc } from '../src/renderer/src/utils/markdown'
+import { renderMarkdownChunksWithToc, renderMarkdownWithToc } from '../src/renderer/src/utils/markdown'
+import { computeVersionDiff } from '../src/shared/versionDiff'
+import { computeAiInlineDiff, computeAiSideBySideDiff } from '../src/shared/aiTextDiff'
+import { findMarkdownHeadingFoldRange } from '../src/renderer/src/utils/headingFold'
 
 function buildTsvRows(rowCount: number, colCount: number): string {
   const header = Array.from({ length: colCount }, (_, c) => `col_${c + 1}`).join('\t')
@@ -407,5 +410,103 @@ describe('JSON paste freeze protection & 100k-char optimizations', () => {
     expect(res.summary.length).toBe(180)
     expect(res.summary).not.toContain('##')
     expect(elapsed).toBeLessThan(30)
+  })
+})
+
+describe('bulk-data safeguards across diff, preview chunks, and folding', () => {
+  it('computeVersionDiff & computeAiSideBySideDiff handle completely different 10,000-line docs without Myers stall', () => {
+    const oldLines = Array.from({ length: 10_000 }, (_, i) => `old_line_${i}_payload_data`).join('\n')
+    const newLines = Array.from({ length: 10_000 }, (_, i) => `new_line_${i}_changed_item`).join('\n')
+
+    const t0 = performance.now()
+    const vDiff = computeVersionDiff(oldLines, newLines)
+    const vElapsed = performance.now() - t0
+    expect(vDiff.hasChanges).toBe(true)
+    expect(vDiff.removedLines).toBe(10_000)
+    expect(vDiff.addedLines).toBe(10_000)
+    expect(vElapsed).toBeLessThan(250)
+
+    const t1 = performance.now()
+    const sideRows = computeAiSideBySideDiff(oldLines, newLines)
+    const sElapsed = performance.now() - t1
+    expect(sideRows.length).toBe(10_000)
+    expect(sElapsed).toBeLessThan(250)
+  })
+
+  it('computeAiInlineDiff switches to bounded line diff on 100k-char documents without freezing', () => {
+    const base = Array.from({ length: 1_500 }, (_, i) => `第${i}段：这是一段用于 AI 对比性能验证的中文正文内容。`).join('\n')
+    const edited = base.replace('第750段：这是一段', '第750段：这是修改后的一段')
+    expect(base.length).toBeGreaterThan(40_000)
+
+    const t0 = performance.now()
+    const diff = computeAiInlineDiff(base, edited)
+    const elapsed = performance.now() - t0
+    expect(diff.hasChanges).toBe(true)
+    expect(diff.addedChars).toBeGreaterThan(0)
+    expect(diff.removedChars).toBeGreaterThan(0)
+    expect(elapsed).toBeLessThan(150)
+  })
+
+  it('renderMarkdownChunksWithToc splits 100k-char headingless prose into cached chunks for fast incremental edits', () => {
+    const para =
+      '这是一段没有任何标题标记的纯正文长文档段落，用于验证无标题十万字笔记在分屏与阅读模式下的增量分块缓存性能。'
+    const doc100k = Array.from({ length: 2_000 }, (_, i) => `${para}（${i + 1}）`).join('\n\n')
+    expect(doc100k.length).toBeGreaterThan(100_000)
+
+    const cold = renderMarkdownChunksWithToc(doc100k)
+    expect(cold.chunks.length).toBeGreaterThan(10)
+
+    const edited = doc100k.replace('（1000）', '（1000-已改）')
+    const t0 = performance.now()
+    const warm = renderMarkdownChunksWithToc(edited)
+    const elapsed = performance.now() - t0
+    expect(warm.chunks.length).toBe(cold.chunks.length)
+    expect(elapsed).toBeLessThan(120)
+  })
+
+  it('findMarkdownHeadingFoldRange indexes 10,000-line docs via WeakMap and ignores fenced # comments', () => {
+    const lines: string[] = []
+    const headingLines: number[] = []
+    for (let s = 0; s < 50; s++) {
+      headingLines.push(lines.length + 1)
+      lines.push(`## Section ${s + 1}`)
+      lines.push('```bash')
+      lines.push('# comment inside code fence should not terminate section')
+      lines.push('```')
+      for (let k = 0; k < 196; k++) lines.push(`body line ${s}-${k}`)
+    }
+    const lineOffsets: number[] = []
+    let off = 0
+    for (const l of lines) {
+      lineOffsets.push(off)
+      off += l.length + 1
+    }
+    const doc = {
+      lines: lines.length,
+      line(n: number) {
+        const text = lines[n - 1]
+        const from = lineOffsets[n - 1]
+        return { number: n, from, to: from + text.length, text }
+      },
+      lineAt(pos: number) {
+        let lo = 0
+        let hi = lineOffsets.length - 1
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >>> 1
+          if (lineOffsets[mid] <= pos) lo = mid
+          else hi = mid - 1
+        }
+        return this.line(lo + 1)
+      }
+    }
+
+    const t0 = performance.now()
+    for (const hLine of headingLines) {
+      const range = findMarkdownHeadingFoldRange(doc, hLine)
+      expect(range).not.toBeNull()
+    }
+    // Line 3 is `# comment` inside fenced bash block -> must NOT be foldable
+    expect(findMarkdownHeadingFoldRange(doc, 3)).toBeNull()
+    expect(performance.now() - t0).toBeLessThan(100)
   })
 })

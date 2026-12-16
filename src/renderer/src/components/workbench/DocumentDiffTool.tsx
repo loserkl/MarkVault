@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { useStoredBool, useStoredChoice } from '../../utils/prefs'
 import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from 'diff'
@@ -70,6 +70,59 @@ const SAMPLE_NEW_DOC = `# MarkVault 同步架构方案（v2）
 
 type PairedRow = PairedDiffRow
 
+const MAX_DIFF_EDIT_LENGTH = 1_200
+const MAX_DIFF_TIMEOUT_MS = 60
+const DIFF_RENDER_PAGE_SIZE = 400
+const MAX_INLINE_WORD_DIFF_ROWS = 600
+
+function buildPrefixSuffixPairedRows(leftSrc: string, rightSrc: string): PairedRow[] {
+  const oldLines = leftSrc ? leftSrc.split('\n') : []
+  const newLines = rightSrc ? rightSrc.split('\n') : []
+  const minLen = Math.min(oldLines.length, newLines.length)
+
+  let prefix = 0
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix++
+
+  let suffix = 0
+  while (
+    suffix < minLen - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++
+  }
+
+  const rows: PairedRow[] = []
+  let leftNo = 1
+  let rightNo = 1
+  let id = 0
+
+  for (let i = 0; i < prefix; i++) {
+    rows.push({ id: id++, kind: 'same', leftNo: leftNo++, rightNo: rightNo++, leftText: oldLines[i], rightText: newLines[i] })
+  }
+
+  const oldMid = oldLines.slice(prefix, oldLines.length - suffix)
+  const newMid = newLines.slice(prefix, newLines.length - suffix)
+  const maxMid = Math.max(oldMid.length, newMid.length)
+  for (let j = 0; j < maxMid; j++) {
+    const l = oldMid[j]
+    const r = newMid[j]
+    if (l !== undefined && r !== undefined) {
+      rows.push({ id: id++, kind: 'modified', leftNo: leftNo++, rightNo: rightNo++, leftText: l, rightText: r })
+    } else if (l !== undefined) {
+      rows.push({ id: id++, kind: 'removed', leftNo: leftNo++, leftText: l, rightText: '' })
+    } else if (r !== undefined) {
+      rows.push({ id: id++, kind: 'added', rightNo: rightNo++, leftText: '', rightText: r })
+    }
+  }
+
+  for (let i = oldLines.length - suffix; i < oldLines.length; i++) {
+    const rLine = newLines[newLines.length - suffix + (i - (oldLines.length - suffix))]
+    rows.push({ id: id++, kind: 'same', leftNo: leftNo++, rightNo: rightNo++, leftText: oldLines[i], rightText: rLine })
+  }
+
+  return rows
+}
+
 function buildPairedRows(
   oldText: string,
   newText: string,
@@ -83,6 +136,8 @@ function buildPairedRows(
   const leftSrc = prep(oldText)
   const rightSrc = prep(newText)
   const chunks = diffLines(leftSrc, rightSrc, {
+    maxEditLength: MAX_DIFF_EDIT_LENGTH,
+    timeout: MAX_DIFF_TIMEOUT_MS,
     ignoreWhitespace: opts.ignoreWhitespace,
     ignoreNewlineAtEof: true,
     ...(opts.ignoreCase
@@ -92,6 +147,9 @@ function buildPairedRows(
         }
       : {})
   })
+  if (!chunks) {
+    return buildPrefixSuffixPairedRows(leftSrc, rightSrc)
+  }
 
   const rows: PairedRow[] = []
   let leftNo = 1
@@ -143,31 +201,40 @@ function buildPairedRows(
   return rows
 }
 
-function renderInlineWordDiff(left: string, right: string, side: 'left' | 'right'): React.ReactNode {
-  if (left.length + right.length > 2000) return side === 'left' ? left : right
+function renderInlineWordDiffPair(
+  left: string,
+  right: string,
+  allowWordDiff: boolean
+): { leftNode: React.ReactNode; rightNode: React.ReactNode } {
+  if (!allowWordDiff || left.length + right.length > 1200) {
+    return { leftNode: left || ' ', rightNode: right || ' ' }
+  }
   const parts = diffWordsWithSpace(left, right)
-  return parts.map((part, idx) => {
-    if (side === 'left') {
-      if (part.added) return null
-      if (part.removed) {
-        return (
-          <mark key={idx} className="bg-danger/25 text-danger rounded-sm px-0.5">
-            {part.value}
-          </mark>
-        )
-      }
-      return <span key={idx}>{part.value}</span>
-    }
-    if (part.removed) return null
+  const leftNodes: React.ReactNode[] = []
+  const rightNodes: React.ReactNode[] = []
+  for (let idx = 0; idx < parts.length; idx++) {
+    const part = parts[idx]
     if (part.added) {
-      return (
+      rightNodes.push(
         <mark key={idx} className="bg-success/25 text-success rounded-sm px-0.5">
           {part.value}
         </mark>
       )
+    } else if (part.removed) {
+      leftNodes.push(
+        <mark key={idx} className="bg-danger/25 text-danger rounded-sm px-0.5">
+          {part.value}
+        </mark>
+      )
+    } else {
+      leftNodes.push(<span key={idx}>{part.value}</span>)
+      rightNodes.push(<span key={idx}>{part.value}</span>)
     }
-    return <span key={idx}>{part.value}</span>
-  })
+  }
+  return {
+    leftNode: leftNodes.length > 0 ? leftNodes : ' ',
+    rightNode: rightNodes.length > 0 ? rightNodes : ' '
+  }
 }
 
 export default function DocumentDiffTool(tool: WorkbenchToolProps) {
@@ -198,6 +265,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const [exportMode, setExportMode] = useState<'patch' | 'markdown'>('patch')
   const [hunkCursor, setHunkCursor] = useState(-1)
   const [selectedHunkIds, setSelectedHunkIds] = useState<Set<number>>(() => new Set())
+  const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_RENDER_PAGE_SIZE)
   const [sendingToAi, setSendingToAi] = useState(false)
   const [error, setError] = useState('')
 
@@ -263,10 +331,27 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     void applyHandoffFiles(incoming.files, incoming.sourcePluginId)
   }, [applyHandoffFiles, tool])
 
+  const deferredOldText = useDeferredValue(oldText)
+  const deferredNewText = useDeferredValue(newText)
+  const deferredSearchQuery = useDeferredValue(searchQuery)
+  const isLargeDiffInput = oldText.length + newText.length > 40_000
+  const effectiveOldText = isLargeDiffInput ? deferredOldText : oldText
+  const effectiveNewText = isLargeDiffInput ? deferredNewText : newText
+  const effectiveSearchQuery = isLargeDiffInput ? deferredSearchQuery : searchQuery
+
   const pairedRows = useMemo(
-    () => buildPairedRows(oldText, newText, { ignoreWhitespace, ignoreCase, ignoreBlankLines }),
-    [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines]
+    () => buildPairedRows(effectiveOldText, effectiveNewText, { ignoreWhitespace, ignoreCase, ignoreBlankLines }),
+    [effectiveOldText, effectiveNewText, ignoreWhitespace, ignoreCase, ignoreBlankLines]
   )
+
+  const modifiedRowCount = useMemo(() => {
+    let count = 0
+    for (const r of pairedRows) {
+      if (r.kind === 'modified') count++
+    }
+    return count
+  }, [pairedRows])
+  const allowInlineWordDiff = modifiedRowCount <= MAX_INLINE_WORD_DIFF_ROWS
 
   const diffHunks = useMemo(() => extractDiffHunks(pairedRows, 1), [pairedRows])
   const hunkByStartRow = useMemo(() => {
@@ -304,7 +389,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     | { type: 'gap'; gapId: number; count: number; from: number; to: number }
 
   const visibleItems = useMemo<VisibleItem[]>(() => {
-    const q = searchQuery.trim().toLowerCase()
+    const q = effectiveSearchQuery.trim().toLowerCase()
     const matchesSearch = (r: PairedRow) =>
       !q || r.leftText.toLowerCase().includes(q) || r.rightText.toLowerCase().includes(q)
 
@@ -342,7 +427,12 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       }
     }
     return out
-  }, [pairedRows, collapseUnchanged, expandedGaps, searchQuery])
+  }, [pairedRows, collapseUnchanged, expandedGaps, effectiveSearchQuery])
+
+  const renderedVisibleItems = useMemo(
+    () => visibleItems.slice(0, diffRenderLimit),
+    [visibleItems, diffRenderLimit]
+  )
 
   // Compute hunk start row indices aligned with currently visible rows
   const hunkStarts = useMemo(() => {
@@ -364,6 +454,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     setHunkCursor(-1)
     setExpandedGaps(new Set())
     setSelectedHunkIds(new Set())
+    setDiffRenderLimit(DIFF_RENDER_PAGE_SIZE)
   }, [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines, searchQuery])
 
   const toggleHunkSelection = useCallback((hunkId: number) => {
@@ -441,14 +532,44 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
         : (hunkCursor + delta + hunkStarts.length) % hunkStarts.length
     setHunkCursor(nextIdx)
     const rowIndex = hunkStarts[nextIdx]
-    const el = diffScrollRef.current?.querySelector(`[data-diff-idx="${rowIndex}"]`) as HTMLElement | null
-    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const visiblePos = visibleItems.findIndex((it) => it.type === 'row' && it.index === rowIndex)
+    const scrollToTarget = () => {
+      const el = diffScrollRef.current?.querySelector(`[data-diff-idx="${rowIndex}"]`) as HTMLElement | null
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+    if (visiblePos >= diffRenderLimit) {
+      setDiffRenderLimit(visiblePos + DIFF_RENDER_PAGE_SIZE)
+      requestAnimationFrame(scrollToTarget)
+    } else {
+      scrollToTarget()
+    }
   }
 
   const exportText = useMemo(() => {
-    if (!oldText && !newText) return ''
+    if (!effectiveOldText && !effectiveNewText) return ''
+    const buildFastUnifiedPatch = () => {
+      const out = [`--- ${oldName}`, `+++ ${newName}`]
+      for (const r of pairedRows) {
+        if (r.kind === 'same') out.push(` ${r.leftText}`)
+        else if (r.kind === 'removed') out.push(`-${r.leftText}`)
+        else if (r.kind === 'added') out.push(`+${r.rightText}`)
+        else {
+          out.push(`-${r.leftText}`)
+          out.push(`+${r.rightText}`)
+        }
+      }
+      return out.join('\n')
+    }
+    const patchBody =
+      effectiveOldText.length + effectiveNewText.length > 80_000
+        ? buildFastUnifiedPatch()
+        : createTwoFilesPatch(oldName, newName, effectiveOldText, effectiveNewText, '', '', {
+            context: exportMode === 'patch' ? 3 : 2,
+            maxEditLength: MAX_DIFF_EDIT_LENGTH,
+            timeout: MAX_DIFF_TIMEOUT_MS
+          }) || buildFastUnifiedPatch()
     if (exportMode === 'patch') {
-      return createTwoFilesPatch(oldName, newName, oldText, newText, '', '', { context: 3 })
+      return patchBody
     }
     const lines = [
       `## 文档对比摘要（${oldName} → ${newName}）`,
@@ -456,11 +577,11 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       `- 相似度：**${stats.similarity}%** · 新增 **+${stats.added}** 行 · 删除 **-${stats.removed}** 行 · 变更块 **${hunkStarts.length}** 处`,
       '',
       '```diff',
-      createTwoFilesPatch(oldName, newName, oldText, newText, '', '', { context: 2 }).trim(),
+      patchBody.trim(),
       '```'
     ]
     return lines.join('\n')
-  }, [oldName, newName, oldText, newText, exportMode, stats, hunkStarts.length])
+  }, [oldName, newName, effectiveOldText, effectiveNewText, exportMode, stats, hunkStarts.length, pairedRows])
 
   const loadDocFile = async (side: 'old' | 'new', file: File) => {
     setError('')
@@ -970,7 +1091,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               <div className="px-3 py-1.5 border-r border-separator truncate">原文档 · {oldName}</div>
               <div className="px-3 py-1.5 truncate">新文档 · {newName}</div>
             </div>
-            {visibleItems.map((item) => {
+            {renderedVisibleItems.map((item) => {
               if (item.type === 'gap') {
                 return (
                   <button
@@ -990,6 +1111,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 row.kind === 'removed' || row.kind === 'modified' ? 'bg-danger-soft/50' : ''
               const rightBg =
                 row.kind === 'added' || row.kind === 'modified' ? 'bg-success-soft/50' : ''
+              const wordPair =
+                row.kind === 'modified'
+                  ? renderInlineWordDiffPair(row.leftText, row.rightText, allowInlineWordDiff)
+                  : null
               return (
                 <React.Fragment key={row.id}>
                   {startHunk && (
@@ -1044,9 +1169,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         {row.kind === 'removed' || row.kind === 'modified' ? '-' : ''}
                       </span>
                       <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
-                        {row.kind === 'modified'
-                          ? renderInlineWordDiff(row.leftText, row.rightText, 'left')
-                          : row.leftText || ' '}
+                        {wordPair ? wordPair.leftNode : row.leftText || ' '}
                       </span>
                     </div>
                     <div className={`flex items-start ${rightBg}`}>
@@ -1057,19 +1180,28 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         {row.kind === 'added' || row.kind === 'modified' ? '+' : ''}
                       </span>
                       <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
-                        {row.kind === 'modified'
-                          ? renderInlineWordDiff(row.leftText, row.rightText, 'right')
-                          : row.rightText || ' '}
+                        {wordPair ? wordPair.rightNode : row.rightText || ' '}
                       </span>
                     </div>
                   </div>
                 </React.Fragment>
               )
             })}
+            {visibleItems.length > diffRenderLimit && (
+              <div className="px-4 py-3 flex justify-center border-t border-separator/50 font-sans">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDiffRenderLimit((n) => n + DIFF_RENDER_PAGE_SIZE)}
+                >
+                  加载更多差异行（已显示 {diffRenderLimit.toLocaleString('zh-CN')} / {visibleItems.length.toLocaleString('zh-CN')} 行）
+                </Button>
+              </div>
+            )}
           </div>
         ) : (
           <div>
-            {visibleItems.map((item) => {
+            {renderedVisibleItems.map((item) => {
               if (item.type === 'gap') {
                 return (
                   <button
@@ -1126,6 +1258,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 </div>
               ) : null
               if (row.kind === 'modified') {
+                const wordPair = renderInlineWordDiffPair(row.leftText, row.rightText, allowInlineWordDiff)
                 return (
                   <React.Fragment key={row.id}>
                     {hunkHeaderEl}
@@ -1136,7 +1269,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                       <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/40 select-none" />
                       <span className="w-4 shrink-0 text-danger select-none">-</span>
                       <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
-                        {renderInlineWordDiff(row.leftText, row.rightText, 'left')}
+                        {wordPair.leftNode}
                       </span>
                     </div>
                     <div className="flex items-start bg-success-soft/50 px-2">
@@ -1146,7 +1279,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                       </span>
                       <span className="w-4 shrink-0 text-success select-none">+</span>
                       <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
-                        {renderInlineWordDiff(row.leftText, row.rightText, 'right')}
+                        {wordPair.rightNode}
                       </span>
                     </div>
                   </React.Fragment>
@@ -1182,6 +1315,17 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 </React.Fragment>
               )
             })}
+            {visibleItems.length > diffRenderLimit && (
+              <div className="px-4 py-3 flex justify-center border-t border-separator/50 font-sans">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDiffRenderLimit((n) => n + DIFF_RENDER_PAGE_SIZE)}
+                >
+                  加载更多差异行（已显示 {diffRenderLimit.toLocaleString('zh-CN')} / {visibleItems.length.toLocaleString('zh-CN')} 行）
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

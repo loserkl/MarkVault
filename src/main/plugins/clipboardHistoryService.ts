@@ -88,6 +88,7 @@ export class ClipboardHistoryService {
   private timer: NodeJS.Timeout | null = null
   private unchangedPollStreak = 0
   private lastTextSnapshot = ''
+  private lastOversizedTextSignature = ''
   private lastFingerprint = ''
   private lastQuickImageSignature = ''
   private lastClipboardEmpty = false
@@ -171,7 +172,7 @@ export class ClipboardHistoryService {
     this.retentionCharsByFingerprint.clear()
     this.lastPersistedImageFingerprints.clear()
     this.suppressFingerprints.clear()
-    this.lastTextSnapshot = this.lastFingerprint = this.lastQuickImageSignature = ''
+    this.lastTextSnapshot = this.lastOversizedTextSignature = this.lastFingerprint = this.lastQuickImageSignature = ''
     this.lastConvertedPng = null
     this.diskBlobStatsCache = null
     this.pendingSyncPromise = null
@@ -1157,6 +1158,12 @@ export class ClipboardHistoryService {
     return hash.digest('hex')
   }
 
+  private oversizedTextSignature(text: string): string {
+    const head = text.slice(0, 256)
+    const tail = text.length > 256 ? text.slice(-256) : ''
+    return `${text.length}:${head}:${tail}`
+  }
+
   private async pollOnce(force: boolean, seed = false): Promise<BackgroundClipboardEntry | null> {
     const { signal } = this.sourceController
     if (this.stopped || this.pauseTimer || (this.seeding && !seed) || (!force && (!this.monitoring || this.writeLockCount > 0))) {
@@ -1165,6 +1172,18 @@ export class ClipboardHistoryService {
     try {
       const text = await clipboard.readText()
       if (signal.aborted) return null
+      // 超大文本（如 10,000 行数据库复制 = 1~10 MB）用 O(1) 头尾签名短路，避免每 350ms 反复拉取系统剪贴板 15MB HTML 造成主进程卡顿
+      if (text && text.length > MAX_TEXT_CHARS) {
+        const sig = this.oversizedTextSignature(text)
+        this.lastClipboardEmpty = false
+        this.lastTextSnapshot = ''
+        if (!force && sig === this.lastOversizedTextSignature) {
+          return null
+        }
+        this.lastOversizedTextSignature = sig
+        return null
+      }
+      this.lastOversizedTextSignature = ''
       if (!force && text && text === this.lastTextSnapshot && !IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
         this.lastClipboardEmpty = false
         return null

@@ -652,6 +652,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     useEffect(() => {
       return () => {
+        if (findDebounceTimerRef.current) {
+          clearTimeout(findDebounceTimerRef.current)
+          findDebounceTimerRef.current = null
+        }
         if (pasteDismissTimerRef.current) {
           clearTimeout(pasteDismissTimerRef.current)
           pasteDismissTimerRef.current = null
@@ -864,11 +868,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const [findQuery, setFindQuery] = useState('')
     const [replaceQuery, setReplaceQuery] = useState('')
     const [findCaseSensitive, setFindCaseSensitive] = useState(false)
-    const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number }>({
+    const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number; truncated?: boolean }>({
       current: 0,
-      total: 0
+      total: 0,
+      truncated: false
     })
     const findInputRef = useRef<HTMLInputElement | null>(null)
+    const findDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const replaceInputRef = useRef<HTMLInputElement | null>(null)
     const findQueryRef = useRef(findQuery)
     findQueryRef.current = findQuery
@@ -1823,8 +1829,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const st = findHighlightPluginKey.getState(editor.state)
           const total = st?.matches.length ?? 0
           const current = total > 0 ? (st?.activeIndex ?? 0) + 1 : 0
+          const truncated = Boolean(st?.truncated)
           setFindMatchInfo((prev) =>
-            prev.current === current && prev.total === total ? prev : { current, total }
+            prev.current === current && prev.total === total && Boolean(prev.truncated) === truncated
+              ? prev
+              : { current, total, truncated }
           )
         }
         if (!transaction.docChanged && !transaction.selectionSet && !transaction.storedMarksSet) {
@@ -1939,12 +1948,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
         if (tablePasteBannerRef.current !== null) setTablePasteBanner(null)
         if (noteChanged) {
+          if (findDebounceTimerRef.current) {
+            clearTimeout(findDebounceTimerRef.current)
+            findDebounceTimerRef.current = null
+          }
           cancelActiveLargePaste(false)
           setFindOpen(false)
           setReplaceOpen(false)
           setFindQuery('')
           setReplaceQuery('')
-          setFindMatchInfo({ current: 0, total: 0 })
+          setFindMatchInfo({ current: 0, total: 0, truncated: false })
           setWikiPromptOpen(false)
           lastActiveHeadingIdxRef.current = -1
         }
@@ -2295,7 +2308,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const state = findHighlightPluginKey.getState(editor.state)
         const total = state?.matches.length ?? 0
         const current = total > 0 ? (state?.activeIndex ?? 0) + 1 : 0
-        setFindMatchInfo({ current, total })
+        setFindMatchInfo({ current, total, truncated: Boolean(state?.truncated) })
 
         if (scrollToMatch && total > 0 && state) {
           const active = state.matches[state.activeIndex]
@@ -2327,7 +2340,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       const active = state.matches[state.activeIndex]
       if (!active) return
       const nextIdx = state.activeIndex
-      const tr = editor.state.tr.insertText(replaceQuery, active.from, active.to)
+      const tr = editor.state.tr
+        .insertText(replaceQuery, active.from, active.to)
+        .setMeta('preventAutolink', true)
       view.dispatch(tr)
       dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current)
     }, [editor, replaceQuery, dispatchFind])
@@ -2338,22 +2353,92 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       const state = findHighlightPluginKey.getState(editor.state)
       if (!state || state.matches.length === 0) return
       const count = state.matches.length
-      const tr = editor.state.tr
-      // Apply back-to-front in a single atomic undoable transaction!
-      for (let i = state.matches.length - 1; i >= 0; i--) {
-        const m = state.matches[i]
-        tr.insertText(replaceQuery, m.from, m.to)
+      const doc = editor.state.doc
+      const tr = editor.state.tr.setMeta('preventAutolink', true)
+
+      // 若同一文本节点内包含多处匹配（例如万行代码块中替换上万处），合并为每节点 1 次 replaceWith，避免生成上万个 ReplaceStep 卡死
+      const perTextNode = new Map<
+        number,
+        { nodeEnd: number; text: string; marks: readonly import('@tiptap/pm/model').Mark[]; matches: Array<{ from: number; to: number }> }
+      >()
+      const fallbackMatches: Array<{ from: number; to: number }> = []
+
+      if (count > 200) {
+        for (const m of state.matches) {
+          const $from = doc.resolve(m.from)
+          const textNode = $from.nodeAfter
+          const nodeStart = m.from - $from.textOffset
+          const nodeEnd = textNode?.isText ? nodeStart + textNode.nodeSize : -1
+          if (textNode?.isText && textNode.text && m.to <= nodeEnd) {
+            let bucket = perTextNode.get(nodeStart)
+            if (!bucket) {
+              bucket = { nodeEnd, text: textNode.text, marks: textNode.marks, matches: [] }
+              perTextNode.set(nodeStart, bucket)
+            }
+            bucket.matches.push(m)
+          } else {
+            fallbackMatches.push(m)
+          }
+        }
+        const ops: Array<{ from: number; to: number; run: () => void }> = []
+        for (const [nodeStart, bucket] of perTextNode) {
+          ops.push({
+            from: nodeStart,
+            to: bucket.nodeEnd,
+            run: () => {
+              const parts: string[] = []
+              let cursor = 0
+              for (const m of bucket.matches) {
+                const relFrom = m.from - nodeStart
+                const relTo = m.to - nodeStart
+                parts.push(bucket.text.slice(cursor, relFrom), replaceQuery)
+                cursor = relTo
+              }
+              parts.push(bucket.text.slice(cursor))
+              const nextText = parts.join('')
+              if (nextText) {
+                tr.replaceWith(nodeStart, bucket.nodeEnd, editor.state.schema.text(nextText, bucket.marks))
+              } else {
+                tr.delete(nodeStart, bucket.nodeEnd)
+              }
+            }
+          })
+        }
+        for (const m of fallbackMatches) {
+          ops.push({
+            from: m.from,
+            to: m.to,
+            run: () => {
+              tr.insertText(replaceQuery, m.from, m.to)
+            }
+          })
+        }
+        ops.sort((a, b) => b.from - a.from)
+        for (const op of ops) op.run()
+      } else {
+        // Apply back-to-front in a single atomic undoable transaction!
+        for (let i = state.matches.length - 1; i >= 0; i--) {
+          const m = state.matches[i]
+          tr.insertText(replaceQuery, m.from, m.to)
+        }
       }
       view.dispatch(tr)
       dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
-      onToastRef.current(`已替换 ${count} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`, 'success')
+      onToastRef.current(
+        `已替换 ${count.toLocaleString('zh-CN')} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`,
+        'success'
+      )
     }, [editor, replaceQuery, dispatchFind])
 
     const closeFind = useCallback(() => {
+      if (findDebounceTimerRef.current) {
+        clearTimeout(findDebounceTimerRef.current)
+        findDebounceTimerRef.current = null
+      }
       setFindOpen(false)
       setReplaceOpen(false)
       setFindQuery('')
-      setFindMatchInfo({ current: 0, total: 0 })
+      setFindMatchInfo({ current: 0, total: 0, truncated: false })
       dispatchFind('', 0, false)
       focusEditorWithoutScroll(editor)
     }, [dispatchFind, editor])
@@ -3708,12 +3793,30 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     onChange={(e) => {
                       const next = e.target.value
                       setFindQuery(next)
-                      dispatchFind(next, 0, true)
+                      if (findDebounceTimerRef.current) {
+                        clearTimeout(findDebounceTimerRef.current)
+                        findDebounceTimerRef.current = null
+                      }
+                      const docSize = editor?.state.doc.content.size ?? 0
+                      if (docSize > 30_000 && next.trim().length > 0) {
+                        findDebounceTimerRef.current = setTimeout(() => {
+                          findDebounceTimerRef.current = null
+                          dispatchFind(next, 0, true)
+                        }, 120)
+                      } else {
+                        dispatchFind(next, 0, true)
+                      }
                     }}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter') {
                         e.preventDefault()
+                        if (findDebounceTimerRef.current) {
+                          clearTimeout(findDebounceTimerRef.current)
+                          findDebounceTimerRef.current = null
+                          dispatchFind(findQuery, 0, true)
+                          return
+                        }
                         if (findMatchInfo.total > 0) {
                           const delta = e.shiftKey ? -1 : 1
                           dispatchFind(findQuery, findMatchInfo.current - 1 + delta, true)
@@ -3746,7 +3849,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   {findQuery.trim() && (
                     <span className="text-caption font-mono text-tertiary tabular-nums px-1">
                       {findMatchInfo.total > 0
-                        ? `${findMatchInfo.current}/${findMatchInfo.total}`
+                        ? `${findMatchInfo.current}/${findMatchInfo.total}${findMatchInfo.truncated ? '+' : ''}`
                         : '0/0'}
                     </span>
                   )}
