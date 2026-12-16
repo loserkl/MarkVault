@@ -54,6 +54,7 @@ export function buildOpenAiChatBody(params: {
   maxTokens?: number
   reasoningEffort?: AiReasoningEffort
   stream: boolean
+  includeUsage?: boolean
   responseFormat?: 'json_object'
   tools?: AiToolDefinition[]
 }): Record<string, unknown> {
@@ -89,6 +90,9 @@ export function buildOpenAiChatBody(params: {
     model: params.model,
     messages: wireMessages,
     stream: params.stream
+  }
+  if (params.stream && params.includeUsage !== false) {
+    body.stream_options = { include_usage: true }
   }
   if (typeof params.temperature === 'number') {
     body.temperature = Math.max(0, Math.min(2, params.temperature))

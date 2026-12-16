@@ -56,6 +56,14 @@ describe('AI Token Estimator & Context Budget', () => {
     const est = estimateCostWithDefaults('gpt-4o-mini', 1_000_000, 500_000)
     expect(est.source).toBe('builtin')
     expect(est.costUsd).toBeCloseTo(0.15 + 0.3, 5)
+
+    // Official model variants, provider prefixes, and swapped Claude version formats
+    expect(resolveModelPricing('openai/gpt-5.4').source).toBe('builtin')
+    expect(resolveModelPricing('openai/gpt-5.4').pricing.inputPerMillion).toBe(2.5)
+    expect(resolveModelPricing('claude-4.5-sonnet').source).toBe('builtin')
+    expect(resolveModelPricing('claude-sonnet-4-6-20260201').source).toBe('builtin')
+    expect(resolveModelPricing('google/gemini-3-pro').source).toBe('builtin')
+    expect(resolveModelPricing('grok-4').source).toBe('builtin')
   })
 
   it('analyzes text breakdown and simulates multi-turn token accumulation', () => {

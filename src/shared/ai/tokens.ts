@@ -99,28 +99,94 @@ export interface AiBuiltinModelPrice extends AiModelPricing {
 }
 
 export const DEFAULT_AI_MODEL_PRICING: Record<string, AiBuiltinModelPrice> = {
+  // OpenAI
+  'gpt-5.4': { inputPerMillion: 2.5, outputPerMillion: 15.0, label: 'GPT-5.4', provider: 'OpenAI' },
+  'gpt-5.3': { inputPerMillion: 1.75, outputPerMillion: 14.0, label: 'GPT-5.3', provider: 'OpenAI' },
+  'gpt-5.2': { inputPerMillion: 1.75, outputPerMillion: 14.0, label: 'GPT-5.2', provider: 'OpenAI' },
+  'gpt-5.1': { inputPerMillion: 1.25, outputPerMillion: 10.0, label: 'GPT-5.1', provider: 'OpenAI' },
+  'gpt-5-pro': { inputPerMillion: 15.0, outputPerMillion: 120.0, label: 'GPT-5 Pro', provider: 'OpenAI' },
+  'gpt-5-mini': { inputPerMillion: 0.25, outputPerMillion: 2.0, label: 'GPT-5 Mini', provider: 'OpenAI' },
+  'gpt-5-nano': { inputPerMillion: 0.05, outputPerMillion: 0.4, label: 'GPT-5 Nano', provider: 'OpenAI' },
   'gpt-5': { inputPerMillion: 1.25, outputPerMillion: 10.0, label: 'GPT-5', provider: 'OpenAI' },
-  'gpt-4.1': { inputPerMillion: 2.0, outputPerMillion: 8.0, label: 'GPT-4.1', provider: 'OpenAI' },
   'gpt-4.1-mini': { inputPerMillion: 0.4, outputPerMillion: 1.6, label: 'GPT-4.1 Mini', provider: 'OpenAI' },
-  'gpt-4o': { inputPerMillion: 2.5, outputPerMillion: 10.0, label: 'GPT-4o', provider: 'OpenAI' },
+  'gpt-4.1-nano': { inputPerMillion: 0.1, outputPerMillion: 0.4, label: 'GPT-4.1 Nano', provider: 'OpenAI' },
+  'gpt-4.1': { inputPerMillion: 2.0, outputPerMillion: 8.0, label: 'GPT-4.1', provider: 'OpenAI' },
   'gpt-4o-mini': { inputPerMillion: 0.15, outputPerMillion: 0.6, label: 'GPT-4o Mini', provider: 'OpenAI' },
-  o3: { inputPerMillion: 2.0, outputPerMillion: 8.0, label: 'o3 推理', provider: 'OpenAI' },
+  'gpt-4o': { inputPerMillion: 2.5, outputPerMillion: 10.0, label: 'GPT-4o', provider: 'OpenAI' },
+  'o3-mini': { inputPerMillion: 1.1, outputPerMillion: 4.4, label: 'o3-mini', provider: 'OpenAI' },
+  o3: { inputPerMillion: 2.0, outputPerMillion: 8.0, label: 'o3', provider: 'OpenAI' },
   'o4-mini': { inputPerMillion: 1.1, outputPerMillion: 4.4, label: 'o4-mini', provider: 'OpenAI' },
+  o1: { inputPerMillion: 15.0, outputPerMillion: 60.0, label: 'o1', provider: 'OpenAI' },
+
+  // Anthropic
+  'claude-opus-4-6': { inputPerMillion: 5.0, outputPerMillion: 25.0, label: 'Claude Opus 4.6', provider: 'Anthropic' },
+  'claude-opus-4-5': { inputPerMillion: 5.0, outputPerMillion: 25.0, label: 'Claude Opus 4.5', provider: 'Anthropic' },
   'claude-opus-4': { inputPerMillion: 15.0, outputPerMillion: 75.0, label: 'Claude Opus 4', provider: 'Anthropic' },
+  'claude-sonnet-4-6': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Claude Sonnet 4.6', provider: 'Anthropic' },
+  'claude-sonnet-4-5': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Claude Sonnet 4.5', provider: 'Anthropic' },
   'claude-sonnet-4': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Claude Sonnet 4', provider: 'Anthropic' },
-  'claude-3-5-haiku': { inputPerMillion: 0.8, outputPerMillion: 4.0, label: 'Claude Haiku 3.5', provider: 'Anthropic' },
-  'deepseek-chat': { inputPerMillion: 0.27, outputPerMillion: 1.1, label: 'DeepSeek V3', provider: 'DeepSeek' },
-  'deepseek-reasoner': { inputPerMillion: 0.55, outputPerMillion: 2.19, label: 'DeepSeek R1', provider: 'DeepSeek' },
+  'claude-haiku-4-5': { inputPerMillion: 1.0, outputPerMillion: 5.0, label: 'Claude Haiku 4.5', provider: 'Anthropic' },
+  'claude-3-7-sonnet': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Claude 3.7 Sonnet', provider: 'Anthropic' },
+  'claude-3-5-sonnet': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Claude 3.5 Sonnet', provider: 'Anthropic' },
+  'claude-3-5-haiku': { inputPerMillion: 0.8, outputPerMillion: 4.0, label: 'Claude 3.5 Haiku', provider: 'Anthropic' },
+
+  // Google Gemini
+  'gemini-3-pro': { inputPerMillion: 2.0, outputPerMillion: 12.0, label: 'Gemini 3 Pro', provider: 'Google' },
+  'gemini-3-flash': { inputPerMillion: 0.5, outputPerMillion: 3.0, label: 'Gemini 3 Flash', provider: 'Google' },
   'gemini-2.5-pro': { inputPerMillion: 1.25, outputPerMillion: 10.0, label: 'Gemini 2.5 Pro', provider: 'Google' },
-  'gemini-2.5-flash': { inputPerMillion: 0.15, outputPerMillion: 0.6, label: 'Gemini 2.5 Flash', provider: 'Google' },
+  'gemini-2.5-flash-lite': { inputPerMillion: 0.1, outputPerMillion: 0.4, label: 'Gemini 2.5 Flash-Lite', provider: 'Google' },
+  'gemini-2.5-flash': { inputPerMillion: 0.3, outputPerMillion: 2.5, label: 'Gemini 2.5 Flash', provider: 'Google' },
+  'gemini-2.0-flash': { inputPerMillion: 0.1, outputPerMillion: 0.4, label: 'Gemini 2.0 Flash', provider: 'Google' },
+
+  // DeepSeek
+  'deepseek-chat': { inputPerMillion: 0.28, outputPerMillion: 0.42, label: 'DeepSeek V3', provider: 'DeepSeek' },
+  'deepseek-reasoner': { inputPerMillion: 0.28, outputPerMillion: 0.42, label: 'DeepSeek R1 / Reasoner', provider: 'DeepSeek' },
+  'deepseek-v3': { inputPerMillion: 0.28, outputPerMillion: 0.42, label: 'DeepSeek V3', provider: 'DeepSeek' },
+  'deepseek-r1': { inputPerMillion: 0.55, outputPerMillion: 2.19, label: 'DeepSeek R1', provider: 'DeepSeek' },
+
+  // 阿里云 Qwen
+  'qwen3-max': { inputPerMillion: 1.2, outputPerMillion: 6.0, label: '通义千问 3 Max', provider: '阿里云' },
+  'qwen3-coder': { inputPerMillion: 0.3, outputPerMillion: 1.2, label: '通义千问 3 Coder', provider: '阿里云' },
+  'qwen3-plus': { inputPerMillion: 0.11, outputPerMillion: 0.28, label: '通义千问 3 Plus', provider: '阿里云' },
   'qwen-max': { inputPerMillion: 0.34, outputPerMillion: 1.36, label: '通义千问 Max', provider: '阿里云' },
   'qwen-plus': { inputPerMillion: 0.11, outputPerMillion: 0.28, label: '通义千问 Plus', provider: '阿里云' },
   'qwen-turbo': { inputPerMillion: 0.04, outputPerMillion: 0.08, label: '通义千问 Turbo', provider: '阿里云' },
+  qwq: { inputPerMillion: 0.15, outputPerMillion: 0.6, label: 'QwQ 推理', provider: '阿里云' },
+
+  // xAI Grok
+  'grok-4': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Grok 4', provider: 'xAI' },
+  'grok-3-mini': { inputPerMillion: 0.3, outputPerMillion: 0.5, label: 'Grok 3 Mini', provider: 'xAI' },
+  'grok-3': { inputPerMillion: 3.0, outputPerMillion: 15.0, label: 'Grok 3', provider: 'xAI' },
+
+  // 智谱 / Kimi / 豆包 / MiniMax
+  'glm-4.6': { inputPerMillion: 0.6, outputPerMillion: 2.2, label: 'GLM-4.6', provider: '智谱' },
+  'glm-4.5': { inputPerMillion: 0.6, outputPerMillion: 2.2, label: 'GLM-4.5', provider: '智谱' },
+  'glm-4-plus': { inputPerMillion: 0.7, outputPerMillion: 0.7, label: 'GLM-4 Plus', provider: '智谱' },
+  'glm-4-flash': { inputPerMillion: 0.01, outputPerMillion: 0.01, label: 'GLM-4 Flash', provider: '智谱' },
+  'glm-4': { inputPerMillion: 0.14, outputPerMillion: 0.14, label: 'GLM-4', provider: '智谱' },
+  'glm-z1': { inputPerMillion: 0.14, outputPerMillion: 0.14, label: 'GLM-Z1', provider: '智谱' },
+  'kimi-k2.5': { inputPerMillion: 0.6, outputPerMillion: 2.5, label: 'Kimi K2.5', provider: '月之暗面' },
   'kimi-k2': { inputPerMillion: 0.6, outputPerMillion: 2.5, label: 'Kimi K2', provider: '月之暗面' },
-  'glm-4': { inputPerMillion: 0.14, outputPerMillion: 0.14, label: 'GLM-4', provider: '智谱' }
+  'moonshot-v1': { inputPerMillion: 0.84, outputPerMillion: 0.84, label: 'Moonshot v1', provider: '月之暗面' },
+  'doubao-seed': { inputPerMillion: 0.11, outputPerMillion: 0.28, label: '豆包 Seed', provider: '火山引擎' },
+  'doubao-1-5-pro': { inputPerMillion: 0.11, outputPerMillion: 0.28, label: '豆包 1.5 Pro', provider: '火山引擎' },
+  'doubao-pro': { inputPerMillion: 0.11, outputPerMillion: 0.28, label: '豆包 Pro', provider: '火山引擎' },
+  'minimax-m2': { inputPerMillion: 0.3, outputPerMillion: 1.2, label: 'MiniMax M2', provider: 'MiniMax' },
+  'minimax-m1': { inputPerMillion: 0.4, outputPerMillion: 2.2, label: 'MiniMax M1', provider: 'MiniMax' }
 }
 
 const LOCAL_MODEL_RE = /^(?:ollama|llama\d*|qwen2\.5:|qwen3:|deepseek-r1:|gemma\d*|mistral|phi-)|:\d+(?:\.\d+)?b$/i
+
+function normalizeModelIdForMatch(raw: string): string {
+  const clean = raw.trim().toLowerCase()
+  const withoutProvider = clean.includes('/') ? clean.slice(clean.lastIndexOf('/') + 1) : clean
+  // Normalize swapped Claude version order: claude-4-5-sonnet / claude-4.5-sonnet -> claude-sonnet-4-5
+  const claudeNormalized = withoutProvider
+    .replace(/^claude-(\d+)[.-](\d+)-(opus|sonnet|haiku)/, 'claude-$3-$1-$2')
+    .replace(/^claude-(opus|sonnet|haiku)-(\d+)\.(\d+)/, 'claude-$1-$2-$3')
+  // Normalize dotted vs hyphenated version separators for consistent prefix matching
+  return claudeNormalized.replace(/[_\s]+/g, '-')
+}
 
 function matchPricingEntry<T extends AiModelPricing>(
   model: string,
@@ -128,13 +194,24 @@ function matchPricingEntry<T extends AiModelPricing>(
 ): T | undefined {
   if (!table || !model) return undefined
   if (table[model]) return table[model]
-  const lower = model.toLowerCase()
+  const rawLower = model.trim().toLowerCase()
+  const normalized = normalizeModelIdForMatch(model)
+  const normalizedHyphen = normalized.replace(/\./g, '-')
   let bestKey = ''
   let bestEntry: T | undefined
   for (const [k, v] of Object.entries(table)) {
     if (!k) continue
-    const kl = k.toLowerCase()
-    if ((lower === kl || lower.includes(kl)) && k.length > bestKey.length) {
+    const kl = k.trim().toLowerCase()
+    const kn = normalizeModelIdForMatch(k)
+    const knHyphen = kn.replace(/\./g, '-')
+    const matched =
+      rawLower === kl ||
+      rawLower.includes(kl) ||
+      normalized === kn ||
+      normalized.includes(kn) ||
+      normalizedHyphen === knHyphen ||
+      normalizedHyphen.includes(knHyphen)
+    if (matched && k.length > bestKey.length) {
       bestKey = k
       bestEntry = v
     }

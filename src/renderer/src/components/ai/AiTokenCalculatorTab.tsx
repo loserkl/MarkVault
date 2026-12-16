@@ -31,6 +31,7 @@ import {
   MenuSeparator,
   PortalMenu,
   SegmentedControl,
+  Select,
   Sheet,
   TextField,
   useConfirm
@@ -198,7 +199,7 @@ function downloadCsvFile(filename: string, content: string): void {
 function pricingSourceLabel(source: 'custom' | 'builtin' | 'local' | 'unknown'): string {
   if (source === 'custom') return '自定义价'
   if (source === 'local') return '本机免费'
-  if (source === 'builtin') return '参考价'
+  if (source === 'builtin') return '官方参考价'
   return '未定价'
 }
 
@@ -265,11 +266,12 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
   const promptPct = totalTok > 0 ? Math.round((totalPromptTok / totalTok) * 100) : 50
   const monthlyBudget = aiConfig?.features?.monthlyBudgetUsd
   const totalCostUsd = usage?.estimatedCostUsd ?? 0
+  const monthCostUsd = usage?.monthToDateCostUsd ?? 0
   const budgetPct =
     monthlyBudget && monthlyBudget > 0
-      ? Math.min(100, Math.round((totalCostUsd / monthlyBudget) * 100))
+      ? Math.round((monthCostUsd / monthlyBudget) * 100)
       : 0
-  const budgetExceeded = Boolean(monthlyBudget && totalCostUsd > monthlyBudget)
+  const budgetExceeded = Boolean(monthlyBudget && monthCostUsd > monthlyBudget)
 
   const activeDayCount = (usage?.byDay ?? []).filter((d) => d.requests > 0).length
   const timelineSeries = useMemo(
@@ -349,9 +351,13 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
   const handleSaveBudget = async () => {
     if (!window.api?.updateAiConfig) return
     const val = Number(budgetDraft)
+    if (budgetDraft.trim() && (!Number.isFinite(val) || val <= 0)) {
+      onToast?.('请输入大于 0 的月预算，留空可取消预算', 'error')
+      return
+    }
     const next = await window.api.updateAiConfig({
       features: {
-        monthlyBudgetUsd: Number.isFinite(val) && val > 0 ? val : undefined
+        monthlyBudgetUsd: budgetDraft.trim() ? val : undefined
       }
     })
     onConfigUpdated(next)
@@ -438,7 +444,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       onToast?.('请输入模型名称或匹配前缀', 'info')
       return
     }
-    if (!Number.isFinite(inVal) || inVal < 0 || !Number.isFinite(outVal) || outVal < 0) {
+    if (!priceInDraft.trim() || !priceOutDraft.trim() || !Number.isFinite(inVal) || inVal < 0 || !Number.isFinite(outVal) || outVal < 0) {
       onToast?.('请输入有效的每百万 Token 单价（非负数字）', 'error')
       return
     }
@@ -595,7 +601,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-subtle/80 text-micro text-secondary hover:text-primary hover:bg-subtle transition-colors"
             >
               <Wallet className="w-3 h-3" strokeWidth={1.75} />
-              <span>{monthlyBudget && monthlyBudget > 0 ? `$${monthlyBudget}` : '设预算'}</span>
+              <span>预算与单价</span>
             </button>
           </div>
           <div className="text-display font-semibold tracking-[-0.02em] text-primary tabular-nums truncate">
@@ -606,12 +612,12 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               <div className="h-1 w-full rounded-full bg-subtle overflow-hidden">
                 <div
                   className={`h-full ${budgetExceeded ? 'bg-danger' : 'bg-accent/80'}`}
-                  style={{ width: `${budgetPct}%` }}
+                  style={{ width: `${Math.min(100, budgetPct)}%` }}
                 />
               </div>
               <div className="text-micro text-tertiary tabular-nums">
-                预算已用 {budgetPct}%
-                {currencyMode === 'both' ? ` · 约 ${formatCny(totalCostUsd, usdRate)}` : ''}
+                本月预算已用 {budgetPct}%
+                {currencyMode === 'both' ? ` · 约 ${formatCny(monthCostUsd, usdRate)}` : ''}
               </div>
             </div>
           ) : (
@@ -1125,7 +1131,32 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
           <div className="pt-4 border-t border-hairline space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-footnote font-semibold text-primary">自定义模型单价</h3>
-              <span className="text-micro text-tertiary">USD / 百万 Tokens</span>
+              <span className="text-micro text-tertiary">
+                官方模型已内置单价 · 别名可一键套用官方价
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-micro text-tertiary block">按官方模型套用参考单价</label>
+              <Select
+                controlSize="sm"
+                value=""
+                onChange={(e) => {
+                  const key = e.target.value
+                  const entry = key ? DEFAULT_AI_MODEL_PRICING[key] : undefined
+                  if (!entry) return
+                  if (!priceModelDraft.trim()) setPriceModelDraft(key)
+                  setPriceInDraft(String(entry.inputPerMillion))
+                  setPriceOutDraft(String(entry.outputPerMillion))
+                }}
+              >
+                <option value="">选择官方模型以填充单价（USD / 1M Tokens）…</option>
+                {Object.entries(DEFAULT_AI_MODEL_PRICING).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.provider} · {v.label}（入 ${v.inputPerMillion} / 出 ${v.outputPerMillion}）
+                  </option>
+                ))}
+              </Select>
             </div>
 
             {quickPriceCandidates.length > 0 && (
@@ -1178,6 +1209,8 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               <div className="sm:col-span-1">
                 <Button
                   type="submit"
+                  aria-label="保存模型单价"
+                  title="保存模型单价"
                   size="sm"
                   variant="primary"
                   className="w-full"

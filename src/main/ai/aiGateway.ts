@@ -10,6 +10,7 @@ import type {
 } from '../../shared/types'
 import { redactSensitiveForAi } from '../../shared/ai/hosts'
 import { resolveAiRoute } from '../../shared/ai/routing'
+import { estimateMessagesTokens, estimateTokens } from '../../shared/ai/tokens'
 import {
   buildAiAuthHeaders,
   buildModelsDiscoveryCandidates,
@@ -402,6 +403,22 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
       const errText = await res.text().catch(() => '')
       if (
         res.status === 400 &&
+        /stream_options|include_usage/i.test(errText)
+      ) {
+        const retryBody = buildOpenAiChatBody({
+          model,
+          messages: params.messages,
+          temperature: params.temperature,
+          maxTokens: params.maxOutputTokens,
+          reasoningEffort: params.reasoningEffort,
+          stream: true,
+          includeUsage: false,
+          responseFormat: params.responseFormat,
+          tools: params.tools
+        })
+        res = await sendPostWithRetry(endpoint, retryBody)
+      } else if (
+        res.status === 400 &&
         params.reasoningEffort &&
         params.reasoningEffort !== 'auto' &&
         /reasoning_effort|reasoning|unknown.*param|unrecognized|extra_forbidden/i.test(errText)
@@ -412,6 +429,7 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
           temperature: params.temperature,
           maxTokens: params.maxOutputTokens,
           stream: true,
+          includeUsage: false,
           responseFormat: params.responseFormat,
           tools: params.tools
         })
@@ -906,6 +924,7 @@ export async function runGatewayStream(params: {
 }): Promise<{ text: string; reasoning: string; toolCalls: AiToolCall[]; usage?: AiTokenUsage; elapsedMs: number }> {
   const startedAt = Date.now()
   const release = await defaultAiLimiter.acquire(params.target.profileId, params.signal)
+  let fullText = ''
   let fullReasoning = ''
   let latestUsage: AiTokenUsage | undefined
   let capturedToolCalls: AiToolCall[] = []
@@ -933,7 +952,10 @@ export async function runGatewayStream(params: {
       connectTimeoutMs: params.target.connectTimeoutMs,
       idleTimeoutMs: params.target.idleTimeoutMs,
       fetchFn: params.fetchFn,
-      onDelta: params.onDelta,
+      onDelta: (d) => {
+        fullText += d
+        params.onDelta(d)
+      },
       onReasoningDelta: (r) => {
         fullReasoning += r
         params.onReasoningDelta?.(r)
@@ -947,6 +969,7 @@ export async function runGatewayStream(params: {
         params.onToolCalls?.(calls)
       }
     })
+    if (!fullText && text) fullText = text
     ok = true
     return {
       text,
@@ -958,17 +981,36 @@ export async function runGatewayStream(params: {
   } finally {
     release()
     if (params.usageDir) {
+      const hasReportedTokens = Boolean(
+        latestUsage &&
+          ((latestUsage.promptTokens ?? 0) > 0 ||
+            (latestUsage.completionTokens ?? 0) > 0 ||
+            (latestUsage.totalTokens ?? 0) > 0)
+      )
+      const shouldEstimateFallback =
+        !hasReportedTokens && (ok || fullText.length > 0 || fullReasoning.length > 0)
+      const promptTokens = hasReportedTokens
+        ? (latestUsage?.promptTokens ?? 0)
+        : shouldEstimateFallback
+          ? estimateMessagesTokens(safeMessages)
+          : 0
+      const completionTokens = hasReportedTokens
+        ? (latestUsage?.completionTokens ?? 0)
+        : shouldEstimateFallback
+          ? estimateTokens(fullText + (fullReasoning ? `\n${fullReasoning}` : ''))
+          : 0
+      const totalTokens = hasReportedTokens
+        ? (latestUsage?.totalTokens ?? promptTokens + completionTokens)
+        : promptTokens + completionTokens
       recordAiUsage(params.usageDir, {
         ts: Date.now(),
         capability: params.capability || 'chat',
         surface: params.surface || 'panel',
         profileId: params.target.profileId,
         model: params.target.model,
-        promptTokens: latestUsage?.promptTokens ?? 0,
-        completionTokens: latestUsage?.completionTokens ?? 0,
-        totalTokens:
-          latestUsage?.totalTokens ??
-          (latestUsage?.promptTokens ?? 0) + (latestUsage?.completionTokens ?? 0),
+        promptTokens,
+        completionTokens,
+        totalTokens,
         elapsedMs: Date.now() - startedAt,
         ok
       })
