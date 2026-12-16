@@ -7,6 +7,7 @@ export interface AiHubChatComposerProps {
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   value: string
   placeholder: string
+  sendDisabled: boolean
   streaming: boolean
   configured: boolean
   aiConfig: AiConfig | null
@@ -27,6 +28,7 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
   value,
   placeholder,
   streaming,
+  sendDisabled,
   configured,
   aiConfig,
   sessionProfileId,
@@ -48,7 +50,7 @@ export const AiHubChatComposer: React.FC<AiHubChatComposerProps> = ({
     el.style.height = `${Math.min(160, Math.max(40, el.scrollHeight))}px`
   }, [inputRef, value])
 
-  const canSend = Boolean(value.trim()) && !streaming
+  const canSend = Boolean(value.trim()) && !streaming && !sendDisabled
 
   return (
     <div className="shrink-0 px-6 pb-4 pt-2 bg-window">

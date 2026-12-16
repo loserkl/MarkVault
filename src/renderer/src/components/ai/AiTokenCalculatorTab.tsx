@@ -279,27 +279,31 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
     [usage?.byDay, usageDays]
   )
   const useRequestsFallback = totalTok === 0 && totalReq > 0
+  // Only plot chart by tokens when every active day has token counts (avoids erasing older 0-token days)
+  const chartByTokens =
+    !useRequestsFallback &&
+    timelineSeries.filter((d) => d.requests > 0).every((d) => d.totalTokens > 0)
   const maxDayMetric = useMemo(
     () =>
       Math.max(
         1,
-        ...timelineSeries.map((d) => (useRequestsFallback ? d.requests : d.totalTokens))
+        ...timelineSeries.map((d) => (chartByTokens ? d.totalTokens : d.requests))
       ),
-    [timelineSeries, useRequestsFallback]
+    [timelineSeries, chartByTokens]
   )
 
   const peakDay = useMemo(() => {
     let best: TimelineDayPoint | null = null
     let bestVal = 0
     for (const d of timelineSeries) {
-      const val = useRequestsFallback ? d.requests : d.totalTokens
+      const val = chartByTokens ? d.totalTokens : d.requests
       if (val > bestVal) {
         bestVal = val
         best = d
       }
     }
     return best
-  }, [timelineSeries, useRequestsFallback])
+  }, [timelineSeries, chartByTokens])
 
   // Aggregate capabilities by display label so multiple plugin.ai:* or chat aliases never duplicate
   const aggregatedCapabilities = useMemo(() => {
@@ -318,12 +322,19 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
         })
       }
     }
-    return Array.from(map.values()).sort((a, b) => {
-      if (useRequestsFallback) return b.requests - a.requests
+    const items = Array.from(map.values())
+    const allHaveTokens = !useRequestsFallback && items.every((item) => item.totalTokens > 0)
+    return items.sort((a, b) => {
+      if (!allHaveTokens) return b.requests - a.requests
       if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens
       return b.requests - a.requests
     })
   }, [usage?.byCapability, useRequestsFallback])
+
+  const capBarsByTokens =
+    !useRequestsFallback &&
+    aggregatedCapabilities.length > 0 &&
+    aggregatedCapabilities.every((c) => c.totalTokens > 0)
 
   const firstUnpricedModel = useMemo(() => {
     for (const m of usage?.byModel ?? []) {
@@ -351,13 +362,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
   const handleSaveBudget = async () => {
     if (!window.api?.updateAiConfig) return
     const val = Number(budgetDraft)
-    if (budgetDraft.trim() && (!Number.isFinite(val) || val <= 0)) {
-      onToast?.('请输入大于 0 的月预算，留空可取消预算', 'error')
-      return
-    }
     const next = await window.api.updateAiConfig({
       features: {
-        monthlyBudgetUsd: budgetDraft.trim() ? val : undefined
+        monthlyBudgetUsd: Number.isFinite(val) && val > 0 ? val : undefined
       }
     })
     onConfigUpdated(next)
@@ -444,7 +451,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
       onToast?.('请输入模型名称或匹配前缀', 'info')
       return
     }
-    if (!priceInDraft.trim() || !priceOutDraft.trim() || !Number.isFinite(inVal) || inVal < 0 || !Number.isFinite(outVal) || outVal < 0) {
+    if (!Number.isFinite(inVal) || inVal < 0 || !Number.isFinite(outVal) || outVal < 0) {
       onToast?.('请输入有效的每百万 Token 单价（非负数字）', 'error')
       return
     }
@@ -577,7 +584,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             {useRequestsFallback ? '—' : formatTokenCount(totalTok)}
           </div>
           {useRequestsFallback ? (
-            <div className="text-micro text-tertiary">当前接口未返回 Token 用量</div>
+            <div className="text-micro text-tertiary">历史记录未含 Token · 新对话起自动统计</div>
           ) : (
             <div className="space-y-1.5">
               <div className="h-1 w-full rounded-full bg-subtle overflow-hidden flex">
@@ -617,7 +624,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               </div>
               <div className="text-micro text-tertiary tabular-nums">
                 本月预算已用 {budgetPct}%
-                {currencyMode === 'both' ? ` · 约 ${formatCny(monthCostUsd, usdRate)}` : ''}
+                {currencyMode === 'both' ? ` · 约 ${formatCny(totalCostUsd, usdRate)}` : ''}
               </div>
             </div>
           ) : (
@@ -653,7 +660,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <h3 className="text-callout font-semibold text-primary">
-                  {useRequestsFallback ? '每日调用趋势' : '每日 Token 趋势'}
+                  {chartByTokens ? '每日 Token 趋势' : '每日调用趋势'}
                 </h3>
                 <div className="text-micro text-tertiary tabular-nums">
                   {hoveredDay
@@ -669,9 +676,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                 <div className="px-2.5 py-1 rounded-lg bg-subtle/70 text-micro text-secondary tabular-nums">
                   峰值{' '}
                   <span className="font-semibold text-primary">
-                    {useRequestsFallback
-                      ? `${peakDay.requests} 次`
-                      : formatTokenCount(peakDay.totalTokens)}
+                    {chartByTokens
+                      ? formatTokenCount(peakDay.totalTokens)
+                      : `${peakDay.requests} 次`}
                   </span>{' '}
                   <span className="text-tertiary">({peakDay.date.slice(5)})</span>
                 </div>
@@ -686,15 +693,15 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               >
                 <div className="flex items-center gap-2">
                   <span className="w-8 text-right text-micro text-tertiary/70 tabular-nums shrink-0">
-                    {useRequestsFallback ? maxDayMetric : formatTokenCount(maxDayMetric)}
+                    {chartByTokens ? formatTokenCount(maxDayMetric) : maxDayMetric}
                   </span>
                   <div className="flex-1 border-t border-hairline" />
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-8 text-right text-micro text-tertiary/70 tabular-nums shrink-0">
-                    {useRequestsFallback
-                      ? Math.round(maxDayMetric / 2)
-                      : formatTokenCount(Math.round(maxDayMetric / 2))}
+                    {chartByTokens
+                      ? formatTokenCount(Math.round(maxDayMetric / 2))
+                      : Math.round(maxDayMetric / 2)}
                   </span>
                   <div className="flex-1 border-t border-hairline" />
                 </div>
@@ -712,7 +719,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                 className="relative z-10 pl-10 h-52 flex items-end gap-1.5 pt-6 pb-0.5"
               >
                 {timelineSeries.map((day) => {
-                  const metric = useRequestsFallback ? day.requests : day.totalTokens
+                  const metric = chartByTokens ? day.totalTokens : day.requests
                   const hasValue = metric > 0
                   const heightPct = hasValue
                     ? Math.max(10, Math.round((metric / maxDayMetric) * 100))
@@ -733,9 +740,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                               : 'text-tertiary'
                           }`}
                         >
-                          {useRequestsFallback
-                            ? `${day.requests}`
-                            : formatTokenCount(day.totalTokens)}
+                          {chartByTokens
+                            ? formatTokenCount(day.totalTokens)
+                            : `${day.requests}`}
                         </span>
                       )}
                       {hasValue ? (
@@ -769,7 +776,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                     idx === 0 ||
                     idx === timelineSeries.length - 1 ||
                     idx % 5 === 0
-                  const hasValue = (useRequestsFallback ? day.requests : day.totalTokens) > 0
+                  const hasValue = (chartByTokens ? day.totalTokens : day.requests) > 0
                   return (
                     <span
                       key={day.date}
@@ -792,9 +799,9 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                 活跃日均{' '}
                 <span className="text-secondary font-medium">
                   {activeDayCount > 0
-                    ? useRequestsFallback
-                      ? `${Math.round((totalReq / activeDayCount) * 10) / 10} 次`
-                      : formatTokenCount(Math.round(totalTok / activeDayCount))
+                    ? chartByTokens
+                      ? `${formatTokenCount(Math.round(totalTok / activeDayCount))} tok`
+                      : `${Math.round((totalReq / activeDayCount) * 10) / 10} 次`
                     : '—'}
                 </span>
               </span>
@@ -893,18 +900,18 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-callout font-semibold text-primary">按用途</h3>
                 <span className="text-micro text-tertiary">
-                  {useRequestsFallback ? '按调用占比' : '按 Token 占比'}
+                  {capBarsByTokens ? '按 Token 占比' : '按调用占比'}
                 </span>
               </div>
 
               <div className="space-y-3 flex-1">
                 {aggregatedCapabilities.slice(0, 6).map((c, idx) => {
-                  const pct = useRequestsFallback
-                    ? totalReq > 0
-                      ? Math.round((c.requests / totalReq) * 100)
-                      : 0
-                    : totalTok > 0
+                  const pct = capBarsByTokens
+                    ? totalTok > 0
                       ? Math.round((c.totalTokens / totalTok) * 100)
+                      : 0
+                    : totalReq > 0
+                      ? Math.round((c.requests / totalReq) * 100)
                       : 0
                   return (
                     <div key={c.label} className="space-y-1.5">
@@ -913,7 +920,7 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
                         <span className="text-tertiary tabular-nums shrink-0">
                           {c.requests} 次
                           {c.totalTokens > 0
-                            ? ` · ${formatTokenCount(c.totalTokens)}`
+                            ? ` · ${formatTokenCount(c.totalTokens)} tok`
                             : ` · ${pct}%`}
                         </span>
                       </div>
@@ -1209,8 +1216,6 @@ export const AiTokenCalculatorTab: React.FC<AiTokenCalculatorTabProps> = ({
               <div className="sm:col-span-1">
                 <Button
                   type="submit"
-                  aria-label="保存模型单价"
-                  title="保存模型单价"
                   size="sm"
                   variant="primary"
                   className="w-full"

@@ -1,4 +1,4 @@
-import type { AiChatMessage, AiContentPart } from '@shared/types'
+import type { AiChatMessage, AiContentPart, AiTokenUsage } from '@shared/types'
 
 export interface AiPluginAttachedNote {
   id: string
@@ -13,6 +13,8 @@ export interface AiPluginTurn {
   modelContent?: string
   reasoning?: string
   thinkingMs?: number
+  elapsedMs?: number
+  usage?: AiTokenUsage
   model?: string
   createdAt: number
   noteTitles?: string[]

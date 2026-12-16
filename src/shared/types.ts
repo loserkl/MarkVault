@@ -787,6 +787,7 @@ export interface AiUsageSummary {
   totalCompletionTokens: number
   totalTokens: number
   estimatedCostUsd: number
+  monthToDateCostUsd: number
   byModel: Array<{
     model: string
     requests: number

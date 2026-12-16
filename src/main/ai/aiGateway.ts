@@ -936,6 +936,36 @@ export async function runGatewayStream(params: {
     params.target.isLocal
   )
 
+  const resolveFinalUsage = (includeEstimatedFallback: boolean): AiTokenUsage | undefined => {
+    const hasReportedTokens = Boolean(
+      latestUsage &&
+        ((latestUsage.promptTokens ?? 0) > 0 ||
+          (latestUsage.completionTokens ?? 0) > 0 ||
+          (latestUsage.totalTokens ?? 0) > 0)
+    )
+    if (hasReportedTokens && latestUsage) {
+      const promptTokens = latestUsage.promptTokens ?? 0
+      const completionTokens = latestUsage.completionTokens ?? 0
+      return {
+        promptTokens,
+        completionTokens,
+        totalTokens: latestUsage.totalTokens ?? promptTokens + completionTokens
+      }
+    }
+    if (!includeEstimatedFallback) return undefined
+    const promptTokens = estimateMessagesTokens(safeMessages)
+    const completionTokens = estimateTokens(
+      fullText + (fullReasoning ? `\n${fullReasoning}` : '')
+    )
+    return {
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens
+    }
+  }
+
+  let emittedFinalUsage: AiTokenUsage | undefined
+
   try {
     const text = await streamAiChatCompletion({
       provider: params.target.provider,
@@ -971,37 +1001,27 @@ export async function runGatewayStream(params: {
     })
     if (!fullText && text) fullText = text
     ok = true
+    emittedFinalUsage = resolveFinalUsage(true)
+    if (emittedFinalUsage && !latestUsage) {
+      latestUsage = emittedFinalUsage
+      params.onUsage?.(emittedFinalUsage)
+    }
     return {
       text,
       reasoning: fullReasoning,
       toolCalls: capturedToolCalls,
-      usage: latestUsage,
+      usage: emittedFinalUsage,
       elapsedMs: Date.now() - startedAt
     }
   } finally {
     release()
     if (params.usageDir) {
-      const hasReportedTokens = Boolean(
-        latestUsage &&
-          ((latestUsage.promptTokens ?? 0) > 0 ||
-            (latestUsage.completionTokens ?? 0) > 0 ||
-            (latestUsage.totalTokens ?? 0) > 0)
-      )
-      const shouldEstimateFallback =
-        !hasReportedTokens && (ok || fullText.length > 0 || fullReasoning.length > 0)
-      const promptTokens = hasReportedTokens
-        ? (latestUsage?.promptTokens ?? 0)
-        : shouldEstimateFallback
-          ? estimateMessagesTokens(safeMessages)
-          : 0
-      const completionTokens = hasReportedTokens
-        ? (latestUsage?.completionTokens ?? 0)
-        : shouldEstimateFallback
-          ? estimateTokens(fullText + (fullReasoning ? `\n${fullReasoning}` : ''))
-          : 0
-      const totalTokens = hasReportedTokens
-        ? (latestUsage?.totalTokens ?? promptTokens + completionTokens)
-        : promptTokens + completionTokens
+      const ledgerUsage =
+        emittedFinalUsage ??
+        resolveFinalUsage(ok || fullText.length > 0 || fullReasoning.length > 0)
+      const promptTokens = ledgerUsage?.promptTokens ?? 0
+      const completionTokens = ledgerUsage?.completionTokens ?? 0
+      const totalTokens = ledgerUsage?.totalTokens ?? promptTokens + completionTokens
       recordAiUsage(params.usageDir, {
         ts: Date.now(),
         capability: params.capability || 'chat',

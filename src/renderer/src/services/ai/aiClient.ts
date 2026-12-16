@@ -151,6 +151,9 @@ export function runAiStream(options: RunAiStreamOptions): RunningAiStreamHandle 
     rejectPromise = reject
   })
 
+  // Several composer surfaces consume events without awaiting the returned promise.
+  if (options.handlers) void promise.catch(() => {})
+
   activeStreams.set(requestId, {
     fullText: '',
     fullReasoning: '',
@@ -168,10 +171,15 @@ export function runAiStream(options: RunAiStreamOptions): RunningAiStreamHandle 
   })
 
   const starter = window.api?.runAiStream ?? window.api?.streamAiChat
-  if (!starter) {
+  const failStart = (err: unknown) => {
+    const entry = activeStreams.get(requestId)
+    if (!entry) return
     activeStreams.delete(requestId)
     maybeTeardownSubscription()
-    rejectPromise(new Error('AI 接口尚未就绪'))
+    entry.handlers.onError?.(err instanceof Error ? err.message : String(err))
+  }
+  if (!starter || !globalUnsub) {
+    queueMicrotask(() => failStart(new Error('AI 接口尚未就绪')))
   } else {
     void starter({
       requestId,
@@ -187,21 +195,16 @@ export function runAiStream(options: RunAiStreamOptions): RunningAiStreamHandle 
       maxOutputTokens: options.maxOutputTokens,
       reasoningEffort: options.reasoningEffort,
       enableTools: options.enableTools
-    }).catch((err) => {
-      activeStreams.delete(requestId)
-      maybeTeardownSubscription()
-      const msg = err instanceof Error ? err.message : String(err)
-      options.handlers?.onError?.(msg)
-      rejectPromise(new Error(msg))
-    })
+    }).catch(failStart)
   }
 
   return {
     requestId,
     abort: () => {
-      activeStreams.delete(requestId)
+      if (!activeStreams.delete(requestId)) return
       maybeTeardownSubscription()
-      void window.api?.abortAiChat?.(requestId)
+      rejectPromise(new DOMException('已停止', 'AbortError'))
+      void window.api?.abortAiChat?.(requestId).catch(() => {})
     },
     promise
   }

@@ -68,6 +68,8 @@ import {
   useConfirm
 } from '../../ui'
 import { PluginIcon } from '../PluginIcon'
+import { useStickyChatScroll } from '../../hooks/useStickyChatScroll'
+import { AiScrollToBottomPill } from './AiScrollToBottomPill'
 import { AiHubChatComposer } from './AiHubChatComposer'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { AiTokenCalculatorTab } from './AiTokenCalculatorTab'
@@ -94,6 +96,7 @@ export interface AiHubPageProps {
   onAiWeeklyReport: () => void
   onOpenPlugin: (pluginId: string, threadId?: string) => void
   onOpenAiBuilder: (threadId?: string) => void
+  onEditPlugin: (pluginId: string) => void
   onOpenAiSettings: () => void
   onExportPlugin?: (pluginId: string) => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -165,6 +168,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   onAiWeeklyReport,
   onOpenPlugin,
   onOpenAiBuilder,
+  onEditPlugin,
   onOpenAiSettings,
   onExportPlugin,
   onToast
@@ -180,6 +184,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [quickPrompt, setQuickPrompt] = useState('')
 
   // Cross-surface conversations & live inline chat state
+  const [historyReady, setHistoryReady] = useState(false)
   const [noteConversations, setNoteConversations] = useState<AiConversationSummary[]>([])
   const [convFilter, setConvFilter] = useState<ConvSourceFilter>('all')
   const [convSearch, setConvSearch] = useState('')
@@ -200,11 +205,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null)
-  const activeStreamRef = useRef<RunningAiStreamHandle | null>(null)
+  const stopChatRef = useRef<((savePartial: boolean) => void) | null>(null)
+  const selectionVersionRef = useRef(0)
+  const [savingChat, setSavingChat] = useState(false)
   const selectedTurnsRef = useRef<AiPluginTurn[]>([])
   selectedTurnsRef.current = selectedTurns
   const skipNextHydrateKeyRef = useRef<string | null>(null)
-  const isNearBottomRef = useRef(true)
+  const transcriptContentRef = useRef<HTMLDivElement | null>(null)
+  const { handleScroll, snapToBottom, showScrollBottom } = useStickyChatScroll({
+    scrollRef: transcriptScrollRef,
+    contentRef: transcriptContentRef,
+    active: chatStreaming,
+    viewportKey: `${tab}:${selectedConvKey ?? ''}`
+  })
   const [convCtxMenu, setConvCtxMenu] = useState<{
     item: UnifiedConversationItem
     point: { x: number; y: number }
@@ -218,15 +231,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     setTab(normalizeHubTab(initialTab))
   }, [initialTab, tabSeq])
 
+  const usageRequestRef = useRef(0)
   const loadUsage = useCallback(async (days = usageDays) => {
+    const version = ++usageRequestRef.current
     setLoadingUsage(true)
     try {
       const sum = await aiClient.getUsageSummary(days)
-      setUsage(sum)
+      if (version === usageRequestRef.current) setUsage(sum)
+    } catch {
+      if (version === usageRequestRef.current) onToast?.('读取用量记录失败', 'error')
     } finally {
-      setLoadingUsage(false)
+      if (version === usageRequestRef.current) setLoadingUsage(false)
     }
-  }, [usageDays])
+  }, [usageDays, onToast])
 
   const loadConversations = useCallback(async () => {
     try {
@@ -236,6 +253,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       setNoteConversations([])
     }
     setLocalStorageVersion((v) => v + 1)
+    setHistoryReady(true)
   }, [])
 
   useEffect(() => {
@@ -267,9 +285,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   }, [active, loadConversations])
 
   useEffect(() => {
-    if (!active) return
-    void loadUsage(usageDays)
-  }, [active, loadUsage, usageDays])
+    if (active && tab === 'tokens') void loadUsage(usageDays)
+  }, [active, tab, loadUsage, usageDays])
 
   const handleTabScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const next = e.currentTarget.scrollTop > 4
@@ -396,24 +413,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const selectedConvRef = useRef<UnifiedConversationItem | null>(null)
   selectedConvRef.current = selectedConv
 
-  const scrollTranscriptToBottom = useCallback((force = false) => {
-    const el = transcriptScrollRef.current
-    if (!el) return
-    if (force || isNearBottomRef.current) {
-      el.scrollTop = el.scrollHeight
-    }
-  }, [])
-
   // Abort active stream on unmount
   useEffect(() => {
     return () => {
-      activeStreamRef.current?.abort()
-      activeStreamRef.current = null
+      selectionVersionRef.current++
+      stopChatRef.current?.(false)
     }
   }, [])
 
   // Hydrate detail transcript when selected conversation key changes
   useEffect(() => {
+    setLoadingConvDetail(false)
     if (!selectedConvKey) {
       setSelectedTurns([])
       setSelectedNoteRecord(null)
@@ -432,18 +442,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     if (conv.source !== 'note') {
       setSelectedNoteRecord(null)
       setSelectedTurns(conv.pluginTurns ?? [])
-      window.requestAnimationFrame(() => scrollTranscriptToBottom(true))
       return
     }
     let alive = true
     setLoadingConvDetail(true)
+    setSelectedNoteRecord(null)
+    setSelectedTurns([])
     void window.api
       ?.getAiConversation?.(conv.sourceId)
       .then((rec) => {
         if (!alive) return
         setSelectedNoteRecord(rec ?? null)
         if (!rec) {
-          setSelectedTurns([])
+          setChatError('这条对话已不存在，请重新选择或新建对话')
           return
         }
         setSelectedTurns(
@@ -453,11 +464,15 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             content: m.content,
             reasoning: m.reasoning,
             thinkingMs: m.thinkingMs,
+            elapsedMs: m.elapsedMs,
+            usage: m.usage,
             model: m.model,
             createdAt: m.createdAt || rec.updatedAt
           }))
         )
-        window.requestAnimationFrame(() => scrollTranscriptToBottom(true))
+      })
+      .catch(() => {
+        if (alive) setChatError('读取对话失败，请重新打开')
       })
       .finally(() => {
         if (alive) setLoadingConvDetail(false)
@@ -465,19 +480,22 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     return () => {
       alive = false
     }
-  }, [selectedConvKey, scrollTranscriptToBottom])
+  }, [selectedConvKey])
 
   // Auto-select first conversation when entering Conversations tab (unless starting a new chat)
   useEffect(() => {
     if (
       tab === 'conversations' &&
+      historyReady &&
       !isNewChatDraft &&
-      !selectedConv &&
+      !selectedConvKey &&
+      !chatStreaming &&
+      !savingChat &&
       filteredConversations.length > 0
     ) {
       setSelectedConvKey(filteredConversations[0].key)
     }
-  }, [filteredConversations, isNewChatDraft, selectedConv, tab])
+  }, [filteredConversations, historyReady, isNewChatDraft, selectedConvKey, chatStreaming, savingChat, tab])
 
   const persistConversationTurns = useCallback(
     async (
@@ -492,42 +510,52 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       const now = Date.now()
 
       if (!target || target.source === 'note') {
-        const isExisting = Boolean(target && target.source === 'note')
-        const id = isExisting
-          ? target!.sourceId
-          : `conv-${now}-${Math.random().toString(36).slice(2, 7)}`
+        const id = target?.sourceId ?? `conv-${now}-${Math.random().toString(36).slice(2, 7)}`
         const baseRec =
-          isExisting && selectedNoteRecord?.id === id ? selectedNoteRecord : null
+          selectedNoteRecord?.id === id ? selectedNoteRecord : null
+        const previousMessages = new Map(baseRec?.messages.map((message) => [message.id, message]))
         const record: AiConversationRecord = {
           id,
           title: baseRec?.title || target?.title || deriveChatTitle(promptText),
           noteId: baseRec?.noteId ?? target?.noteId ?? null,
           noteTitle: baseRec?.noteTitle ?? null,
-          pinned: baseRec?.pinned ?? Boolean(target?.pinned),
+          pinned: Boolean(target?.pinned),
           model: resolvedModel || baseRec?.model || target?.model,
           profileId: resolvedProfileId || baseRec?.profileId,
           createdAt: baseRec?.createdAt || now,
           updatedAt: now,
-          messages: cleanTurns.map((t) => ({
+          messages: cleanTurns.map((t) => previousMessages.get(t.id) ?? {
             id: t.id,
             role: t.role,
             content: t.content,
             reasoning: t.reasoning,
             thinkingMs: t.thinkingMs,
+            elapsedMs: t.elapsedMs,
+            usage: t.usage,
             model: t.model,
             createdAt: t.createdAt || now
-          }))
+          })
         }
+        const version = selectionVersionRef.current
+        setSavingChat(true)
         try {
-          await window.api?.saveAiConversation?.(record)
-          const key = `note:${id}`
-          skipNextHydrateKeyRef.current = key
+          const summary = await window.api.saveAiConversation(record)
+          if (!summary) throw new Error('笔记已锁定或无法保存')
+          setNoteConversations((list) => [summary, ...list.filter((item) => item.id !== id)])
+          if (version !== selectionVersionRef.current) return
+          if (!target) {
+            const key = `note:${id}`
+            skipNextHydrateKeyRef.current = key
+            setSelectedConvKey(key)
+          }
           setSelectedNoteRecord(record)
           setIsNewChatDraft(false)
-          setSelectedConvKey(key)
-          await loadConversations()
-        } catch {
-          // ignore local save error cleanly
+        } catch (err) {
+          const message = `对话保存失败：${err instanceof Error ? err.message : '请检查笔记库是否可写'}`
+          if (version === selectionVersionRef.current) setChatError(message)
+          else onToast?.(message, 'error')
+        } finally {
+          if (version === selectionVersionRef.current) setSavingChat(false)
         }
         return
       }
@@ -545,7 +573,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             : th
         )
         saveAiPluginThreads(target.pluginId, nextThreads)
-        skipNextHydrateKeyRef.current = target.key
         setLocalStorageVersion((v) => v + 1)
         return
       }
@@ -572,72 +599,47 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
           }
         })
         saveBuilderThreads(nextThreads)
-        skipNextHydrateKeyRef.current = target.key
         setLocalStorageVersion((v) => v + 1)
       }
     },
-    [loadConversations, selectedNoteRecord]
+    [selectedNoteRecord, onToast]
   )
 
-  const handleStopChat = useCallback(() => {
-    const handle = activeStreamRef.current
-    if (!handle) return
-    activeStreamRef.current = null
-    handle.abort()
-    setChatStreaming(false)
-    const currentTurns = selectedTurnsRef.current
-    const lastTurn = currentTurns[currentTurns.length - 1]
-    if (lastTurn && lastTurn.role === 'assistant' && lastTurn.content.trim()) {
-      const target = selectedConvRef.current
-      const resolvedModel = sessionModel || aiConfig?.model || undefined
-      const resolvedProfileId = sessionProfileId || aiConfig?.activeProfileId || undefined
-      const lastUser = [...currentTurns].reverse().find((t) => t.role === 'user')
-      void persistConversationTurns(
-        target,
-        currentTurns,
-        lastUser?.content ?? '',
-        resolvedModel,
-        resolvedProfileId
-      )
-    } else if (lastTurn && lastTurn.role === 'assistant' && !lastTurn.content.trim()) {
-      setSelectedTurns((prev) => prev.slice(0, -1))
-    }
-  }, [aiConfig?.activeProfileId, aiConfig?.model, persistConversationTurns, sessionModel, sessionProfileId])
+  const handleStopChat = useCallback(() => stopChatRef.current?.(true), [])
+
+  const leaveCurrentChat = useCallback(() => {
+    stopChatRef.current?.(true)
+    selectionVersionRef.current++
+    setSavingChat(false)
+    setChatError(null)
+    setLastFailedPrompt(null)
+  }, [])
 
   const handleSelectConversation = useCallback(
     (key: string) => {
-      if (activeStreamRef.current) {
-        activeStreamRef.current.abort()
-        activeStreamRef.current = null
-        setChatStreaming(false)
-      }
+      if (key === selectedConvKey) return
+      leaveCurrentChat()
       setIsNewChatDraft(false)
-      setChatError(null)
-      setLastFailedPrompt(null)
       setSelectedConvKey(key)
     },
-    []
+    [leaveCurrentChat, selectedConvKey]
   )
 
   const handleStartNewChat = useCallback(() => {
-    if (activeStreamRef.current) {
-      activeStreamRef.current.abort()
-      activeStreamRef.current = null
-      setChatStreaming(false)
-    }
+    leaveCurrentChat()
     setIsNewChatDraft(true)
     setSelectedConvKey(null)
     setSelectedNoteRecord(null)
     setSelectedTurns([])
-    setChatError(null)
-    setLastFailedPrompt(null)
     window.requestAnimationFrame(() => chatInputRef.current?.focus())
-  }, [])
+  }, [leaveCurrentChat])
 
+  const waitingForConversation = !historyReady || savingChat || loadingConvDetail ||
+    (selectedConv?.source === 'note' && selectedNoteRecord?.id !== selectedConv.sourceId)
   const handleSendChat = useCallback(
     async (overridePrompt?: string) => {
       const text = (overridePrompt ?? chatInput).trim()
-      if (!text || chatStreaming) return
+      if (!text || waitingForConversation || stopChatRef.current) return
       if (!configured) {
         onOpenAiSettings()
         return
@@ -650,7 +652,8 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       const target = selectedConvRef.current
       const existingTurns = selectedTurnsRef.current
       const now = Date.now()
-      const resolvedModel = sessionModel || aiConfig?.model || undefined
+      const profileModel = aiConfig?.profiles?.find((p) => p.id === sessionProfileId)?.model
+      const resolvedModel = sessionModel || profileModel || aiConfig?.model || undefined
       const resolvedProfileId = sessionProfileId || aiConfig?.activeProfileId || undefined
 
       const userTurn: AiPluginTurn = {
@@ -668,18 +671,34 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         createdAt: now + 1
       }
 
-      const nextTurns = [...existingTurns, userTurn, assistantTurn]
-      setSelectedTurns(nextTurns)
+      const historyWithPrompt = [...existingTurns, userTurn]
+      setSelectedTurns([...historyWithPrompt, assistantTurn])
       setChatStreaming(true)
-      isNearBottomRef.current = true
-      window.requestAnimationFrame(() => scrollTranscriptToBottom(true))
+      snapToBottom()
+
+      let handle: RunningAiStreamHandle | null = null
+      let reply = assistantTurn
+      let cancelled = false
+      const persist = (turns: AiPluginTurn[]) =>
+        persistConversationTurns(target, turns, text, resolvedModel, resolvedProfileId)
+
+      stopChatRef.current = (savePartial) => {
+        cancelled = true
+        stopChatRef.current = null
+        handle?.abort()
+        if (!savePartial) return
+        const turns = reply.content || reply.reasoning ? [...historyWithPrompt, reply] : historyWithPrompt
+        setSelectedTurns(turns)
+        setChatStreaming(false)
+        void persist(turns)
+      }
 
       // Build contextual system prompt + conversation history
       const systemParts: string[] = []
       if (target?.source === 'note' && target.noteId) {
         try {
           const note = await window.api?.getNote?.(target.noteId)
-          if (note && !note.isLocked && note.contentMd) {
+          if (note && !note.isLocked && !note.isDeleted && note.contentMd) {
             systemParts.push(
               `当前对话关联笔记《${note.title || '无标题笔记'}》，请结合其内容回答用户后续提问：\n\n${note.contentMd.slice(0, 12000)}`
             )
@@ -701,20 +720,20 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         }
       }
 
+      if (cancelled) return
       const messages: AiChatMessage[] = []
       if (systemParts.length > 0) {
         messages.push({ role: 'system', content: systemParts.join('\n\n') })
       }
       for (const turn of existingTurns.slice(-24)) {
-        if (!turn.content.trim()) continue
-        messages.push({ role: turn.role, content: turn.content })
+        if (turn.content.trim()) messages.push({ role: turn.role, content: turn.content })
       }
       messages.push({ role: 'user', content: text })
 
       let thinkingStartMs: number | null = null
       let computedThinkingMs: number | undefined
 
-      const handle = runAiStream({
+      handle = runAiStream({
         messages,
         capability:
           target?.source === 'plugin' && target.pluginId
@@ -734,32 +753,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         handlers: {
           onReasoning: (_delta, fullReasoning) => {
             if (thinkingStartMs === null) thinkingStartMs = Date.now()
-            setSelectedTurns((prev) =>
-              prev.map((item) =>
-                item.id === assistantTurnId
-                  ? { ...item, reasoning: fullReasoning }
-                  : item
-              )
-            )
-            scrollTranscriptToBottom()
+            reply = { ...reply, reasoning: fullReasoning }
+            setSelectedTurns([...historyWithPrompt, reply])
           },
           onDelta: (_delta, fullText) => {
             if (thinkingStartMs !== null && computedThinkingMs === undefined) {
               computedThinkingMs = Math.max(200, Date.now() - thinkingStartMs)
             }
-            setSelectedTurns((prev) =>
-              prev.map((item) =>
-                item.id === assistantTurnId
-                  ? { ...item, content: fullText, thinkingMs: computedThinkingMs }
-                  : item
-              )
-            )
-            scrollTranscriptToBottom()
+            reply = { ...reply, content: fullText, thinkingMs: computedThinkingMs }
+            setSelectedTurns([...historyWithPrompt, reply])
           },
           onDone: (res) => {
-            if (activeStreamRef.current?.requestId === handle.requestId) {
-              activeStreamRef.current = null
-            }
+            if (cancelled) return
+            stopChatRef.current = null
             if (thinkingStartMs !== null && computedThinkingMs === undefined) {
               computedThinkingMs = Math.max(200, Date.now() - thinkingStartMs)
             }
@@ -767,36 +773,23 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               ...assistantTurn,
               content: res.fullText,
               reasoning: res.fullReasoning,
-              thinkingMs: computedThinkingMs
+              thinkingMs: computedThinkingMs,
+              elapsedMs: res.elapsedMs,
+              usage: res.usage
             }
             const finalTurns = [...existingTurns, userTurn, finalAssistant]
             setSelectedTurns(finalTurns)
             setChatStreaming(false)
-            scrollTranscriptToBottom()
-            void persistConversationTurns(
-              target,
-              finalTurns,
-              text,
-              resolvedModel,
-              resolvedProfileId
-            )
-            void loadUsage(usageDays)
+            void persist(finalTurns)
           },
           onError: (errMsg) => {
-            if (activeStreamRef.current?.requestId === handle.requestId) {
-              activeStreamRef.current = null
-            }
+            if (cancelled) return
+            stopChatRef.current = null
             setChatStreaming(false)
-            const currentTurns = selectedTurnsRef.current
-            const latestAssistant = currentTurns.find((t) => t.id === assistantTurnId)
-            if (latestAssistant && latestAssistant.content.trim()) {
-              void persistConversationTurns(
-                target,
-                currentTurns,
-                text,
-                resolvedModel,
-                resolvedProfileId
-              )
+            if (reply.content || reply.reasoning) {
+              const turns = [...historyWithPrompt, reply]
+              setSelectedTurns(turns)
+              void persist(turns)
             } else {
               // Remove failed empty assistant placeholder & keep user message clean for retry
               setSelectedTurns(existingTurns)
@@ -807,7 +800,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         }
       })
 
-      activeStreamRef.current = handle
       handle.promise.catch(() => {
         // Error state already handled in onError
       })
@@ -816,17 +808,16 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       aiConfig?.activeProfileId,
       aiConfig?.model,
       chatInput,
-      chatStreaming,
+      waitingForConversation,
       configured,
-      loadUsage,
+      aiConfig?.profiles,
       onOpenAiSettings,
       persistConversationTurns,
       plugins,
       reasoningEffort,
-      scrollTranscriptToBottom,
+      snapToBottom,
       sessionModel,
-      sessionProfileId,
-      usageDays
+      sessionProfileId
     ]
   )
 
@@ -878,6 +869,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       destructive: true
     })
     if (!ok) return
+    if (selectedConvRef.current?.key === item.key) {
+      stopChatRef.current?.(false)
+      selectionVersionRef.current++
+      setChatStreaming(false)
+      setSavingChat(false)
+      setChatError(null)
+      setLastFailedPrompt(null)
+      setSelectedConvKey(null)
+      setSelectedTurns([])
+      setIsNewChatDraft(true)
+    }
     if (item.source === 'note') {
       await window.api?.deleteAiConversation?.(item.sourceId)
       await loadConversations()
@@ -890,7 +892,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       saveBuilderThreads(next)
       setLocalStorageVersion((v) => v + 1)
     }
-    if (selectedConvKey === item.key) setSelectedConvKey(null)
   }
 
   const openUnifiedConv = (item: UnifiedConversationItem) => {
@@ -1274,13 +1275,11 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
 
               <div
                 ref={transcriptScrollRef}
-                onScroll={(e) => {
-                  const el = e.currentTarget
-                  isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64
-                }}
+                onScroll={handleScroll}
                 className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-6 py-6 select-text"
               >
-                {!selectedConv && selectedTurns.length === 0 ? (
+                <div ref={transcriptContentRef} className={!selectedConv && !selectedTurns.length && !chatError ? 'h-full' : undefined}>
+                {!selectedConv && selectedTurns.length === 0 && !chatError ? (
                   <div className="h-full flex items-center justify-center">
                     <EmptyState
                       icon={<MessageSquare className="w-5 h-5" strokeWidth={1.75} />}
@@ -1292,7 +1291,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                   <div className="max-w-3xl mx-auto space-y-6">
                     {loadingConvDetail ? (
                       <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
-                    ) : selectedTurns.length === 0 ? (
+                    ) : !chatError && selectedTurns.length === 0 ? (
                       <div className="py-10 text-center text-caption text-tertiary">
                         该对话暂无内容，可在下方输入消息继续
                       </div>
@@ -1322,6 +1321,21 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                               <span className="font-semibold text-primary">
                                 {t.model || selectedConv?.model || sessionModel || aiConfig?.model || 'AI'}
                               </span>
+                              {!isLastAssistantStreaming &&
+                                (t.usage?.totalTokens || (t.elapsedMs && t.elapsedMs > 0)) && (
+                                  <span className="text-micro text-tertiary tabular-nums">
+                                    {[
+                                      t.elapsedMs && t.elapsedMs > 0
+                                        ? `${(t.elapsedMs / 1000).toFixed(1)}s`
+                                        : '',
+                                      t.usage?.totalTokens
+                                        ? `${t.usage.totalTokens.toLocaleString()} tok`
+                                        : ''
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </span>
+                                )}
                             </div>
                             <div className="pl-7">
                               {isLastAssistantStreaming && !t.content && !t.reasoning ? (
@@ -1360,19 +1374,27 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     )}
                   </div>
                 )}
+                </div>
               </div>
 
+              <AiScrollToBottomPill
+                visible={showScrollBottom}
+                streaming={chatStreaming}
+                onClick={() => snapToBottom(true)}
+                className="relative z-10 h-0 -translate-y-9"
+              />
               <AiHubChatComposer
                 inputRef={chatInputRef}
                 value={chatInput}
                 placeholder={
                   !configured
-                    ? '请先在右上角「设置」中配置模型…'
+                    ? '点击下方「配置模型」即可开始'
                     : selectedConv
-                      ? `接着「${selectedConv.title}」继续对话…（Enter 发送，Shift+Enter 换行）`
-                      : '输入消息开始新对话…（Enter 发送，Shift+Enter 换行）'
+                      ? `继续聊「${selectedConv.title}」…`
+                      : '输入你的问题…'
                 }
                 streaming={chatStreaming}
+                sendDisabled={waitingForConversation}
                 configured={configured}
                 aiConfig={aiConfig}
                 sessionProfileId={sessionProfileId}
@@ -1404,7 +1426,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               <section className="mv-card p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-baseline gap-2">
-                    <h2 className="text-headline font-semibold text-primary">已装工具</h2>
+                    <h2 className="text-headline font-semibold text-primary">已安装的工具</h2>
                     <span className="text-micro text-tertiary tabular-nums">
                       {aiExtensions.length} 个
                     </span>
@@ -1424,7 +1446,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     compact
                     icon={<Wrench className="w-5 h-5" strokeWidth={1.75} />}
                     title="尚未安装自定义工具"
-                    description="可将常用表格清洗、格式转换等本地单页工具保存在这里随时打开。"
+                    description="点击「制作工具」，把常用操作做成小工具。"
                   />
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1464,6 +1486,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             v{rec.manifest.version} · {rec.enabled ? '已启用' : '已停用'}
                           </span>
                           <div className="flex items-center gap-1">
+                            <Button
+                              size="xs"
+                              variant="plain"
+                              onClick={() => onEditPlugin(rec.manifest.id)}
+                            >
+                              编辑
+                            </Button>
                             {onExportPlugin && (
                               <Button
                                 size="xs"
@@ -1493,9 +1522,9 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <section className="mv-card p-5 space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-footnote font-semibold text-primary">模型与路由</h2>
+                    <h2 className="text-footnote font-semibold text-primary">模型设置</h2>
                     <Button size="xs" variant="secondary" onClick={onOpenAiSettings}>
-                      管理档案
+                      管理模型
                     </Button>
                   </div>
 
@@ -1709,7 +1738,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             <MenuItem
               icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
               label="继续编辑"
-              onSelect={onOpenAiBuilder}
+              onSelect={() => onEditPlugin(extCtxMenu.rec.manifest.id)}
             />
             {onExportPlugin && (
               <MenuItem

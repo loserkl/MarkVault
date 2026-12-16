@@ -117,24 +117,29 @@ export function buildAiAuthHeaders(params: {
 export function extractUsageObject(raw: unknown): AiTokenUsage | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const u = raw as Record<string, unknown>
-  const promptTokens =
-    typeof u.prompt_tokens === 'number'
-      ? u.prompt_tokens
-      : typeof u.input_tokens === 'number'
-        ? u.input_tokens
-        : undefined
-  const completionTokens =
-    typeof u.completion_tokens === 'number'
-      ? u.completion_tokens
-      : typeof u.output_tokens === 'number'
-        ? u.output_tokens
-        : undefined
+  const pickNum = (...vals: unknown[]): number | undefined => {
+    for (const v of vals) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v
+    }
+    return undefined
+  }
+  const promptTokens = pickNum(
+    u.prompt_tokens,
+    u.input_tokens,
+    u.promptTokenCount,
+    u.promptTokens
+  )
+  const completionTokens = pickNum(
+    u.completion_tokens,
+    u.output_tokens,
+    u.candidatesTokenCount,
+    u.completionTokens
+  )
   const totalTokens =
-    typeof u.total_tokens === 'number'
-      ? u.total_tokens
-      : promptTokens !== undefined && completionTokens !== undefined
-        ? promptTokens + completionTokens
-        : undefined
+    pickNum(u.total_tokens, u.totalTokenCount, u.totalTokens) ??
+    (promptTokens !== undefined && completionTokens !== undefined
+      ? promptTokens + completionTokens
+      : undefined)
   if (promptTokens === undefined && completionTokens === undefined && totalTokens === undefined) {
     return undefined
   }
@@ -302,6 +307,8 @@ export function parseSseBuffer(buffer: string): {
           | string
           | { type?: string; text?: string; thinking?: string; partial_json?: string }
         usage?: unknown
+        usageMetadata?: unknown
+        x_groq?: { usage?: unknown }
         message?: { usage?: unknown }
         response?: { usage?: unknown }
         choices?: Array<{
@@ -324,6 +331,8 @@ export function parseSseBuffer(buffer: string): {
       }
 
       usage = mergeAiUsage(usage, extractUsageObject(json.usage))
+      usage = mergeAiUsage(usage, extractUsageObject(json.usageMetadata))
+      usage = mergeAiUsage(usage, extractUsageObject(json.x_groq?.usage))
       usage = mergeAiUsage(usage, extractUsageObject(json.message?.usage))
       usage = mergeAiUsage(usage, extractUsageObject(json.response?.usage))
 

@@ -64,9 +64,12 @@ export function recordAiUsage(storeDir: string, entry: AiUsageEntry): void {
 }
 
 export function readAiUsageEntries(storeDir: string, days = 30): AiUsageEntry[] {
+  return readAiUsageSince(storeDir, Date.now() - Math.max(1, days) * 86400000)
+}
+
+function readAiUsageSince(storeDir: string, cutoff: number): AiUsageEntry[] {
   const files = listLedgerFiles(storeDir)
   if (files.length === 0) return []
-  const cutoff = Date.now() - Math.max(1, days) * 24 * 60 * 60 * 1000
   const cutoffMonth = monthKeyFromTs(cutoff)
   const entries: AiUsageEntry[] = []
 
@@ -144,7 +147,12 @@ export function summarizeAiUsage(
   days = 30,
   pricingTable?: Record<string, AiModelPricing>
 ): AiUsageSummary {
-  const entries = readAiUsageEntries(storeDir, days)
+  const now = Date.now()
+  const today = new Date(now)
+  const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).getTime()
+  const rangeStart = now - Math.max(1, days) * 86400000
+  const entries = readAiUsageSince(storeDir, Math.min(monthStart, rangeStart))
+  let monthToDateCostUsd = 0
   let totalRequests = 0
   let failedRequests = 0
   let totalPromptTokens = 0
@@ -192,12 +200,6 @@ export function summarizeAiUsage(
   }
 
   for (const e of entries) {
-    totalRequests++
-    if (!e.ok) failedRequests++
-    if (typeof e.elapsedMs === 'number' && e.elapsedMs > 0) {
-      elapsedSum += e.elapsedMs
-      elapsedCount++
-    }
     const pTok = Math.max(0, Number(e.promptTokens) || 0)
     const cTok = Math.max(0, Number(e.completionTokens) || 0)
     const tTok = Math.max(0, Number(e.totalTokens) || pTok + cTok)
@@ -205,6 +207,14 @@ export function summarizeAiUsage(
     const cost =
       (pTok / 1_000_000) * Math.max(0, unitPricing.inputPerMillion) +
       (cTok / 1_000_000) * Math.max(0, unitPricing.outputPerMillion)
+    if (e.ts >= monthStart && e.ts <= now) monthToDateCostUsd += cost
+    if (e.ts < rangeStart || e.ts > now) continue
+    totalRequests++
+    if (!e.ok) failedRequests++
+    if (typeof e.elapsedMs === 'number' && e.elapsedMs > 0) {
+      elapsedSum += e.elapsedMs
+      elapsedCount++
+    }
     totalPromptTokens += pTok
     totalCompletionTokens += cTok
     totalTokens += tTok
@@ -261,7 +271,7 @@ export function summarizeAiUsage(
     surfaceMap.set(surfaceKey, sAgg)
   }
 
-  const recentEntries = [...entries].sort((a, b) => b.ts - a.ts).slice(0, 30)
+  const recentEntries = entries.filter((e) => e.ts >= rangeStart && e.ts <= now).sort((a, b) => b.ts - a.ts).slice(0, 30)
 
   return {
     days,
@@ -271,6 +281,7 @@ export function summarizeAiUsage(
     totalCompletionTokens,
     totalTokens,
     estimatedCostUsd,
+    monthToDateCostUsd,
     byModel: Array.from(modelMap.values()).sort((a, b) => b.totalTokens - a.totalTokens),
     byCapability: Array.from(capMap.values()).sort((a, b) => b.requests - a.requests),
     byDay: Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date)),

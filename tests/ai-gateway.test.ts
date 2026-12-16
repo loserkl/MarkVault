@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AiConfig } from '../src/shared/types'
 import {
   resolveAiTarget,
@@ -230,6 +230,29 @@ describe('AI Gateway routing, retries, timeouts, concurrency & usage ledger', ()
       expect(summary.byCapability[0].capability).toBe('write.polish')
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the local calendar month budget independent of the selected report range', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-ai-budget-'))
+    const now = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 11, 20, 12).getTime())
+    try {
+      for (const date of [new Date(2026, 10, 30, 23, 59), new Date(2026, 11, 1), new Date(2026, 11, 19)]) {
+        recordAiUsage(dir, {
+          ts: date.getTime(), capability: 'chat', surface: 'panel', profileId: 'p1',
+          model: 'budget-test', promptTokens: 1000000, completionTokens: 0, totalTokens: 1000000, elapsedMs: 100, ok: true
+        })
+      }
+      const pricing = { 'budget-test': { inputPerMillion: 1, outputPerMillion: 0 } }
+      for (const [days, total] of [[7, 1], [90, 3]]) {
+        const summary = summarizeAiUsage(dir, days, pricing)
+        expect(summary.estimatedCostUsd).toBe(total)
+        expect(summary.monthToDateCostUsd).toBe(2)
+        expect(summary.recentEntries).toHaveLength(total)
+      }
+    } finally {
+      now.mockRestore()
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 
