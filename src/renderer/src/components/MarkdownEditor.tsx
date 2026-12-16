@@ -203,6 +203,8 @@ interface MarkdownEditorProps {
   onOpenAiPanel?: () => void
   onOpenAiSettings?: () => void
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void | boolean>
+  requestedAiConversation?: { id: string; seq: number } | null
+  onConsumeRequestedAiConversation?: () => void
   pluginAiHandoff?: PluginToAiHandoffPayload | null
   onClearPluginAiHandoff?: () => void
   externalAiPromptRequest?: {
@@ -388,6 +390,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onOpenAiPanel,
   onOpenAiSettings,
   onCreateNoteFromAi,
+  requestedAiConversation,
+  onConsumeRequestedAiConversation,
   pluginAiHandoff,
   onClearPluginAiHandoff,
   externalAiPromptRequest,
@@ -1950,6 +1954,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onAddTag={note ? handleAiAddTagCur : undefined}
                   isWideDrawer={outlineWidth >= 480}
                   onToggleDrawerWidth={handleToggleAiDrawerWidth}
+                  requestedConversation={requestedAiConversation}
+                  onConsumeRequestedConversation={onConsumeRequestedAiConversation}
                   onToast={onToast}
                 />
               </FeatureBoundary>

@@ -13,7 +13,7 @@ import {
   Shield,
   X
 } from 'lucide-react'
-import type { AiConfig, AiProfile } from '@shared/types'
+import type { AiConfig, AiProfile, AiReasoningEffort } from '@shared/types'
 import {
   AI_MODEL_CAPABILITY_LABELS,
   getAiProviderPreset,
@@ -23,12 +23,19 @@ import {
 import { isLocalAiEndpoint } from '../../utils/aiContext'
 import { Button, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
 
+export type AiComposerStylePreset = 'concise' | 'balanced' | 'creative'
+
 interface AiModelSwitcherProps {
   aiConfig: AiConfig | null
   isConfigured: boolean
   disabled?: boolean
+  variant?: 'header' | 'composer'
   sessionProfileId?: string | null
   sessionModel?: string | null
+  reasoningEffort?: AiReasoningEffort
+  onReasoningEffortChange?: (val: AiReasoningEffort) => void
+  stylePreset?: AiComposerStylePreset
+  onStylePresetChange?: (val: AiComposerStylePreset) => void
   onSelectProfileModel: (profileId: string, model?: string) => void
   onSetAsDefault?: (profileId: string, model?: string) => void
   onOpenSettings: () => void
@@ -75,13 +82,31 @@ function renderCapBadge(cap: AiModelCapability) {
   )
 }
 
+const REASONING_OPTIONS: ReadonlyArray<{ value: AiReasoningEffort; label: string }> = [
+  { value: 'auto', label: '自动' },
+  { value: 'low', label: '轻' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '深' }
+]
+
+const STYLE_PRESET_OPTIONS: ReadonlyArray<{ value: AiComposerStylePreset; label: string }> = [
+  { value: 'concise', label: '精简' },
+  { value: 'balanced', label: '平衡' },
+  { value: 'creative', label: '创意' }
+]
+
 export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
   ({
     aiConfig,
     isConfigured,
     disabled = false,
+    variant = 'header',
     sessionProfileId,
     sessionModel,
+    reasoningEffort,
+    onReasoningEffortChange,
+    stylePreset,
+    onStylePresetChange,
     onSelectProfileModel,
     onSetAsDefault,
     onOpenSettings
@@ -112,6 +137,19 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
         (effectiveProfileId !== defaultProfileId ||
           (activeModel && activeModel !== (aiConfig?.model?.trim() || '')))
     )
+
+    const showInlineControls = Boolean(onReasoningEffortChange || onStylePresetChange)
+
+    const tuningSummary = useMemo(() => {
+      const parts: string[] = []
+      if (reasoningEffort && reasoningEffort !== 'auto') {
+        parts.push(reasoningEffort === 'high' ? '深推' : reasoningEffort === 'low' ? '轻推' : '中推')
+      }
+      if (stylePreset && stylePreset !== 'balanced') {
+        parts.push(stylePreset === 'concise' ? '精简' : '创意')
+      }
+      return parts.join('·')
+    }, [reasoningEffort, stylePreset])
 
     const profileGroups = useMemo(() => {
       const q = searchQuery.trim().toLowerCase()
@@ -178,48 +216,92 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
           }))
         }
       } catch {
-        // silent fallback to saved + curated models
+        // silent fallback
       } finally {
         setRefreshing(false)
       }
     }
 
+    const isComposer = variant === 'composer'
+
     return (
       <>
-        <Button
-          ref={triggerRef}
-          variant={isConfigured ? 'plain' : 'primary'}
-          size="sm"
-          type="button"
-          disabled={disabled}
-          onClick={handleTriggerClick}
-          aria-label="切换或配置 AI 模型"
-          aria-expanded={open}
-          title={
-            activeModel
-              ? `${activeModel}${activeMeta?.note ? ` · ${activeMeta.note}` : ''}（点击切换当前会话模型）`
-              : '配置 AI 模型'
-          }
-          className="max-w-full justify-start"
-        >
-          {isConfigured ? (
-            <span
-              aria-hidden="true"
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                isLocal ? 'bg-success' : 'bg-accent'
-              }`}
-            />
-          ) : (
-            <Settings2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          <span className="truncate">{isConfigured ? activeModel : '配置模型'}</span>
-          {isConfigured && activeMeta?.capabilities.includes('reasoning') && (
-            <Brain className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          {(isConfigured || profiles.length > 1) && (
-            <ChevronDown className="w-3 h-3 opacity-70 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          )}
-        </Button>
+        {isComposer ? (
+          <button
+            ref={triggerRef}
+            type="button"
+            data-composite-row
+            disabled={disabled}
+            onClick={handleTriggerClick}
+            aria-label="切换模型与回答偏好"
+            aria-expanded={open}
+            title={
+              activeModel
+                ? `${activeModel}${activeMeta?.note ? ` · ${activeMeta.note}` : ''}`
+                : '配置 AI 模型'
+            }
+            className={`mv-keyboard-focus inline-flex items-center gap-1.5 h-7 px-2 rounded-lg text-caption font-medium max-w-[220px] min-w-0 transition-colors disabled:opacity-45 ${
+              isConfigured
+                ? 'text-secondary hover:text-primary hover:bg-subtle/80'
+                : 'bg-accent-soft text-accent hover:bg-accent/15'
+            }`}
+          >
+            {isConfigured ? (
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isLocal ? 'bg-success' : 'bg-accent'
+                }`}
+              />
+            ) : (
+              <Settings2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="truncate">{isConfigured ? activeModel : '配置模型'}</span>
+            {tuningSummary && (
+              <span className="px-1 py-px rounded-sm bg-accent-soft text-accent text-micro leading-tight shrink-0">
+                {tuningSummary}
+              </span>
+            )}
+            {(isConfigured || profiles.length > 1) && (
+              <ChevronDown className="w-3 h-3 opacity-60 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </button>
+        ) : (
+          <Button
+            ref={triggerRef}
+            variant={isConfigured ? 'plain' : 'primary'}
+            size="sm"
+            type="button"
+            disabled={disabled}
+            onClick={handleTriggerClick}
+            aria-label="切换或配置 AI 模型"
+            aria-expanded={open}
+            title={
+              activeModel
+                ? `${activeModel}${activeMeta?.note ? ` · ${activeMeta.note}` : ''}`
+                : '配置 AI 模型'
+            }
+            className="max-w-full justify-start"
+          >
+            {isConfigured ? (
+              <span
+                aria-hidden="true"
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isLocal ? 'bg-success' : 'bg-accent'
+                }`}
+              />
+            ) : (
+              <Settings2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="truncate">{isConfigured ? activeModel : '配置模型'}</span>
+            {isConfigured && activeMeta?.capabilities.includes('reasoning') && (
+              <Brain className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            {(isConfigured || profiles.length > 1) && (
+              <ChevronDown className="w-3 h-3 opacity-70 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+          </Button>
+        )}
 
         <PortalMenu
           open={open}
@@ -232,7 +314,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
             <>
               <div className="px-2.5 py-1.5 flex items-center gap-1.5 text-caption text-success bg-success-soft/40 rounded-lg">
                 <Shield className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                <span>已启用「仅本机模型」，远端档案已锁定</span>
+                <span>已启用「仅本机模型」</span>
               </div>
               <MenuSeparator />
             </>
@@ -246,7 +328,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索模型或能力（如 推理 / 视觉）…"
+                  placeholder="搜索模型…"
                   className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 {searchQuery && (
@@ -264,7 +346,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
             </div>
           )}
 
-          <div className="max-h-72 overflow-y-auto mv-thin-scroll">
+          <div className="max-h-60 overflow-y-auto mv-thin-scroll">
             {profileGroups.map((group, pIdx) => {
               if (searchQuery.trim() && group.models.length === 0) return null
               const { profile, local, blockedByLocalOnly, sectionTitle, models } = group
@@ -348,6 +430,59 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
             )}
           </div>
 
+          {showInlineControls && (
+            <>
+              <MenuSeparator />
+              <div className="px-2 py-2 space-y-2">
+                {onStylePresetChange && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-micro text-tertiary shrink-0">回答风格</span>
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80">
+                      {STYLE_PRESET_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-composite-row
+                          onClick={() => onStylePresetChange(opt.value)}
+                          className={`px-2 py-0.5 rounded-md text-micro font-medium transition-colors ${
+                            stylePreset === opt.value
+                              ? 'bg-elevated text-primary shadow-xs'
+                              : 'text-tertiary hover:text-primary'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {onReasoningEffortChange && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-micro text-tertiary shrink-0">推理深度</span>
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-subtle/80">
+                      {REASONING_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-composite-row
+                          onClick={() => onReasoningEffortChange(opt.value)}
+                          className={`px-2 py-0.5 rounded-md text-micro font-medium transition-colors ${
+                            reasoningEffort === opt.value
+                              ? 'bg-elevated text-primary shadow-xs'
+                              : 'text-tertiary hover:text-primary'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
           <MenuSeparator />
           {effectiveProfile && (!localOnly || isLocal) && (
             <button
@@ -362,14 +497,14 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
                 strokeWidth={1.75}
               />
               <span className="flex-1 truncate">
-                {refreshing ? '正在拉取最新模型列表…' : `刷新「${effectiveProfile.name}」在线模型`}
+                {refreshing ? '正在拉取最新模型…' : `刷新「${effectiveProfile.name}」列表`}
               </span>
             </button>
           )}
           {isSessionOverridden && onSetAsDefault && effectiveProfileId && (
             <MenuItem
               icon={<Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} />}
-              label={`将 ${activeModel || '当前模型'} 设为全局默认`}
+              label={`将 ${activeModel || '当前模型'} 设为默认`}
               onSelect={() => {
                 onSetAsDefault(effectiveProfileId, activeModel || undefined)
                 setOpen(false)
@@ -378,7 +513,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
           )}
           <MenuItem
             icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            label="管理模型与分工设置…"
+            label="管理模型与密钥…"
             onSelect={() => {
               setOpen(false)
               onOpenSettings()

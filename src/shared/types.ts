@@ -911,6 +911,7 @@ export interface AiStoredMessage {
   taskKind?: string
   model?: string
   elapsedMs?: number
+  thinkingMs?: number
   usage?: AiTokenUsage
   selectionText?: string
   usedMaterial?: AiUsedMaterialSnapshot

@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  ArrowRight,
   ArrowUp,
-  ArrowUpRight,
   BookOpen,
   Check,
   Copy,
@@ -19,6 +17,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  Sparkles,
   Trash2
 } from 'lucide-react'
 import type {
@@ -58,7 +57,13 @@ import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { AiTokenCalculatorTab } from './AiTokenCalculatorTab'
 
 export type AiHubTab = 'overview' | 'tokens' | 'conversations' | 'extensions'
+type ActiveHubTab = 'conversations' | 'tokens' | 'extensions'
 type ConvSourceFilter = 'all' | 'note' | 'plugin' | 'builder'
+
+function normalizeHubTab(tab?: AiHubTab): ActiveHubTab {
+  if (tab === 'tokens' || tab === 'extensions') return tab
+  return 'conversations'
+}
 
 export interface AiHubPageProps {
   active: boolean
@@ -66,13 +71,13 @@ export interface AiHubPageProps {
   tabSeq?: number
   isMac: boolean
   plugins: InstalledPluginRecord[]
-  onOpenNoteWithAi: (noteId: string) => void
-  onOpenAiSidebar: () => void
+  onOpenNoteWithAi: (noteId: string, conversationId?: string) => void
+  onOpenAiSidebar: (conversationId?: string) => void
   onAskMyNotes: (question: string) => void
   onAiDailyReview: () => void
   onAiWeeklyReport: () => void
-  onOpenPlugin: (pluginId: string) => void
-  onOpenAiBuilder: () => void
+  onOpenPlugin: (pluginId: string, threadId?: string) => void
+  onOpenAiBuilder: (threadId?: string) => void
   onOpenAiSettings: () => void
   onExportPlugin?: (pluginId: string) => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -172,7 +177,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   onToast
 }) => {
   const confirm = useConfirm()
-  const [tab, setTab] = useState<AiHubTab>(initialTab)
+  const [tab, setTab] = useState<ActiveHubTab>(() => normalizeHubTab(initialTab))
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
   const [usage, setUsage] = useState<AiUsageSummary | null>(null)
   const [usageDays, setUsageDays] = useState(30)
@@ -191,12 +196,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   const [localStorageVersion, setLocalStorageVersion] = useState(0)
   const [copiedConv, setCopiedConv] = useState(false)
   const [headerScrolled, setHeaderScrolled] = useState(false)
-  const [hoveredMiniDay, setHoveredMiniDay] = useState<{
-    date: string
-    requests: number
-    totalTokens: number
-    estimatedCostUsd: number
-  } | null>(null)
   const [convCtxMenu, setConvCtxMenu] = useState<{
     item: UnifiedConversationItem
     point: { x: number; y: number }
@@ -207,7 +206,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   } | null>(null)
 
   useEffect(() => {
-    setTab(initialTab)
+    setTab(normalizeHubTab(initialTab))
   }, [initialTab, tabSeq])
 
   const loadUsage = useCallback(async (days = usageDays) => {
@@ -486,32 +485,19 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       }
     }
     if (selectedConvKey === item.key) setSelectedConvKey(null)
-    onToast?.('已删除对话记录', 'success')
   }
-
-  const activeModelDisplay = useMemo(() => {
-    if (!aiConfig || !configured) return '未配置模型'
-    const activeProfile = (aiConfig.profiles ?? []).find((p) => p.id === aiConfig.activeProfileId)
-    return activeProfile ? `${activeProfile.name} · ${activeProfile.model}` : aiConfig.model
-  }, [aiConfig, configured])
-
-  const dailyMiniSeries = useMemo(() => (usage?.byDay ?? []).slice(-10), [usage?.byDay])
-  const maxDailyMini = useMemo(
-    () => Math.max(1, ...dailyMiniSeries.map((d) => d.totalTokens)),
-    [dailyMiniSeries]
-  )
 
   const openUnifiedConv = (item: UnifiedConversationItem) => {
     if (item.source === 'note') {
       if (item.noteId) {
-        onOpenNoteWithAi(item.noteId)
+        onOpenNoteWithAi(item.noteId, item.sourceId)
       } else {
-        onOpenAiSidebar()
+        onOpenAiSidebar(item.sourceId)
       }
     } else if (item.source === 'plugin' && item.pluginId) {
-      onOpenPlugin(item.pluginId)
+      onOpenPlugin(item.pluginId, `__ai_thread__:${item.sourceId}`)
     } else {
-      onOpenAiBuilder()
+      onOpenAiBuilder(item.sourceId)
     }
   }
 
@@ -532,7 +518,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
     }
     const md = formatPluginConversationMarkdown(item.badge, item.title, turns)
     downloadMarkdownFile(`${item.title.slice(0, 24)}.md`, md)
-    onToast?.('已导出对话 Markdown', 'success')
   }
 
   const handleTogglePrivacyFlag = async (
@@ -544,43 +529,37 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
   }
 
   return (
-    <div className="flex-1 min-h-0 h-full w-full flex flex-col bg-window overflow-hidden">
-      {/* Clean Native Top Chrome */}
+    <div className="flex-1 min-h-0 h-full w-full flex flex-col mv-ai-surface overflow-hidden">
+      {/* Clean Frosted Top Header (3 Consolidated Tabs) */}
       <header
         data-scrolled={headerScrolled ? 'true' : undefined}
-        className={`mv-tabs mv-toolbar titlebar-drag shrink-0 h-11 px-5 border-b border-hairline bg-window flex items-center justify-between gap-3 ${
+        className={`mv-tabs mv-toolbar mv-ai-header titlebar-drag shrink-0 px-5 flex items-center justify-between gap-3 ${
           isMac ? 'mv-tabs-mac-collapsed' : ''
         }`}
       >
         <div className="titlebar-no-drag flex items-center gap-2.5 min-w-0">
           <span className="text-headline font-semibold text-primary shrink-0">AI 中心</span>
-          <button
-            type="button"
-            data-composite-row
-            onClick={onOpenAiSettings}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-hairline bg-subtle/40 hover:bg-subtle text-caption text-secondary hover:text-primary transition-colors max-w-xs"
-            title="管理模型档案与 API Key"
-          >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                configured ? 'bg-success' : 'bg-warning'
-              }`}
-            />
-            <span className="truncate font-mono text-micro">{activeModelDisplay}</span>
-          </button>
+          {!configured && (
+            <button
+              type="button"
+              data-composite-row
+              onClick={onOpenAiSettings}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-soft text-accent text-caption font-medium hover:bg-accent/15 transition-colors"
+            >
+              <span>配置模型</span>
+            </button>
+          )}
         </div>
 
         <div className="titlebar-no-drag shrink-0">
-          <SegmentedControl<AiHubTab>
+          <SegmentedControl<ActiveHubTab>
             size="sm"
             value={tab}
             onChange={setTab}
             options={[
-              { value: 'overview', label: '总览' },
-              { value: 'tokens', label: '用量与费用' },
               { value: 'conversations', label: `对话 (${unifiedConversations.length})` },
-              { value: 'extensions', label: '扩展' }
+              { value: 'tokens', label: '用量与费用' },
+              { value: 'extensions', label: `扩展 (${aiExtensions.length})` }
             ]}
           />
         </div>
@@ -590,7 +569,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
             size="xs"
             variant="secondary"
             icon={<Plus className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={onOpenAiBuilder}
+            onClick={() => onOpenAiBuilder()}
           >
             造插件
           </Button>
@@ -606,307 +585,65 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
       </header>
 
       {/* Pure Native Full-Bleed Workspace */}
-      <div className="flex-1 min-h-0 bg-window flex flex-col overflow-hidden">
-        {tab === 'overview' && (
-          <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
-            <div className="w-full">
-              {/* Flush Hairline-Divided 4-Column KPI Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-hairline border-b border-hairline">
-                <button
-                  type="button"
-                  data-composite-row
-                  onClick={() => setTab('tokens')}
-                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
-                >
-                  <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>近 {usageDays} 天 Tokens</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                  </div>
-                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                    {formatTokenCount(usage?.totalTokens ?? 0)}
-                  </div>
-                  <div className="text-micro text-tertiary tabular-nums">
-                    {(usage?.totalTokens ?? 0) === 0 && (usage?.totalRequests ?? 0) > 0
-                      ? `${usage?.totalRequests ?? 0} 次调用`
-                      : `入 ${formatTokenCount(usage?.totalPromptTokens ?? 0)} · 出 ${formatTokenCount(usage?.totalCompletionTokens ?? 0)}`}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-composite-row
-                  onClick={() => setTab('tokens')}
-                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
-                >
-                  <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>预估费用</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                  </div>
-                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                    ${(usage?.estimatedCostUsd ?? 0).toFixed((usage?.estimatedCostUsd ?? 0) >= 1 ? 2 : 3)}
-                  </div>
-                  <div className="text-micro text-tertiary tabular-nums">
-                    约 ¥{((usage?.estimatedCostUsd ?? 0) * USD_TO_CNY_DEFAULT).toFixed(2)}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-composite-row
-                  onClick={() => setTab('conversations')}
-                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
-                >
-                  <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>历史对话</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                  </div>
-                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                    {unifiedConversations.length}
-                  </div>
-                  <div className="text-micro text-tertiary tabular-nums">
-                    笔记 {noteConversations.length} · 扩展{' '}
-                    {unifiedConversations.length - noteConversations.length}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-composite-row
-                  onClick={() => setTab('extensions')}
-                  className="group mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
-                >
-                  <div className="flex items-center justify-between text-caption text-tertiary">
-                    <span>已装扩展</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-tertiary" strokeWidth={1.75} />
-                  </div>
-                  <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
-                    {aiExtensions.length}
-                  </div>
-                  <div className="text-micro text-tertiary tabular-nums">
-                    已索引 {indexStatus?.indexedNotes ?? 0} / {indexStatus?.totalNotes ?? 0} 篇笔记
-                  </div>
-                </button>
-              </div>
-
-              {/* Clean Flush Command Bar */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const q = quickPrompt.trim()
-                  if (!q) return
-                  setQuickPrompt('')
-                  onAskMyNotes(q)
-                }}
-                className="px-6 py-3 border-b border-hairline bg-subtle/20 flex flex-wrap items-center gap-2.5"
-              >
-                <Search className="w-4 h-4 text-tertiary shrink-0" strokeWidth={1.75} />
-                <input
-                  type="text"
-                  value={quickPrompt}
-                  onChange={(e) => setQuickPrompt(e.target.value)}
-                  placeholder={
-                    configured
-                      ? '输入问题检索全部未加密笔记…'
-                      : '请先在「设置」中配置模型…'
-                  }
-                  aria-label="向笔记提问"
-                  className="min-w-48 flex-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
-                />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {quickPrompt.trim() ? (
-                    <Button
-                      type="submit"
-                      size="xs"
-                      variant="primary"
-                      className="mv-codex-send-btn"
-                      aria-label="发送提问"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
-                    </Button>
-                  ) : (
-                    <>
-                      <Button size="xs" variant="plain" onClick={onAiDailyReview}>
-                        今日回顾
-                      </Button>
-                      <Button size="xs" variant="plain" onClick={onAiWeeklyReport}>
-                        七日周报
-                      </Button>
-                      <Button size="xs" variant="plain" onClick={onOpenAiSidebar}>
-                        自由对话
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </form>
-
-              {/* Lower Overview Hairline Split */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-hairline">
-                <div className="lg:col-span-6 px-6 py-4 flex flex-col space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-footnote font-semibold text-primary">最近对话</span>
-                    <Button
-                      size="xs"
-                      variant="plain"
-                      onClick={() => setTab('conversations')}
-                    >
-                      全部 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
-                    </Button>
-                  </div>
-
-                  {unifiedConversations.length === 0 ? (
-                    <div className="py-8 text-center text-caption text-tertiary">暂无对话记录</div>
-                  ) : (
-                    <div className="divide-y divide-hairline">
-                      {unifiedConversations.slice(0, 6).map((c) => (
-                        <button
-                          key={c.key}
-                          type="button"
-                          data-composite-row
-                          onClick={() => {
-                            setSelectedConvKey(c.key)
-                            setTab('conversations')
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault()
-                            e.stopPropagation()
-                            setConvCtxMenu({ item: c, point: { x: e.clientX, y: e.clientY } })
-                          }}
-                          className="w-full py-2.5 px-1 hover:bg-subtle/40 transition-colors text-left flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {c.pinned && (
-                                <Pin className="w-3 h-3 text-secondary shrink-0" strokeWidth={2} />
-                              )}
-                              <span className="text-caption font-medium text-primary truncate">
-                                {c.title}
-                              </span>
-                              <span className="text-micro text-tertiary shrink-0">
-                                {c.badge}
-                              </span>
-                            </div>
-                            {c.preview && (
-                              <div className="text-micro text-tertiary truncate">{c.preview}</div>
-                            )}
-                          </div>
-                          <span className="text-micro text-tertiary tabular-nums shrink-0">
-                            {formatRelativeTime(c.updatedAt)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-6 divide-y divide-hairline">
-                  {/* Mini Trend */}
-                  <div className="px-6 py-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-footnote font-semibold text-primary">近期趋势</span>
-                      <Button size="xs" variant="plain" onClick={() => setTab('tokens')}>
-                        账本与估算 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
-                      </Button>
-                    </div>
-                    {dailyMiniSeries.length > 0 ? (
-                      <div className="space-y-1.5">
-                        <div
-                          onMouseLeave={() => setHoveredMiniDay(null)}
-                          className="h-24 flex items-end justify-around gap-2 border-b border-hairline pb-1"
-                        >
-                          {dailyMiniSeries.map((d) => {
-                            const useReq = (usage?.totalTokens ?? 0) === 0 && (usage?.totalRequests ?? 0) > 0
-                            const maxReq = Math.max(1, ...dailyMiniSeries.map((x) => x.requests))
-                            const val = useReq ? d.requests : d.totalTokens
-                            const maxV = useReq ? maxReq : maxDailyMini
-                            const hPct = val > 0 ? Math.max(14, Math.round((val / maxV) * 100)) : 6
-                            const isHovered = hoveredMiniDay?.date === d.date
-                            return (
-                              <div
-                                key={d.date}
-                                onMouseEnter={() => setHoveredMiniDay(d)}
-                                className="flex-1 h-full flex flex-col justify-end items-center cursor-default"
-                              >
-                                <div
-                                  className={`w-full max-w-10 rounded-t-sm transition-colors ${
-                                    isHovered ? 'bg-ink' : 'bg-ink/70'
-                                  }`}
-                                  style={{ height: `${hPct}%` }}
-                                />
-                              </div>
-                            )
-                          })}
-                        </div>
-                        <div className="flex items-center justify-between text-micro text-tertiary tabular-nums min-h-4">
-                          {hoveredMiniDay ? (
-                            <span className="text-primary font-medium truncate">
-                              {hoveredMiniDay.date} · {hoveredMiniDay.requests} 次
-                              {hoveredMiniDay.totalTokens > 0
-                                ? ` · ${formatTokenCount(hoveredMiniDay.totalTokens)} tok`
-                                : ''}
-                            </span>
-                          ) : (
-                            <>
-                              <span>{usage?.totalRequests ?? 0} 次调用</span>
-                              <span>{formatTokenCount(usage?.totalTokens ?? 0)} tokens</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="py-4 text-center text-caption text-tertiary">
-                        暂无调用记录
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Installed Tools */}
-                  <div className="px-6 py-4 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-footnote font-semibold text-primary">已装工具</span>
-                      <Button size="xs" variant="plain" onClick={onOpenAiBuilder}>
-                        新建 <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
-                      </Button>
-                    </div>
-                    {aiExtensions.length === 0 ? (
-                      <div className="py-3 text-center text-caption text-tertiary">
-                        暂无自定义工具
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {aiExtensions.slice(0, 6).map((rec) => (
-                          <button
-                            key={rec.manifest.id}
-                            type="button"
-                            data-composite-row
-                            onClick={() => onOpenPlugin(rec.manifest.id)}
-                            onContextMenu={(e) => {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              setExtCtxMenu({ rec, point: { x: e.clientX, y: e.clientY } })
-                            }}
-                            className="rounded-lg border border-hairline hover:bg-subtle/50 transition-colors px-2.5 py-2 flex items-center gap-2 text-left"
-                          >
-                            <PluginIcon
-                              icon={rec.manifest.icon}
-                              className="w-3.5 h-3.5 text-secondary shrink-0"
-                              colored={false}
-                            />
-                            <span className="text-caption font-medium text-primary truncate flex-1">
-                              {rec.manifest.name}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
+      <div className="flex-1 min-h-0 mv-ai-surface flex flex-col overflow-hidden">
         {tab === 'tokens' && (
           <div onScroll={handleTabScroll} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
+            {/* Unified 4-Column KPI Summary Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-hairline border-b border-hairline">
+              <div className="px-6 py-4 space-y-1">
+                <div className="text-caption text-tertiary">近 {usageDays} 天 Tokens</div>
+                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+                  {formatTokenCount(usage?.totalTokens ?? 0)}
+                </div>
+                <div className="text-micro text-tertiary tabular-nums">
+                  {(usage?.totalTokens ?? 0) === 0 && (usage?.totalRequests ?? 0) > 0
+                    ? `${usage?.totalRequests ?? 0} 次调用`
+                    : `入 ${formatTokenCount(usage?.totalPromptTokens ?? 0)} · 出 ${formatTokenCount(usage?.totalCompletionTokens ?? 0)}`}
+                </div>
+              </div>
+
+              <div className="px-6 py-4 space-y-1">
+                <div className="text-caption text-tertiary">预估费用</div>
+                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+                  ${(usage?.estimatedCostUsd ?? 0).toFixed((usage?.estimatedCostUsd ?? 0) >= 1 ? 2 : 3)}
+                </div>
+                <div className="text-micro text-tertiary tabular-nums">
+                  约 ¥{((usage?.estimatedCostUsd ?? 0) * USD_TO_CNY_DEFAULT).toFixed(2)}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-composite-row
+                onClick={() => setTab('conversations')}
+                className="mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
+              >
+                <div className="text-caption text-tertiary">历史对话</div>
+                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+                  {unifiedConversations.length}
+                </div>
+                <div className="text-micro text-tertiary tabular-nums">
+                  笔记 {noteConversations.length} · 扩展{' '}
+                  {unifiedConversations.length - noteConversations.length}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-composite-row
+                onClick={() => setTab('extensions')}
+                className="mv-keyboard-focus cursor-pointer px-6 py-4 text-left hover:bg-subtle/40 transition-colors space-y-1"
+              >
+                <div className="text-caption text-tertiary">已装扩展与索引</div>
+                <div className="text-title font-semibold tracking-[-0.02em] text-primary tabular-nums">
+                  {aiExtensions.length}
+                </div>
+                <div className="text-micro text-tertiary tabular-nums">
+                  已索引 {indexStatus?.indexedNotes ?? 0} / {indexStatus?.totalNotes ?? 0} 篇笔记
+                </div>
+              </button>
+            </div>
+
             <AiTokenCalculatorTab
               aiConfig={aiConfig}
               usage={usage}
@@ -921,9 +658,61 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
         )}
 
         {tab === 'conversations' && (
-          <div className="flex-1 min-h-0 flex overflow-hidden divide-x divide-hairline w-full">
-            {/* Left Cross-Surface Conversations List */}
-            <aside className="w-64 shrink-0 bg-sidebar/30 flex flex-col overflow-hidden select-none">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden w-full">
+            {/* Sleek Quick-Ask Command Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const q = quickPrompt.trim()
+                if (!q) return
+                setQuickPrompt('')
+                onAskMyNotes(q)
+              }}
+              className="shrink-0 px-5 py-2.5 border-b border-hairline bg-subtle/20 flex flex-wrap items-center gap-2.5"
+            >
+              <Search className="w-4 h-4 text-tertiary shrink-0" strokeWidth={1.75} />
+              <input
+                type="text"
+                value={quickPrompt}
+                onChange={(e) => setQuickPrompt(e.target.value)}
+                placeholder={
+                  configured
+                    ? '向全部未加密笔记提问，或按回车发起检索对话…'
+                    : '请先在「设置」中配置 AI 模型…'
+                }
+                aria-label="向笔记提问"
+                className="min-w-48 flex-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quickPrompt.trim() ? (
+                  <Button
+                    type="submit"
+                    size="xs"
+                    variant="primary"
+                    className="mv-codex-send-btn"
+                    aria-label="发送提问"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
+                  </Button>
+                ) : (
+                  <>
+                    <Button size="xs" variant="plain" onClick={onAiDailyReview}>
+                      今日回顾
+                    </Button>
+                    <Button size="xs" variant="plain" onClick={onAiWeeklyReport}>
+                      七日周报
+                    </Button>
+                    <Button size="xs" variant="secondary" onClick={() => onOpenAiSidebar()}>
+                      自由对话
+                    </Button>
+                  </>
+                )}
+              </div>
+            </form>
+
+            <div className="flex-1 min-h-0 flex overflow-hidden divide-x divide-hairline w-full">
+              {/* Left Cross-Surface Conversations List */}
+              <aside className="w-64 shrink-0 bg-sidebar/30 flex flex-col overflow-hidden select-none">
               <div className="shrink-0 p-2.5 border-b border-hairline space-y-2">
                 <SegmentedControl<ConvSourceFilter>
                   size="sm"
@@ -1073,7 +862,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             if (ok) {
                               setCopiedConv(true)
                               window.setTimeout(() => setCopiedConv(false), 1600)
-                              onToast?.('已复制完整对话记录', 'success')
                             }
                           })
                         }}
@@ -1092,7 +880,6 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                             selectedTurns
                           )
                           downloadMarkdownFile(`${selectedConv.title.slice(0, 24)}.md`, md)
-                          onToast?.('已导出对话 Markdown', 'success')
                         }}
                       >
                         导出 .md
@@ -1101,19 +888,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                         size="xs"
                         variant="primary"
                         icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => {
-                          if (selectedConv.source === 'note') {
-                            if (selectedConv.noteId) {
-                              onOpenNoteWithAi(selectedConv.noteId)
-                            } else {
-                              onOpenAiSidebar()
-                            }
-                          } else if (selectedConv.source === 'plugin' && selectedConv.pluginId) {
-                            onOpenPlugin(selectedConv.pluginId)
-                          } else {
-                            onOpenAiBuilder()
-                          }
-                        }}
+                        onClick={() => openUnifiedConv(selectedConv)}
                       >
                         {selectedConv.source === 'note'
                           ? selectedConv.noteId
@@ -1126,34 +901,47 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane p-5 space-y-4 select-text">
-                    {loadingConvDetail ? (
-                      <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
-                    ) : selectedTurns.length === 0 ? (
-                      <div className="py-10 text-center text-caption text-tertiary">该对话暂无文本内容</div>
-                    ) : (
-                      selectedTurns.map((t) =>
-                        t.role === 'user' ? (
-                          <div key={t.id} className="flex justify-end">
-                            <div className="max-w-lg rounded-xl rounded-br-sm border border-hairline bg-subtle/80 shadow-xs px-3.5 py-2 text-footnote text-primary leading-relaxed whitespace-pre-wrap break-words">
-                              {t.content}
+                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane px-6 py-6 select-text">
+                    <div className="max-w-3xl mx-auto space-y-6">
+                      {loadingConvDetail ? (
+                        <div className="py-10 text-center text-caption text-tertiary">正在加载对话…</div>
+                      ) : selectedTurns.length === 0 ? (
+                        <div className="py-10 text-center text-caption text-tertiary">该对话暂无文本内容</div>
+                      ) : (
+                        selectedTurns.map((t) =>
+                          t.role === 'user' ? (
+                            <div key={t.id} className="flex justify-end">
+                              <div className="mv-ai-user-bubble max-w-[85%] px-4 py-2.5 text-primary whitespace-pre-wrap break-words">
+                                {t.content}
+                              </div>
                             </div>
-                          </div>
-                        ) : (
-                          <div key={t.id}>
-                            <AiMarkdownRenderer
-                              text={t.content}
-                              reasoning={t.reasoning}
-                              thinkingMs={t.thinkingMs}
-                              streaming={false}
-                            />
-                          </div>
+                          ) : (
+                            <div key={t.id} className="space-y-2">
+                              <div className="flex items-center gap-2 text-caption">
+                                <span aria-hidden="true" className="mv-ai-avatar shrink-0">
+                                  <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                                </span>
+                                <span className="font-semibold text-primary">
+                                  {t.model || selectedConv.model || 'AI 助手'}
+                                </span>
+                              </div>
+                              <div className="pl-7">
+                                <AiMarkdownRenderer
+                                  text={t.content}
+                                  reasoning={t.reasoning}
+                                  thinkingMs={t.thinkingMs}
+                                  streaming={false}
+                                />
+                              </div>
+                            </div>
+                          )
                         )
-                      )
-                    )}
+                      )}
+                    </div>
                   </div>
                 </>
               )}
+            </div>
             </div>
           </div>
         )}
@@ -1171,7 +959,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
                     size="sm"
                     variant="primary"
                     icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
-                    onClick={onOpenAiBuilder}
+                    onClick={() => onOpenAiBuilder()}
                   >
                     新建工具
                   </Button>
@@ -1427,9 +1215,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = ({
               icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
               label="复制标题"
               onSelect={() => {
-                void copyTextToClipboard(convCtxMenu.item.title).then((ok) => {
-                  if (ok) onToast?.('已复制对话标题', 'success')
-                })
+                void copyTextToClipboard(convCtxMenu.item.title)
               }}
             />
             <MenuItem

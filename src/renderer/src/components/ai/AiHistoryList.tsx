@@ -341,9 +341,7 @@ export const AiHistoryList: React.FC<AiHistoryListProps> = React.memo(
                 icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="复制标题"
                 onSelect={() => {
-                  void copyTextToClipboard(ctxMenu.item.title).then((ok) => {
-                    if (ok) onToast?.('已复制对话标题', 'success')
-                  })
+                  void copyTextToClipboard(ctxMenu.item.title)
                 }}
               />
               {onExport && (

@@ -54,6 +54,17 @@ import {
 } from '../../hooks/useOfflineAppBridge'
 import { useStickyChatScroll } from '../../hooks/useStickyChatScroll'
 import { extractBuilderTrace } from '../../services/ai/aiBuilderTrace'
+import {
+  MAX_BUILDER_THREADS,
+  loadBuilderThreads,
+  readLastBuilderThreadId,
+  saveBuilderThreads,
+  sortBuilderThreads,
+  writeLastBuilderThreadId,
+  type BuilderGoalMode,
+  type BuilderThread,
+  type BuilderTurn
+} from '../../services/ai/aiBuilderThreads'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
 import {
   checkPluginDraft,
@@ -85,8 +96,6 @@ import { AiScrollToBottomPill } from './AiScrollToBottomPill'
 import { PluginIcon } from '../PluginIcon'
 import { SplitPane } from '../workbench/SplitPane'
 
-type BuilderGoalMode = 'offline' | 'ai'
-
 interface PendingBuilderImage {
   id: string
   previewUrl: string
@@ -94,66 +103,6 @@ interface PendingBuilderImage {
   width: number
   height: number
   sizeKb: number
-}
-
-interface BuilderTurn {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-  rawContent: string
-  reasoning?: string
-  thinkingMs?: number
-  elapsedMs?: number
-  imageCount?: number
-  parsedDraft?: AiGeneratedExtensionDraft
-  parseError?: string
-  truncated?: boolean
-}
-
-interface BuilderThread {
-  id: string
-  title: string
-  customTitle?: boolean
-  mode: BuilderGoalMode
-  pinned?: boolean
-  updatedAt: number
-  turns: BuilderTurn[]
-  draft: AiGeneratedExtensionDraft | null
-}
-
-const BUILDER_THREADS_KEY = 'mv:ai-builder-threads:v1'
-const MAX_BUILDER_THREADS = 20
-
-function sortBuilderThreads(list: BuilderThread[]): BuilderThread[] {
-  return [...list].sort((a, b) => {
-    if (Boolean(a.pinned) !== Boolean(b.pinned)) {
-      return a.pinned ? -1 : 1
-    }
-    return b.updatedAt - a.updatedAt
-  })
-}
-
-function loadBuilderThreads(): BuilderThread[] {
-  try {
-    const raw = localStorage.getItem(BUILDER_THREADS_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    const valid = parsed.filter(
-      (t): t is BuilderThread => Boolean(t && typeof t.id === 'string' && Array.isArray(t.turns))
-    )
-    return sortBuilderThreads(valid).slice(0, MAX_BUILDER_THREADS)
-  } catch {
-    return []
-  }
-}
-
-function saveBuilderThreads(list: BuilderThread[]): void {
-  try {
-    localStorage.setItem(BUILDER_THREADS_KEY, JSON.stringify(sortBuilderThreads(list).slice(0, MAX_BUILDER_THREADS)))
-  } catch {
-    // Ignore storage quota cleanly
-  }
 }
 
 function readBlobAsDataUrl(blob: Blob): Promise<string> {
@@ -168,6 +117,8 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
 interface AiPluginBuilderPanelProps {
   editingManifest?: PluginManifest | null
   editingHtmlSource?: string | null
+  initialThreadId?: string | null
+  onConsumeInitialThreadId?: () => void
   installedPlugins?: InstalledPluginRecord[]
   onSelectExistingPlugin?: (manifest: PluginManifest) => void
   onExportPlugin?: (pluginId: string) => void | Promise<void>
@@ -273,6 +224,8 @@ function buildDraftFromExisting(
 export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   editingManifest,
   editingHtmlSource,
+  initialThreadId,
+  onConsumeInitialThreadId,
   installedPlugins = [],
   onSelectExistingPlugin,
   onExportPlugin,
@@ -287,8 +240,17 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
   const [sessionModel, setSessionModel] = useState<{ profileId: string; model: string } | null>(null)
   const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
-  const [goalMode, setGoalMode] = useState<BuilderGoalMode>('offline')
-  const [turns, setTurns] = useState<BuilderTurn[]>([])
+  const [initialBootstrap] = useState(() => {
+    const threads = loadBuilderThreads()
+    const preferredId = initialThreadId || (!editingManifest ? readLastBuilderThreadId() : null)
+    const restored = preferredId ? threads.find((t) => t.id === preferredId) ?? null : null
+    return { threads, restored }
+  })
+
+  const [goalMode, setGoalMode] = useState<BuilderGoalMode>(
+    () => initialBootstrap.restored?.mode ?? 'offline'
+  )
+  const [turns, setTurns] = useState<BuilderTurn[]>(() => initialBootstrap.restored?.turns ?? [])
   const [composer, setComposer] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [streamingPreviewText, setStreamingPreviewText] = useState('')
@@ -306,11 +268,17 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
   } | null>(null)
 
   const [draft, setDraft] = useState<AiGeneratedExtensionDraft | null>(() =>
-    editingManifest ? buildDraftFromExisting(editingManifest, editingHtmlSource) : null
+    editingManifest
+      ? buildDraftFromExisting(editingManifest, editingHtmlSource)
+      : initialBootstrap.restored?.draft ?? null
   )
-  const [builderThreads, setBuilderThreads] = useState<BuilderThread[]>(() => loadBuilderThreads())
+  const [builderThreads, setBuilderThreads] = useState<BuilderThread[]>(
+    () => initialBootstrap.threads
+  )
   const [activeThreadId, setActiveThreadId] = useState<string>(
-    () => `bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+    () =>
+      initialBootstrap.restored?.id ??
+      `bt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
   )
   const [showThreadRail, setShowThreadRail] = useState(false)
   const [previewExpanded, setPreviewExpanded] = useState(false)
@@ -465,21 +433,53 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     const loaded = buildDraftFromExisting(editingManifest, editingHtmlSource)
     if (loaded) {
       threadDirtyRef.current = false
+      const latestThreads = loadBuilderThreads()
+      setBuilderThreads(latestThreads)
+      const existingThread = latestThreads.find(
+        (t) => t.draft?.manifest.id === editingManifest.id && t.turns.length > 0
+      )
       setDraft(loaded)
       setGoalMode(loaded.extensionKind === 'ai-tool' ? 'ai' : 'offline')
       setPreviewTab('try')
       setInstalledId(null)
-      setTurns([
-        {
-          id: `edit-init-${Date.now()}`,
-          role: 'assistant',
-          text: `已载入「${editingManifest.name}」。直接说出你想增加的功能或调整的界面细节，我会保留现有能力并在右侧实时更新预览。`,
-          rawContent: '',
-          parsedDraft: loaded
-        }
-      ])
+      if (existingThread) {
+        setActiveThreadId(existingThread.id)
+        setTurns(existingThread.turns)
+        writeLastBuilderThreadId(existingThread.id)
+      } else {
+        setTurns([
+          {
+            id: `edit-init-${Date.now()}`,
+            role: 'assistant',
+            text: `已载入「${editingManifest.name}」。直接说出你想增加的功能或调整的界面细节，我会保留现有能力并在右侧实时更新预览。`,
+            rawContent: '',
+            parsedDraft: loaded
+          }
+        ])
+      }
     }
   }, [editingHtmlSource, editingManifest])
+
+  useEffect(() => {
+    if (!initialThreadId) return
+    const latestThreads = loadBuilderThreads()
+    setBuilderThreads(latestThreads)
+    const thread = latestThreads.find((t) => t.id === initialThreadId)
+    if (thread) {
+      threadDirtyRef.current = false
+      onClearEditing?.()
+      setActiveThreadId(thread.id)
+      setGoalMode(thread.mode)
+      setTurns(thread.turns)
+      setDraft(thread.draft)
+      setBuilderError('')
+      setInstalledId(null)
+      setPendingImages([])
+      setPreviewTab('try')
+      writeLastBuilderThreadId(thread.id)
+    }
+    onConsumeInitialThreadId?.()
+  }, [initialThreadId, onClearEditing, onConsumeInitialThreadId])
 
   useEffect(() => {
     setCheckReport(null)
@@ -1069,6 +1069,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     stopBuilderStream()
     testStreamRef.current?.abort()
     threadDirtyRef.current = false
+    writeLastBuilderThreadId(null)
     setTurns([])
     setDraft(null)
     setBuilderError('')
@@ -1088,6 +1089,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       draft?.manifest.name ||
       editingManifest?.name ||
       (firstUserText ? firstUserText.replace(/\s+/g, ' ').slice(0, 24) : 'AI 扩展对话')
+    writeLastBuilderThreadId(activeThreadId)
     setBuilderThreads((prev) => {
       const existing = prev.find((t) => t.id === activeThreadId)
       const resolvedTitle = existing?.customTitle
@@ -1120,6 +1122,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
       const thread = builderThreads.find((t) => t.id === threadId)
       if (!thread) return
       threadDirtyRef.current = false
+      writeLastBuilderThreadId(thread.id)
       onClearEditing?.()
       setActiveThreadId(thread.id)
       setGoalMode(thread.mode)
@@ -1164,6 +1167,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         return next
       })
       if (threadId === activeThreadId) {
+        writeLastBuilderThreadId(null)
         setTurns([])
         setDraft(null)
         setBuilderError('')
@@ -1217,6 +1221,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
         saveBuilderThreads(next)
         return next
       })
+      writeLastBuilderThreadId(copyId)
       onClearEditing?.()
       setActiveThreadId(copyId)
       setGoalMode(duplicated.mode)
@@ -1240,6 +1245,7 @@ export const AiPluginBuilderPanel: React.FC<AiPluginBuilderPanelProps> = ({
     })
     if (!ok) return
     saveBuilderThreads([])
+    writeLastBuilderThreadId(null)
     setBuilderThreads([])
     setTurns([])
     setDraft(null)

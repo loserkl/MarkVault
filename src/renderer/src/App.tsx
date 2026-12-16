@@ -238,6 +238,12 @@ export default function App() {
     seq: number
   } | null>(null)
   const consumeHeadingJumpCb = useCallback(() => setPendingHeadingJump(null), [])
+  const [requestedAiConversation, setRequestedAiConversation] = useState<{
+    id: string
+    seq: number
+  } | null>(null)
+  const requestedAiConvSeqRef = useRef(0)
+  const consumeRequestedAiConvCb = useCallback(() => setRequestedAiConversation(null), [])
 
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
@@ -949,12 +955,22 @@ export default function App() {
     }
   }, [])
 
-  const handleOpenAiPanel = useCallback(() => {
-    setPref('inspectorTab', 'ai')
-    setPref('showInspector', true)
-    setAiHubOpen(false)
-    setMainView('editor')
-  }, [setMainView])
+  const handleOpenAiPanel = useCallback(
+    (conversationId?: string) => {
+      if (typeof conversationId === 'string' && conversationId.trim()) {
+        requestedAiConvSeqRef.current += 1
+        setRequestedAiConversation({
+          id: conversationId.trim(),
+          seq: requestedAiConvSeqRef.current
+        })
+      }
+      setPref('inspectorTab', 'ai')
+      setPref('showInspector', true)
+      setAiHubOpen(false)
+      setMainView('editor')
+    },
+    [setMainView]
+  )
 
   const handleOpenAiHub = useCallback(
     (tab: AiHubTab = 'overview') => {
@@ -972,7 +988,14 @@ export default function App() {
   )
 
   const handleOpenNoteWithAi = useCallback(
-    (noteId: string) => {
+    (noteId: string, conversationId?: string) => {
+      if (typeof conversationId === 'string' && conversationId.trim()) {
+        requestedAiConvSeqRef.current += 1
+        setRequestedAiConversation({
+          id: conversationId.trim(),
+          seq: requestedAiConvSeqRef.current
+        })
+      }
       void selectNote(noteId).then((ok) => {
         if (!ok) return
         setPref('inspectorTab', 'ai')
@@ -1800,19 +1823,30 @@ export default function App() {
     }
   }, [])
 
-  const handleLaunchPluginFromHome = useCallback((pluginId: string) => {
+  const handleLaunchPluginFromHome = useCallback((pluginId: string, initialText?: string | null) => {
     const plugin = pluginsRef.current.find(item => item.manifest.id === pluginId)
     if (plugin && !plugin.enabled) {
       toast({ kind: 'info', message: '该插件已停用，请在插件中心启用' })
       return
     }
-    void window.api.openPluginWindow(pluginId).then(opened => {
+    void window.api.openPluginWindow(pluginId, initialText ? { initialText } : undefined).then(opened => {
       if (!opened) throw new Error('插件窗口未能打开')
       if (pluginId !== '__plugin-center__' && pluginId !== 'builtin.screenshot-pin') {
         localStorage.setItem('mv:lastToolPluginId', pluginId)
       }
     }).catch(error => toast({ kind: 'error', message: error instanceof Error ? error.message : String(error) }))
   }, [toast])
+  const handleLaunchPluginFromHub = useCallback(
+    (pluginId: string, threadId?: string) => {
+      const directive = threadId
+        ? threadId.startsWith('__ai_thread__:')
+          ? threadId
+          : `__ai_thread__:${threadId}`
+        : undefined
+      handleLaunchPluginFromHome(pluginId, directive)
+    },
+    [handleLaunchPluginFromHome]
+  )
   const handleOpenStandalonePluginCenter = useCallback(() => {
     handleLaunchPluginFromHome('__plugin-center__')
   }, [handleLaunchPluginFromHome])
@@ -3852,8 +3886,12 @@ export default function App() {
                   }
                   onAiDailyReview={() => void handleAiDailySummary('review')}
                   onAiWeeklyReport={() => void handleAiDailySummary('weekly')}
-                  onOpenPlugin={handleLaunchPluginFromHome}
-                  onOpenAiBuilder={() => void window.api.openPluginWindow('center', { initialText: '__ai_builder__' })}
+                  onOpenPlugin={handleLaunchPluginFromHub}
+                  onOpenAiBuilder={(threadId) =>
+                    void window.api.openPluginWindow('center', {
+                      initialText: threadId ? `__ai_builder_thread__:${threadId}` : '__ai_builder__'
+                    })
+                  }
                   onOpenAiSettings={handleOpenAiSettings}
                   onExportPlugin={(id) => void handleExportPluginFromHub(id)}
                   onToast={handleToastCb}
@@ -3929,6 +3967,8 @@ export default function App() {
           onOpenAiPanel={handleOpenAiPanel}
           onOpenAiSettings={handleOpenAiSettings}
           onCreateNoteFromAi={handleCreateNoteFromAi}
+          requestedAiConversation={requestedAiConversation}
+          onConsumeRequestedAiConversation={consumeRequestedAiConvCb}
           pluginAiHandoff={pluginAiHandoff}
           onClearPluginAiHandoff={handleClearPluginAiHandoff}
           externalAiPromptRequest={externalAiPromptRequest}

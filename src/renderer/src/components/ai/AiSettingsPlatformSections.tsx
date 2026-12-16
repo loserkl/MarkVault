@@ -17,8 +17,7 @@ import type {
   AiFeatureFlags,
   AiIndexStatus,
   AiModelTier,
-  AiRoutingConfig,
-  AiUsageSummary
+  AiRoutingConfig
 } from '../../../../shared/types'
 import { formatTokenCount } from '../../../../shared/ai/tokens'
 import { aiClient, isAiConfigured } from '../../services/ai/aiClient'
@@ -43,23 +42,6 @@ const TIER_ROWS: Array<{
   { tier: 'vision', label: '多模态识图', hint: '截图问 AI、OCR 原图识别、正文图片提取表格' },
   { tier: 'embedding', label: '向量模型', hint: '语义知识库切块向量化与相关笔记推荐' }
 ]
-
-const CAPABILITY_LABELS: Record<string, string> = {
-  chat: '自由对话',
-  'write.polish': '润色文采',
-  'write.concise': '精简提炼',
-  'write.translate': '中英翻译',
-  'write.continue': '续写灵感',
-  'write.summary': '提炼摘要',
-  'write.flowchart': 'AI 流程图',
-  'write.ghost': '幽灵补全',
-  'write.title-tags-auto': '标题标签建议',
-  'kb.ask': '知识库问答',
-  'kb.embed': '知识库向量化',
-  'daily.review': '今日回顾',
-  'daily.weekly': '七日周报',
-  'agent.workspace': '助手操作'
-}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 KB'
@@ -88,7 +70,6 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
 
   const [detectingLocal, setDetectingLocal] = useState(false)
   const [localMsg, setLocalMsg] = useState<string | null>(null)
-  const [usage, setUsage] = useState<AiUsageSummary | null>(null)
   const [indexStatus, setIndexStatus] = useState<AiIndexStatus | null>(null)
   const [indexConsent, setIndexConsent] = useState<{
     noteCount: number
@@ -99,19 +80,9 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
     isLocal: boolean
   } | null>(null)
   const [indexBusy, setIndexBusy] = useState(false)
-  const [budgetDraft, setBudgetDraft] = useState(
-    features.monthlyBudgetUsd ? String(features.monthlyBudgetUsd) : ''
-  )
-
-  useEffect(() => {
-    setBudgetDraft(features.monthlyBudgetUsd ? String(features.monthlyBudgetUsd) : '')
-  }, [features.monthlyBudgetUsd])
 
   useEffect(() => {
     let cancelled = false
-    void aiClient.getUsageSummary(30).then((s) => {
-      if (!cancelled) setUsage(s)
-    })
     void aiClient.getIndexStatus().then((st) => {
       if (!cancelled) setIndexStatus(st)
     })
@@ -217,12 +188,6 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
       setIndexBusy(false)
     }
   }
-
-  const budgetExceeded = Boolean(
-    features.monthlyBudgetUsd &&
-      usage &&
-      usage.estimatedCostUsd > features.monthlyBudgetUsd
-  )
 
   const showLocal = section === 'all'
   const showCapabilities = section === 'all' || section === 'capabilities'
@@ -492,19 +457,14 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
         </section>
       )}
 
-      {/* 4. Privacy & 30-Day Usage */}
+      {/* 4. Privacy & Usage Hub Link (usage & budget consolidated solely in AI Hub) */}
       {showPrivacy && (
         <section id="mv-ai-sec-privacy" className="mv-settings-group overflow-hidden">
           <div className="px-4 py-2.5 border-b border-hairline flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-accent" strokeWidth={1.75} />
-              <span className="text-footnote font-semibold text-primary">隐私保护与用量统计</span>
+              <span className="text-footnote font-semibold text-primary">隐私与安全</span>
             </div>
-            {budgetExceeded && (
-              <span className="px-2 py-0.5 rounded-full bg-warning-soft text-warning text-caption font-medium">
-                已超月度预算
-              </span>
-            )}
           </div>
 
           <div className="divide-y divide-hairline">
@@ -550,96 +510,27 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
               />
             </div>
 
-            <div className="px-4 py-3 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-caption font-semibold text-secondary">
-                  <Activity className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                  <span>近 30 天用量</span>
-                  {onOpenAiHub && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="link"
-                      onClick={() => onOpenAiHub('tokens')}
-                    >
-                      打开完整 Token 计算与 AI 中心 →
-                    </Button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-caption text-tertiary">月度预算 (USD)</span>
-                  <div className="w-24">
-                    <TextField
-                      controlSize="sm"
-                      placeholder="不限"
-                      value={budgetDraft}
-                      onChange={(e) => setBudgetDraft(e.target.value)}
-                      onBlur={() => {
-                        const val = Number(budgetDraft)
-                        void patchFeatures({
-                          monthlyBudgetUsd: Number.isFinite(val) && val > 0 ? val : undefined
-                        })
-                      }}
-                    />
+            {onOpenAiHub && (
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Activity className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                  <div className="min-w-0">
+                    <div className="text-body font-medium text-primary">用量统计与月度预算</div>
+                    <div className="text-caption text-tertiary">
+                      已统一汇总至 AI 中心的「用量与费用」账本
+                    </div>
                   </div>
                 </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => onOpenAiHub('tokens')}
+                >
+                  前往查看
+                </Button>
               </div>
-
-              {usage && usage.totalRequests > 0 ? (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-lg border border-separator bg-sidebar/50 px-3 py-2">
-                      <div className="text-caption text-tertiary">总请求</div>
-                      <div className="text-title font-semibold text-primary tabular-nums mt-0.5">
-                        {usage.totalRequests}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-separator bg-sidebar/50 px-3 py-2">
-                      <div className="text-caption text-tertiary">累计 Tokens</div>
-                      <div className="text-title font-semibold text-primary tabular-nums mt-0.5">
-                        {formatTokenCount(usage.totalTokens)}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-separator bg-sidebar/50 px-3 py-2">
-                      <div className="text-caption text-tertiary">预估费用</div>
-                      <div className="text-title font-semibold text-primary tabular-nums mt-0.5">
-                        {usage.estimatedCostUsd > 0 ? `$${usage.estimatedCostUsd.toFixed(3)}` : '未定价'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {usage.byModel.length > 0 && (
-                    <div className="rounded-lg border border-separator divide-y divide-hairline text-caption">
-                      {usage.byModel.slice(0, 5).map((m) => (
-                        <div key={m.model} className="px-3 py-1.5 flex items-center justify-between gap-2">
-                          <span className="font-mono text-primary truncate">{m.model}</span>
-                          <span className="text-tertiary tabular-nums shrink-0">
-                            {m.requests} 次 · {formatTokenCount(m.totalTokens)} tok
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {usage.byCapability.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {usage.byCapability.slice(0, 6).map((c) => (
-                        <span
-                          key={c.capability}
-                          className="px-2 py-0.5 rounded-full bg-subtle text-caption text-secondary tabular-nums"
-                        >
-                          {CAPABILITY_LABELS[c.capability] || c.capability} · {c.requests}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="text-caption text-tertiary py-1">
-                  近 30 天暂无调用记录（统计仅本地保存）。
-                </div>
-              )}
-            </div>
+            )}
           </div>
         </section>
       )}

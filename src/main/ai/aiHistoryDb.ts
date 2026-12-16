@@ -211,6 +211,11 @@ export function memoryContext(dir: string, baseUrl: string): string {
 export function closeAllAiHistoryDbs(): void {
   for (const db of dbPool.values()) {
     try {
+      db.pragma('wal_checkpoint(TRUNCATE)')
+    } catch {
+      // ignore busy checkpoint on shutdown
+    }
+    try {
       db.close()
     } catch {
       // ignore

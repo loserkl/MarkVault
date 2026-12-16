@@ -307,6 +307,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     manifest: PluginManifest
     htmlSource?: string | null
   } | null>(null)
+  const [aiBuilderThreadId, setAiBuilderThreadId] = useState<string | null>(null)
   const [customName, setCustomName] = useState('')
   const [customShortName, setCustomShortName] = useState('')
   const [customDesc, setCustomDesc] = useState('')
@@ -357,6 +358,16 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     if (!open || !initialBuilderDirective) return
     if (initialBuilderDirective === '__ai_builder__') {
       setAiBuilderEditing(null)
+      setAiBuilderThreadId(null)
+      setCreateMode('ai-builder')
+      setTab('create')
+      onConsumeBuilderDirective?.()
+      return
+    }
+    if (initialBuilderDirective.startsWith('__ai_builder_thread__:')) {
+      const targetThreadId = initialBuilderDirective.slice('__ai_builder_thread__:'.length).trim()
+      setAiBuilderEditing(null)
+      setAiBuilderThreadId(targetThreadId || null)
       setCreateMode('ai-builder')
       setTab('create')
       onConsumeBuilderDirective?.()
@@ -2088,6 +2099,8 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <AiPluginBuilderPanel
                   editingManifest={aiBuilderEditing?.manifest ?? null}
                   editingHtmlSource={aiBuilderEditing?.htmlSource ?? null}
+                  initialThreadId={aiBuilderThreadId}
+                  onConsumeInitialThreadId={() => setAiBuilderThreadId(null)}
                   installedPlugins={plugins}
                   onSelectExistingPlugin={(manifest) => void openAiBuilderForPlugin(manifest)}
                   onExportPlugin={onExportPlugin}

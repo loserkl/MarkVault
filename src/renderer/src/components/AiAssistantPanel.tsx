@@ -1,85 +1,25 @@
-import {
-  Button,
-  Checkbox,
-  DropdownSelect,
-  FilterChip,
-  IconButton,
-  MenuItem,
-  MenuSection,
-  MenuSeparator,
-  Popover,
-  PortalMenu,
-  Sheet,
-  useConfirm
-} from '../ui'
-import { usePresence } from '../hooks/usePresence'
-import { useStickyChatScroll } from '../hooks/useStickyChatScroll'
-import { AiScrollToBottomPill } from './ai/AiScrollToBottomPill'
-import { copyTextToClipboard } from '../utils/clipboardWrite'
-import { usePref, useStoredBool } from '../utils/prefs'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle,
-  ArrowDownToLine,
-  ArrowLeftRight,
-  ArrowUp,
-  ArrowUpRight,
-  AtSign,
-  BellPlus,
-  BookOpen,
-  Bot,
-  Brain,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
   ClipboardList,
   Code2,
-  Copy,
-  CornerDownLeft,
   Database,
   Feather,
-  FileDown,
-  FilePlus2,
   FileText,
   GitFork,
-  History,
-  ImagePlus,
   Languages,
   Layers,
   Lightbulb,
   ListChecks,
   ListTree,
-  Lock,
   Mail,
-  Maximize2,
   Megaphone,
-  Minimize2,
-  MoreHorizontal,
-  PanelLeft,
-  PanelRightClose,
-  PanelRightOpen,
-  Pencil,
-  Pin,
-  PinOff,
-  Play,
-  Plus,
-  Quote,
-  RefreshCw,
-  Replace,
-  ShieldAlert,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   SpellCheck2,
-  Square,
   Table2,
-  Tag,
   Tags,
-  Trash2,
   Wand2,
-  Workflow,
-  X
+  Workflow
 } from 'lucide-react'
 import type {
   AiActionPlan,
@@ -91,40 +31,27 @@ import type {
   AiReasoningEffort,
   AiStoredMessage,
   AiStreamEvent,
-  AiTokenUsage,
-  AiToolTraceItem,
   Note,
   NoteSummary
 } from '@shared/types'
 import { getPluginHandoffCapability } from '@shared/ai/capabilities'
-import {
-  AI_OUTPUT_LANGS_ZH,
-  AI_OUTPUT_STYLES_ZH,
-  AI_PERSONAS_ZH,
-  AI_PROMPTS_ZH,
-  type AiOutputLangId,
-  type AiOutputStyleId
-} from '@shared/ai/prompts'
+import { AI_OUTPUT_STYLES_ZH, AI_PROMPTS_ZH } from '@shared/ai/prompts'
 import { getAiProviderPreset, inferModelMeta } from '@shared/aiPresets'
 import { computeMaterialCharBudget } from '@shared/ai/tokens'
-import { aiClient } from '../services/ai/aiClient'
-import { resolvePanelRoute } from '../services/ai/panelRoute'
-import { AiActionCard } from './ai/AiActionCard'
-import { AiCitationsBar } from './ai/AiCitationsBar'
 import type { PluginToAiHandoffPayload } from '@shared/workbenchTypes'
 import { assembleAiRequestMessages, buildPluginHandoffAiMaterial } from '@shared/aiPromptAssembly'
 import {
   buildVaultKnowledgeMaterial,
-  DEFAULT_CUSTOM_AI_PROMPT_TEMPLATES,
   extractAiChecklistTasks,
   extractAiSuggestedTags,
   extractVaultRagKeywords,
-  suggestAiFollowUps,
   type CustomAiPrompt,
   type VaultRefNote
 } from '@shared/aiOutputActions'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
 import { deriveConversationTitle } from '@shared/aiTextDiff'
+import { aiClient } from '../services/ai/aiClient'
+import { resolvePanelRoute } from '../services/ai/panelRoute'
 import {
   formatAiEndpointBadge,
   formatPreSendDisclosure,
@@ -138,12 +65,26 @@ import {
   type EditorCursorContextSnapshot,
   type OverLimitAiMaterial
 } from '../utils/aiContext'
+import { copyTextToClipboard } from '../utils/clipboardWrite'
+import { usePref, useStoredBool } from '../utils/prefs'
+import { usePresence } from '../hooks/usePresence'
+import { useStickyChatScroll } from '../hooks/useStickyChatScroll'
+import { MenuSection, MenuSeparator, Popover, PortalMenu, Sheet, useConfirm } from '../ui'
 import type { SelectionAiAction } from './editor/SelectionBubble'
-import { AiMarkdownRenderer } from './ai/AiMarkdownRenderer'
-import { AiDiffViewer } from './ai/AiDiffViewer'
-import { AiModelSwitcher } from './ai/AiModelSwitcher'
+import { AiChatHeader } from './ai/AiChatHeader'
+import { AiComposer } from './ai/AiComposer'
+import { AiEmptyState, type AiStarterCard } from './ai/AiEmptyState'
 import { AiHistoryList } from './ai/AiHistoryList'
-import { formatCompactRelativeTime } from '../utils/format'
+import { AiMessageItem } from './ai/AiMessageItem'
+import type { AiComposerStylePreset } from './ai/AiModelSwitcher'
+import type { SlashCandidateItem } from './ai/AiSlashPalette'
+import { AiStatusQueue, type AiUndoBanner } from './ai/AiStatusQueue'
+import type {
+  AssistantMessageVariant,
+  SelectionRefinementOption,
+  UiMessage,
+  UsedMaterialRecord
+} from './ai/aiPanelTypes'
 
 export interface AiSelectionContext {
   id: number
@@ -188,55 +129,17 @@ export interface AiAssistantPanelProps {
     markdown: string,
     range: AiSelectionTarget
   ) => AiReplaceOutcome
+  onUndoNoteApply?: () => void
   onCreateNoteFromAi: (title: string, markdown: string) => Promise<void | boolean>
   onSelectNote?: (noteId: string, headingText?: string) => void
   onAddTag?: (tagName: string) => void
   isWideDrawer?: boolean
   onToggleDrawerWidth?: () => void
+  requestedConversation?: { id: string; seq: number } | null
+  onConsumeRequestedConversation?: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
-interface UsedMaterialRecord {
-  sourceLabel: string
-  scopeLabel: string
-  charCount: number
-  endpointLabel: string
-  excerpt: string
-  historyCount: number
-  truncatedNote?: string
-}
-
-interface UiMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  reasoning?: string
-  streaming?: boolean
-  error?: boolean
-  promptLabel?: string
-  rawPrompt?: string
-  taskKind?: AiTaskKind
-  model?: string
-  elapsedMs?: number
-  thinkingMs?: number
-  usage?: AiTokenUsage
-  selectionTarget?: AiSelectionTarget
-  selectionText?: string
-  usedMaterial?: UsedMaterialRecord
-  citedNotes?: Array<{ id: string; title: string; source: 'manual' | 'rag' }>
-  citations?: AiCitationItem[]
-  toolTraces?: AiToolTraceItem[]
-  actionPlan?: AiActionPlan
-  applied?: boolean
-  replaceConflict?: string | null
-  sourceNoteId?: string | null
-  createdAt: number
-}
-
-/**
- * Selection task prompts contain ONLY the task instruction — the quoted selection
- * text is attached ONCE by assembleAiRequestMessages so it is never duplicated.
- */
 const SELECTION_ACTION_PROMPTS: Record<
   Exclude<SelectionAiAction, 'ask' | 'more'>,
   { label: string; instruction: string }
@@ -267,7 +170,7 @@ const SELECTION_ACTION_PROMPTS: Record<
   }
 }
 
-const SELECTION_REFINEMENTS: Array<{ id: string; label: string; instruction: string }> = [
+const SELECTION_REFINEMENTS: SelectionRefinementOption[] = [
   {
     id: 'shorter',
     label: '再精简',
@@ -294,21 +197,9 @@ const SELECTION_REFINEMENTS: Array<{ id: string; label: string; instruction: str
   }
 ]
 
-type QuickRecipeCategory = 'all' | 'write' | 'organize' | 'think' | 'diagram' | 'dev'
-
-const QUICK_RECIPE_CATEGORIES: ReadonlyArray<{ id: QuickRecipeCategory; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'write', label: '写作' },
-  { id: 'organize', label: '整理' },
-  { id: 'think', label: '思考' },
-  { id: 'diagram', label: '图表' },
-  { id: 'dev', label: '研发' }
-]
-
 interface QuickPromptRecipe {
   id: string
   taskKind: Exclude<AiTaskKind, 'chat' | 'selection'>
-  category: Exclude<QuickRecipeCategory, 'all'>
   label: string
   subtitle: string
   icon: React.FC<{ className?: string; strokeWidth?: number }>
@@ -317,6 +208,25 @@ interface QuickPromptRecipe {
 }
 
 const CUSTOM_PROMPTS_STORAGE_KEY = 'mv:aiCustomPrompts'
+const LAST_ACTIVE_CONV_KEY = 'mv:ai:lastActiveConvId'
+
+function readLastActiveConvId(): string | null {
+  try {
+    const val = localStorage.getItem(LAST_ACTIVE_CONV_KEY)?.trim()
+    return val || null
+  } catch {
+    return null
+  }
+}
+
+function writeLastActiveConvId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(LAST_ACTIVE_CONV_KEY, id)
+    else localStorage.removeItem(LAST_ACTIVE_CONV_KEY)
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function readCustomAiPrompts(): CustomAiPrompt[] {
   try {
@@ -351,7 +261,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'polish',
     taskKind: 'polish',
-    category: 'write',
     label: '润色文采',
     subtitle: '优化表达质感，保留原意',
     icon: Feather,
@@ -362,7 +271,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'summary',
     taskKind: 'summary',
-    category: 'organize',
     label: '提炼摘要',
     subtitle: '浓缩核心观点与关键结论',
     icon: FileText,
@@ -371,9 +279,28 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
       `请阅读《${title}》的引用内容，用简洁凝练的中文输出：1）一句话核心主旨；2）3~5 条关键要点（无序列表）。`
   },
   {
+    id: 'mermaid',
+    taskKind: 'mermaid',
+    label: '画流程图',
+    subtitle: '生成可渲染的 Mermaid 图表',
+    icon: Workflow,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请根据《${title}》的引用内容提炼核心流程或架构关系，输出可直接渲染的标准 \`\`\`mermaid 代码块（优先使用 flowchart LR 或 flowchart TD），并在图下附 2~3 条简明说明。`
+  },
+  {
+    id: 'tasks',
+    taskKind: 'tasks',
+    label: '提取待办',
+    subtitle: '提取可执行任务清单',
+    icon: ListChecks,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请从《${title}》的引用内容中提取所有具体可落地的行动项，以标准 Markdown 任务清单（- [ ] 事项）格式输出，按优先级排序。`
+  },
+  {
     id: 'outline',
     taskKind: 'outline',
-    category: 'organize',
     label: '大纲梳理',
     subtitle: '重构结构层次与逻辑脉络',
     icon: ListTree,
@@ -384,7 +311,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'continue',
     taskKind: 'continue',
-    category: 'write',
     label: '续写灵感',
     subtitle: '承接光标前文自然延伸',
     icon: Wand2,
@@ -395,7 +321,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'translate',
     taskKind: 'translate',
-    category: 'write',
     label: '中英雅译',
     subtitle: '自然地道的双语互译润色',
     icon: Languages,
@@ -406,20 +331,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
         : '请帮我把下面这段文字翻译为自然、地道的英文（如为英文则译为雅致中文）：\n'
   },
   {
-    id: 'tasks',
-    taskKind: 'tasks',
-    category: 'organize',
-    label: '提取待办',
-    subtitle: '提取可执行任务清单',
-    icon: ListChecks,
-    requiresNote: true,
-    buildPrompt: (title) =>
-      `请从《${title}》的引用内容中提取所有具体可落地的行动项，以标准 Markdown 任务清单（- [ ] 事项）格式输出，按优先级排序。`
-  },
-  {
     id: 'mindmap',
     taskKind: 'mermaid',
-    category: 'diagram',
     label: '画思维导图',
     subtitle: '提炼层级结构为可视化导图',
     icon: GitFork,
@@ -428,20 +341,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
       `请把《${title}》的引用内容提炼为清晰易读的 Mermaid 思维导图：\n${AI_PROMPTS_ZH['write.mindmap']}`
   },
   {
-    id: 'mermaid',
-    taskKind: 'mermaid',
-    category: 'diagram',
-    label: '画流程图',
-    subtitle: '生成可渲染的 Mermaid 流程图',
-    icon: Workflow,
-    requiresNote: true,
-    buildPrompt: (title) =>
-      `请根据《${title}》的引用内容提炼核心流程或架构关系，输出可直接渲染的标准 \`\`\`mermaid 代码块（优先使用 flowchart LR 或 flowchart TD），并在图下附 2~3 条简明说明。`
-  },
-  {
     id: 'review',
     taskKind: 'review',
-    category: 'think',
     label: '深度批判评审',
     subtitle: '挑出逻辑漏洞、盲点与改进点',
     icon: ShieldCheck,
@@ -452,7 +353,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'feynman',
     taskKind: 'summary',
-    category: 'think',
     label: '费曼通俗讲解',
     subtitle: '用生活类比把难懂概念讲透',
     icon: Lightbulb,
@@ -463,9 +363,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'flashcards',
     taskKind: 'custom',
-    category: 'think',
     label: '提炼知识闪卡',
-    subtitle: '生成 Q&A 记忆卡与 2 道自测题',
+    subtitle: '生成 Q&A 记忆卡与自测题',
     icon: Layers,
     requiresNote: true,
     buildPrompt: (title) =>
@@ -474,9 +373,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'brainstorm',
     taskKind: 'custom',
-    category: 'think',
     label: '头脑风暴',
-    subtitle: '发散 8–10 个落地创意与评估',
+    subtitle: '发散多个落地创意与评估',
     icon: Sparkles,
     requiresNote: false,
     buildPrompt: (title) =>
@@ -487,9 +385,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'social-post',
     taskKind: 'polish',
-    category: 'write',
     label: '改写分享文案',
-    subtitle: '转为公众号/小红书高可读文案',
+    subtitle: '转为高可读分享文案',
     icon: Megaphone,
     requiresNote: true,
     buildPrompt: (title) =>
@@ -498,7 +395,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'email',
     taskKind: 'custom',
-    category: 'write',
     label: '起草专业邮件',
     subtitle: '结论先行，礼貌清晰可直接发',
     icon: Mail,
@@ -511,7 +407,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'proofread',
     taskKind: 'proofread',
-    category: 'write',
     label: '纠错校对',
     subtitle: '排查错别字、病句与标点',
     icon: SpellCheck2,
@@ -522,7 +417,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'structure',
     taskKind: 'structure',
-    category: 'organize',
     label: '结构整理',
     subtitle: '化散为整，转成表格或卡片',
     icon: Table2,
@@ -533,7 +427,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'meeting',
     taskKind: 'meeting',
-    category: 'organize',
     label: '会议纪要',
     subtitle: '提炼结论与可执行待办项',
     icon: ClipboardList,
@@ -544,7 +437,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'title-tags',
     taskKind: 'title-tags',
-    category: 'organize',
     label: '起标题/标签',
     subtitle: '推荐标题并一键给笔记打标',
     icon: Tags,
@@ -555,9 +447,8 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'sequence',
     taskKind: 'mermaid',
-    category: 'diagram',
     label: '画时序图',
-    subtitle: '梳理多方交互与接口调用顺序',
+    subtitle: '梳理多方交互与调用顺序',
     icon: Workflow,
     requiresNote: true,
     buildPrompt: (title) =>
@@ -566,7 +457,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'code-explain',
     taskKind: 'review',
-    category: 'dev',
     label: '代码解读优化',
     subtitle: '分析逻辑、复杂度与边界隐患',
     icon: Code2,
@@ -577,7 +467,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
   {
     id: 'sql-gen',
     taskKind: 'custom',
-    category: 'dev',
     label: '自然语言写 SQL',
     subtitle: '生成规范 SQL 与索引建议',
     icon: Database,
@@ -588,12 +477,6 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
         : `${AI_PROMPTS_ZH['write.sql-gen']}\n\n需求：`
   }
 ]
-
-function formatDurationSeconds(ms?: number): string {
-  if (!ms || ms <= 0) return ''
-  if (ms < 1000) return `${ms}ms`
-  return `${(ms / 1000).toFixed(1)}s`
-}
 
 function toStoredMessages(list: UiMessage[]): AiStoredMessage[] {
   return list
@@ -609,6 +492,7 @@ function toStoredMessages(list: UiMessage[]): AiStoredMessage[] {
       taskKind: m.taskKind,
       model: m.model,
       elapsedMs: m.elapsedMs,
+      thinkingMs: m.thinkingMs,
       usage: m.usage,
       selectionText: m.selectionText,
       usedMaterial: m.usedMaterial,
@@ -631,6 +515,7 @@ function fromStoredMessages(list: AiStoredMessage[]): UiMessage[] {
     taskKind: m.taskKind as AiTaskKind | undefined,
     model: m.model,
     elapsedMs: m.elapsedMs,
+    thinkingMs: m.thinkingMs,
     usage: m.usage,
     selectionText: m.selectionText,
     usedMaterial: m.usedMaterial,
@@ -638,6 +523,19 @@ function fromStoredMessages(list: AiStoredMessage[]): UiMessage[] {
     sourceNoteId: m.sourceNoteId ?? null,
     createdAt: m.createdAt
   }))
+}
+
+function buildVariantFromMessage(m: UiMessage): AssistantMessageVariant {
+  return {
+    content: m.content,
+    reasoning: m.reasoning,
+    model: m.model,
+    elapsedMs: m.elapsedMs,
+    thinkingMs: m.thinkingMs,
+    usage: m.usage,
+    error: m.error,
+    createdAt: m.createdAt
+  }
 }
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
@@ -657,42 +555,32 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   onInsertToNote,
   onAppendToNote,
   onReplaceSelection,
+  onUndoNoteApply,
   onCreateNoteFromAi,
   onSelectNote,
   onAddTag,
-  isWideDrawer = false,
-  onToggleDrawerWidth,
+  requestedConversation,
+  onConsumeRequestedConversation,
   onToast
 }) => {
   const confirm = useConfirm()
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null)
-  const [threadStripMenu, setThreadStripMenu] = useState<{
-    item: AiConversationSummary
-    point: { x: number; y: number }
-  } | null>(null)
   const [sessionProfileId, setSessionProfileId] = useState<string | null>(null)
   const [sessionModel, setSessionModel] = useState<string | null>(null)
   const [agentModeEnabled, setAgentModeEnabled] = useState(false)
-  const [recipeCategory, setRecipeCategory] = useState<QuickRecipeCategory>('all')
-  const [personaId, setPersonaId] = useState<string>('general')
   const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort>('auto')
-  const [outputStyle, setOutputStyle] = useState<AiOutputStyleId>('balanced')
-  const [outputLang, setOutputLang] = useState<AiOutputLangId>('auto')
-  const [tempPreset, setTempPreset] = useState<'default' | 'precise' | 'balanced' | 'creative'>('default')
-  const [styleMenuOpen, setStyleMenuOpen] = useState(false)
-  const [styleMenuAnchor, setStyleMenuAnchor] = useState<HTMLElement | null>(null)
+  const [stylePreset, setStylePreset] = useState<AiComposerStylePreset>('balanced')
   const [pendingImage, setPendingImage] = useState<{ dataUrl: string; name: string } | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const [slashMenuOpen, setSlashMenuOpen] = useState(false)
   const [slashQuery, setSlashQuery] = useState('')
   const [slashHighlightIdx, setSlashHighlightIdx] = useState(0)
   const [retryModelMenu, setRetryModelMenu] = useState<{ msgId: string; anchor: HTMLElement } | null>(null)
-  const [msgMoreMenu, setMsgMoreMenu] = useState<{ msg: UiMessage; anchor: HTMLElement } | null>(null)
-  const [moreRecipesOpen, setMoreRecipesOpen] = useState(false)
   const [dragOverCount, setDragOverCount] = useState(0)
   const [atHighlightIdx, setAtHighlightIdx] = useState(0)
   const [inlineAtActive, setInlineAtActive] = useState(false)
   const isDragOverNote = dragOverCount > 0
+
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [input, setInput] = useState('')
   const [includeNoteContext, setIncludeNoteContext] = useState(true)
@@ -703,6 +591,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [expandedDiffIds, setExpandedDiffIds] = useState<Set<string>>(() => new Set())
   const [expandedTraceIds, setExpandedTraceIds] = useState<Set<string>>(() => new Set())
   const [materialNotice, setMaterialNotice] = useState<string | null>(null)
+  const [undoBanner, setUndoBanner] = useState<AiUndoBanner | null>(null)
+  const undoTimerRef = useRef<number | null>(null)
   const [pendingOverLimit, setPendingOverLimit] = useState<{
     promptText: string
     promptLabel: string
@@ -713,14 +603,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [attachHistoryForPlugin, setAttachHistoryForPlugin] = useState(false)
   const lastHandledPluginHandoffIdRef = useRef<string | null>(null)
 
-  // Multi-session local history & Wide Studio Modal state
+  // Local history + Studio state
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
   const [conversationTitle, setConversationTitle] = useState<string>('')
   const [conversationCreatedAt, setConversationCreatedAt] = useState<number>(() => Date.now())
   const [conversationPinned, setConversationPinned] = useState(false)
   const [conversations, setConversations] = useState<AiConversationSummary[]>([])
   const [recentThreads, setRecentThreads] = useState<AiConversationSummary[]>([])
-  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyAnchor, setHistoryAnchor] = useState<HTMLElement | null>(null)
   const [historyScope, setHistoryScope] = useState<'note' | 'all'>(() => (note?.id ? 'note' : 'all'))
   const [historySearch, setHistorySearch] = useState('')
   const [wideModalOpen, setWideModalOpen] = useState(false)
@@ -729,22 +619,36 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [editingUserMsgId, setEditingUserMsgId] = useState<string | null>(null)
   const [editingUserDraft, setEditingUserDraft] = useState('')
 
-  // Vault RAG + manual multi-note @references + custom prompts + 1-click message actions
+  // Vault RAG + manual @references + custom templates + smart suggestion states
   const [vaultRagEnabled, setVaultRagEnabled] = useStoredBool('mv:ai:vaultRag', false)
   const [referencedNotes, setReferencedNotes] = useState<Array<{ id: string; title: string; contentMd: string }>>([])
   const [refPickerOpen, setRefPickerOpen] = useState(false)
   const [refQuery, setRefQuery] = useState('')
   const [refCandidates, setRefCandidates] = useState<NoteSummary[]>([])
   const [customPrompts, setCustomPrompts] = useState<CustomAiPrompt[]>(() => readCustomAiPrompts())
-  const [customOpen, setCustomOpen] = useState(false)
-  const [customLabelDraft, setCustomLabelDraft] = useState('')
-  const [customInstrDraft, setCustomInstrDraft] = useState('')
   const [convertedReminderIds, setConvertedReminderIds] = useState<Set<string>>(() => new Set())
   const [appliedTagMsgIds, setAppliedTagMsgIds] = useState<Set<string>>(() => new Set())
   const [creatingRemindersForId, setCreatingRemindersForId] = useState<string | null>(null)
 
   const isIncognitoNote = Boolean(isNoteLocked || note?.isLocked)
   const isPanelVisible = open || wideModalOpen
+  const historyOpen = Boolean(historyAnchor)
+
+  const pushUndoBanner = useCallback((label: string, onUndo: () => void) => {
+    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
+    const id = `undo-${Date.now()}`
+    setUndoBanner({ id, label, onUndo })
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoBanner((prev) => (prev?.id === id ? null : prev))
+    }, 6500)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
+    },
+    []
+  )
 
   useEffect(() => {
     if (!note?.id && historyScope === 'note') {
@@ -796,7 +700,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       try {
         const full = await window.api.getNote(summary.id)
         if (!full || full.isLocked || full.isDeleted) {
-          onToast('无法读取受保护或已删除的笔记', 'info')
+          onToast('受保护或已删除笔记不可引用', 'info')
           return
         }
         setReferencedNotes((prev) =>
@@ -815,24 +719,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     async (noteIds: string[]) => {
       const uniqueIds = Array.from(new Set(noteIds.map((id) => id.trim()).filter(Boolean)))
       if (uniqueIds.length === 0) return
-      let addedCount = 0
       let skippedLocked = 0
-      let attachedCurrent = false
       const toAdd: Array<{ id: string; title: string; contentMd: string }> = []
 
       for (const id of uniqueIds) {
         if (note && id === note.id) {
-          if (note.isLocked) {
-            skippedLocked++
-          } else {
-            setIncludeNoteContext(true)
-            attachedCurrent = true
-          }
+          if (note.isLocked) skippedLocked++
+          else setIncludeNoteContext(true)
           continue
         }
-        if (referencedNotes.some((r) => r.id === id) || toAdd.some((r) => r.id === id)) {
-          continue
-        }
+        if (referencedNotes.some((r) => r.id === id) || toAdd.some((r) => r.id === id)) continue
         if (referencedNotes.length + toAdd.length >= 6) break
         try {
           const full = await window.api.getNote(id)
@@ -846,7 +742,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             title: full.title || '无标题笔记',
             contentMd: full.contentMd || ''
           })
-          addedCount++
         } catch {
           // ignore unreadable note
         }
@@ -859,16 +754,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           return [...prev, ...fresh].slice(0, 6)
         })
       }
-      if (addedCount > 0) {
-        const label =
-          addedCount === 1
-            ? `已拖入上下文：《${toAdd[0].title}》`
-            : `已将 ${addedCount} 篇笔记加入对话上下文`
-        onToast(label, 'success')
-      } else if (attachedCurrent) {
-        onToast(`已关联当前笔记：《${note?.title || '无标题笔记'}》`, 'success')
-      } else if (skippedLocked > 0) {
-        onToast('受保护笔记不会加入 AI 对话上下文', 'info')
+      if (toAdd.length === 0 && skippedLocked > 0) {
+        onToast('受保护笔记不会加入 AI 上下文', 'info')
       }
       requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
     },
@@ -878,12 +765,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleAttachImageFile = useCallback(
     (file: File | null | undefined) => {
       if (!file) return
-      if (!file.type.startsWith('image/')) {
-        onToast('仅支持附加图片文件（PNG / JPG / WebP）', 'info')
-        return
-      }
-      if (file.size > 15 * 1024 * 1024) {
-        onToast('图片体积不能超过 15 MB', 'info')
+      if (!file.type.startsWith('image/') || file.size > 15 * 1024 * 1024) {
+        onToast('仅支持 15 MB 以内的图片文件（PNG / JPG / WebP）', 'info')
         return
       }
       const reader = new FileReader()
@@ -891,7 +774,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         const dataUrl = typeof reader.result === 'string' ? reader.result : ''
         if (!dataUrl) return
         setPendingImage({ dataUrl, name: file.name || '粘贴截图.png' })
-        onToast('已附加图片，可直接提问识图', 'success')
         requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
       }
       reader.readAsDataURL(file)
@@ -1046,21 +928,21 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [handleToggleRefNote, inlineAtActive, wideModalOpen]
   )
 
-  const handleSaveCustomPrompt = useCallback(() => {
-    const label = customLabelDraft.trim()
-    const instruction = customInstrDraft.trim()
-    if (!label || !instruction) return
-    const next: CustomAiPrompt[] = [
-      { id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label: label.slice(0, 20), instruction },
-      ...customPrompts
-    ].slice(0, 20)
-    setCustomPrompts(next)
-    writeCustomAiPrompts(next)
-    void window.api?.updateAiConfig?.({ customPrompts: next }).catch(() => undefined)
-    setCustomLabelDraft('')
-    setCustomInstrDraft('')
-    onToast(`已保存指令「${label.slice(0, 20)}」`, 'success')
-  }, [customInstrDraft, customLabelDraft, customPrompts, onToast])
+  const handleCreateCustomPrompt = useCallback(
+    (rawLabel: string, rawInstr: string) => {
+      const label = rawLabel.trim()
+      const instruction = rawInstr.trim()
+      if (!label || !instruction) return
+      const next: CustomAiPrompt[] = [
+        { id: `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label: label.slice(0, 20), instruction },
+        ...customPrompts
+      ].slice(0, 20)
+      setCustomPrompts(next)
+      writeCustomAiPrompts(next)
+      void window.api?.updateAiConfig?.({ customPrompts: next }).catch(() => undefined)
+    },
+    [customPrompts]
+  )
 
   const handleDeleteCustomPrompt = useCallback(
     (id: string) => {
@@ -1081,10 +963,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       })
       setConversations(list)
       if (!historySearch.trim() && !(historyScope === 'note' && note?.id)) {
-        setRecentThreads(list.slice(0, 8))
+        setRecentThreads(list.slice(0, 6))
       } else {
         const recent = await window.api.listAiConversations({ noteId: null })
-        setRecentThreads(recent.slice(0, 8))
+        setRecentThreads(recent.slice(0, 6))
       }
     } catch {
       // ignore history read errors cleanly
@@ -1142,6 +1024,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const activeAssistantIdRef = useRef<string | null>(null)
   const thinkingStartedAtRef = useRef<Map<string, number>>(new Map())
   const clearBufferedDeltaRef = useRef<() => void>(() => undefined)
+
   const {
     showScrollBottom,
     handleScroll: handleStreamScroll,
@@ -1153,9 +1036,21 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     active: Boolean(streamingReqId),
     viewportKey: `${wideModalOpen}:${wideStudioPresence.present}:${historyOpen}:${activeConversationId ?? 'new'}`
   })
+
   const lastHandledSelectionIdRef = useRef(0)
+  const lastHandledRequestedConvSeqRef = useRef(0)
+  const hasAutoRestoredRef = useRef(false)
   const messagesRef = useRef<UiMessage[]>(messages)
   messagesRef.current = messages
+  const activeConversationIdRef = useRef<string | null>(activeConversationId)
+  activeConversationIdRef.current = activeConversationId
+  const conversationTitleRef = useRef<string>(conversationTitle)
+  conversationTitleRef.current = conversationTitle
+  const conversationCreatedAtRef = useRef<number>(conversationCreatedAt)
+  conversationCreatedAtRef.current = conversationCreatedAt
+  const conversationPinnedRef = useRef<boolean>(conversationPinned)
+  conversationPinnedRef.current = conversationPinned
+  const flushDeltaRef = useRef<() => void>(() => undefined)
 
   const persistCurrentConversation = useCallback(
     async (
@@ -1173,19 +1068,29 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const stored = toStoredMessages(nextMessages)
       if (stored.length === 0) return
       const firstUser = stored.find((m) => m.role === 'user')
-      const id = convMeta?.id ?? activeConversationId ?? `conv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      const id =
+        convMeta?.id ??
+        activeConversationIdRef.current ??
+        `conv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
       const title =
-        (convMeta?.title ?? conversationTitle).trim() ||
+        (convMeta?.title ?? conversationTitleRef.current).trim() ||
         deriveConversationTitle(firstUser?.content ?? '', '新对话')
+      const createdAt = convMeta ? convMeta.createdAt : conversationCreatedAtRef.current
+      const pinned = convMeta ? convMeta.pinned : conversationPinnedRef.current
+      activeConversationIdRef.current = id
+      conversationTitleRef.current = title
+      conversationCreatedAtRef.current = createdAt
+      conversationPinnedRef.current = pinned
+      writeLastActiveConvId(id)
       const record: AiConversationRecord = {
         id,
         title,
         noteId: convMeta ? convMeta.noteId : note?.id ?? null,
         noteTitle: convMeta ? convMeta.noteTitle : note?.title?.trim() || null,
-        pinned: convMeta ? convMeta.pinned : conversationPinned,
+        pinned,
         model: sessionModel || aiConfig?.model || undefined,
         profileId: sessionProfileId || aiConfig?.activeProfileId || undefined,
-        createdAt: convMeta ? convMeta.createdAt : conversationCreatedAt,
+        createdAt,
         updatedAt: Date.now(),
         messages: stored
       }
@@ -1199,12 +1104,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
     },
     [
-      activeConversationId,
       aiConfig?.activeProfileId,
       aiConfig?.model,
-      conversationCreatedAt,
-      conversationPinned,
-      conversationTitle,
       isIncognitoNote,
       note?.id,
       note?.title,
@@ -1217,7 +1118,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const persistRef = useRef(persistCurrentConversation)
   persistRef.current = persistCurrentConversation
 
-  // Load AI config & subscribe to updates + stream chunks (including reasoning, tool traces, action plans & usage)
+  // Load AI config & subscribe to stream events (with variant sync on done/error)
   useEffect(() => {
     void window.api
       .getAiConfig()
@@ -1280,6 +1181,25 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       messagesRef.current = updated
       setMessages(updated)
     }
+    flushDeltaRef.current = flushDelta
+
+    const syncActiveVariant = (m: UiMessage): UiMessage => {
+      if (!m.variants || m.variants.length === 0) return m
+      const idx = m.activeVariantIdx ?? m.variants.length - 1
+      const nextVariants = m.variants.map((v, i) => (i === idx ? buildVariantFromMessage(m) : v))
+      return { ...m, variants: nextVariants, activeVariantIdx: idx }
+    }
+
+    const applyStreamError = (m: UiMessage, ev: AiStreamEvent): UiMessage =>
+      syncActiveVariant({
+        ...m,
+        content: m.content
+          ? `${m.content}\n\n> ${ev.error || '生成已中断'}`
+          : ev.error || '调用 AI 失败，请检查模型配置',
+        elapsedMs: ev.elapsedMs ?? m.elapsedMs,
+        streaming: false,
+        error: !m.content
+      })
 
     const unsubStream = window.api.onAiStreamEvent((ev: AiStreamEvent) => {
       if (ev.requestId !== activeReqIdRef.current) return
@@ -1287,21 +1207,15 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       if (!targetMsgId) return
 
       if (ev.type === 'reasoning' && ev.reasoningDelta) {
-        if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
-          resetBufferedDelta()
-        }
+        if (bufferedTargetId && bufferedTargetId !== targetMsgId) resetBufferedDelta()
         if (!thinkingStartedAtRef.current.has(targetMsgId)) {
           thinkingStartedAtRef.current.set(targetMsgId, Date.now())
         }
         bufferedTargetId = targetMsgId
         bufferedReasoning += ev.reasoningDelta
-        if (deltaRafId === null) {
-          deltaRafId = requestAnimationFrame(flushDelta)
-        }
+        if (deltaRafId === null) deltaRafId = requestAnimationFrame(flushDelta)
       } else if (ev.type === 'delta' && ev.delta) {
-        if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
-          resetBufferedDelta()
-        }
+        if (bufferedTargetId && bufferedTargetId !== targetMsgId) resetBufferedDelta()
         const thinkStart = thinkingStartedAtRef.current.get(targetMsgId)
         if (thinkStart !== undefined) {
           thinkingStartedAtRef.current.delete(targetMsgId)
@@ -1314,16 +1228,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }
         bufferedTargetId = targetMsgId
         bufferedDelta += ev.delta
-        if (deltaRafId === null) {
-          deltaRafId = requestAnimationFrame(flushDelta)
-        }
+        if (deltaRafId === null) deltaRafId = requestAnimationFrame(flushDelta)
       } else if (ev.type === 'tool-trace' && ev.toolTrace) {
         flushDelta()
         const trace = ev.toolTrace
         const next = messagesRef.current.map((m) =>
-          m.id === targetMsgId
-            ? { ...m, toolTraces: [...(m.toolTraces ?? []), trace] }
-            : m
+          m.id === targetMsgId ? { ...m, toolTraces: [...(m.toolTraces ?? []), trace] } : m
         )
         messagesRef.current = next
         setMessages(next)
@@ -1343,55 +1253,55 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           thinkingStartedAtRef.current.delete(targetMsgId)
           leftoverThinkMs = Math.max(100, Date.now() - leftoverStart)
         }
-        const next = messagesRef.current.map((m) =>
-          m.id === targetMsgId
-            ? {
-                ...m,
-                content: ev.fullText && !m.content ? ev.fullText : m.content,
-                reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
-                elapsedMs: ev.elapsedMs ?? m.elapsedMs,
-                thinkingMs: m.thinkingMs ?? leftoverThinkMs,
-                usage: ev.usage ?? m.usage,
-                streaming: false
-              }
-            : m
-        )
+        const next = messagesRef.current.map((m) => {
+          if (m.id !== targetMsgId) return m
+          const completed: UiMessage = {
+            ...m,
+            content: ev.fullText && !m.content ? ev.fullText : m.content,
+            reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
+            elapsedMs: ev.elapsedMs ?? m.elapsedMs,
+            thinkingMs: m.thinkingMs ?? leftoverThinkMs,
+            usage: ev.usage ?? m.usage,
+            streaming: false,
+            error: false
+          }
+          return syncActiveVariant(completed)
+        })
         const snapshot = next.length > 60 ? next.slice(-60) : next
         messagesRef.current = snapshot
         setMessages(snapshot)
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
-        if (snapshot.length > 0) {
-          void persistRef.current(snapshot)
-        }
+        if (snapshot.length > 0) void persistRef.current(snapshot)
       } else if (ev.type === 'error') {
         flushDelta()
-        const next = messagesRef.current.map((m) =>
-          m.id === targetMsgId
-            ? {
-                ...m,
-                content: m.content
-                  ? `${m.content}\n\n> ${ev.error || '生成已中断'}`
-                  : ev.error || '调用 AI 失败，请检查模型配置',
-                elapsedMs: ev.elapsedMs ?? m.elapsedMs,
-                streaming: false,
-                error: !m.content
-              }
-            : m
-        )
+        const next = messagesRef.current.map((m) => (m.id === targetMsgId ? applyStreamError(m, ev) : m))
         messagesRef.current = next
         setMessages(next)
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
+        if (next.length > 0) void persistRef.current(next)
       }
     })
+
+    const onBeforeUnload = () => {
+      flushDelta()
+      const current = messagesRef.current.map((m) =>
+        m.streaming ? { ...m, streaming: false } : m
+      )
+      if (current.length > 0) {
+        void persistRef.current(current)
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
 
     return () => {
       if (deltaRafId !== null) cancelAnimationFrame(deltaRafId)
       bufferedDelta = ''
       bufferedReasoning = ''
+      window.removeEventListener('beforeunload', onBeforeUnload)
       unsubCfg()
       unsubStream()
       if (activeReqIdRef.current) {
@@ -1401,7 +1311,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     }
   }, [])
 
-  // Protected note relock enforcement: immediately stop active generation and purge sensitive materials
+  // Protected note relock enforcement
   useEffect(() => {
     if (!isNoteLocked) return
     clearBufferedDeltaRef.current()
@@ -1430,7 +1340,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     for (const el of [inputRef.current, wideInputRef.current]) {
       if (!el) continue
       el.style.height = 'auto'
-      el.style.height = `${Math.max(44, Math.min(el.scrollHeight, 132))}px`
+      el.style.height = `${Math.max(46, Math.min(el.scrollHeight, 144))}px`
     }
   }, [input, wideModalOpen])
 
@@ -1442,22 +1352,42 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [isNoteLocked, note, selectionRequest]
   )
 
-  const previewForTask = useCallback((taskKind: AiTaskKind) => aiConfig && resolvePanelRoute(aiConfig, {
-    taskKind,
-    hasImage: Boolean(pendingImage),
-    agentMode: agentModeEnabled,
-    useKnowledge: vaultRagEnabled,
-    profileId: sessionProfileId ?? undefined,
-    model: sessionModel ?? undefined
-  }), [aiConfig, pendingImage, agentModeEnabled, vaultRagEnabled, sessionProfileId, sessionModel])
-  const previewRoute = useMemo(() => previewForTask(activeSelection ? 'selection' : 'chat'), [previewForTask, activeSelection])
+  const previewForTask = useCallback(
+    (taskKind: AiTaskKind) =>
+      aiConfig &&
+      resolvePanelRoute(aiConfig, {
+        taskKind,
+        hasImage: Boolean(pendingImage),
+        agentMode: agentModeEnabled,
+        useKnowledge: vaultRagEnabled,
+        profileId: sessionProfileId ?? undefined,
+        model: sessionModel ?? undefined
+      }),
+    [aiConfig, pendingImage, agentModeEnabled, vaultRagEnabled, sessionProfileId, sessionModel]
+  )
+  const previewRoute = useMemo(
+    () => previewForTask(activeSelection ? 'selection' : 'chat'),
+    [previewForTask, activeSelection]
+  )
   const isConfigured = Boolean(previewRoute?.configured)
   const endpointBadge = previewRoute?.badge ?? formatAiEndpointBadge(undefined)
 
   const handleStop = useCallback(() => {
     const reqId = activeReqIdRef.current
     if (!reqId) return
+    flushDeltaRef.current()
     void window.api.abortAiChat(reqId)
+    const stopped = messagesRef.current.map((m) =>
+      m.streaming ? { ...m, streaming: false } : m
+    )
+    messagesRef.current = stopped
+    setMessages(stopped)
+    activeReqIdRef.current = null
+    activeAssistantIdRef.current = null
+    setStreamingReqId(null)
+    if (stopped.length > 0) {
+      void persistRef.current(stopped)
+    }
   }, [])
 
   const handleSwitchProfileModel = useCallback(
@@ -1466,9 +1396,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const chosenModel = model?.trim() || prof?.model || ''
       setSessionProfileId(profileId)
       setSessionModel(chosenModel || null)
-      onToast(`当前会话已切换模型：${chosenModel || prof?.name || profileId}`, 'success')
     },
-    [aiConfig?.profiles, onToast]
+    [aiConfig?.profiles]
   )
 
   const handleSetDefaultProfileModel = useCallback(
@@ -1479,15 +1408,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         setAiConfig(updated)
         setSessionProfileId(null)
         setSessionModel(null)
-        onToast(`已将 ${updated.model || updated.provider} 设为全局默认模型`, 'success')
       } catch (err) {
-        onToast(`设为默认失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+        onToast(err instanceof Error ? err.message : '设置默认模型失败', 'error')
       }
     },
     [onToast]
   )
 
-  // Debounced pre-send disclosure preview (200ms debounce, completely idle when panel is hidden)
+  // Debounced pre-send disclosure preview (idle when panel is hidden)
   const [preSendPreview, setPreSendPreview] = useState('')
   useEffect(() => {
     if (!isPanelVisible) {
@@ -1512,7 +1440,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const extras: string[] = []
       if (referencedNotes.length > 0) extras.push(`引用 ${referencedNotes.length} 篇`)
       if (vaultRagEnabled) extras.push('知识库检索')
-      if (previewRoute?.request.enableTools) extras.push('助手操作')
+      if (previewRoute?.request.enableTools) extras.push('助手模式')
       const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : ''
       if (resolved.status === 'ready') {
         const base = formatPreSendDisclosure({
@@ -1572,6 +1500,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           text: string
         } | null
         historySlice?: UiMessage[]
+        replaceAssistantMsgId?: string
         forceKb?: boolean
         imageDataUrl?: string
         capabilityId?: string
@@ -1579,7 +1508,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         modelOverride?: string
       }
     ) => {
-      const effectiveImageDataUrl = options?.imageDataUrl ?? (options?.materialOverride ? undefined : pendingImage?.dataUrl)
+      const effectiveImageDataUrl =
+        options?.imageDataUrl ?? (options?.materialOverride ? undefined : pendingImage?.dataUrl)
       const trimmed =
         promptText.trim() || (effectiveImageDataUrl ? '请仔细分析这张图片的核心内容与关键信息。' : '')
       if (!trimmed || activeReqIdRef.current) return
@@ -1589,24 +1519,25 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         isNoteLocked &&
         (includeNoteContext || options?.selectionOverride || activeSelection)
       ) {
-        onToast('当前笔记已锁定，请先解锁后再读取正文', 'info')
         return
       }
 
       const taskKind: AiTaskKind =
         options?.taskKind ?? (options?.selectionOverride || activeSelection ? 'selection' : 'chat')
       const useKbRetrieval = !options?.materialOverride && Boolean(options?.forceKb || vaultRagEnabled)
-      const route = aiConfig && resolvePanelRoute(aiConfig, {
-        taskKind,
-        capabilityId: options?.capabilityId,
-        hasImage: Boolean(effectiveImageDataUrl),
-        agentMode: agentModeEnabled,
-        useKnowledge: useKbRetrieval,
-        profileId: options?.profileIdOverride ?? sessionProfileId ?? undefined,
-        model: options?.modelOverride ?? (options?.profileIdOverride ? undefined : sessionModel ?? undefined)
-      })
+      const route =
+        aiConfig &&
+        resolvePanelRoute(aiConfig, {
+          taskKind,
+          capabilityId: options?.capabilityId,
+          hasImage: Boolean(effectiveImageDataUrl),
+          agentMode: agentModeEnabled,
+          useKnowledge: useKbRetrieval,
+          profileId: options?.profileIdOverride ?? sessionProfileId ?? undefined,
+          model:
+            options?.modelOverride ?? (options?.profileIdOverride ? undefined : sessionModel ?? undefined)
+        })
       if (!route?.configured) {
-        onToast('请先配置 AI 接口与密钥（支持 DeepSeek、Claude、Gemini、OpenAI 或本地 Ollama）', 'info')
         onOpenSettings()
         return
       }
@@ -1653,7 +1584,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             includeNoteContext: isNoteLocked || options?.forceKb ? false : includeNoteContext,
             selectionText: effectiveSelection?.text ?? null,
             cursorContext: cursorCtx,
-            scopeChoice: options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
+            scopeChoice:
+              options?.scopeOverride ?? (taskKind === 'continue' ? 'cursor-before' : noteScope),
             segmentIndex: options?.segmentIndex,
             maxChars: Math.max(MAX_NOTE_CONTEXT_CHARS, dynamicBudget)
           })
@@ -1661,7 +1593,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       if (materialRes.status === 'no-material') {
         if (referencedNotes.length === 0 && !useKbRetrieval && !effectiveImageDataUrl) {
           setMaterialNotice(materialRes.reason)
-          onToast(materialRes.reason, 'info')
           return
         }
       }
@@ -1676,7 +1607,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         return
       }
 
-      // Single-IPC Hybrid / FTS Knowledge Retrieval + manual @references (strictly skipping locked notes)
+      // Single-IPC Hybrid / FTS Knowledge Retrieval + manual @references
       const collectedVaultRefs: VaultRefNote[] = []
       let retrievedCitations: AiCitationItem[] = []
       let kbMaterialBlock = ''
@@ -1715,7 +1646,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               }
             }
           } catch {
-            // graceful fallback to no KB material
+            // graceful fallback
           }
         } else if (useKbRetrieval && window.api?.searchNotes && window.api?.getNote) {
           const keywords = extractVaultRagKeywords(trimmed)
@@ -1764,7 +1695,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const combinedText = [
         baseReady.text,
         manualMat.text,
-        kbMaterialBlock || (manualOnlyRefs.length === 0 ? buildVaultKnowledgeMaterial(collectedVaultRefs).text : '')
+        kbMaterialBlock ||
+          (manualOnlyRefs.length === 0 ? buildVaultKnowledgeMaterial(collectedVaultRefs).text : '')
       ]
         .filter((s) => s.trim().length > 0)
         .join('\n\n---\n\n')
@@ -1785,7 +1717,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               : '手动引用笔记'
           : baseReady.scopeLabel
       const combinedTruncatedNote =
-        [baseReady.truncatedNote, manualMat.truncatedNote, kbTruncatedNote].filter(Boolean).join('；') || undefined
+        [baseReady.truncatedNote, manualMat.truncatedNote, kbTruncatedNote].filter(Boolean).join('；') ||
+        undefined
       const citedNotes =
         collectedVaultRefs.length > 0
           ? collectedVaultRefs.map((r) => ({ id: r.id, title: r.title, source: r.source }))
@@ -1793,7 +1726,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
       if (materialRes.status === 'no-material' && !combinedText && !effectiveImageDataUrl) {
         setMaterialNotice(materialRes.reason)
-        onToast(materialRes.reason, 'info')
         return
       }
 
@@ -1804,10 +1736,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       const now = Date.now()
       const reqId = `ai-${now}-${Math.random().toString(36).slice(2, 7)}`
       const userMsgId = `${reqId}-u`
-      const assistantMsgId = `${reqId}-a`
+      const assistantMsgId = options?.replaceAssistantMsgId ?? `${reqId}-a`
 
       const baseMessages = options?.historySlice ?? messages
-      if (baseMessages.length === 0 && !activeConversationId) {
+      if (baseMessages.length === 0 && !activeConversationId && !options?.replaceAssistantMsgId) {
         setConversationCreatedAt(now)
         setConversationTitle(deriveConversationTitle(options?.promptLabel || trimmed, '新对话'))
       }
@@ -1836,23 +1768,19 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         userTask: effectiveTaskText
       })
 
-      const activePersona = AI_PERSONAS_ZH.find((p) => p.id === personaId)
-      const activeStyle = AI_OUTPUT_STYLES_ZH.find((s) => s.id === outputStyle)
-      const activeLang = AI_OUTPUT_LANGS_ZH.find((l) => l.id === outputLang)
-      const systemAddons = [
-        activePersona?.systemAddon,
-        activeStyle?.systemAddon,
-        activeLang?.systemAddon
-      ].filter((s): s is string => Boolean(s && s.trim()))
-      if (systemAddons.length > 0) {
-        const addonBlock = systemAddons.join('\n\n')
+      // Apply unified style preset (concise / balanced / creative)
+      const styleAddon =
+        stylePreset === 'concise'
+          ? AI_OUTPUT_STYLES_ZH.find((s) => s.id === 'concise')?.systemAddon
+          : undefined
+      if (styleAddon?.trim()) {
         const sysIdx = assembledPayload.findIndex((m) => m.role === 'system')
         if (sysIdx >= 0 && typeof assembledPayload[sysIdx].content === 'string') {
           assembledPayload = assembledPayload.map((m, idx) =>
-            idx === sysIdx ? { ...m, content: `${m.content}\n\n${addonBlock}` } : m
+            idx === sysIdx ? { ...m, content: `${m.content}\n\n${styleAddon}` } : m
           )
         } else {
-          assembledPayload = [{ role: 'system', content: addonBlock }, ...assembledPayload]
+          assembledPayload = [{ role: 'system', content: styleAddon }, ...assembledPayload]
         }
       }
 
@@ -1882,7 +1810,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
 
       const usedMaterial: UsedMaterialRecord = {
-        sourceLabel: options?.materialOverride?.displaySourceLabel ?? (visionDisclosure ? `${combinedSourceLabel} · ${visionDisclosure}` : combinedSourceLabel),
+        sourceLabel:
+          options?.materialOverride?.displaySourceLabel ??
+          (visionDisclosure ? `${combinedSourceLabel} · ${visionDisclosure}` : combinedSourceLabel),
         scopeLabel: combinedScopeLabel,
         charCount: combinedText.length,
         endpointLabel: route.badge.label,
@@ -1892,35 +1822,81 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
 
       isNearBottomRef.current = true
-      setMessages([
-        ...baseMessages,
-        {
-          id: userMsgId,
-          role: 'user',
-          content: options?.promptLabel ? options.promptLabel : trimmed,
-          rawPrompt: trimmed,
-          sourceNoteId: note?.id ?? null,
-          createdAt: now
-        },
-        {
-          id: assistantMsgId,
-          role: 'assistant',
-          content: '',
-          reasoning: '',
-          streaming: true,
-          promptLabel: options?.promptLabel,
-          rawPrompt: trimmed,
-          taskKind,
-          model: effectiveModelName || undefined,
-          selectionTarget: effectiveSelection?.target,
-          selectionText: effectiveSelection?.text,
-          usedMaterial,
-          citedNotes,
-          citations: retrievedCitations.length > 0 ? retrievedCitations : undefined,
-          sourceNoteId: note?.id ?? null,
-          createdAt: now
-        }
-      ])
+
+      if (options?.replaceAssistantMsgId) {
+        // In-place variant regeneration: preserve prior answers for < 1 / N > navigation
+        setMessages((prev) =>
+          prev.map((m) => {
+            if (m.id !== options.replaceAssistantMsgId) return m
+            const priorList: AssistantMessageVariant[] =
+              m.variants && m.variants.length > 0
+                ? [...m.variants]
+                : m.content.trim() && !m.error
+                  ? [buildVariantFromMessage(m)]
+                  : []
+            const newPlaceholder: AssistantMessageVariant = {
+              content: '',
+              reasoning: '',
+              model: effectiveModelName || undefined,
+              createdAt: now
+            }
+            const nextVariants = [...priorList, newPlaceholder]
+            return {
+              ...m,
+              content: '',
+              reasoning: '',
+              streaming: true,
+              error: false,
+              elapsedMs: undefined,
+              thinkingMs: undefined,
+              usage: undefined,
+              model: effectiveModelName || undefined,
+              applied: false,
+              replaceConflict: null,
+              usedMaterial,
+              citedNotes,
+              citations: retrievedCitations.length > 0 ? retrievedCitations : undefined,
+              variants: nextVariants,
+              activeVariantIdx: nextVariants.length - 1,
+              createdAt: now
+            }
+          })
+        )
+      } else {
+        const nextMessages: UiMessage[] = [
+          ...baseMessages,
+          {
+            id: userMsgId,
+            role: 'user',
+            content: options?.promptLabel ? options.promptLabel : trimmed,
+            rawPrompt: trimmed,
+            sourceNoteId: note?.id ?? null,
+            createdAt: now
+          },
+          {
+            id: assistantMsgId,
+            role: 'assistant',
+            content: '',
+            reasoning: '',
+            streaming: true,
+            promptLabel: options?.promptLabel,
+            rawPrompt: trimmed,
+            taskKind,
+            model: effectiveModelName || undefined,
+            selectionTarget: effectiveSelection?.target,
+            selectionText: effectiveSelection?.text,
+            usedMaterial,
+            citedNotes,
+            citations: retrievedCitations.length > 0 ? retrievedCitations : undefined,
+            sourceNoteId: note?.id ?? null,
+            createdAt: now
+          }
+        ]
+        messagesRef.current = nextMessages
+        setMessages(nextMessages)
+        void persistRef.current(nextMessages)
+      }
+
       setInput('')
       if (!options?.imageDataUrl && effectiveImageDataUrl) setPendingImage(null)
       setSlashMenuOpen(false)
@@ -1929,13 +1905,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       setStreamingReqId(reqId)
 
       const sessionTempOverride =
-        tempPreset === 'precise'
-          ? 0.2
-          : tempPreset === 'balanced'
-            ? 0.7
-            : tempPreset === 'creative'
-              ? 1.0
-              : undefined
+        stylePreset === 'concise' ? 0.3 : stylePreset === 'creative' ? 0.95 : undefined
+
       try {
         const starter = window.api.runAiStream ?? window.api.streamAiChat
         await starter({
@@ -1949,16 +1920,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       } catch (err) {
         clearBufferedDeltaRef.current()
         const errMsg = err instanceof Error ? err.message : String(err)
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? { ...m, content: errMsg, streaming: false, error: true }
-              : m
-          )
+        const failedNext = messagesRef.current.map((m) =>
+          m.id === assistantMsgId ? { ...m, content: errMsg, streaming: false, error: true } : m
         )
+        messagesRef.current = failedNext
+        setMessages(failedNext)
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
+        if (failedNext.length > 0) {
+          void persistRef.current(failedNext)
+        }
       }
     },
     [
@@ -1974,20 +1946,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       noteScope,
       onOpenSettings,
       onToast,
-      outputLang,
-      outputStyle,
       pendingImage,
-      personaId,
       reasoningEffort,
       referencedNotes,
       sessionModel,
       sessionProfileId,
-      tempPreset,
+      stylePreset,
       vaultRagEnabled
     ]
   )
 
-  // Handle external prompts handed off from Home, QuickSearch, Daily Hub, Vision, or Inline AI bar
+  // Handle external prompts (Home, QuickSearch, Daily Hub, Vision, Inline AI bar)
   const lastExternalReqIdRef = useRef(0)
   useEffect(() => {
     if (!externalPromptRequest || externalPromptRequest.id === lastExternalReqIdRef.current) return
@@ -1995,31 +1964,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     onClearExternalPromptRequest?.()
     if (externalPromptRequest.initialAssistantReply) {
       const now = Date.now()
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `ext-u-${now}`,
-          role: 'user',
-          content: externalPromptRequest.label || externalPromptRequest.prompt,
-          rawPrompt: externalPromptRequest.prompt,
-          sourceNoteId: note?.id ?? null,
-          createdAt: now
-        },
-        {
-          id: `ext-a-${now}`,
-          role: 'assistant',
-          content: externalPromptRequest.initialAssistantReply!,
-          rawPrompt: externalPromptRequest.prompt,
-          model: sessionModel || aiConfig?.model || undefined,
-          sourceNoteId: note?.id ?? null,
-          createdAt: now + 1
-        }
-      ])
+      const { prompt, label, initialAssistantReply } = externalPromptRequest
+      const sourceNoteId = note?.id ?? null
+      const model = sessionModel || aiConfig?.model || undefined
+      const next: UiMessage[] = [
+        ...messagesRef.current,
+        { id: `ext-u-${now}`, role: 'user', content: label || prompt, rawPrompt: prompt, sourceNoteId, createdAt: now },
+        { id: `ext-a-${now}`, role: 'assistant', content: initialAssistantReply, rawPrompt: prompt, model, sourceNoteId, createdAt: now + 1 }
+      ]
+      messagesRef.current = next
+      setMessages(next)
+      void persistRef.current(next)
       return
     }
-    if (externalPromptRequest.enableKb) {
-      setVaultRagEnabled(true)
-    }
+    if (externalPromptRequest.enableKb) setVaultRagEnabled(true)
     void sendPrompt(externalPromptRequest.prompt, {
       promptLabel: externalPromptRequest.label,
       forceKb: externalPromptRequest.enableKb,
@@ -2037,7 +1995,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     setVaultRagEnabled
   ])
 
-  // React to incoming editor selection AI action (once AI config is loaded)
+  // React to editor selection AI action
   useEffect(() => {
     if (!activeSelection || aiConfig === null || isNoteLocked) return
     if (activeSelection.id === lastHandledSelectionIdRef.current) return
@@ -2076,6 +2034,29 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     })
   }, [activeSelection, aiConfig, isNoteLocked, sendPrompt, wideModalOpen])
 
+  const handleSwitchVariant = useCallback(
+    (msgId: string, nextIdx: number) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== msgId || !m.variants || nextIdx < 0 || nextIdx >= m.variants.length) return m
+          const picked = m.variants[nextIdx]
+          return {
+            ...m,
+            content: picked.content,
+            reasoning: picked.reasoning,
+            model: picked.model,
+            elapsedMs: picked.elapsedMs,
+            thinkingMs: picked.thinkingMs,
+            usage: picked.usage,
+            error: picked.error,
+            activeVariantIdx: nextIdx
+          }
+        })
+      )
+    },
+    []
+  )
+
   const handleRegenerate = useCallback(
     (assistantMsgId: string, override?: { profileId?: string; model?: string }) => {
       if (activeReqIdRef.current) return
@@ -2097,6 +2078,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             ? { target: targetMsg.selectionTarget, text: targetMsg.selectionText }
             : null,
         historySlice,
+        replaceAssistantMsgId: assistantMsgId,
         profileIdOverride: override?.profileId,
         modelOverride: override?.model
       })
@@ -2112,7 +2094,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [sendPrompt])
 
   const handleRefineSelection = useCallback(
-    (msg: UiMessage, refinement: { label: string; instruction: string }) => {
+    (msg: UiMessage, refinement: SelectionRefinementOption) => {
       if (activeReqIdRef.current || !msg.selectionTarget || !msg.selectionText) return
       void sendPrompt(refinement.instruction, {
         promptLabel: `微调选中内容 · ${refinement.label}（${msg.selectionText.length} 字）`,
@@ -2145,10 +2127,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleDeleteMessage = useCallback(
     (msgId: string) => {
       if (activeReqIdRef.current) return
+      const snapshot = messages
       const next = messages.filter((m) => m.id !== msgId)
       setMessages(next)
       if (activeConversationId) {
         if (next.length === 0) {
+          activeConversationIdRef.current = null
+          writeLastActiveConvId(null)
           void window.api.deleteAiConversation(activeConversationId).then(() => {
             setActiveConversationId(null)
             void refreshConversations()
@@ -2157,16 +2142,17 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           void persistCurrentConversation(next)
         }
       }
+      pushUndoBanner('已删除该条回复', () => {
+        setMessages(snapshot)
+        void persistCurrentConversation(snapshot)
+      })
     },
-    [activeConversationId, messages, persistCurrentConversation, refreshConversations]
+    [activeConversationId, messages, persistCurrentConversation, pushUndoBanner, refreshConversations]
   )
 
   const handleRecipeClick = useCallback(
     (recipe: QuickPromptRecipe) => {
-      if (isNoteLocked) {
-        onToast('当前笔记已锁定，请先解锁后再操作', 'info')
-        return
-      }
+      if (isNoteLocked) return
       if (activeSelection) {
         const instruction = `${recipe.label}下方引用材料（保留 Markdown 结构，直接输出结果）：`
         void sendPrompt(instruction, {
@@ -2177,15 +2163,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         return
       }
       if (recipe.requiresNote && !includeNoteContext) {
-        const msg = `「${recipe.label}」需要正文材料：请先开启「关联笔记」或在编辑器中选中一段文字`
-        setMaterialNotice(msg)
-        onToast(msg, 'info')
+        setMaterialNotice(`「${recipe.label}」需要正文，请先开启关联笔记或选中一段文字`)
         return
       }
       if (recipe.requiresNote && (!note || !note.contentMd.trim())) {
-        const msg = '当前笔记暂无正文内容，请先写一点文字或选中片段后再试'
-        setMaterialNotice(msg)
-        onToast(msg, 'info')
+        setMaterialNotice('当前笔记暂无正文内容，请先写一点文字再试')
         return
       }
       const prompt = recipe.buildPrompt(note?.title || '')
@@ -2199,7 +2181,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         taskKind: recipe.taskKind
       })
     },
-    [activeSelection, includeNoteContext, isNoteLocked, note, onToast, sendPrompt, wideModalOpen]
+    [activeSelection, includeNoteContext, isNoteLocked, note, sendPrompt, wideModalOpen]
   )
 
   const handledRecipe = useRef(0)
@@ -2214,6 +2196,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleNewChat = useCallback(() => {
     clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) handleStop()
+    activeConversationIdRef.current = null
+    conversationTitleRef.current = ''
+    conversationPinnedRef.current = false
+    writeLastActiveConvId(null)
     setMessages([])
     setActiveConversationId(null)
     setConversationTitle('')
@@ -2222,9 +2208,45 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     setPendingOverLimit(null)
     setMaterialNotice(null)
     setEditingUserMsgId(null)
-    setHistoryOpen(false)
+    setHistoryAnchor(null)
     requestAnimationFrame(() => (wideModalOpen ? wideInputRef.current : inputRef.current)?.focus())
   }, [handleStop, wideModalOpen])
+
+  const hydrateConversationRecord = useCallback(
+    (record: AiConversationRecord) => {
+      activeConversationIdRef.current = record.id
+      conversationTitleRef.current = record.title
+      conversationCreatedAtRef.current = record.createdAt
+      conversationPinnedRef.current = record.pinned
+      writeLastActiveConvId(record.id)
+      setActiveConversationId(record.id)
+      setConversationTitle(record.title)
+      setConversationCreatedAt(record.createdAt)
+      setConversationPinned(record.pinned)
+      if (record.profileId) {
+        const exists = aiConfig?.profiles?.some((p) => p.id === record.profileId)
+        if (exists) {
+          setSessionProfileId(record.profileId)
+          setSessionModel(record.model ?? null)
+        } else {
+          setSessionProfileId(null)
+          setSessionModel(null)
+        }
+      } else {
+        setSessionProfileId(null)
+        setSessionModel(record.model ?? null)
+      }
+      const restored = fromStoredMessages(record.messages)
+      messagesRef.current = restored
+      setMessages(restored)
+      setPendingOverLimit(null)
+      setMaterialNotice(null)
+      setEditingUserMsgId(null)
+      setHistoryAnchor(null)
+      isNearBottomRef.current = true
+    },
+    [aiConfig?.profiles, isNearBottomRef]
+  )
 
   const handleSelectConversation = useCallback(
     async (id: string) => {
@@ -2232,36 +2254,77 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       try {
         const record = await window.api.getAiConversation(id)
         if (!record) return
-        setActiveConversationId(record.id)
-        setConversationTitle(record.title)
-        setConversationCreatedAt(record.createdAt)
-        setConversationPinned(record.pinned)
-        if (record.profileId) {
-          const exists = aiConfig?.profiles?.some((p) => p.id === record.profileId)
-          if (exists) {
-            setSessionProfileId(record.profileId)
-            setSessionModel(record.model ?? null)
-          } else {
-            setSessionProfileId(null)
-            setSessionModel(null)
-            onToast('该历史对话原模型档案已删除，已回落至默认模型', 'info')
-          }
-        } else {
-          setSessionProfileId(null)
-          setSessionModel(record.model ?? null)
-        }
-        setMessages(fromStoredMessages(record.messages))
-        setPendingOverLimit(null)
-        setMaterialNotice(null)
-        setEditingUserMsgId(null)
-        setHistoryOpen(false)
-        isNearBottomRef.current = true
+        hydrateConversationRecord(record)
       } catch {
         onToast('加载历史对话失败', 'error')
       }
     },
-    [aiConfig?.profiles, handleStop, onToast]
+    [handleStop, hydrateConversationRecord, onToast]
   )
+
+  useEffect(() => {
+    if (!requestedConversation?.id || requestedConversation.seq === lastHandledRequestedConvSeqRef.current) {
+      return
+    }
+    lastHandledRequestedConvSeqRef.current = requestedConversation.seq
+    hasAutoRestoredRef.current = true
+    if (activeReqIdRef.current) handleStop()
+    onConsumeRequestedConversation?.()
+    let alive = true
+    void window.api
+      ?.getAiConversation?.(requestedConversation.id)
+      .then((record) => {
+        if (!alive || !record) return
+        hydrateConversationRecord(record)
+      })
+      .catch(() => {
+        if (alive) onToast('加载历史对话失败', 'error')
+      })
+    return () => {
+      alive = false
+    }
+  }, [handleStop, hydrateConversationRecord, onConsumeRequestedConversation, onToast, requestedConversation])
+
+  useEffect(() => {
+    if (hasAutoRestoredRef.current || !isPanelVisible) return
+    hasAutoRestoredRef.current = true
+    if (
+      messagesRef.current.length > 0 ||
+      activeConversationIdRef.current ||
+      requestedConversation ||
+      externalPromptRequest ||
+      selectionRequest ||
+      recipeRequest ||
+      isIncognitoNote
+    ) {
+      return
+    }
+    const lastId = readLastActiveConvId()
+    if (!lastId || !window.api?.getAiConversation) return
+    let alive = true
+    void window.api
+      .getAiConversation(lastId)
+      .then((record) => {
+        if (!alive || messagesRef.current.length > 0 || activeReqIdRef.current) return
+        if (record && record.messages.length > 0) {
+          hydrateConversationRecord(record)
+        } else {
+          writeLastActiveConvId(null)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [
+    externalPromptRequest,
+    hydrateConversationRecord,
+    isIncognitoNote,
+    isPanelVisible,
+    recipeRequest,
+    requestedConversation,
+    selectionRequest
+  ])
 
   const handleTogglePinConversation = useCallback(
     async (id: string, pinned: boolean) => {
@@ -2292,20 +2355,33 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleDeleteConversation = useCallback(
     async (id: string) => {
       try {
+        const backup = await window.api.getAiConversation(id)
         await window.api.deleteAiConversation(id)
-        if (id === activeConversationId) {
+        const wasActive = id === activeConversationId
+        if (wasActive) {
+          activeConversationIdRef.current = null
+          writeLastActiveConvId(null)
           setMessages([])
           setActiveConversationId(null)
           setConversationTitle('')
           setConversationPinned(false)
         }
         await refreshConversations()
-        onToast('已删除对话', 'info')
+        if (backup) {
+          pushUndoBanner(`已删除「${backup.title.slice(0, 18)}」`, () => {
+            void window.api.saveAiConversation(backup).then(() => {
+              void refreshConversations()
+              if (wasActive) {
+                hydrateConversationRecord(backup)
+              }
+            })
+          })
+        }
       } catch {
         onToast('删除失败', 'error')
       }
     },
-    [activeConversationId, onToast, refreshConversations]
+    [activeConversationId, hydrateConversationRecord, onToast, pushUndoBanner, refreshConversations]
   )
 
   const formatRecordAsMarkdown = (rec: AiConversationRecord): string => {
@@ -2316,54 +2392,43 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     return `${header}\n\n${sections.join('\n\n---\n\n')}\n`
   }
 
-  const handleExportConversationById = useCallback(
-    async (id: string) => {
-      try {
-        const rec = await window.api.getAiConversation(id)
-        if (!rec) {
-          onToast('未找到对话内容', 'error')
-          return
-        }
-        const md = formatRecordAsMarkdown(rec)
-        const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${(rec.title || 'ai-chat').replace(/[^\w\u4e00-\u9fa5-]+/g, '-')}.md`
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        setTimeout(() => URL.revokeObjectURL(url), 1000)
-        onToast('已导出对话 Markdown', 'success')
-      } catch {
-        onToast('导出对话失败', 'error')
-      }
-    },
-    [onToast]
-  )
+  const handleExportConversationById = useCallback(async (id: string) => {
+    try {
+      const rec = await window.api.getAiConversation(id)
+      if (!rec) return
+      const md = formatRecordAsMarkdown(rec)
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${(rec.title || 'ai-chat').replace(/[^\w\u4e00-\u9fa5-]+/g, '-')}.md`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch {
+      // silent
+    }
+  }, [])
 
   const handleSaveConversationAsNoteById = useCallback(
     async (id: string) => {
       try {
         const rec = await window.api.getAiConversation(id)
-        if (!rec) {
-          onToast('未找到对话内容', 'error')
-          return
-        }
+        if (!rec) return
         await onCreateNoteFromAi(rec.title || 'AI 对话记录', formatRecordAsMarkdown(rec))
-        onToast('已另存为新笔记', 'success')
       } catch {
-        onToast('另存为笔记失败', 'error')
+        // silent
       }
     },
-    [onCreateNoteFromAi, onToast]
+    [onCreateNoteFromAi]
   )
 
   const handleClearFilteredConversations = useCallback(async () => {
     const targetNoteId = historyScope === 'note' ? (note?.id ?? null) : undefined
     const ok = await confirm({
       title: historyScope === 'note' ? '清空当前笔记的全部对话？' : '清空全部历史 AI 对话？',
-      message: '将移除列表中的所有本地 AI 对话记录（不会改动笔记正文），且无法恢复。',
+      message: '将移除列表中的所有本地对话记录（不影响笔记正文），且无法恢复。',
       confirmText: '确认清空',
       cancelText: '取消',
       destructive: true
@@ -2372,136 +2437,171 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     try {
       await window.api.clearAiConversations?.(targetNoteId)
       if (!targetNoteId || conversations.some((c) => c.id === activeConversationId)) {
+        activeConversationIdRef.current = null
+        writeLastActiveConvId(null)
         setMessages([])
         setActiveConversationId(null)
         setConversationTitle('')
         setConversationPinned(false)
       }
       await refreshConversations()
-      onToast('已清空对话记录', 'success')
     } catch {
       onToast('清空对话失败', 'error')
     }
   }, [activeConversationId, confirm, conversations, historyScope, note?.id, onToast, refreshConversations])
 
-  const handleCopy = async (id: string, text: string) => {
+  const handleCopy = useCallback(async (id: string, text: string) => {
     try {
       const ok = await copyTextToClipboard(text)
-      if (!ok) {
-        onToast('复制失败', 'error')
-        return
-      }
+      if (!ok) return
       setCopiedId(id)
-      onToast('已复制到剪贴板', 'success')
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1600)
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1400)
     } catch {
-      onToast('复制失败', 'error')
+      // ignore
     }
-  }
+  }, [])
 
-  const handleSaveAsNewNote = async (text: string) => {
-    const firstHeading = text.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim()
-    const fallbackTitle = note?.title ? `${note.title} · AI 整理` : 'AI 写作整理'
-    const title = (firstHeading || fallbackTitle).slice(0, 60)
-    await onCreateNoteFromAi(title, text)
-  }
+  const handleSaveAsNewNote = useCallback(
+    async (text: string) => {
+      const firstHeading = text.match(/^#{1,3}\s+(.+)$/m)?.[1]?.trim()
+      const fallbackTitle = note?.title ? `${note.title} · AI 整理` : 'AI 写作整理'
+      const title = (firstHeading || fallbackTitle).slice(0, 60)
+      await onCreateNoteFromAi(title, text)
+    },
+    [note?.title, onCreateNoteFromAi]
+  )
 
-  const handleApplyReplace = (msg: UiMessage) => {
-    if (!onReplaceSelection || !msg.selectionTarget || msg.applied) return
-    const outcome = onReplaceSelection(msg.id, msg.content, msg.selectionTarget)
-    if (outcome.status === 'replaced' || outcome.status === 'already-applied') {
-      const next = messages.map((m) =>
-        m.id === msg.id ? { ...m, applied: true, replaceConflict: null } : m
-      )
-      setMessages(next)
-      if (activeConversationId) void persistCurrentConversation(next)
-      return
-    }
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: outcome.message } : m))
-    )
-  }
+  const handleInsertWithUndo = useCallback(
+    (markdown: string) => {
+      onInsertToNote(markdown)
+      if (onUndoNoteApply) {
+        pushUndoBanner('已插入到当前笔记', onUndoNoteApply)
+      }
+    },
+    [onInsertToNote, onUndoNoteApply, pushUndoBanner]
+  )
 
-  const handleConvertTasksToReminders = async (msgId: string, tasks: readonly string[]) => {
-    if (!tasks.length || creatingRemindersForId || convertedReminderIds.has(msgId)) return
-    setCreatingRemindersForId(msgId)
-    let created = 0
-    try {
-      const baseNow = Date.now()
-      for (const rawTask of tasks) {
-        const parsed = parseNaturalReminderInput(rawTask, baseNow)
-        const title = (parsed.cleanTitle || rawTask).trim().slice(0, 120)
-        if (!title) continue
-        if (parsed.mode === 'interval' && parsed.intervalMinutes) {
-          await window.api.createReminder({
-            title,
-            mode: 'interval',
-            noteId: note?.id ?? null,
-            intervalMinutes: parsed.intervalMinutes,
-            anchorAt: parsed.anchorAt ?? null,
-            intervalDays: parsed.intervalDays,
-            windowStartMin: parsed.windowStartMin ?? null,
-            windowEndMin: parsed.windowEndMin ?? null
-          })
-        } else if (parsed.mode === 'scheduled' && parsed.remindAt) {
-          await window.api.createReminder({
-            title,
-            mode: 'scheduled',
-            noteId: note?.id ?? null,
-            remindAt: parsed.remindAt,
-            repeatRule: parsed.repeatRule
-          })
-        } else {
-          await window.api.createReminder({
-            title,
-            mode: 'todo',
-            noteId: note?.id ?? null
+  const handleAppendWithUndo = useCallback(
+    (markdown: string) => {
+      if (!onAppendToNote) return
+      onAppendToNote(markdown)
+      if (onUndoNoteApply) {
+        pushUndoBanner('已追加到笔记末尾', onUndoNoteApply)
+      }
+    },
+    [onAppendToNote, onUndoNoteApply, pushUndoBanner]
+  )
+
+  const handleApplyReplace = useCallback(
+    (msg: UiMessage) => {
+      if (!onReplaceSelection || !msg.selectionTarget || msg.applied) return
+      const outcome = onReplaceSelection(msg.id, msg.content, msg.selectionTarget)
+      if (outcome.status === 'replaced' || outcome.status === 'already-applied') {
+        const next = messages.map((m) =>
+          m.id === msg.id ? { ...m, applied: true, replaceConflict: null } : m
+        )
+        setMessages(next)
+        if (activeConversationId) void persistCurrentConversation(next)
+        if (onUndoNoteApply) {
+          pushUndoBanner('已替换选中内容', () => {
+            onUndoNoteApply()
+            setMessages((prev) =>
+              prev.map((m) => (m.id === msg.id ? { ...m, applied: false } : m))
+            )
           })
         }
-        created++
+        return
       }
-      if (created > 0) {
-        setConvertedReminderIds((prev) => new Set(prev).add(msgId))
-        onToast(`已转为 ${created} 条待办提醒`, 'success')
-      }
-    } catch {
-      onToast(created > 0 ? `已创建 ${created} 条提醒，部分条目失败` : '创建提醒失败', 'error')
-    } finally {
-      setCreatingRemindersForId(null)
-    }
-  }
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: outcome.message } : m))
+      )
+    },
+    [activeConversationId, messages, onReplaceSelection, onUndoNoteApply, persistCurrentConversation, pushUndoBanner]
+  )
 
-  const handleApplySuggestedTags = (msgId: string, tags: readonly string[]) => {
-    if (!onAddTag || !canInsert || !tags.length || appliedTagMsgIds.has(msgId)) return
-    const existing = new Set((note?.tags ?? []).map((t) => t.name.toLowerCase()))
-    const toAdd = tags.filter((tag) => !existing.has(tag.toLowerCase()))
-    if (toAdd.length === 0) {
+  const handleConvertTasksToReminders = useCallback(
+    async (msgId: string, tasks: readonly string[]) => {
+      if (!tasks.length || creatingRemindersForId || convertedReminderIds.has(msgId)) return
+      setCreatingRemindersForId(msgId)
+      let created = 0
+      try {
+        const baseNow = Date.now()
+        for (const rawTask of tasks) {
+          const parsed = parseNaturalReminderInput(rawTask, baseNow)
+          const title = (parsed.cleanTitle || rawTask).trim().slice(0, 120)
+          if (!title) continue
+          if (parsed.mode === 'interval' && parsed.intervalMinutes) {
+            await window.api.createReminder({
+              title,
+              mode: 'interval',
+              noteId: note?.id ?? null,
+              intervalMinutes: parsed.intervalMinutes,
+              anchorAt: parsed.anchorAt ?? null,
+              intervalDays: parsed.intervalDays,
+              windowStartMin: parsed.windowStartMin ?? null,
+              windowEndMin: parsed.windowEndMin ?? null
+            })
+          } else if (parsed.mode === 'scheduled' && parsed.remindAt) {
+            await window.api.createReminder({
+              title,
+              mode: 'scheduled',
+              noteId: note?.id ?? null,
+              remindAt: parsed.remindAt,
+              repeatRule: parsed.repeatRule
+            })
+          } else {
+            await window.api.createReminder({
+              title,
+              mode: 'todo',
+              noteId: note?.id ?? null
+            })
+          }
+          created++
+        }
+        if (created > 0) {
+          setConvertedReminderIds((prev) => new Set(prev).add(msgId))
+        }
+      } catch {
+        onToast('创建提醒失败', 'error')
+      } finally {
+        setCreatingRemindersForId(null)
+      }
+    },
+    [convertedReminderIds, creatingRemindersForId, note?.id, onToast]
+  )
+
+  const handleApplySuggestedTags = useCallback(
+    (msgId: string, tags: readonly string[]) => {
+      if (!onAddTag || !note || note.isDeleted || isNoteLocked || !tags.length || appliedTagMsgIds.has(msgId))
+        return
+      const existing = new Set((note.tags ?? []).map((t) => t.name.toLowerCase()))
+      const toAdd = tags.filter((tag) => !existing.has(tag.toLowerCase()))
+      for (const tag of toAdd) onAddTag(tag)
       setAppliedTagMsgIds((prev) => new Set(prev).add(msgId))
-      onToast('推荐标签均已存在', 'info')
-      return
-    }
-    for (const tag of toAdd) {
-      onAddTag(tag)
-    }
-    setAppliedTagMsgIds((prev) => new Set(prev).add(msgId))
-    onToast(`已添加 ${toAdd.length} 个标签`, 'success')
-  }
+    },
+    [appliedTagMsgIds, isNoteLocked, note, onAddTag]
+  )
 
-  const handleRunCustomPrompt = (prompt: CustomAiPrompt) => {
-    if (isNoteLocked) {
-      onToast('当前笔记已锁定，请先解锁后再操作', 'info')
-      return
-    }
-    void sendPrompt(prompt.instruction, {
-      promptLabel: prompt.label,
-      taskKind: 'custom'
-    })
-  }
+  const handleRunCustomPrompt = useCallback(
+    (prompt: CustomAiPrompt) => {
+      if (isNoteLocked) return
+      // Support lightweight {笔记} and {选区} template variables
+      const expanded = prompt.instruction
+        .replace(/\{笔记\}/g, note?.title ? `《${note.title}》` : '当前笔记')
+        .replace(/\{选区\}/g, activeSelection?.text || '当前内容')
+      void sendPrompt(expanded, {
+        promptLabel: prompt.label,
+        taskKind: 'custom'
+      })
+    },
+    [activeSelection?.text, isNoteLocked, note?.title, sendPrompt]
+  )
 
   const canInsert = Boolean(note && !note.isDeleted && !isNoteLocked)
   const noteBodyLength = note?.contentMd.length || 0
   const isContextTruncated =
     !activeSelection && includeNoteContext && noteScope === 'full' && noteBodyLength > MAX_NOTE_CONTEXT_CHARS
+
   const lastAssistantId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return messages[i].id
@@ -2541,1102 +2641,49 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     snapStreamToBottom(true)
   }, [snapStreamToBottom])
 
-  const handleAiCopySuccess = useCallback(
-    (msg: string) => onToast(msg, 'success'),
-    [onToast]
-  )
-
   const handleOpenHtmlAsOfflinePlugin = useCallback((html: string) => {
     void window.api?.openPluginWindow?.('center', {
       initialText: `__ai_builder_html__:${html}`
     })
   }, [])
 
-  const renderContextAndAlerts = () => (
-    <>
-      {/* Only render compact alert strips when strictly relevant — zero cluttered top button rows */}
-      {isNoteLocked && (
-        <div className="px-3.5 py-2 border-b border-separator/70 bg-warning-soft/50 flex items-center gap-2 text-caption text-warning shrink-0">
-          <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-          <span>当前笔记已加锁，已停止生成并清除相关材料</span>
-        </div>
-      )}
-
-      {!isNoteLocked && activeSelection && (
-        <div className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
-          <div className="min-w-0 flex items-center gap-1.5 text-caption">
-            <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
-            <span className="text-primary font-medium shrink-0">
-              已选中 {activeSelection.text.length} 字
-            </span>
-            <span className="text-secondary truncate">
-              · {activeSelection.text.replace(/\s+/g, ' ').slice(0, 32)}
-            </span>
-          </div>
-          {onClearSelectionRequest && (
-            <Button
-              variant="link"
-              size="xs"
-              type="button"
-              onClick={onClearSelectionRequest}
-              className="shrink-0"
-            >
-              切回全文
-            </Button>
-          )}
-        </div>
-      )}
-
-      {!isNoteLocked && !activeSelection && isContextTruncated && (
-        <div className="px-3.5 py-1.5 border-b border-hairline bg-warning-soft/30 text-caption text-warning shrink-0">
-          全文共 {noteBodyLength.toLocaleString()} 字（超 {MAX_NOTE_CONTEXT_CHARS.toLocaleString()} 字），可点击输入框内「全文」切为「当前节」
-        </div>
-      )}
-
-      {/* Staged External Plugin Material Card */}
-      {stagedPluginHandoff && (() => {
-        const stagedMaterial = buildPluginHandoffAiMaterial(stagedPluginHandoff)
-        const cap = getPluginHandoffCapability(stagedPluginHandoff.taskPreset)
-        const pluginRoute = aiConfig && resolvePanelRoute(aiConfig, {
-          taskKind: cap.legacyTaskKind ?? 'summary',
-          capabilityId: cap.id,
-          hasImage: false,
-          agentMode: agentModeEnabled,
-          useKnowledge: false,
-          profileId: sessionProfileId ?? undefined,
-          model: sessionModel ?? undefined
-        })
-        return (
-          <div className="px-3.5 py-2.5 border-b border-accent/30 bg-accent-soft/40 text-caption space-y-2 shrink-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-semibold text-primary truncate" title={stagedMaterial.localDisplaySourceLabel}>
-                  待发送插件材料 · {stagedMaterial.localDisplaySourceLabel}
-                </div>
-                <div className="text-tertiary tabular-nums">
-                  共 {stagedPluginHandoff.items.length} 段 ·{' '}
-                  {stagedPluginHandoff.items.reduce((sum, item) => sum + item.text.length, 0).toLocaleString()} 字 ·{' '}
-                  {pluginRoute?.badge.label ?? endpointBadge.label}
-                </div>
-                <div className="text-secondary mt-0.5">{stagedMaterial.preSendDisclosure}</div>
-              </div>
-              <IconButton
-                size="xs"
-                label="取消本次插件发送"
-                onClick={() => {
-                  setStagedPluginHandoff(null)
-                  onClearPluginHandoff?.()
-                }}
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-            <div className="max-h-36 overflow-y-auto mv-thin-scroll space-y-1">
-              {stagedPluginHandoff.items.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-start justify-between gap-1.5 px-2 py-1.5 rounded-md bg-window border border-separator/70"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-tertiary truncate">{item.label}</div>
-                    <div className="text-primary whitespace-pre-wrap break-words line-clamp-2">{item.text}</div>
-                  </div>
-                  <IconButton
-                    size="xs"
-                    label={`移出材料「${item.label}」`}
-                    onClick={() => {
-                      setStagedPluginHandoff((prev) => {
-                        if (!prev) return null
-                        const nextItems = prev.items.filter((entry) => entry.id !== item.id)
-                        if (nextItems.length === 0) {
-                          onClearPluginHandoff?.()
-                          return null
-                        }
-                        return { ...prev, items: nextItems }
-                      })
-                    }}
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </IconButton>
-                </div>
-              ))}
-            </div>
-            {messages.length > 0 && (
-              <label className="inline-flex items-center gap-1.5 text-secondary cursor-pointer">
-                <Checkbox
-                  checked={attachHistoryForPlugin}
-                  onChange={(e) => setAttachHistoryForPlugin(e.target.checked)}
-                />
-                <span>
-                  附带当前对话历史（最近 {Math.min(10, messages.filter((m) => !m.error && m.content.trim()).length)} 条）；默认独立对话
-                </span>
-              </label>
-            )}
-            <div className="flex items-center justify-end gap-1.5">
-              <Button
-                size="xs"
-                variant="secondary"
-                onClick={() => {
-                  setStagedPluginHandoff(null)
-                  onClearPluginHandoff?.()
-                }}
-              >
-                取消
-              </Button>
-              <Button
-                size="xs"
-                variant="primary"
-                disabled={stagedPluginHandoff.items.length === 0 || Boolean(streamingReqId)}
-                onClick={() => {
-                  const payload = stagedPluginHandoff
-                  const prepared = buildPluginHandoffAiMaterial(payload)
-                  const isolate = !attachHistoryForPlugin
-                  setStagedPluginHandoff(null)
-                  onClearPluginHandoff?.()
-                  void sendPrompt(payload.instruction, {
-                    promptLabel: `${cap.label}（${payload.items.length} 段）`,
-                    taskKind: (cap.legacyTaskKind as AiTaskKind) ?? 'summary',
-                    capabilityId: cap.id,
-                    isolateHistory: isolate,
-                    selectionOverride: null,
-                    materialOverride: {
-                      sourceLabel: prepared.requestSourceLabel,
-                      displaySourceLabel: prepared.localDisplaySourceLabel,
-                      scopeLabel: prepared.requestScopeLabel,
-                      text: prepared.text
-                    }
-                  })
-                }}
-              >
-                确认发送给 AI
-              </Button>
-            </div>
-          </div>
-        )
-      })()}
-
-      {/* Missing material inline stop bar */}
-      {materialNotice && (
-        <div role="alert" className="px-3.5 py-2 border-b border-warning/30 bg-warning-soft/50 text-caption text-primary space-y-1.5 shrink-0">
-          <div className="flex items-start gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" strokeWidth={2} />
-            <span>{materialNotice}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {note && !includeNoteContext && (
-              <Button
-                size="xs"
-                variant="primary"
-                onClick={() => {
-                  setIncludeNoteContext(true)
-                  setMaterialNotice(null)
-                }}
-              >
-                开启关联笔记
-              </Button>
-            )}
-            <Button size="xs" variant="secondary" onClick={() => setMaterialNotice(null)}>
-              知道了
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Over-limit explicit choice bar */}
-      {pendingOverLimit && (
-        <div className="px-3.5 py-2.5 border-b border-warning/40 bg-warning-soft/50 text-caption space-y-2 shrink-0">
-          <div className="font-medium text-primary">
-            {pendingOverLimit.info.sourceLabel} 共 {pendingOverLimit.info.totalSourceChars.toLocaleString()} 字，超过单次 {pendingOverLimit.info.maxChars.toLocaleString()} 字上限，请选择处理范围：
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {pendingOverLimit.info.currentSection && (
-              <Button
-                size="xs"
-                variant="primary"
-                onClick={() => {
-                  const req = pendingOverLimit
-                  setPendingOverLimit(null)
-                  void sendPrompt(req.promptText, {
-                    promptLabel: `${req.promptLabel}（当前节）`,
-                    taskKind: req.taskKind,
-                    scopeOverride: 'section'
-                  })
-                }}
-              >
-                仅处理当前节「{pendingOverLimit.info.currentSection.title}」
-              </Button>
-            )}
-            {pendingOverLimit.info.segments.slice(0, 4).map((seg) => (
-              <Button
-                key={seg.index}
-                size="xs"
-                variant="secondary"
-                onClick={() => {
-                  const req = pendingOverLimit
-                  setPendingOverLimit(null)
-                  void sendPrompt(req.promptText, {
-                    promptLabel: `${req.promptLabel}（${seg.label}）`,
-                    taskKind: req.taskKind,
-                    scopeOverride: 'segment',
-                    segmentIndex: seg.index
-                  })
-                }}
-              >
-                分段 {seg.index + 1}（{seg.label}）
-              </Button>
-            ))}
-            <Button size="xs" variant="plain" onClick={() => setPendingOverLimit(null)}>
-              取消
-            </Button>
-          </div>
-        </div>
-      )}
-    </>
+  const handleExecuteActionPlan = useCallback(
+    async (msgId: string, plan: AiActionPlan) => {
+      try {
+        const executed = await aiClient.executeActionPlan(plan)
+        setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, actionPlan: executed } : m)))
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : '执行失败', 'error')
+      }
+    },
+    [onToast]
   )
 
-  const renderConversationStream = (isWide: boolean) => (
-    <div
-      ref={isWide ? wideScrollRef : scrollRef}
-      onScroll={handleStreamScroll}
-      className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane ${
-        isWide ? 'px-6 py-5' : 'px-4 py-4'
-      }`}
-    >
-      <div
-        ref={isWide ? wideStreamContentRef : streamContentRef}
-        className={isWide ? 'max-w-3xl mx-auto space-y-6 min-h-full flex flex-col' : 'space-y-5 min-h-full flex flex-col'}
-      >
-        {messages.length === 0 ? (
-          isConfigured ? (
-            <div className={`${isWide ? 'my-auto py-6 max-w-2xl mx-auto w-full space-y-5' : 'pt-4 pb-2 space-y-4'} mv-view-enter`}>
-              <div className="text-center space-y-1.5 px-2">
-                <div className="w-9 h-9 mx-auto rounded-xl border border-hairline bg-subtle/60 flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-primary" strokeWidth={1.75} />
-                </div>
-                <div className="text-callout font-semibold tracking-[-0.01em] text-primary pt-0.5">
-                  有什么可以帮你？
-                </div>
-                <p className="text-caption text-tertiary leading-relaxed">
-                  拖入笔记、粘贴截图，或输入 / 指令 · @ 引用
-                </p>
-              </div>
-
-              {/* 2×2 tactile quick-action card grid */}
-              <div className="space-y-2">
-                <div className={`grid grid-cols-2 ${isWide ? 'gap-2.5' : 'gap-2'}`}>
-                  {QUICK_RECIPES.filter((r) =>
-                    ['polish', 'summary', 'mermaid', 'tasks'].includes(r.id)
-                  ).map((recipe) => {
-                    const Icon = recipe.icon
-                    return (
-                      <button
-                        key={recipe.id}
-                        type="button"
-                        data-composite-row
-                        disabled={isNoteLocked}
-                        title={previewForTask(recipe.taskKind)?.badge.label}
-                        onClick={() => handleRecipeClick(recipe)}
-                        className="group mv-codex-starter rounded-xl p-2.5 text-left flex flex-col gap-1.5 min-w-0 disabled:opacity-50"
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="w-6 h-6 rounded-lg bg-subtle/80 border border-hairline flex items-center justify-center shrink-0">
-                            <Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                          </span>
-                          <ArrowUpRight
-                            className="hidden group-hover:block w-3 h-3 text-tertiary shrink-0"
-                            strokeWidth={1.75}
-                          />
-                        </div>
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="text-caption font-semibold text-primary truncate leading-tight">
-                            {recipe.label}
-                          </div>
-                          <div className="text-micro text-tertiary truncate">
-                            {recipe.subtitle}
-                          </div>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-                <div className="flex justify-center pt-0.5">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="plain"
-                    onClick={() => setMoreRecipesOpen((v) => !v)}
-                    icon={
-                      moreRecipesOpen ? (
-                        <ChevronUp className="w-3 h-3" strokeWidth={1.75} />
-                      ) : (
-                        <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
-                      )
-                    }
-                  >
-                    {moreRecipesOpen ? '收起技能' : '更多写作技能'}
-                  </Button>
-                </div>
-              </div>
-
-              {moreRecipesOpen && (
-                <div className="space-y-2.5 pt-2 border-t border-hairline">
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {QUICK_RECIPE_CATEGORIES.map((cat) => (
-                      <FilterChip
-                        key={cat.id}
-                        type="button"
-                        active={recipeCategory === cat.id}
-                        onClick={() => setRecipeCategory(cat.id)}
-                      >
-                        {cat.label}
-                      </FilterChip>
-                    ))}
-                  </div>
-                  <div className={`grid gap-1.5 ${isWide ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                    {(recipeCategory === 'all'
-                      ? QUICK_RECIPES
-                      : QUICK_RECIPES.filter((r) => r.category === recipeCategory)
-                    ).map((recipe) => {
-                      const Icon = recipe.icon
-                      return (
-                        <Button
-                          key={recipe.id}
-                          type="button"
-                          size="xs"
-                          variant="secondary"
-                          disabled={isNoteLocked}
-                          title={previewForTask(recipe.taskKind)?.badge.label}
-                          onClick={() => handleRecipeClick(recipe)}
-                          className="justify-start h-8 px-2.5 bg-window"
-                          icon={<Icon className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />}
-                        >
-                          <span className="truncate">{recipe.label}</span>
-                        </Button>
-                      )
-                    })}
-                  </div>
-
-                  {/* Reusable Custom AI Prompts tucked neatly inside expanded drawer */}
-                  <div className="pt-1 space-y-2">
-                    <div className="flex items-center justify-between px-0.5">
-                      <span className="text-caption font-medium text-tertiary">我的自定义指令</span>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="plain"
-                        icon={<Plus className="w-3 h-3" strokeWidth={1.75} />}
-                        onClick={() => setCustomOpen((v) => !v)}
-                      >
-                        {customOpen ? '收起' : '新建'}
-                      </Button>
-                    </div>
-
-                {customOpen && (
-                  <div className="p-2.5 rounded-xl bg-window border border-separator space-y-2">
-                    <div className="flex flex-wrap items-center gap-1 text-caption text-tertiary">
-                      <span>模板：</span>
-                      {DEFAULT_CUSTOM_AI_PROMPT_TEMPLATES.map((tpl) => (
-                        <Button
-                          key={tpl.label}
-                          type="button"
-                          size="xs"
-                          variant="plain"
-                          onClick={() => {
-                            setCustomLabelDraft(tpl.label)
-                            setCustomInstrDraft(tpl.instruction)
-                          }}
-                        >
-                          {tpl.label}
-                        </Button>
-                      ))}
-                    </div>
-                    <input
-                      type="text"
-                      value={customLabelDraft}
-                      onChange={(e) => setCustomLabelDraft(e.target.value)}
-                      placeholder="指令名称"
-                      maxLength={20}
-                      className="w-full h-7 px-2 rounded-md border border-separator bg-list/50 text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent"
-                    />
-                    <textarea
-                      rows={2}
-                      value={customInstrDraft}
-                      onChange={(e) => setCustomInstrDraft(e.target.value)}
-                      placeholder="输入常用指令内容…"
-                      className="w-full px-2 py-1.5 rounded-md border border-separator bg-list/50 text-caption text-primary placeholder:text-tertiary focus:outline-none focus:border-accent resize-none"
-                    />
-                    <div className="flex justify-end gap-1.5">
-                      <Button size="xs" variant="plain" type="button" onClick={() => setCustomOpen(false)}>
-                        取消
-                      </Button>
-                      <Button
-                        size="xs"
-                        variant="primary"
-                        type="button"
-                        disabled={!customLabelDraft.trim() || !customInstrDraft.trim()}
-                        onClick={handleSaveCustomPrompt}
-                      >
-                        保存指令
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {customPrompts.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {customPrompts.map((cp) => (
-                      <span
-                        key={cp.id}
-                        className="inline-flex items-center rounded-full border border-separator bg-window pl-2.5 pr-1 py-0.5 text-caption text-primary hover:border-accent/50"
-                      >
-                        <button
-                          type="button"
-                          disabled={isNoteLocked}
-                          onClick={() => handleRunCustomPrompt(cp)}
-                          title={cp.instruction}
-                          className="truncate max-w-[140px] hover:text-accent disabled:opacity-50"
-                        >
-                          {cp.label}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`删除指令「${cp.label}」`}
-                          onClick={() => handleDeleteCustomPrompt(cp.id)}
-                          className="ml-1 p-0.5 text-tertiary hover:text-danger"
-                        >
-                          <X className="w-3 h-3" strokeWidth={2} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-                  </div>
-                </div>
-              )}
-
-              {!isWide && recentThreads.length > 0 && (
-                <div className="pt-3 border-t border-hairline space-y-1">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-micro font-medium text-tertiary">最近对话</span>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="plain"
-                      onClick={() => {
-                        setHistoryOpen(true)
-                        void refreshConversations()
-                      }}
-                    >
-                      全部 ({conversations.length || recentThreads.length})
-                    </Button>
-                  </div>
-                  <div className="space-y-0.5">
-                    {recentThreads.slice(0, 4).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-composite-row
-                        onClick={() => void handleSelectConversation(item.id)}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setThreadStripMenu({ item, point: { x: e.clientX, y: e.clientY } })
-                        }}
-                        title={`${item.title} · ${item.messageCount} 条（右键更多操作）`}
-                        className="group w-full h-8 px-2 rounded-lg hover:bg-subtle/70 flex items-center justify-between gap-2 text-left transition-colors"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-caption text-secondary group-hover:text-primary">
-                          {item.title}
-                        </span>
-                        <span className="shrink-0 text-micro text-tertiary tabular-nums">
-                          {formatCompactRelativeTime(item.updatedAt)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl mv-satin-card space-y-2.5 text-footnote text-secondary">
-              <div className="flex items-center gap-2 text-primary font-semibold">
-                <Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />
-                <span>配置模型即可开启 AI 写作工作室</span>
-              </div>
-              <p className="text-caption leading-relaxed text-secondary">
-                支持 DeepSeek、OpenAI、Claude、Gemini、通义千问、Kimi 及本地离线 Ollama；支持多模型档案并存与一键切换。
-              </p>
-              <Button type="button" variant="primary" size="sm" onClick={onOpenSettings}>
-                前往配置 AI 模型
-              </Button>
-            </div>
-          )
-        ) : (
-          messages.map((msg) => {
-            if (msg.role === 'user') {
-              const isEditing = editingUserMsgId === msg.id
-              return (
-                <div key={msg.id} className="group flex flex-col items-end gap-1 mv-note-enter">
-                  {isEditing ? (
-                    <div className="w-full max-w-[92%] rounded-xl bg-window border border-accent p-2.5 space-y-2 shadow-xs">
-                      <textarea
-                        autoFocus
-                        rows={3}
-                        value={editingUserDraft}
-                        onChange={(e) => setEditingUserDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.stopPropagation()
-                            setEditingUserMsgId(null)
-                          } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                            e.preventDefault()
-                            handleCommitUserEdit(msg.id)
-                          }
-                        }}
-                        className="w-full resize-none bg-transparent text-footnote text-primary focus:outline-none leading-relaxed select-text"
-                      />
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="plain"
-                          onClick={() => setEditingUserMsgId(null)}
-                        >
-                          取消
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="primary"
-                          disabled={!editingUserDraft.trim() || Boolean(streamingReqId)}
-                          onClick={() => handleCommitUserEdit(msg.id)}
-                        >
-                          重新发送
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="max-w-[88%] px-3.5 py-2 rounded-xl rounded-br-sm border border-hairline bg-subtle/80 shadow-xs text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
-                        {msg.content}
-                      </div>
-                      {!streamingReqId && (
-                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-[opacity]">
-                          <IconButton
-                            size="xs"
-                            label="编辑并重新发送"
-                            onClick={() => {
-                              setEditingUserMsgId(msg.id)
-                              setEditingUserDraft(msg.rawPrompt || msg.content)
-                            }}
-                          >
-                            <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                          </IconButton>
-                          <IconButton
-                            size="xs"
-                            label="复制提问"
-                            onClick={() => void handleCopy(msg.id, msg.content)}
-                          >
-                            <Copy className="w-3 h-3" strokeWidth={1.75} />
-                          </IconButton>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )
-            }
-
-            const matOpen = expandedMaterialIds.has(msg.id)
-            const diffOpen = expandedDiffIds.has(msg.id)
-            const durationStr = formatDurationSeconds(msg.elapsedMs)
-            const metricLabel = [
-              durationStr,
-              msg.usage?.totalTokens
-                ? `${msg.usage.totalTokens.toLocaleString()} tok`
-                : !msg.streaming && msg.content.trim()
-                  ? `${msg.content.trim().length.toLocaleString()} 字`
-                  : ''
-            ]
-              .filter(Boolean)
-              .join(' · ')
-
-            return (
-              <div key={msg.id} className="group space-y-2 mv-note-enter">
-                <div className="flex items-center justify-between gap-2 min-w-0 text-micro text-tertiary">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {msg.streaming ? (
-                      <span
-                        aria-hidden="true"
-                        className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden="true"
-                        className="w-1.5 h-1.5 rounded-full bg-tertiary/50 shrink-0"
-                      />
-                    )}
-                    <span className="min-w-0 truncate font-medium text-secondary">
-                      {msg.model || aiConfig?.model || 'AI 助手'}
-                    </span>
-                    {metricLabel && (
-                      <span className="font-mono text-tertiary tabular-nums shrink-0">· {metricLabel}</span>
-                    )}
-                  </div>
-                  {msg.usedMaterial && (
-                    <button
-                      type="button"
-                      aria-expanded={matOpen}
-                      onClick={() =>
-                        setExpandedMaterialIds((prev) => {
-                          const next = new Set(prev)
-                          if (next.has(msg.id)) next.delete(msg.id)
-                          else next.add(msg.id)
-                          return next
-                        })
-                      }
-                      className="inline-flex items-center gap-0.5 text-micro text-tertiary hover:text-primary shrink-0 transition-colors"
-                    >
-                      <span>所用材料 ({msg.usedMaterial.charCount} 字)</span>
-                      <ChevronRight
-                        className="mv-chevron w-3 h-3"
-                        data-open={matOpen ? 'true' : undefined}
-                        strokeWidth={1.75}
-                      />
-                    </button>
-                  )}
-                </div>
-
-                {msg.citedNotes && msg.citedNotes.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1 text-caption">
-                    <span className="text-tertiary">参考：</span>
-                    {msg.citedNotes.map((c) => (
-                      <FilterChip
-                        key={c.id}
-                        type="button"
-                        onClick={() => onSelectNote?.(c.id)}
-                        className="max-w-[180px]"
-                        title={`${c.source === 'rag' ? '知识库检索' : '手动引用'} · 点击打开《${c.title}》`}
-                      >
-                        <BookOpen className="w-2.5 h-2.5 shrink-0 text-accent" strokeWidth={2} />
-                        <span className="truncate">{c.title}</span>
-                      </FilterChip>
-                    ))}
-                  </div>
-                )}
-
-                {msg.usedMaterial && (
-                  <div className="mv-accordion" data-open={matOpen ? 'true' : 'false'}>
-                    <div className="mv-accordion-inner">
-                      <div className="p-2.5 rounded-lg bg-window border border-separator/80 text-caption text-secondary space-y-1">
-                        <div className="text-primary font-medium">
-                          {msg.usedMaterial.sourceLabel} · {msg.usedMaterial.scopeLabel} · {msg.usedMaterial.endpointLabel}
-                        </div>
-                        <div className="text-tertiary">
-                          附带历史消息：{msg.usedMaterial.historyCount} 条
-                          {msg.usedMaterial.truncatedNote ? ` · ${msg.usedMaterial.truncatedNote}` : ''}
-                        </div>
-                        {msg.usedMaterial.excerpt && (
-                          <pre className="max-h-32 overflow-auto mv-thin-scroll p-2 rounded-md bg-subtle/70 font-mono text-caption text-primary whitespace-pre-wrap break-words select-text">
-                            {msg.usedMaterial.excerpt}
-                          </pre>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {msg.error ? (
-                  <div className="p-3 rounded-xl bg-danger-soft/70 border border-danger/25 text-footnote text-danger leading-relaxed space-y-2">
-                    <div>{msg.content}</div>
-                    <div className="flex items-center gap-3">
-                      {msg.rawPrompt && !streamingReqId && (
-                        <Button variant="danger" size="xs" type="button" onClick={() => handleRegenerate(msg.id)}>
-                          <RefreshCw className="w-3 h-3" strokeWidth={2} />
-                          <span>重试</span>
-                        </Button>
-                      )}
-                      <Button variant="link" size="xs" type="button" onClick={onOpenSettings}>
-                        检查 AI 模型配置 →
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="px-0.5">
-                    {msg.toolTraces && msg.toolTraces.length > 0 && (() => {
-                      const traceOpen = expandedTraceIds.has(msg.id)
-                      return (
-                        <div className="mb-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedTraceIds((prev) => {
-                                const next = new Set(prev)
-                                if (next.has(msg.id)) next.delete(msg.id)
-                                else next.add(msg.id)
-                                return next
-                              })
-                            }
-                            aria-expanded={traceOpen}
-                            className="inline-flex items-center gap-1.5 py-0.5 text-caption text-tertiary hover:text-primary transition-colors"
-                          >
-                            {msg.streaming ? (
-                              <span
-                                aria-hidden="true"
-                                className="w-1.5 h-1.5 rounded-full bg-accent mv-pulse-dot shrink-0"
-                              />
-                            ) : (
-                              <Check className="w-3 h-3 text-success shrink-0" strokeWidth={2} />
-                            )}
-                            <span className="font-medium text-secondary">
-                              已执行 {msg.toolTraces.length} 步工具调用
-                            </span>
-                            <ChevronRight
-                              className="mv-chevron w-3 h-3 text-tertiary shrink-0"
-                              data-open={traceOpen ? 'true' : undefined}
-                              strokeWidth={1.75}
-                            />
-                          </button>
-                          <div className="mv-accordion" data-open={traceOpen ? 'true' : 'false'}>
-                            <div className="mv-accordion-inner">
-                              <ul className="mt-1 border-l border-hairline ml-1.5 pl-3 py-0.5 space-y-1 text-caption text-tertiary">
-                                {msg.toolTraces.map((tr) => (
-                                  <li key={tr.id} className="flex items-baseline gap-1.5 min-w-0">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-accent/70 shrink-0 translate-y-[-1px]" />
-                                    <span className="break-words">{tr.summary}</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })()}
-
-                    <AiMarkdownRenderer
-                      text={msg.content}
-                      reasoning={msg.reasoning}
-                      thinkingMs={msg.thinkingMs}
-                      streaming={msg.streaming}
-                      canInsert={canInsert}
-                      onInsertCode={onInsertToNote}
-                      onOpenHtmlAsOfflinePlugin={handleOpenHtmlAsOfflinePlugin}
-                      onCopySuccess={handleAiCopySuccess}
-                    />
-
-                    {!msg.streaming && msg.citations && msg.citations.length > 0 && (
-                      <AiCitationsBar
-                        citations={msg.citations}
-                        onOpenCitation={(cit) => onSelectNote?.(cit.noteId, cit.headingPath)}
-                      />
-                    )}
-
-                    {msg.actionPlan && msg.actionPlan.status !== 'dismissed' && (
-                      <AiActionCard
-                        plan={msg.actionPlan}
-                        onExecute={async (plan) => {
-                          try {
-                            const executed = await aiClient.executeActionPlan(plan)
-                            setMessages((prev) =>
-                              prev.map((m) => (m.id === msg.id ? { ...m, actionPlan: executed } : m))
-                            )
-                            onToast(`已执行 ${executed.items.length} 项操作，可随时撤销`, 'success')
-                          } catch (err) {
-                            onToast(err instanceof Error ? err.message : '执行失败', 'error')
-                          }
-                        }}
-                        onUndo={async (plan) => {
-                          try {
-                            const undone = await aiClient.undoActionPlan(plan)
-                            setMessages((prev) =>
-                              prev.map((m) => (m.id === msg.id ? { ...m, actionPlan: undone } : m))
-                            )
-                            onToast('已撤销刚才执行的全部操作', 'info')
-                          } catch (err) {
-                            onToast(err instanceof Error ? err.message : '撤销失败', 'error')
-                          }
-                        }}
-                        onDismiss={() => {
-                          setMessages((prev) =>
-                            prev.map((m) =>
-                              m.id === msg.id && m.actionPlan
-                                ? { ...m, actionPlan: { ...m.actionPlan, status: 'dismissed' } }
-                                : m
-                            )
-                          )
-                        }}
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* Word-level / Side-by-side Diff preview for selection replacements */}
-                {!msg.streaming && !msg.error && msg.selectionText && msg.content.trim() && diffOpen && (
-                  <AiDiffViewer
-                    originalText={msg.selectionText}
-                    suggestedText={msg.content.trim()}
-                    allowSideBySide={isWide}
-                  />
-                )}
-
-                {/* Replacement Conflict Recovery Banner (Zero silent fallback insertion!) */}
-                {msg.replaceConflict && (
-                  <div
-                    role="alert"
-                    className="p-2.5 rounded-xl bg-warning-soft/70 border border-warning/40 text-caption text-primary space-y-2"
-                  >
-                    <div className="flex items-start gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0 mt-0.5" strokeWidth={2} />
-                      <span>{msg.replaceConflict}</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {onFocusEditor && (
-                        <Button
-                          size="xs"
-                          variant="primary"
-                          onClick={() => {
-                            onFocusEditor()
-                            onToast('请在编辑器中重新选中要替换的原文', 'info')
-                          }}
-                        >
-                          重新选择原文
-                        </Button>
-                      )}
-                      <Button size="xs" variant="secondary" onClick={() => void handleCopy(msg.id, msg.content)}>
-                        复制建议
-                      </Button>
-                      {canInsert && (
-                        <Button
-                          size="xs"
-                          variant="plain"
-                          onClick={() => {
-                            onInsertToNote(msg.content)
-                            setMessages((prev) =>
-                              prev.map((m) => (m.id === msg.id ? { ...m, replaceConflict: null } : m))
-                            )
-                          }}
-                        >
-                          改为插入当前光标
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Quick Refinement Chips for latest selection action */}
-                {!msg.streaming &&
-                  !msg.error &&
-                  msg.id === lastAssistantId &&
-                  msg.selectionTarget &&
-                  msg.selectionText &&
-                  !msg.applied &&
-                  !streamingReqId && (
-                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
-                      <span className="text-caption text-tertiary mr-0.5">快速微调：</span>
-                      {SELECTION_REFINEMENTS.map((ref) => (
-                        <FilterChip
-                          key={ref.id}
-                          type="button"
-                          onClick={() => handleRefineSelection(msg, ref)}
-                        >
-                          {ref.label}
-                        </FilterChip>
-                      ))}
-                    </div>
-                  )}
-
-                {/* Clean Single-Row Message Action Toolbar */}
-                {!msg.streaming && !msg.error && msg.content.trim() && (
-                  <div
-                    className={`flex items-center flex-wrap gap-1 pt-0.5 transition-opacity ${
-                      msg.id === lastAssistantId
-                        ? 'opacity-100'
-                        : 'opacity-60 group-hover:opacity-100 focus-within:opacity-100'
-                    }`}
-                  >
-                    {onReplaceSelection && msg.selectionTarget && (
-                      <Button
-                        variant={msg.applied ? 'plain' : 'primary'}
-                        size="xs"
-                        type="button"
-                        disabled={msg.applied || isNoteLocked}
-                        onClick={() => handleApplyReplace(msg)}
-                      >
-                        {msg.applied ? (
-                          <>
-                            <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                            <span className="text-success">已替换</span>
-                          </>
-                        ) : (
-                          <>
-                            <Replace className="w-3 h-3" strokeWidth={2} />
-                            <span>替换选中</span>
-                          </>
-                        )}
-                      </Button>
-                    )}
-                    {canInsert && (
-                      <Button
-                        variant="plain"
-                        size="xs"
-                        type="button"
-                        className="text-primary font-medium"
-                        onClick={() => onInsertToNote(msg.content)}
-                      >
-                        <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
-                        <span>插入笔记</span>
-                      </Button>
-                    )}
-                    {(() => {
-                      const extracted = extractedMetaByMsgId.get(msg.id)
-                      const aiTasks = extracted?.tasks ?? []
-                      const aiTags = extracted?.tags ?? []
-                      const tasksDone = convertedReminderIds.has(msg.id)
-                      const tagsDone = appliedTagMsgIds.has(msg.id)
-                      return (
-                        <>
-                          {aiTasks.length > 0 && (
-                            <Button
-                              variant={tasksDone ? 'plain' : 'secondary'}
-                              size="xs"
-                              type="button"
-                              disabled={tasksDone || creatingRemindersForId === msg.id}
-                              onClick={() => void handleConvertTasksToReminders(msg.id, aiTasks)}
-                              title="自动解析时间并批量写入提醒与桌面小工具"
-                            >
-                              {tasksDone ? (
-                                <>
-                                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                                  <span className="text-success">已转提醒</span>
-                                </>
-                              ) : (
-                                <>
-                                  <BellPlus className="w-3 h-3" strokeWidth={1.75} />
-                                  <span>转提醒 ({aiTasks.length})</span>
-                                </>
-                              )}
-                            </Button>
-                          )}
-                          {canInsert && onAddTag && aiTags.length > 0 && (
-                            <Button
-                              variant={tagsDone ? 'plain' : 'secondary'}
-                              size="xs"
-                              type="button"
-                              disabled={tagsDone}
-                              onClick={() => handleApplySuggestedTags(msg.id, aiTags)}
-                              title={`一键为当前笔记添加标签：${aiTags.join('、')}`}
-                            >
-                              {tagsDone ? (
-                                <>
-                                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                                  <span className="text-success">已加标签</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Tag className="w-3 h-3" strokeWidth={1.75} />
-                                  <span>加标签 ({aiTags.length})</span>
-                                </>
-                              )}
-                            </Button>
-                          )}
-                        </>
-                      )
-                    })()}
-                    <Button
-                      variant="plain"
-                      size="xs"
-                      type="button"
-                      onClick={() => void handleCopy(msg.id, msg.content)}
-                    >
-                      {copiedId === msg.id ? (
-                        <>
-                          <Check className="w-3 h-3 text-success" strokeWidth={2} />
-                          <span className="text-success">已复制</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" strokeWidth={1.75} />
-                          <span>复制</span>
-                        </>
-                      )}
-                    </Button>
-                    {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
-                      <>
-                        <Button
-                          variant="plain"
-                          size="xs"
-                          type="button"
-                          onClick={() => handleRegenerate(msg.id)}
-                          title="使用相同提示词重新生成"
-                        >
-                          <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
-                          <span>重写</span>
-                        </Button>
-                        <Button
-                          variant="plain"
-                          size="xs"
-                          type="button"
-                          onClick={(e) =>
-                            setRetryModelMenu({ msgId: msg.id, anchor: e.currentTarget })
-                          }
-                          title="切换其他模型重新回答，对比效果"
-                        >
-                          <ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />
-                          <span>换模型</span>
-                        </Button>
-                      </>
-                    )}
-                    {!streamingReqId && (
-                      <IconButton
-                        size="xs"
-                        label="更多回复操作"
-                        onClick={(e) => setMsgMoreMenu({ msg, anchor: e.currentTarget })}
-                      >
-                        <MoreHorizontal className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />
-                      </IconButton>
-                    )}
-                  </div>
-                )}
-
-                {/* Contextual Smart Follow-up Chips on latest completed reply (zero extra tokens) */}
-                {!msg.streaming &&
-                  !msg.error &&
-                  msg.id === lastAssistantId &&
-                  !msg.selectionTarget &&
-                  !streamingReqId &&
-                  (() => {
-                    const followUps = suggestAiFollowUps(msg.content, {
-                      hasMultiNotes: referencedNotes.length >= 1
-                    })
-                    if (followUps.length === 0) return null
-                    return (
-                      <div className="flex items-center flex-wrap gap-1.5 pt-1">
-                        {followUps.map((f) => (
-                          <button
-                            key={f.id}
-                            type="button"
-                            data-composite-row
-                            onClick={() => void sendPrompt(f.prompt, { promptLabel: f.label })}
-                            className="mv-codex-starter inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-caption text-secondary hover:text-primary"
-                          >
-                            <ArrowUpRight className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-                            <span>{f.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )
-                  })()}
-              </div>
-            )
-          })
-        )}
-      </div>
-    </div>
+  const handleUndoActionPlan = useCallback(
+    async (msgId: string, plan: AiActionPlan) => {
+      try {
+        const undone = await aiClient.undoActionPlan(plan)
+        setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, actionPlan: undone } : m)))
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : '撤销失败', 'error')
+      }
+    },
+    [onToast]
   )
 
-  const slashCandidates = useMemo(() => {
+  const handleDismissActionPlan = useCallback((msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId && m.actionPlan
+          ? { ...m, actionPlan: { ...m.actionPlan, status: 'dismissed' } }
+          : m
+      )
+    )
+  }, [])
+
+  const slashCandidates = useMemo<SlashCandidateItem[]>(() => {
     const q = slashQuery.trim().toLowerCase()
-    const items: Array<{ id: string; label: string; hint: string; run: () => void }> = []
+    const items: SlashCandidateItem[] = []
     if (referencedNotes.length >= 1) {
       items.push({
         id: 'compare-notes',
@@ -3651,8 +2698,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     for (const cp of customPrompts) {
       items.push({
         id: `custom:${cp.id}`,
+        customId: cp.id,
         label: cp.label,
-        hint: cp.instruction.slice(0, 30),
+        hint: cp.instruction.slice(0, 32),
         run: () => handleRunCustomPrompt(cp)
       })
     }
@@ -3660,11 +2708,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       items.push({
         id: recipe.id,
         label: recipe.label,
-        hint: recipe.id,
+        hint: recipe.subtitle,
         run: () => handleRecipeClick(recipe)
       })
     }
-    if (!q) return items.slice(0, 12)
+    if (!q) return items.slice(0, 14)
     return items
       .filter(
         (it) =>
@@ -3672,496 +2720,522 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           it.id.toLowerCase().includes(q) ||
           it.hint.toLowerCase().includes(q)
       )
-      .slice(0, 12)
+      .slice(0, 14)
   }, [customPrompts, handleRecipeClick, handleRunCustomPrompt, referencedNotes.length, sendPrompt, slashQuery])
 
-  const hasCustomOutputPref =
-    personaId !== 'general' ||
-    outputStyle !== 'balanced' ||
-    outputLang !== 'auto' ||
-    tempPreset !== 'default'
-  const activePersonaMeta = AI_PERSONAS_ZH.find((p) => p.id === personaId)
-  const activeStyleMeta = AI_OUTPUT_STYLES_ZH.find((s) => s.id === outputStyle)
-  const activeLangMeta = AI_OUTPUT_LANGS_ZH.find((l) => l.id === outputLang)
-  const outputPrefShortBadge = [
-    personaId !== 'general' ? activePersonaMeta?.label : '',
-    outputStyle !== 'balanced' ? activeStyleMeta?.shortLabel : '',
-    outputLang !== 'auto' ? activeLangMeta?.shortLabel : '',
-    tempPreset === 'precise' ? '严谨' : tempPreset === 'creative' ? '灵动' : ''
-  ]
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('·')
+  // 4 Context-Aware Starter Cards (adapts to Selection / Active Note / Free Chat)
+  const emptyStarters = useMemo<AiStarterCard[]>(() => {
+    if (activeSelection) {
+      const selActions: Array<{
+        id: Exclude<SelectionAiAction, 'ask' | 'more' | 'flowchart'>
+        label: string
+        subtitle: string
+        icon: React.FC<{ className?: string; strokeWidth?: number }>
+      }> = [
+        { id: 'polish', label: '润色这段话', subtitle: '更流畅自然，保留原意', icon: Feather },
+        { id: 'concise', label: '精简提炼', subtitle: '去掉冗余，突出重点', icon: FileText },
+        { id: 'translate', label: '中英雅译', subtitle: '自动识别语种双语互译', icon: Languages },
+        { id: 'explain', label: '深入解读', subtitle: '拆解核心概念与要点', icon: Lightbulb }
+      ]
+      return selActions.map((act) => ({
+        id: `sel-${act.id}`,
+        label: act.label,
+        subtitle: act.subtitle,
+        icon: act.icon,
+        onClick: () => {
+          const spec = SELECTION_ACTION_PROMPTS[act.id]
+          void sendPrompt(spec.instruction, {
+            promptLabel: `${spec.label}（${activeSelection.text.length} 字）`,
+            taskKind: 'selection',
+            isolateHistory: true
+          })
+        }
+      }))
+    }
+    const targetIds =
+      note && note.contentMd.trim().length > 0
+        ? ['polish', 'summary', 'mermaid', 'tasks']
+        : ['brainstorm', 'translate', 'email', 'sql-gen']
+    return targetIds
+      .map((id) => QUICK_RECIPES.find((r) => r.id === id))
+      .filter((r): r is QuickPromptRecipe => Boolean(r))
+      .map((r) => ({
+        id: r.id,
+        label: r.label,
+        subtitle: r.subtitle,
+        icon: r.icon,
+        onClick: () => handleRecipeClick(r)
+      }))
+  }, [activeSelection, handleRecipeClick, note, sendPrompt])
 
   const retryModelGroups = useMemo(() => {
     const profiles = aiConfig?.profiles ?? []
     const localOnly = Boolean(aiConfig?.features?.localOnly)
     return profiles
-      .map((profile) => {
-        const local = isLocalAiEndpoint(profile.baseUrl)
-        if (localOnly && !local) return null
-        const preset = getAiProviderPreset(profile.provider)
-        const recIds =
-          profile.provider === 'custom' ? [] : preset.recommendedModels.map((r) => r.id)
-        const models = Array.from(
-          new Set([profile.model, ...(profile.savedModels ?? []), ...recIds].filter(Boolean))
-        ).slice(0, 12)
-        return { profile, local, models }
+      .filter((p) => !localOnly || isLocalAiEndpoint(p.baseUrl))
+      .map((p) => {
+        const local = isLocalAiEndpoint(p.baseUrl)
+        const preset = getAiProviderPreset(p.provider)
+        const saved = [p.model, ...(p.savedModels ?? [])].filter((m) => Boolean(m?.trim()))
+        const rec = p.provider === 'custom' ? [] : preset.recommendedModels.slice(0, 4).map((r) => r.id)
+        return {
+          profile: p,
+          local,
+          models: Array.from(new Set([...saved, ...rec])).slice(0, 8)
+        }
       })
-      .filter((g): g is NonNullable<typeof g> => Boolean(g && g.models.length > 0))
+      .filter((g) => g.models.length > 0)
   }, [aiConfig?.features?.localOnly, aiConfig?.profiles])
 
-  const renderComposerDock = (isWide: boolean) => (
+  // Precompute staged plugin handoff disclosure metadata
+  const stagedPluginMeta = useMemo(() => {
+    if (!stagedPluginHandoff) return null
+    const stagedMaterial = buildPluginHandoffAiMaterial(stagedPluginHandoff)
+    const cap = getPluginHandoffCapability(stagedPluginHandoff.taskPreset)
+    const pluginRoute =
+      aiConfig &&
+      resolvePanelRoute(aiConfig, {
+        taskKind: cap.legacyTaskKind ?? 'summary',
+        capabilityId: cap.id,
+        hasImage: false,
+        agentMode: agentModeEnabled,
+        useKnowledge: false,
+        profileId: sessionProfileId ?? undefined,
+        model: sessionModel ?? undefined
+      })
+    return {
+      cap,
+      displayLabel: stagedMaterial.localDisplaySourceLabel,
+      disclosure: stagedMaterial.preSendDisclosure,
+      routeLabel: pluginRoute?.badge.label ?? endpointBadge.label
+    }
+  }, [agentModeEnabled, aiConfig, endpointBadge.label, sessionModel, sessionProfileId, stagedPluginHandoff])
+
+  const handleConfirmPluginHandoff = useCallback(() => {
+    if (!stagedPluginHandoff || !stagedPluginMeta) return
+    const payload = stagedPluginHandoff
+    const prepared = buildPluginHandoffAiMaterial(payload)
+    const isolate = !attachHistoryForPlugin
+    const cap = stagedPluginMeta.cap
+    setStagedPluginHandoff(null)
+    onClearPluginHandoff?.()
+    void sendPrompt(payload.instruction, {
+      promptLabel: `${cap.label}（${payload.items.length} 段）`,
+      taskKind: (cap.legacyTaskKind as AiTaskKind) ?? 'summary',
+      capabilityId: cap.id,
+      isolateHistory: isolate,
+      selectionOverride: null,
+      materialOverride: {
+        sourceLabel: prepared.requestSourceLabel,
+        displaySourceLabel: prepared.localDisplaySourceLabel,
+        scopeLabel: prepared.requestScopeLabel,
+        text: prepared.text
+      }
+    })
+  }, [attachHistoryForPlugin, onClearPluginHandoff, sendPrompt, stagedPluginHandoff, stagedPluginMeta])
+
+  const handleComposerKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+      if (slashMenuOpen) {
+        if (e.key === 'ArrowDown' && slashCandidates.length > 0) {
+          e.preventDefault()
+          setSlashHighlightIdx((i) => (i + 1) % slashCandidates.length)
+          return
+        }
+        if (e.key === 'ArrowUp' && slashCandidates.length > 0) {
+          e.preventDefault()
+          setSlashHighlightIdx((i) => (i - 1 + slashCandidates.length) % slashCandidates.length)
+          return
+        }
+        if (e.key === 'Enter' && slashCandidates[slashHighlightIdx]) {
+          e.preventDefault()
+          const picked = slashCandidates[slashHighlightIdx]
+          setSlashMenuOpen(false)
+          setInput('')
+          picked.run()
+          return
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setSlashMenuOpen(false)
+          return
+        }
+      }
+      if (refPickerOpen && inlineAtActive) {
+        if (e.key === 'ArrowDown' && refCandidates.length > 0) {
+          e.preventDefault()
+          setAtHighlightIdx((i) => (i + 1) % refCandidates.length)
+          return
+        }
+        if (e.key === 'ArrowUp' && refCandidates.length > 0) {
+          e.preventDefault()
+          setAtHighlightIdx((i) => (i - 1 + refCandidates.length) % refCandidates.length)
+          return
+        }
+        if (e.key === 'Enter' && refCandidates[atHighlightIdx]) {
+          e.preventDefault()
+          void handleSelectInlineAtNote(refCandidates[atHighlightIdx])
+          return
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          setRefPickerOpen(false)
+          setInlineAtActive(false)
+          return
+        }
+      }
+      if (e.key === 'Escape' && streamingReqId) {
+        e.preventDefault()
+        handleStop()
+        return
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        void sendPrompt(input)
+      }
+    },
+    [
+      atHighlightIdx,
+      handleSelectInlineAtNote,
+      handleStop,
+      inlineAtActive,
+      input,
+      refCandidates,
+      refPickerOpen,
+      sendPrompt,
+      slashCandidates,
+      slashHighlightIdx,
+      slashMenuOpen,
+      streamingReqId
+    ]
+  )
+
+  const handleRefInputKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setRefPickerOpen(false)
+        setInlineAtActive(false)
+      } else if (e.key === 'ArrowDown' && refCandidates.length > 0) {
+        e.preventDefault()
+        setAtHighlightIdx((i) => (i + 1) % refCandidates.length)
+      } else if (e.key === 'ArrowUp' && refCandidates.length > 0) {
+        e.preventDefault()
+        setAtHighlightIdx((i) => (i - 1 + refCandidates.length) % refCandidates.length)
+      } else if (e.key === 'Enter' && refCandidates[atHighlightIdx]) {
+        e.preventDefault()
+        void handleSelectInlineAtNote(refCandidates[atHighlightIdx])
+      }
+    },
+    [atHighlightIdx, handleSelectInlineAtNote, refCandidates]
+  )
+
+  // Single unified workspace body shared seamlessly between Dock & Studio
+  const renderWorkspace = (isWide: boolean) => (
     <div
-      className={`relative ${
-        isWide ? 'px-6 pb-4 pt-2' : 'px-3 pb-2.5 pt-1.5'
-      } mv-codex-dock shrink-0 space-y-1.5`}
+      onDragEnter={handlePanelDragEnter}
+      onDragOver={handlePanelDragOver}
+      onDragLeave={handlePanelDragLeave}
+      onDrop={handlePanelDrop}
+      className="relative flex-1 min-w-0 min-h-0 flex flex-col mv-ai-surface"
     >
-      <AiScrollToBottomPill
-        visible={showScrollBottom}
-        streaming={Boolean(streamingReqId)}
-        onClick={handleScrollToBottom}
-        className="absolute -top-9 inset-x-0 z-10"
-      />
-      <div className={isWide ? 'max-w-3xl mx-auto space-y-1.5' : 'space-y-1.5'}>
-        {/* Floating / Slash Command Palette right above the Agent Composer */}
-        {slashMenuOpen && (
-          <div className="rounded-xl border border-separator bg-window p-1.5 space-y-0.5 shadow-popover mv-animate-in">
-            <div className="px-2 py-1 flex items-center justify-between text-caption text-tertiary">
-              <span>快捷指令（输入关键词筛选，回车执行）</span>
-              <IconButton
-                size="xs"
-                label="关闭指令菜单"
-                onClick={() => setSlashMenuOpen(false)}
-              >
-                <X className="w-3 h-3" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-            <div className="max-h-48 overflow-y-auto mv-thin-scroll space-y-0.5">
-              {slashCandidates.length === 0 ? (
-                <div className="py-2 text-center text-caption text-tertiary">暂无匹配指令</div>
-              ) : (
-                slashCandidates.map((item, idx) => (
-                  <Button
-                    key={item.id}
-                    type="button"
-                    size="xs"
-                    variant={idx === slashHighlightIdx ? 'secondary' : 'plain'}
-                    onClick={() => {
-                      setSlashMenuOpen(false)
-                      setInput('')
-                      item.run()
-                    }}
-                    className="w-full justify-between"
-                  >
-                    <span className="truncate font-medium">/{item.label}</span>
-                    <span className="truncate text-micro text-tertiary max-w-[48%]">{item.hint}</span>
-                  </Button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-        {/* Floating @ Note Mention Picker right above the Agent Composer */}
-        {refPickerOpen && (
-          <div className="rounded-xl border border-separator bg-window p-2 space-y-1.5 shadow-popover mv-animate-in">
-            <div className="flex items-center gap-1.5">
-              <AtSign className="w-3.5 h-3.5 text-accent shrink-0 ml-1" strokeWidth={1.75} />
-              <input
-                type="text"
-                value={refQuery}
-                onChange={(e) => {
-                  setRefQuery(e.target.value)
-                  setAtHighlightIdx(0)
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                  if (e.key === 'Escape') {
-                    e.preventDefault()
-                    setRefPickerOpen(false)
-                    setInlineAtActive(false)
-                  } else if (e.key === 'ArrowDown' && refCandidates.length > 0) {
-                    e.preventDefault()
-                    setAtHighlightIdx((i) => (i + 1) % refCandidates.length)
-                  } else if (e.key === 'ArrowUp' && refCandidates.length > 0) {
-                    e.preventDefault()
-                    setAtHighlightIdx((i) => (i - 1 + refCandidates.length) % refCandidates.length)
-                  } else if (e.key === 'Enter' && refCandidates[atHighlightIdx]) {
-                    e.preventDefault()
-                    void handleSelectInlineAtNote(refCandidates[atHighlightIdx])
-                  }
-                }}
-                placeholder="搜索并挂载笔记到上下文…"
-                className="flex-1 min-w-0 h-7 px-1.5 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
-              />
-              <IconButton
-                size="xs"
-                label="关闭笔记选择器"
-                onClick={() => {
-                  setRefPickerOpen(false)
-                  setInlineAtActive(false)
-                }}
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-            <div className="max-h-40 overflow-y-auto mv-thin-scroll space-y-0.5">
-              {refCandidates.length === 0 ? (
-                <div className="py-2 text-center text-caption text-tertiary">暂无匹配的非锁定笔记</div>
-              ) : (
-                refCandidates.map((item, idx) => {
-                  const selected = referencedNotes.some((r) => r.id === item.id)
-                  const highlighted = idx === atHighlightIdx
-                  return (
-                    <Button
-                      key={item.id}
-                      type="button"
-                      size="xs"
-                      variant={selected || highlighted ? 'secondary' : 'plain'}
-                      onClick={() => void handleSelectInlineAtNote(item)}
-                      className={`w-full justify-between ${selected ? 'text-accent' : ''}`}
-                    >
-                      <span className="truncate flex items-center gap-1.5 min-w-0">
-                        <FileText className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-                        <span className="truncate">{item.title || '无标题笔记'}</span>
-                      </span>
-                      {selected && <Check className="w-3 h-3 shrink-0" strokeWidth={2} />}
-                    </Button>
-                  )
-                })
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Floating Codex Composer Card: Context Pills + Textarea + Minimal Tool Strip */}
-        <div
-          className={`rounded-xl px-3 pt-2.5 pb-2 space-y-2 ${
-            isDragOverNote
-              ? 'bg-accent-soft/20 border border-accent ring-2 ring-accent/20'
-              : 'mv-codex-composer'
-          }`}
-        >
-          {/* Context Pills inside Composer (Current Note + Dragged / @-Referenced Notes + Attached Image) */}
-          {(note || referencedNotes.length > 0 || pendingImage) && !isNoteLocked && (
-            <div className="flex items-center flex-wrap gap-1">
-              {pendingImage && (
-                <span className="inline-flex items-center gap-1.5 max-w-[200px] rounded-md border border-accent/30 bg-accent-soft/50 pl-1 pr-1.5 py-0.5 text-caption text-primary">
-                  <img
-                    src={pendingImage.dataUrl}
-                    alt={pendingImage.name}
-                    className="w-5 h-5 rounded-sm object-cover shrink-0 border border-separator/70"
-                  />
-                  <span className="truncate">{pendingImage.name}</span>
-                  <button
-                    type="button"
-                    aria-label="移除附加图片"
-                    className="text-tertiary hover:text-primary shrink-0"
-                    onClick={() => setPendingImage(null)}
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </button>
-                </span>
-              )}
-              {note &&
-                (includeNoteContext ? (
-                  <span className="inline-flex items-center gap-1 max-w-[220px] rounded-md border border-hairline bg-subtle/70 px-1.5 py-0.5 text-caption text-primary">
-                    <FileText className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
-                    <span className="truncate">{note.title || '当前笔记'}</span>
-                    <button
-                      type="button"
-                      className="text-tertiary hover:text-accent shrink-0 px-0.5"
-                      title="点击切换「当前节 / 全文」范围"
-                      onClick={() => {
-                        setNoteScope((s) => (s === 'full' ? 'section' : 'full'))
-                        setPendingOverLimit(null)
-                      }}
-                    >
-                      · {noteScope === 'full' ? '全文' : '当前节'}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="取消关联当前笔记"
-                      className="text-tertiary hover:text-primary shrink-0"
-                      onClick={() => {
-                        setIncludeNoteContext(false)
-                        setMaterialNotice(null)
-                      }}
-                    >
-                      <X className="w-3 h-3" strokeWidth={2} />
-                    </button>
-                  </span>
-                ) : (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="plain"
-                    className="h-5 px-1.5 text-tertiary"
-                    icon={<Plus className="w-3 h-3" strokeWidth={1.75} />}
-                    onClick={() => {
-                      setIncludeNoteContext(true)
-                      setMaterialNotice(null)
-                    }}
-                  >
-                    当前笔记
-                  </Button>
-                ))}
-
-              {referencedNotes.map((refNote) => (
-                <span
-                  key={refNote.id}
-                  className="inline-flex items-center gap-1 max-w-[190px] rounded-md border border-accent/30 bg-accent-soft/60 px-1.5 py-0.5 text-caption text-primary"
-                >
-                  <FileText className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />
-                  <button
-                    type="button"
-                    className="truncate hover:underline text-left"
-                    title={`打开《${refNote.title}》`}
-                    onClick={() => onSelectNote?.(refNote.id)}
-                  >
-                    {refNote.title}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`移除引用《${refNote.title}》`}
-                    className="text-tertiary hover:text-primary shrink-0"
-                    onClick={() => setReferencedNotes((prev) => prev.filter((r) => r.id !== refNote.id))}
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </button>
-                </span>
-              ))}
-
-              {note?.isLocked && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-warning-soft/60 text-warning text-caption">
-                  <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                  <span>无痕</span>
-                </span>
-              )}
-            </div>
-          )}
-
-          <textarea
-            ref={isWide ? wideInputRef : inputRef}
-            rows={2}
-            value={input}
-            disabled={isNoteLocked}
-            onChange={(e) => handleComposerInputChange(e.target.value)}
-            onPaste={handleComposerPaste}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-              if (slashMenuOpen) {
-                if (e.key === 'ArrowDown' && slashCandidates.length > 0) {
-                  e.preventDefault()
-                  setSlashHighlightIdx((i) => (i + 1) % slashCandidates.length)
-                  return
-                }
-                if (e.key === 'ArrowUp' && slashCandidates.length > 0) {
-                  e.preventDefault()
-                  setSlashHighlightIdx((i) => (i - 1 + slashCandidates.length) % slashCandidates.length)
-                  return
-                }
-                if (e.key === 'Enter' && slashCandidates[slashHighlightIdx]) {
-                  e.preventDefault()
-                  const picked = slashCandidates[slashHighlightIdx]
-                  setSlashMenuOpen(false)
-                  setInput('')
-                  picked.run()
-                  return
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setSlashMenuOpen(false)
-                  return
-                }
-              }
-              if (refPickerOpen && inlineAtActive) {
-                if (e.key === 'ArrowDown' && refCandidates.length > 0) {
-                  e.preventDefault()
-                  setAtHighlightIdx((i) => (i + 1) % refCandidates.length)
-                  return
-                }
-                if (e.key === 'ArrowUp' && refCandidates.length > 0) {
-                  e.preventDefault()
-                  setAtHighlightIdx((i) => (i - 1 + refCandidates.length) % refCandidates.length)
-                  return
-                }
-                if (e.key === 'Enter' && refCandidates[atHighlightIdx]) {
-                  e.preventDefault()
-                  void handleSelectInlineAtNote(refCandidates[atHighlightIdx])
-                  return
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setRefPickerOpen(false)
-                  setInlineAtActive(false)
-                  return
-                }
-              }
-              if (e.key === 'Escape' && streamingReqId) {
-                e.preventDefault()
-                handleStop()
-                return
-              }
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                void sendPrompt(input)
-              }
-            }}
-            placeholder={
-              isNoteLocked
-                ? '受保护笔记已锁定，解锁后可继续提问'
-                : activeSelection
-                  ? '对选中段落输入指令…'
-                  : '输入问题、/ 指令、@ 引用笔记，或粘贴截图/拖入笔记…'
-            }
-            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[132px] mv-thin-scroll select-text disabled:opacity-50"
-          />
-
-          <div className="flex items-center justify-between gap-1.5 min-w-0">
-            <div className="flex items-center gap-1 min-w-0 flex-wrap">
-              <IconButton
-                size="xs"
-                label="引用笔记 (@)"
-                active={refPickerOpen}
-                onClick={() => {
-                  setInlineAtActive(false)
-                  setRefPickerOpen((v) => !v)
-                }}
-              >
-                <AtSign className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-              <IconButton
-                size="xs"
-                label="附加图片识图（也可直接粘贴截图）"
-                active={Boolean(pendingImage)}
-                disabled={isNoteLocked}
-                onClick={() => imageInputRef.current?.click()}
-              >
-                <ImagePlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-              <FilterChip
-                type="button"
-                active={vaultRagEnabled}
-                onClick={() => setVaultRagEnabled((v) => !v)}
-                title="自动从全库检索相关笔记并附原文引用"
-              >
-                <BookOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                <span>知识库</span>
-              </FilterChip>
-              {aiConfig?.features?.agentTools && (
-                <FilterChip
-                  type="button"
-                  active={agentModeEnabled}
-                  onClick={() => setAgentModeEnabled((v) => !v)}
-                  title="允许助手查阅笔记/待办并生成待确认操作卡片"
-                >
-                  <Bot className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                  <span>助手</span>
-                </FilterChip>
-              )}
-              {/* Codex-style lightweight Reasoning Effort selector */}
-              <DropdownSelect
-                size="xs"
-                variant="ghost"
-                ariaLabel="推理强度"
-                className="w-auto min-w-[54px]"
-                menuWidthClass="w-36"
-                value={reasoningEffort}
-                options={[
-                  { value: 'auto', label: '推理' },
-                  { value: 'low', label: '推理·低' },
-                  { value: 'medium', label: '推理·中' },
-                  { value: 'high', label: '推理·高' }
-                ]}
-                onChange={(v) => setReasoningEffort(v as AiReasoningEffort)}
-              />
-              {hasCustomOutputPref ? (
-                <FilterChip
-                  type="button"
-                  active
-                  title="调整角色、输出风格、语言与创造力"
-                  onClick={(e) => {
-                    setStyleMenuAnchor(e.currentTarget)
-                    setStyleMenuOpen((v) => !v)
-                  }}
-                >
-                  <SlidersHorizontal className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                  <span>{outputPrefShortBadge}</span>
-                </FilterChip>
-              ) : (
-                <IconButton
-                  size="xs"
-                  label="输出风格与语言偏好"
-                  active={styleMenuOpen}
-                  onClick={(e) => {
-                    setStyleMenuAnchor(e.currentTarget)
-                    setStyleMenuOpen((v) => !v)
-                  }}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-              )}
-            </div>
-
-            {streamingReqId ? (
-              <Button
-                variant="secondary"
-                size="xs"
-                type="button"
-                aria-label="停止生成"
-                title="停止生成"
-                className="mv-codex-stop-btn"
-                onClick={handleStop}
-              >
-                <Square className="w-2.5 h-2.5 fill-current rounded-xs" strokeWidth={2} />
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                size="xs"
-                type="button"
-                disabled={(!input.trim() && !pendingImage) || isNoteLocked}
-                aria-label="发送给 AI"
-                className="mv-codex-send-btn"
-                onClick={() => void sendPrompt(input)}
-              >
-                <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
-              </Button>
-            )}
-          </div>
+      {isDragOverNote && (
+        <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
+          <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
+          <div className="text-footnote font-semibold text-primary">松手加入上下文</div>
+          <div className="text-caption text-secondary">支持笔记与截图图片</div>
         </div>
+      )}
 
-        {/* Whisper-quiet compact disclosure line (full detail on hover) */}
+      {/* Unified Scrollable Stream */}
+      <div
+        ref={isWide ? wideScrollRef : scrollRef}
+        onScroll={handleStreamScroll}
+        className={`flex-1 min-h-0 overflow-y-auto mv-thin-scroll mv-ai-scroll-pane ${
+          isWide ? 'px-6 py-6' : 'px-4 py-5'
+        }`}
+      >
         <div
-          data-testid={isWide ? undefined : 'ai-presend-disclosure'}
-          className="px-1 flex items-center justify-between gap-2 text-micro text-tertiary tabular-nums"
-          title={preSendPreview}
+          ref={isWide ? wideStreamContentRef : streamContentRef}
+          className={
+            isWide
+              ? 'max-w-3xl mx-auto space-y-7 min-h-full flex flex-col'
+              : 'space-y-6 min-h-full flex flex-col'
+          }
         >
-          <span className="min-w-0 truncate">
-            {reasoningEffort !== 'auto' && (
-              <span className="inline-flex items-center gap-0.5 text-accent mr-1.5">
-                <Brain className="w-3 h-3" strokeWidth={1.75} />
-                <span>
-                  {reasoningEffort === 'low' ? '轻度推理' : reasoningEffort === 'high' ? '深度推理' : '均衡推理'}
-                </span>
-              </span>
-            )}
-            <span>
-              {note && includeNoteContext && !isNoteLocked
-                ? `${noteScope === 'full' ? '全文' : '当前节'} · ${noteBodyLength.toLocaleString()} 字`
-                : referencedNotes.length > 0
-                  ? `已挂载 ${referencedNotes.length} 篇笔记`
-                  : vaultRagEnabled
-                    ? '知识库检索'
-                    : '自由对话'}
-            </span>
-          </span>
-          <span className="max-w-[52%] shrink-0 truncate whitespace-nowrap text-tertiary" title={endpointBadge.label}>
-            {endpointBadge.label}
-          </span>
+          {messages.length === 0 ? (
+            <AiEmptyState
+              isWide={isWide}
+              isConfigured={isConfigured}
+              isNoteLocked={isNoteLocked}
+              hasSelection={Boolean(activeSelection)}
+              hasNoteContent={Boolean(note && note.contentMd.trim().length > 0)}
+              noteTitle={note?.title}
+              starters={emptyStarters}
+              recentThreads={recentThreads}
+              onOpenSettings={onOpenSettings}
+              onSelectConversation={(id) => void handleSelectConversation(id)}
+              onOpenSlashPalette={() => {
+                setSlashQuery('')
+                setSlashMenuOpen(true)
+                setSlashHighlightIdx(0)
+              }}
+            />
+          ) : (
+            messages.map((msg) => {
+              const extracted = extractedMetaByMsgId.get(msg.id)
+              return (
+                <AiMessageItem
+                  key={msg.id}
+                  msg={msg}
+                  isWide={isWide}
+                  isLastAssistant={msg.id === lastAssistantId}
+                  streamingAny={Boolean(streamingReqId)}
+                  fallbackModelName={sessionModel || aiConfig?.model || 'AI 助手'}
+                  canInsert={canInsert}
+                  isNoteLocked={isNoteLocked}
+                  noteIsLocked={Boolean(note?.isLocked)}
+                  hasMultiNotes={referencedNotes.length >= 1}
+                  copied={copiedId === msg.id}
+                  materialOpen={expandedMaterialIds.has(msg.id)}
+                  diffOpen={expandedDiffIds.has(msg.id)}
+                  traceOpen={expandedTraceIds.has(msg.id)}
+                  extractedTasks={extracted?.tasks ?? []}
+                  extractedTags={extracted?.tags ?? []}
+                  tasksConverted={convertedReminderIds.has(msg.id)}
+                  tagsApplied={appliedTagMsgIds.has(msg.id)}
+                  creatingReminders={creatingRemindersForId === msg.id}
+                  editingUserMsgId={editingUserMsgId}
+                  editingUserDraft={editingUserDraft}
+                  selectionRefinements={SELECTION_REFINEMENTS}
+                  onStartEditUser={(m) => {
+                    setEditingUserMsgId(m.id)
+                    setEditingUserDraft(m.rawPrompt || m.content)
+                  }}
+                  onChangeEditUserDraft={setEditingUserDraft}
+                  onCancelEditUser={() => setEditingUserMsgId(null)}
+                  onCommitEditUser={handleCommitUserEdit}
+                  onCopy={(id, txt) => void handleCopy(id, txt)}
+                  onToggleMaterial={(id) =>
+                    setExpandedMaterialIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(id)) next.delete(id)
+                      else next.add(id)
+                      return next
+                    })
+                  }
+                  onToggleDiff={(id) =>
+                    setExpandedDiffIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(id)) next.delete(id)
+                      else next.add(id)
+                      return next
+                    })
+                  }
+                  onToggleTrace={(id) =>
+                    setExpandedTraceIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(id)) next.delete(id)
+                      else next.add(id)
+                      return next
+                    })
+                  }
+                  onSwitchVariant={handleSwitchVariant}
+                  onRegenerate={(id) => handleRegenerate(id)}
+                  onOpenRetryModelMenu={(id, anchor) => setRetryModelMenu({ msgId: id, anchor })}
+                  onOpenSettings={() => {
+                    if (isWide) setWideModalOpen(false)
+                    onOpenSettings()
+                  }}
+                  onApplyReplace={handleApplyReplace}
+                  onInsertToNote={handleInsertWithUndo}
+                  onAppendToNote={onAppendToNote ? handleAppendWithUndo : undefined}
+                  onSaveAsNewNote={(txt) => void handleSaveAsNewNote(txt)}
+                  onContinueReply={handleContinueReply}
+                  onRefineSelection={handleRefineSelection}
+                  onConvertTasksToReminders={(id, tasks) => void handleConvertTasksToReminders(id, tasks)}
+                  onApplySuggestedTags={handleApplySuggestedTags}
+                  onDeleteMessage={handleDeleteMessage}
+                  onClearReplaceConflict={(id) =>
+                    setMessages((prev) =>
+                      prev.map((m) => (m.id === id ? { ...m, replaceConflict: null } : m))
+                    )
+                  }
+                  onFocusEditor={onFocusEditor}
+                  onSelectNote={onSelectNote}
+                  onOpenHtmlAsOfflinePlugin={handleOpenHtmlAsOfflinePlugin}
+                  onExecuteActionPlan={handleExecuteActionPlan}
+                  onUndoActionPlan={handleUndoActionPlan}
+                  onDismissActionPlan={handleDismissActionPlan}
+                  onRunFollowUp={(p, lbl) => void sendPrompt(p, { promptLabel: lbl })}
+                  onAddTagAvailable={Boolean(onAddTag)}
+                  hasReplaceSelection={Boolean(onReplaceSelection)}
+                  noteContentFallback={note?.contentMd}
+                />
+              )
+            })
+          )}
         </div>
       </div>
+
+      {/* Unified Floating Composer + Single-Slot Status Queue */}
+      <AiComposer
+        isWide={isWide}
+        inputRef={isWide ? wideInputRef : inputRef}
+        input={input}
+        isNoteLocked={isNoteLocked}
+        isDragOverNote={isDragOverNote}
+        streaming={Boolean(streamingReqId)}
+        showScrollBottom={showScrollBottom}
+        onScrollToBottom={handleScrollToBottom}
+        onInputChange={handleComposerInputChange}
+        onPaste={handleComposerPaste}
+        onKeyDown={handleComposerKeyDown}
+        onSend={() => void sendPrompt(input)}
+        onStop={handleStop}
+        stopButtonClassName="mv-codex-stop-btn"
+        note={note}
+        includeNoteContext={includeNoteContext}
+        noteScope={noteScope}
+        noteBodyLength={noteBodyLength}
+        isContextTruncated={isContextTruncated}
+        activeSelection={activeSelection}
+        referencedNotes={referencedNotes}
+        pendingImage={pendingImage}
+        vaultRagEnabled={vaultRagEnabled}
+        agentModeEnabled={agentModeEnabled}
+        agentToolsAvailable={Boolean(aiConfig?.features?.agentTools)}
+        preSendPreview={preSendPreview}
+        onClearSelection={onClearSelectionRequest}
+        onToggleNoteScope={() => {
+          setNoteScope((s) => (s === 'full' ? 'section' : 'full'))
+          setPendingOverLimit(null)
+        }}
+        onToggleIncludeNote={(next) => {
+          setIncludeNoteContext(next)
+          setMaterialNotice(null)
+        }}
+        onSelectNote={onSelectNote}
+        onRemoveReferencedNote={(id) =>
+          setReferencedNotes((prev) => prev.filter((r) => r.id !== id))
+        }
+        onRemoveImage={() => setPendingImage(null)}
+        onToggleVaultRag={() => setVaultRagEnabled((v) => !v)}
+        onToggleAgentMode={() => setAgentModeEnabled((v) => !v)}
+        onPickImage={() => imageInputRef.current?.click()}
+        slashMenuOpen={slashMenuOpen}
+        slashCandidates={slashCandidates}
+        slashHighlightIdx={slashHighlightIdx}
+        customPrompts={customPrompts}
+        onOpenSlashPalette={() => {
+          setSlashQuery('')
+          setSlashMenuOpen(true)
+          setSlashHighlightIdx(0)
+        }}
+        onCloseSlashPalette={() => setSlashMenuOpen(false)}
+        onSelectSlashCandidate={(item) => {
+          setSlashMenuOpen(false)
+          setInput('')
+          item.run()
+        }}
+        onCreateCustomPrompt={handleCreateCustomPrompt}
+        onDeleteCustomPrompt={handleDeleteCustomPrompt}
+        refPickerOpen={refPickerOpen}
+        refQuery={refQuery}
+        refCandidates={refCandidates}
+        atHighlightIdx={atHighlightIdx}
+        onOpenRefPicker={() => {
+          setInlineAtActive(false)
+          setRefPickerOpen(true)
+        }}
+        onCloseRefPicker={() => {
+          setRefPickerOpen(false)
+          setInlineAtActive(false)
+        }}
+        onRefQueryChange={(val) => {
+          setRefQuery(val)
+          setAtHighlightIdx(0)
+        }}
+        onRefKeyDown={handleRefInputKeyDown}
+        onSelectRefCandidate={(item) => void handleSelectInlineAtNote(item)}
+        aiConfig={aiConfig}
+        isConfigured={isConfigured}
+        sessionProfileId={sessionProfileId}
+        sessionModel={sessionModel}
+        reasoningEffort={reasoningEffort}
+        onReasoningEffortChange={setReasoningEffort}
+        stylePreset={stylePreset}
+        onStylePresetChange={setStylePreset}
+        onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
+        onSetAsDefault={(pid, m) => void handleSetDefaultProfileModel(pid, m)}
+        onOpenSettings={() => {
+          if (isWide) setWideModalOpen(false)
+          onOpenSettings()
+        }}
+        statusQueueNode={
+          <AiStatusQueue
+            isNoteLocked={isNoteLocked}
+            stagedPluginHandoff={stagedPluginHandoff}
+            stagedDisplayLabel={stagedPluginMeta?.displayLabel}
+            stagedDisclosure={stagedPluginMeta?.disclosure}
+            stagedRouteLabel={stagedPluginMeta?.routeLabel}
+            attachHistoryForPlugin={attachHistoryForPlugin}
+            historyMessageCount={messages.filter((m) => !m.error && m.content.trim()).length}
+            streaming={Boolean(streamingReqId)}
+            onToggleAttachHistoryForPlugin={setAttachHistoryForPlugin}
+            onRemoveStagedItem={(itemId) => {
+              setStagedPluginHandoff((prev) => {
+                if (!prev) return null
+                const nextItems = prev.items.filter((entry) => entry.id !== itemId)
+                if (nextItems.length === 0) {
+                  onClearPluginHandoff?.()
+                  return null
+                }
+                return { ...prev, items: nextItems }
+              })
+            }}
+            onCancelPluginHandoff={() => {
+              setStagedPluginHandoff(null)
+              onClearPluginHandoff?.()
+            }}
+            onConfirmPluginHandoff={handleConfirmPluginHandoff}
+            pendingOverLimit={pendingOverLimit}
+            onSelectOverLimitSection={() => {
+              if (!pendingOverLimit) return
+              const req = pendingOverLimit
+              setPendingOverLimit(null)
+              void sendPrompt(req.promptText, {
+                promptLabel: `${req.promptLabel}（当前节）`,
+                taskKind: req.taskKind,
+                scopeOverride: 'section'
+              })
+            }}
+            onSelectOverLimitSegment={(index, label) => {
+              if (!pendingOverLimit) return
+              const req = pendingOverLimit
+              setPendingOverLimit(null)
+              void sendPrompt(req.promptText, {
+                promptLabel: `${req.promptLabel}（${label}）`,
+                taskKind: req.taskKind,
+                scopeOverride: 'segment',
+                segmentIndex: index
+              })
+            }}
+            onCancelOverLimit={() => setPendingOverLimit(null)}
+            materialNotice={materialNotice}
+            canEnableNoteContext={Boolean(note && !includeNoteContext)}
+            onEnableNoteContext={() => {
+              setIncludeNoteContext(true)
+              setMaterialNotice(null)
+            }}
+            onDismissMaterialNotice={() => setMaterialNotice(null)}
+            undoBanner={undoBanner}
+            onDismissUndo={() => setUndoBanner(null)}
+          />
+        }
+      />
     </div>
   )
 
@@ -4170,182 +3244,35 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       <aside
         data-testid="ai-agent-panel"
         aria-label="AI 助手"
-        onDragEnter={handlePanelDragEnter}
-        onDragOver={handlePanelDragOver}
-        onDragLeave={handlePanelDragLeave}
-        onDrop={handlePanelDrop}
-        className="relative h-full w-full min-w-0 bg-window flex flex-col select-none"
+        className="relative h-full w-full min-w-0 mv-ai-surface flex flex-col select-none"
       >
-        {isDragOverNote && (
-          <div className="pointer-events-none absolute inset-2 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
-            <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
-            <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
-            <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
-          </div>
-        )}
-        {/* Minimal Single Top Bar */}
-        <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-hairline bg-window px-3">
-          <div className="min-w-0 flex-1">
-            <AiModelSwitcher
-              aiConfig={aiConfig}
-              isConfigured={isConfigured}
-              disabled={Boolean(streamingReqId)}
-              sessionProfileId={sessionProfileId}
-              sessionModel={sessionModel}
-              onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
-              onSetAsDefault={(pid, m) => void handleSetDefaultProfileModel(pid, m)}
-              onOpenSettings={onOpenSettings}
-            />
-          </div>
-          <div className="flex items-center gap-0.5 shrink-0">
-            <IconButton
-              size="xs"
-              label="新建对话"
-              onClick={handleNewChat}
-            >
-              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              size="xs"
-              label={historyOpen ? '返回当前对话' : '历史对话'}
-              active={historyOpen}
-              onClick={() => {
-                setHistoryOpen((v) => !v)
-                if (!historyOpen) void refreshConversations()
-              }}
-            >
-              <History className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            {onToggleDrawerWidth && (
-              <IconButton
-                size="xs"
-                label={isWideDrawer ? '恢复标准侧栏宽度' : '加宽 AI 侧栏'}
-                active={isWideDrawer}
-                onClick={onToggleDrawerWidth}
-              >
-                {isWideDrawer ? (
-                  <PanelRightClose className="w-3.5 h-3.5" strokeWidth={1.75} />
-                ) : (
-                  <PanelRightOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
-            )}
-            <IconButton
-              size="xs"
-              label="展开宽屏 AI 工作室"
-              onClick={() => {
-                setHistoryOpen(false)
-                setWideModalOpen(true)
-                void refreshConversations()
-              }}
-            >
-              <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-          </div>
-        </div>
+        <AiChatHeader
+          mode="dock"
+          title={conversationTitle}
+          streaming={Boolean(streamingReqId)}
+          canRename={Boolean(activeConversationId)}
+          historyOpen={historyOpen}
+          onRenameTitle={(nextTitle) => {
+            if (activeConversationId) void handleRenameConversation(activeConversationId, nextTitle)
+          }}
+          onToggleHistory={(anchor) => {
+            if (historyAnchor) {
+              setHistoryAnchor(null)
+            } else {
+              setHistoryAnchor(anchor)
+              void refreshConversations()
+            }
+          }}
+          onNewChat={handleNewChat}
+          onToggleExpand={() => {
+            setHistoryAnchor(null)
+            setWideModalOpen(true)
+            void refreshConversations()
+          }}
+        />
 
-        {/* Compact Active Conversations Strip (shown only when actively chatting) */}
-        {!historyOpen && (messages.length > 0 || Boolean(streamingReqId)) && (liveThread || recentThreads.length > 0) && (
-          <div className="h-8 px-2.5 border-b border-hairline bg-subtle/40 flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-composite-row
-              onClick={() => {
-                setHistoryOpen(true)
-                void refreshConversations()
-              }}
-              title="查看全部正在对话与历史线程"
-              className="px-1.5 py-0.5 rounded-md text-micro font-medium text-tertiary hover:text-primary hover:bg-subtle/70 shrink-0 transition-colors"
-            >
-              正在对话
-            </button>
-            <div className="mv-codex-thread-strip flex-1 min-w-0 flex items-center gap-1 overflow-x-auto">
-              {liveThread && !liveThread.id && (
-                <button
-                  type="button"
-                  data-composite-row
-                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-elevated border border-separator/80 shadow-xs text-primary font-medium text-caption shrink-0 max-w-[140px]"
-                  title={liveThread.title}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      liveThread.streaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
-                    }`}
-                  />
-                  <span className="truncate">{liveThread.title}</span>
-                </button>
-              )}
-              {recentThreads.slice(0, 6).map((item) => {
-                const isActive = item.id === activeConversationId
-                const isLiveStreaming = Boolean(isActive && streamingReqId)
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-composite-row
-                    onClick={() => {
-                      if (!isActive) void handleSelectConversation(item.id)
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      setThreadStripMenu({ item, point: { x: e.clientX, y: e.clientY } })
-                    }}
-                    title={`${item.title} · ${item.messageCount} 条（右键更多操作）`}
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-caption shrink-0 max-w-[140px] transition-colors ${
-                      isActive
-                        ? 'bg-elevated border-separator/80 shadow-xs text-primary font-medium'
-                        : 'border-transparent text-secondary hover:bg-subtle/60 hover:text-primary'
-                    }`}
-                  >
-                    {(isLiveStreaming || isActive) && (
-                      <span
-                        aria-hidden="true"
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isLiveStreaming ? 'bg-accent mv-pulse-dot' : 'bg-ink'
-                        }`}
-                      />
-                    )}
-                    <span className="truncate">{item.title}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* History Drawer View OR Live Conversation Workspace */}
-        {historyOpen ? (
-          <div className="flex-1 min-h-0 bg-window">
-            <AiHistoryList
-              compact
-              conversations={conversations}
-              activeConversationId={activeConversationId}
-              liveThread={liveThread}
-              currentNoteId={note?.id ?? null}
-              scope={historyScope}
-              search={historySearch}
-              onScopeChange={setHistoryScope}
-              onSearchChange={setHistorySearch}
-              onSelect={(id) => void handleSelectConversation(id)}
-              onReturnLive={() => setHistoryOpen(false)}
-              onNewChat={handleNewChat}
-              onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
-              onRename={(id, title) => void handleRenameConversation(id, title)}
-              onDelete={(id) => void handleDeleteConversation(id)}
-              onExport={(id) => void handleExportConversationById(id)}
-              onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
-              onClearAll={() => void handleClearFilteredConversations()}
-              onToast={onToast}
-            />
-          </div>
-        ) : !wideModalOpen ? (
-          <>
-            {renderContextAndAlerts()}
-            {renderConversationStream(false)}
-            {renderComposerDock(false)}
-          </>
+        {!wideModalOpen ? (
+          renderWorkspace(false)
         ) : (
           <div className="flex-1 min-h-0 flex items-center justify-center px-4 text-center text-caption text-tertiary">
             已在宽屏 AI 工作室中展开对话
@@ -4353,59 +3280,57 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         )}
       </aside>
 
-      {/* Wide AI Studio Modal (Resizable, Maximizable, Split History + Wide Stream) */}
+      {/* Dock History Dropdown Popover */}
+      <Popover
+        open={Boolean(historyAnchor) && !wideModalOpen}
+        anchorEl={historyAnchor}
+        align="right"
+        widthClass="w-80"
+        label="历史对话"
+        onClose={() => setHistoryAnchor(null)}
+      >
+        <div className="h-[420px] flex flex-col overflow-hidden">
+          <AiHistoryList
+            compact
+            conversations={conversations}
+            activeConversationId={activeConversationId}
+            liveThread={liveThread}
+            currentNoteId={note?.id ?? null}
+            scope={historyScope}
+            search={historySearch}
+            onScopeChange={setHistoryScope}
+            onSearchChange={setHistorySearch}
+            onSelect={(id) => void handleSelectConversation(id)}
+            onReturnLive={() => setHistoryAnchor(null)}
+            onNewChat={handleNewChat}
+            onTogglePin={(id, pinned) => void handleTogglePinConversation(id, pinned)}
+            onRename={(id, title) => void handleRenameConversation(id, title)}
+            onDelete={(id) => void handleDeleteConversation(id)}
+            onExport={(id) => void handleExportConversationById(id)}
+            onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
+            onClearAll={() => void handleClearFilteredConversations()}
+          />
+        </div>
+      </Popover>
+
+      {/* Unified Wide AI Studio Modal (Shares exact same workspace body) */}
       <Sheet
         open={wideModalOpen}
         onClose={() => setWideModalOpen(false)}
         size="workbench"
-        heightClass="h-[84vh]"
-        title={conversationTitle || 'AI 写作工作室'}
-        subtitle={note ? `关联笔记：《${note.title || '无标题笔记'}》` : '自由对话与写作整理'}
-        icon={<Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+        heightClass="h-[86vh]"
+        title={conversationTitle || 'AI 工作室'}
+        hideHeader
         maximizable
         resizable
         preventEscInEditable
         resizeStorageKey="mv:ai-studio-size"
         maximizeStorageKey="mv:ai-studio-max"
-        headerExtra={
-          <div className="flex items-center gap-1.5">
-            <IconButton
-              size="sm"
-              label={wideSidebarOpen ? '隐藏历史侧栏' : '显示历史侧栏'}
-              active={wideSidebarOpen}
-              onClick={() => setWideSidebarOpen((v) => !v)}
-            >
-              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-            <AiModelSwitcher
-              aiConfig={aiConfig}
-              isConfigured={isConfigured}
-              disabled={Boolean(streamingReqId)}
-              sessionProfileId={sessionProfileId}
-              sessionModel={sessionModel}
-              onSelectProfileModel={(pid, m) => void handleSwitchProfileModel(pid, m)}
-              onSetAsDefault={(pid, m) => void handleSetDefaultProfileModel(pid, m)}
-              onOpenSettings={() => {
-                setWideModalOpen(false)
-                onOpenSettings()
-              }}
-            />
-            <Button
-              type="button"
-              size="xs"
-              variant="secondary"
-              onClick={() => setWideModalOpen(false)}
-              icon={<Minimize2 className="w-3 h-3" strokeWidth={1.75} />}
-            >
-              收起到侧栏
-            </Button>
-          </div>
-        }
       >
         {wideStudioPresence.present && (
-          <div className="flex h-full min-h-0 overflow-hidden bg-window">
+          <div className="flex h-full min-h-0 overflow-hidden mv-ai-surface">
             {wideSidebarOpen && (
-              <div className="w-[200px] shrink-0 border-r border-hairline bg-chrome/50 min-h-0 flex flex-col">
+              <div className="w-[232px] shrink-0 border-r border-hairline bg-sidebar/40 min-h-0 flex flex-col">
                 <AiHistoryList
                   conversations={conversations}
                   activeConversationId={activeConversationId}
@@ -4423,27 +3348,26 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   onExport={(id) => void handleExportConversationById(id)}
                   onSaveAsNote={(id) => void handleSaveConversationAsNoteById(id)}
                   onClearAll={() => void handleClearFilteredConversations()}
-                  onToast={onToast}
                 />
               </div>
             )}
-            <div
-              onDragEnter={handlePanelDragEnter}
-              onDragOver={handlePanelDragOver}
-              onDragLeave={handlePanelDragLeave}
-              onDrop={handlePanelDrop}
-              className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-window"
-            >
-              {isDragOverNote && (
-                <div className="pointer-events-none absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/80 backdrop-blur-sm flex flex-col items-center justify-center gap-1.5 text-center px-4 mv-animate-in">
-                  <FileText className="w-6 h-6 text-accent" strokeWidth={1.75} />
-                  <div className="text-footnote font-semibold text-primary">松手添加到对话上下文</div>
-                  <div className="text-caption text-secondary">支持拖入单篇/多篇笔记或截图图片</div>
-                </div>
-              )}
-              {renderContextAndAlerts()}
-              {renderConversationStream(true)}
-              {renderComposerDock(true)}
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+              <AiChatHeader
+                mode="studio"
+                title={conversationTitle || (note ? `《${note.title || '无标题笔记'}》` : 'AI 工作室')}
+                streaming={Boolean(streamingReqId)}
+                canRename={Boolean(activeConversationId)}
+                historyOpen={false}
+                studioSidebarOpen={wideSidebarOpen}
+                onRenameTitle={(nextTitle) => {
+                  if (activeConversationId) void handleRenameConversation(activeConversationId, nextTitle)
+                }}
+                onToggleHistory={() => undefined}
+                onToggleStudioSidebar={() => setWideSidebarOpen((v) => !v)}
+                onNewChat={handleNewChat}
+                onToggleExpand={() => setWideModalOpen(false)}
+              />
+              {renderWorkspace(true)}
             </div>
           </div>
         )}
@@ -4461,164 +3385,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         }}
       />
 
-      {/* Compact Output & Persona Tuning Popover */}
-      <Popover
-        open={styleMenuOpen}
-        anchorEl={styleMenuAnchor}
-        align="right"
-        widthClass="w-72"
-        label="AI 输出偏好设置"
-        onClose={() => setStyleMenuOpen(false)}
-      >
-        <div className="p-2.5 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-caption font-semibold text-primary">输出风格与偏好</span>
-            {hasCustomOutputPref && (
-              <Button
-                type="button"
-                size="xs"
-                variant="plain"
-                onClick={() => {
-                  setPersonaId('general')
-                  setOutputStyle('balanced')
-                  setOutputLang('auto')
-                  setTempPreset('default')
-                }}
-              >
-                恢复默认
-              </Button>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-caption text-tertiary">专家角色</div>
-            <div className="flex flex-wrap gap-1">
-              {AI_PERSONAS_ZH.map((p) => (
-                <FilterChip
-                  key={p.id}
-                  type="button"
-                  active={personaId === p.id}
-                  title={p.hint}
-                  onClick={() => setPersonaId(p.id)}
-                >
-                  {p.label}
-                </FilterChip>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-caption text-tertiary">回答风格</div>
-            <div className="flex flex-wrap gap-1">
-              {AI_OUTPUT_STYLES_ZH.map((st) => (
-                <FilterChip
-                  key={st.id}
-                  type="button"
-                  active={outputStyle === st.id}
-                  title={st.hint}
-                  onClick={() => setOutputStyle(st.id)}
-                >
-                  {st.shortLabel}
-                </FilterChip>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-caption text-tertiary">输出语言</div>
-            <div className="flex flex-wrap gap-1">
-              {AI_OUTPUT_LANGS_ZH.map((lg) => (
-                <FilterChip
-                  key={lg.id}
-                  type="button"
-                  active={outputLang === lg.id}
-                  onClick={() => setOutputLang(lg.id)}
-                >
-                  {lg.shortLabel}
-                </FilterChip>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-caption text-tertiary">创造力（本次会话）</div>
-            <div className="flex flex-wrap gap-1">
-              {(
-                [
-                  { id: 'default', label: '跟随档案' },
-                  { id: 'precise', label: '严谨 0.2' },
-                  { id: 'balanced', label: '均衡 0.7' },
-                  { id: 'creative', label: '灵动 1.0' }
-                ] as const
-              ).map((tp) => (
-                <FilterChip
-                  key={tp.id}
-                  type="button"
-                  active={tempPreset === tp.id}
-                  onClick={() => setTempPreset(tp.id)}
-                >
-                  {tp.label}
-                </FilterChip>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Popover>
-
-      {/* Overflow Menu for Secondary Reply Actions */}
-      <PortalMenu
-        open={Boolean(msgMoreMenu)}
-        anchorEl={msgMoreMenu?.anchor ?? null}
-        align="right"
-        widthClass="w-44"
-        onClose={() => setMsgMoreMenu(null)}
-      >
-        {msgMoreMenu && (
-          <>
-            {msgMoreMenu.msg.id === lastAssistantId && (
-              <MenuItem
-                icon={<Play className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="继续生成"
-                onSelect={() => handleContinueReply()}
-              />
-            )}
-            {canInsert && onAppendToNote && (
-              <MenuItem
-                icon={<ArrowDownToLine className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="追加到文末"
-                onSelect={() => onAppendToNote(msgMoreMenu.msg.content)}
-              />
-            )}
-            <MenuItem
-              icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label={note?.isLocked ? '存为受保护笔记' : '存为新笔记'}
-              onSelect={() => void handleSaveAsNewNote(msgMoreMenu.msg.content)}
-            />
-            {msgMoreMenu.msg.selectionText && (
-              <MenuItem
-                icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label={expandedDiffIds.has(msgMoreMenu.msg.id) ? '收起差异对照' : '查看差异对照'}
-                onSelect={() =>
-                  setExpandedDiffIds((prev) => {
-                    const next = new Set(prev)
-                    if (next.has(msgMoreMenu.msg.id)) next.delete(msgMoreMenu.msg.id)
-                    else next.add(msgMoreMenu.msg.id)
-                    return next
-                  })
-                }
-              />
-            )}
-            <MenuSeparator />
-            <MenuItem
-              danger
-              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="删除此条回复"
-              onSelect={() => handleDeleteMessage(msgMoreMenu.msg.id)}
-            />
-          </>
-        )}
-      </PortalMenu>
-
       {/* Retry With Another Model Menu */}
       <PortalMenu
         open={Boolean(retryModelMenu)}
@@ -4627,7 +3393,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         widthClass="w-72"
         onClose={() => setRetryModelMenu(null)}
       >
-        <MenuSection title="切换模型重新生成" />
+        <MenuSection title="切换模型对比重写" />
         {retryModelGroups.map((group, gIdx) => (
           <React.Fragment key={group.profile.id}>
             {gIdx > 0 && <MenuSeparator />}
@@ -4662,73 +3428,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             })}
           </React.Fragment>
         ))}
-      </PortalMenu>
-
-      <PortalMenu
-        open={Boolean(threadStripMenu)}
-        point={threadStripMenu?.point}
-        dialogLabel="对话线程菜单"
-        onClose={() => setThreadStripMenu(null)}
-      >
-        {threadStripMenu && (
-          <>
-            <MenuItem
-              icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="切换到此对话"
-              onSelect={() => void handleSelectConversation(threadStripMenu.item.id)}
-            />
-            <MenuItem
-              icon={
-                threadStripMenu.item.pinned ? (
-                  <PinOff className="w-3.5 h-3.5" strokeWidth={1.75} />
-                ) : (
-                  <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
-                )
-              }
-              label={threadStripMenu.item.pinned ? '取消置顶' : '置顶对话'}
-              onSelect={() =>
-                void handleTogglePinConversation(
-                  threadStripMenu.item.id,
-                  !threadStripMenu.item.pinned
-                )
-              }
-            />
-            <MenuItem
-              icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="打开历史列表重命名"
-              onSelect={() => {
-                setHistoryOpen(true)
-                void refreshConversations()
-              }}
-            />
-            <MenuItem
-              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="复制标题"
-              onSelect={() => {
-                void copyTextToClipboard(threadStripMenu.item.title).then((ok) => {
-                  if (ok) onToast('已复制对话标题', 'success')
-                })
-              }}
-            />
-            <MenuItem
-              icon={<FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="导出 Markdown (.md)"
-              onSelect={() => void handleExportConversationById(threadStripMenu.item.id)}
-            />
-            <MenuItem
-              icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="另存为新笔记"
-              onSelect={() => void handleSaveConversationAsNoteById(threadStripMenu.item.id)}
-            />
-            <MenuSeparator />
-            <MenuItem
-              danger
-              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              label="删除此对话"
-              onSelect={() => void handleDeleteConversation(threadStripMenu.item.id)}
-            />
-          </>
-        )}
       </PortalMenu>
     </>
   )

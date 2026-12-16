@@ -109,6 +109,28 @@ const MAX_ATTACHED_NOTES = 5
 const MAX_NOTE_CHARS = 8000
 const MAX_PENDING_IMAGES = 3
 const USER_PREVIEW_LIMIT = 240
+const LAST_PLUGIN_THREAD_PREFIX = 'mv:aiPluginLastThread:v1:'
+
+export function readLastPluginThreadId(pluginId: string): string | null {
+  try {
+    return localStorage.getItem(`${LAST_PLUGIN_THREAD_PREFIX}${pluginId}`) || null
+  } catch {
+    return null
+  }
+}
+
+export function writeLastPluginThreadId(pluginId: string, threadId: string | null): void {
+  try {
+    const key = `${LAST_PLUGIN_THREAD_PREFIX}${pluginId}`
+    if (threadId) {
+      localStorage.setItem(key, threadId)
+    } else {
+      localStorage.removeItem(key)
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function buildDefaultFieldValues(plugin: PluginManifest | null): Record<string, string | boolean> {
   const values: Record<string, string | boolean> = {}
@@ -268,16 +290,22 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
     }
   }, [open])
 
-  // Load saved threads & reset form state when switching plugin
+  // Load saved threads & reset or restore form state when switching plugin
   useEffect(() => {
     if (!open || !plugin) return
+    const requestedThreadId = initialText?.startsWith('__ai_thread__:')
+      ? initialText.slice('__ai_thread__:'.length).trim()
+      : null
     if (lastPluginIdRef.current !== plugin.id) {
       stopStream()
       lastPluginIdRef.current = plugin.id
-      setThreads(loadAiPluginThreads(plugin.id))
-      setActiveThreadId(createThreadId('ai'))
-      setFieldValues(buildDefaultFieldValues(plugin))
-      setTurns([])
+      const savedThreads = loadAiPluginThreads(plugin.id)
+      setThreads(savedThreads)
+      const preferredThreadId =
+        requestedThreadId || (!initialText?.trim() ? readLastPluginThreadId(plugin.id) : null)
+      const restored = preferredThreadId
+        ? savedThreads.find((t) => t.id === preferredThreadId) ?? null
+        : null
       setStreamingOutput('')
       setStreamingReasoning('')
       setStreamingThinkingMs(0)
@@ -287,15 +315,54 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
       setPendingImages([])
       setExpandedUserTurnIds({})
       setNotePickerOpen(false)
-      if (initialText?.trim()) {
-        setInput(initialText)
+      if (restored) {
+        setActiveThreadId(restored.id)
+        setFieldValues(
+          Object.keys(restored.fieldValues).length > 0
+            ? restored.fieldValues
+            : buildDefaultFieldValues(plugin)
+        )
+        setTurns(restored.turns)
+        setInput(restored.input)
+        writeLastPluginThreadId(plugin.id, restored.id)
       } else {
-        try {
-          const saved = localStorage.getItem(`mv:aiPluginDraft:${plugin.id}`)
-          setInput(saved ?? plugin.sampleInput ?? '')
-        } catch {
-          setInput(plugin.sampleInput ?? '')
+        setActiveThreadId(createThreadId('ai'))
+        setFieldValues(buildDefaultFieldValues(plugin))
+        setTurns([])
+        if (initialText?.trim() && !requestedThreadId) {
+          setInput(initialText)
+        } else {
+          try {
+            const saved = localStorage.getItem(`mv:aiPluginDraft:${plugin.id}`)
+            setInput(saved ?? plugin.sampleInput ?? '')
+          } catch {
+            setInput(plugin.sampleInput ?? '')
+          }
         }
+      }
+    } else if (requestedThreadId) {
+      stopStream()
+      const savedThreads = loadAiPluginThreads(plugin.id)
+      setThreads(savedThreads)
+      const restored = savedThreads.find((t) => t.id === requestedThreadId) ?? null
+      if (restored) {
+        setActiveThreadId(restored.id)
+        setInput(restored.input)
+        setFieldValues(
+          Object.keys(restored.fieldValues).length > 0
+            ? restored.fieldValues
+            : buildDefaultFieldValues(plugin)
+        )
+        setTurns(restored.turns)
+        setStreamingOutput('')
+        setStreamingReasoning('')
+        setStreamingThinkingMs(0)
+        setErrorMsg('')
+        setFollowUpInput('')
+        setAttachedNotes([])
+        setPendingImages([])
+        setExpandedUserTurnIds({})
+        writeLastPluginThreadId(plugin.id, restored.id)
       }
     } else if (initialText?.trim()) {
       setInput(initialText)
@@ -543,6 +610,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
 
   const handleNewThread = useCallback(() => {
     stopStream()
+    if (plugin) writeLastPluginThreadId(plugin.id, null)
     setActiveThreadId(createThreadId('ai'))
     setTurns([])
     setStreamingOutput('')
@@ -565,6 +633,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
       if (threadId === activeThreadId) return
       const target = threads.find((t) => t.id === threadId)
       if (!target) return
+      if (plugin) writeLastPluginThreadId(plugin.id, target.id)
       setActiveThreadId(target.id)
       setInput(target.input)
       setFieldValues(
@@ -618,6 +687,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
         return next
       })
       if (threadId === activeThreadId) {
+        writeLastPluginThreadId(plugin.id, null)
         setActiveThreadId(createThreadId('ai'))
         setTurns([])
         setErrorMsg('')
@@ -671,6 +741,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
         saveAiPluginThreads(plugin.id, next)
         return next
       })
+      writeLastPluginThreadId(plugin.id, newId)
       setActiveThreadId(newId)
       setInput(duplicated.input)
       setFieldValues(
@@ -696,6 +767,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
     })
     if (!ok) return
     saveAiPluginThreads(plugin.id, [])
+    writeLastPluginThreadId(plugin.id, null)
     setThreads([])
     setActiveThreadId(createThreadId('ai'))
     setTurns([])
@@ -720,6 +792,9 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                   updatedAt: Date.now()
                 })
           saveAiPluginThreads(plugin.id, nextThreads)
+          if (nextTurns.length === 0) {
+            writeLastPluginThreadId(plugin.id, null)
+          }
           return nextThreads
         })
         return nextTurns
@@ -940,6 +1015,7 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
                 model: activeModelLabel || undefined
               })
               saveAiPluginThreads(plugin.id, next)
+              writeLastPluginThreadId(plugin.id, currentThreadId)
               return next
             })
           },
