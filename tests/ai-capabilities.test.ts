@@ -9,7 +9,7 @@ import {
 describe('AI Capability Registry', () => {
   it('registers unique IDs, valid tiers, and schemas for all JSON capabilities', () => {
     const seen = new Set<string>()
-    const validTiers = new Set(['main', 'fast', 'reasoning', 'vision', 'embedding'])
+    const validTiers = new Set(['main', 'fast', 'reasoning', 'vision', 'embedding', 'image'])
 
     for (const cap of AI_CAPABILITIES) {
       expect(seen.has(cap.id), `duplicate capability id: ${cap.id}`).toBe(false)

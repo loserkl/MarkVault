@@ -2,6 +2,10 @@ import type {
   AiChatMessage,
   AiConfig,
   AiFetchModelsResult,
+  AiGeneratedImageItem,
+  AiImageAspectRatio,
+  AiImageGenerationResult,
+  AiImageStylePreset,
   AiModelTier,
   AiProviderPreset,
   AiReasoningEffort,
@@ -15,6 +19,7 @@ import {
   buildAiAuthHeaders,
   buildModelsDiscoveryCandidates,
   extractAiErrorDetail,
+  extractImagesFromJsonPayload,
   extractJsonReasoningText,
   extractJsonResponseText,
   extractJsonToolCalls,
@@ -24,11 +29,18 @@ import {
   parseModelsResponse,
   parseSseBuffer,
   resolveFetch,
+  type AiExtractedImage,
   type AiFetchFn,
   type AiToolDefinition,
   type StreamAiParams
 } from './providers/types'
 import { buildChatCompletionsUrl, buildOpenAiChatBody, embedOpenAiCompatible } from './providers/openaiChat'
+import {
+  generateAiImagesRaw,
+  materializeExtractedImage,
+  sanitizeImageAlt,
+  type SaveVaultAttachmentFn
+} from './providers/openaiImages'
 import {
   buildResponsesBody,
   buildResponsesUrl,
@@ -434,6 +446,19 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
           tools: params.tools
         })
         res = await sendPostWithRetry(endpoint, retryBody)
+      } else if (res.status === 400 && /modalit/i.test(errText)) {
+        const retryBody = buildOpenAiChatBody({
+          model,
+          messages: params.messages,
+          temperature: params.temperature,
+          maxTokens: params.maxOutputTokens,
+          reasoningEffort: params.reasoningEffort,
+          stream: true,
+          includeImageModality: false,
+          responseFormat: params.responseFormat,
+          tools: params.tools
+        })
+        res = await sendPostWithRetry(endpoint, retryBody)
       } else if (res.status === 400 && /temperature/i.test(errText)) {
         const retryBody = buildOpenAiChatBody({
           model,
@@ -494,6 +519,8 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
     if (reasoning) params.onReasoningDelta?.(reasoning)
     const text = extractJsonResponseText(data)
     if (text) params.onDelta(text)
+    const images = extractImagesFromJsonPayload(data)
+    if (images.length > 0) params.onImages?.(images)
     const toolCalls = extractJsonToolCalls(data)
     if (toolCalls.length > 0) params.onToolCalls?.(toolCalls)
     if (data && typeof data === 'object') {
@@ -513,6 +540,20 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
   let fullText = ''
   let latestUsage: AiTokenUsage | undefined
   const toolAcc = new Map<number, { id: string; name: string; argumentsJson: string }>()
+  const seenImageKeys = new Set<string>()
+  const emitUniqueImages = (imgs: AiExtractedImage[]) => {
+    if (imgs.length === 0) return
+    const fresh: AiExtractedImage[] = []
+    for (const img of imgs) {
+      const rawKey = img.url ? `u:${img.url.slice(0, 128)}:${img.url.length}` : img.b64Json ? `b:${img.b64Json.slice(0, 128)}:${img.b64Json.length}` : ''
+      if (!rawKey || seenImageKeys.has(rawKey)) continue
+      seenImageKeys.add(rawKey)
+      fresh.push(img)
+    }
+    if (fresh.length > 0) {
+      params.onImages?.(fresh)
+    }
+  }
 
   const recordUsage = (u?: AiTokenUsage) => {
     const merged = mergeAiUsage(latestUsage, u)
@@ -595,6 +636,9 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
         fullText += delta
         params.onDelta(delta)
       }
+      if (parsed.images.length > 0) {
+        emitUniqueImages(parsed.images)
+      }
       if (parsed.toolCallDeltas.length > 0) {
         applyToolDeltas(parsed.toolCallDeltas)
       }
@@ -609,6 +653,9 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
       for (const delta of tail.deltas) {
         fullText += delta
         params.onDelta(delta)
+      }
+      if (tail.images.length > 0) {
+        emitUniqueImages(tail.images)
       }
       if (tail.toolCallDeltas.length > 0) {
         applyToolDeltas(tail.toolCallDeltas)
@@ -919,15 +966,24 @@ export async function runGatewayStream(params: {
   usageDir?: string
   onDelta: (delta: string) => void
   onReasoningDelta?: (delta: string) => void
+  onImages?: (images: AiExtractedImage[]) => void
   onUsage?: (usage: AiTokenUsage) => void
   onToolCalls?: (calls: AiToolCall[]) => void
-}): Promise<{ text: string; reasoning: string; toolCalls: AiToolCall[]; usage?: AiTokenUsage; elapsedMs: number }> {
+}): Promise<{
+  text: string
+  reasoning: string
+  images: AiExtractedImage[]
+  toolCalls: AiToolCall[]
+  usage?: AiTokenUsage
+  elapsedMs: number
+}> {
   const startedAt = Date.now()
   const release = await defaultAiLimiter.acquire(params.target.profileId, params.signal)
   let fullText = ''
   let fullReasoning = ''
   let latestUsage: AiTokenUsage | undefined
   let capturedToolCalls: AiToolCall[] = []
+  const capturedImages: AiExtractedImage[] = []
   let ok = false
 
   const { messages: safeMessages } = applyOutboundRedaction(
@@ -990,6 +1046,10 @@ export async function runGatewayStream(params: {
         fullReasoning += r
         params.onReasoningDelta?.(r)
       },
+      onImages: (imgs) => {
+        capturedImages.push(...imgs)
+        params.onImages?.(imgs)
+      },
       onUsage: (u) => {
         latestUsage = u
         params.onUsage?.(u)
@@ -1009,6 +1069,7 @@ export async function runGatewayStream(params: {
     return {
       text,
       reasoning: fullReasoning,
+      images: capturedImages,
       toolCalls: capturedToolCalls,
       usage: emittedFinalUsage,
       elapsedMs: Date.now() - startedAt
@@ -1031,6 +1092,109 @@ export async function runGatewayStream(params: {
         promptTokens,
         completionTokens,
         totalTokens,
+        elapsedMs: Date.now() - startedAt,
+        ok
+      })
+    }
+  }
+}
+
+/**
+ * High-level gateway image generation: applies concurrency limit, sensitive redaction,
+ * Vault attachment persistence, Markdown assembly, and usage ledger tracking.
+ */
+export async function runGatewayImageGeneration(params: {
+  target: ResolvedAiTarget
+  prompt: string
+  aspectRatio?: AiImageAspectRatio
+  style?: AiImageStylePreset
+  quality?: 'standard' | 'hd'
+  count?: number
+  surface?: string
+  redactSensitive?: boolean
+  saveAttachment?: SaveVaultAttachmentFn
+  signal?: AbortSignal
+  fetchFn?: AiFetchFn
+  usageDir?: string
+}): Promise<AiImageGenerationResult> {
+  const startedAt = Date.now()
+  const release = await defaultAiLimiter.acquire(params.target.profileId, params.signal)
+  let ok = false
+  const safePrompt =
+    params.redactSensitive && !params.target.isLocal
+      ? redactSensitiveForAi(params.prompt).text
+      : params.prompt
+  try {
+    const raw = await generateAiImagesRaw({
+      baseUrl: params.target.baseUrl,
+      apiKey: params.target.apiKey,
+      model: params.target.model,
+      prompt: safePrompt,
+      aspectRatio: params.aspectRatio,
+      style: params.style,
+      quality: params.quality,
+      count: params.count,
+      connectTimeoutMs: params.target.connectTimeoutMs,
+      signal: params.signal,
+      fetchFn: params.fetchFn
+    })
+
+    const images: AiGeneratedImageItem[] = []
+    for (const extracted of raw.images) {
+      const item = await materializeExtractedImage({
+        image: extracted,
+        alt: sanitizeImageAlt(params.prompt),
+        saveAttachment: params.saveAttachment,
+        fetchFn: params.fetchFn,
+        signal: params.signal
+      })
+      if (item) images.push(item)
+    }
+
+    if (images.length === 0) {
+      throw new Error('图片生成完成，但未能解析出可展示的图片内容')
+    }
+
+    const mdLines = images.map((img) => `![${img.alt}](${img.relPath || img.url})`)
+    const revisedNote = raw.revisedPrompt?.trim()
+      ? `\n\n> 画面提示词：${raw.revisedPrompt.trim()}`
+      : ''
+    const extraText =
+      raw.text?.trim() && !raw.text.includes('![') && !raw.text.includes('data:image/')
+        ? `\n\n${raw.text.trim()}`
+        : ''
+
+    ok = true
+    return {
+      ok: true,
+      images,
+      markdown: `${mdLines.join('\n\n')}${revisedNote}${extraText}`,
+      revisedPrompt: raw.revisedPrompt,
+      model: params.target.model,
+      elapsedMs: Date.now() - startedAt
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      images: [],
+      markdown: '',
+      model: params.target.model,
+      elapsedMs: Date.now() - startedAt,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    release()
+    if (params.usageDir) {
+      const promptTokens = estimateTokens(safePrompt)
+      recordAiUsage(params.usageDir, {
+        ts: Date.now(),
+        capability: 'media.generate-image',
+        surface: params.surface || 'panel',
+        profileId: params.target.profileId,
+        model: params.target.model,
+        promptTokens,
+        completionTokens: 0,
+        totalTokens: promptTokens,
         elapsedMs: Date.now() - startedAt,
         ok
       })

@@ -17,10 +17,21 @@ export interface AiToolDefinition {
   parameters: Record<string, unknown>
 }
 
+export interface AiExtractedImage {
+  /** Either a `data:image/...;base64,...` data URI or an `http(s)://...` URL */
+  url?: string
+  /** Raw base64 payload (without data URI prefix) when returned via `b64_json` / `inline_data` / `result` */
+  b64Json?: string
+  mime?: string
+  alt?: string
+  revisedPrompt?: string
+}
+
 export interface AiProviderStreamResult {
   text: string
   reasoning: string
   toolCalls: AiToolCall[]
+  images?: AiExtractedImage[]
   usage?: AiTokenUsage
 }
 
@@ -76,6 +87,8 @@ export function normalizeAiBaseUrl(rawUrl: string): string {
     .replace(/\/+$/, '')
     .replace(/\/chat\/completions$/i, '')
     .replace(/\/completions$/i, '')
+    .replace(/\/images\/generations$/i, '')
+    .replace(/\/images\/edits$/i, '')
     .replace(/\/responses$/i, '')
     .replace(/\/messages$/i, '')
     .replace(/\/embeddings$/i, '')
@@ -161,13 +174,211 @@ export function mergeAiUsage(
   return { promptTokens, completionTokens, totalTokens }
 }
 
+function pushImageCandidate(out: AiExtractedImage[], item: unknown): void {
+  if (!item) return
+  if (typeof item === 'string') {
+    const trimmed = item.trim()
+    if (/^(?:https?:\/\/|data:image\/)/i.test(trimmed)) {
+      out.push({ url: trimmed })
+    }
+    return
+  }
+  if (typeof item !== 'object') return
+  const obj = item as Record<string, unknown>
+
+  // OpenRouter / OpenAI Chat multimodal `{ type: 'image_url', image_url: { url } | string }`
+  const imgUrlField = obj.image_url ?? obj.imageUrl
+  if (typeof imgUrlField === 'string' && imgUrlField.trim()) {
+    out.push({
+      url: imgUrlField.trim(),
+      alt: typeof obj.alt === 'string' ? obj.alt : undefined
+    })
+    return
+  }
+  if (imgUrlField && typeof imgUrlField === 'object') {
+    const nestedUrl = (imgUrlField as Record<string, unknown>).url
+    if (typeof nestedUrl === 'string' && nestedUrl.trim()) {
+      out.push({
+        url: nestedUrl.trim(),
+        alt: typeof obj.alt === 'string' ? obj.alt : undefined
+      })
+      return
+    }
+  }
+
+  // Gemini / Vertex `{ inline_data: { mime_type, data } }` or `{ inlineData: { mimeType, data } }`
+  const inline = (obj.inline_data ?? obj.inlineData) as Record<string, unknown> | undefined
+  if (inline && typeof inline === 'object') {
+    const data = typeof inline.data === 'string' ? inline.data.trim() : ''
+    const mime =
+      typeof inline.mime_type === 'string'
+        ? inline.mime_type.trim()
+        : typeof inline.mimeType === 'string'
+          ? inline.mimeType.trim()
+          : 'image/png'
+    if (data && mime.toLowerCase().startsWith('image/')) {
+      out.push({ b64Json: data, mime })
+      return
+    }
+  }
+
+  // Anthropic / generic `{ type: 'image', source: { media_type, data } | { url } }`
+  const source = obj.source as Record<string, unknown> | undefined
+  if (source && typeof source === 'object') {
+    const srcUrl = typeof source.url === 'string' ? source.url.trim() : ''
+    const srcData = typeof source.data === 'string' ? source.data.trim() : ''
+    const srcMime =
+      typeof source.media_type === 'string'
+        ? source.media_type.trim()
+        : typeof source.mime_type === 'string'
+          ? source.mime_type.trim()
+          : 'image/png'
+    if (srcUrl) {
+      out.push({ url: srcUrl, mime: srcMime })
+      return
+    }
+    if (srcData) {
+      out.push({ b64Json: srcData, mime: srcMime })
+      return
+    }
+  }
+
+  // OpenAI Responses `image_generation_call`: `{ type: 'image_generation_call', result: '<b64>', output_format?: 'png' }`
+  if (obj.type === 'image_generation_call' && typeof obj.result === 'string' && obj.result.trim()) {
+    const fmt = typeof obj.output_format === 'string' ? obj.output_format.toLowerCase() : 'png'
+    const mime = fmt === 'jpeg' || fmt === 'jpg' ? 'image/jpeg' : fmt === 'webp' ? 'image/webp' : 'image/png'
+    out.push({
+      b64Json: obj.result.trim(),
+      mime,
+      revisedPrompt: typeof obj.revised_prompt === 'string' ? obj.revised_prompt : undefined
+    })
+    return
+  }
+
+  // Standard `/images/generations` or generic `{ b64_json, url, revised_prompt }`
+  const b64 =
+    typeof obj.b64_json === 'string'
+      ? obj.b64_json.trim()
+      : typeof obj.base64 === 'string'
+        ? obj.base64.trim()
+        : typeof obj.data === 'string' && (obj.type === 'image' || obj.type === 'output_image')
+          ? obj.data.trim()
+          : ''
+  const directUrl = typeof obj.url === 'string' ? obj.url.trim() : ''
+  const mime =
+    typeof obj.mime_type === 'string'
+      ? obj.mime_type.trim()
+      : typeof obj.mime === 'string'
+        ? obj.mime.trim()
+        : undefined
+  const revisedPrompt =
+    typeof obj.revised_prompt === 'string' ? obj.revised_prompt.trim() : undefined
+
+  if (b64) {
+    out.push({ b64Json: b64, mime: mime || 'image/png', revisedPrompt })
+  } else if (directUrl && /^(?:https?:\/\/|data:image\/)/i.test(directUrl)) {
+    out.push({ url: directUrl, mime, revisedPrompt })
+  }
+}
+
+function extractTextAndImagesFromArray(
+  arr: unknown[],
+  textOut: string[],
+  imgOut: AiExtractedImage[]
+): void {
+  for (const part of arr) {
+    if (typeof part === 'string') {
+      if (part) textOut.push(part)
+      continue
+    }
+    if (!part || typeof part !== 'object') continue
+    const p = part as Record<string, unknown>
+    if (typeof p.text === 'string' && p.text) {
+      textOut.push(p.text)
+    }
+    pushImageCandidate(imgOut, p)
+  }
+}
+
+export function extractImagesFromJsonPayload(payload: unknown): AiExtractedImage[] {
+  if (!payload || typeof payload !== 'object') return []
+  const data = payload as Record<string, unknown>
+  const out: AiExtractedImage[] = []
+
+  // OpenAI `/images/generations` payload `{ data: [{ b64_json, url, revised_prompt }] }`
+  if (Array.isArray(data.data)) {
+    for (const item of data.data) pushImageCandidate(out, item)
+  }
+
+  // OpenAI Chat Completions / OpenRouter / Gemini-OpenAI-compat
+  if (Array.isArray(data.choices)) {
+    for (const ch of data.choices) {
+      if (!ch || typeof ch !== 'object') continue
+      const choice = ch as Record<string, unknown>
+      for (const container of [choice.message, choice.delta]) {
+        if (!container || typeof container !== 'object') continue
+        const msg = container as Record<string, unknown>
+        if (Array.isArray(msg.images)) {
+          for (const img of msg.images) pushImageCandidate(out, img)
+        }
+        if (Array.isArray(msg.content)) {
+          extractTextAndImagesFromArray(msg.content, [], out)
+        }
+        if (Array.isArray(msg.multi_mod_content)) {
+          extractTextAndImagesFromArray(msg.multi_mod_content, [], out)
+        }
+        if (Array.isArray(msg.parts)) {
+          extractTextAndImagesFromArray(msg.parts, [], out)
+        }
+      }
+    }
+  }
+
+  // OpenAI Responses API `output`
+  if (Array.isArray(data.output)) {
+    for (const item of data.output) {
+      if (!item || typeof item !== 'object') continue
+      pushImageCandidate(out, item)
+      const content = (item as { content?: unknown }).content
+      if (Array.isArray(content)) {
+        extractTextAndImagesFromArray(content, [], out)
+      }
+    }
+  }
+
+  // Anthropic / generic top-level `content`
+  if (Array.isArray(data.content)) {
+    extractTextAndImagesFromArray(data.content, [], out)
+  }
+
+  // Native Gemini `candidates[].content.parts`
+  if (Array.isArray(data.candidates)) {
+    for (const cand of data.candidates) {
+      const parts = (cand as { content?: { parts?: unknown } })?.content?.parts
+      if (Array.isArray(parts)) extractTextAndImagesFromArray(parts, [], out)
+    }
+  }
+
+  return out
+}
+
 export function extractJsonResponseText(payload: unknown): string {
   if (!payload || typeof payload !== 'object') return ''
   const data = payload as Record<string, unknown>
   const choices = data.choices
   if (Array.isArray(choices) && choices.length > 0) {
-    const first = choices[0] as { message?: { content?: unknown } }
+    const first = choices[0] as { message?: { content?: unknown; multi_mod_content?: unknown } }
     if (typeof first?.message?.content === 'string') return first.message.content
+    if (Array.isArray(first?.message?.content)) {
+      const parts: string[] = []
+      extractTextAndImagesFromArray(first.message.content, parts, [])
+      if (parts.length > 0) return parts.join('')
+    }
+    if (Array.isArray(first?.message?.multi_mod_content)) {
+      const parts: string[] = []
+      extractTextAndImagesFromArray(first.message.multi_mod_content, parts, [])
+      if (parts.length > 0) return parts.join('')
+    }
   }
   if (typeof data.output_text === 'string') return data.output_text
   if (Array.isArray(data.content)) {
@@ -275,6 +486,7 @@ export function parseSseBuffer(buffer: string): {
   deltas: string[]
   reasoningDeltas: string[]
   toolCallDeltas: ParsedSseToolCallDelta[]
+  images: AiExtractedImage[]
   rest: string
   done: boolean
   usage?: AiTokenUsage
@@ -285,6 +497,7 @@ export function parseSseBuffer(buffer: string): {
   const deltas: string[] = []
   const reasoningDeltas: string[] = []
   const toolCallDeltas: ParsedSseToolCallDelta[] = []
+  const images: AiExtractedImage[] = []
   let done = false
   let usage: AiTokenUsage | undefined
 
@@ -302,6 +515,7 @@ export function parseSseBuffer(buffer: string): {
       const json = JSON.parse(payload) as {
         type?: string
         index?: number
+        item?: Record<string, unknown>
         content_block?: { type?: string; id?: string; name?: string }
         delta?:
           | string
@@ -310,10 +524,13 @@ export function parseSseBuffer(buffer: string): {
         usageMetadata?: unknown
         x_groq?: { usage?: unknown }
         message?: { usage?: unknown }
-        response?: { usage?: unknown }
+        response?: { usage?: unknown; output?: unknown[] }
         choices?: Array<{
           delta?: {
-            content?: string | null
+            content?: unknown
+            images?: unknown[]
+            multi_mod_content?: unknown[]
+            parts?: unknown[]
             reasoning_content?: string | null
             reasoning?: string | null
             tool_calls?: Array<{
@@ -323,7 +540,10 @@ export function parseSseBuffer(buffer: string): {
             }>
           }
           message?: {
-            content?: string | null
+            content?: unknown
+            images?: unknown[]
+            multi_mod_content?: unknown[]
+            parts?: unknown[]
             reasoning_content?: string | null
             reasoning?: string | null
           }
@@ -352,7 +572,16 @@ export function parseSseBuffer(buffer: string): {
         }
         continue
       }
+      if (json.type === 'response.output_item.done' && json.item) {
+        pushImageCandidate(images, json.item)
+        continue
+      }
       if (json.type === 'response.completed') {
+        if (Array.isArray(json.response?.output)) {
+          for (const outItem of json.response.output) {
+            pushImageCandidate(images, outItem)
+          }
+        }
         done = true
         continue
       }
@@ -395,7 +624,7 @@ export function parseSseBuffer(buffer: string): {
         continue
       }
 
-      // OpenAI-compatible Chat Completions
+      // OpenAI-compatible Chat Completions (including multimodal image deltas)
       const choice = json.choices?.[0]
       const reasoning =
         choice?.delta?.reasoning_content ??
@@ -408,6 +637,20 @@ export function parseSseBuffer(buffer: string): {
       const content = choice?.delta?.content ?? choice?.message?.content
       if (typeof content === 'string' && content.length > 0) {
         deltas.push(content)
+      } else if (Array.isArray(content)) {
+        extractTextAndImagesFromArray(content, deltas, images)
+      }
+      const deltaImages = choice?.delta?.images ?? choice?.message?.images
+      if (Array.isArray(deltaImages)) {
+        for (const img of deltaImages) pushImageCandidate(images, img)
+      }
+      const multiMod =
+        choice?.delta?.multi_mod_content ??
+        choice?.message?.multi_mod_content ??
+        choice?.delta?.parts ??
+        choice?.message?.parts
+      if (Array.isArray(multiMod)) {
+        extractTextAndImagesFromArray(multiMod, deltas, images)
       }
       if (Array.isArray(choice?.delta?.tool_calls)) {
         for (const tc of choice.delta.tool_calls) {
@@ -424,7 +667,7 @@ export function parseSseBuffer(buffer: string): {
     }
   }
 
-  return { deltas, reasoningDeltas, toolCallDeltas, rest, done, usage }
+  return { deltas, reasoningDeltas, toolCallDeltas, images, rest, done, usage }
 }
 
 export function humanizeAiHttpError(status: number, bodyText: string, baseUrl: string): string {
@@ -566,6 +809,7 @@ export interface StreamAiParams {
   maxRetries?: number
   onDelta: (delta: string) => void
   onReasoningDelta?: (delta: string) => void
+  onImages?: (images: AiExtractedImage[]) => void
   onUsage?: (usage: AiTokenUsage) => void
   onToolCalls?: (calls: AiToolCall[]) => void
   fetchFn?: AiFetchFn

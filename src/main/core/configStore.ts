@@ -1128,7 +1128,8 @@ export class ConfigStore {
       fast: sanitizeRef(rawRouting?.fast),
       reasoning: sanitizeRef(rawRouting?.reasoning),
       vision: sanitizeRef(rawRouting?.vision),
-      embedding: sanitizeRef(rawRouting?.embedding)
+      embedding: sanitizeRef(rawRouting?.embedding),
+      image: sanitizeRef(rawRouting?.image)
     }
     return {
       provider: active.provider,

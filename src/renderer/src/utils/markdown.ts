@@ -3,7 +3,7 @@ import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
 // @ts-ignore markdown-it-task-lists lacks bundled types
 import taskLists from 'markdown-it-task-lists'
 import hljs from '@shared/hljsCore'
-import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
+import { isSafeImageDataUrl, normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import {
@@ -504,6 +504,16 @@ function getPreviewMarkdownIt(): MarkdownIt {
     typographer: true
   })
 
+  // Allow all safe image data URIs (including image/jpg, image/svg+xml, image/avif, charset=...)
+  // and vault-asset:// links so AI-generated images never fall back to raw Markdown text.
+  const defaultValidateLink = md.validateLink.bind(md)
+  md.validateLink = (url: string): boolean => {
+    const trimmed = (url || '').trim()
+    if (/^vault-asset:\/\/vault\/assets\//i.test(trimmed)) return true
+    if (/^data:image\//i.test(trimmed)) return isSafeImageDataUrl(trimmed)
+    return defaultValidateLink(url)
+  }
+
   md.use(cjkFriendlyEmphasisPlugin)
   md.use(taskLists, { enabled: true, label: false })
   md.use(mathPlugin)
@@ -693,19 +703,54 @@ function getPreviewMarkdownIt(): MarkdownIt {
     const token = tokens[idx]
     const srcIdx = token.attrIndex('src')
     if (srcIdx >= 0 && token.attrs) {
-      const normalized = normalizeRelativeVaultAssetPath(token.attrs[srcIdx][1])
+      const rawSrc = token.attrs[srcIdx][1]
+      const normalized = normalizeRelativeVaultAssetPath(rawSrc)
       if (normalized) {
+        token.attrSet('data-raw-src', normalized)
         token.attrs[srcIdx][1] = `vault-asset://vault/${normalized}`
+      } else {
+        token.attrSet('data-raw-src', rawSrc)
       }
     }
     token.attrJoin('class', 'md-zoomable-img')
     token.attrSet('loading', 'lazy')
     token.attrSet('decoding', 'async')
+    token.attrSet('referrerpolicy', 'no-referrer')
     return defaultImage(tokens, idx, options, env, self)
   }
 
   cachedPreviewMd = md
   return md
+}
+
+/**
+ * Normalizes AI-emitted Markdown image destinations that CommonMark would otherwise fail to parse:
+ * - Strips accidental whitespace/newlines inside base64 `data:image/...` URIs.
+ * - Percent-encodes raw spaces in `http(s)://...` image URLs (e.g. Pollinations / prompt URLs) while preserving optional `"title"`.
+ */
+export function normalizeMarkdownImageTargets(markdown: string): string {
+  if (!markdown || !markdown.includes('![')) return markdown
+  return markdown.replace(
+    /!\[([^\]]*)\]\(([^)]+)\)/g,
+    (full, alt: string, inner: string) => {
+      const trimmed = inner.trim()
+      if (/^data:image\//i.test(trimmed) && /;base64,/i.test(trimmed)) {
+        const compact = trimmed.replace(/\s+/g, '')
+        return compact === trimmed ? full : `![${alt}](${compact})`
+      }
+      if (/^https?:\/\//i.test(trimmed) && /\s/.test(trimmed)) {
+        const titleMatch = /^(https?:\/\/[^\r\n]+?)\s+("[^"]*"|'[^']*')$/.exec(trimmed)
+        if (titleMatch) {
+          const urlPart = titleMatch[1].replace(/ /g, '%20')
+          return `![${alt}](${urlPart} ${titleMatch[2]})`
+        }
+        if (!/[\r\n]/.test(trimmed)) {
+          return `![${alt}](${trimmed.replace(/ /g, '%20')})`
+        }
+      }
+      return full
+    }
+  )
 }
 
 export function renderMarkdownWithToc(
@@ -744,7 +789,7 @@ export function renderMarkdownWithToc(
   let html = ''
   let renderFailed = false
   try {
-    html = md.render(raw, env)
+    html = md.render(normalizeMarkdownImageTargets(raw), env)
     html = transformCallouts(html)
   } catch (err) {
     renderFailed = true
@@ -753,7 +798,7 @@ export function renderMarkdownWithToc(
   }
 
   // Also rewrite raw <img src="assets/..."> (including Windows assets\...) in HTML blocks & ensure zoomable/lazy styling
-  html = html.replace(/src="(?:\.[\\/])?(assets[\\/][^"]+)"/gi, (_m, rel: string) => `src="vault-asset://vault/${rel.replace(/\\/g, '/')}"`)
+  html = html.replace(/(?<![\w-])src="(?:\.[\\/])?(assets[\\/][^"]+)"/gi, (_m, rel: string) => `src="vault-asset://vault/${rel.replace(/\\/g, '/')}"`)
   html = html.replace(/<img\b([^>]*?)>/gi, (_match, attrs: string) => {
     let nextAttrs = attrs
     if (!/\bclass=/i.test(nextAttrs)) {
@@ -763,6 +808,9 @@ export function renderMarkdownWithToc(
     }
     if (!/\bloading=/i.test(nextAttrs)) {
       nextAttrs += ' loading="lazy" decoding="async"'
+    }
+    if (!/\breferrerpolicy=/i.test(nextAttrs)) {
+      nextAttrs += ' referrerpolicy="no-referrer"'
     }
     return `<img${nextAttrs}>`
   })
@@ -928,7 +976,7 @@ function compileMarkdownSectionBase(
   let html = ''
   let renderFailed = false
   try {
-    html = md.render(segment, env)
+    html = md.render(normalizeMarkdownImageTargets(segment), env)
     html = transformCallouts(html)
   } catch (err) {
     renderFailed = true
@@ -937,7 +985,7 @@ function compileMarkdownSectionBase(
   }
 
   html = html.replace(
-    /src="(?:\.[\\/])?(assets[\\/][^"]+)"/gi,
+    /(?<![\w-])src="(?:\.[\\/])?(assets[\\/][^"]+)"/gi,
     (_m, rel: string) => `src="vault-asset://vault/${rel.replace(/\\/g, '/')}"`
   )
   html = html.replace(/<img\b([^>]*?)>/gi, (_match, attrs: string) => {
@@ -949,6 +997,9 @@ function compileMarkdownSectionBase(
     }
     if (!/\bloading=/i.test(nextAttrs)) {
       nextAttrs += ' loading="lazy" decoding="async"'
+    }
+    if (!/\breferrerpolicy=/i.test(nextAttrs)) {
+      nextAttrs += ' referrerpolicy="no-referrer"'
     }
     return `<img${nextAttrs}>`
   })

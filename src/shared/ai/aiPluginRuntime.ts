@@ -35,7 +35,7 @@ const ALLOWED_ICONS = new Set<PluginIconName>([
 ])
 
 const ALLOWED_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])
-const ALLOWED_TIERS = new Set<AiModelTier>(['main', 'fast', 'reasoning', 'vision', 'embedding'])
+const ALLOWED_TIERS = new Set<AiModelTier>(['main', 'fast', 'reasoning', 'vision', 'embedding', 'image'])
 const ALLOWED_OUTPUT_FORMATS = new Set(['markdown', 'text', 'json', 'code', 'mermaid'] as const)
 
 export type AiGeneratedExtensionKind = 'html-app' | 'ai-tool' | 'script'

@@ -4,7 +4,10 @@ import type {
   AiCitationItem,
   AiConfig,
   AiContentPart,
+  AiImageGenerationParams,
+  AiImageGenerationResult,
   AiIndexStatus,
+  AiLocalizeImageResult,
   AiModelOption,
   AiModelTier,
   AiReasoningEffort,
@@ -334,6 +337,22 @@ export async function prepareVisionImagePart(
   }
 }
 
+export async function generateAiImage(
+  params: AiImageGenerationParams
+): Promise<AiImageGenerationResult> {
+  if (!window.api?.generateAiImage) {
+    return { ok: false, images: [], markdown: '', elapsedMs: 0, error: 'AI 生图接口不可用' }
+  }
+  return window.api.generateAiImage(params)
+}
+
+export async function localizeAiImage(url: string): Promise<AiLocalizeImageResult> {
+  if (!window.api?.localizeAiImage) {
+    return { ok: false, error: '图片本地化接口不可用' }
+  }
+  return window.api.localizeAiImage(url)
+}
+
 export const aiClient = {
   isConfigured: isAiConfigured,
   runStream: runAiStream,
@@ -346,5 +365,7 @@ export const aiClient = {
   getIndexStatus: getAiIndexStatus,
   executeActionPlan: executeAiActionPlan,
   undoActionPlan: undoAiActionPlan,
+  generateImage: generateAiImage,
+  localizeImage: localizeAiImage,
   prepareVisionImagePart
 }

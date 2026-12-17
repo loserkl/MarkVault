@@ -1,5 +1,6 @@
 import type { AiChatMessage, AiContentPart, AiReasoningEffort } from '../../../shared/types'
 import { getAiContentText } from '../../../shared/ai/hosts'
+import { isChatImageGenModel } from '../../../shared/aiPresets'
 import {
   appendPathPreservingQuery,
   buildAiAuthHeaders,
@@ -55,6 +56,7 @@ export function buildOpenAiChatBody(params: {
   reasoningEffort?: AiReasoningEffort
   stream: boolean
   includeUsage?: boolean
+  includeImageModality?: boolean
   responseFormat?: 'json_object'
   tools?: AiToolDefinition[]
 }): Record<string, unknown> {
@@ -106,6 +108,9 @@ export function buildOpenAiChatBody(params: {
     supportsOpenAiReasoningEffort(params.model)
   ) {
     body.reasoning_effort = params.reasoningEffort
+  }
+  if (params.includeImageModality !== false && isChatImageGenModel(params.model)) {
+    body.modalities = ['image', 'text']
   }
   if (params.responseFormat === 'json_object') {
     body.response_format = { type: 'json_object' }

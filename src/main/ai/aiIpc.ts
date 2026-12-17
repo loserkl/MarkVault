@@ -7,6 +7,9 @@ import type {
   AiConfig,
   AiConfigUpdate,
   AiConversationRecord,
+  AiImageGenerationParams,
+  AiImageGenerationResult,
+  AiLocalizeImageResult,
   AiModelTier,
   AiProfileInput,
   AiProviderPreset,
@@ -20,7 +23,8 @@ import { extractVaultRagKeywords } from '../../shared/aiOutputActions'
 import { getAiCapability } from '../../shared/ai/capabilities'
 import { computeMaterialCharBudget } from '../../shared/ai/tokens'
 import { resolveAiRoute } from '../../shared/ai/routing'
-import { redactSensitiveForAi } from '../../shared/ai/hosts'
+import { getAiContentText, redactSensitiveForAi } from '../../shared/ai/hosts'
+import { isDedicatedImageGenModel } from '../../shared/aiPresets'
 import { RESEARCH_SNIPPET_LIMIT } from '../../shared/ai/research'
 import type { ConfigStore } from '../core/configStore'
 import type { NetworkGuard } from '../core/networkGuard'
@@ -28,12 +32,20 @@ import {
   embedAiTexts,
   fetchAiModels,
   resolveAiTarget,
+  runGatewayImageGeneration,
   runGatewayStream,
   testAiConnection
 } from './aiGateway'
 import { runStructuredAiJob } from './aiJobs'
 import { detectLocalOllama } from './providers/ollama'
-import type { AiFetchFn } from './providers/types'
+import {
+  localizeInlineDataImagesInMarkdown,
+  localizeRemoteImageToVault,
+  materializeExtractedImage,
+  sanitizeImageAlt,
+  type SaveVaultAttachmentFn
+} from './providers/openaiImages'
+import type { AiExtractedImage, AiFetchFn } from './providers/types'
 import { clearAiUsageLedger, summarizeAiUsage } from './usageLedger'
 import {
   clearAiConversationsDb,
@@ -62,6 +74,7 @@ export interface AiIpcVaultBridge {
   getNote: (noteId: string) => IndexableNote | null
   listUnlockedNoteIds: () => string[]
   countUnlockedNotes: () => number
+  saveAttachment?: SaveVaultAttachmentFn
   workspaceAdapter: AgentWorkspaceAdapter
 }
 
@@ -356,74 +369,160 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       }
     }
 
-    const useAgentTools = Boolean(params.enableTools && cfg.features?.agentTools)
-    const runPromise = useAgentTools
-      ? runAgentToolLoop({
+    const lastUserPrompt = (() => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i].role === 'user') {
+          return getAiContentText(messages[i].content).trim()
+        }
+      }
+      return ''
+    })()
+
+    const isDirectImageRequest =
+      isDedicatedImageGenModel(target.model) || params.capability === 'media.generate-image'
+
+    const useAgentTools = Boolean(!isDirectImageRequest && params.enableTools && cfg.features?.agentTools)
+    const runPromise: Promise<string> = isDirectImageRequest
+      ? runGatewayImageGeneration({
           target,
-          messages,
-          workspace: vault.workspaceAdapter,
-          redactSensitive: Boolean(cfg.features?.redactSensitive),
-          reasoningEffort: params.reasoningEffort,
-          signal: controller.signal,
-          fetchFn: aiNetFetch,
-          usageDir: vault.getLocalDir(),
-          onReasoningDelta: (rDelta) => {
-            fullReasoning += rDelta
-            pendingReasoning += rDelta
-            if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
-          },
-          onDelta: (delta) => {
-            pendingDelta += delta
-            if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
-          },
-          onUsage: (u) => {
-            latestUsage = u
-          },
-          onToolTrace: (toolTrace) => {
-            flushPendingDelta()
-            if (!sender.isDestroyed()) {
-              sender.send('ai:stream-event', {
-                requestId: params.requestId,
-                type: 'tool-trace',
-                toolTrace
-              } satisfies AiStreamEvent)
-            }
-          },
-          onActionPlan: (actionPlan) => {
-            flushPendingDelta()
-            if (!sender.isDestroyed()) {
-              sender.send('ai:stream-event', {
-                requestId: params.requestId,
-                type: 'action-plan',
-                actionPlan
-              } satisfies AiStreamEvent)
-            }
-          }
-        }).then((r) => r.fullText)
-      : runGatewayStream({
-          target,
-          messages,
-          capability: params.capability || 'chat',
+          prompt: lastUserPrompt || '生成一张主题插画',
           surface: params.surface || 'panel',
           redactSensitive: Boolean(cfg.features?.redactSensitive),
-          maxOutputTokens: params.maxOutputTokens,
-          reasoningEffort: params.reasoningEffort,
+          saveAttachment: vault.saveAttachment,
           signal: controller.signal,
           fetchFn: aiNetFetch,
-          usageDir: vault.getLocalDir(),
-          onReasoningDelta: (rDelta) => {
-            fullReasoning += rDelta
-            pendingReasoning += rDelta
-            if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
-          },
-          onDelta: (delta) => {
-            pendingDelta += delta
-            if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
-          },
-          onUsage: (u) => {
-            latestUsage = u
+          usageDir: vault.getLocalDir()
+        }).then((imgRes) => {
+          if (!imgRes.ok) {
+            throw new Error(imgRes.error || '图片生成失败')
           }
-        }).then((r) => r.text)
+          if (imgRes.markdown) {
+            pendingDelta += imgRes.markdown
+            flushPendingDelta()
+          }
+          return imgRes.markdown
+        })
+      : useAgentTools
+        ? runAgentToolLoop({
+            target,
+            messages,
+            workspace: vault.workspaceAdapter,
+            redactSensitive: Boolean(cfg.features?.redactSensitive),
+            reasoningEffort: params.reasoningEffort,
+            signal: controller.signal,
+            fetchFn: aiNetFetch,
+            usageDir: vault.getLocalDir(),
+            generateImage: async (imgArgs) => {
+              const latestCfg = configStore.getAiConfig()
+              const imgTarget = resolveAiTarget({
+                config: latestCfg,
+                getDecryptedKey: (pid) => configStore.getDecryptedAiApiKey(pid),
+                tier: 'image'
+              })
+              return runGatewayImageGeneration({
+                target: imgTarget,
+                prompt: imgArgs.prompt,
+                aspectRatio: imgArgs.aspectRatio,
+                style: imgArgs.style,
+                surface: 'agent',
+                redactSensitive: Boolean(latestCfg.features?.redactSensitive),
+                saveAttachment: vault.saveAttachment,
+                signal: controller.signal,
+                fetchFn: aiNetFetch,
+                usageDir: vault.getLocalDir()
+              })
+            },
+            onReasoningDelta: (rDelta) => {
+              fullReasoning += rDelta
+              pendingReasoning += rDelta
+              if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
+            },
+            onDelta: (delta) => {
+              pendingDelta += delta
+              if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
+            },
+            onUsage: (u) => {
+              latestUsage = u
+            },
+            onToolTrace: (toolTrace) => {
+              flushPendingDelta()
+              if (!sender.isDestroyed()) {
+                sender.send('ai:stream-event', {
+                  requestId: params.requestId,
+                  type: 'tool-trace',
+                  toolTrace
+                } satisfies AiStreamEvent)
+              }
+            },
+            onActionPlan: (actionPlan) => {
+              flushPendingDelta()
+              if (!sender.isDestroyed()) {
+                sender.send('ai:stream-event', {
+                  requestId: params.requestId,
+                  type: 'action-plan',
+                  actionPlan
+                } satisfies AiStreamEvent)
+              }
+            }
+          }).then(async (r) => localizeInlineDataImagesInMarkdown(r.fullText, vault.saveAttachment))
+        : (() => {
+            const streamedImages: AiExtractedImage[] = []
+            return runGatewayStream({
+              target,
+              messages,
+              capability: params.capability || 'chat',
+              surface: params.surface || 'panel',
+              redactSensitive: Boolean(cfg.features?.redactSensitive),
+              maxOutputTokens: params.maxOutputTokens,
+              reasoningEffort: params.reasoningEffort,
+              signal: controller.signal,
+              fetchFn: aiNetFetch,
+              usageDir: vault.getLocalDir(),
+              onReasoningDelta: (rDelta) => {
+                fullReasoning += rDelta
+                pendingReasoning += rDelta
+                if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
+              },
+              onDelta: (delta) => {
+                pendingDelta += delta
+                if (!deltaFlushTimer) deltaFlushTimer = setTimeout(flushPendingDelta, 32)
+              },
+              onImages: (imgs) => {
+                streamedImages.push(...imgs)
+              },
+              onUsage: (u) => {
+                latestUsage = u
+              }
+            }).then(async (r) => {
+              let combined = await localizeInlineDataImagesInMarkdown(r.text, vault.saveAttachment)
+              if (streamedImages.length > 0) {
+                const imgMdParts: string[] = []
+                const altBase = sanitizeImageAlt(lastUserPrompt)
+                for (const rawImg of streamedImages) {
+                  const item = await materializeExtractedImage({
+                    image: rawImg,
+                    alt: altBase,
+                    saveAttachment: vault.saveAttachment,
+                    fetchFn: aiNetFetch,
+                    signal: controller.signal
+                  })
+                  if (item) {
+                    const targetRef = item.relPath || item.url
+                    if (!combined.includes(targetRef)) {
+                      imgMdParts.push(`![${item.alt}](${targetRef})`)
+                    }
+                  }
+                }
+                if (imgMdParts.length > 0) {
+                  const suffix = `${combined.trim() ? '\n\n' : ''}${imgMdParts.join('\n\n')}`
+                  combined += suffix
+                  pendingDelta += suffix
+                  flushPendingDelta()
+                }
+              }
+              return combined
+            })
+          })()
 
     void runPromise
       .then((fullText) => {
@@ -480,6 +579,55 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     }
     return true
   })
+
+  // ==================== Image Generation & Localization ====================
+  handle(
+    'ai:generate-image',
+    async (_e, params: AiImageGenerationParams): Promise<AiImageGenerationResult> => {
+      const cfg = configStore.getAiConfig()
+      try {
+        const target = resolveAiTarget({
+          config: cfg,
+          getDecryptedKey: (pid) => configStore.getDecryptedAiApiKey(pid),
+          tier: 'image',
+          profileId: params?.profileId,
+          model: params?.model
+        })
+        return await runGatewayImageGeneration({
+          target,
+          prompt: String(params?.prompt || ''),
+          aspectRatio: params?.aspectRatio,
+          style: params?.style,
+          quality: params?.quality,
+          count: params?.count,
+          surface: params?.surface || 'panel',
+          redactSensitive: Boolean(cfg.features?.redactSensitive),
+          saveAttachment: vault.saveAttachment,
+          fetchFn: aiNetFetch,
+          usageDir: vault.getLocalDir()
+        })
+      } catch (err) {
+        return {
+          ok: false,
+          images: [],
+          markdown: '',
+          elapsedMs: 0,
+          error: err instanceof Error ? err.message : String(err)
+        }
+      }
+    }
+  )
+
+  handle(
+    'ai:localize-image',
+    async (_e, rawUrl: string): Promise<AiLocalizeImageResult> => {
+      return localizeRemoteImageToVault({
+        url: typeof rawUrl === 'string' ? rawUrl : '',
+        saveAttachment: vault.saveAttachment,
+        fetchFn: aiNetFetch
+      })
+    }
+  )
 
   // ==================== Structured JSON Jobs (`ai:job`) ====================
   handle(

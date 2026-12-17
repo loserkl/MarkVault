@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Check, CheckCircle2, FilePlus2, FileText, Bell, Tag, Undo2, X } from 'lucide-react'
+import { Bell, Check, CheckCircle2, FilePenLine, FilePlus2, FileText, Tag, Undo2, X } from 'lucide-react'
 import type { AiActionPlan, AiPendingActionKind } from '../../../../shared/types'
 import { Button } from '../../ui'
 
@@ -13,6 +13,7 @@ interface AiActionCardProps {
 const KIND_ICON: Record<AiPendingActionKind, React.ReactNode> = {
   create_note: <FilePlus2 className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />,
   append_to_note: <FileText className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />,
+  update_note: <FilePenLine className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />,
   add_tags: <Tag className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />,
   create_reminder: <Bell className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
 }
@@ -59,12 +60,12 @@ export const AiActionCard: React.FC<AiActionCardProps> = ({
           <span className="text-caption font-semibold text-primary truncate">{plan.summary}</span>
         </div>
         {plan.status === 'executed' && (
-          <span className="px-1.5 py-0.5 rounded-full bg-success-soft text-success text-caption font-medium shrink-0">
+          <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success text-caption font-medium shrink-0">
             已执行
           </span>
         )}
         {plan.status === 'undone' && (
-          <span className="px-1.5 py-0.5 rounded-full bg-subtle text-tertiary text-caption shrink-0">
+          <span className="px-1.5 py-0.5 rounded-sm bg-subtle text-tertiary text-caption shrink-0">
             已撤销
           </span>
         )}

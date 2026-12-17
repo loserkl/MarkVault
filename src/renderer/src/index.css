@@ -1819,18 +1819,126 @@
   transition: opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-.mv-ai-markdown.markdown-preview :is(.code-card, .mv-ai-table-card, .mv-ai-mermaid-card):is(:hover, :focus-within) .mv-ai-code-actions {
+.mv-ai-markdown.markdown-preview :is(.code-card, .mv-ai-table-card, .mv-ai-mermaid-card, .mv-ai-image-card):is(:hover, :focus-within) .mv-ai-code-actions {
   opacity: 1;
 }
 
 .mv-ai-markdown.markdown-preview .mv-ai-table-card,
-.mv-ai-markdown.markdown-preview .mv-ai-mermaid-card {
+.mv-ai-markdown.markdown-preview .mv-ai-mermaid-card,
+.mv-ai-markdown.markdown-preview .mv-ai-image-card {
   margin: 0.85em 0;
   border: 1px solid var(--mv-separator);
   border-radius: 12px;
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-shadow-xs);
   overflow: hidden;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  min-height: 120px;
+  background: color-mix(in srgb, var(--mv-bg-subtle) 55%, var(--mv-bg-window));
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-stage[data-img-state='loading']::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: 2px;
+  width: 38%;
+  background: var(--mv-fill-accent);
+  animation: mv-ai-progress-slide 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 440px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--mv-hairline);
+  background: var(--mv-bg-window);
+  cursor: zoom-in;
+  transition: transform var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-stage img:hover {
+  box-shadow: var(--mv-shadow-card);
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 12px;
+  text-align: center;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-fallback[hidden] {
+  display: none;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-fallback-msg {
+  font-size: 12px;
+  color: var(--mv-text-secondary);
+  line-height: 1.5;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-fallback-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-image-fallback .code-copy-btn {
+  border: 1px solid var(--mv-separator);
+  background: var(--mv-bg-elevated);
+  color: var(--mv-text-primary);
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-svg-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: color-mix(in srgb, var(--mv-bg-subtle) 50%, var(--mv-bg-window));
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-svg-img {
+  display: block;
+  max-width: 100%;
+  max-height: 440px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  border-radius: 8px;
+  cursor: zoom-in;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-svg-card[data-svg-mode='preview'] pre.hljs {
+  display: none;
+}
+
+.mv-ai-markdown.markdown-preview .mv-ai-svg-card[data-svg-mode='code'] .mv-ai-svg-preview {
+  display: none;
+}
+
+.mv-ai-markdown.markdown-preview > div > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.85em auto;
+  border-radius: 10px;
 }
 
 .mv-ai-markdown.markdown-preview .mv-ai-block-bar {

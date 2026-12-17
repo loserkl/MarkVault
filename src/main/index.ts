@@ -7048,6 +7048,15 @@ function registerIpcHandlers(): void {
         if (!activeDb || activeDb.isClosed()) return 0
         return activeDb.countUnlockedNotes()
       },
+      saveAttachment: (buffer, fileName, mimeType) => {
+        if (!activeDb || activeDb.isClosed()) return null
+        try {
+          const att = activeDb.saveAttachmentBuffer(buffer, fileName, mimeType)
+          return att?.relPath ? { relPath: att.relPath } : null
+        } catch {
+          return null
+        }
+      },
       workspaceAdapter: {
         searchNotes: (query, limit = 8) => {
           if (!activeDb || activeDb.isClosed()) return []
@@ -7135,6 +7144,18 @@ function registerIpcHandlers(): void {
           const nextContent = prev.contentMd.trimEnd()
             ? `${prev.contentMd.trimEnd()}\n\n${appendMd}`
             : appendMd
+          db.updateNote(noteId, { contentMd: nextContent })
+          activeSync?.notifyLocalChange()
+          sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
+          return { prevContent: prev.contentMd }
+        },
+        updateNoteContent: ({ noteId, findText, replaceText }) => {
+          const db = requireDb()
+          const prev = db.getNote(noteId)
+          if (!prev || prev.isLocked || prev.isDeleted || !findText || !prev.contentMd.includes(findText)) {
+            return null
+          }
+          const nextContent = prev.contentMd.replace(findText, replaceText)
           db.updateNote(noteId, { contentMd: nextContent })
           activeSync?.notifyLocalChange()
           sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })

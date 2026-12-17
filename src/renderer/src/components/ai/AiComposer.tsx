@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   AtSign,
@@ -6,6 +6,7 @@ import {
   Bot,
   Check,
   FileText,
+  Image,
   ImagePlus,
   Plus,
   Slash,
@@ -16,6 +17,7 @@ import type { AiConfig, AiReasoningEffort, Note, NoteSummary } from '@shared/typ
 import type { CustomAiPrompt } from '@shared/aiOutputActions'
 import { Button, IconButton, MenuItem, MenuSeparator, PortalMenu, Switch } from '../../ui'
 import { AiContextTray } from './AiContextTray'
+import { AiImageGenPopover, type AiImageGenSubmitPayload } from './AiImageGenPopover'
 import { AiModelSwitcher } from './AiModelSwitcher'
 import { AiScrollToBottomPill } from './AiScrollToBottomPill'
 import { AiSlashPalette, type SlashCandidateItem } from './AiSlashPalette'
@@ -56,6 +58,8 @@ interface AiComposerProps {
   onToggleVaultRag: () => void
   onToggleAgentMode: () => void
   onPickImage: () => void
+  onGenerateImage?: (payload: AiImageGenSubmitPayload) => void
+  imageGenOpenSeq?: number
   // Slash & @ Mention overlays
   slashMenuOpen: boolean
   slashCandidates: readonly SlashCandidateItem[]
@@ -126,6 +130,8 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
     onToggleVaultRag,
     onToggleAgentMode,
     onPickImage,
+    onGenerateImage,
+    imageGenOpenSeq = 0,
     slashMenuOpen,
     slashCandidates,
     slashHighlightIdx,
@@ -157,6 +163,16 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
     statusQueueNode
   }) => {
     const [toolsMenuAnchor, setToolsMenuAnchor] = useState<HTMLElement | null>(null)
+    const [imageGenOpen, setImageGenOpen] = useState(false)
+    const imageGenBtnRef = useRef<HTMLButtonElement | null>(null)
+    const lastImageGenSeqRef = useRef(imageGenOpenSeq)
+
+    useEffect(() => {
+      if (imageGenOpenSeq > lastImageGenSeqRef.current) {
+        lastImageGenSeqRef.current = imageGenOpenSeq
+        setImageGenOpen(true)
+      }
+    }, [imageGenOpenSeq])
 
     return (
       <div
@@ -299,6 +315,19 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
                   <Plus className="w-4 h-4" strokeWidth={1.75} />
                 </IconButton>
 
+                {onGenerateImage && (
+                  <IconButton
+                    ref={imageGenBtnRef}
+                    size="xs"
+                    label="AI 生成图片 / 矢量插画"
+                    active={imageGenOpen}
+                    disabled={isNoteLocked || streaming}
+                    onClick={() => setImageGenOpen((v) => !v)}
+                  >
+                    <Image className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                )}
+
                 <AiModelSwitcher
                   variant="composer"
                   aiConfig={aiConfig}
@@ -367,6 +396,16 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
               onPickImage()
             }}
           />
+          {onGenerateImage && (
+            <MenuItem
+              icon={<Image className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              label="AI 生成图片 / 矢量插画"
+              onSelect={() => {
+                setToolsMenuAnchor(null)
+                setImageGenOpen(true)
+              }}
+            />
+          )}
           <MenuItem
             icon={<Slash className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label="指令与模板 (/)"
@@ -407,6 +446,23 @@ export const AiComposer: React.FC<AiComposerProps> = React.memo(
             </div>
           )}
         </PortalMenu>
+
+        {onGenerateImage && (
+          <AiImageGenPopover
+            open={imageGenOpen}
+            anchorEl={imageGenBtnRef.current}
+            aiConfig={aiConfig}
+            sessionProfileId={sessionProfileId}
+            sessionModel={sessionModel}
+            initialPrompt={input.trim().startsWith('/') ? '' : input}
+            noteTitle={note?.title}
+            hasNoteContent={noteBodyLength > 0}
+            disabled={streaming || isNoteLocked}
+            onClose={() => setImageGenOpen(false)}
+            onSubmit={onGenerateImage}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
       </div>
     )
   }

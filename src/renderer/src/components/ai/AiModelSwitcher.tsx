@@ -6,6 +6,7 @@ import {
   Cpu,
   Eye,
   Globe,
+  Image,
   Plus,
   RefreshCw,
   Search,
@@ -64,6 +65,17 @@ function renderCapBadge(cap: AiModelCapability) {
         className="inline-flex items-center gap-0.5 px-1 py-px rounded-sm bg-success-soft text-success text-micro shrink-0"
       >
         <Eye className="w-2.5 h-2.5" strokeWidth={2} />
+        <span>{AI_MODEL_CAPABILITY_LABELS[cap]}</span>
+      </span>
+    )
+  }
+  if (cap === 'image') {
+    return (
+      <span
+        key={cap}
+        className="inline-flex items-center gap-0.5 px-1 py-px rounded-sm bg-warning-soft text-warning text-micro shrink-0"
+      >
+        <Image className="w-2.5 h-2.5" strokeWidth={2} />
         <span>{AI_MODEL_CAPABILITY_LABELS[cap]}</span>
       </span>
     )
@@ -367,7 +379,7 @@ export const AiModelSwitcher: React.FC<AiModelSwitcherProps> = React.memo(
                         profile.id === effectiveProfileId && modelId === activeModel
                       const meta = inferModelMeta(modelId, local)
                       const visibleCaps = meta.capabilities
-                        .filter((c) => c === 'reasoning' || c === 'vision')
+                        .filter((c) => c === 'image' || c === 'reasoning' || c === 'vision')
                         .slice(0, 2)
                       return (
                         <button

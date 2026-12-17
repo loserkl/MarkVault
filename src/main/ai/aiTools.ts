@@ -2,6 +2,9 @@ import crypto from 'node:crypto'
 import type {
   AiActionPlan,
   AiChatMessage,
+  AiImageAspectRatio,
+  AiImageGenerationResult,
+  AiImageStylePreset,
   AiPendingActionItem,
   AiPendingActionKind,
   AiReasoningEffort,
@@ -45,6 +48,7 @@ export interface AgentWorkspaceAdapter {
   listFolders?: () => Array<{ id: string; name: string; parentId?: string | null }>
   createNote: (params: { title: string; contentMd: string; tags?: string[] }) => { id: string; title: string }
   appendToNote: (params: { noteId: string; appendMd: string }) => { prevContent: string } | null
+  updateNoteContent?: (params: { noteId: string; findText: string; replaceText: string }) => { prevContent: string } | null
   restoreNoteContent: (noteId: string, contentMd: string) => boolean
   deleteNotePermanentlyOrTrash: (noteId: string) => boolean
   addTagsToNote: (noteId: string, tags: string[]) => { prevTags: string[] } | null
@@ -92,6 +96,39 @@ export const AI_WORKSPACE_TOOLS: readonly AiToolDefinition[] = [
     parameters: { type: 'object', properties: {} }
   },
   {
+    name: 'search_by_tag',
+    description: '按标签名筛选知识库中未加锁的笔记列表',
+    parameters: {
+      type: 'object',
+      properties: {
+        tag: { type: 'string', description: '标签名（不需要 # 前缀）' },
+        limit: { type: 'number', description: '返回数量上限（1-15）' }
+      },
+      required: ['tag']
+    }
+  },
+  {
+    name: 'generate_image',
+    description: '调用 AI 生图模型生成配图、封面或插画并自动保存到知识库附件目录，返回可直接嵌入回答或笔记的 Markdown 图片链接',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: '详细的画面描述提示词（主体、构图、风格、配色）' },
+        aspectRatio: {
+          type: 'string',
+          enum: ['1:1', '16:9', '9:16', '4:3', '3:4'],
+          description: '画面比例，默认 16:9 或 1:1'
+        },
+        style: {
+          type: 'string',
+          enum: ['auto', 'illustration', 'infographic', 'photo', '3d', 'watercolor', 'cyber'],
+          description: '可选视觉风格预设'
+        }
+      },
+      required: ['prompt']
+    }
+  },
+  {
     name: 'create_note',
     description: '提议新建一篇笔记（不会直接写入，将加入操作卡片等待用户确认）',
     parameters: {
@@ -114,6 +151,19 @@ export const AI_WORKSPACE_TOOLS: readonly AiToolDefinition[] = [
         appendMd: { type: 'string', description: '追加的 Markdown 内容' }
       },
       required: ['noteId', 'appendMd']
+    }
+  },
+  {
+    name: 'update_note',
+    description: '提议局部替换某篇未加锁笔记中的指定原文片段（加入操作卡片待确认，可一键撤销）',
+    parameters: {
+      type: 'object',
+      properties: {
+        noteId: { type: 'string', description: '目标笔记 ID' },
+        findText: { type: 'string', description: '笔记中需要被替换的精确原文片段' },
+        replaceText: { type: 'string', description: '替换后的新 Markdown 内容' }
+      },
+      required: ['noteId', 'findText', 'replaceText']
     }
   },
   {
@@ -146,6 +196,7 @@ export const AI_WORKSPACE_TOOLS: readonly AiToolDefinition[] = [
 const WRITE_TOOL_NAMES = new Set<AiPendingActionKind>([
   'create_note',
   'append_to_note',
+  'update_note',
   'add_tags',
   'create_reminder'
 ])
@@ -199,6 +250,29 @@ function stageWriteAction(
         title: `追加内容到《${target.title || '无标题笔记'}》`,
         detail: `+ ${appendMd.slice(0, 140)}${appendMd.length > 140 ? '…' : ''}`,
         payload: { noteId, appendMd, noteTitle: target.title }
+      },
+      toolResponse: JSON.stringify({ staged: true, actionId: id, note: '已加入待确认操作卡片' })
+    }
+  }
+
+  if (name === 'update_note') {
+    const noteId = String(args.noteId || '').trim()
+    const findText = String(args.findText || '')
+    const replaceText = String(args.replaceText ?? '')
+    const target = noteId ? workspace.getNote(noteId) : null
+    if (!target || target.isLocked || target.isDeleted) {
+      return { toolResponse: JSON.stringify({ error: '目标笔记不存在或已加锁，已拒绝' }) }
+    }
+    if (!findText.trim() || !target.contentMd.includes(findText)) {
+      return { toolResponse: JSON.stringify({ error: '未在目标笔记中找到精确匹配的 findText，请先调用 read_note 核对原文' }) }
+    }
+    return {
+      item: {
+        id,
+        kind: 'update_note',
+        title: `局部更新《${target.title || '无标题笔记'}》`,
+        detail: `${findText.slice(0, 60).replace(/\s+/g, ' ')} → ${replaceText.slice(0, 80).replace(/\s+/g, ' ')}`,
+        payload: { noteId, findText, replaceText, noteTitle: target.title }
       },
       toolResponse: JSON.stringify({ staged: true, actionId: id, note: '已加入待确认操作卡片' })
     }
@@ -321,6 +395,31 @@ function runReadTool(
     }
   }
 
+  if (name === 'search_by_tag') {
+    const tag = String(args.tag || '').replace(/^#/, '').trim().toLowerCase()
+    const limit = Math.max(1, Math.min(15, Number(args.limit) || 10))
+    const all = workspace.listNotes(120)
+    const matched = all
+      .filter(
+        (n) =>
+          !n.isLocked &&
+          !n.isDeleted &&
+          (n.tags ?? []).some((t) => t.toLowerCase() === tag || t.toLowerCase().includes(tag))
+      )
+      .slice(0, limit)
+      .map((n) => ({ id: n.id, title: n.title, tags: n.tags ?? [] }))
+    return {
+      trace: {
+        id: traceId,
+        name,
+        kind: 'read',
+        resultCount: matched.length,
+        summary: `按标签 #${tag || '*'} 找到 ${matched.length} 篇笔记`
+      },
+      toolResponse: JSON.stringify({ notes: matched })
+    }
+  }
+
   return {
     trace: { id: traceId, name, kind: 'read', summary: `未知工具 ${name}`, resultCount: 0 },
     toolResponse: JSON.stringify({ error: `未知工具 ${name}` })
@@ -343,6 +442,11 @@ export async function runAgentToolLoop(params: {
   signal?: AbortSignal
   fetchFn?: AiFetchFn
   usageDir?: string
+  generateImage?: (input: {
+    prompt: string
+    aspectRatio?: AiImageAspectRatio
+    style?: AiImageStylePreset
+  }) => Promise<AiImageGenerationResult>
   onDelta: (delta: string) => void
   onReasoningDelta?: (delta: string) => void
   onUsage?: (usage: AiTokenUsage) => void
@@ -360,14 +464,18 @@ export async function runAgentToolLoop(params: {
     let roundToolCalls: AiToolCall[] = []
     let roundText = ''
 
-    const res = await runGatewayStream({
+      const activeTools = params.generateImage
+        ? [...AI_WORKSPACE_TOOLS]
+        : AI_WORKSPACE_TOOLS.filter((t) => t.name !== 'generate_image')
+
+      const res = await runGatewayStream({
       target: params.target,
       messages: workingMessages,
       capability: 'agent.workspace',
       surface: 'panel',
       redactSensitive: params.redactSensitive,
       reasoningEffort: params.reasoningEffort,
-      tools: [...AI_WORKSPACE_TOOLS],
+      tools: activeTools,
       signal: params.signal,
       fetchFn: params.fetchFn,
       usageDir: params.usageDir,
@@ -442,6 +550,42 @@ export async function runAgentToolLoop(params: {
           toolName: call.name,
           content: staged.toolResponse
         })
+      } else if (call.name === 'generate_image' && params.generateImage) {
+        const prompt = String(args.prompt || '').trim()
+        const aspectRatio = typeof args.aspectRatio === 'string' ? (args.aspectRatio as AiImageAspectRatio) : undefined
+        const style = typeof args.style === 'string' ? (args.style as AiImageStylePreset) : undefined
+        const traceId = `tr_${crypto.randomUUID().slice(0, 8)}`
+        if (!prompt) {
+          workingMessages.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: call.name,
+            content: JSON.stringify({ error: '缺少 prompt 画面描述' })
+          })
+          continue
+        }
+        const imgRes = await params.generateImage({ prompt, aspectRatio, style })
+        params.onToolTrace?.({
+          id: traceId,
+          name: call.name,
+          kind: 'read',
+          resultCount: imgRes.images.length,
+          summary: imgRes.ok
+            ? `已生成 ${imgRes.images.length} 张配图并保存至附件`
+            : `生图失败：${imgRes.error || '请检查生图模型配置'}`
+        })
+        workingMessages.push({
+          role: 'tool',
+          toolCallId: call.id,
+          toolName: call.name,
+          content: imgRes.ok
+            ? JSON.stringify({
+                ok: true,
+                markdown: imgRes.markdown,
+                images: imgRes.images.map((i) => ({ alt: i.alt, path: i.relPath || i.url }))
+              })
+            : JSON.stringify({ ok: false, error: imgRes.error || '生图失败，建议改用 ```svg 代码块绘制矢量图' })
+        })
       } else {
         const readRes = runReadTool(call.name, args, params.workspace)
         params.onToolTrace?.(readRes.trace)
@@ -499,6 +643,24 @@ export function executeAiActionPlan(
       if (res) {
         undoTokens.push({ kind: 'append_to_note', id: noteId, prevContent: res.prevContent })
       }
+    } else if (item.kind === 'update_note') {
+      const noteId = String(item.payload.noteId || '')
+      const findText = String(item.payload.findText || '')
+      const replaceText = String(item.payload.replaceText ?? '')
+      if (workspace.updateNoteContent) {
+        const res = workspace.updateNoteContent({ noteId, findText, replaceText })
+        if (res) {
+          undoTokens.push({ kind: 'update_note', id: noteId, prevContent: res.prevContent })
+        }
+      } else {
+        const cur = workspace.getNote(noteId)
+        if (cur && !cur.isLocked && !cur.isDeleted && findText && cur.contentMd.includes(findText)) {
+          const nextMd = cur.contentMd.replace(findText, replaceText)
+          if (workspace.restoreNoteContent(noteId, nextMd)) {
+            undoTokens.push({ kind: 'update_note', id: noteId, prevContent: cur.contentMd })
+          }
+        }
+      }
     } else if (item.kind === 'add_tags') {
       const noteId = String(item.payload.noteId || '')
       const tags = Array.isArray(item.payload.tags) ? item.payload.tags.map(String) : []
@@ -529,7 +691,7 @@ export function undoAiActionPlan(
   for (const tok of tokens) {
     if (tok.kind === 'create_note') {
       workspace.deleteNotePermanentlyOrTrash(tok.id)
-    } else if (tok.kind === 'append_to_note' && tok.prevContent !== undefined) {
+    } else if ((tok.kind === 'append_to_note' || tok.kind === 'update_note') && tok.prevContent !== undefined) {
       workspace.restoreNoteContent(tok.id, tok.prevContent)
     } else if (tok.kind === 'add_tags' && tok.prevTags !== undefined) {
       workspace.setNoteTags(tok.id, tok.prevTags)

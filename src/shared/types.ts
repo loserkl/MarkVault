@@ -614,7 +614,7 @@ export type AiProviderPreset =
   | 'lmstudio'
   | 'custom'
 
-export type AiModelTier = 'main' | 'fast' | 'reasoning' | 'vision' | 'embedding'
+export type AiModelTier = 'main' | 'fast' | 'reasoning' | 'vision' | 'embedding' | 'image'
 
 export type AiReasoningEffort = 'auto' | 'low' | 'medium' | 'high'
 
@@ -629,6 +629,57 @@ export interface AiRoutingConfig {
   reasoning?: AiModelRef
   vision?: AiModelRef
   embedding?: AiModelRef
+  image?: AiModelRef
+}
+
+export type AiImageAspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4'
+
+export type AiImageStylePreset =
+  | 'auto'
+  | 'illustration'
+  | 'infographic'
+  | 'photo'
+  | '3d'
+  | 'watercolor'
+  | 'cyber'
+
+export interface AiImageGenerationParams {
+  prompt: string
+  aspectRatio?: AiImageAspectRatio
+  style?: AiImageStylePreset
+  quality?: 'standard' | 'hd'
+  count?: number
+  profileId?: string
+  model?: string
+  surface?: string
+}
+
+export interface AiGeneratedImageItem {
+  /** Vault-relative path (e.g. `assets/2026/12/xxx.png`) when persisted in active vault */
+  relPath?: string
+  /** Fallback display URL (`data:image/...` or `https://...`) when vault is unavailable */
+  url: string
+  mime: string
+  revisedPrompt?: string
+  alt: string
+}
+
+export interface AiImageGenerationResult {
+  ok: boolean
+  images: AiGeneratedImageItem[]
+  markdown: string
+  revisedPrompt?: string
+  model?: string
+  elapsedMs: number
+  error?: string
+}
+
+export interface AiLocalizeImageResult {
+  ok: boolean
+  relPath?: string
+  dataUrl?: string
+  mime?: string
+  error?: string
 }
 
 export interface AiModelPricing {
@@ -840,7 +891,12 @@ export interface AiToolTraceItem {
   resultCount?: number
 }
 
-export type AiPendingActionKind = 'create_note' | 'append_to_note' | 'add_tags' | 'create_reminder'
+export type AiPendingActionKind =
+  | 'create_note'
+  | 'append_to_note'
+  | 'update_note'
+  | 'add_tags'
+  | 'create_reminder'
 
 export interface AiPendingActionItem {
   id: string

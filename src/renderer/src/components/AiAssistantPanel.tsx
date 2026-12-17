@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  BarChart3,
+  BookOpen,
   ClipboardList,
   Code2,
   Database,
   Feather,
   FileText,
   GitFork,
+  Image,
   Languages,
   Layers,
   Lightbulb,
@@ -13,6 +16,7 @@ import {
   ListTree,
   Mail,
   Megaphone,
+  ScanText,
   ShieldCheck,
   Sparkles,
   SpellCheck2,
@@ -73,6 +77,7 @@ import { MenuSection, MenuSeparator, Popover, PortalMenu, Sheet, useConfirm } fr
 import type { SelectionAiAction } from './editor/SelectionBubble'
 import { AiChatHeader } from './ai/AiChatHeader'
 import { AiComposer } from './ai/AiComposer'
+import type { AiImageGenSubmitPayload } from './ai/AiImageGenPopover'
 import { AiEmptyState, type AiStarterCard } from './ai/AiEmptyState'
 import { AiHistoryList } from './ai/AiHistoryList'
 import { AiMessageItem } from './ai/AiMessageItem'
@@ -476,6 +481,49 @@ const QUICK_RECIPES: QuickPromptRecipe[] = [
       title
         ? `请基于《${title}》的表结构或查询需求编写 SQL：\n${AI_PROMPTS_ZH['write.sql-gen']}`
         : `${AI_PROMPTS_ZH['write.sql-gen']}\n\n需求：`
+  },
+  {
+    id: 'svg-diagram',
+    taskKind: 'custom',
+    label: '绘制 SVG 矢量图',
+    subtitle: '免生图模型，实时渲染可导出 PNG',
+    icon: Image,
+    requiresNote: false,
+    buildPrompt: (title) =>
+      title
+        ? `请根据《${title}》的核心概念绘制一张精致清晰的 SVG 矢量信息图：\n${AI_PROMPTS_ZH['media.svg-diagram']}`
+        : `${AI_PROMPTS_ZH['media.svg-diagram']}\n\n画面主题：`
+  },
+  {
+    id: 'chart-svg',
+    taskKind: 'custom',
+    label: '生成数据图表',
+    subtitle: '把数字和表格绘制成高清 SVG 图表',
+    icon: BarChart3,
+    requiresNote: true,
+    buildPrompt: (title) =>
+      `请将《${title}》中的数据或对比维度绘制为高颜值 SVG 数据图表：\n${AI_PROMPTS_ZH['write.chart-svg']}`
+  },
+  {
+    id: 'deep-research',
+    taskKind: 'summary',
+    label: '知识库深度综述',
+    subtitle: '串联多篇笔记提炼洞察与盲点',
+    icon: BookOpen,
+    requiresNote: false,
+    buildPrompt: (title) =>
+      title
+        ? `请结合知识库相关笔记，围绕《${title}》撰写深度专题综述：\n${AI_PROMPTS_ZH['write.deep-research']}`
+        : `${AI_PROMPTS_ZH['write.deep-research']}\n\n研究主题：`
+  },
+  {
+    id: 'ocr-markdown',
+    taskKind: 'custom',
+    label: '图片转 Markdown',
+    subtitle: '识图还原文字、公式与表格',
+    icon: ScanText,
+    requiresNote: false,
+    buildPrompt: () => AI_PROMPTS_ZH['vision.ocr-markdown']
   }
 ]
 
@@ -1257,8 +1305,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           if (m.id !== targetMsgId) return m
           const completed: UiMessage = {
             ...m,
-            content: ev.fullText && !m.content ? ev.fullText : m.content,
-            reasoning: ev.fullReasoning && !m.reasoning ? ev.fullReasoning : m.reasoning,
+            content: ev.fullText || m.content,
+            reasoning: ev.fullReasoning || m.reasoning,
             elapsedMs: ev.elapsedMs ?? m.elapsedMs,
             thinkingMs: m.thinkingMs ?? leftoverThinkMs,
             usage: ev.usage ?? m.usage,
@@ -2136,6 +2184,23 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const handleRecipeClick = useCallback(
     (recipe: QuickPromptRecipe) => {
       if (isNoteLocked) return
+      if (recipe.id === 'ocr-markdown') {
+        if (pendingImage) {
+          void sendPrompt(AI_PROMPTS_ZH['vision.ocr-markdown'], {
+            promptLabel: `图片转 Markdown（${pendingImage.name}）`,
+            capabilityId: 'vision.ocr-markdown',
+            taskKind: 'custom'
+          })
+        } else {
+          setInput('请将这张图片高保真还原为 Markdown 文档（保留标题、表格、代码与公式）')
+          imageInputRef.current?.click()
+          onToast('请选择或粘贴一张图片后发送', 'info')
+        }
+        return
+      }
+      if (recipe.id === 'deep-research') {
+        setVaultRagEnabled(true)
+      }
       if (activeSelection) {
         const instruction = `${recipe.label}下方引用材料（保留 Markdown 结构，直接输出结果）：`
         void sendPrompt(instruction, {
@@ -2161,10 +2226,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
       void sendPrompt(prompt, {
         promptLabel: `${recipe.label} · 《${note?.title || '当前笔记'}》`,
-        taskKind: recipe.taskKind
+        taskKind: recipe.taskKind,
+        forceKb: recipe.id === 'deep-research' ? true : undefined
       })
     },
-    [activeSelection, includeNoteContext, isNoteLocked, note, sendPrompt, wideModalOpen]
+    [activeSelection, includeNoteContext, isNoteLocked, note, onToast, pendingImage, sendPrompt, wideModalOpen]
   )
 
   const handledRecipe = useRef(0)
@@ -2665,9 +2731,132 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     )
   }, [])
 
+  const [imageGenOpenSeq, setImageGenOpenSeq] = useState(0)
+
+  const handleGenerateImage = useCallback(
+    async (payload: AiImageGenSubmitPayload) => {
+      if (isNoteLocked) {
+        onToast('笔记已锁定，解锁后可使用 AI 生图', 'info')
+        return
+      }
+      if (!isConfigured) {
+        onOpenSettings()
+        return
+      }
+      const prompt = payload.prompt.trim()
+      if (!prompt) return
+
+      if (payload.mode === 'svg') {
+        const styleHints: Record<string, string> = {
+          auto: '',
+          illustration: '，现代极简扁平插画风格',
+          infographic: '，高颜值信息图解卡片风格',
+          photo: '，细腻光影层次海报风格',
+          '3d': '，等距立体卡片质感风格',
+          watercolor: '，柔和手绘水彩质感配色',
+          cyber: '，未来科技霓虹暗调风格'
+        }
+        const ratioViewBox: Record<string, string> = {
+          '1:1': '0 0 640 640',
+          '16:9': '0 0 880 495',
+          '9:16': '0 0 495 880',
+          '4:3': '0 0 800 600',
+          '3:4': '0 0 600 800'
+        }
+        const vb = ratioViewBox[payload.aspectRatio] || '0 0 840 480'
+        const svgInstruction = `${AI_PROMPTS_ZH['media.svg-diagram']}\n\n画布建议 viewBox="${vb}"${styleHints[payload.style] || ''}。\n画面主题：${prompt}`
+        await sendPrompt(svgInstruction, {
+          promptLabel: `生成 SVG 矢量图：${prompt.slice(0, 32)}${prompt.length > 32 ? '…' : ''}`,
+          capabilityId: 'media.svg-diagram',
+          taskKind: 'custom'
+        })
+        return
+      }
+
+      const now = Date.now()
+      const userMsgId = `u-${now}`
+      const assistantMsgId = `a-${now + 1}`
+      const targetModelLabel =
+        payload.model || aiConfig?.routing?.image?.model || sessionModel || aiConfig?.model || 'AI 生图'
+      const placeholder: UiMessage[] = [
+        ...messagesRef.current,
+        {
+          id: userMsgId,
+          role: 'user',
+          content: `AI 生图（${payload.aspectRatio}）：${prompt}`,
+          rawPrompt: prompt,
+          sourceNoteId: note?.id ?? null,
+          createdAt: now
+        },
+        {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: '',
+          streaming: true,
+          promptLabel: 'AI 生成图片',
+          rawPrompt: prompt,
+          taskKind: 'custom',
+          model: targetModelLabel,
+          sourceNoteId: note?.id ?? null,
+          createdAt: now + 1
+        }
+      ]
+      messagesRef.current = placeholder
+      setMessages(placeholder)
+      setStreamingReqId(`img-${now}`)
+      setInput('')
+
+      const res = await aiClient.generateImage({
+        prompt,
+        aspectRatio: payload.aspectRatio,
+        style: payload.style,
+        profileId: payload.profileId,
+        model: payload.model,
+        surface: 'panel'
+      })
+
+      setStreamingReqId(null)
+      const finished = messagesRef.current.map((m) => {
+        if (m.id !== assistantMsgId) return m
+        if (res.ok && res.markdown) {
+          return {
+            ...m,
+            content: res.markdown,
+            model: res.model || m.model,
+            elapsedMs: res.elapsedMs,
+            streaming: false,
+            error: false
+          }
+        }
+        return {
+          ...m,
+          content: res.error || '图片生成失败，请检查生图模型配置或改用「SVG 矢量插画」模式',
+          model: res.model || m.model,
+          elapsedMs: res.elapsedMs,
+          streaming: false,
+          error: true
+        }
+      })
+      messagesRef.current = finished
+      setMessages(finished)
+      void persistRef.current(finished)
+      if (res.ok) {
+        onToast(`已生成 ${res.images.length} 张图片并自动保存到本地附件`, 'success')
+      }
+    },
+    [aiConfig?.model, aiConfig?.routing?.image?.model, isConfigured, isNoteLocked, note?.id, onOpenSettings, onToast, sendPrompt, sessionModel]
+  )
+
   const slashCandidates = useMemo<SlashCandidateItem[]>(() => {
     const q = slashQuery.trim().toLowerCase()
-    const items: SlashCandidateItem[] = []
+    const items: SlashCandidateItem[] = [
+      {
+        id: 'draw-image',
+        label: 'AI 生图 / 画图',
+        hint: '打开生图面板（支持绘图模型与 SVG 矢量图）',
+        run: () => setImageGenOpenSeq((n) => n + 1)
+      }
+    ]
     if (referencedNotes.length >= 1) {
       items.push({
         id: 'compare-notes',
@@ -3077,6 +3266,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   onFocusEditor={onFocusEditor}
                   onSelectNote={onSelectNote}
                   onOpenHtmlAsOfflinePlugin={handleOpenHtmlAsOfflinePlugin}
+                  onCopySuccess={(msg) => onToast(msg, 'success')}
                   onExecuteActionPlan={handleExecuteActionPlan}
                   onUndoActionPlan={handleUndoActionPlan}
                   onDismissActionPlan={handleDismissActionPlan}
@@ -3136,6 +3326,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         onToggleVaultRag={() => setVaultRagEnabled((v) => !v)}
         onToggleAgentMode={() => setAgentModeEnabled((v) => !v)}
         onPickImage={() => imageInputRef.current?.click()}
+        onGenerateImage={(payload) => void handleGenerateImage(payload)}
+        imageGenOpenSeq={imageGenOpenSeq}
         slashMenuOpen={slashMenuOpen}
         slashCandidates={slashCandidates}
         slashHighlightIdx={slashHighlightIdx}

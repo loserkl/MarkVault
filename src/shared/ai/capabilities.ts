@@ -558,6 +558,71 @@ export const AI_CAPABILITIES: readonly AiCapability[] = [
     prompt: () => AI_PROMPTS_ZH['write.sql-gen'],
     confirm: 'apply'
   },
+  {
+    id: 'media.generate-image',
+    label: 'AI 生成图片',
+    shortLabel: 'AI 生图',
+    description: '调用绘图模型生成配图、插画或封面并自动保存到本地附件',
+    icon: 'image',
+    group: 'write',
+    surfaces: ['inline', 'slash', 'panel'],
+    input: 'free',
+    output: 'markdown',
+    tier: 'image',
+    prompt: (ctx) =>
+      ctx?.userInput
+        ? `请根据下方描述生成一张构图精致、细节清晰的图片：${ctx.userInput}`
+        : '请生成一张精致简洁的主题插画',
+    confirm: 'none'
+  },
+  {
+    id: 'media.svg-diagram',
+    label: 'SVG 矢量插画',
+    shortLabel: '矢量图',
+    description: '任意文本模型即可实时生成可预览、可导出的 SVG 矢量信息图',
+    icon: 'sparkles',
+    group: 'write',
+    surfaces: ['inline', 'slash', 'panel'],
+    input: 'free',
+    output: 'markdown',
+    tier: 'main',
+    prompt: (ctx) =>
+      ctx?.userInput
+        ? `${AI_PROMPTS_ZH['media.svg-diagram']}\n\n画面主题：${ctx.userInput}`
+        : AI_PROMPTS_ZH['media.svg-diagram'],
+    confirm: 'apply'
+  },
+  {
+    id: 'write.chart-svg',
+    label: '数据可视化图表',
+    shortLabel: '数据图表',
+    description: '把表格或数字一键绘制成高颜值矢量图表并支持导出 PNG',
+    icon: 'bar-chart',
+    group: 'write',
+    surfaces: ['inline', 'slash', 'panel'],
+    input: 'note',
+    output: 'markdown',
+    tier: 'main',
+    prompt: () => AI_PROMPTS_ZH['write.chart-svg'],
+    confirm: 'apply'
+  },
+  {
+    id: 'write.deep-research',
+    label: '知识库深度综述',
+    shortLabel: '深度综述',
+    description: '跨笔记检索整合、对比分析并找出知识盲点',
+    icon: 'book-open',
+    group: 'knowledge',
+    surfaces: ['panel', 'home'],
+    input: 'notes',
+    output: 'markdown',
+    tier: 'reasoning',
+    prompt: (ctx) =>
+      ctx?.userInput
+        ? `${AI_PROMPTS_ZH['write.deep-research']}\n\n研究主题：${ctx.userInput}`
+        : AI_PROMPTS_ZH['write.deep-research'],
+    confirm: 'none'
+  },
 
   // ==================== Knowledge Base ====================
   {
@@ -670,6 +735,20 @@ export const AI_CAPABILITIES: readonly AiCapability[] = [
         ? `${AI_PROMPTS_ZH['vision.ask']}\n\n用户问题：${ctx.userInput}`
         : AI_PROMPTS_ZH['vision.ask'],
     confirm: 'none'
+  },
+  {
+    id: 'vision.ocr-markdown',
+    label: '图片转 Markdown',
+    shortLabel: '图转文档',
+    description: '高保真识别截图中的文字、公式、代码与表格并输出 Markdown',
+    icon: 'scan-text',
+    group: 'plugin',
+    surfaces: ['vision', 'panel', 'plugin:builtin.screenshot', 'plugin:builtin.ocr-tool'],
+    input: 'image',
+    output: 'markdown',
+    tier: 'vision',
+    prompt: () => AI_PROMPTS_ZH['vision.ocr-markdown'],
+    confirm: 'apply'
   },
 
   // ==================== Plugin Capabilities ====================

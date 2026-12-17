@@ -80,6 +80,7 @@ interface AiMessageItemProps {
   onFocusEditor?: () => void
   onSelectNote?: (noteId: string, headingText?: string) => void
   onOpenHtmlAsOfflinePlugin: (html: string) => void
+  onCopySuccess?: (msg: string) => void
   onExecuteActionPlan: (msgId: string, plan: AiActionPlan) => Promise<void>
   onUndoActionPlan: (msgId: string, plan: AiActionPlan) => Promise<void>
   onDismissActionPlan: (msgId: string) => void
@@ -143,6 +144,7 @@ export const AiMessageItem: React.FC<AiMessageItemProps> = React.memo(
     onFocusEditor,
     onSelectNote,
     onOpenHtmlAsOfflinePlugin,
+    onCopySuccess,
     onExecuteActionPlan,
     onUndoActionPlan,
     onDismissActionPlan,
@@ -454,6 +456,7 @@ export const AiMessageItem: React.FC<AiMessageItemProps> = React.memo(
                 canInsert={canInsert}
                 onInsertCode={onInsertToNote}
                 onOpenHtmlAsOfflinePlugin={onOpenHtmlAsOfflinePlugin}
+                onCopySuccess={onCopySuccess}
               />
 
               {!msg.streaming && msg.citations && msg.citations.length > 0 && (

@@ -70,7 +70,9 @@ import {
 import { PluginIcon } from '../PluginIcon'
 import { useStickyChatScroll } from '../../hooks/useStickyChatScroll'
 import { AiScrollToBottomPill } from './AiScrollToBottomPill'
-import { AiHubChatComposer } from './AiHubChatComposer'
+import { AI_PROMPTS_ZH } from '@shared/ai/prompts'
+import { AiHubChatComposer, type AiHubPendingImage } from './AiHubChatComposer'
+import type { AiImageGenSubmitPayload } from './AiImageGenPopover'
 import { AiMarkdownRenderer } from './AiMarkdownRenderer'
 import { AiTokenCalculatorTab } from './AiTokenCalculatorTab'
 
@@ -125,6 +127,7 @@ const TIER_META: Array<{ tier: AiModelTier; label: string }> = [
   { tier: 'fast', label: '快速模型' },
   { tier: 'reasoning', label: '深度推理' },
   { tier: 'vision', label: '多模态识图' },
+  { tier: 'image', label: 'AI 生图' },
   { tier: 'embedding', label: '向量模型' }
 ]
 
@@ -198,6 +201,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
   const headerScrolledRef = useRef(false)
   const [isNewChatDraft, setIsNewChatDraft] = useState(false)
   const [chatInput, setChatInput] = useState('')
+  const [pendingHubImage, setPendingHubImage] = useState<AiHubPendingImage | null>(null)
   const [chatStreaming, setChatStreaming] = useState(false)
   const [chatError, setChatError] = useState<string | null>(null)
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null)
@@ -643,16 +647,38 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
 
   const waitingForConversation = !historyReady || savingChat || loadingConvDetail ||
     (selectedConv?.source === 'note' && selectedNoteRecord?.id !== selectedConv.sourceId)
+  const handlePickHubImage = useCallback(
+    (file: File) => {
+      if (!file.type.startsWith('image/')) {
+        onToast?.('请选择图片文件', 'info')
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setPendingHubImage({ dataUrl: reader.result, name: file.name || '剪贴板图片' })
+        }
+      }
+      reader.readAsDataURL(file)
+    },
+    [onToast]
+  )
+
   const handleSendChat = useCallback(
     async (overridePrompt?: string) => {
-      const text = (overridePrompt ?? chatInput).trim()
+      const rawText = (overridePrompt ?? chatInput).trim()
+      const attachedImg = overridePrompt ? null : pendingHubImage
+      const text = rawText || (attachedImg ? '请解读这张图片的内容与要点' : '')
       if (!text || waitingForConversation || stopChatRef.current) return
       if (!configured) {
         onOpenAiSettings()
         return
       }
 
-      if (!overridePrompt) setChatInput('')
+      if (!overridePrompt) {
+        setChatInput('')
+        setPendingHubImage(null)
+      }
       setChatError(null)
       setLastFailedPrompt(null)
 
@@ -735,27 +761,45 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       for (const turn of existingTurns.slice(-24)) {
         if (turn.content.trim()) messages.push({ role: turn.role, content: turn.content })
       }
-      messages.push({ role: 'user', content: text })
+      if (attachedImg) {
+        try {
+          const prepared = await aiClient.prepareVisionImagePart(attachedImg.dataUrl)
+          messages.push({
+            role: 'user',
+            content: [{ type: 'text', text }, prepared.part]
+          })
+        } catch (err) {
+          stopChatRef.current = null
+          setChatStreaming(false)
+          setSelectedTurns(existingTurns)
+          setChatError(err instanceof Error ? err.message : '图片处理失败')
+          return
+        }
+      } else {
+        messages.push({ role: 'user', content: text })
+      }
 
       let thinkingStartMs: number | null = null
       let computedThinkingMs: number | undefined
 
       handle = runAiStream({
         messages,
-        capability:
-          target?.source === 'plugin' && target.pluginId
+        capability: attachedImg
+          ? 'vision.ask'
+          : target?.source === 'plugin' && target.pluginId
             ? `plugin.ai:${target.pluginId}`
             : target?.source === 'builder'
               ? 'plugin.ai-builder'
               : 'chat',
+        tier: attachedImg ? 'vision' : undefined,
         surface:
           target?.source === 'plugin'
             ? 'ai-plugin-runner'
             : target?.source === 'builder'
               ? 'plugin-builder'
               : 'panel',
-        profileId: resolvedProfileId,
-        model: resolvedModel,
+        profileId: attachedImg ? undefined : resolvedProfileId,
+        model: attachedImg ? undefined : resolvedModel,
         reasoningEffort,
         handlers: {
           onReasoning: (_delta, fullReasoning) => {
@@ -819,12 +863,109 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       configured,
       aiConfig?.profiles,
       onOpenAiSettings,
+      pendingHubImage,
       persistConversationTurns,
       plugins,
       reasoningEffort,
       snapToBottom,
       sessionModel,
       sessionProfileId
+    ]
+  )
+
+  const handleGenerateHubImage = useCallback(
+    async (payload: AiImageGenSubmitPayload) => {
+      if (waitingForConversation || stopChatRef.current) return
+      if (!configured) {
+        onOpenAiSettings()
+        return
+      }
+      const prompt = payload.prompt.trim()
+      if (!prompt) return
+
+      if (payload.mode === 'svg') {
+        const ratioViewBox: Record<string, string> = {
+          '1:1': '0 0 640 640',
+          '16:9': '0 0 880 495',
+          '9:16': '0 0 495 880',
+          '4:3': '0 0 800 600',
+          '3:4': '0 0 600 800'
+        }
+        const vb = ratioViewBox[payload.aspectRatio] || '0 0 840 480'
+        setChatInput('')
+        await handleSendChat(
+          `${AI_PROMPTS_ZH['media.svg-diagram']}\n\n画布建议 viewBox="${vb}"。\n画面主题：${prompt}`
+        )
+        return
+      }
+
+      setChatInput('')
+      setChatError(null)
+      const target = selectedConvRef.current
+      const existingTurns = selectedTurnsRef.current
+      const now = Date.now()
+      const resolvedModel =
+        payload.model || aiConfig?.routing?.image?.model || sessionModel || aiConfig?.model || 'AI 生图'
+      const resolvedProfileId =
+        payload.profileId || aiConfig?.routing?.image?.profileId || sessionProfileId || aiConfig?.activeProfileId
+
+      const userTurn: AiPluginTurn = {
+        id: `u_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        content: `AI 生图（${payload.aspectRatio}）：${prompt}`,
+        createdAt: now
+      }
+      const assistantTurn: AiPluginTurn = {
+        id: `a_${now + 1}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'assistant',
+        content: '',
+        model: resolvedModel,
+        createdAt: now + 1
+      }
+      setSelectedTurns([...existingTurns, userTurn, assistantTurn])
+      setChatStreaming(true)
+      snapToBottom()
+
+      const res = await aiClient.generateImage({
+        prompt,
+        aspectRatio: payload.aspectRatio,
+        style: payload.style,
+        profileId: payload.profileId,
+        model: payload.model,
+        surface: 'hub'
+      })
+
+      setChatStreaming(false)
+      if (res.ok && res.markdown) {
+        const finalAssistant: AiPluginTurn = {
+          ...assistantTurn,
+          content: res.markdown,
+          model: res.model || resolvedModel,
+          elapsedMs: res.elapsedMs
+        }
+        const finalTurns = [...existingTurns, userTurn, finalAssistant]
+        setSelectedTurns(finalTurns)
+        void persistConversationTurns(target, finalTurns, prompt, res.model || resolvedModel, resolvedProfileId)
+        onToast?.(`已生成 ${res.images.length} 张图片并保存到本地附件`, 'success')
+      } else {
+        setSelectedTurns(existingTurns)
+        setChatError(res.error || '图片生成失败，请检查生图模型配置或改用「SVG 矢量插画」模式')
+      }
+    },
+    [
+      aiConfig?.activeProfileId,
+      aiConfig?.model,
+      aiConfig?.routing?.image?.model,
+      aiConfig?.routing?.image?.profileId,
+      configured,
+      handleSendChat,
+      onOpenAiSettings,
+      onToast,
+      persistConversationTurns,
+      sessionModel,
+      sessionProfileId,
+      snapToBottom,
+      waitingForConversation
     ]
   )
 
@@ -1359,6 +1500,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
                                   reasoning={t.reasoning}
                                   thinkingMs={t.thinkingMs}
                                   streaming={isLastAssistantStreaming}
+                                  onCopySuccess={(msg) => onToast?.(msg, 'success')}
                                 />
                               )}
                             </div>
@@ -1413,7 +1555,11 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
                 sessionProfileId={sessionProfileId}
                 sessionModel={sessionModel}
                 reasoningEffort={reasoningEffort}
+                pendingImage={pendingHubImage}
                 onChange={setChatInput}
+                onPickImage={handlePickHubImage}
+                onRemoveImage={() => setPendingHubImage(null)}
+                onGenerateImage={(payload) => void handleGenerateHubImage(payload)}
                 onSend={() => void handleSendChat()}
                 onStop={handleStopChat}
                 onReasoningEffortChange={setReasoningEffort}

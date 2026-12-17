@@ -155,7 +155,9 @@ const CATEGORY_OPTIONS: Array<{ value: PluginCategory; label: string }> = [
 const TIER_OPTIONS: Array<{ value: AiModelTier; label: string }> = [
   { value: 'main', label: '主力模型' },
   { value: 'fast', label: '快速模型' },
-  { value: 'reasoning', label: '深度推理' }
+  { value: 'reasoning', label: '深度推理' },
+  { value: 'vision', label: '多模态识图' },
+  { value: 'image', label: 'AI 生图' }
 ]
 
 function stripCodeFencesForChatDisplay(raw: string): string {

@@ -1,7 +1,7 @@
 import type { AiProviderPreset } from './types'
 import { getModelContextWindow } from './ai/tokens'
 
-export type AiModelCapability = 'reasoning' | 'vision' | 'fast' | 'long' | 'code' | 'local'
+export type AiModelCapability = 'reasoning' | 'vision' | 'image' | 'fast' | 'long' | 'code' | 'local'
 
 export interface AiRecommendedModel {
   id: string
@@ -23,6 +23,7 @@ export interface AiProviderPresetMeta {
 export const AI_MODEL_CAPABILITY_LABELS: Record<AiModelCapability, string> = {
   reasoning: '推理',
   vision: '视觉',
+  image: '生图',
   fast: '高速',
   long: '长文',
   code: '代码',
@@ -54,7 +55,9 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
       { id: 'gpt-4.1-mini', note: '高性价比 · 日常写作与快速响应', capabilities: ['vision', 'fast'], contextLabel: '1M' },
       { id: 'gpt-4o', note: '多模态均衡 · 识图与自然对话', capabilities: ['vision'], contextLabel: '128K' },
       { id: 'o4-mini', note: '轻量推理 · 数学与代码排查', capabilities: ['reasoning', 'vision', 'code'], contextLabel: '200K' },
-      { id: 'o3', note: '深度推理 · 复杂架构与逻辑推演', capabilities: ['reasoning', 'vision'], contextLabel: '200K' }
+      { id: 'o3', note: '深度推理 · 复杂架构与逻辑推演', capabilities: ['reasoning', 'vision'], contextLabel: '200K' },
+      { id: 'gpt-image-1', note: 'GPT Image 1 · 高清文字排版与写实生图', capabilities: ['image'] },
+      { id: 'dall-e-3', note: 'DALL·E 3 · 创意插画与海报生成', capabilities: ['image'] }
     ]
   },
   {
@@ -81,6 +84,7 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     recommendedModels: [
       { id: 'gemini-2.5-pro', note: '2.5 Pro · 顶级推理与百万长文', capabilities: ['reasoning', 'vision', 'long', 'code'], contextLabel: '1M' },
       { id: 'gemini-2.5-flash', note: '2.5 Flash · 极速全能多模态', capabilities: ['reasoning', 'vision', 'fast', 'long'], contextLabel: '1M' },
+      { id: 'gemini-2.5-flash-image', note: 'Nano Banana · 原生对话生图与局部编辑', capabilities: ['image', 'vision', 'fast'] },
       { id: 'gemini-2.5-flash-lite', note: 'Flash-Lite · 轻量秒回与摘要', capabilities: ['fast', 'long'], contextLabel: '1M' }
     ]
   },
@@ -111,7 +115,8 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
       { id: 'glm-4-plus', note: 'GLM-4-Plus · 中文精炼高质感', capabilities: ['long'], contextLabel: '128K' },
       { id: 'glm-4-flash', note: 'GLM-4-Flash · 免费极速日常主力', capabilities: ['fast', 'long'], contextLabel: '128K' },
       { id: 'glm-z1-air', note: 'GLM-Z1 · 高性价比深度推理', capabilities: ['reasoning'], contextLabel: '128K' },
-      { id: 'glm-4v-plus', note: 'GLM-4V · 截图理解与 OCR 提取', capabilities: ['vision'], contextLabel: '16K' }
+      { id: 'glm-4v-plus', note: 'GLM-4V · 截图理解与 OCR 提取', capabilities: ['vision'], contextLabel: '16K' },
+      { id: 'cogview-4', note: 'CogView-4 · 中文语义高精度绘图', capabilities: ['image'] }
     ]
   },
   {
@@ -140,7 +145,9 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
       { id: 'deepseek-ai/DeepSeek-R1', note: 'DeepSeek R1 · 满血推理思考链', capabilities: ['reasoning', 'code'], contextLabel: '64K' },
       { id: 'Qwen/Qwen3-235B-A22B', note: 'Qwen3-235B · 开源旗舰混合推理', capabilities: ['reasoning', 'code', 'long'], contextLabel: '128K' },
       { id: 'Qwen/Qwen3-32B', note: 'Qwen3-32B · 高性价比高速响应', capabilities: ['reasoning', 'fast'], contextLabel: '128K' },
-      { id: 'Qwen/Qwen2.5-VL-72B-Instruct', note: 'Qwen2.5-VL · 高精度视觉识图', capabilities: ['vision'], contextLabel: '32K' }
+      { id: 'Qwen/Qwen2.5-VL-72B-Instruct', note: 'Qwen2.5-VL · 高精度视觉识图', capabilities: ['vision'], contextLabel: '32K' },
+      { id: 'black-forest-labs/FLUX.1-schnell', note: 'FLUX.1 Schnell · 免费极速 AI 绘画', capabilities: ['image', 'fast'] },
+      { id: 'Kwai-Kolors/Kolors', note: '可图 Kolors · 中文创意插画生图', capabilities: ['image'] }
     ]
   },
   {
@@ -155,7 +162,8 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
       { id: 'google/gemini-2.5-pro', note: 'Gemini 2.5 Pro · 百万长文推理', capabilities: ['reasoning', 'vision', 'long'], contextLabel: '1M' },
       { id: 'openai/gpt-4.1', note: 'GPT-4.1 · 全面精准指令遵循', capabilities: ['vision', 'code', 'long'], contextLabel: '1M' },
       { id: 'deepseek/deepseek-r1', note: 'DeepSeek R1 · 复杂深度推演', capabilities: ['reasoning', 'code'], contextLabel: '64K' },
-      { id: 'deepseek/deepseek-chat-v3-0324', note: 'DeepSeek V3 · 极高性价比主力', capabilities: ['code'], contextLabel: '64K' }
+      { id: 'deepseek/deepseek-chat-v3-0324', note: 'DeepSeek V3 · 极高性价比主力', capabilities: ['code'], contextLabel: '64K' },
+      { id: 'google/gemini-2.5-flash-image-preview', note: 'Gemini Image · 对话原生生成配图', capabilities: ['image', 'vision'] }
     ]
   },
   {
@@ -182,7 +190,8 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     recommendedModels: [
       { id: 'grok-3', note: 'Grok 3 · 旗舰逻辑与犀利洞察', capabilities: ['code', 'long'], contextLabel: '128K' },
       { id: 'grok-3-mini', note: 'Grok 3 Mini · 高速推理思考', capabilities: ['reasoning', 'fast'], contextLabel: '128K' },
-      { id: 'grok-2-vision-1212', note: 'Grok 2 Vision · 图像理解', capabilities: ['vision'], contextLabel: '32K' }
+      { id: 'grok-2-vision-1212', note: 'Grok 2 Vision · 图像理解', capabilities: ['vision'], contextLabel: '32K' },
+      { id: 'grok-2-image', note: 'Grok 2 Image · 高质感创意绘图', capabilities: ['image'] }
     ]
   },
   {
@@ -254,6 +263,32 @@ export interface InferredModelMeta {
   note?: string
 }
 
+const DEDICATED_IMAGE_GEN_RE =
+  /(?:^|\/)(?:dall-e|gpt-image|imagen|flux(?:\.|[-_/])|kolors|cogview|sdxl|stable-diffusion|midjourney|ideogram|recraft|seedream|wanx|qwen-image|grok-2-image|aurora|playground-v|janus-pro|hunyuan-image|jimeng|kling-image)|(?:^|[-_/])(?:text-to-image|t2i)(?:$|[-_/])/i
+
+const CHAT_IMAGE_GEN_RE =
+  /(?:gemini-[^/\s]*image|image-generation|image-preview|nano-banana|gpt-4o-image|4o-image|sora[-_]?image|gpt-image-chat)/i
+
+/** True when model ID uses OpenAI-style `/images/generations` rather than `/chat/completions`. */
+export function isDedicatedImageGenModel(modelId: string): boolean {
+  const clean = (modelId || '').trim().toLowerCase()
+  if (!clean) return false
+  if (CHAT_IMAGE_GEN_RE.test(clean)) return false
+  return DEDICATED_IMAGE_GEN_RE.test(clean)
+}
+
+/** True when model ID generates images natively inside `/chat/completions` (e.g. Gemini Image / Nano Banana / GPT-4o-image). */
+export function isChatImageGenModel(modelId: string): boolean {
+  const clean = (modelId || '').trim().toLowerCase()
+  if (!clean) return false
+  return CHAT_IMAGE_GEN_RE.test(clean)
+}
+
+/** True when model ID supports generating images (either via `/images/generations` or multimodal chat). */
+export function isImageCapableModel(modelId: string): boolean {
+  return isDedicatedImageGenModel(modelId) || isChatImageGenModel(modelId)
+}
+
 /**
  * Infers concise capability tags and context badge for any model ID (curated or fetched dynamically).
  */
@@ -274,13 +309,16 @@ export function inferModelMeta(modelId: string, isLocal = false): InferredModelM
 
   const caps: AiModelCapability[] = []
   if (isLocal) caps.push('local')
+  if (isImageCapableModel(clean)) {
+    caps.push('image')
+  }
   if (/(?:reasoner|deepseek-r1|\br1\b|qwq|thinking|\bo1\b|\bo3\b|\bo4\b|glm-z1|grok-3-mini|qwen3|claude-3-7|claude-opus-4)/i.test(lower)) {
     caps.push('reasoning')
   }
   if (/(?:vision|-vl\b|4v|gpt-4o|gpt-4\.1|claude-(?:3|sonnet-4|opus-4)|gemini-|gemma3|gemma-3|llava|pixtral)/i.test(lower)) {
     caps.push('vision')
   }
-  if (/(?:flash|mini|haiku|turbo|lite|instant|8b|7b|groq)/i.test(lower)) {
+  if (/(?:flash|mini|haiku|turbo|lite|instant|8b|7b|groq|schnell)/i.test(lower)) {
     caps.push('fast')
   }
   if (/(?:coder|codestral|sonnet-4|opus-4|deepseek-v3|deepseek-chat|gpt-4\.1|kimi-k2)/i.test(lower)) {

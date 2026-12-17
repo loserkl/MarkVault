@@ -51,6 +51,7 @@ const SELECTION_CAP_IDS = [
   'write.to-checklist',
   'write.flowchart',
   'write.mindmap',
+  'write.chart-svg',
   'write.feynman',
   'write.code-explain',
   'write.critique',
@@ -65,6 +66,9 @@ const CURSOR_CAP_IDS = [
   'write.weekly-report',
   'write.flowchart',
   'write.mindmap',
+  'write.chart-svg',
+  'media.generate-image',
+  'media.svg-diagram',
   'write.critique',
   'write.brainstorm',
   'write.flashcards',
@@ -72,6 +76,14 @@ const CURSOR_CAP_IDS = [
   'write.email',
   'write.sql-gen'
 ]
+
+const INSERT_ONLY_CAPS = new Set([
+  'write.explain',
+  'write.flowchart',
+  'write.chart-svg',
+  'media.generate-image',
+  'media.svg-diagram'
+])
 
 export const InlineAiBar: React.FC<InlineAiBarProps> = ({
   open,
@@ -295,7 +307,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
   const handleAcceptOutput = useCallback(() => {
     if (!outputText.trim()) return
     const modeKind: 'replace' | 'insert' =
-      hasSelection && lastCapabilityId !== 'write.explain' && lastCapabilityId !== 'write.flowchart'
+      hasSelection && (!lastCapabilityId || !INSERT_ONLY_CAPS.has(lastCapabilityId))
         ? 'replace'
         : 'insert'
     const ok = onAccept(outputText.trim(), modeKind)
@@ -527,8 +539,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
             </div>
           ) : hasSelection &&
             status === 'preview' &&
-            lastCapabilityId !== 'write.explain' &&
-            lastCapabilityId !== 'write.flowchart' ? (
+            (!lastCapabilityId || !INSERT_ONLY_CAPS.has(lastCapabilityId)) ? (
             <div className="max-h-[240px] overflow-y-auto mv-thin-scroll">
               <AiDiffViewer
                 originalText={context.selectionText}
@@ -539,7 +550,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
           ) : (
             <div className="max-h-[260px] overflow-y-auto mv-thin-scroll rounded-lg border border-hairline bg-sidebar/40 px-3 py-2.5">
               {flowchartNodeCount !== null && (
-                <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-accent-soft text-accent text-caption font-medium">
+                <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-accent-soft text-accent text-caption font-medium">
                   <Workflow className="w-3 h-3" strokeWidth={1.75} />
                   <span>已生成流程图（{flowchartNodeCount} 步）</span>
                 </div>
@@ -582,7 +593,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
                     onClick={handleAcceptOutput}
                   >
                     <span>
-                      {hasSelection && lastCapabilityId !== 'write.explain' && lastCapabilityId !== 'write.flowchart'
+                      {hasSelection && (!lastCapabilityId || !INSERT_ONLY_CAPS.has(lastCapabilityId))
                         ? '接受并替换'
                         : '插入正文'}
                     </span>

@@ -29,7 +29,10 @@ import type {
   AiConversationRecord,
   AiConversationSummary,
   AiFetchModelsResult,
+  AiImageGenerationParams,
+  AiImageGenerationResult,
   AiIndexStatus,
+  AiLocalizeImageResult,
   AiModelOption,
   AiModelTier,
   AiProfileInput,
@@ -806,6 +809,10 @@ export const api = {
   undoAiActionPlan: (plan: AiActionPlan): Promise<AiActionPlan> =>
     ipcRenderer.invoke('ai:tool-undo', plan),
   abortAiChat: (requestId: string): Promise<boolean> => ipcRenderer.invoke('ai:abort', requestId),
+  generateAiImage: (params: AiImageGenerationParams): Promise<AiImageGenerationResult> =>
+    ipcRenderer.invoke('ai:generate-image', params),
+  localizeAiImage: (url: string): Promise<AiLocalizeImageResult> =>
+    ipcRenderer.invoke('ai:localize-image', url),
   listAiConversations: (options?: {
     noteId?: string | null
     query?: string

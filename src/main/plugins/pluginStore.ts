@@ -439,7 +439,7 @@ export function validateExternalManifest(
     if (systemPrompt.length > 12 * 1024 || promptTemplate.length > 12 * 1024) {
       throw new Error('AI 扩展提示词长度不能超过 12 KB')
     }
-    const validTiers = new Set(['main', 'fast', 'reasoning', 'vision', 'embedding'])
+    const validTiers = new Set(['main', 'fast', 'reasoning', 'vision', 'embedding', 'image'])
     const tier =
       typeof aiObj.tier === 'string' && validTiers.has(aiObj.tier)
         ? (aiObj.tier as NonNullable<PluginManifest['aiConfig']>['tier'])

@@ -40,6 +40,7 @@ const TIER_ROWS: Array<{
   { tier: 'fast', label: '快速模型', hint: '幽灵补全、精简/翻译、标题标签建议、提醒解析兜底' },
   { tier: 'reasoning', label: '深度推理', hint: '方案评审、SQL 优化、日志根因诊断' },
   { tier: 'vision', label: '多模态识图', hint: '截图问 AI、OCR 原图识别、正文图片提取表格' },
+  { tier: 'image', label: 'AI 生图', hint: '配图创作、封面生成、Agent 自动配图（支持 DALL·E / GPT Image / Gemini Image / FLUX 等）' },
   { tier: 'embedding', label: '向量模型', hint: '语义知识库切块向量化与相关笔记推荐' }
 ]
 

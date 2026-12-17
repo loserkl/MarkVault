@@ -3335,7 +3335,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     const pinned = aiSavedModels.includes(modelId)
                                     const rec = recById.get(modelId)
                                     const primaryCap = rec?.capabilities.find(
-                                      (c) => c === 'reasoning' || c === 'vision' || c === 'fast'
+                                      (c) => c === 'image' || c === 'reasoning' || c === 'vision' || c === 'fast'
                                     )
                                     return (
                                       <div
