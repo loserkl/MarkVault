@@ -168,8 +168,8 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
                     ? 'var(--mv-text-primary)'
                     : isHovered
                       ? lightText
-                        ? '#ffffff'
-                        : '#0f172a'
+                        ? 'rgba(255, 255, 255, 0.96)'
+                        : 'var(--mv-find-match-active-text)'
                       : 'var(--mv-bg-window)'
                 }}
                 className={`absolute border transition-opacity overflow-hidden ${
@@ -180,7 +180,7 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
                   <div
                     className={`px-1.5 py-1 pointer-events-none leading-tight ${
                       lightText
-                        ? 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]'
+                        ? 'text-hud-text drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]'
                         : 'text-slate-900'
                     }`}
                   >
@@ -214,7 +214,7 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
                           <div
                             className={`px-1 py-0.5 text-micro truncate font-medium ${
                               subLightText
-                                ? 'text-white/95 drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)]'
+                                ? 'text-hud-text/95 drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)]'
                                 : 'text-slate-900/90'
                             }`}
                           >
