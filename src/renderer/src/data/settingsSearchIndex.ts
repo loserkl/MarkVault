@@ -104,8 +104,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'appearance',
     tabLabel: '外观',
     sectionTitle: '界面主题',
-    label: '更多深色主题（午夜蓝 / 松林绿 / 赤陶 / 墨金）',
-    aliases: ['午夜蓝', '松林绿', '赤陶', '墨金', '深色系', 'midnight', 'pine', 'ember', 'inkGold'],
+    label: '更多深色主题（午夜蓝 / 松林绿 / 曜黑 / 墨金）',
+    aliases: ['午夜蓝', '松林绿', '曜黑', '炭黑', '黑陶', '赤陶', '墨金', '深色系', 'midnight', 'pine', 'ember', 'obsidian', 'inkGold'],
     expandKey: 'moreDarkThemes',
     controlSelector: '[data-theme-group="dark"] button'
   },

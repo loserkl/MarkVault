@@ -443,27 +443,51 @@
 }
 
 :root[data-theme="ember"] {
-  --mv-bg-shell: #191310;
-  --mv-bg-window: #2c221f;
-  --mv-bg-sidebar: #211916;
-  --mv-bg-list: #281e1b;
-  --mv-bg-elevated: #372a25;
-  --mv-bg-chrome: #2e241f;
-  --mv-bg-popover: #3b2d27;
-  --mv-bg-home: #251c18;
-  --mv-bg-hud: #422f27;
-  --mv-text-primary: #f7eee8;
-  --mv-text-secondary: #e3cabe;
-  --mv-text-tertiary: #c3a99c;
-  --mv-fill-ice: #f2b78f;
-  --mv-fill-accent-hover: #ffccaa;
-  --mv-separator: rgb(244 207 186 / 11%);
-  --mv-separator-strong: rgb(244 207 186 / 20%);
-  --mv-btn-ink: #f2b78f;
-  --mv-btn-ink-hover: #ffccaa;
-  --mv-code-card-bg: #211916;
-  --mv-code-card-header-bg: #342621;
-  --mv-code-card-gutter-bg: #281e1b;
+  --mv-bg-shell: #0c0c0c;
+  --mv-bg-window: #181818;
+  --mv-bg-sidebar: #0f0f0f;
+  --mv-bg-list: #141414;
+  --mv-bg-elevated: #212121;
+  --mv-bg-elevated-hover: #292929;
+  --mv-bg-chrome: #121212;
+  --mv-bg-canvas: #141414;
+  --mv-bg-popover: #242424;
+  --mv-bg-home: #181818;
+  --mv-bg-hud: #262626;
+  --mv-bg-subtle: rgb(255 255 255 / 4.5%);
+  --mv-bg-subtle-hover: rgb(255 255 255 / 8.5%);
+  --mv-text-primary: #e2e2e2;
+  --mv-text-secondary: #b4b4b4;
+  --mv-text-tertiary: #929292;
+  --mv-text-on-accent: #0f0f0f;
+  --mv-text-on-ink: #0f0f0f;
+  --mv-fill-ice: #4ea8ff;
+  --mv-fill-accent-hover: #70baff;
+  --mv-hairline: rgb(255 255 255 / 6%);
+  --mv-separator: rgb(255 255 255 / 9%);
+  --mv-separator-strong: rgb(255 255 255 / 16%);
+  --mv-btn-ink: #4ea8ff;
+  --mv-btn-ink-hover: #70baff;
+  --mv-brand-bg: linear-gradient(160deg, #2b2b2b, #1a1a1a 85%);
+  --mv-brand-text: #e2e2e2;
+  --mv-brand-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), 0 1px 3px rgb(0 0 0 / 45%);
+  --mv-surface-sheen: none;
+  --mv-ambient-hero: none;
+  --mv-spotlight-fill: radial-gradient(closest-side, rgb(255 255 255 / 4.5%), transparent 74%);
+  --mv-shadow-control: 0 1px 2px rgb(0 0 0 / 32%);
+  --mv-shadow-card: 0 1px 2px rgb(0 0 0 / 28%);
+  --mv-shadow-card-hover: 0 6px 18px -6px rgb(0 0 0 / 48%);
+  --mv-shadow-popover: 0 14px 36px -8px rgb(0 0 0 / 68%);
+  --mv-shadow-modal: 0 24px 64px -12px rgb(0 0 0 / 78%);
+  --mv-shadow-floating-bar: 0 10px 28px -6px rgb(0 0 0 / 62%);
+  --mv-cm-active-line: rgb(255 255 255 / 3%);
+  --mv-cm-code: #e4c69e;
+  --mv-cm-code-bg: rgb(255 255 255 / 6%);
+  --mv-code-card-bg: #121212;
+  --mv-code-card-header-bg: #1c1c1c;
+  --mv-code-card-gutter-bg: #151515;
+  --mv-code-card-border: rgb(255 255 255 / 8%);
+  --mv-code-card-shadow: none;
 }
 
 :root[data-theme="celadon"] {

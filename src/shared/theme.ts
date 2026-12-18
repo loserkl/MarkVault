@@ -34,7 +34,7 @@ export const THEME_PALETTES = {
     label: '藤紫', scheme: 'light', window: '#fcf9ff', sidebar: '#efe8f7', text: '#34263f', accent: '#6e488a'
   },
   ember: {
-    label: '赤陶', scheme: 'dark', window: '#2c221f', sidebar: '#211916', text: '#f7eee8', accent: '#f2b78f'
+    label: '曜黑', scheme: 'dark', window: '#181818', sidebar: '#0f0f0f', text: '#e2e2e2', accent: '#4ea8ff'
   },
   celadon: {
     label: '青瓷', scheme: 'light', window: '#f7faf6', sidebar: '#e7eee7', text: '#22392f', accent: '#286351'

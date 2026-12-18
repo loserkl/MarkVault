@@ -47,6 +47,7 @@ describe('Settings static search index & section anchors', () => {
     expect(searchSettingsIndex('同步日志')[0]?.expandKey).toBe('advancedSync')
     expect(searchSettingsIndex('暖纸')[0]?.expandKey).toBe('moreLightThemes')
     expect(searchSettingsIndex('松林绿')[0]?.expandKey).toBe('moreDarkThemes')
+    expect(searchSettingsIndex('曜黑')[0]?.expandKey).toBe('moreDarkThemes')
   })
 
   it('handles empty, whitespace, and unmatched queries cleanly and caps results', () => {

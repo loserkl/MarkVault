@@ -78,6 +78,12 @@ describe('workspace themes', () => {
     expect(getNativeThemeSource('pine')).toBe('dark')
     expect(getNativeThemeSource('lavender')).toBe('light')
     expect(getNativeThemeSource('ember')).toBe('dark')
+    expect(THEME_PALETTES.ember).toMatchObject({
+      label: '曜黑',
+      scheme: 'dark',
+      window: '#181818',
+      sidebar: '#0f0f0f'
+    })
     expect(getNativeThemeSource('celadon')).toBe('light')
     expect(getNativeThemeSource('inkGold')).toBe('dark')
     expect(normalizeThemeMode('roseQuartz')).toBe('lavender')
