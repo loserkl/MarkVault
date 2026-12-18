@@ -1561,82 +1561,94 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
         <div className="w-full space-y-2">
           {/* Multi-tab strip */}
           <div className="flex items-center gap-2 min-w-0">
-            <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-0.5">
-            {tabs.map((t) => {
-              const isCurrent = t.id === activeTab.id
-              const isRenaming = renamingTabId === t.id
-              return (
-                <div
-                  key={t.id}
-                  role="tab"
-                  aria-selected={isCurrent}
-                  onClick={() => setActiveTabId(t.id)}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault()
-                      closeTab(t.id)
-                    }
-                  }}
-                  onDoubleClick={() => {
-                    setRenamingTabId(t.id)
-                    setRenameTabText(t.name)
-                  }}
-                  title="双击重命名，中键关闭标签"
-                  className={`h-7 px-2 rounded-md border text-caption inline-flex items-center gap-1.5 cursor-pointer shrink-0 max-w-[180px] transition-colors duration-[var(--mv-dur-fast)] ${
-                    isCurrent
-                      ? 'border-accent/40 bg-window text-primary shadow-card font-medium'
-                      : 'border-transparent bg-subtle/60 text-secondary hover:text-primary hover:bg-subtle-hover/60'
-                  }`}
-                >
-                  <span className={`px-1 rounded-sm font-mono text-caption font-semibold ${methodBadgeClass(t.method)}`}>
-                    {t.method}
-                  </span>
-                  {isRenaming ? (
-                    <input
-                      type="text"
-                      autoFocus
-                      value={renameTabText}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setRenameTabText(e.target.value)}
-                      onBlur={() => {
-                        const clean = renameTabText.trim()
-                        if (clean) setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: clean } : x)))
-                        setRenamingTabId(null)
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                        if (e.key === 'Enter') {
+            <div className="flex-1 min-w-0 flex items-center gap-1">
+              <div
+                role="tablist"
+                aria-label="请求页签"
+                onWheel={(e) => {
+                  if (e.currentTarget.scrollWidth <= e.currentTarget.clientWidth) return
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.currentTarget.scrollLeft += e.deltaY
+                  }
+                }}
+                className="min-w-0 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-0.5"
+              >
+                {tabs.map((t) => {
+                  const isCurrent = t.id === activeTab.id
+                  const isRenaming = renamingTabId === t.id
+                  return (
+                    <div
+                      key={t.id}
+                      role="tab"
+                      aria-selected={isCurrent}
+                      onClick={() => setActiveTabId(t.id)}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
                           e.preventDefault()
-                          const clean = renameTabText.trim()
-                          if (clean) setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: clean } : x)))
-                          setRenamingTabId(null)
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setRenamingTabId(null)
+                          closeTab(t.id)
                         }
                       }}
-                      className="w-24 bg-subtle px-1 rounded-sm text-caption text-primary focus:outline-none"
-                    />
-                  ) : (
-                    <span className="truncate">{t.name}</span>
-                  )}
-                  <IconButton
-                    size="xs"
-                    label="关闭请求标签"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      closeTab(t.id)
-                    }}
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </IconButton>
-                </div>
-              )
-            })}
-            <IconButton size="xs" label="新建请求标签" onClick={addNewTab}>
-              <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-            </IconButton>
+                      onDoubleClick={() => {
+                        setRenamingTabId(t.id)
+                        setRenameTabText(t.name)
+                      }}
+                      title="双击重命名，中键关闭标签"
+                      className={`h-7 px-2 rounded-md border text-caption inline-flex items-center gap-1.5 cursor-pointer shrink-0 max-w-[180px] transition-colors duration-[var(--mv-dur-fast)] ${
+                        isCurrent
+                          ? 'border-accent/40 bg-window text-primary shadow-card font-medium'
+                          : 'border-transparent bg-subtle/60 text-secondary hover:text-primary hover:bg-subtle-hover/60'
+                      }`}
+                    >
+                      <span className={`px-1 rounded-sm font-mono text-caption font-semibold ${methodBadgeClass(t.method)}`}>
+                        {t.method}
+                      </span>
+                      {isRenaming ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={renameTabText}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => setRenameTabText(e.target.value)}
+                          onBlur={() => {
+                            const clean = renameTabText.trim()
+                            if (clean) setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: clean } : x)))
+                            setRenamingTabId(null)
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              const clean = renameTabText.trim()
+                              if (clean) setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: clean } : x)))
+                              setRenamingTabId(null)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              setRenamingTabId(null)
+                            }
+                          }}
+                          className="w-24 bg-subtle px-1 rounded-sm text-caption text-primary focus:outline-none"
+                        />
+                      ) : (
+                        <span className="truncate">{t.name}</span>
+                      )}
+                      <IconButton
+                        size="xs"
+                        label="关闭请求标签"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          closeTab(t.id)
+                        }}
+                      >
+                        <X className="w-3 h-3" strokeWidth={2} />
+                      </IconButton>
+                    </div>
+                  )
+                })}
+              </div>
+              <IconButton size="xs" label="新建请求标签" className="shrink-0" onClick={addNewTab}>
+                <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+              </IconButton>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">

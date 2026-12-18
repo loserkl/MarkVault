@@ -1589,95 +1589,103 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Multi-Tab Workbench Strip */}
         <div className="shrink-0 min-h-[38px] px-3 border-b border-separator/70 bg-list/70 dark:bg-sidebar/60 flex items-center gap-1.5">
-          <div
-            role="tablist"
-            aria-label="JSON 页签"
-            className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-1.5"
-          >
-            {tabs.map((tab, idx) => {
-              const isActive = tab.id === activeTab.id
-              const isRenaming = renamingTab?.id === tab.id
-              const status = tabStatusById.get(tab.id) ?? 'empty'
-              return (
-                <div
-                  key={tab.id}
-                  ref={isActive ? activeTabBtnRef : null}
-                  role="tab"
-                  tabIndex={0}
-                  aria-selected={isActive}
-                  onClick={() => handleSelectTab(tab.id)}
-                  onDoubleClick={() => setRenamingTab({ id: tab.id, draft: tab.title })}
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault()
-                      handleCloseTab(tab.id)
-                    }
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    setTabCtxMenu({ tab, index: idx, point: { x: e.clientX, y: e.clientY } })
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.target !== e.currentTarget) return
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      handleSelectTab(tab.id)
-                    }
-                  }}
-                  title={`${tab.title}（双击重命名，右键更多操作）`}
-                  className={`group shrink-0 max-w-[190px] h-7 pl-2.5 pr-1.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    isActive
-                      ? 'bg-window dark:bg-elevated border-separator/90 text-primary shadow-card font-medium'
-                      : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      status === 'valid'
-                        ? 'bg-success'
-                        : status === 'error'
-                          ? 'bg-danger'
-                          : 'bg-tertiary/50'
-                    }`}
-                  />
-                  {isRenaming ? (
-                    <input
-                      autoFocus
-                      type="text"
-                      value={renamingTab.draft}
-                      onClick={(e) => e.stopPropagation()}
-                      onDoubleClick={(e) => e.stopPropagation()}
-                      onChange={(e) =>
-                        setRenamingTab((prev) =>
-                          prev ? { ...prev, draft: e.target.value } : null
-                        )
+          <div className="min-w-0 flex-1 flex items-center gap-1">
+            <div
+              role="tablist"
+              aria-label="JSON 页签"
+              onWheel={(e) => {
+                if (e.currentTarget.scrollWidth <= e.currentTarget.clientWidth) return
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                  e.currentTarget.scrollLeft += e.deltaY
+                }
+              }}
+              className="min-w-0 flex items-center gap-1 overflow-x-auto mv-thin-scroll py-1.5"
+            >
+              {tabs.map((tab, idx) => {
+                const isActive = tab.id === activeTab.id
+                const isRenaming = renamingTab?.id === tab.id
+                const status = tabStatusById.get(tab.id) ?? 'empty'
+                return (
+                  <div
+                    key={tab.id}
+                    ref={isActive ? activeTabBtnRef : null}
+                    role="tab"
+                    tabIndex={0}
+                    aria-selected={isActive}
+                    onClick={() => handleSelectTab(tab.id)}
+                    onDoubleClick={() => setRenamingTab({ id: tab.id, draft: tab.title })}
+                    onMouseDown={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault()
+                        handleCloseTab(tab.id)
                       }
-                      onBlur={commitRenameTab}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          commitRenameTab()
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setRenamingTab(null)
-                        }
-                      }}
-                      className="w-24 h-6 px-1.5 rounded-sm bg-window border border-accent text-footnote text-primary focus:outline-none select-text"
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      setTabCtxMenu({ tab, index: idx, point: { x: e.clientX, y: e.clientY } })
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        handleSelectTab(tab.id)
+                      }
+                    }}
+                    title={`${tab.title}（双击重命名，右键更多操作）`}
+                    className={`group shrink-0 max-w-[190px] h-7 pl-2.5 pr-1.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-window dark:bg-elevated border-separator/90 text-primary shadow-card font-medium'
+                        : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        status === 'valid'
+                          ? 'bg-success'
+                          : status === 'error'
+                            ? 'bg-danger'
+                            : 'bg-tertiary/50'
+                      }`}
                     />
-                  ) : (
-                    <span className="truncate text-footnote">{tab.title}</span>
-                  )}
+                    {isRenaming ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={renamingTab.draft}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          setRenamingTab((prev) =>
+                            prev ? { ...prev, draft: e.target.value } : null
+                          )
+                        }
+                        onBlur={commitRenameTab}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            commitRenameTab()
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setRenamingTab(null)
+                          }
+                        }}
+                        className="w-24 h-6 px-1.5 rounded-sm bg-window border border-accent text-footnote text-primary focus:outline-none select-text"
+                      />
+                    ) : (
+                      <span className="truncate text-footnote">{tab.title}</span>
+                    )}
 
-                  {(tabs.length > 1 || tab.rawText.trim().length > 0) && !isRenaming && (
-                    <TabCloseButton label={tabs.length > 1 ? `关闭页签 ${tab.title}` : '重置当前页签'} active={isActive} onClick={(event) => { event.stopPropagation(); handleCloseTab(tab.id) }} />
-                  )}
-                </div>
-              )
-            })}
+                    {(tabs.length > 1 || tab.rawText.trim().length > 0) && !isRenaming && (
+                      <TabCloseButton label={tabs.length > 1 ? `关闭页签 ${tab.title}` : '重置当前页签'} active={isActive} onClick={(event) => { event.stopPropagation(); handleCloseTab(tab.id) }} />
+                    )}
+                  </div>
+                )
+              })}
+            </div>
 
             <Button variant="plain" size="sm"
               type="button"
