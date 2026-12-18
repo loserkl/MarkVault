@@ -153,6 +153,14 @@ interface SettingsModalProps {
 
 const COMPACT_SUGGEST_BYTES = 300 * 1024 * 1024
 
+function formatIpcError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  return raw
+    .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+    .replace(/^Error:\s*/i, '')
+    .trim()
+}
+
 const DEFAULT_INTERVAL_OPTIONS = [
   { value: '15', label: '15 分钟' },
   { value: '30', label: '30 分钟' },
@@ -451,10 +459,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )
         }
       } catch (err) {
-        const msg = (err instanceof Error ? err.message : String(err))
-          .replace(/^Error invoking remote method '[^']+':\s*/i, '')
-          .replace(/^Error:\s*/i, '')
-          .trim()
+        const msg = formatIpcError(err)
         onToast(msg || '更新开机自启动失败', 'error')
       } finally {
         setAutoLaunchSaving(false)
@@ -867,7 +872,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         'success'
       )
     } catch (err) {
-      onToast(`切换离线模式失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`切换离线模式失败：${formatIpcError(err)}`, 'error')
     } finally {
       setTogglingOffline(false)
     }
@@ -879,7 +884,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNetworkAudit(next)
       onToast('已清空本次会话网络日志', 'success')
     } catch (err) {
-      onToast(`清空失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`清空失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -935,7 +940,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onToast(`检查更新失败：${res.error}`, 'error')
       }
     } catch (err) {
-      onToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`检查更新失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -950,7 +955,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onToast(`更新失败：${res.error}`, 'error')
       }
     } catch (err) {
-      onToast(`更新失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`更新失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -958,7 +963,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       await window.api.restartToApplyUpdate()
     } catch (err) {
-      onToast(`重启失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`重启失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -974,7 +979,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       await window.api.rollbackHotUpdate()
     } catch (err) {
-      onToast(`回退失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`回退失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -984,7 +989,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const saved = await window.api.setUpdatePrefs({ autoCheckEnabled: enabled })
       setUpdatePrefs(saved)
     } catch (err) {
-      onToast(`保存更新设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`保存更新设置失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -1020,7 +1025,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onToast('已保存作者更新链接', 'success')
       }
     } catch (err) {
-      onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`保存失败：${formatIpcError(err)}`, 'error')
     } finally {
       setSavingFeedUrl(false)
     }
@@ -1043,7 +1048,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNotifPrefs(saved)
     } catch (err) {
       setNotifPrefs(prev)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = formatIpcError(err)
       setNotifSaveError(`保存失败：${msg}`)
       onToast(`保存通知设置失败：${msg}`, 'error')
     }
@@ -1073,7 +1078,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setGitCfg((cur) => (cur ? { ...cur, ...patch } : updated))
     } catch (err) {
       setGitCfg(prev)
-      onToast(`保存设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`保存设置失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -1094,7 +1099,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setGitCfg({ ...gitCfg, branch: res.branches[0] })
       }
     } catch (err) {
-      setTestResult({ ok: false, msg: err instanceof Error ? err.message : String(err) })
+      setTestResult({ ok: false, msg: formatIpcError(err) })
     } finally {
       setTesting(false)
     }
@@ -1125,7 +1130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setClearToken(false)
       onToast('同步设置已保存', 'success')
     } catch (err) {
-      onToast(`保存同步设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`保存同步设置失败：${formatIpcError(err)}`, 'error')
     } finally {
       setSavingGit(false)
     }
@@ -1233,7 +1238,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         await onStatsRefresh()
       }
     } catch (err) {
-      onToast(`恢复失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`恢复失败：${formatIpcError(err)}`, 'error')
     } finally {
       setMaintaining(false)
     }
@@ -1244,7 +1249,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const updated = await window.api.setTheme(theme)
       onAppConfigUpdated(updated)
     } catch (error) {
-      onToast(`切换主题失败：${error instanceof Error ? error.message : String(error)}`, 'error')
+      onToast(`切换主题失败：${formatIpcError(error)}`, 'error')
     }
   }
 
@@ -1255,7 +1260,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onAppConfigUpdated(updated)
     } catch (err) {
       setDeviceName(appConfig.deviceName)
-      onToast(`更新设备名称失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`更新设备名称失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -1299,7 +1304,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (prof) loadProfileIntoDraft(updated, prof)
       onToast(`已将「${prof?.name || updated.model}」设为当前默认模型`, 'success')
     } catch (err) {
-      onToast(`切换默认档案失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`切换默认档案失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -1320,7 +1325,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (nextProf) loadProfileIntoDraft(updated, nextProf)
       onToast(`已删除模型档案「${profile.name}」`, 'info')
     } catch (err) {
-      onToast(`删除档案失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`删除档案失败：${formatIpcError(err)}`, 'error')
     }
   }
 
@@ -1446,7 +1451,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         msg: res.message
       })
     } catch (err) {
-      setAiTestResult({ ok: false, msg: err instanceof Error ? err.message : String(err) })
+      setAiTestResult({ ok: false, msg: formatIpcError(err) })
     } finally {
       setTestingAi(false)
     }
@@ -1485,7 +1490,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       onToast(isNew ? '已新增并启用 AI 模型档案' : '已保存模型档案设置', 'success')
     } catch (err) {
-      onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      onToast(`保存失败：${formatIpcError(err)}`, 'error')
     } finally {
       setSavingAi(false)
     }

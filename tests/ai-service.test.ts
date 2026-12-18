@@ -17,7 +17,13 @@ import {
   testAiConnection,
   validateAiBaseUrl
 } from '../src/main/core/aiService'
-import { ConfigStore, type SecretCryptoAdapter } from '../src/main/core/configStore'
+import {
+  captureExecutableIdentity,
+  ConfigStore,
+  describeUnavailableSecretStorage,
+  isExecutableReplacedOnDisk,
+  type SecretCryptoAdapter
+} from '../src/main/core/configStore'
 
 const tmpDirs: string[] = []
 
@@ -324,5 +330,70 @@ describe('AI Service: SSE Streaming Parser, URL Validation & Encrypted Key Stora
     })
     expect(badModel.ok).toBe(false)
     expect(badModel.message).toContain('All credentials for model foo')
+  })
+
+  it('detects executable replacement on disk and surfaces actionable secret-storage diagnostics', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-crypto-diag-'))
+    tmpDirs.push(dir)
+
+    const binPath = path.join(dir, 'MarkVault')
+    fs.writeFileSync(binPath, 'v1')
+    const initial = captureExecutableIdentity(binPath)
+    expect(initial).not.toBeNull()
+    expect(isExecutableReplacedOnDisk(initial)).toBe(false)
+
+    // Replace binary atomically with a new inode (simulating reinstall while running)
+    const nextPath = path.join(dir, 'MarkVault.new')
+    fs.writeFileSync(nextPath, 'v2-longer')
+    fs.renameSync(nextPath, binPath)
+    expect(isExecutableReplacedOnDisk(initial)).toBe(true)
+
+    const replacedHint = describeUnavailableSecretStorage({
+      platform: 'darwin',
+      executableReplaced: true
+    })
+    expect(replacedHint).toContain('覆盖更新')
+    expect(replacedHint).toContain('重新打开 MarkVault')
+
+    const unavailableWithReason: SecretCryptoAdapter = {
+      isAvailable: () => false,
+      encrypt: () => {
+        throw new Error('unavailable')
+      },
+      decrypt: () => {
+        throw new Error('unavailable')
+      },
+      getUnavailableReason: () => replacedHint
+    }
+    const store = new ConfigStore(dir, unavailableWithReason)
+    expect(() =>
+      store.upsertAiProfile({
+        name: 'Test Profile',
+        provider: 'custom',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-test',
+        apiKey: 'test-only-key'
+      })
+    ).toThrow(/系统安全存储不可用，无法安全保存 AI API Key（.*覆盖更新.*）/)
+
+    const throwingEncrypt: SecretCryptoAdapter = {
+      isAvailable: () => true,
+      encrypt: () => {
+        throw new Error('Keychain access denied')
+      },
+      decrypt: () => '',
+      getUnavailableReason: () =>
+        describeUnavailableSecretStorage({ platform: 'darwin', executableReplaced: false })
+    }
+    const store2 = new ConfigStore(dir, throwingEncrypt)
+    expect(() =>
+      store2.upsertAiProfile({
+        name: 'Test Profile 2',
+        provider: 'custom',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-test',
+        apiKey: 'test-only-key'
+      })
+    ).toThrow(/系统安全存储不可用，无法安全保存 AI API Key（.*钥匙串访问.*）/)
   })
 })

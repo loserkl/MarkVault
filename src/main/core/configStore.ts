@@ -76,10 +76,64 @@ function normalizeHistoryRetention(
   }
 }
 
+export interface ExecutableIdentity {
+  path: string
+  dev: number
+  ino: number
+  mtimeMs: number
+}
+
+export function captureExecutableIdentity(execPath: string): ExecutableIdentity | null {
+  try {
+    const stat = fs.statSync(execPath)
+    return { path: execPath, dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs }
+  } catch {
+    return null
+  }
+}
+
+export function isExecutableReplacedOnDisk(initial: ExecutableIdentity | null): boolean {
+  if (!initial) return false
+  try {
+    const current = fs.statSync(initial.path)
+    return (
+      current.dev !== initial.dev ||
+      current.ino !== initial.ino ||
+      current.mtimeMs !== initial.mtimeMs
+    )
+  } catch {
+    return true
+  }
+}
+
+export function describeUnavailableSecretStorage(opts: {
+  platform: NodeJS.Platform
+  executableReplaced?: boolean
+  linuxBackend?: string
+}): string {
+  if (opts.platform === 'darwin') {
+    if (opts.executableReplaced) {
+      return '检测到 MarkVault 在运行期间已被覆盖更新，当前进程无法通过 macOS 钥匙串签名校验，请完全退出并重新打开 MarkVault 后再试'
+    }
+    return '请完全退出并重启 MarkVault，或在系统「钥匙串访问」中解锁登录钥匙串并允许 MarkVault 访问'
+  }
+  if (opts.platform === 'linux') {
+    if (opts.linuxBackend === 'basic_text') {
+      return '未检测到可用的系统密钥环（Secret Service / KWallet）'
+    }
+    return '请确认系统密钥环已解锁后重试'
+  }
+  if (opts.platform === 'win32') {
+    return 'Windows 安全存储（DPAPI）当前不可用，请重启应用后重试'
+  }
+  return '请重启应用后重试'
+}
+
 export interface SecretCryptoAdapter {
   isAvailable(): boolean
   encrypt(plainText: string): string // returns base64
   decrypt(cipherBase64: string): string
+  getUnavailableReason?: () => string | null
 }
 
 const unavailableCryptoAdapter: SecretCryptoAdapter = {
@@ -408,6 +462,28 @@ export class ConfigStore {
     }
   }
 
+  private encryptSecret(plainText: string, targetLabel: string): string {
+    if (!this.crypto.isAvailable()) {
+      const reason = this.crypto.getUnavailableReason?.()?.trim()
+      throw new Error(
+        reason
+          ? `系统安全存储不可用，无法安全保存${targetLabel}（${reason}）`
+          : `系统安全存储不可用，无法安全保存${targetLabel}`
+      )
+    }
+    try {
+      return this.crypto.encrypt(plainText)
+    } catch (err) {
+      const reason = this.crypto.getUnavailableReason?.()?.trim()
+      const detail = err instanceof Error ? err.message : String(err)
+      throw new Error(
+        reason
+          ? `系统安全存储不可用，无法安全保存${targetLabel}（${reason}）`
+          : `系统安全存储加密失败，无法安全保存${targetLabel}：${detail}`
+      )
+    }
+  }
+
   private load(): { config: PersistedAppConfig; migrated: boolean } {
     const defaults: PersistedAppConfig = {
       currentVaultPath: null,
@@ -678,10 +754,7 @@ export class ConfigStore {
       let encryptedPassword = prev.encryptedPassword
       let passwordEncryptedWithOs = prev.passwordEncryptedWithOs
       if (typeof input.password === 'string' && input.password.length > 0) {
-        if (!this.crypto.isAvailable()) {
-          throw new Error('系统安全存储不可用，无法安全保存网页密码')
-        }
-        encryptedPassword = this.crypto.encrypt(input.password)
+        encryptedPassword = this.encryptSecret(input.password, '网页密码')
         passwordEncryptedWithOs = true
       }
       const next: PersistedWebToolCredential = {
@@ -706,16 +779,14 @@ export class ConfigStore {
     if (!input.password || input.password.length === 0) {
       throw new Error('请输入登录密码')
     }
-    if (!this.crypto.isAvailable()) {
-      throw new Error('系统安全存储不可用，无法安全保存网页密码')
-    }
+    const encryptedPassword = this.encryptSecret(input.password, '网页密码')
     const created: PersistedWebToolCredential = {
       id: `wcred-${crypto.randomUUID().slice(0, 12)}`,
       pluginId,
       origin,
       label,
       username,
-      encryptedPassword: this.crypto.encrypt(input.password),
+      encryptedPassword,
       passwordEncryptedWithOs: true,
       autoFill: input.autoFill !== false,
       updatedAt: now
@@ -1234,8 +1305,7 @@ export class ConfigStore {
       next.encryptedApiKey = undefined
       next.keyEncryptedWithOs = false
     } else if (patch.apiKey !== undefined && patch.apiKey.trim().length > 0) {
-      if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
-      next.encryptedApiKey = this.crypto.encrypt(patch.apiKey.trim())
+      next.encryptedApiKey = this.encryptSecret(patch.apiKey.trim(), ' AI API Key')
       next.keyEncryptedWithOs = true
     } else if (originChanged) {
       next.encryptedApiKey = undefined
@@ -1296,8 +1366,7 @@ export class ConfigStore {
         next.encryptedApiKey = undefined
         next.keyEncryptedWithOs = false
       } else if (input.apiKey !== undefined && input.apiKey.trim().length > 0) {
-        if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
-        next.encryptedApiKey = this.crypto.encrypt(input.apiKey.trim())
+        next.encryptedApiKey = this.encryptSecret(input.apiKey.trim(), ' AI API Key')
         next.keyEncryptedWithOs = true
       } else if (originChanged) {
         next.encryptedApiKey = undefined
@@ -1317,8 +1386,7 @@ export class ConfigStore {
     let encryptedApiKey: string | undefined
     let keyEncryptedWithOs = false
     if (input.apiKey && input.apiKey.trim().length > 0) {
-      if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
-      encryptedApiKey = this.crypto.encrypt(input.apiKey.trim())
+      encryptedApiKey = this.encryptSecret(input.apiKey.trim(), ' AI API Key')
       keyEncryptedWithOs = true
     }
 
@@ -1463,8 +1531,7 @@ export class ConfigStore {
       updated.encryptedToken = undefined
       updated.tokenEncryptedWithOs = false
     } else if (patch.token !== undefined && patch.token.length > 0) {
-      if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法保存 Git 令牌')
-      updated.encryptedToken = this.crypto.encrypt(patch.token)
+      updated.encryptedToken = this.encryptSecret(patch.token, ' Git 令牌')
       updated.tokenEncryptedWithOs = true
     }
 

@@ -137,7 +137,13 @@ import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
 import { FOLDER_SEARCH_PLUGIN_ID, DISK_ANALYZER_PLUGIN_ID, WIFI_PASSWORD_PLUGIN_ID } from '../shared/workbenchPlugins'
 import type { DiskDeleteMode, DiskOpenItemMode } from '../shared/diskAnalyzer'
-import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import {
+  captureExecutableIdentity,
+  ConfigStore,
+  describeUnavailableSecretStorage,
+  isExecutableReplacedOnDisk,
+  type SecretCryptoAdapter
+} from './core/configStore'
 import { buildLoginItemSettingsPayload, shouldStartWindowHidden } from './core/autoLaunch'
 import {
   assertValidVaultTargetPath,
@@ -685,6 +691,8 @@ function requestRendererFlush(timeoutMs = 1500): Promise<RendererFlushResult> {
 }
 
 function createOsCryptoAdapter(): SecretCryptoAdapter {
+  const startupExecIdentity =
+    process.platform === 'darwin' ? captureExecutableIdentity(process.execPath) : null
   return {
     isAvailable: () => {
       try {
@@ -696,7 +704,23 @@ function createOsCryptoAdapter(): SecretCryptoAdapter {
     },
     encrypt: (plainText: string) => safeStorage.encryptString(plainText).toString('base64'),
     decrypt: (cipherBase64: string) =>
-      safeStorage.decryptString(Buffer.from(cipherBase64, 'base64'))
+      safeStorage.decryptString(Buffer.from(cipherBase64, 'base64')),
+    getUnavailableReason: () => {
+      let linuxBackend: string | undefined
+      if (process.platform === 'linux') {
+        try {
+          linuxBackend = safeStorage.getSelectedStorageBackend()
+        } catch {
+          linuxBackend = undefined
+        }
+      }
+      return describeUnavailableSecretStorage({
+        platform: process.platform,
+        executableReplaced:
+          process.platform === 'darwin' && isExecutableReplacedOnDisk(startupExecIdentity),
+        linuxBackend
+      })
+    }
   }
 }
 
