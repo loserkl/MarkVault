@@ -1163,7 +1163,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           <div className="mv-library-header shrink-0">
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
-                {selection.type === 'tree' ? '文件目录' : title}
+                {title}
                 <span className="mv-list-count"> {displayedNotes.length}</span>
               </h2>
               <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
@@ -1333,9 +1333,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   title="暂无笔记"
                   description="新建笔记或创建文件夹来组织知识"
                   actions={
-                    <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
-                      新建笔记
-                    </Button>
+                    <>
+                      <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
+                        新建笔记
+                      </Button>
+                      <Button size="sm" onClick={onOpenTemplates}>
+                        从模板创建
+                      </Button>
+                    </>
                   }
                 />
               ) : (
@@ -1448,11 +1453,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   : '暂无笔记'}
                 actions={filterText.trim() ? (
                   <Button size="sm" onClick={onOpenGlobalSearch}>全库搜索 <Kbd keys={shortcut('search')} /></Button>
-                ) : selection.type === 'all' && effectiveQuickFilter === 'all' ? (
-                  <>
-                    <Button variant="primary" size="sm" onClick={() => onCreateNote()}>新建笔记</Button>
-                    <Button size="sm" onClick={onOpenTemplates}>从模板创建</Button>
-                  </>
                 ) : undefined}
               />
             ) : (

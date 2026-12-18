@@ -997,8 +997,8 @@ export const HomeDashboard = memo(function HomeDashboard({
                     </div>
                   )}
                 </div>
-                <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'all' })}>
-                  全部笔记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                <Button variant="link" size="sm" className="h-7 px-1.5 -mr-1.5 gap-1" onClick={() => onNavigate({ type: 'tree' })}>
+                  文件目录 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
                 </Button>
               </div>
 

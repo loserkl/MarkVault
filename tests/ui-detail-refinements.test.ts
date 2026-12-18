@@ -12,7 +12,7 @@ describe('UI detail refinements (6 priority controls)', () => {
 
     // Standalone header text actions raise hit height to h-7 (28px) while preserving variant="link"
     expect(pluginBoard).toMatch(/variant="link"[\s\S]{0,80}className="mv-home-plugin-center h-7\b/)
-    expect(home).toMatch(/variant="link"[\s\S]{0,80}className="h-7[^"]*"[\s\S]{0,80}全部笔记/)
+    expect(home).toMatch(/variant="link"[\s\S]{0,80}className="h-7[^"]*"[\s\S]{0,80}文件目录/)
     expect(home).toMatch(/variant="link"[\s\S]{0,120}className="h-7[^"]*"[\s\S]{0,220}新建提醒/)
 
     // Reminders section renders only ONE "新建提醒" action (in section header, never duplicated in empty state)

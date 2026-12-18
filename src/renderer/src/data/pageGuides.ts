@@ -77,9 +77,6 @@ export const EDITOR_GUIDES = {
 }
 
 export const LIBRARY_GUIDES = {
-  all: guide('library.all', '全部笔记',
-    ['右键与批量整理', '右键笔记可复制为真实文件、置顶、移动或设提醒；按住 ⌘/Ctrl 或 Shift 可多选批量操作。', ['[data-note-id]', '.mv-library-list']],
-    ['快捷操作', '拖动笔记可移动到目录，双击条目直接聚焦正文编辑，外部文件拖入即可导入。', ['[data-note-id]', '.mv-library-title']]),
   tree: guide('library.tree', '文件目录',
     ['右键目录管理', '右键文件夹可新建子目录、重命名或定向导入；顶部按钮可一键折叠或展开全部目录。', ['[aria-label="新建文件夹"]', '.mv-library-title']],
     ['拖拽移动与导入', '拖动笔记即可更换目录，把外部文件或文件夹拖到目录上会按层级直接导入。', '.mv-library-list']),

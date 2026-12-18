@@ -150,10 +150,10 @@ async function runElectron() {
 
   async function ensureNoteListVisible() {
     await evalJs(() => {
-      for (const id of ['home', 'library.all', 'library.tree', 'editor.empty']) {
+      for (const id of ['home', 'library.tree', 'editor.empty']) {
         localStorage.setItem(`mv:pageGuideSeen:${id}`, '1')
       }
-      document.querySelector('[aria-label="全部笔记"]')?.click()
+      document.querySelector('[aria-label="文件目录"]')?.click()
     })
     await delay(250)
   }
@@ -231,7 +231,7 @@ async function runElectron() {
   if (phase === 'write_rich') {
     const st = readState()
     const created = await evalJs(async () => {
-      for (const id of ['home', 'library.all', 'library.tree', 'editor.empty']) {
+      for (const id of ['home', 'library.tree', 'editor.empty']) {
         localStorage.setItem(`mv:pageGuideSeen:${id}`, '1')
       }
       const noteA = await window.api.createNote({ title: '写作保存笔记 A', contentMd: '写作初始段落。\n' })

@@ -26,7 +26,7 @@ describe('resolvePostImportNav', () => {
   })
 
   it('routes non-tree views to tree view when importing into a specific target folder', () => {
-    expect(resolvePostImportNav({ type: 'all' }, 'folder-xiaoxiong', true)).toEqual({ type: 'tree' })
+    expect(resolvePostImportNav({ type: 'favorites' }, 'folder-xiaoxiong', true)).toEqual({ type: 'tree' })
     expect(
       resolvePostImportNav({ type: 'folder', folderId: 'folder-other' }, 'folder-xiaoxiong', true)
     ).toEqual({ type: 'tree' })
@@ -37,7 +37,7 @@ describe('resolvePostImportNav', () => {
     expect(resolvePostImportNav({ type: 'trash' }, undefined, true)).toEqual({ type: 'tree' })
     expect(resolvePostImportNav({ type: 'conflicts' }, undefined, true)).toEqual({ type: 'tree' })
     expect(resolvePostImportNav({ type: 'tree' }, undefined, true)).toBeNull()
-    expect(resolvePostImportNav({ type: 'all' }, undefined, true)).toBeNull()
+    expect(resolvePostImportNav({ type: 'favorites' }, undefined, true)).toBeNull()
   })
 })
 
@@ -61,7 +61,7 @@ describe('resolveTargetFolderId', () => {
       )
     ).toBe('folder-a')
     expect(
-      resolveTargetFolderId({ type: 'all' }, { folderId: 'folder-b', isDeleted: false })
+      resolveTargetFolderId({ type: 'tag', tagId: 'tag-1' }, { folderId: 'folder-b', isDeleted: false })
     ).toBeNull()
     expect(
       resolveTargetFolderId({ type: 'favorites' }, { folderId: 'folder-b', isDeleted: false })

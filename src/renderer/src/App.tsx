@@ -658,7 +658,7 @@ export default function App() {
       setStartupHydratedVault(vaultPath)
       return
     }
-    if (selection.type !== 'tree' && selection.type !== 'all') {
+    if (selection.type !== 'tree') {
       setStartupHydratedVault(vaultPath)
       return
     }
@@ -1542,7 +1542,7 @@ export default function App() {
     const removed = [] as typeof deleted
     for (const tag of deleted) if (await window.api.deleteTag(tag.id)) removed.push(tag)
     const selected = selectionRef.current
-    if (selected.type === 'tag' && removed.some((tag) => tag.id === selected.tagId)) setSelection({ type: 'all' })
+    if (selected.type === 'tag' && removed.some((tag) => tag.id === selected.tagId)) setSelection({ type: 'tree' })
     await refreshListsRef.current()
     await handleVaultReloaded()
     if (removed.length) showUndo(removed.length === 1 ? '已删除标签' : `已删除 ${removed.length} 个标签`, async () => {
@@ -3835,7 +3835,7 @@ export default function App() {
             const fresh = await window.api.getAppConfig()
             setAppConfig(fresh)
             setActiveNote(null)
-            setSelection({ type: 'all' })
+            setSelection({ type: 'tree' })
           }}
         />
         {helpGuide}

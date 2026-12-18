@@ -3,7 +3,6 @@ import type { Folder, Note, NoteSummary, Tag, VaultStats } from '@shared/types'
 
 export type NavSelection =
   | { type: 'tree' }
-  | { type: 'all' }
   | { type: 'favorites' }
   | { type: 'conflicts' }
   | { type: 'trash' }
@@ -37,7 +36,7 @@ export function resolvePostImportNav(
  * `newNoteLocation` is set to "current folder":
  * - Single-folder view: that folder
  * - File Directory tree view: the active non-deleted note's folder (if any)
- * - Other views (All Notes, Favorites, Tags, Trash): root (`null`)
+ * - Other views (Favorites, Tags, Conflicts, Trash): root (`null`)
  */
 export function resolveTargetFolderId(
   selection: NavSelection,
@@ -78,14 +77,14 @@ export function useVault(vaultPath: string | null) {
   const [notesLoading, setNotesLoading] = useState(true)
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [stats, setStats] = useState<VaultStats | null>(null)
-  const [selection, setSelection] = useState<NavSelection>({ type: 'all' })
+  const [selection, setSelection] = useState<NavSelection>({ type: 'tree' })
   const [filterText, setFilterText] = useState('')
   const [debouncedFilter, setDebouncedFilter] = useState('')
   const [loadedScope, setLoadedScope] = useState<{
     key: string
     selection: NavSelection
     filter: string
-  }>({ key: '', selection: { type: 'all' }, filter: '' })
+  }>({ key: '', selection: { type: 'tree' }, filter: '' })
   const [sortBy, setSortByState] = useState<NoteSortBy>('updated_at')
   const [sortDir, setSortDirState] = useState<NoteSortDir>('desc')
 
@@ -224,7 +223,7 @@ export function useVault(vaultPath: string | null) {
       listSeqRef.current++
       metaSeqRef.current++
       loadedScopeKeyRef.current = ''
-      setLoadedScope({ key: '', selection: { type: 'all' }, filter: '' })
+      setLoadedScope({ key: '', selection: { type: 'tree' }, filter: '' })
       setNotesLoading(true)
       setFolders([])
       setTags([])
@@ -243,8 +242,7 @@ export function useVault(vaultPath: string | null) {
   }, [vaultPath, refreshNotesList])
 
   const activeListTitle = useMemo(() => {
-    if (selection.type === 'tree') return '目录'
-    if (selection.type === 'all') return '全部笔记'
+    if (selection.type === 'tree') return '文件目录'
     if (selection.type === 'favorites') return '收藏夹'
     if (selection.type === 'conflicts') return '冲突副本'
     if (selection.type === 'trash') return '废纸篓'
@@ -254,7 +252,7 @@ export function useVault(vaultPath: string | null) {
     if (selection.type === 'tag') {
       return `#${tags.find((t) => t.id === selection.tagId)?.name || '标签'}`
     }
-    return '全部笔记'
+    return '文件目录'
   }, [selection, folders, tags])
 
   const isScopePending = Boolean(vaultPath && loadedScope.key !== currentScopeKey)

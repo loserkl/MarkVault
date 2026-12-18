@@ -968,7 +968,6 @@ async function runElectronChild() {
   await evalMain(() => {
     for (const id of [
       'home',
-      'library.all',
       'library.tree',
       'editor.empty',
       'plugin.builtin.clipboard-history',
@@ -1256,8 +1255,8 @@ async function runElectronChild() {
       }
     })
 
-    // Switch to All Notes view
-    await evalMain(() => document.querySelector('[aria-label="全部笔记"]')?.click())
+    // Switch to File Directory view
+    await evalMain(() => document.querySelector('[aria-label="文件目录"]')?.click())
     await delay(250)
 
     const openNoteById = async (noteId, expectedTitle) => {
