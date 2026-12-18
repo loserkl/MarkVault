@@ -1559,12 +1559,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <MenuItem
                 icon={<Upload size={16} strokeWidth={1.75} />}
                 label="导入文件"
-                onSelect={() => onImportFiles(folderCtxMenu.folder.id)}
+                onSelect={() => {
+                  expandFolder(folderCtxMenu.folder.id)
+                  onImportFiles(folderCtxMenu.folder.id)
+                }}
               />
               <MenuItem
                 icon={<FolderInput size={16} strokeWidth={1.75} />}
                 label="导入文件夹"
-                onSelect={() => onImportFolder(folderCtxMenu.folder.id)}
+                onSelect={() => {
+                  expandFolder(folderCtxMenu.folder.id)
+                  onImportFolder(folderCtxMenu.folder.id)
+                }}
               />
               <MenuSeparator />
               <MenuItem

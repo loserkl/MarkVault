@@ -87,7 +87,7 @@ import type { SettingsTab } from './components/SettingsModal'
 import { NoteLockPasswordModal, type NoteLockModalMode } from './components/NoteLockModals'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { NoteTemplate } from './data/templates'
-import { useVault, type NavSelection } from './hooks/useVault'
+import { resolvePostImportNav, useVault, type NavSelection } from './hooks/useVault'
 import { useNoteAutosave } from './hooks/useNoteAutosave'
 import { useSyncStatus } from './hooks/useSyncStatus'
 import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
@@ -1194,20 +1194,22 @@ export default function App() {
   const handleImportResult = useCallback(
     async (res: ImportResult | null, targetFolderId?: string) => {
       if (!res || (res.importedNotes.length === 0 && res.importedFolders === 0)) return
-      if (targetFolderId) {
-        handleSelectNav({ type: 'folder', folderId: targetFolderId })
-      } else if (
-        res.importedNotes.length > 0 &&
-        (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts')
-      ) {
-        setSelection({ type: 'tree' })
+      const nextNav = resolvePostImportNav(
+        selectionRef.current,
+        targetFolderId,
+        res.importedNotes.length > 0
+      )
+      if (nextNav) {
+        handleSelectNav(nextNav)
+      } else if (targetFolderId && selectionRef.current.type === 'tree') {
+        setFilterText('')
       }
       await refreshVaultLists()
       if (res.importedNotes.length > 0) {
         await selectNote(res.importedNotes[0].id)
       }
     },
-    [handleSelectNav, refreshVaultLists, selectNote, setSelection]
+    [handleSelectNav, refreshVaultLists, selectNote, setFilterText]
   )
 
   const handleImportAny = useCallback(async (targetFolderId?: string) => {

@@ -10,6 +10,28 @@ export type NavSelection =
   | { type: 'folder'; folderId: string }
   | { type: 'tag'; tagId: string }
 
+/**
+ * Decide whether sidebar navigation should change after an import completes.
+ * Returns `null` when the user should stay in their current view (in particular,
+ * importing into a folder from the File Directory tree MUST stay in `tree` view
+ * instead of jumping out to a flat folder/all-notes list).
+ */
+export function resolvePostImportNav(
+  current: NavSelection,
+  targetFolderId: string | undefined,
+  hasImportedNotes: boolean
+): NavSelection | null {
+  if (targetFolderId) {
+    if (current.type === 'tree') return null
+    if (current.type === 'folder' && current.folderId === targetFolderId) return null
+    return { type: 'tree' }
+  }
+  if (hasImportedNotes && (current.type === 'trash' || current.type === 'conflicts')) {
+    return { type: 'tree' }
+  }
+  return null
+}
+
 export type NoteSortBy = 'updated_at' | 'created_at' | 'title'
 export type NoteSortDir = 'asc' | 'desc'
 
