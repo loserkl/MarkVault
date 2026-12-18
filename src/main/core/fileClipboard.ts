@@ -130,22 +130,81 @@ async function removeExpiredCopies(): Promise<void> {
   }
 }
 
-export async function copyFileToClipboard(fileName: string, writeFile: (filePath: string) => void): Promise<void> {
+export interface StagedClipboardFile {
+  fileName: string
+  writeFile: (filePath: string) => void
+}
+
+function trimToUtf8Bytes(input: string, maxBytes: number): string {
+  if (Buffer.byteLength(input, 'utf8') <= maxBytes) return input
+  let out = ''
+  let bytes = 0
+  for (const ch of input) {
+    const chBytes = Buffer.byteLength(ch, 'utf8')
+    if (bytes + chBytes > maxBytes) break
+    out += ch
+    bytes += chBytes
+  }
+  return out.replace(/[. ]+$/, '') || 'note'
+}
+
+/**
+ * Build collision-free, cross-platform safe `.md` filenames (case-insensitive deduplication
+ * for APFS/NTFS, strips duplicate `.md` suffix, clamps UTF-8 bytes under the 255-byte limit).
+ */
+export function buildUniqueMarkdownFileNames(
+  titles: readonly string[],
+  sanitize: (raw: string, fallback?: string) => string
+): string[] {
+  const used = new Set<string>()
+  const names: string[] = []
+  for (const rawTitle of titles) {
+    const trimmed = (rawTitle ?? '').trim()
+    const withoutExt = trimmed.replace(/\.md$/i, '').trim()
+    const safeTitle = sanitize(withoutExt || trimmed, '无标题笔记')
+    const baseName = trimToUtf8Bytes(safeTitle, 230)
+    let candidate = `${baseName}.md`
+    let suffix = 2
+    while (used.has(candidate.toLowerCase())) {
+      candidate = `${baseName}-${suffix++}.md`
+    }
+    used.add(candidate.toLowerCase())
+    names.push(candidate)
+  }
+  return names
+}
+
+export async function copyFilesToClipboard(entries: readonly StagedClipboardFile[]): Promise<void> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') {
     throw new Error('当前系统不支持复制文件')
+  }
+  if (entries.length === 0) {
+    throw new Error('没有可复制的文件')
   }
 
   fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 })
   const directory = fs.mkdtempSync(path.join(stagingRoot, 'copy-'))
-  const filePath = path.join(directory, fileName)
+  const filePaths: string[] = []
   try {
-    writeFile(filePath)
-    await copyFilePathsToClipboard([filePath])
+    for (const entry of entries) {
+      const safeName = path.basename(entry.fileName)
+      if (!safeName || safeName !== entry.fileName || safeName === '.' || safeName === '..') {
+        throw new Error('文件名无效')
+      }
+      const filePath = path.join(directory, safeName)
+      entry.writeFile(filePath)
+      filePaths.push(filePath)
+    }
+    await copyFilePathsToClipboard(filePaths)
   } catch (error) {
     await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => undefined)
     throw error
   }
 
-  // The pasteboard holds a file reference, so keep the current copy even after MarkVault closes.
+  // The pasteboard holds file references, so keep the current copy even after MarkVault closes.
   void removeExpiredCopies().catch(() => undefined)
+}
+
+export async function copyFileToClipboard(fileName: string, writeFile: (filePath: string) => void): Promise<void> {
+  await copyFilesToClipboard([{ fileName, writeFile }])
 }

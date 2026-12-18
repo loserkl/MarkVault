@@ -485,7 +485,7 @@ function OperationGuide({ isMac, onSelectTab, onOpenCreatePlugin, onOpenSettings
       <GuideSection icon={<Clipboard size={16} strokeWidth={1.75} />} title="整理、分享和恢复笔记">
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>在侧栏用文件夹和标签整理笔记，正文输入 <code>[[</code> 可链接到其他笔记。</li>
-          <li>右键侧栏笔记、顶部标签页或首页的笔记卡片，选择「复制文件」。然后在访达或文件资源管理器里粘贴 Markdown 文件。</li>
+          <li>右键单篇笔记、多选后的笔记列表、文件夹、顶部标签页或首页笔记卡片，选择「复制 MD 文件」，即可直接粘贴到微信、飞书、访达或文件资源管理器发给别人。</li>
           <li>误删的笔记可到废纸篓恢复，改错的正文可通过「历史版本」对比并恢复。</li>
         </ol>
       </GuideSection>

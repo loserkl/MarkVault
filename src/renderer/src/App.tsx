@@ -1507,15 +1507,49 @@ export default function App() {
     (note: NoteSummary) => void handleCopyWikiLink(note.title),
     [handleCopyWikiLink]
   )
+  const formatCopyFileError = (error: unknown) =>
+    (error instanceof Error ? error.message : String(error)).replace(
+      /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,
+      ''
+    )
   const handleCopyNoteFile = useCallback(async (id: string) => {
     if (!(await flushPendingSave())) return
     try {
       await window.api.copyNoteFile(id)
-      toast({ kind: 'success', message: 'Markdown 文件已复制到剪贴板' })
+      toast({ kind: 'success', message: 'MD 文件已复制到剪贴板，可直接粘贴发送' })
     } catch (error) {
-      const detail = (error instanceof Error ? error.message : String(error))
-        .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
-      toast({ kind: 'error', message: `复制文件失败：${detail}` })
+      toast({ kind: 'error', message: `复制文件失败：${formatCopyFileError(error)}` })
+    }
+  }, [flushPendingSave, toast])
+  const handleCopyNoteFiles = useCallback(async (ids: string[]) => {
+    if (!ids.length) return
+    if (!(await flushPendingSave())) return
+    try {
+      const res = await window.api.copyNoteFiles(ids)
+      toast({
+        kind: 'success',
+        message:
+          res.count === 1
+            ? 'MD 文件已复制到剪贴板，可直接粘贴发送'
+            : `已复制 ${res.count} 个 MD 文件，可直接粘贴发送`
+      })
+    } catch (error) {
+      toast({ kind: 'error', message: `复制文件失败：${formatCopyFileError(error)}` })
+    }
+  }, [flushPendingSave, toast])
+  const handleCopyFolderFiles = useCallback(async (folderId: string) => {
+    if (!(await flushPendingSave())) return
+    try {
+      const res = await window.api.copyFolderFiles(folderId)
+      toast({
+        kind: 'success',
+        message:
+          res.count === 1
+            ? 'MD 文件已复制到剪贴板，可直接粘贴发送'
+            : `已复制 ${res.count} 个 MD 文件，可直接粘贴发送`
+      })
+    } catch (error) {
+      toast({ kind: 'error', message: `复制文件失败：${formatCopyFileError(error)}` })
     }
   }, [flushPendingSave, toast])
   const handleSelectTagFromEditor = useCallback(
@@ -3858,6 +3892,8 @@ export default function App() {
           onToggleLock={handleToggleLockCb}
           onDuplicateNote={handleDuplicateNote}
           onCopyNoteFile={handleCopyNoteFile}
+          onCopyNoteFiles={handleCopyNoteFiles}
+          onCopyFolderFiles={handleCopyFolderFiles}
           onCopyWikiLink={handleCopyWikiLinkFromSidebar}
           onSaveAsTemplate={handleSaveAsTemplate}
           onMoveNoteToFolder={handleMoveNoteToFolder}
@@ -4002,6 +4038,7 @@ export default function App() {
           onDeleteNote={handleDeleteNoteWithUndo}
           onSelectTag={handleSelectTagFromEditor}
           onCopyWikiLink={handleCopyWikiLinkCb}
+          onCopyNoteFile={handleCopyNoteFile}
           tabsBar={noteTabsBar}
           onAddTag={handleAddTagFromEditorCb}
           onRemoveTag={handleRemoveTagFromEditorCb}

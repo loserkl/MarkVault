@@ -38,7 +38,7 @@ export function buildNoteMenu(
     ],
     [
       { label: '复制双链', glyph: Link2, run: context.copyLink },
-      { label: '复制文件', glyph: ClipboardCopy, run: context.copyFile },
+      { label: '复制 MD 文件', glyph: ClipboardCopy, run: context.copyFile },
       { label: '创建副本', glyph: Copy, run: context.duplicate },
       { label: '存为模板', glyph: BookmarkPlus, run: context.saveTemplate }
     ],

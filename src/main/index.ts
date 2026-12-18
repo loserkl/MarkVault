@@ -179,7 +179,11 @@ import {
   removeVaultRecoveryDraft,
   saveVaultRecoveryDraft
 } from './core/recoveryDrafts'
-import { copyFilePathsToClipboard, copyFileToClipboard } from './core/fileClipboard'
+import {
+  buildUniqueMarkdownFileNames,
+  copyFilePathsToClipboard,
+  copyFilesToClipboard
+} from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
 import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
@@ -5733,24 +5737,70 @@ function registerIpcHandlers(): void {
     })
   )
 
+  const copyNotesAsMarkdownFiles = async (
+    rawNoteIds: readonly string[],
+    emptyError = '没有可复制的笔记'
+  ): Promise<{ count: number; fileNames: string[] }> => {
+    const uniqueIds = [...new Set(rawNoteIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
+    if (uniqueIds.length === 0) throw new Error(emptyError)
+
+    const initialDb = requireDb()
+    const { exportNoteToMarkdownFile } = await loadConverter()
+    const db = requireSameDb(initialDb)
+
+    const notes: Array<{ id: string; title: string }> = []
+    for (const id of uniqueIds) {
+      if (!lockSessionUnlocked && db.getNoteLockFlag(id)) {
+        throw new Error(uniqueIds.length > 1 ? '所选笔记包含已加锁笔记，请先解锁后再复制' : '此笔记已加锁，请先解锁')
+      }
+      const note = db.getNote(id)
+      if (note && !note.isDeleted) {
+        notes.push({ id: note.id, title: note.title })
+      }
+    }
+    if (notes.length === 0) throw new Error(uniqueIds.length > 1 ? emptyError : '笔记不存在')
+
+    const fileNames = buildUniqueMarkdownFileNames(
+      notes.map((n) => n.title),
+      sanitizeFileName
+    )
+    await copyFilesToClipboard(
+      notes.map((note, index) => ({
+        fileName: fileNames[index],
+        writeFile: (filePath) =>
+          exportNoteToMarkdownFile(db, note.id, filePath, { includeAssets: false, inlineAssets: true })
+      }))
+    )
+    return { count: notes.length, fileNames }
+  }
+
+  handle('folders:copy-files', async (_e, folderId: string) => {
+    const db = requireDb()
+    if (!lockSessionUnlocked && db.folderHasLockedNotes(folderId)) {
+      throw new Error('该文件夹内包含已加锁笔记，请先解锁后再复制')
+    }
+    const notes = db.listNotes({ folderId })
+    if (notes.length === 0) {
+      throw new Error('该文件夹内没有可复制的笔记')
+    }
+    return copyNotesAsMarkdownFiles(
+      notes.map((n) => n.id),
+      '该文件夹内没有可复制的笔记'
+    )
+  })
+
   // ==================== Notes ====================
   handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
 
   handle('notes:get', (_e, id: string) => redactNoteIfLocked(requireDb().getNote(id)))
 
   handle('notes:copy-file', async (_e, noteId: string) => {
-    const initialDb = requireDb()
-    const { exportNoteToMarkdownFile } = await loadConverter()
-    const db = requireSameDb(initialDb)
-    assertNoteUnlocked(db, noteId)
-    const note = db.getNote(noteId)
-    if (!note || note.isDeleted) throw new Error('笔记不存在')
+    await copyNotesAsMarkdownFiles([noteId])
+  })
 
-    const title = sanitizeFileName(note.title, '无标题笔记')
-    const baseName = Buffer.byteLength(title) > 250 ? [...title].slice(0, 60).join('') : title
-    await copyFileToClipboard(`${baseName}.md`, (filePath) =>
-      exportNoteToMarkdownFile(db, noteId, filePath, { includeAssets: false, inlineAssets: true })
-    )
+  handle('notes:copy-files', async (_e, noteIds: string[]) => {
+    if (!Array.isArray(noteIds)) throw new Error('请选择要复制的笔记')
+    return copyNotesAsMarkdownFiles(noteIds)
   })
 
   handle(

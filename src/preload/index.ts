@@ -427,6 +427,10 @@ export const api = {
   searchNotes: (query: string, filter?: NoteQueryFilter): Promise<SearchResult[]> =>
     ipcRenderer.invoke('notes:search', query, filter),
   copyNoteFile: (noteId: string): Promise<void> => ipcRenderer.invoke('notes:copy-file', noteId),
+  copyNoteFiles: (noteIds: string[]): Promise<{ count: number; fileNames: string[] }> =>
+    ipcRenderer.invoke('notes:copy-files', noteIds),
+  copyFolderFiles: (folderId: string): Promise<{ count: number; fileNames: string[] }> =>
+    ipcRenderer.invoke('folders:copy-files', folderId),
   duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
   getBacklinks: (noteId: string): Promise<NoteSummary[]> =>
     ipcRenderer.invoke('notes:backlinks', noteId),

@@ -496,7 +496,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
               )}
               <MenuSeparator />
               {noteMenu ? <NoteMenuItems {...noteMenu} /> : (
-                <MenuItem label="复制文件" icon={<ClipboardCopy size={14} strokeWidth={1.75} />} onSelect={() => void onCopyNoteFile(ctxMenu.tab.id)} />
+                <MenuItem label="复制 MD 文件" icon={<ClipboardCopy size={14} strokeWidth={1.75} />} onSelect={() => void onCopyNoteFile(ctxMenu.tab.id)} />
               )}
             </>
           )}

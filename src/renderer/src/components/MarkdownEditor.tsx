@@ -187,6 +187,7 @@ interface MarkdownEditorProps {
   onRemoveTag: (noteId: string, tagId: string) => Promise<void>
   onSelectTag?: (tagId: string) => void
   onCopyWikiLink?: (title: string) => void
+  onCopyNoteFile?: (noteId: string) => Promise<void>
   onOpenConflictCompare: (copyId: string) => void
   onResolveConflict: (noteId: string, action: 'keep_as_normal' | 'delete') => Promise<void>
   onRestoreNote: (noteId: string) => Promise<void>
@@ -374,6 +375,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onRemoveTag,
   onSelectTag,
   onCopyWikiLink,
+  onCopyNoteFile,
   onOpenConflictCompare,
   onResolveConflict,
   onRestoreNote,
@@ -1890,6 +1892,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handleCopyNoteLinkCur = useCallback(() => {
     if (noteRef.current && onCopyWikiLink) onCopyWikiLink(noteRef.current.title)
   }, [onCopyWikiLink])
+  const handleCopyNoteFileCur = useCallback(() => {
+    if (noteRef.current && onCopyNoteFile) void onCopyNoteFile(noteRef.current.id)
+  }, [onCopyNoteFile])
   const handleMoveNotePickerCur = useCallback(
     (anchor: HTMLElement) => {
       if (noteRef.current && onMoveNotePicker) onMoveNotePicker(noteRef.current, anchor)
@@ -2477,6 +2482,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onOpenNoteReminder={onOpenNoteReminder}
         onDeleteNote={handleDeleteNoteCur}
         onCopyNoteLink={onCopyWikiLink ? handleCopyNoteLinkCur : undefined}
+        onCopyNoteFile={onCopyNoteFile ? handleCopyNoteFileCur : undefined}
         onMoveNotePicker={onMoveNotePicker ? handleMoveNotePickerCur : undefined}
       />
       <div aria-hidden="true" className="mv-reading-progress">

@@ -11,6 +11,7 @@ import {
   Share,
   MoreHorizontal,
   Copy,
+  ClipboardCopy,
   ArrowUpToLine,
   ArrowDownToLine,
   FileText,
@@ -235,6 +236,7 @@ interface EditorHeaderProps {
   onOpenNoteReminder?: () => void
   onDeleteNote: () => void
   onCopyNoteLink?: () => void
+  onCopyNoteFile?: () => void
   onMoveNotePicker?: (anchor: HTMLElement) => void
 }
 
@@ -287,6 +289,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onOpenNoteReminder,
   onDeleteNote,
   onCopyNoteLink,
+  onCopyNoteFile,
   onMoveNotePicker
 }) => {
   const [openMenu, setOpenMenu] = useState<'typography' | 'share' | 'more' | null>(null)
@@ -411,6 +414,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         onClose={() => setOpenMenu(null)}
       >
         <MenuSection title="复制笔记" />
+        {onCopyNoteFile && !note.isDeleted && (
+          <MenuItem
+            icon={<ClipboardCopy className="w-4 h-4" strokeWidth={1.75} />}
+            label="复制 MD 文件（可直接发送）"
+            onSelect={onCopyNoteFile}
+          />
+        )}
         <MenuItem
           icon={<FileCode2 className="w-4 h-4" strokeWidth={1.75} />}
           label="复制 Markdown 正文"
@@ -588,6 +598,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             toggleLock: onToggleLock,
             relock: note.isLocked && lockSessionUnlocked ? onRelockSession : undefined,
             copyLink: onCopyNoteLink,
+            copyFile: onCopyNoteFile,
             duplicate: onDuplicateNote, saveTemplate: onSaveAsTemplate, remind: onOpenNoteReminder,
             move: onMoveNotePicker ? () => { if (moreBtnRef.current) onMoveNotePicker(moreBtnRef.current) } : undefined,
             remove: onDeleteNote

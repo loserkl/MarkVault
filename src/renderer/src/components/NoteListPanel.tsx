@@ -27,7 +27,8 @@ import {
   PanelLeftClose,
   Hash,
   Lock,
-  Upload
+  Upload,
+  ClipboardCopy
 } from 'lucide-react'
 import type {
   Folder,
@@ -103,6 +104,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onToggleLock,
     onDuplicateNote,
     onCopyNoteFile,
+    onCopyNoteFiles,
+    onCopyFolderFiles,
     onCopyWikiLink,
     onSaveAsTemplate,
     onMoveNoteToFolder,
@@ -518,6 +521,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       setKeyboardFolderId(null)
     }, [selection])
 
+    const runCopyFiles = async (ids: string[]) => {
+      if (!ids.length || !onCopyNoteFiles || batchLock.current) return
+      batchLock.current = true
+      try {
+        setBatchPopup(null)
+        setBatchBusy(true)
+        await onCopyNoteFiles(ids)
+      } finally {
+        batchLock.current = false
+        setBatchBusy(false)
+      }
+    }
+
     const runBatch = async (action: NoteBatchAction, rows = selectedRows) => {
       if (!rows.length || batchLock.current) return
       batchLock.current = true
@@ -596,6 +612,25 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         event.preventDefault()
         setMultiSelection(multi.selectAll(visibleIds))
         return
+      }
+      if (!isTrashView && mod && !event.shiftKey && !event.altKey && key === 'c') {
+        if (window.getSelection()?.toString()) return
+        if (selectedRows.length > 1 && onCopyNoteFiles) {
+          event.preventDefault()
+          void runCopyFiles(selectedRows.map((note) => note.id))
+          return
+        }
+        if (keyboardFolderId && onCopyFolderFiles) {
+          event.preventDefault()
+          void onCopyFolderFiles(keyboardFolderId)
+          return
+        }
+        const activeId = keyboardNoteId ?? selectedNoteId
+        if (activeId && !keyboardFolderId && visibleIds.includes(activeId)) {
+          event.preventDefault()
+          void onCopyNoteFile(activeId)
+          return
+        }
       }
       if (key === 'escape' && multiSelection.ids.size) {
         event.preventDefault()
@@ -1394,6 +1429,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         {selectedRows.length >= 2 && !isTrashView && (
           <div className="mv-batch-bar mv-slide-down" role="toolbar" aria-label="批量操作" aria-busy={batchBusy}>
             <span className="min-w-0 flex-1 truncate text-caption tabular-nums">{batchBusy ? '处理中…' : `已选 ${selectedRows.length} 篇`}</span>
+            {onCopyNoteFiles && (
+              <IconButton size="xs" label="复制 MD 文件" disabled={batchBusy} onClick={() => void runCopyFiles(selectedRows.map((note) => note.id))}><ClipboardCopy size={15} strokeWidth={1.75} /></IconButton>
+            )}
             <IconButton size="xs" label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} strokeWidth={1.75} /></IconButton>
             <IconButton size="xs" label="批量加标签" disabled={batchBusy} onClick={(event) => {
               setBatchTag('')
@@ -1438,12 +1476,22 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             ) : selectedRows.length > 1 && multiSelection.ids.has(ctxMenu.note.id) ? (
               <>
                 <MenuSection title={`已选 ${selectedRows.length} 篇`} />
-                <MenuItem label="批量移动" onSelect={() => { const anchor = document.querySelector<HTMLButtonElement>('.mv-batch-bar button[aria-label="批量移动"]'); if (anchor) setBatchPopup({type:'move', anchor}) }} />
-                <MenuItem label="批量加标签" onSelect={() => { const anchor = document.querySelector<HTMLButtonElement>('.mv-batch-bar button[aria-label="批量加标签"]'); if (anchor) { setBatchTag(''); setBatchPopup({type:'tag', anchor}) } }} />
-                <MenuItem label="批量固定" onSelect={() => void runBatch({ type:'pin', value:selectedRows.some((note) => !note.isPinned) })} />
-                <MenuItem label="批量收藏" onSelect={() => void runBatch({ type:'favorite', value:selectedRows.some((note) => !note.isFavorite) })} />
+                {onCopyNoteFiles && (
+                  <>
+                    <MenuItem
+                      icon={<ClipboardCopy className="w-4 h-4" strokeWidth={1.75} />}
+                      label="复制 MD 文件"
+                      onSelect={() => void runCopyFiles(selectedRows.map((note) => note.id))}
+                    />
+                    <MenuSeparator />
+                  </>
+                )}
+                <MenuItem icon={<FolderIcon className="w-4 h-4" strokeWidth={1.75} />} label="批量移动" onSelect={() => { const anchor = document.querySelector<HTMLButtonElement>('.mv-batch-bar button[aria-label="批量移动"]'); if (anchor) setBatchPopup({type:'move', anchor}) }} />
+                <MenuItem icon={<Hash className="w-4 h-4" strokeWidth={1.75} />} label="批量加标签" onSelect={() => { const anchor = document.querySelector<HTMLButtonElement>('.mv-batch-bar button[aria-label="批量加标签"]'); if (anchor) { setBatchTag(''); setBatchPopup({type:'tag', anchor}) } }} />
+                <MenuItem icon={<Pin className="w-4 h-4" strokeWidth={1.75} />} label="批量固定" onSelect={() => void runBatch({ type:'pin', value:selectedRows.some((note) => !note.isPinned) })} />
+                <MenuItem icon={<Star className="w-4 h-4" strokeWidth={1.75} />} label="批量收藏" onSelect={() => void runBatch({ type:'favorite', value:selectedRows.some((note) => !note.isFavorite) })} />
                 <MenuSeparator />
-                <MenuItem label="批量删除" danger onSelect={() => void runBatch({type:'delete'})} />
+                <MenuItem icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />} label="批量删除" danger onSelect={() => void runBatch({type:'delete'})} />
               </>
             ) : (
               <NoteMenuItems note={ctxMenu.note} context={{
@@ -1500,6 +1548,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   setRenameText(folderCtxMenu.folder.name)
                 }}
               />
+              {onCopyFolderFiles && (
+                <MenuItem
+                  icon={<ClipboardCopy className="w-4 h-4" strokeWidth={1.75} />}
+                  label="复制 MD 文件"
+                  onSelect={() => void onCopyFolderFiles(folderCtxMenu.folder.id)}
+                />
+              )}
               <MenuSeparator />
               <MenuItem
                 icon={<Upload size={16} strokeWidth={1.75} />}
