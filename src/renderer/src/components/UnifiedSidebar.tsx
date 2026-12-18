@@ -50,13 +50,18 @@ export interface UnifiedSidebarProps {
   onFocusEditor: () => void
   onCreateNote: (folderId?: string | null) => void
   onOpenTemplates: () => void
-  onImportFiles: (folderId?: string) => void
-  onImportFolder: (folderId?: string) => void
+  onImportFiles: (folderId?: string | null) => void
+  onImportFolder: (folderId?: string | null) => void
   onMoveNotePicker?: (note: NoteSummary, anchor: HTMLElement) => void
   onSetNoteReminder?: (id: string) => void
   onCreateFolder: (name: string, parentId: string | null) => Promise<void>
   onRenameFolder: (id: string, name: string) => Promise<void>
+  onMoveFolder?: (id: string, parentId: string | null) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
+  onExportFolderZip?: (folderId: string) => void
+  onRenameNote?: (noteId: string, newTitle: string) => Promise<void>
+  onLocateNoteInTree?: (noteId: string) => void
+  locateNoteRequest?: { noteId: string; seq: number } | null
   onRenameTag?: (tagId: string, newName: string) => Promise<void>
   onDeleteTag: (tagId: string) => Promise<void>
   onTogglePin: (note: NoteSummary) => void

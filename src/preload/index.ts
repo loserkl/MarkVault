@@ -392,6 +392,8 @@ export const api = {
     ipcRenderer.invoke('folders:create', name, parentId),
   renameFolder: (id: string, name: string): Promise<Folder> =>
     ipcRenderer.invoke('folders:rename', id, name),
+  moveFolder: (id: string, parentId: string | null): Promise<Folder> =>
+    ipcRenderer.invoke('folders:move', id, parentId),
   deleteFolder: (id: string): Promise<boolean> => ipcRenderer.invoke('folders:delete', id),
 
   // Notes & Version History

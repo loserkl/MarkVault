@@ -28,7 +28,8 @@ import {
   Hash,
   Lock,
   Upload,
-  ClipboardCopy
+  ClipboardCopy,
+  FileArchive
 } from 'lucide-react'
 import type {
   Folder,
@@ -98,7 +99,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onImportFolder,
     onCreateFolder,
     onRenameFolder,
+    onMoveFolder,
     onDeleteFolder,
+    onExportFolderZip,
+    onRenameNote,
+    onLocateNoteInTree,
+    locateNoteRequest,
     onTogglePin,
     onToggleFavorite,
     onToggleLock,
@@ -146,11 +152,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [newFolderName, setNewFolderName] = useState('')
     const [renamingId, setRenamingId] = useState<string | null>(null)
     const [renameText, setRenameText] = useState('')
+    const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null)
+    const [renameNoteText, setRenameNoteText] = useState('')
+    const renameNoteSubmittingRef = useRef(false)
     const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null)
     const [dragOverRoot, setDragOverRoot] = useState(false)
+    const draggingFolderIdRef = useRef<string | null>(null)
     const dragExpandTimer = useRef<number | null>(null)
     const dragFolder = useRef<string | null>(null)
-    const clearDrag = useCallback(() => { if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current); dragExpandTimer.current = null; dragFolder.current = null; setDragOverFolderId(null); setDragOverRoot(false) }, [])
+    const clearDrag = useCallback(() => { if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current); dragExpandTimer.current = null; dragFolder.current = null; draggingFolderIdRef.current = null; setDragOverFolderId(null); setDragOverRoot(false) }, [])
     useEffect(() => { window.addEventListener('dragend', clearDrag); return () => { window.removeEventListener('dragend', clearDrag); if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current) } }, [clearDrag])
 
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
@@ -159,6 +169,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       x: number
       y: number
     } | null>(null)
+    const [emptyCtxMenu, setEmptyCtxMenu] = useState<{ x: number; y: number } | null>(null)
 
     const browserRef = useRef<HTMLElement | null>(null)
     const [isNarrowList, setIsNarrowList] = useState(true)
@@ -430,7 +441,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       if (!visible || !isTreeView || !selectedNoteId || !selectedInList) {
         return
       }
-      const revealKey = `${selectedNoteId}:${locateRequest}`
+      const externalSeq =
+        locateNoteRequest && locateNoteRequest.noteId === selectedNoteId ? locateNoteRequest.seq : 0
+      const revealKey = `${selectedNoteId}:${locateRequest}:${externalSeq}`
       if (prevRevealKeyRef.current === revealKey) {
         return
       }
@@ -455,7 +468,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       return () => {
         window.cancelAnimationFrame(rafId)
       }
-    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, locateRequest, revealRowInScrollArea])
+    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, locateRequest, locateNoteRequest, revealRowInScrollArea])
 
     const submitCreateFolder = async () => {
       if (creatingParentId === undefined) return
@@ -476,6 +489,31 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
       setRenamingId(null)
       setRenameText('')
+    }
+
+    const beginRenameNote = (note: NoteSummary) => {
+      if (!onRenameNote || note.isLocked || note.isDeleted) return
+      renameNoteSubmittingRef.current = false
+      setRenamingId(null)
+      setRenamingNoteId(note.id)
+      setRenameNoteText(note.title || '')
+    }
+
+    const submitRenameNote = async () => {
+      if (!renamingNoteId || renameNoteSubmittingRef.current) return
+      renameNoteSubmittingRef.current = true
+      const targetId = renamingNoteId
+      const trimmed = renameNoteText.trim()
+      const currentTitle = notes.find((n) => n.id === targetId)?.title?.trim() ?? ''
+      setRenamingNoteId(null)
+      setRenameNoteText('')
+      try {
+        if (trimmed && trimmed !== currentTitle && onRenameNote) {
+          await onRenameNote(targetId, trimmed)
+        }
+      } finally {
+        renameNoteSubmittingRef.current = false
+      }
     }
 
     const visibleIds = useMemo(() => visibleOrderedNotes.map((note) => note.id), [visibleOrderedNotes])
@@ -574,6 +612,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       e.preventDefault()
       e.stopPropagation()
       clearDrag()
+      const draggedFolderId = e.dataTransfer.getData('application/x-markvault-folder')
+      if (draggedFolderId) {
+        if (onMoveFolder && draggedFolderId !== folderId) {
+          await onMoveFolder(draggedFolderId, folderId)
+          if (folderId) expandFolder(folderId)
+        }
+        return
+      }
       const draggedNoteId = e.dataTransfer.getData('application/x-markvault-note')
       if (draggedNoteId) {
         if (selectedRows.length > 1 && multiSelection.ids.has(draggedNoteId)) {
@@ -672,6 +718,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           if (key === 'enter' || key === ' ') {
             event.preventDefault()
             toggleFolderExpand(folder.id)
+          } else if (key === 'f2') {
+            event.preventDefault()
+            setRenamingNoteId(null)
+            setRenamingId(folder.id)
+            setRenameText(folder.name)
           } else if ((event.shiftKey && key === 'f10') || key === 'contextmenu') {
             event.preventDefault()
             const row = scrollAreaRef.current?.querySelector<HTMLElement>(
@@ -686,7 +737,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       const index = visibleIds.indexOf(keyboardNoteId ?? selectedNoteId ?? '')
       const current = visibleOrderedNotes[Math.max(index, 0)]
       if (!current) return
-      if ((event.shiftKey && key === 'f10') || key === 'contextmenu') {
+      if (!isTrashView && key === 'f2' && onRenameNote && !current.isLocked) {
+        event.preventDefault()
+        beginRenameNote(current)
+      } else if ((event.shiftKey && key === 'f10') || key === 'contextmenu') {
         event.preventDefault()
         const row = scrollAreaRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(current.id)}"]`)
         const bounds = row?.getBoundingClientRect()
@@ -736,7 +790,60 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       requestAnimationFrame(() => image.remove())
     }
 
+    const startFolderDrag = (event: React.DragEvent, folder: Folder) => {
+      draggingFolderIdRef.current = folder.id
+      event.dataTransfer.setData('application/x-markvault-folder', folder.id)
+      event.dataTransfer.effectAllowed = 'move'
+    }
+
+    const renderNoteRenameRow = (noteId: string) => (
+      <div key={noteId} data-note-id={noteId} className="flex items-center gap-1 py-0.5 px-1">
+        <input
+          autoFocus
+          aria-label="重命名笔记"
+          value={renameNoteText}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setRenameNoteText(e.target.value)}
+          onBlur={() => void submitRenameNote()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              void submitRenameNote()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              renameNoteSubmittingRef.current = true
+              setRenamingNoteId(null)
+              setRenameNoteText('')
+              setTimeout(() => { renameNoteSubmittingRef.current = false }, 0)
+            }
+          }}
+          className="flex-1 min-w-0 h-7 text-footnote px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
+        />
+        <IconButton
+          label="确认"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void submitRenameNote()}
+        >
+          <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+        </IconButton>
+        <IconButton
+          label="取消"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            renameNoteSubmittingRef.current = true
+            setRenamingNoteId(null)
+            setRenameNoteText('')
+            setTimeout(() => { renameNoteSubmittingRef.current = false }, 0)
+          }}
+        >
+          <X className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />
+        </IconButton>
+      </div>
+    )
+
     const renderTreeNoteRow = (note: NoteSummary) => {
+      if (renamingNoteId === note.id) return renderNoteRenameRow(note.id)
       const isSelected = note.id === selectedNoteId
       return (
         <div
@@ -835,6 +942,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     <input
                       autoFocus
                       value={renameText}
+                      onFocus={(e) => e.currentTarget.select()}
                       onChange={(e) => setRenameText(e.target.value)}
                       onBlur={() => void submitRename()}
                       onKeyDown={(e) => {
@@ -863,12 +971,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   <div
                     data-folder-id={folder.id}
                     data-kb-cursor={keyboardFolderId === folder.id || undefined}
+                    draggable={Boolean(onMoveFolder)}
+                    onDragStart={(e) => startFolderDrag(e, folder)}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
                       setFolderCtxMenu({ folder, x: e.clientX, y: e.clientY })
                     }}
                     onDragOver={(e) => {
+                      if (draggingFolderIdRef.current === folder.id) return
                       e.preventDefault()
                       setDragOverFolderId(folder.id)
                       setDragOverRoot(false)
@@ -1170,6 +1281,25 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             data-kb-nav={kbNav || undefined}
             aria-activedescendant={keyboardNoteId && visibleIds.includes(keyboardNoteId) ? `mv-note-option-${keyboardNoteId}` : selectedNoteId && visibleIds.includes(selectedNoteId) ? `mv-note-option-${selectedNoteId}` : undefined}
             onPointerDown={() => { if (kbNav) setKbNav(false) }}
+            onClick={(e) => {
+              if (
+                multiSelection.ids.size > 0 &&
+                e.target instanceof Element &&
+                !e.target.closest('[data-note-id], [data-folder-id], button, input, a')
+              ) {
+                setMultiSelection(multi.clear())
+              }
+            }}
+            onContextMenu={(e) => {
+              if (
+                isTreeView &&
+                e.target instanceof Element &&
+                !e.target.closest('[data-note-id], [data-folder-id], input, textarea')
+              ) {
+                e.preventDefault()
+                setEmptyCtxMenu({ x: e.clientX, y: e.clientY })
+              }
+            }}
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKbNav(false)
             }}
@@ -1331,6 +1461,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
                     {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent shrink-0" strokeWidth={1.75} />}{group.label}</h3>}
                     {group.notes.map(note => {
+                      if (renamingNoteId === note.id) {
+                        return <div key={note.id} className="mv-note-item px-1 py-1">{renderNoteRenameRow(note.id)}</div>
+                      }
                       const isSelected = note.id === selectedNoteId
 
                       return (
@@ -1497,6 +1630,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <NoteMenuItems note={ctxMenu.note} context={{
                 open: () => onSelectNote(ctxMenu.note.id, true),
                 openInTab: () => onSelectNote(ctxMenu.note.id),
+                locateInTree: !isTreeView && onLocateNoteInTree ? () => onLocateNoteInTree(ctxMenu.note.id) : undefined,
+                rename: onRenameNote && !ctxMenu.note.isLocked ? () => beginRenameNote(ctxMenu.note) : undefined,
                 pin: () => onTogglePin(ctxMenu.note),
                 favorite: () => onToggleFavorite(ctxMenu.note),
                 toggleLock: onToggleLock ? () => onToggleLock(ctxMenu.note) : undefined,
@@ -1555,6 +1690,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   onSelect={() => void onCopyFolderFiles(folderCtxMenu.folder.id)}
                 />
               )}
+              {onExportFolderZip && (
+                <MenuItem
+                  icon={<FileArchive className="w-4 h-4" strokeWidth={1.75} />}
+                  label="导出文件夹 (.zip)"
+                  onSelect={() => onExportFolderZip(folderCtxMenu.folder.id)}
+                />
+              )}
               <MenuSeparator />
               <MenuItem
                 icon={<Upload size={16} strokeWidth={1.75} />}
@@ -1601,6 +1743,58 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   })
                 }}
               />
+            </>
+          )}
+        </PortalMenu>
+        {/* Portal: Empty Tree Area / Root Context Menu */}
+        <PortalMenu
+          open={Boolean(emptyCtxMenu)}
+          point={emptyCtxMenu ? { x: emptyCtxMenu.x, y: emptyCtxMenu.y } : null}
+          widthClass="w-48"
+          onClose={() => setEmptyCtxMenu(null)}
+        >
+          {emptyCtxMenu && (
+            <>
+              <MenuItem
+                icon={<FilePlus2 className="w-4 h-4" strokeWidth={1.75} />}
+                label="新建根目录笔记"
+                onSelect={() => onCreateNote(null)}
+              />
+              <MenuItem
+                icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
+                label="新建文件夹"
+                onSelect={() => {
+                  setCreatingParentId(null)
+                  setNewFolderName('')
+                }}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<Upload size={16} strokeWidth={1.75} />}
+                label="导入文件到根目录"
+                onSelect={() => onImportFiles(null)}
+              />
+              <MenuItem
+                icon={<FolderInput size={16} strokeWidth={1.75} />}
+                label="导入文件夹到根目录"
+                onSelect={() => onImportFolder(null)}
+              />
+              {folders.length > 0 && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={
+                      allFoldersCollapsed ? (
+                        <ChevronsUpDown className="w-4 h-4" strokeWidth={1.75} />
+                      ) : (
+                        <ChevronsDownUp className="w-4 h-4" strokeWidth={1.75} />
+                      )
+                    }
+                    label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
+                    onSelect={toggleAllFolders}
+                  />
+                </>
+              )}
             </>
           )}
         </PortalMenu>

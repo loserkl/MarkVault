@@ -237,6 +237,7 @@ interface EditorHeaderProps {
   onDeleteNote: () => void
   onCopyNoteLink?: () => void
   onCopyNoteFile?: () => void
+  onLocateNoteInTree?: () => void
   onMoveNotePicker?: (anchor: HTMLElement) => void
 }
 
@@ -290,6 +291,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onDeleteNote,
   onCopyNoteLink,
   onCopyNoteFile,
+  onLocateNoteInTree,
   onMoveNotePicker
 }) => {
   const [openMenu, setOpenMenu] = useState<'typography' | 'share' | 'more' | null>(null)
@@ -593,6 +595,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         {!note.isDeleted && <>
           <MenuSeparator />
           <NoteMenuItems note={note} context={{
+            locateInTree: onLocateNoteInTree,
             pin: onTogglePin,
             favorite: onToggleFavorite,
             toggleLock: onToggleLock,

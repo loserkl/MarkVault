@@ -1,5 +1,5 @@
 // 侧栏、标签页和首页共用笔记菜单，各入口按可用操作传入回调。
-import { BellPlus, BookmarkPlus, ClipboardCopy, Copy, FileText, Folder, Link2, Lock, LockOpen, Pin, Star, Trash2 } from 'lucide-react'
+import { BellPlus, BookmarkPlus, ClipboardCopy, Copy, Crosshair, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -8,6 +8,8 @@ import { Icon, MenuItem, MenuSeparator } from '../ui'
 export interface NoteMenuContext {
   open?: () => void
   openInTab?: () => void
+  locateInTree?: () => void
+  rename?: () => void
   pin: () => void
   favorite: () => void
   toggleLock?: () => void
@@ -28,9 +30,11 @@ export function buildNoteMenu(
   const groups: Array<Array<{ label: string; glyph: LucideIcon; run?: () => void; shortcut?: string; danger?: boolean }>> = [
     [
       { label: '打开', glyph: FileText, run: context.open },
-      { label: '在新标签页打开', glyph: FileText, shortcut: shortcut('openInTab'), run: context.openInTab }
+      { label: '在新标签页打开', glyph: FileText, shortcut: shortcut('openInTab'), run: context.openInTab },
+      { label: '在目录中定位', glyph: Crosshair, run: context.locateInTree }
     ],
     [
+      { label: '重命名', glyph: Pencil, shortcut: 'F2', run: context.rename },
       { label: note.isPinned ? '取消固定' : '固定笔记', glyph: Pin, shortcut: shortcut('listPin'), run: context.pin },
       { label: note.isFavorite ? '取消收藏' : '收藏笔记', glyph: Star, shortcut: shortcut('listFavorite'), run: context.favorite },
       { label: '重新上锁', glyph: Lock, run: context.relock },

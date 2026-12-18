@@ -32,6 +32,24 @@ export function resolvePostImportNav(
   return null
 }
 
+/**
+ * Resolve the implicit target folder for "New Note / Import / Template" when
+ * `newNoteLocation` is set to "current folder":
+ * - Single-folder view: that folder
+ * - File Directory tree view: the active non-deleted note's folder (if any)
+ * - Other views (All Notes, Favorites, Tags, Trash): root (`null`)
+ */
+export function resolveTargetFolderId(
+  selection: NavSelection,
+  activeNote: { folderId: string | null; isDeleted?: boolean } | null
+): string | null {
+  if (selection.type === 'folder') return selection.folderId
+  if (selection.type === 'tree' && activeNote && !activeNote.isDeleted) {
+    return activeNote.folderId
+  }
+  return null
+}
+
 export type NoteSortBy = 'updated_at' | 'created_at' | 'title'
 export type NoteSortDir = 'asc' | 'desc'
 

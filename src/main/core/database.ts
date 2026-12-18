@@ -1634,6 +1634,45 @@ flowchart LR
     }
   }
 
+  public moveFolder(id: string, parentId: string | null): Folder {
+    const existing = this.db
+      .prepare(`SELECT * FROM folders WHERE id = ? AND is_deleted = 0`)
+      .get(id) as FolderRow | undefined
+    if (!existing) throw new Error('文件夹不存在')
+
+    if (parentId !== null) {
+      const targetParent = this.db
+        .prepare(`SELECT id FROM folders WHERE id = ? AND is_deleted = 0`)
+        .get(parentId) as { id: string } | undefined
+      if (!targetParent) throw new Error('目标文件夹不存在')
+      if (parentId === id || this.getFolderDescendantIds(id).includes(parentId)) {
+        throw new Error('不能将文件夹移动到自身或其子文件夹下')
+      }
+    }
+
+    if (existing.parent_id !== parentId) {
+      const now = Date.now()
+      this.db.transaction(() => {
+        this.db
+          .prepare(`UPDATE folders SET parent_id = ?, updated_at = ?, updated_by = ? WHERE id = ?`)
+          .run(parentId, now, this.deviceName, id)
+        this.bumpDataVersion()
+      })()
+    }
+
+    const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow
+    return {
+      id: row.id,
+      name: row.name,
+      parentId: row.parent_id,
+      sortOrder: row.sort_order,
+      isDeleted: Boolean(row.is_deleted),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by
+    }
+  }
+
   public folderHasLockedNotes(id: string): boolean {
     return this.prep(
       `WITH RECURSIVE descendant_folders(id) AS (

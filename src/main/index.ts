@@ -5725,6 +5725,14 @@ function registerIpcHandlers(): void {
     })
   )
 
+  handle('folders:move', (_e, id: string, parentId: string | null) =>
+    runDbWrite(() => {
+      const folder = requireDb().moveFolder(id, parentId)
+      activeSync?.notifyLocalChange()
+      return folder
+    })
+  )
+
   handle('folders:delete', (_e, id: string) =>
     runDbWrite(() => {
       const db = requireDb()
@@ -6507,9 +6515,16 @@ function registerIpcHandlers(): void {
 
   handle('export:vault-zip', async (e, folderId: string | null) => {
     const initialDb = requireDb()
+    const folderName = folderId
+      ? initialDb.listFolders().find((f) => f.id === folderId)?.name
+      : null
+    const dateStamp = new Date().toISOString().slice(0, 10)
+    const defaultZipName = folderName
+      ? `${sanitizeFileName(folderName, 'folder')}-${dateStamp}.zip`
+      : `markvault-export-${dateStamp}.zip`
     const res = await showSaveDialogSafe(e.sender, {
       title: folderId ? '导出文件夹为 Markdown 压缩包' : '导出全部笔记为 Markdown 压缩包',
-      defaultPath: `markvault-export-${new Date().toISOString().slice(0, 10)}.zip`,
+      defaultPath: defaultZipName,
       filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
     })
     if (res.canceled || !res.filePath) return null

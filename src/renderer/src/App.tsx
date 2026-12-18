@@ -87,7 +87,12 @@ import type { SettingsTab } from './components/SettingsModal'
 import { NoteLockPasswordModal, type NoteLockModalMode } from './components/NoteLockModals'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { NoteTemplate } from './data/templates'
-import { resolvePostImportNav, useVault, type NavSelection } from './hooks/useVault'
+import {
+  resolvePostImportNav,
+  resolveTargetFolderId,
+  useVault,
+  type NavSelection
+} from './hooks/useVault'
 import { useNoteAutosave } from './hooks/useNoteAutosave'
 import { useSyncStatus } from './hooks/useSyncStatus'
 import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
@@ -301,6 +306,7 @@ export default function App() {
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
   const handleDismissImportProgress = useCallback(() => setImportProgress(null), [])
   const [movePicker, setMovePicker] = useState<{ note: NoteSummary; anchor: HTMLElement } | null>(null)
+  const [locateNoteRequest, setLocateNoteRequest] = useState<{ noteId: string; seq: number } | null>(null)
   const lastMovePickerRef = useRef<{ note: NoteSummary; anchor: HTMLElement } | null>(null)
   if (movePicker) lastMovePickerRef.current = movePicker
   const activeMovePicker = movePicker ?? lastMovePickerRef.current
@@ -806,7 +812,7 @@ export default function App() {
   }, [])
 
   const getCurrentTargetFolderId = useCallback(
-    () => (selectionRef.current.type === 'folder' ? selectionRef.current.folderId : null),
+    () => resolveTargetFolderId(selectionRef.current, activeNoteRef.current),
     []
   )
 
@@ -864,7 +870,7 @@ export default function App() {
           // If no vault lock password is set, keep created note without crashing
         }
       }
-      if (current.type === 'trash' || current.type === 'conflicts') setSelection({ type: 'all' })
+      if (current.type === 'trash' || current.type === 'conflicts') setSelection({ type: 'tree' })
       if (viewModeRef.current === 'preview') setViewMode('edit')
       setActiveNote(finalNote ?? created)
       setAiHubOpen(false)
@@ -873,7 +879,7 @@ export default function App() {
       await refreshVaultLists()
       const location = created.folderId
       const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== location)
-      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => handleSelectNav(location ? { type: 'folder', folderId: location } : { type: 'all' }) } })
+      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '在目录中查看', onClick: () => { handleSelectNav({ type: 'tree' }); setLocateNoteRequest({ noteId: created.id, seq: Date.now() }) } } })
     } catch (error) {
       if (createdNote) toast({ kind: 'warning', message: `笔记已创建，加载失败：${String(error)}` })
       else toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` })
@@ -1212,19 +1218,21 @@ export default function App() {
     [handleSelectNav, refreshVaultLists, selectNote, setFilterText]
   )
 
-  const handleImportAny = useCallback(async (targetFolderId?: string) => {
+  const handleImportAny = useCallback(async (targetFolderId?: string | null) => {
     try {
-      const res = await window.api.importAnyDialog(targetFolderId ?? getCurrentTargetFolderId())
-      await handleImportResult(res, targetFolderId)
+      const resolvedFolderId = targetFolderId !== undefined ? targetFolderId : getCurrentTargetFolderId()
+      const res = await window.api.importAnyDialog(resolvedFolderId)
+      await handleImportResult(res, targetFolderId ?? undefined)
     } catch {
       // ImportProgressCard displays the error state from main process
     }
   }, [getCurrentTargetFolderId, handleImportResult])
 
-  const handleImportFolder = useCallback(async (targetFolderId?: string) => {
+  const handleImportFolder = useCallback(async (targetFolderId?: string | null) => {
     try {
-      const res = await window.api.importMdFolderDialog(targetFolderId ?? getCurrentTargetFolderId(), false)
-      await handleImportResult(res, targetFolderId)
+      const resolvedFolderId = targetFolderId !== undefined ? targetFolderId : getCurrentTargetFolderId()
+      const res = await window.api.importMdFolderDialog(resolvedFolderId, false)
+      await handleImportResult(res, targetFolderId ?? undefined)
     } catch {
       // ImportProgressCard displays the error state from main process
     }
@@ -1348,10 +1356,15 @@ export default function App() {
     [flushPendingSave, toast]
   )
 
-  const handleExportVaultZip = useCallback(async () => {
+  const handleExportVaultZip = useCallback(async (explicitFolderId?: string | null) => {
     if (!(await flushPendingSave())) return
     try {
-      const folderId = selectionRef.current.type === 'folder' ? selectionRef.current.folderId : null
+      const folderId =
+        explicitFolderId !== undefined
+          ? explicitFolderId
+          : selectionRef.current.type === 'folder'
+            ? selectionRef.current.folderId
+            : null
       const res = await window.api.exportVaultZip(folderId)
       if (res) {
         toast({
@@ -1394,8 +1407,8 @@ export default function App() {
     [handleCreateNote]
   )
   const handleOpenTemplates = useCallback(() => setTemplatesOpen(true), [])
-  const handleImportAnyCb = useCallback((folderId?: string) => void handleImportAny(folderId), [handleImportAny])
-  const handleImportFolderCb = useCallback((folderId?: string) => void handleImportFolder(folderId), [handleImportFolder])
+  const handleImportAnyCb = useCallback((folderId?: string | null) => void handleImportAny(folderId), [handleImportAny])
+  const handleImportFolderCb = useCallback((folderId?: string | null) => void handleImportFolder(folderId), [handleImportFolder])
   const handleImportZipFolderCb = useCallback(() => void handleImportZipFolder(), [handleImportZipFolder])
   const handleCreateFolder = useCallback(
     async (name: string, parentId: string | null) => {
@@ -1411,6 +1424,68 @@ export default function App() {
     },
     [refreshMetadata]
   )
+  const handleMoveFolder = useCallback(
+    async (id: string, parentId: string | null) => {
+      const current = foldersRef.current.find((f) => f.id === id)
+      if (!current || current.parentId === parentId) return
+      if (parentId !== null && (parentId === id || isDescendantFolder(parentId, id))) {
+        toast({ kind: 'warning', message: '不能将文件夹移动到自身或其子文件夹下' })
+        return
+      }
+      const prevParentId = current.parentId
+      const targetName = parentId ? foldersRef.current.find((f) => f.id === parentId)?.name || '目标文件夹' : '根目录'
+      try {
+        await window.api.moveFolder(id, parentId)
+        await refreshMetadata()
+        showUndo(`已移动文件夹「${current.name}」到「${targetName}」`, async () => {
+          await window.api.moveFolder(id, prevParentId)
+          await refreshMetadata()
+        })
+      } catch (error) {
+        toast({ kind: 'error', message: `移动文件夹失败：${error instanceof Error ? error.message : String(error)}` })
+      }
+    },
+    [isDescendantFolder, refreshMetadata, showUndo, toast]
+  )
+  const handleRenameNoteFromSidebar = useCallback(
+    async (noteId: string, newTitle: string) => {
+      const trimmed = newTitle.trim()
+      if (!trimmed) return
+      if (activeNoteRef.current?.id === noteId) {
+        if (!(await flushPendingSave())) return
+      }
+      try {
+        const updated = await window.api.updateNote(noteId, { title: trimmed })
+        patchNoteTitle(updated)
+        setActiveNote((curr) => (curr?.id === noteId ? { ...curr, title: updated.title, updatedAt: updated.updatedAt } : curr))
+        setOpenTabs((prev) => prev.map((tab) => (tab.id === noteId ? { ...tab, title: updated.title } : tab)))
+        await refreshVaultLists()
+      } catch (error) {
+        const detail = (error instanceof Error ? error.message : String(error)).replace(
+          /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,
+          ''
+        )
+        toast({ kind: 'error', message: `重命名笔记失败：${detail}` })
+      }
+    },
+    [flushPendingSave, patchNoteTitle, refreshVaultLists, setActiveNote, toast]
+  )
+  const handleLocateNoteInTree = useCallback(
+    (noteId: string) => {
+      handleSelectNav({ type: 'tree' })
+      if (activeNoteRef.current?.id !== noteId) {
+        void selectNote(noteId)
+      }
+      setLocateNoteRequest({ noteId, seq: Date.now() })
+    },
+    [handleSelectNav, selectNote]
+  )
+  const handleExportFolderZip = useCallback(
+    (folderId: string) => {
+      void handleExportVaultZip(folderId)
+    },
+    [handleExportVaultZip]
+  )
   const handleDeleteFolder = useCallback(
     async (id: string) => {
       if (!(await flushPendingSave())) return
@@ -1422,7 +1497,7 @@ export default function App() {
       await window.api.deleteFolder(id)
       const curSel = selectionRef.current
       if (curSel.type === 'folder' && isDescendantFolder(curSel.folderId, id)) {
-        setSelection({ type: 'all' })
+        setSelection({ type: 'tree' })
       }
       await removeFromWorkspace(new Set(deletedNotes.map((note) => note.id)), order)
       const restoredFolders = new Map<string, string>()
@@ -3403,6 +3478,7 @@ export default function App() {
           relock: note.isLocked && lockStatusRef.current.sessionUnlocked ? handleRelockSessionCb : undefined,
           copyLink: () => void handleCopyWikiLink(note.title),
           copyFile: () => void handleCopyNoteFile(id),
+          locateInTree: () => handleLocateNoteInTree(id),
           duplicate: () => void handleDuplicateNote(id),
           saveTemplate: () => void handleSaveAsTemplate(id),
           move: anchor ? () => openMovePicker(note, anchor) : undefined,
@@ -3419,6 +3495,7 @@ export default function App() {
       handleRelockSessionCb,
       handleCopyWikiLink,
       handleCopyNoteFile,
+      handleLocateNoteInTree,
       handleDuplicateNote,
       handleSaveAsTemplate,
       openMovePicker,
@@ -3886,7 +3963,12 @@ export default function App() {
           onImportFolder={handleImportFolderCb}
           onCreateFolder={handleCreateFolder}
           onRenameFolder={handleRenameFolder}
+          onMoveFolder={handleMoveFolder}
           onDeleteFolder={handleDeleteFolder}
+          onExportFolderZip={handleExportFolderZip}
+          onRenameNote={handleRenameNoteFromSidebar}
+          onLocateNoteInTree={handleLocateNoteInTree}
+          locateNoteRequest={locateNoteRequest}
           onRenameTag={handleRenameTag}
           onDeleteTag={handleDeleteTag}
           onTogglePin={handleTogglePin}
@@ -4041,6 +4123,7 @@ export default function App() {
           onSelectTag={handleSelectTagFromEditor}
           onCopyWikiLink={handleCopyWikiLinkCb}
           onCopyNoteFile={handleCopyNoteFile}
+          onLocateNoteInTree={handleLocateNoteInTree}
           tabsBar={noteTabsBar}
           onAddTag={handleAddTagFromEditorCb}
           onRemoveTag={handleRemoveTagFromEditorCb}
