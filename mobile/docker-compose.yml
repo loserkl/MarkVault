@@ -1,0 +1,27 @@
+services:
+  markvault-mobile:
+    build:
+      context: ..
+      dockerfile: mobile/Dockerfile
+    container_name: markvault-mobile
+    restart: unless-stopped
+    ports:
+      - "3789:3789"
+    volumes:
+      - markvault_mobile_data:/data
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=3789
+      # 可选：自定义访问口令（不填则首次启动自动生成 6 位口令并打印在日志中）
+      # - MARKVAULT_MOBILE_PIN=123456
+      # 可选：提前配置 Git 同步（也可以直接在 iPhone 设置页面里填）
+      # - MARKVAULT_GIT_REMOTE=https://gitee.com/yourname/your-vault.git
+      # - MARKVAULT_GIT_BRANCH=main
+      # - MARKVAULT_GIT_USERNAME=yourname
+      # - MARKVAULT_GIT_TOKEN=your_token
+      # - MARKVAULT_SYNC_INTERVAL_MIN=5
+      # 可选：Bark 推送（App Store 免费 APNs 通知）
+      # - MARKVAULT_BARK_URL=https://api.day.app/your_key
+
+volumes:
+  markvault_mobile_data:

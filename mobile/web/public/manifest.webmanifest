@@ -1,0 +1,40 @@
+{
+  "name": "MarkVault 笔记伴侣",
+  "short_name": "MarkVault",
+  "description": "零服务器直连 Gitee/GitHub 随身看笔记、定时同步、提醒与 3 秒速记",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f5f7",
+  "theme_color": "#0071e3",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "快速速记",
+      "short_name": "速记",
+      "url": "./?tab=capture",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "提醒与待办",
+      "short_name": "提醒",
+      "url": "./?tab=reminders",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
