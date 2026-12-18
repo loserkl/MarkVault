@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import {
   computeSquarifiedTreemap,
   formatBytes,
   formatPercent,
   getNodeSize,
+  shouldUseLightTextOnHex,
   type DiskSizeMetric,
   type DiskTreeNode,
   type TreemapTile
 } from '@shared/diskAnalyzer'
+import { Button } from '../../../ui'
 
 interface DiskTreemapChartProps {
   focusNode: DiskTreeNode
@@ -18,6 +21,7 @@ interface DiskTreemapChartProps {
   onHoverPath: (path: string | null) => void
   onSelectNode: (node: DiskTreeNode) => void
   onDrillDown: (node: DiskTreeNode) => void
+  onRescanFocus?: () => void
   onContextMenu: (node: DiskTreeNode, x: number, y: number) => void
 }
 
@@ -30,6 +34,7 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
   onHoverPath,
   onSelectNode,
   onDrillDown,
+  onRescanFocus,
   onContextMenu
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -54,6 +59,7 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
   }, [])
 
   const focusTotal = getNodeSize(focusNode, metric)
+  const isTruncatedLeaf = Boolean(focusNode.truncatedChildren && (!focusNode.children || focusNode.children.length === 0))
 
   const tiles = useMemo(() => {
     if (size.w < 24 || size.h < 24) return []
@@ -76,8 +82,29 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
         }}
       >
         {tiles.length === 0 ? (
-          <div className="w-full h-full flex items-center justify-center text-caption text-tertiary">
-            当前目录下暂无可展示的占用项
+          <div className="w-full h-full flex flex-col items-center justify-center gap-2.5 p-6 text-center">
+            {isTruncatedLeaf ? (
+              <>
+                <div className="text-body font-medium text-primary">
+                  此深层目录明细已折叠（共 {formatBytes(focusTotal)} · {focusNode.fileCount.toLocaleString()} 文件）
+                </div>
+                <div className="text-caption text-tertiary">
+                  为控制内存占用，未加载此子树的下级明细，可一键以此目录为根深入扫描
+                </div>
+                {onRescanFocus && (
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={onRescanFocus}
+                  >
+                    深入扫描此目录
+                  </Button>
+                )}
+              </>
+            ) : (
+              <span className="text-caption text-tertiary">当前目录下暂无可展示的占用项</span>
+            )}
           </div>
         ) : (
           tiles.map((tile) => {
@@ -88,6 +115,7 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
             const showHeader = tile.w >= 64 && tile.h >= 34
             const showSize = tile.w >= 72 && tile.h >= 46
             const hasSub = Boolean(tile.subTiles && tile.subTiles.length > 0)
+            const lightText = shouldUseLightTextOnHex(tile.color)
 
             return (
               <div
@@ -139,18 +167,26 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
                   borderColor: isSelected
                     ? 'var(--mv-text-primary)'
                     : isHovered
-                      ? 'var(--mv-text-on-accent)'
+                      ? lightText
+                        ? '#ffffff'
+                        : '#0f172a'
                       : 'var(--mv-bg-window)'
                 }}
                 className={`absolute border transition-opacity overflow-hidden ${
-                  tile.isFoldedOther ? 'cursor-default opacity-80' : 'cursor-pointer'
-                } ${isHovered ? 'brightness-105 z-10' : ''} ${isSelected ? 'ring-1 ring-inset ring-on-accent/80 z-10' : ''}`}
+                  tile.isFoldedOther ? 'cursor-default opacity-85' : 'cursor-pointer'
+                } ${isHovered ? 'brightness-105 z-10' : ''} ${isSelected ? 'ring-1 ring-inset ring-white/80 z-10' : ''}`}
               >
                 {showHeader && (
-                  <div className="px-1.5 py-1 text-on-accent drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)] pointer-events-none leading-tight">
+                  <div
+                    className={`px-1.5 py-1 pointer-events-none leading-tight ${
+                      lightText
+                        ? 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.45)]'
+                        : 'text-slate-900'
+                    }`}
+                  >
                     <div className="text-micro font-semibold truncate">{tile.node.name}</div>
                     {showSize && !hasSub && (
-                      <div className="text-micro opacity-90 tabular-nums truncate">
+                      <div className={`text-micro tabular-nums truncate ${lightText ? 'opacity-90' : 'opacity-80'}`}>
                         {formatBytes(tile.value)} · {formatPercent(tile.value, focusTotal)}
                       </div>
                     )}
@@ -160,6 +196,7 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
                 {hasSub &&
                   tile.subTiles!.map((sub) => {
                     const showSubLabel = sub.w >= 54 && sub.h >= 24
+                    const subLightText = shouldUseLightTextOnHex(sub.color)
                     return (
                       <div
                         key={sub.id}
@@ -174,7 +211,13 @@ export const DiskTreemapChart: React.FC<DiskTreemapChartProps> = ({
                         className="absolute border pointer-events-none overflow-hidden"
                       >
                         {showSubLabel && (
-                          <div className="px-1 py-0.5 text-micro text-on-accent/95 truncate drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)]">
+                          <div
+                            className={`px-1 py-0.5 text-micro truncate font-medium ${
+                              subLightText
+                                ? 'text-white/95 drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)]'
+                                : 'text-slate-900/90'
+                            }`}
+                          >
                             {sub.node.name}
                           </div>
                         )}

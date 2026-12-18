@@ -24,11 +24,14 @@ import {
   ShieldAlert,
   Terminal,
   Trash2,
+  Upload,
   X
 } from 'lucide-react'
 import {
   buildDiskReportMarkdown,
+  collectDiskScopedAnalytics,
   dedupeStagedPaths,
+  hasSignificantSparseGap,
   matchRemovedDiskPaths,
   DISK_CATEGORY_META,
   formatBytes,
@@ -125,7 +128,8 @@ function findNodeByPath(root: DiskTreeNode | null, targetPath: string): DiskTree
     if (child.kind === 'other-bucket') continue
     if (child.path === targetPath) return child
     if (child.kind === 'dir' && child.children) {
-      const prefix = child.path.endsWith('/') || child.path.endsWith('\\') ? child.path : `${child.path}`
+      const sep = child.path.includes('\\') && !child.path.startsWith('/') ? '\\' : '/'
+      const prefix = child.path.endsWith(sep) ? child.path : `${child.path}${sep}`
       if (targetPath.startsWith(prefix)) {
         const hit = findNodeByPath(child, targetPath)
         if (hit) return hit
@@ -196,7 +200,9 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const [navHistory, setNavHistory] = useState<string[]>([])
   const [navIndex, setNavIndex] = useState(-1)
   const [viewMode, setViewMode] = useState<ViewMode>('sunburst')
-  const [metric, setMetric] = useState<DiskSizeMetric>('logical')
+  // Default to actual allocated disk usage so sparse/VM/iCloud files (e.g. Docker.raw) never inflate totals past physical disk capacity.
+  const [metric, setMetric] = useState<DiskSizeMetric>('allocated')
+  const [workspaceDragOver, setWorkspaceDragOver] = useState(false)
   const [hoveredPath, setHoveredPath] = useState<string | null>(null)
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [checkedItems, setCheckedItems] = useState<Map<string, DiskStagedItem>>(() => new Map())
@@ -224,6 +230,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const listContainerRef = useRef<HTMLDivElement | null>(null)
   const scanningRef = useRef(false)
   scanningRef.current = scanning
+  const scanResultRef = useRef<DiskScanResult | null>(null)
+  scanResultRef.current = scanResult
   const scanSeqRef = useRef(0)
 
   const homeDir = useMemo(
@@ -287,6 +295,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
     async (targetPath: string) => {
       if (!targetPath.trim()) return
       const seq = ++scanSeqRef.current
+      const prevResult = scanResultRef.current
+      const isSameRoot = prevResult !== null && prevResult.rootPath === targetPath
       setScreen('workspace')
       setScanning(true)
       setScanningPath(targetPath)
@@ -298,6 +308,12 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
       setCheckedItems(new Map())
       setCategoryFilter(null)
       setListLimit(LIST_PAGE_STEP)
+      if (!isSameRoot) {
+        setScanResult(null)
+        setNavHistory([])
+        setNavIndex(-1)
+        setRemovedSize({ size: 0, diskSize: 0 })
+      }
 
       try {
         const result = await window.api.diskScanDirectory(targetPath)
@@ -305,8 +321,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         setScanning(false)
         setProgress(null)
         if (result.cancelled) {
-          tool.onToast('已取消磁盘扫描', 'info')
-          if (!scanResult) setScreen('overview')
+          onToast('已取消磁盘扫描', 'info')
+          if (!scanResultRef.current) setScreen('overview')
           return
         }
         setScanResult(result)
@@ -317,6 +333,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
             path: result.rootPath,
             name: result.root.name || result.rootPath,
             sizeBytes: result.root.size,
+            diskSizeBytes: result.root.diskSize,
             scannedAt: Date.now()
           })
         )
@@ -326,10 +343,10 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         setProgress(null)
         const msg = err instanceof Error ? err.message : '磁盘扫描失败'
         setScanError(msg)
-        tool.onToast(msg, 'error')
+        onToast(msg, 'error')
       }
     },
-    [scanResult, tool]
+    [onToast]
   )
 
   const handleCancelScan = useCallback(async () => {
@@ -492,8 +509,17 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         )
         const deletedOk = new Set(res.results.filter((r) => r.ok).map((r) => r.path))
         if (deletedOk.size > 0) {
-          setScanResult((prev) => (prev ? pruneDeletedPathsFromScan(prev, deletedOk) : prev))
           const wasRemoved = matchRemovedDiskPaths(deletedOk)
+          const rootFallback = scanResultRef.current?.root.path
+          setScanResult((prev) => (prev ? pruneDeletedPathsFromScan(prev, deletedOk) : prev))
+          setNavHistory((prev) => {
+            const filtered = prev.filter((p) => !wasRemoved(p))
+            const next = filtered.length > 0 ? filtered : rootFallback ? [rootFallback] : []
+            setNavIndex((idx) => Math.max(0, Math.min(idx, next.length - 1)))
+            return next
+          })
+          setSelectedPath((prev) => (prev && wasRemoved(prev) ? null : prev))
+          setHoveredPath((prev) => (prev && wasRemoved(prev) ? null : prev))
           setStagedItems((prev) => prev.filter((item) => !wasRemoved(item.path)))
           setCheckedItems((prev) => new Map([...prev].filter(([itemPath]) => !wasRemoved(itemPath))))
           setRemovedSize((prev) => ({
@@ -547,19 +573,27 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const showTopFilesList =
     viewMode === 'top-files' || (viewMode === 'categories' && categoryFilter !== null)
 
-  // Map top-level child paths of focusNode to their sector color so list dots match Sunburst & Treemap
+  const scopedAnalytics = useMemo(
+    () => (scanResult && focusNode ? collectDiskScopedAnalytics(scanResult, focusNode, metric) : null),
+    [focusNode, metric, scanResult]
+  )
+
+  // Map top-level child paths of focusNode to their sector color so list dots match Sunburst & Treemap 1:1
   const sectorColorByPath = useMemo(() => {
     const map = new Map<string, string>()
     if (!focusNode?.children) return map
-    const sorted = [...focusNode.children].sort(
-      (a, b) => getNodeSize(b, metric) - getNodeSize(a, metric)
-    )
-    sorted.forEach((child, idx) => {
-      map.set(
-        child.path || child.id,
-        getDiskSectorColor(idx, 0, isDark, child.kind === 'other-bucket')
-      )
+    const positiveRegular = focusNode.children
+      .filter((c) => c.kind !== 'other-bucket' && getNodeSize(c, metric) > 0)
+      .sort((a, b) => getNodeSize(b, metric) - getNodeSize(a, metric))
+    positiveRegular.forEach((child, idx) => {
+      map.set(child.path || child.id, getDiskSectorColor(idx, 0, isDark, false))
     })
+    for (const child of focusNode.children) {
+      const key = child.path || child.id
+      if (!map.has(key)) {
+        map.set(key, getDiskSectorColor(0, 0, isDark, true))
+      }
+    }
     return map
   }, [focusNode?.children, isDark, metric])
 
@@ -588,25 +622,26 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   }, [focusNode?.children, metric, searchQuery, showTopFilesList, sortKey, typeFilter])
 
   const filteredTopFiles = useMemo<DiskTopFile[]>(() => {
-    if (!scanResult || !showTopFilesList) return []
+    if (!scopedAnalytics || !showTopFilesList) return []
+    const source = categoryFilter
+      ? (scopedAnalytics.categoryTopFiles[categoryFilter] ?? [])
+      : scopedAnalytics.topFiles
     const q = searchQuery.trim().toLowerCase()
-    const list = scanResult.topFiles.filter((file) => {
-      if (categoryFilter && file.category !== categoryFilter) return false
-      if (q && !file.name.toLowerCase().includes(q) && !file.path.toLowerCase().includes(q)) {
-        return false
-      }
-      return true
-    })
+    const list = q
+      ? source.filter(
+          (file) => file.name.toLowerCase().includes(q) || file.path.toLowerCase().includes(q)
+        )
+      : source
     const sorted = [...list]
     sorted.sort((a, b) => {
       if (sortKey === 'name') return a.name.localeCompare(b.name, 'zh-CN')
       if (sortKey === 'mtime') return b.mtimeMs - a.mtimeMs
       const sa = metric === 'allocated' ? a.diskSize : a.size
       const sb = metric === 'allocated' ? b.diskSize : b.size
-      return sb - sa
+      return sb - sa || b.size - a.size
     })
     return sorted
-  }, [categoryFilter, metric, scanResult, searchQuery, showTopFilesList, sortKey])
+  }, [categoryFilter, metric, scopedAnalytics, searchQuery, showTopFilesList, sortKey])
 
   const visibleRowsCount = showTopFilesList ? filteredTopFiles.length : filteredChildren.length
   const visibleChildren = useMemo(
@@ -848,7 +883,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
       flush
       headerActions={
         <div className="flex items-center gap-1.5 shrink-0">
-          {screen === 'workspace' && (
+          {screen === 'workspace' ? (
             <Button
               size="xs"
               variant="secondary"
@@ -857,35 +892,52 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
             >
               磁盘概览
             </Button>
-          )}
+          ) : (scanning || scanResult) ? (
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={
+                scanning ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <HardDrive className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )
+              }
+              onClick={() => setScreen('workspace')}
+            >
+              {scanning ? '查看进度' : '返回分析'}
+            </Button>
+          ) : null}
           <SegmentedControl<DiskSizeMetric>
             label="大小统计口径"
             size="sm"
             value={metric}
             options={[
-              { value: 'logical', label: '逻辑大小' },
-              { value: 'allocated', label: '磁盘占用' }
+              { value: 'allocated', label: '磁盘占用' },
+              { value: 'logical', label: '逻辑大小' }
             ]}
             onChange={setMetric}
           />
-          {scanResult && (
+          {screen === 'workspace' && (scanning || scanResult) && (
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
+              }
+              onClick={() => {
+                if (scanning) void handleCancelScan()
+                else if (scanResult) void startScan(scanResult.rootPath)
+              }}
+            >
+              {scanning ? '停止' : '重新扫描'}
+            </Button>
+          )}
+          {screen === 'workspace' && scanResult && (
             <>
-              <Button
-                size="xs"
-                variant="secondary"
-                icon={
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`}
-                    strokeWidth={1.75}
-                  />
-                }
-                onClick={() => {
-                  if (scanning) void handleCancelScan()
-                  else void startScan(scanResult.rootPath)
-                }}
-              >
-                {scanning ? '停止' : '重新扫描'}
-              </Button>
               <Button
                 ref={reportBtnRef}
                 size="xs"
@@ -1053,7 +1105,19 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
           volumes={volumes}
           quickLocations={quickLocations}
           recentScans={recentScans}
+          metric={metric}
           loading={loadingMeta}
+          activeWorkspace={
+            scanning || scanResult
+              ? {
+                  path: scanning ? scanningPath : scanResult!.rootPath,
+                  scanning,
+                  progress
+                }
+              : null
+          }
+          onReturnToWorkspace={() => setScreen('workspace')}
+          onCancelScan={() => void handleCancelScan()}
           onScanPath={(p) => void startScan(p)}
           onChooseDirectory={() => void handleChooseDirectory()}
           onRefresh={refreshOverview}
@@ -1067,7 +1131,37 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
           }}
         />
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window">
+        <div
+          className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window relative"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault()
+              if (!workspaceDragOver) setWorkspaceDragOver(true)
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setWorkspaceDragOver(false)
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            setWorkspaceDragOver(false)
+            const files = Array.from(e.dataTransfer.files ?? [])
+            if (files.length === 0) return
+            const firstPath = window.api?.getPathForFile?.(files[0])
+            if (firstPath) void startScan(firstPath)
+          }}
+        >
+          {workspaceDragOver && (
+            <div className="absolute inset-3 z-30 rounded-xl border-2 border-dashed border-accent bg-accent-soft/95 flex flex-col items-center justify-center gap-2 pointer-events-none">
+              <Upload className="w-8 h-8 text-accent" strokeWidth={1.75} />
+              <div className="text-headline text-primary">释放以扫描新目录</div>
+              <div className="text-caption text-secondary">支持任意本地磁盘或文件夹</div>
+            </div>
+          )}
+
           {/* Scanning progress bar */}
           {scanning && (
             <div className="shrink-0 px-4 py-2.5 bg-accent-soft/60 border-b border-separator flex flex-wrap items-center justify-between gap-3">
@@ -1108,6 +1202,43 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
             </div>
           )}
 
+          {/* Rescan error banner when keeping previous snapshot */}
+          {!scanning && scanError && scanResult && (
+            <div className="shrink-0 px-4 py-2 bg-danger-soft text-danger border-b border-separator flex items-center justify-between gap-3 text-caption">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">重新扫描失败：{scanError}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button size="xs" variant="secondary" onClick={() => void startScan(scanningPath || scanResult.rootPath)}>
+                  重试
+                </Button>
+                <IconButton size="xs" label="关闭错误提示" onClick={() => setScanError(null)}>
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+            </div>
+          )}
+
+          {/* Sparse / cloud placeholder notice when user manually switches to logical metric */}
+          {!scanning &&
+            metric === 'logical' &&
+            focusNode &&
+            hasSignificantSparseGap(focusNode.size, focusNode.diskSize) && (
+              <div className="shrink-0 px-4 py-1.5 bg-subtle border-b border-separator flex items-center justify-between gap-3 text-caption text-secondary">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Info className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">
+                    当前「逻辑大小」包含稀疏镜像（如 Docker.raw）、云盘占位或 APFS 压缩文件，实际占盘仅{' '}
+                    <strong className="text-primary tabular-nums">{formatBytes(focusNode.diskSize)}</strong>
+                  </span>
+                </div>
+                <Button size="xs" variant="secondary" onClick={() => setMetric('allocated')}>
+                  切回磁盘占用
+                </Button>
+              </div>
+            )}
+
           {/* Skipped OS permissions info banner */}
           {!scanning &&
             scanResult &&
@@ -1117,7 +1248,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                 <div className="flex items-center gap-2 min-w-0">
                   <Info className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
                   <span className="truncate">
-                    已跳过 {scanResult.skippedCount} 个系统虚拟卷或无访问权限目录
+                    已跳过 {scanResult.skippedCount} 个系统虚拟卷、跨卷挂载或无访问权限目录
                     {isMac ? '（如需扫描受保护目录，可在系统设置 → 隐私与安全性 → 完全磁盘访问权限中授权 MarkVault）' : ''}
                   </span>
                 </div>
@@ -1191,6 +1322,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                       onSelectNode={(node) => setSelectedPath(node.path)}
                       onDrillDown={(node) => navigateToPath(node.path)}
                       onGoUp={handleGoUp}
+                      onRescanFocus={() => void startScan(focusNode.path)}
                       onContextMenu={(node, x, y) => setContextMenu({ node, x, y })}
                     />
                   ) : viewMode === 'treemap' ? (
@@ -1203,89 +1335,118 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                       onHoverPath={setHoveredPath}
                       onSelectNode={(node) => setSelectedPath(node.path)}
                       onDrillDown={(node) => navigateToPath(node.path)}
+                      onRescanFocus={() => void startScan(focusNode.path)}
                       onContextMenu={(node, x, y) => setContextMenu({ node, x, y })}
                     />
                   ) : viewMode === 'categories' ? (
                     <DiskCategoryView
-                      categories={scanResult.categories}
+                      categories={scopedAnalytics?.categories ?? []}
                       metric={metric}
                       isDark={isDark}
                       activeCategory={categoryFilter}
+                      scopeLabel={
+                        scopedAnalytics && !scopedAnalytics.isRootScope
+                          ? focusNode.name || focusNode.path
+                          : undefined
+                      }
+                      isPartialSubtree={scopedAnalytics?.isPartialSubtree}
+                      onRescanScope={() => void startScan(focusNode.path)}
                       onSelectCategory={(cat) => {
                         setCategoryFilter(cat)
                         setListLimit(LIST_PAGE_STEP)
                       }}
                     />
-                  ) : (
-                    <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
-                      <div className="rounded-xl border border-separator bg-elevated p-4 space-y-2">
-                        <div className="text-callout text-primary">
-                          全盘大文件排行（Top {scanResult.topFiles.length}）
-                        </div>
-                        <div className="text-caption text-secondary">
-                          自动捕获当前扫描范围内占用最大的单文件，快速揪出遗忘的镜像、安装包、视频与日志归档。
-                        </div>
-                        <div className="pt-2 grid grid-cols-2 gap-2.5 tabular-nums">
-                          <div className="rounded-lg bg-subtle p-2.5">
-                            <div className="text-caption text-tertiary">Top 文件合计</div>
-                            <div className="text-headline text-primary mt-0.5">
-                              {formatBytes(
-                                scanResult.topFiles.reduce(
-                                  (s, f) => s + (metric === 'allocated' ? f.diskSize : f.size),
-                                  0
-                                )
-                              )}
-                            </div>
-                          </div>
-                          <div className="rounded-lg bg-subtle p-2.5">
-                            <div className="text-caption text-tertiary">最大单文件</div>
-                            <div className="text-headline text-primary mt-0.5">
-                              {scanResult.topFiles[0]
-                                ? formatBytes(
-                                    metric === 'allocated'
-                                      ? scanResult.topFiles[0].diskSize
-                                      : scanResult.topFiles[0].size
-                                  )
-                                : '0 B'}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                  ) : (() => {
+                    const topPool = scopedAnalytics?.topFiles ?? []
+                    const topTotal = topPool.reduce(
+                      (s, f) => s + (metric === 'allocated' ? f.diskSize : f.size),
+                      0
+                    )
+                    const topMax = topPool[0]
+                      ? metric === 'allocated'
+                        ? topPool[0].diskSize
+                        : topPool[0].size
+                      : 0
+                    const catList = scopedAnalytics?.categories ?? []
 
-                      <div className="rounded-xl border border-separator bg-elevated p-4 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-callout text-primary">按类型快速筛选</span>
-                          {categoryFilter && (
-                            <button
-                              type="button"
-                              onClick={() => setCategoryFilter(null)}
-                              className="text-caption text-accent hover:underline"
-                            >
-                              显示全部
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {scanResult.categories.map((cat) => {
-                            const meta = DISK_CATEGORY_META[cat.category]
-                            const active = categoryFilter === cat.category
-                            return (
-                              <FilterChip
-                                key={cat.category}
-                                active={active}
-                                count={cat.count}
-                                onClick={() =>
-                                  setCategoryFilter(active ? null : cat.category)
-                                }
+                    return (
+                      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
+                        <div className="rounded-xl border border-separator bg-elevated p-4 space-y-2">
+                          <div className="text-callout text-primary truncate">
+                            {scopedAnalytics && !scopedAnalytics.isRootScope
+                              ? `目录大文件排行 · ${focusNode.name}（Top ${topPool.length}）`
+                              : `全盘大文件排行（Top ${topPool.length}）`}
+                          </div>
+                          <div className="text-caption text-secondary">
+                            按当前「{metric === 'allocated' ? '实际磁盘占用' : '逻辑大小'}」自动捕获最大单文件，快速定位镜像、安装包、视频与日志归档。
+                          </div>
+                          {scopedAnalytics?.isPartialSubtree && (
+                            <div className="rounded-lg bg-subtle px-2.5 py-1.5 flex items-center justify-between gap-2 text-caption text-secondary">
+                              <span>当前子目录含折叠项，深入扫描可检索全量单文件</span>
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                onClick={() => void startScan(focusNode.path)}
                               >
-                                {meta.label}
-                              </FilterChip>
-                            )
-                          })}
+                                深入扫描
+                              </Button>
+                            </div>
+                          )}
+                          <div className="pt-2 grid grid-cols-2 gap-2.5 tabular-nums">
+                            <div className="rounded-lg bg-subtle p-2.5">
+                              <div className="text-caption text-tertiary">Top 文件合计</div>
+                              <div className="text-headline text-primary mt-0.5">
+                                {formatBytes(topTotal)}
+                              </div>
+                            </div>
+                            <div className="rounded-lg bg-subtle p-2.5">
+                              <div className="text-caption text-tertiary">最大单文件</div>
+                              <div className="text-headline text-primary mt-0.5">
+                                {formatBytes(topMax)}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-separator bg-elevated p-4 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-callout text-primary">按类型快速筛选</span>
+                            {categoryFilter && (
+                              <button
+                                type="button"
+                                onClick={() => setCategoryFilter(null)}
+                                className="text-caption text-accent hover:underline"
+                              >
+                                显示全部
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {catList.map((cat) => {
+                              const meta = DISK_CATEGORY_META[cat.category]
+                              const active = categoryFilter === cat.category
+                              const availCount = scopedAnalytics?.categoryTopFiles[cat.category]?.length ?? 0
+                              if (availCount === 0 && !active) return null
+                              return (
+                                <FilterChip
+                                  key={cat.category}
+                                  active={active}
+                                  count={availCount}
+                                  title={`${meta.label}：展示前 ${availCount} 大文件（共 ${cat.count.toLocaleString()} 个文件）`}
+                                  onClick={() => {
+                                    setCategoryFilter(active ? null : cat.category)
+                                    setListLimit(LIST_PAGE_STEP)
+                                  }}
+                                >
+                                  {meta.label}
+                                </FilterChip>
+                              )
+                            })}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )
+                    )
+                  })()
                 }
                 second={
                   <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1410,13 +1571,15 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                         ) : (
                           visibleTopFiles.map((file) => {
                             const sz = metric === 'allocated' ? file.diskSize : file.size
-                            const ratio = rootTotalSize > 0 ? sz / rootTotalSize : 0
+                            const scopeBase = scopedAnalytics && !scopedAnalytics.isRootScope ? focusTotalSize : rootTotalSize
+                            const ratio = scopeBase > 0 ? sz / scopeBase : 0
                             const guard = checkProtected(file.path)
                             const isChecked = checkedItems.has(file.path)
                             const isStaged = stagedPathSet.has(file.path)
                             const isSelected = selectedPath === file.path
                             const catMeta = DISK_CATEGORY_META[file.category]
                             const catColor = isDark ? catMeta.darkColor : catMeta.lightColor
+                            const sparseGap = hasSignificantSparseGap(file.size, file.diskSize)
 
                             return (
                               <div
@@ -1428,7 +1591,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   e.preventDefault()
                                   setContextMenu({ node: null, topFile: file, x: e.clientX, y: e.clientY })
                                 }}
-                                className={`group px-3.5 py-2 flex items-center gap-2.5 transition-colors cursor-default ${
+                                className={`group relative px-3.5 py-2 flex items-center gap-2.5 transition-colors cursor-default ${
                                   isSelected ? 'bg-selected' : 'hover:bg-subtle/80'
                                 }`}
                               >
@@ -1436,6 +1599,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   aria-label={`选择 ${file.name}`}
                                   disabled={guard.blocked}
                                   checked={isChecked}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
                                   onChange={(e) => {
                                     e.stopPropagation()
                                     setRowsChecked([file], e.target.checked)
@@ -1448,12 +1613,26 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                 <File className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.75} />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className="text-body text-primary font-medium truncate">
+                                    <span className="text-body text-primary font-medium truncate" title={file.name}>
                                       {file.name}
                                     </span>
                                     <span className="px-1.5 py-0.5 rounded-sm bg-subtle text-micro text-tertiary shrink-0">
                                       {catMeta.label}
                                     </span>
+                                    {sparseGap && (
+                                      <span
+                                        title={`稀疏/云端占位或压缩文件：逻辑大小 ${formatBytes(file.size)}，实际占盘 ${formatBytes(file.diskSize)}`}
+                                        className={`px-1.5 py-0.5 rounded-sm text-micro tabular-nums shrink-0 ${
+                                          metric === 'logical'
+                                            ? 'bg-warning-soft text-warning'
+                                            : 'bg-subtle text-tertiary'
+                                        }`}
+                                      >
+                                        {metric === 'logical'
+                                          ? `实占 ${formatBytes(file.diskSize)}`
+                                          : `逻辑 ${formatBytes(file.size)}`}
+                                      </span>
+                                    )}
                                     {guard.blocked && (
                                       <span
                                         title={guard.reason}
@@ -1472,7 +1651,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   </div>
                                 </div>
 
-                                <div className="w-24 shrink-0 text-right tabular-nums">
+                                <div className="w-24 shrink-0 text-right tabular-nums group-hover:opacity-0 group-focus-within:opacity-0 transition-opacity">
                                   <div className="text-footnote font-semibold text-primary">
                                     {formatBytes(sz)}
                                   </div>
@@ -1487,7 +1666,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-elevated/95 border border-separator shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
                                   <IconButton
                                     size="xs"
                                     label={trashLabel}
@@ -1551,9 +1730,28 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           })
                         )
                       ) : visibleChildren.length === 0 ? (
-                        <div className="p-8 text-center text-caption text-tertiary">
-                          {searchQuery ? '没有匹配的条目' : '此目录为空'}
-                        </div>
+                        focusNode.truncatedChildren && !searchQuery ? (
+                          <div className="p-8 text-center space-y-2.5">
+                            <div className="text-body font-medium text-primary">
+                              此深层目录明细已折叠（共 {formatBytes(focusTotalSize)}）
+                            </div>
+                            <div className="text-caption text-tertiary">
+                              包含 {focusNode.fileCount.toLocaleString()} 个文件 · {focusNode.dirCount.toLocaleString()} 个子目录，未加载子项列表以节省内存
+                            </div>
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void startScan(focusNode.path)}
+                            >
+                              深入扫描此目录
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="p-8 text-center text-caption text-tertiary">
+                            {searchQuery ? '没有匹配的条目' : '此目录为空'}
+                          </div>
+                        )
                       ) : (
                         visibleChildren.map((node) => {
                           const sz = getNodeSize(node, metric)
@@ -1567,6 +1765,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                           const dotColor =
                             sectorColorByPath.get(node.path || node.id) ??
                             (isDark ? DISK_CATEGORY_META.other.darkColor : DISK_CATEGORY_META.other.lightColor)
+                          const sparseGap = !isOther && hasSignificantSparseGap(node.size, node.diskSize)
 
                           return (
                             <div
@@ -1586,7 +1785,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                 e.preventDefault()
                                 setContextMenu({ node, x: e.clientX, y: e.clientY })
                               }}
-                              className={`group px-3.5 py-2 flex items-center gap-2.5 transition-colors cursor-default ${
+                              className={`group relative px-3.5 py-2 flex items-center gap-2.5 transition-colors cursor-default ${
                                 isSelected
                                   ? 'bg-selected'
                                   : isHovered
@@ -1598,6 +1797,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                 aria-label={`选择 ${node.name}`}
                                 disabled={isOther || guard.blocked}
                                 checked={isChecked}
+                                onClick={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
                                 onChange={(e) => {
                                   e.stopPropagation()
                                   setRowsChecked([node], e.target.checked)
@@ -1628,6 +1829,20 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                                   {node.kind === 'dir' && (
                                     <span className="text-micro text-tertiary tabular-nums shrink-0">
                                       {(node.fileCount + node.dirCount).toLocaleString()} 项
+                                    </span>
+                                  )}
+                                  {sparseGap && (
+                                    <span
+                                      title={`含稀疏/云端占位或压缩文件：逻辑大小 ${formatBytes(node.size)}，实际占盘 ${formatBytes(node.diskSize)}`}
+                                      className={`px-1.5 py-0.5 rounded-sm text-micro tabular-nums shrink-0 ${
+                                        metric === 'logical'
+                                          ? 'bg-warning-soft text-warning'
+                                          : 'bg-subtle text-tertiary'
+                                      }`}
+                                    >
+                                      {metric === 'logical'
+                                        ? `实占 ${formatBytes(node.diskSize)}`
+                                        : `逻辑 ${formatBytes(node.size)}`}
                                     </span>
                                   )}
                                   {node.hasPermissionErrors && (
@@ -1664,7 +1879,11 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                               </div>
 
                               {/* Inline bar + percentage + size */}
-                              <div className="w-32 shrink-0 flex items-center justify-end gap-2 tabular-nums">
+                              <div
+                                className={`w-32 shrink-0 flex items-center justify-end gap-2 tabular-nums transition-opacity ${
+                                  !isOther ? 'group-hover:opacity-0 group-focus-within:opacity-0' : ''
+                                }`}
+                              >
                                 <div className="w-14 h-1.5 rounded-full bg-subtle overflow-hidden hidden min-[960px]:block">
                                   <div
                                     className="h-full rounded-full"
@@ -1685,91 +1904,89 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
                               </div>
 
                               {/* Hover quick actions */}
-                              <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                                {!isOther && (
-                                  <>
-                                    {node.kind === 'dir' && (
+                              {!isOther && (
+                                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-elevated/95 border border-separator shadow-xs opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto transition-opacity">
+                                  {node.kind === 'dir' && (
+                                    <IconButton
+                                      size="xs"
+                                      label="进入文件夹"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        navigateToPath(node.path)
+                                      }}
+                                    >
+                                      <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                    </IconButton>
+                                  )}
+                                  <IconButton
+                                    size="xs"
+                                    label={trashLabel}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void handleOpenItem(node.path, 'reveal')
+                                    }}
+                                  >
+                                    <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  </IconButton>
+                                  {!guard.blocked && (
+                                    <>
                                       <IconButton
                                         size="xs"
-                                        label="进入文件夹"
+                                        label={isStaged ? '移出清理篮' : '加入清理篮'}
                                         onClick={(e) => {
                                           e.stopPropagation()
-                                          navigateToPath(node.path)
+                                          toggleStageItem({
+                                            path: node.path,
+                                            name: node.name,
+                                            kind: node.kind === 'dir' ? 'dir' : 'file',
+                                            size: node.size,
+                                            diskSize: node.diskSize
+                                          })
                                         }}
                                       >
-                                        <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                        {isStaged ? (
+                                          <Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
+                                        ) : (
+                                          <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                        )}
                                       </IconButton>
-                                    )}
-                                    <IconButton
-                                      size="xs"
-                                      label={trashLabel}
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        void handleOpenItem(node.path, 'reveal')
-                                      }}
-                                    >
-                                      <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                    </IconButton>
-                                    {!guard.blocked && (
-                                      <>
-                                        <IconButton
-                                          size="xs"
-                                          label={isStaged ? '移出清理篮' : '加入清理篮'}
-                                          onClick={(e) => {
-                                            e.stopPropagation()
-                                            toggleStageItem({
-                                              path: node.path,
-                                              name: node.name,
-                                              kind: node.kind === 'dir' ? 'dir' : 'file',
-                                              size: node.size,
-                                              diskSize: node.diskSize
-                                            })
-                                          }}
-                                        >
-                                          {isStaged ? (
-                                            <Check className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
-                                          ) : (
-                                            <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                          )}
-                                        </IconButton>
-                                        <IconButton
-                                          size="xs"
-                                          danger
-                                          label={`移至${trashName}`}
-                                          disabled={deleting}
-                                          onClick={(e) => {
-                                            e.stopPropagation()
-                                            void executeDelete(
-                                              [
-                                                {
-                                                  path: node.path,
-                                                  name: node.name,
-                                                  kind: node.kind === 'dir' ? 'dir' : 'file',
-                                                  size: node.size,
-                                                  diskSize: node.diskSize
-                                                }
-                                              ],
-                                              'trash'
-                                            )
-                                          }}
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                        </IconButton>
-                                      </>
-                                    )}
-                                    <IconButton
-                                      size="xs"
-                                      label="更多操作"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
-                                        setContextMenu({ node, x: e.clientX, y: e.clientY })
-                                      }}
-                                    >
-                                      <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                    </IconButton>
-                                  </>
-                                )}
-                              </div>
+                                      <IconButton
+                                        size="xs"
+                                        danger
+                                        label={`移至${trashName}`}
+                                        disabled={deleting}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          void executeDelete(
+                                            [
+                                              {
+                                                path: node.path,
+                                                name: node.name,
+                                                kind: node.kind === 'dir' ? 'dir' : 'file',
+                                                size: node.size,
+                                                diskSize: node.diskSize
+                                              }
+                                            ],
+                                            'trash'
+                                          )
+                                        }}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                      </IconButton>
+                                    </>
+                                  )}
+                                  <IconButton
+                                    size="xs"
+                                    label="更多操作"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setContextMenu({ node, x: e.clientX, y: e.clientY })
+                                    }}
+                                  >
+                                    <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  </IconButton>
+                                </div>
+                              )}
                             </div>
                           )
                         })

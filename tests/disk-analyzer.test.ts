@@ -5,13 +5,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildDiskReportMarkdown,
   classifyFileCategory,
+  collectDiskScopedAnalytics,
   computeSquarifiedTreemap,
   computeSunburstArcs,
   dedupeStagedPaths,
   formatBytes,
+  hasSignificantSparseGap,
   isProtectedSystemPath,
   pruneDeletedPathsFromScan,
-  type DiskStagedItem
+  shouldUseLightTextOnHex,
+  type DiskStagedItem,
+  type DiskTreeNode
 } from '../src/shared/diskAnalyzer'
 import { scanDirectoryTree } from '../src/main/plugins/diskAnalyzerWorker'
 
@@ -311,12 +315,144 @@ describe('Disk Analyzer Engine, Geometry, Safety & Service', () => {
     await expect(svc.deleteTargets([os.homedir()], 'trash')).rejects.toThrow()
     await expect(svc.deleteTargets([root], 'permanent', root)).rejects.toThrow()
 
-    // Permanent deletion in temp directory
-    const res = await svc.deleteTargets([victimFile, victimDir], 'permanent')
+    // Permanent deletion in temp directory (even if activeVaultPath no longer exists on disk)
+    const missingVault = path.join(root, 'moved-or-missing-vault')
+    const res = await svc.deleteTargets([victimFile, victimDir], 'permanent', missingVault)
     expect(res.succeededCount).toBe(2)
     expect(res.failedCount).toBe(0)
     expect(res.totalFreedBytes).toBe(3072)
     expect(fs.existsSync(victimFile)).toBe(false)
     expect(fs.existsSync(victimDir)).toBe(false)
+  })
+
+  it('populates per-category top files and scopes analytics to drilled-down subdirectories', async () => {
+    const root = makeTempDir()
+    const mediaDir = path.join(root, 'media')
+    const docsDir = path.join(root, 'docs')
+    fs.mkdirSync(mediaDir, { recursive: true })
+    fs.mkdirSync(docsDir, { recursive: true })
+
+    // 4 huge binary files fill topFilesLimit=3 completely
+    for (let i = 1; i <= 4; i++) {
+      fs.writeFileSync(path.join(root, `blob-${i}.bin`), Buffer.alloc(16 * 1024 + i * 512, i))
+    }
+    // Smaller image and document files would be crowded out of global topFiles
+    fs.writeFileSync(path.join(mediaDir, 'photo.png'), Buffer.alloc(4096, 1))
+    fs.writeFileSync(path.join(docsDir, 'spec.pdf'), Buffer.alloc(2048, 2))
+
+    const scan = await scanDirectoryTree(root, { scanId: 'cat-top', topFilesLimit: 3 })
+    expect(scan.topFiles).toHaveLength(3)
+    expect(scan.topFiles.every((f) => f.category === 'other')).toBe(true)
+
+    // Root scope still exposes photo.png and spec.pdf via categoryTopFiles
+    const rootScoped = collectDiskScopedAnalytics(scan, scan.root, 'allocated')
+    expect(rootScoped.isRootScope).toBe(true)
+    expect(rootScoped.categoryTopFiles.image?.map((f) => f.name)).toEqual(['photo.png'])
+    expect(rootScoped.categoryTopFiles.document?.map((f) => f.name)).toEqual(['spec.pdf'])
+
+    // Subdirectory scope filters categories & files strictly to docsDir
+    const docsNode = scan.root.children!.find((c) => c.name === 'docs')!
+    const subScoped = collectDiskScopedAnalytics(scan, docsNode, 'allocated')
+    expect(subScoped.isRootScope).toBe(false)
+    expect(subScoped.categories.map((c) => c.category)).toEqual(['document'])
+    expect(subScoped.topFiles.map((f) => f.name)).toEqual(['spec.pdf'])
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'separates sparse logical size from allocated disk usage and ranks topFilesAllocated accurately',
+    async () => {
+      const root = makeTempDir()
+      const sparsePath = path.join(root, 'Docker.raw')
+      const realPath = path.join(root, 'real-video.mp4')
+      // 128 MiB sparse file with 0 allocated blocks on APFS/POSIX
+      fs.writeFileSync(sparsePath, Buffer.alloc(0))
+      fs.truncateSync(sparsePath, 128 * 1024 * 1024)
+      fs.writeFileSync(realPath, Buffer.alloc(32 * 1024, 0x7a))
+
+      const scan = await scanDirectoryTree(root, { scanId: 'sparse-test' })
+      expect(scan.root.size).toBeGreaterThanOrEqual(128 * 1024 * 1024)
+      expect(scan.root.diskSize).toBeLessThan(1024 * 1024)
+      expect(hasSignificantSparseGap(scan.root.size, scan.root.diskSize)).toBe(true)
+
+      // Logical top file is Docker.raw; allocated top file is real-video.mp4
+      expect(scan.topFiles[0].name).toBe('Docker.raw')
+      expect(scan.topFilesAllocated?.[0].name).toBe('real-video.mp4')
+    }
+  )
+
+  it('deducts root size, bucket, and categories when pruning a deleted file inside a folded bucket or truncated dir', async () => {
+    const root = makeTempDir()
+    const sub = path.join(root, 'deep')
+    fs.mkdirSync(sub)
+    const big = path.join(root, 'a-big.bin')
+    const folded = path.join(root, 'b-small.png')
+    const nested = path.join(sub, 'c-nested.pdf')
+    fs.writeFileSync(big, Buffer.alloc(16 * 1024, 1))
+    fs.writeFileSync(folded, Buffer.alloc(4 * 1024, 2))
+    fs.writeFileSync(nested, Buffer.alloc(2 * 1024, 3))
+
+    // Force small budget so `folded` lands in other-bucket and `sub` is truncated
+    const scan = await scanDirectoryTree(root, {
+      scanId: 'folded-prune',
+      maxChildrenPerDir: 1,
+      maxIpcNodes: 3
+    })
+    const initialSize = scan.root.size
+    const initialFiles = scan.totalFiles
+    expect(scan.root.children?.some((c) => c.kind === 'other-bucket')).toBe(true)
+
+    const pruned = pruneDeletedPathsFromScan(scan, new Set([folded]))
+    expect(pruned.root.size).toBe(initialSize - 4 * 1024)
+    expect(pruned.totalFiles).toBe(initialFiles - 1)
+    expect(pruned.categories.some((c) => c.category === 'image')).toBe(false)
+    expect(pruned.categoryTopFiles?.image).toBeUndefined()
+  })
+
+  it('sorts Sunburst arcs by active metric and picks WCAG-readable Treemap tile text colors', () => {
+    const syntheticRoot: DiskTreeNode = {
+      id: '/root',
+      name: 'root',
+      path: '/root',
+      kind: 'dir',
+      size: 1100,
+      diskSize: 600,
+      fileCount: 2,
+      dirCount: 0,
+      mtimeMs: 0,
+      children: [
+        {
+          id: '/root/sparse.raw',
+          name: 'sparse.raw',
+          path: '/root/sparse.raw',
+          kind: 'file',
+          size: 1000,
+          diskSize: 100,
+          fileCount: 1,
+          dirCount: 0,
+          mtimeMs: 0
+        },
+        {
+          id: '/root/solid.mp4',
+          name: 'solid.mp4',
+          path: '/root/solid.mp4',
+          kind: 'file',
+          size: 100,
+          diskSize: 500,
+          fileCount: 1,
+          dirCount: 0,
+          mtimeMs: 0
+        }
+      ]
+    }
+
+    const allocArcs = computeSunburstArcs(syntheticRoot, 'allocated')
+    expect(allocArcs[0].name).toBe('solid.mp4')
+    const logicalArcs = computeSunburstArcs(syntheticRoot, 'logical')
+    expect(logicalArcs[0].name).toBe('sparse.raw')
+
+    expect(shouldUseLightTextOnHex('#3f3f46')).toBe(true)
+    expect(shouldUseLightTextOnHex('#cbd5e1')).toBe(false)
+    expect(shouldUseLightTextOnHex('#fbbf24')).toBe(false)
+    expect(shouldUseLightTextOnHex('#2563eb')).toBe(true)
   })
 })

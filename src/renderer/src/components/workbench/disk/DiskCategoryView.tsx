@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import {
   DISK_CATEGORY_META,
   formatBytes,
@@ -7,12 +7,16 @@ import {
   type DiskFileCategory,
   type DiskSizeMetric
 } from '@shared/diskAnalyzer'
+import { Button } from '../../../ui'
 
 interface DiskCategoryViewProps {
   categories: DiskCategoryStat[]
   metric: DiskSizeMetric
   isDark: boolean
   activeCategory: DiskFileCategory | null
+  scopeLabel?: string
+  isPartialSubtree?: boolean
+  onRescanScope?: () => void
   onSelectCategory: (category: DiskFileCategory | null) => void
 }
 
@@ -21,9 +25,22 @@ export const DiskCategoryView: React.FC<DiskCategoryViewProps> = ({
   metric,
   isDark,
   activeCategory,
+  scopeLabel,
+  isPartialSubtree = false,
+  onRescanScope,
   onSelectCategory
 }) => {
-  const totalBytes = categories.reduce(
+  const sortedCategories = useMemo(
+    () =>
+      [...categories].sort((a, b) =>
+        metric === 'allocated'
+          ? b.diskBytes - a.diskBytes || b.bytes - a.bytes
+          : b.bytes - a.bytes || b.diskBytes - a.diskBytes
+      ),
+    [categories, metric]
+  )
+
+  const totalBytes = sortedCategories.reduce(
     (sum, item) => sum + (metric === 'allocated' ? item.diskBytes : item.bytes),
     0
   )
@@ -32,8 +49,10 @@ export const DiskCategoryView: React.FC<DiskCategoryViewProps> = ({
     <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
       <div className="rounded-xl border border-separator bg-elevated p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div>
-            <div className="text-callout text-primary">按文件类型占用分布</div>
+          <div className="min-w-0">
+            <div className="text-callout text-primary truncate">
+              按文件类型占用分布{scopeLabel ? ` · ${scopeLabel}` : ''}
+            </div>
             <div className="text-caption text-tertiary">
               点击任意分类可在右侧筛选该类型的最大文件
             </div>
@@ -49,9 +68,20 @@ export const DiskCategoryView: React.FC<DiskCategoryViewProps> = ({
           )}
         </div>
 
+        {isPartialSubtree && (
+          <div className="rounded-lg bg-subtle px-2.5 py-1.5 flex items-center justify-between gap-2 text-caption text-secondary">
+            <span>当前子目录含折叠项，仅汇总已展开明细；深入扫描可查看完整分类</span>
+            {onRescanScope && (
+              <Button size="xs" variant="secondary" onClick={onRescanScope}>
+                深入扫描
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Stacked proportional capacity bar */}
         <div className="h-3.5 w-full rounded-full bg-subtle overflow-hidden flex">
-          {categories.map((cat) => {
+          {sortedCategories.map((cat) => {
             const val = metric === 'allocated' ? cat.diskBytes : cat.bytes
             if (val <= 0 || totalBytes <= 0) return null
             const pct = (val / totalBytes) * 100
@@ -76,12 +106,12 @@ export const DiskCategoryView: React.FC<DiskCategoryViewProps> = ({
 
       {/* Category breakdown rows */}
       <div className="space-y-2">
-        {categories.length === 0 ? (
+        {sortedCategories.length === 0 ? (
           <div className="rounded-xl border border-separator bg-elevated p-6 text-center text-caption text-tertiary">
-            当前扫描结果中没有可统计的文件类型
+            当前范围内没有可统计的文件类型
           </div>
         ) : (
-          categories.map((cat) => {
+          sortedCategories.map((cat) => {
             const val = metric === 'allocated' ? cat.diskBytes : cat.bytes
             const pct = totalBytes > 0 ? (val / totalBytes) * 100 : 0
             const meta = DISK_CATEGORY_META[cat.category]

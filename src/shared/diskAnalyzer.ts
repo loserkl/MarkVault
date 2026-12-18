@@ -86,6 +86,10 @@ export interface DiskScanResult {
   rootPath: string
   root: DiskTreeNode
   topFiles: DiskTopFile[]
+  /** Top files ranked by actual allocated disk blocks (`diskSize`), avoiding sparse/cloud files crowding the list. */
+  topFilesAllocated?: DiskTopFile[]
+  /** Per-category top files so clicking any category always displays concrete large files for that category. */
+  categoryTopFiles?: Partial<Record<DiskFileCategory, DiskTopFile[]>>
   categories: DiskCategoryStat[]
   totalFiles: number
   totalDirs: number
@@ -247,6 +251,27 @@ export function getDiskSectorColor(
   return isDark ? adjustHexLuminance(base, '#18181b', ratio * 0.7) : adjustHexLuminance(base, '#ffffff', ratio)
 }
 
+/**
+ * Returns whether light (white) text has better WCAG contrast on top of a hex background color.
+ * Prevents unreadable dark-on-dark or white-on-yellow labels in Treemap tiles across light/dark themes.
+ */
+export function shouldUseLightTextOnHex(hex: string): boolean {
+  const clean = hex.replace('#', '')
+  if (clean.length !== 6) return true
+  const toLinear = (channel: number) => {
+    const s = channel / 255
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  }
+  const r = toLinear(parseInt(clean.slice(0, 2), 16))
+  const g = toLinear(parseInt(clean.slice(2, 4), 16))
+  const b = toLinear(parseInt(clean.slice(4, 6), 16))
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  // Contrast against white (1.0) vs dark slate (#0f172a, L ≈ 0.0086)
+  const contrastWhite = 1.05 / (luminance + 0.05)
+  const contrastDark = (luminance + 0.05) / 0.0586
+  return contrastWhite >= contrastDark
+}
+
 const VIDEO_EXTS = new Set([
   '.mp4', '.mov', '.mkv', '.avi', '.wmv', '.flv', '.webm', '.m4v', '.mts', '.m2ts', '.3gp', '.mpg', '.mpeg', '.vob'
 ])
@@ -316,6 +341,182 @@ export function classifyFileCategory(name: string, ext?: string, fullPath?: stri
 
 export function getNodeSize(node: Pick<DiskTreeNode, 'size' | 'diskSize'>, metric: DiskSizeMetric): number {
   return metric === 'allocated' ? node.diskSize : node.size
+}
+
+/**
+ * Returns true when a file/directory has a large gap between logical size and actual allocated
+ * disk blocks (e.g., Docker.raw sparse virtual disks, iCloud dataless placeholders, APFS compression).
+ */
+export function hasSignificantSparseGap(size: number, diskSize: number): boolean {
+  const diff = size - diskSize
+  return diff >= 64 * 1024 * 1024 && diskSize < size * 0.5
+}
+
+export interface DiskScopedAnalytics {
+  isRootScope: boolean
+  isPartialSubtree: boolean
+  categories: DiskCategoryStat[]
+  topFiles: DiskTopFile[]
+  categoryTopFiles: Partial<Record<DiskFileCategory, DiskTopFile[]>>
+}
+
+function isPathInsideDir(candidatePath: string, dirPath: string): boolean {
+  const cKey = toCompareKey(candidatePath)
+  const dKey = toCompareKey(dirPath)
+  if (!cKey || !dKey) return false
+  if (cKey === dKey) return false
+  const prefix = dKey.endsWith('/') ? dKey : `${dKey}/`
+  return cKey.startsWith(prefix)
+}
+
+function sortTopFilesByMetric(files: DiskTopFile[], metric: DiskSizeMetric): DiskTopFile[] {
+  return files.sort((a, b) =>
+    metric === 'allocated'
+      ? b.diskSize - a.diskSize || b.size - a.size
+      : b.size - a.size || b.diskSize - a.diskSize
+  )
+}
+
+function getParentPathText(filePath: string): string {
+  const idx = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  if (idx <= 0) return filePath
+  return filePath.slice(0, idx)
+}
+
+/**
+ * Computes scoped category statistics and ranked top files for either the scan root
+ * or a drilled-down subdirectory, using per-category top-file buckets so clicking any
+ * category always yields real matching files.
+ */
+export function collectDiskScopedAnalytics(
+  result: DiskScanResult,
+  focusNode: DiskTreeNode,
+  metric: DiskSizeMetric
+): DiskScopedAnalytics {
+  const isRootScope = toCompareKey(focusNode.path) === toCompareKey(result.root.path)
+
+  if (isRootScope) {
+    const categories = [...result.categories].sort((a, b) =>
+      metric === 'allocated'
+        ? b.diskBytes - a.diskBytes || b.bytes - a.bytes
+        : b.bytes - a.bytes || b.diskBytes - a.diskBytes
+    )
+
+    const primaryTop =
+      metric === 'allocated' && result.topFilesAllocated && result.topFilesAllocated.length > 0
+        ? [...result.topFilesAllocated]
+        : sortTopFilesByMetric([...result.topFiles], metric)
+
+    const catMap: Partial<Record<DiskFileCategory, DiskTopFile[]>> = {}
+    const mergeIntoCat = (list?: readonly DiskTopFile[]) => {
+      if (!list) return
+      for (const file of list) {
+        const arr = (catMap[file.category] ??= [])
+        if (!arr.some((existing) => existing.path === file.path)) {
+          arr.push(file)
+        }
+      }
+    }
+    if (result.categoryTopFiles) {
+      for (const list of Object.values(result.categoryTopFiles)) {
+        mergeIntoCat(list)
+      }
+    }
+    mergeIntoCat(primaryTop)
+    mergeIntoCat(result.topFiles)
+    for (const list of Object.values(catMap)) {
+      if (list) sortTopFilesByMetric(list, metric)
+    }
+
+    return {
+      isRootScope: true,
+      isPartialSubtree: false,
+      categories,
+      topFiles: primaryTop,
+      categoryTopFiles: catMap
+    }
+  }
+
+  // Drilled-down subdirectory scope: walk materialized tree + include matching global/category top files
+  let isPartialSubtree = Boolean(focusNode.truncatedChildren)
+  const fileByKey = new Map<string, DiskTopFile>()
+  const catAcc = new Map<DiskFileCategory, { bytes: number; diskBytes: number; count: number }>()
+
+  const addCat = (cat: DiskFileCategory, size: number, diskSize: number) => {
+    const cur = catAcc.get(cat) ?? { bytes: 0, diskBytes: 0, count: 0 }
+    cur.bytes += size
+    cur.diskBytes += diskSize
+    cur.count += 1
+    catAcc.set(cat, cur)
+  }
+
+  const walk = (node: DiskTreeNode) => {
+    if (node.kind === 'other-bucket') {
+      isPartialSubtree = true
+      return
+    }
+    if (node.kind === 'dir') {
+      if (node.truncatedChildren) isPartialSubtree = true
+      if (node.children) {
+        for (const child of node.children) walk(child)
+      }
+      return
+    }
+    const key = toCompareKey(node.path)
+    const category = node.category ?? classifyFileCategory(node.name, node.ext, node.path)
+    addCat(category, node.size, node.diskSize)
+    if (key && !fileByKey.has(key)) {
+      fileByKey.set(key, {
+        path: node.path,
+        name: node.name,
+        parentPath: getParentPathText(node.path),
+        size: node.size,
+        diskSize: node.diskSize,
+        mtimeMs: node.mtimeMs,
+        ext: node.ext ?? '',
+        category
+      })
+    }
+  }
+  walk(focusNode)
+
+  for (const file of collectKnownTopFiles(result)) {
+    if (!isPathInsideDir(file.path, focusNode.path)) continue
+    const key = toCompareKey(file.path)
+    if (key && !fileByKey.has(key)) {
+      fileByKey.set(key, file)
+      addCat(file.category, file.size, file.diskSize)
+    }
+  }
+
+  const allFiles = sortTopFilesByMetric([...fileByKey.values()], metric)
+  const topFiles = allFiles.slice(0, 200)
+  const categoryTopFiles: Partial<Record<DiskFileCategory, DiskTopFile[]>> = {}
+  for (const file of allFiles) {
+    const list = (categoryTopFiles[file.category] ??= [])
+    if (list.length < 80) list.push(file)
+  }
+
+  const categories: DiskCategoryStat[] = [...catAcc.entries()]
+    .map(([category, acc]) => ({
+      category,
+      bytes: acc.bytes,
+      diskBytes: acc.diskBytes,
+      count: acc.count
+    }))
+    .sort((a, b) =>
+      metric === 'allocated'
+        ? b.diskBytes - a.diskBytes || b.bytes - a.bytes
+        : b.bytes - a.bytes || b.diskBytes - a.diskBytes
+    )
+
+  return {
+    isRootScope: false,
+    isPartialSubtree,
+    categories,
+    topFiles,
+    categoryTopFiles
+  }
 }
 
 export function formatBytes(bytes: number): string {
@@ -590,9 +791,43 @@ function collectDeletedCategoryTotals(
   }
 }
 
+function addCategoryDelta(
+  deltas: Map<DiskFileCategory, { bytes: number; diskBytes: number; count: number }>,
+  category: DiskFileCategory,
+  size: number,
+  diskSize: number,
+  count = 1
+): void {
+  const cur = deltas.get(category) ?? { bytes: 0, diskBytes: 0, count: 0 }
+  cur.bytes += size
+  cur.diskBytes += diskSize
+  cur.count += count
+  deltas.set(category, cur)
+}
+
+function collectKnownTopFiles(result: DiskScanResult): DiskTopFile[] {
+  const byKey = new Map<string, DiskTopFile>()
+  const add = (list?: readonly DiskTopFile[]) => {
+    if (!list) return
+    for (const file of list) {
+      const key = toCompareKey(file.path)
+      if (key && !byKey.has(key)) byKey.set(key, file)
+    }
+  }
+  add(result.topFiles)
+  add(result.topFilesAllocated)
+  if (result.categoryTopFiles) {
+    for (const list of Object.values(result.categoryTopFiles)) {
+      add(list)
+    }
+  }
+  return [...byKey.values()]
+}
+
 /**
  * Immutably prunes deleted paths from an in-memory scan snapshot, recalculating every ancestor's
- * size/count, topFiles list, and category totals instantaneously.
+ * size/count, topFiles lists, and category totals instantaneously — including files deleted from
+ * Top Files / Category views that lived inside folded `other-bucket` or `truncatedChildren` subtrees.
  */
 export function pruneDeletedPathsFromScan(
   result: DiskScanResult,
@@ -602,9 +837,12 @@ export function pruneDeletedPathsFromScan(
   const wasRemoved = matchRemovedDiskPaths(deletedPaths)
 
   const catDeltas = new Map<DiskFileCategory, { bytes: number; diskBytes: number; count: number }>()
+  const matchedTreeKeys = new Set<string>()
 
   const pruneNode = (node: DiskTreeNode): DiskTreeNode | null => {
     if (node.kind !== 'other-bucket' && wasRemoved(node.path)) {
+      const key = toCompareKey(node.path)
+      if (key) matchedTreeKeys.add(key)
       collectDeletedCategoryTotals(node, catDeltas)
       return null
     }
@@ -639,7 +877,7 @@ export function pruneDeletedPathsFromScan(
     }
   }
 
-  const nextRoot = pruneNode(result.root) ?? {
+  let nextRoot = pruneNode(result.root) ?? {
     ...result.root,
     size: 0,
     diskSize: 0,
@@ -648,7 +886,110 @@ export function pruneDeletedPathsFromScan(
     children: []
   }
 
+  // Handle deleted files that were not materialized as individual nodes in the pruned tree
+  // (e.g. deleted from Top Files / Category view while residing in a truncated dir or other-bucket).
+  const unprunedTopFiles = collectKnownTopFiles(result).filter((file) => {
+    if (!wasRemoved(file.path)) return false
+    const key = toCompareKey(file.path)
+    return key ? !isUnderAnyKey(key, matchedTreeKeys) : false
+  })
+
+  if (unprunedTopFiles.length > 0) {
+    for (const file of unprunedTopFiles) {
+      addCategoryDelta(catDeltas, file.category, file.size, file.diskSize, 1)
+    }
+
+    const deductFromTree = (node: DiskTreeNode, targetKey: string, file: DiskTopFile): DiskTreeNode => {
+      const nodeKey = toCompareKey(node.path)
+      if (!nodeKey || (targetKey !== nodeKey && !targetKey.startsWith(nodeKey.endsWith('/') ? nodeKey : `${nodeKey}/`))) {
+        return node
+      }
+      if (node.children && node.children.length > 0) {
+        let matchedChild = false
+        const nextChildren = node.children.map((child) => {
+          if (child.kind !== 'dir') return child
+          const cKey = toCompareKey(child.path)
+          if (cKey && (targetKey === cKey || targetKey.startsWith(cKey.endsWith('/') ? cKey : `${cKey}/`))) {
+            matchedChild = true
+            return deductFromTree(child, targetKey, file)
+          }
+          return child
+        })
+
+        // If no materialized child dir matched, the file lived in this directory's other-bucket
+        if (!matchedChild) {
+          let adjustedBucket = false
+          const adjustedChildren = nextChildren
+            .map((child) => {
+              if (child.kind !== 'other-bucket') return child
+              adjustedBucket = true
+              const nextFiles = Math.max(0, child.fileCount - 1)
+              const nextSize = Math.max(0, child.size - file.size)
+              const nextDisk = Math.max(0, child.diskSize - file.diskSize)
+              if (nextFiles === 0 && child.dirCount === 0 && nextSize === 0 && nextDisk === 0) {
+                return null
+              }
+              return {
+                ...child,
+                size: nextSize,
+                diskSize: nextDisk,
+                fileCount: nextFiles
+              }
+            })
+            .filter((c): c is DiskTreeNode => c !== null)
+          return {
+            ...node,
+            size: Math.max(0, node.size - file.size),
+            diskSize: Math.max(0, node.diskSize - file.diskSize),
+            fileCount: Math.max(0, node.fileCount - 1),
+            children: adjustedBucket ? adjustedChildren : nextChildren
+          }
+        }
+
+        return {
+          ...node,
+          size: Math.max(0, node.size - file.size),
+          diskSize: Math.max(0, node.diskSize - file.diskSize),
+          fileCount: Math.max(0, node.fileCount - 1),
+          children: nextChildren
+        }
+      }
+
+      // Truncated leaf directory whose children were omitted for memory control
+      return {
+        ...node,
+        size: Math.max(0, node.size - file.size),
+        diskSize: Math.max(0, node.diskSize - file.diskSize),
+        fileCount: Math.max(0, node.fileCount - 1)
+      }
+    }
+
+    for (const file of unprunedTopFiles) {
+      const key = toCompareKey(file.path)
+      if (key) {
+        nextRoot = deductFromTree(nextRoot, key, file)
+      }
+    }
+  }
+
   const nextTopFiles = result.topFiles.filter((f) => !wasRemoved(f.path))
+  const nextTopFilesAllocated = result.topFilesAllocated
+    ? result.topFilesAllocated.filter((f) => !wasRemoved(f.path))
+    : undefined
+  let nextCategoryTopFiles: Partial<Record<DiskFileCategory, DiskTopFile[]>> | undefined
+  if (result.categoryTopFiles) {
+    nextCategoryTopFiles = {}
+    for (const [cat, list] of Object.entries(result.categoryTopFiles) as Array<
+      [DiskFileCategory, DiskTopFile[] | undefined]
+    >) {
+      if (!list) continue
+      const filtered = list.filter((f) => !wasRemoved(f.path))
+      if (filtered.length > 0) {
+        nextCategoryTopFiles[cat] = filtered
+      }
+    }
+  }
+
   const nextCategories = result.categories
     .map((stat) => {
       const delta = catDeltas.get(stat.category)
@@ -660,13 +1001,15 @@ export function pruneDeletedPathsFromScan(
         count: Math.max(0, stat.count - delta.count)
       }
     })
-    .filter((stat) => stat.count > 0 || stat.bytes > 0)
-    .sort((a, b) => b.bytes - a.bytes)
+    .filter((stat) => stat.count > 0 || stat.bytes > 0 || stat.diskBytes > 0)
+    .sort((a, b) => b.diskBytes - a.diskBytes || b.bytes - a.bytes)
 
   return {
     ...result,
     root: nextRoot,
     topFiles: nextTopFiles,
+    topFilesAllocated: nextTopFilesAllocated,
+    categoryTopFiles: nextCategoryTopFiles,
     categories: nextCategories,
     totalFiles: nextRoot.fileCount,
     totalDirs: nextRoot.dirCount
@@ -727,7 +1070,9 @@ export function computeSunburstArcs(
     const span = parentEnd - parentStart
     if (span < minAngleRad) return
 
-    const positiveChildren = parent.children.filter((c) => getNodeSize(c, metric) > 0)
+    const positiveChildren = parent.children
+      .filter((c) => getNodeSize(c, metric) > 0)
+      .sort((a, b) => getNodeSize(b, metric) - getNodeSize(a, metric))
     if (positiveChildren.length === 0) return
 
     const total = positiveChildren.reduce((acc, c) => acc + getNodeSize(c, metric), 0)
@@ -1129,12 +1474,17 @@ export function buildDiskReportMarkdown(
   }
 
   if (result.categories.length > 0) {
-    const totalCat = result.categories.reduce(
+    const sortedCats = [...result.categories].sort(
+      (a, b) =>
+        (metric === 'allocated' ? b.diskBytes - a.diskBytes : b.bytes - a.bytes) ||
+        b.bytes - a.bytes
+    )
+    const totalCat = sortedCats.reduce(
       (s, c) => s + (metric === 'allocated' ? c.diskBytes : c.bytes),
       0
     )
     lines.push('', '## 文件类型分布', '', '| 分类 | 文件数 | 占比 | 大小 |', '| --- | ---: | ---: | ---: |')
-    for (const cat of result.categories) {
+    for (const cat of sortedCats) {
       const sz = metric === 'allocated' ? cat.diskBytes : cat.bytes
       lines.push(
         `| ${DISK_CATEGORY_META[cat.category].label} | ${cat.count.toLocaleString()} | ${formatPercent(sz, totalCat)} | ${formatBytes(sz)} |`
@@ -1142,9 +1492,16 @@ export function buildDiskReportMarkdown(
     }
   }
 
-  if (result.topFiles.length > 0) {
+  const reportTopFiles =
+    metric === 'allocated' && result.topFilesAllocated && result.topFilesAllocated.length > 0
+      ? result.topFilesAllocated
+      : [...result.topFiles].sort(
+          (a, b) => (metric === 'allocated' ? b.diskSize - a.diskSize : b.size - a.size)
+        )
+
+  if (reportTopFiles.length > 0) {
     lines.push('', '## 最大单文件（Top 15）', '', '| 文件名 | 大小 | 路径 |', '| --- | ---: | --- |')
-    for (const file of result.topFiles.slice(0, 15)) {
+    for (const file of reportTopFiles.slice(0, 15)) {
       const sz = metric === 'allocated' ? file.diskSize : file.size
       const safeName = file.name.replaceAll('|', '\\|')
       const safePath = file.path.replaceAll('|', '\\|')

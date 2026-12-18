@@ -120,28 +120,43 @@ export class DiskAnalyzerService {
     const volumes: DiskVolumeInfo[] = []
 
     if (platform === 'darwin') {
-      const rootVol = await statFsVolume('root', 'Macintosh HD', '/', true)
-      if (rootVol) volumes.push(rootVol)
-
-      const seenReal = new Set<string>(['/'])
+      let bootVolName = 'Macintosh HD'
+      let entries: fs.Dirent[] = []
       try {
-        const entries = await fs.promises.readdir('/Volumes', { withFileTypes: true })
+        entries = await fs.promises.readdir('/Volumes', { withFileTypes: true })
         for (const entry of entries) {
           const volPath = path.join('/Volumes', entry.name)
           try {
             const real = await fs.promises.realpath(volPath)
-            if (seenReal.has(real) || real === '/System/Volumes/Data') continue
-            seenReal.add(real)
-            const st = await fs.promises.lstat(real)
-            if (!st.isDirectory()) continue
-            const info = await statFsVolume(`vol:${entry.name}`, entry.name, volPath, false)
-            if (info) volumes.push(info)
+            if (real === '/') {
+              bootVolName = entry.name
+              break
+            }
           } catch {
             // ignore inaccessible mount
           }
         }
       } catch {
         // ignore missing /Volumes
+      }
+
+      const rootVol = await statFsVolume('root', bootVolName, '/', true)
+      if (rootVol) volumes.push(rootVol)
+
+      const seenReal = new Set<string>(['/'])
+      for (const entry of entries) {
+        const volPath = path.join('/Volumes', entry.name)
+        try {
+          const real = await fs.promises.realpath(volPath)
+          if (seenReal.has(real) || real === '/System/Volumes/Data') continue
+          seenReal.add(real)
+          const st = await fs.promises.lstat(real)
+          if (!st.isDirectory()) continue
+          const info = await statFsVolume(`vol:${entry.name}`, entry.name, volPath, false)
+          if (info) volumes.push(info)
+        } catch {
+          // ignore inaccessible mount
+        }
       }
       return volumes
     }
@@ -455,8 +470,10 @@ export class DiskAnalyzerService {
     }
 
     const homeDir = os.homedir()
-    const physicalHome = await fs.promises.realpath(homeDir)
-    const physicalVault = activeVaultPath ? await fs.promises.realpath(activeVaultPath) : null
+    const physicalHome = await fs.promises.realpath(homeDir).catch(() => path.resolve(homeDir))
+    const physicalVault = activeVaultPath
+      ? await fs.promises.realpath(activeVaultPath).catch(() => path.resolve(activeVaultPath))
+      : null
     const rawItems: DiskStagedItem[] = []
     for (const raw of paths) {
       if (typeof raw !== 'string' || !raw.trim()) {

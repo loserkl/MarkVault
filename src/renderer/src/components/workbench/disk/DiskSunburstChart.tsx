@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react'
+import { RefreshCw } from 'lucide-react'
 import {
   computeSunburstArcs,
   formatBytes,
@@ -8,6 +9,7 @@ import {
   type DiskTreeNode,
   type SunburstArc
 } from '@shared/diskAnalyzer'
+import { Button } from '../../../ui'
 
 interface DiskSunburstChartProps {
   focusNode: DiskTreeNode
@@ -21,6 +23,7 @@ interface DiskSunburstChartProps {
   onSelectNode: (node: DiskTreeNode) => void
   onDrillDown: (node: DiskTreeNode) => void
   onGoUp: () => void
+  onRescanFocus?: () => void
   onContextMenu: (node: DiskTreeNode, x: number, y: number) => void
 }
 
@@ -68,9 +71,12 @@ function describeAnnularSector(
 function isRelatedPath(arcPath: string, targetPath: string): boolean {
   if (!targetPath) return false
   if (arcPath === targetPath) return true
-  const aPrefix = arcPath.endsWith('/') ? arcPath : `${arcPath}/`
-  const tPrefix = targetPath.endsWith('/') ? targetPath : `${targetPath}/`
-  return targetPath.startsWith(aPrefix) || arcPath.startsWith(tPrefix)
+  const aNorm = arcPath.replaceAll('\\', '/')
+  const tNorm = targetPath.replaceAll('\\', '/')
+  if (aNorm === tNorm) return true
+  const aPrefix = aNorm.endsWith('/') ? aNorm : `${aNorm}/`
+  const tPrefix = tNorm.endsWith('/') ? tNorm : `${tNorm}/`
+  return tNorm.startsWith(aPrefix) || aNorm.startsWith(tPrefix)
 }
 
 function truncateCenterLabel(name: string, max = 14): string {
@@ -90,6 +96,7 @@ export const DiskSunburstChart: React.FC<DiskSunburstChartProps> = ({
   onSelectNode,
   onDrillDown,
   onGoUp,
+  onRescanFocus,
   onContextMenu
 }) => {
   const arcs = useMemo(
@@ -132,9 +139,40 @@ export const DiskSunburstChart: React.FC<DiskSunburstChartProps> = ({
       }`
     : `${focusNode.fileCount.toLocaleString()} 文件 · ${focusNode.dirCount.toLocaleString()} 目录`
 
+  const isTruncatedLeaf = Boolean(focusNode.truncatedChildren && (!focusNode.children || focusNode.children.length === 0))
+
   return (
     <div className="flex-1 min-h-0 flex flex-col items-center justify-between p-4 select-none overflow-hidden">
       <div className="relative flex-1 w-full min-h-0 flex items-center justify-center">
+        {isTruncatedLeaf ? (
+          <div className="max-w-xs text-center space-y-3 px-4">
+            <div className="text-headline text-primary truncate" title={focusNode.name}>
+              {focusNode.name || focusNode.path}
+            </div>
+            <div className="text-title text-primary tabular-nums">{formatBytes(focusSize)}</div>
+            <div className="text-caption text-secondary">
+              包含 {focusNode.fileCount.toLocaleString()} 个文件 · {focusNode.dirCount.toLocaleString()} 个目录。
+              该深层子目录明细已折叠以节省内存。
+            </div>
+            {onRescanFocus && (
+              <div className="pt-1 flex items-center justify-center gap-2">
+                {canGoUp && (
+                  <Button size="xs" variant="secondary" onClick={onGoUp}>
+                    返回上级
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="primary"
+                  icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={onRescanFocus}
+                >
+                  深入扫描此目录
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : (
         <svg
           viewBox="0 0 420 420"
           className="w-full h-full max-w-[390px] max-h-[390px]"
@@ -246,6 +284,7 @@ export const DiskSunburstChart: React.FC<DiskSunburstChartProps> = ({
             )}
           </g>
         </svg>
+        )}
       </div>
 
       {/* Micro legend */}

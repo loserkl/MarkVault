@@ -16,16 +16,15 @@ const PROGRESS_INTERVAL_MS = 120
 const DEFAULT_MAX_CHILDREN_PER_DIR = 200
 const DEFAULT_MAX_IPC_NODES = 40_000
 const DEFAULT_TOP_FILES_LIMIT = 200
+const DEFAULT_CATEGORY_TOP_FILES_LIMIT = 80
 
 const MAC_SKIP_ABS = new Set([
   '/dev',
-  '/System/Volumes/Data',
-  '/System/Volumes/Preboot',
-  '/System/Volumes/VM',
-  '/System/Volumes/Update',
-  '/System/Volumes/Hardware',
-  '/System/Volumes/xarts',
-  '/System/Volumes/iSCPreboot',
+  '/System/Volumes',
+  '/Volumes',
+  '/.vol',
+  '/.nofollow',
+  '/.resolve',
   '/cores',
   '/net',
   '/home',
@@ -60,18 +59,28 @@ export interface ScanDirectoryOptions {
   topFilesLimit?: number
 }
 
+function toCanonicalForSkip(fullPath: string, rootPath: string, canonicalRoot: string): string {
+  if (rootPath === canonicalRoot) return fullPath
+  if (fullPath === rootPath) return canonicalRoot
+  const rel = path.relative(rootPath, fullPath)
+  if (!rel || rel.startsWith('..')) return fullPath
+  return path.join(canonicalRoot, rel)
+}
+
 function shouldSkipDirectory(
   fullPath: string,
   name: string,
   rootPath: string,
+  canonicalRoot: string,
   platform: NodeJS.Platform
 ): boolean {
   if (fullPath === rootPath) return false
+  const canonicalPath = toCanonicalForSkip(fullPath, rootPath, canonicalRoot)
   if (platform === 'darwin') {
-    return MAC_SKIP_ABS.has(fullPath)
+    return MAC_SKIP_ABS.has(canonicalPath)
   }
   if (platform === 'linux') {
-    return LINUX_SKIP_ABS.has(fullPath)
+    return LINUX_SKIP_ABS.has(canonicalPath)
   }
   if (platform === 'win32') {
     return WIN_SKIP_NAMES.has(name.toLowerCase())
@@ -79,12 +88,56 @@ function shouldSkipDirectory(
   return false
 }
 
-function computeAllocatedBytes(st: fs.Stats, platform: NodeJS.Platform): number {
-  if (st.size <= 0) return 0
-  if (platform !== 'win32' && typeof st.blocks === 'number' && st.blocks >= 0) {
-    return st.blocks * 512
+function computeAllocatedBytes(st: fs.BigIntStats, platform: NodeJS.Platform): number {
+  const size = Number(st.size)
+  if (size <= 0) return 0
+  if (platform !== 'win32' && typeof st.blocks === 'bigint' && st.blocks >= 0n) {
+    return Number(st.blocks) * 512
   }
-  return Math.ceil(st.size / 4096) * 4096
+  return Math.ceil(size / 4096) * 4096
+}
+
+interface HeapQueueItem {
+  src: MutableNode
+  dst: DiskTreeNode
+  priority: number
+}
+
+function heapPush(heap: HeapQueueItem[], item: HeapQueueItem): void {
+  heap.push(item)
+  let i = heap.length - 1
+  while (i > 0) {
+    const parent = (i - 1) >> 1
+    if (heap[parent].priority >= heap[i].priority) break
+    const tmp = heap[parent]
+    heap[parent] = heap[i]
+    heap[i] = tmp
+    i = parent
+  }
+}
+
+function heapPop(heap: HeapQueueItem[]): HeapQueueItem | undefined {
+  if (heap.length === 0) return undefined
+  const top = heap[0]
+  const last = heap.pop()!
+  if (heap.length > 0) {
+    heap[0] = last
+    let i = 0
+    const len = heap.length
+    while (true) {
+      const left = i * 2 + 1
+      const right = left + 1
+      let largest = i
+      if (left < len && heap[left].priority > heap[largest].priority) largest = left
+      if (right < len && heap[right].priority > heap[largest].priority) largest = right
+      if (largest === i) break
+      const tmp = heap[i]
+      heap[i] = heap[largest]
+      heap[largest] = tmp
+      i = largest
+    }
+  }
+  return top
 }
 
 function pruneTreeForIpc(
@@ -109,20 +162,13 @@ function pruneTreeForIpc(
     children: []
   }
 
-  interface QueueItem {
-    src: MutableNode
-    dst: DiskTreeNode
-  }
+  const heap: HeapQueueItem[] = [
+    { src: rootSrc, dst: rootDst, priority: rootSrc.diskSize > 0 ? rootSrc.diskSize : rootSrc.size }
+  ]
 
-  const queue: QueueItem[] = [{ src: rootSrc, dst: rootDst }]
-
-  while (queue.length > 0) {
-    // Always expand largest directories first so the Sunburst/Treemap gets full detail on main space hogs
-    let bestIdx = 0
-    for (let i = 1; i < queue.length; i++) {
-      if (queue[i].src.size > queue[bestIdx].src.size) bestIdx = i
-    }
-    const [current] = queue.splice(bestIdx, 1)
+  while (heap.length > 0) {
+    // Expand largest directories first in O(log Q) so Sunburst/Treemap gets full detail on main space hogs
+    const current = heapPop(heap)!
     const { src, dst } = current
 
     if (src.children.length === 0) {
@@ -138,8 +184,11 @@ function pruneTreeForIpc(
       continue
     }
 
-    const sorted = [...src.children].sort((a, b) => b.size - a.size || b.diskSize - a.diskSize)
-    const effectiveMax = Math.min(maxChildrenPerDir, Math.max(1, remainingBudget - 1))
+    const sorted = [...src.children].sort((a, b) => b.diskSize - a.diskSize || b.size - a.size)
+    const effectiveMax =
+      sorted.length <= remainingBudget
+        ? Math.min(maxChildrenPerDir, sorted.length)
+        : Math.min(maxChildrenPerDir, Math.max(1, remainingBudget - 1))
     const hasTail = sorted.length > effectiveMax
     const kept = hasTail ? sorted.slice(0, effectiveMax) : sorted
     const tail = hasTail ? sorted.slice(effectiveMax) : []
@@ -169,7 +218,11 @@ function pruneTreeForIpc(
       outChildren.push(childDto)
       nodeCount++
       if (hasSubdirsOrFiles) {
-        queue.push({ src: child, dst: childDto })
+        heapPush(heap, {
+          src: child,
+          dst: childDto,
+          priority: child.diskSize > 0 ? child.diskSize : child.size
+        })
       }
     }
 
@@ -218,9 +271,17 @@ export async function scanDirectoryTree(
 
   const startedAt = Date.now()
   const rootPath = path.resolve(rawRootPath)
-  const rootStat = await fs.promises.stat(rootPath)
+  const canonicalRoot = await fs.promises.realpath(rootPath).catch(() => rootPath)
+  const rootStat = await fs.promises.stat(rootPath, { bigint: true })
   if (!rootStat.isDirectory()) {
     throw new Error('目标路径不是有效目录')
+  }
+
+  const trackPosixVolume = platform === 'darwin' || platform === 'linux'
+  const rootDev = rootStat.dev
+  const seenDirs = new Set<string>()
+  if (trackPosixVolume && rootStat.ino > 0n) {
+    seenDirs.add(`${rootStat.dev}:${rootStat.ino}`)
   }
 
   const rootName = path.basename(rootPath) || rootPath
@@ -233,7 +294,7 @@ export async function scanDirectoryTree(
     diskSize: 0,
     fileCount: 0,
     dirCount: 0,
-    mtimeMs: rootStat.mtimeMs,
+    mtimeMs: Number(rootStat.mtimeMs),
     children: []
   }
 
@@ -241,6 +302,9 @@ export async function scanDirectoryTree(
   const categoryMap = new Map<DiskFileCategory, { bytes: number; diskBytes: number; count: number }>()
   const topFiles: DiskTopFile[] = []
   let minTopFileSize = 0
+  const topFilesAllocated: DiskTopFile[] = []
+  let minTopAllocated = 0
+  const categoryTopBuckets = new Map<DiskFileCategory, { list: DiskTopFile[]; minKey: number }>()
 
   let scannedBytes = 0
   let scannedDiskBytes = 0
@@ -270,14 +334,47 @@ export async function scanDirectoryTree(
   }
 
   const recordTopFile = (entry: DiskTopFile) => {
-    if (entry.size <= 0) return
-    if (topFiles.length >= topFilesLimit && entry.size <= minTopFileSize) return
-    topFiles.push(entry)
-    topFiles.sort((a, b) => b.size - a.size || b.diskSize - a.diskSize)
-    if (topFiles.length > topFilesLimit) {
-      topFiles.length = topFilesLimit
+    if (entry.size <= 0 && entry.diskSize <= 0) return
+
+    if (entry.size > 0 && (topFiles.length < topFilesLimit || entry.size > minTopFileSize)) {
+      topFiles.push(entry)
+      topFiles.sort((a, b) => b.size - a.size || b.diskSize - a.diskSize)
+      if (topFiles.length > topFilesLimit) {
+        topFiles.length = topFilesLimit
+      }
+      minTopFileSize = topFiles.length >= topFilesLimit ? topFiles[topFiles.length - 1].size : 0
     }
-    minTopFileSize = topFiles.length >= topFilesLimit ? topFiles[topFiles.length - 1].size : 0
+
+    const allocKey = entry.diskSize > 0 ? entry.diskSize : 0
+    if (allocKey > 0 && (topFilesAllocated.length < topFilesLimit || allocKey > minTopAllocated)) {
+      topFilesAllocated.push(entry)
+      topFilesAllocated.sort((a, b) => b.diskSize - a.diskSize || b.size - a.size)
+      if (topFilesAllocated.length > topFilesLimit) {
+        topFilesAllocated.length = topFilesLimit
+      }
+      minTopAllocated =
+        topFilesAllocated.length >= topFilesLimit
+          ? topFilesAllocated[topFilesAllocated.length - 1].diskSize
+          : 0
+    }
+
+    const catScore = entry.diskSize > 0 ? entry.diskSize : entry.size
+    let bucket = categoryTopBuckets.get(entry.category)
+    if (!bucket) {
+      bucket = { list: [], minKey: 0 }
+      categoryTopBuckets.set(entry.category, bucket)
+    }
+    if (bucket.list.length < DEFAULT_CATEGORY_TOP_FILES_LIMIT || catScore > bucket.minKey) {
+      bucket.list.push(entry)
+      bucket.list.sort((a, b) => b.diskSize - a.diskSize || b.size - a.size)
+      if (bucket.list.length > DEFAULT_CATEGORY_TOP_FILES_LIMIT) {
+        bucket.list.length = DEFAULT_CATEGORY_TOP_FILES_LIMIT
+      }
+      if (bucket.list.length >= DEFAULT_CATEGORY_TOP_FILES_LIMIT) {
+        const tail = bucket.list[bucket.list.length - 1]
+        bucket.minKey = tail.diskSize > 0 ? tail.diskSize : tail.size
+      }
+    }
   }
 
   const pendingDirs: MutableNode[] = [rootNode]
@@ -341,19 +438,34 @@ export async function scanDirectoryTree(
         }
 
         if (dirent.isDirectory()) {
-          if (shouldSkipDirectory(fullPath, name, rootPath, platform)) {
+          if (shouldSkipDirectory(fullPath, name, rootPath, canonicalRoot, platform)) {
             skippedCount++
             continue
           }
-          let st: fs.Stats
+          let st: fs.BigIntStats
           try {
-            st = await fs.promises.lstat(fullPath)
+            st = await fs.promises.lstat(fullPath, { bigint: true })
           } catch {
             dirNode.hasPermissionErrors = true
             skippedCount++
             continue
           }
           if (!st.isDirectory() || st.isSymbolicLink()) continue
+          // Stay on the same mounted volume on POSIX so scanning / never crosses into
+          // external drives, mounted DMGs, network mounts, or virtual filesystems.
+          if (trackPosixVolume && st.dev !== rootDev) {
+            skippedCount++
+            continue
+          }
+          // Deduplicate directories by (dev, ino) to guarantee firmlinks/bind mounts are never double-counted.
+          if (trackPosixVolume && st.ino > 0n) {
+            const dirKey = `${st.dev}:${st.ino}`
+            if (seenDirs.has(dirKey)) {
+              skippedCount++
+              continue
+            }
+            seenDirs.add(dirKey)
+          }
           scannedDirs++
           const childDir: MutableNode = {
             id: fullPath,
@@ -364,7 +476,7 @@ export async function scanDirectoryTree(
             diskSize: 0,
             fileCount: 0,
             dirCount: 0,
-            mtimeMs: st.mtimeMs,
+            mtimeMs: Number(st.mtimeMs),
             children: []
           }
           dirNode.children.push(childDir)
@@ -373,9 +485,9 @@ export async function scanDirectoryTree(
         }
 
         if (dirent.isFile() || !dirent.isDirectory()) {
-          let st: fs.Stats
+          let st: fs.BigIntStats
           try {
-            st = await fs.promises.lstat(fullPath)
+            st = await fs.promises.lstat(fullPath, { bigint: true })
           } catch {
             dirNode.hasPermissionErrors = true
             skippedCount++
@@ -383,11 +495,11 @@ export async function scanDirectoryTree(
           }
           if (st.isSymbolicLink() || !st.isFile()) continue
 
-          let size = st.size
+          let size = Number(st.size)
           let diskSize = computeAllocatedBytes(st, platform)
 
-          // Deduplicate hardlinks by device+inode so shared blocks aren't double-counted
-          if (st.nlink > 1 && st.ino > 0) {
+          // Deduplicate hardlinks by exact 64-bit device+inode so shared blocks aren't double-counted
+          if (st.nlink > 1n && st.ino > 0n) {
             const linkKey = `${st.dev}:${st.ino}`
             if (seenHardlinks.has(linkKey)) {
               size = 0
@@ -399,6 +511,7 @@ export async function scanDirectoryTree(
 
           const ext = path.extname(name).toLowerCase()
           const category = classifyFileCategory(name, ext, fullPath)
+          const mtimeMs = Number(st.mtimeMs)
           const fileNode: MutableNode = {
             id: fullPath,
             name,
@@ -408,7 +521,7 @@ export async function scanDirectoryTree(
             diskSize,
             fileCount: 1,
             dirCount: 0,
-            mtimeMs: st.mtimeMs,
+            mtimeMs,
             ext: ext || undefined,
             category,
             children: []
@@ -431,7 +544,7 @@ export async function scanDirectoryTree(
             parentPath: dirNode.path,
             size,
             diskSize,
-            mtimeMs: st.mtimeMs,
+            mtimeMs,
             ext,
             category
           })
@@ -481,13 +594,22 @@ export async function scanDirectoryTree(
       diskBytes: acc.diskBytes,
       count: acc.count
     }))
-    .sort((a, b) => b.bytes - a.bytes)
+    .sort((a, b) => b.diskBytes - a.diskBytes || b.bytes - a.bytes)
+
+  const categoryTopFiles: Partial<Record<DiskFileCategory, DiskTopFile[]>> = {}
+  for (const [cat, bucket] of categoryTopBuckets.entries()) {
+    if (bucket.list.length > 0) {
+      categoryTopFiles[cat] = bucket.list
+    }
+  }
 
   return {
     scanId: options.scanId,
     rootPath,
     root,
     topFiles,
+    topFilesAllocated,
+    categoryTopFiles,
     categories,
     totalFiles: rootNode.fileCount,
     totalDirs: rootNode.dirCount,

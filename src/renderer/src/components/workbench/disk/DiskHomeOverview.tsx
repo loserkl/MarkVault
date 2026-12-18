@@ -17,6 +17,8 @@ import {
   formatBytes,
   formatPercent,
   type DiskQuickLocation,
+  type DiskScanProgress,
+  type DiskSizeMetric,
   type DiskVolumeInfo
 } from '@shared/diskAnalyzer'
 import { Button, IconButton } from '../../../ui'
@@ -26,6 +28,7 @@ export interface RecentDiskScan {
   path: string
   name: string
   sizeBytes: number
+  diskSizeBytes?: number
   scannedAt: number
 }
 
@@ -33,7 +36,15 @@ interface DiskHomeOverviewProps {
   volumes: DiskVolumeInfo[]
   quickLocations: DiskQuickLocation[]
   recentScans: RecentDiskScan[]
+  metric: DiskSizeMetric
   loading: boolean
+  activeWorkspace?: {
+    path: string
+    scanning: boolean
+    progress: DiskScanProgress | null
+  } | null
+  onReturnToWorkspace?: () => void
+  onCancelScan?: () => void
   onScanPath: (targetPath: string) => void
   onChooseDirectory: () => void
   onRefresh: () => void
@@ -61,7 +72,11 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
   volumes,
   quickLocations,
   recentScans,
+  metric,
   loading,
+  activeWorkspace,
+  onReturnToWorkspace,
+  onCancelScan,
   onScanPath,
   onChooseDirectory,
   onRefresh,
@@ -101,6 +116,46 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
           <Upload className="w-8 h-8 text-accent" strokeWidth={1.75} />
           <div className="text-headline text-primary">释放以立即分析此文件夹</div>
           <div className="text-caption text-secondary">支持任意本地磁盘或目录</div>
+        </div>
+      )}
+
+      {/* Active scan or existing workspace quick return banner */}
+      {activeWorkspace && onReturnToWorkspace && (
+        <div className="rounded-xl border border-accent/30 bg-accent-soft/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {activeWorkspace.scanning ? (
+              <RefreshCw className="w-4 h-4 text-accent animate-spin shrink-0" strokeWidth={2} />
+            ) : (
+              <HardDrive className="w-4 h-4 text-accent shrink-0" strokeWidth={1.75} />
+            )}
+            <div className="min-w-0">
+              <div className="text-footnote font-medium text-primary truncate">
+                {activeWorkspace.scanning
+                  ? `后台正在扫描：${activeWorkspace.path}`
+                  : `已有分析结果：${activeWorkspace.path}`}
+              </div>
+              {activeWorkspace.scanning && activeWorkspace.progress && (
+                <div className="text-caption text-secondary tabular-nums">
+                  已发现 {activeWorkspace.progress.scannedFiles.toLocaleString()} 文件 ·{' '}
+                  {formatBytes(
+                    metric === 'allocated'
+                      ? activeWorkspace.progress.scannedDiskBytes
+                      : activeWorkspace.progress.scannedBytes
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeWorkspace.scanning && onCancelScan && (
+              <Button size="xs" variant="secondary" onClick={onCancelScan}>
+                取消扫描
+              </Button>
+            )}
+            <Button size="xs" variant="primary" onClick={onReturnToWorkspace}>
+              {activeWorkspace.scanning ? '查看扫描进度' : '返回当前分析'}
+            </Button>
+          </div>
         </div>
       )}
 
@@ -280,7 +335,13 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
                   </div>
                 </div>
                 <div className="text-right shrink-0 tabular-nums">
-                  <div className="text-footnote font-medium text-primary">{formatBytes(item.sizeBytes)}</div>
+                  <div className="text-footnote font-medium text-primary">
+                    {formatBytes(
+                      metric === 'allocated' && typeof item.diskSizeBytes === 'number'
+                        ? item.diskSizeBytes
+                        : item.sizeBytes
+                    )}
+                  </div>
                   <div className="text-micro text-tertiary">{formatRelativeTime(item.scannedAt)}</div>
                 </div>
               </button>
