@@ -677,22 +677,40 @@ class BrowserDirectVault {
     }
 
     const limit = Math.max(1, Math.min(500, params.limit || 250))
-    const rows = this.queryAll(
-      db,
-      `SELECT * FROM notes WHERE ${where.join(' AND ')} ORDER BY is_pinned DESC, updated_at DESC LIMIT ${params.search ? 1500 : limit}`,
-      args
-    )
-
     const q = (params.search || '').trim().toLowerCase()
+    const summaryCols =
+      `id, folder_id, title, summary, word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id, is_deleted, deleted_at, created_at, updated_at, updated_by`
+
     if (!q) {
+      const rows = this.queryAll(
+        db,
+        `SELECT ${summaryCols} FROM notes WHERE ${where.join(' AND ')} ORDER BY is_pinned DESC, updated_at DESC LIMIT ${limit}`,
+        args
+      )
       return {
         mode: 'list',
         notes: rows.map((r) => this.rowToNoteSummary(r, tagsMap))
       }
     }
 
-    const unlocked = this.isNoteLockUnlocked()
     const terms = q.split(/\s+/).filter(Boolean)
+    const firstTerm = terms[0]
+    const searchWhere = [...where]
+    const searchArgs = [...args]
+    if (firstTerm) {
+      searchWhere.push(
+        `(instr(lower(title), ?) > 0 OR (is_locked = 0 AND instr(lower(content_md), ?) > 0) OR id IN (SELECT nt.note_id FROM note_tags nt JOIN tags t ON t.id = nt.tag_id WHERE nt.is_deleted = 0 AND t.is_deleted = 0 AND instr(lower(t.name), ?) > 0))`
+      )
+      searchArgs.push(firstTerm, firstTerm, firstTerm)
+    }
+
+    const rows = this.queryAll(
+      db,
+      `SELECT ${summaryCols}, content_md FROM notes WHERE ${searchWhere.join(' AND ')} ORDER BY is_pinned DESC, updated_at DESC LIMIT ${limit}`,
+      searchArgs
+    )
+
+    const unlocked = this.isNoteLockUnlocked()
     const results: SearchResult[] = []
 
     for (const r of rows) {
@@ -729,8 +747,9 @@ class BrowserDirectVault {
       const titleLower = note.title.trim().toLowerCase()
       const candidates = this.queryAll(
         db,
-        `SELECT * FROM notes WHERE is_deleted = 0 AND id != ? AND content_md LIKE '%[[%'`,
-        [id]
+        `SELECT id, folder_id, title, summary, word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id, is_deleted, deleted_at, created_at, updated_at, updated_by, content_md
+         FROM notes WHERE is_deleted = 0 AND id != ? AND instr(content_md, '[[') > 0 AND instr(lower(content_md), ?) > 0`,
+        [id, titleLower]
       )
       for (const c of candidates) {
         const md = String(c.content_md || '')

@@ -123,8 +123,8 @@ button:disabled {
   padding-left: 16px;
   padding-right: 16px;
   background: var(--mv-surface-translucent);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--mv-border);
 }
 
@@ -172,8 +172,8 @@ button:disabled {
   padding-top: 6px;
   padding-bottom: calc(var(--mv-safe-bottom) + 6px);
   background: var(--mv-surface-translucent);
-  backdrop-filter: saturate(180%) blur(22px);
-  -webkit-backdrop-filter: saturate(180%) blur(22px);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--mv-border);
 }
 
@@ -369,6 +369,8 @@ button:disabled {
   padding: 13px 14px;
   margin-bottom: 10px;
   box-shadow: var(--mv-shadow-sm);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
   transition: transform 100ms ease, border-color 140ms ease;
 }
 

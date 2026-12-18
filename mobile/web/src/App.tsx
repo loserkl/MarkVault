@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, BookOpen, PenSquare, Settings, WifiOff } from 'lucide-react'
 import type {
   DailySummary,
@@ -13,10 +13,19 @@ import { browserDirectVault } from './lib/directGit/browserVault'
 import { offlineDb } from './lib/offlineDb'
 import { LockGate } from './components/LockGate'
 import { NotesTab } from './components/NotesTab'
-import { NoteReaderView } from './components/NoteReaderView'
-import { QuickCaptureTab } from './components/QuickCaptureTab'
-import { RemindersTab } from './components/RemindersTab'
-import { SettingsTab } from './components/SettingsTab'
+
+const NoteReaderView = React.lazy(() =>
+  import('./components/NoteReaderView').then((m) => ({ default: m.NoteReaderView }))
+)
+const QuickCaptureTab = React.lazy(() =>
+  import('./components/QuickCaptureTab').then((m) => ({ default: m.QuickCaptureTab }))
+)
+const RemindersTab = React.lazy(() =>
+  import('./components/RemindersTab').then((m) => ({ default: m.RemindersTab }))
+)
+const SettingsTab = React.lazy(() =>
+  import('./components/SettingsTab').then((m) => ({ default: m.SettingsTab }))
+)
 
 type TabId = 'notes' | 'capture' | 'reminders' | 'settings'
 type ThemePref = 'auto' | 'light' | 'dark'
@@ -321,20 +330,22 @@ export const App: React.FC = () => {
   if (openNoteId) {
     return (
       <>
-        <NoteReaderView
-          noteId={openNoteId}
-          initialEditing={openNoteEditing}
-          onBack={() => {
-            setOpenNoteId(null)
-            setOpenNoteEditing(false)
-          }}
-          onOpenNote={(id) => {
-            setOpenNoteId(id)
-            setOpenNoteEditing(false)
-          }}
-          onNoteChanged={loadAllData}
-          onToast={showToast}
-        />
+        <Suspense fallback={<div className="mv-shell"><div className="mv-empty">正在打开笔记...</div></div>}>
+          <NoteReaderView
+            noteId={openNoteId}
+            initialEditing={openNoteEditing}
+            onBack={() => {
+              setOpenNoteId(null)
+              setOpenNoteEditing(false)
+            }}
+            onOpenNote={(id) => {
+              setOpenNoteId(id)
+              setOpenNoteEditing(false)
+            }}
+            onNoteChanged={loadAllData}
+            onToast={showToast}
+          />
+        </Suspense>
         {toast && <div className="mv-toast">{toast}</div>}
       </>
     )
@@ -396,54 +407,56 @@ export const App: React.FC = () => {
         />
       )}
 
-      {tab === 'capture' && (
-        <QuickCaptureTab
-          dailySummary={dailySummary}
-          folders={folders}
-          online={online}
-          pendingCount={pendingOfflineCount}
-          onCaptured={(createdId) => {
-            loadAllData()
-            offlineDb.listPending().then((l) => setPendingOfflineCount(l.length))
-            if (createdId) {
-              setOpenNoteId(createdId)
+      <Suspense fallback={<div className="mv-scroll"><div className="mv-empty">加载中...</div></div>}>
+        {tab === 'capture' && (
+          <QuickCaptureTab
+            dailySummary={dailySummary}
+            folders={folders}
+            online={online}
+            pendingCount={pendingOfflineCount}
+            onCaptured={(createdId) => {
+              loadAllData()
+              offlineDb.listPending().then((l) => setPendingOfflineCount(l.length))
+              if (createdId) {
+                setOpenNoteId(createdId)
+                setOpenNoteEditing(false)
+              }
+            }}
+            onOpenNote={(id) => {
+              setOpenNoteId(id)
               setOpenNoteEditing(false)
-            }
-          }}
-          onOpenNote={(id) => {
-            setOpenNoteId(id)
-            setOpenNoteEditing(false)
-          }}
-          onToast={showToast}
-        />
-      )}
+            }}
+            onToast={showToast}
+          />
+        )}
 
-      {tab === 'reminders' && (
-        <RemindersTab
-          reminders={reminders}
-          online={online}
-          onChanged={() => {
-            loadAllData()
-            offlineDb.listPending().then((l) => setPendingOfflineCount(l.length))
-          }}
-          onToast={showToast}
-        />
-      )}
+        {tab === 'reminders' && (
+          <RemindersTab
+            reminders={reminders}
+            online={online}
+            onChanged={() => {
+              loadAllData()
+              offlineDb.listPending().then((l) => setPendingOfflineCount(l.length))
+            }}
+            onToast={showToast}
+          />
+        )}
 
-      {tab === 'settings' && (
-        <SettingsTab
-          config={bootstrap?.config ?? null}
-          syncStatus={syncStatus}
-          stats={stats}
-          theme={theme}
-          onThemeChange={setTheme}
-          onRefreshAll={loadAllData}
-          onTriggerSync={handleTriggerSync}
-          syncingNow={syncingNow}
-          onLogout={handleLogout}
-          onToast={showToast}
-        />
-      )}
+        {tab === 'settings' && (
+          <SettingsTab
+            config={bootstrap?.config ?? null}
+            syncStatus={syncStatus}
+            stats={stats}
+            theme={theme}
+            onThemeChange={setTheme}
+            onRefreshAll={loadAllData}
+            onTriggerSync={handleTriggerSync}
+            syncingNow={syncingNow}
+            onLogout={handleLogout}
+            onToast={showToast}
+          />
+        )}
+      </Suspense>
 
       <nav className="mv-tabbar" aria-label="底部导航">
         <button

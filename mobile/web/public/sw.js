@@ -1,7 +1,8 @@
-const SHELL_CACHE = 'mv-mobile-shell-v2'
-const ASSET_CACHE = 'mv-mobile-assets-v2'
+const SHELL_CACHE = 'mv-mobile-shell-v3'
+const ASSET_CACHE = 'mv-mobile-assets-v3'
 const PRECACHE_URLS = [
   './',
+  './index.html',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -13,7 +14,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map((u) =>
+            cache.add(new Request(u, { cache: 'reload' })).catch(() => {})
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   )
 })
@@ -40,10 +47,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
 
-  // Never intercept SSE stream or mutable API calls
-  if (url.pathname.endsWith('/api/events')) return
+  // Never intercept API calls or SSE
+  if (url.pathname.includes('/api/')) return
 
-  // Cache static hashed chunks, WASM binary, and vault images aggressively for offline reading
+  // 1. Immutable hashed bundles, WASM, fonts, icons: strict Cache-First (0ms instant!)
   if (
     url.pathname.includes('/assets/') ||
     url.pathname.includes('/wasm/') ||
@@ -61,27 +68,31 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  if (url.pathname.includes('/api/')) return
-
-  // Navigation & static shell: network-first with offline fallback to cached app shell
+  // 2. HTML shell / manifest: Stale-While-Revalidate -> opens INSTANTLY from local cache
+  //    without waiting for overseas CDN round-trip, while silently updating in background!
   event.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok) {
-          const clone = res.clone()
-          caches.open(SHELL_CACHE).then((cache) => cache.put(req, clone))
-        }
-        return res
-      })
-      .catch(async () => {
-        const cached = await caches.match(req)
-        if (cached) return cached
-        if (req.mode === 'navigate') {
-          const fallback = await caches.match('./')
-          if (fallback) return fallback
-        }
-        return new Response('当前处于离线状态', { status: 503 })
-      })
+    caches.open(SHELL_CACHE).then(async (cache) => {
+      const cacheKey = req.mode === 'navigate' ? new Request('./index.html') : req
+      const cached = (await cache.match(cacheKey)) || (await cache.match(req))
+
+      const networkPromise = fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            cache.put(cacheKey, res.clone())
+          }
+          return res
+        })
+        .catch(() => null)
+
+      if (cached) {
+        event.waitUntil(networkPromise)
+        return cached
+      }
+
+      const fresh = await networkPromise
+      if (fresh) return fresh
+      return new Response('当前处于离线状态', { status: 503 })
+    })
   )
 })
 

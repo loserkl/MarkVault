@@ -13,7 +13,7 @@ import {
   X
 } from 'lucide-react'
 import type { Folder, NoteSummary, SearchResult, SyncStatus, Tag } from '@shared/types'
-import { api } from '../lib/api'
+import { api, isDirectMode } from '../lib/api'
 import { offlineDb } from '../lib/offlineDb'
 import { BottomSheet } from './BottomSheet'
 
@@ -103,9 +103,9 @@ export const NotesTab: React.FC<NotesTabProps> = ({
         } else {
           setNotes(res.notes)
           setSnippets({})
-          if (!debouncedSearch && !selectedFolderId && !selectedTagId && quickFilter === 'all') {
+          if (!isDirectMode() && !debouncedSearch && !selectedFolderId && !selectedTagId && quickFilter === 'all') {
             offlineDb.saveNotesList(res.notes)
-            // Warm offline cache for top 10 unlocked recent notes in background
+            // Warm offline cache for top 10 unlocked recent notes in background (server mode only)
             const recentUnlocked = res.notes.filter((n) => !n.isLocked).slice(0, 10)
             for (const item of recentUnlocked) {
               const cached = await offlineDb.getNoteBody(item.id)

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import 'katex/dist/katex.min.css'
 import {
   ArrowLeft,
   Camera,
@@ -86,7 +87,7 @@ export const NoteReaderView: React.FC<NoteReaderViewProps> = ({
       setDraftTitle(res.note.title)
       setDraftContent(res.note.contentMd)
       setOfflineFallback(false)
-      offlineDb.saveNoteBody(res.note)
+      if (!isDirectMode()) offlineDb.saveNoteBody(res.note)
     } catch {
       const cached = await offlineDb.getNoteBody(noteId)
       if (cached) {
