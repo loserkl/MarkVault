@@ -1,4 +1,4 @@
-import { extractHeadingsFromMarkdown } from './markdownLight'
+import { extractHeadingsFromMarkdown, hasLineInsideAnyFence } from './markdownLight'
 import { buildOutlineTree, type OutlineTreeNode } from './outline'
 
 export type SectionMoveDirection = 'up' | 'down'
@@ -111,6 +111,10 @@ export function moveMarkdownSection(
   const endB = lastDescOfB + 1 < headings.length ? headings[lastDescOfB + 1].line : lines.length
 
   if (startA < 0 || startB <= startA || endB <= startB || endB > lines.length) {
+    return { changed: false }
+  }
+  const boundaries = endB < lines.length ? [startA, startB, endB] : [startA, startB]
+  if (hasLineInsideAnyFence(lines, boundaries)) {
     return { changed: false }
   }
 

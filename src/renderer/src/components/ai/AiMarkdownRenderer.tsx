@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronRight, Copy, Download, Maximize2 } from 'lucide-react'
 import { splitReasoningAndAnswer } from '@shared/aiTextDiff'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import { svgMarkupToSafeDataUrl } from '@shared/noteHtml'
 import { aiClient } from '../../services/ai/aiClient'
 import { Button, CloseButton } from '../../ui'
@@ -1145,8 +1146,12 @@ export const AiMarkdownRenderer: React.FC<AiMarkdownRendererProps> = React.memo(
         } catch {
           code = rawEncoded
         }
-        const fenceLang = lang && lang !== 'text' ? lang : ''
-        onInsertCode(`\`\`\`${fenceLang}\n${code.replace(/\n$/, '')}\n\`\`\``)
+        if (isMarkdownFenceLanguage(lang)) {
+          onInsertCode(code.replace(/\n$/, ''))
+        } else {
+          const fenceLang = lang && lang !== 'text' ? lang : ''
+          onInsertCode(`\`\`\`${fenceLang}\n${code.replace(/\n$/, '')}\n\`\`\``)
+        }
         return
       }
 

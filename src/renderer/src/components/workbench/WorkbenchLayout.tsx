@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ClipboardPaste, Copy, FilePlus2, FileText, RotateCcw, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import type {
   PluginHandoffPayload,
   PluginInvocationContext,
@@ -495,7 +496,7 @@ export function resultForNote(text: string, pluginId: string, languageOverride?:
     'builtin.uuid-mock': 'text'
   }
   const language = languageOverride === '' ? '' : (languageOverride ?? languages[pluginId])
-  if (!language) return text
+  if (!language || isMarkdownFenceLanguage(language)) return text
   let backticks = 2
   let tildes = 2
   if (text.includes('```')) {

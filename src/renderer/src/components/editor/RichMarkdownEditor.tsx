@@ -65,6 +65,7 @@ import {
   ListChecks
 } from 'lucide-react'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import { TablePasteBanner } from './TablePasteBanner'
 import { PasteProgressOverlay } from './PasteProgressOverlay'
 import { convertTabularPasteToMarkdown, detectTabularPaste } from '../../utils/smartTablePaste'
@@ -1256,13 +1257,18 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             }
 
             const plainLarge = shouldFastPastePlainAsCodeBlock(text)
-            if (plainLarge.fastPaste) {
+            const skipCodeBlockForIdeMarkdown =
+              isMarkdownFenceLanguage(ideLanguage) &&
+              plainLarge.reason !== 'large-table' &&
+              text.length < LARGE_PLAIN_PASTE_MAX_CHARS
+            if (plainLarge.fastPaste && !skipCodeBlockForIdeMarkdown) {
               const safeIdeLang =
                 html &&
                 isIdeCodeClipboard({ html, types: dtTypes }) &&
                 ideLanguage &&
                 /^[a-z0-9_+#.-]+$/i.test(ideLanguage) &&
-                ideLanguage !== 'plaintext'
+                ideLanguage !== 'plaintext' &&
+                !isMarkdownFenceLanguage(ideLanguage)
                   ? ideLanguage
                   : 'text'
               event.preventDefault()
@@ -1314,7 +1320,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 const escHtml = (s: string) =>
                   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                 const safeLang =
-                  ideLanguage && /^[a-z0-9_+#.-]+$/i.test(ideLanguage) && ideLanguage !== 'plaintext'
+                  ideLanguage &&
+                  /^[a-z0-9_+#.-]+$/i.test(ideLanguage) &&
+                  ideLanguage !== 'plaintext' &&
+                  !isMarkdownFenceLanguage(ideLanguage)
                     ? ` class="language-${ideLanguage}"`
                     : ''
                 const codeHtml = text.includes('\n')
@@ -3361,10 +3370,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           toggleBulletList: () => applyScopedBlockFormat(editor, 'bulletList'),
           toggleOrderedList: () => applyScopedBlockFormat(editor, 'orderedList'),
           toggleTaskList: () => applyScopedBlockFormat(editor, 'taskList'),
-          insertCodeBlock: (lang) =>
-            lang
-              ? focusChain()?.setCodeBlock({ language: lang }).run()
-              : focusChain()?.setCodeBlock().run(),
+          insertCodeBlock: (lang) => {
+            const safeLang = lang && !isMarkdownFenceLanguage(lang) ? lang : undefined
+            return safeLang
+              ? focusChain()?.setCodeBlock({ language: safeLang }).run()
+              : focusChain()?.setCodeBlock().run()
+          },
           insertMarkdownBlock: (md) => {
             if (!editor || editor.isDestroyed || !getMountedEditorView(editor)) return
             const html = markdownToTiptapHtml(md)

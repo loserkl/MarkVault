@@ -21,6 +21,7 @@ import taskLists from 'markdown-it-task-lists'
 import katex from 'katex'
 import hljs from '../../shared/hljsCore'
 import { cjkFriendlyEmphasisPlugin } from '../../shared/markdownCjk'
+import { unwrapMarkdownFencePlugin } from '../../shared/markdownFence'
 import { sanitizeNoteHtml } from '../../shared/noteHtml'
 import { stripTableLayoutComments, tableLayoutPlugin } from '../../shared/tableLayout'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '../../shared/wikiLinks'
@@ -904,6 +905,7 @@ function createMarkdownRenderer(): MarkdownIt {
   md.use(cjkFriendlyEmphasisPlugin)
   md.use(taskLists, { enabled: false, label: true })
   md.use(tableLayoutPlugin)
+  md.use(unwrapMarkdownFencePlugin)
   registerMarkVaultMarkdownPlugins(md, { renderMathToHtml: true })
   return md
 }
@@ -2544,6 +2546,7 @@ export async function exportNoteToDocxFile(
 
   const md = new MarkdownIt({ html: true, linkify: true })
   md.use(cjkFriendlyEmphasisPlugin)
+  md.use(unwrapMarkdownFencePlugin)
   registerMarkVaultMarkdownPlugins(md, { renderMathToHtml: false })
 
   const cleanedMd = preprocessMarkdownImagesForRender(
@@ -4783,6 +4786,7 @@ export function exportNoteTablesToCsvFile(
   if (!note) throw new Error('笔记不存在')
 
   const md = new MarkdownIt({ html: false })
+  md.use(unwrapMarkdownFencePlugin)
   const tokens = md.parse(note.contentMd, {})
   const csvLines: string[] = []
   let tableCount = 0

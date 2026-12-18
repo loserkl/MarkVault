@@ -6,6 +6,7 @@ import hljs from '@shared/hljsCore'
 import { isSafeImageDataUrl, normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
+import { unwrapMarkdownFencePlugin } from '@shared/markdownFence'
 import {
   createHeadingSlugGenerator,
   extractHeadingsFromMarkdown,
@@ -539,6 +540,7 @@ function getPreviewMarkdownIt(): MarkdownIt {
     }
   }
   md.use(tableLayoutPlugin)
+  md.use(unwrapMarkdownFencePlugin)
 
   // Headings with TOC extraction + source line mapping (reads per-render env, zero closure leaks)
   const defaultHeadingOpen =

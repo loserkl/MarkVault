@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it'
 import type { Node as PMNode, Mark } from '@tiptap/pm/model'
 import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
+import { isMarkdownFenceLanguage, unwrapMarkdownFencePlugin } from '@shared/markdownFence'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
 import { AUTO_TOC_END, AUTO_TOC_START } from '../../utils/markdownLight'
 import { BoundedCache } from '../../utils/boundedCache'
@@ -75,7 +76,7 @@ export function looksLikeMarkdown(text: string): boolean {
   let score = 0
   for (const line of lines) {
     if (/^#{1,6}\s+\S/.test(line)) score += 2
-    if (/^\s*```/.test(line)) score += 3
+    if (/^\s*(?:```|~~~)/.test(line)) score += 3
     if (/^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)) score += 2
     if (/^\s*\|.*\|.*\|\s*$/.test(line)) score += 2
     if (/^\s*>\s+\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(line)) score += 3
@@ -99,6 +100,7 @@ function createEditorMarkdownParser(): MarkdownIt {
   })
   md.use(cjkFriendlyEmphasisPlugin)
   md.use(tableLayoutPlugin, { editor: true })
+  md.use(unwrapMarkdownFencePlugin)
 
   // 1. Block math: $$ ... $$
   md.block.ruler.after('fence', 'mv_math_block', (state, startLine, endLine, silent) => {
@@ -765,7 +767,9 @@ function serializeFencedCode(lang: string, code: string): string {
     }
   }
   const fence = '`'.repeat(maxBackticks + 1)
-  const cleanLang = lang.trim() === 'auto' ? '' : lang.trim()
+  const trimmedLang = lang.trim()
+  const cleanLang =
+    trimmedLang === 'auto' || isMarkdownFenceLanguage(trimmedLang) ? '' : trimmedLang
   return `${fence}${cleanLang}\n${code}\n${fence}`
 }
 

@@ -1,3 +1,5 @@
+import { isMarkdownFenceLanguage, MAX_MARKDOWN_FENCE_UNWRAP_DEPTH } from '@shared/markdownFence'
+
 export const AUTO_TOC_START = '<!-- mv-toc:start -->'
 export const AUTO_TOC_END = '<!-- mv-toc:end -->'
 
@@ -16,31 +18,66 @@ export interface AutoTocBlockRange {
   endOffset: number
 }
 
-interface FenceState {
+interface FenceFrame {
   marker: '`' | '~'
   length: number
+  transparent: boolean
 }
 
-function updateFenceState(
+function stepFenceStack(
   line: string,
-  current: FenceState | null
-): { fence: FenceState | null; isFenceLine: boolean } {
-  if (!current) {
-    const openMatch = /^\s*(`{3,}|~{3,})/.exec(line)
-    if (!openMatch) return { fence: null, isFenceLine: false }
-    const seq = openMatch[1]
-    const marker = seq[0] as '`' | '~'
-    if (marker === '`' && line.slice(openMatch[0].length).includes('`')) {
-      return { fence: null, isFenceLine: false }
+  stack: FenceFrame[]
+): { isFenceLine: boolean; inOpaqueFence: boolean } {
+  const top = stack.length > 0 ? stack[stack.length - 1] : null
+
+  if (top && !top.transparent) {
+    const closeMatch = /^\s*(`{3,}|~{3,})\s*$/.exec(line)
+    if (closeMatch && closeMatch[1][0] === top.marker && closeMatch[1].length >= top.length) {
+      stack.pop()
+      return { isFenceLine: true, inOpaqueFence: stack.some((f) => !f.transparent) }
     }
-    return { fence: { marker, length: seq.length }, isFenceLine: true }
+    return { isFenceLine: false, inOpaqueFence: true }
   }
 
-  const closeMatch = /^\s*(`{3,}|~{3,})\s*$/.exec(line)
-  if (closeMatch && closeMatch[1][0] === current.marker && closeMatch[1].length >= current.length) {
-    return { fence: null, isFenceLine: true }
+  if (top && top.transparent) {
+    const closeMatch = /^\s*(`{3,}|~{3,})\s*$/.exec(line)
+    if (closeMatch && closeMatch[1][0] === top.marker && closeMatch[1].length >= top.length) {
+      stack.pop()
+      return { isFenceLine: true, inOpaqueFence: false }
+    }
   }
-  return { fence: current, isFenceLine: false }
+
+  const openMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
+  if (openMatch) {
+    const seq = openMatch[1]
+    const marker = seq[0] as '`' | '~'
+    const info = openMatch[2]
+    if (!(marker === '`' && info.includes('`'))) {
+      const transparent =
+        isMarkdownFenceLanguage(info) && stack.length < MAX_MARKDOWN_FENCE_UNWRAP_DEPTH
+      stack.push({ marker, length: seq.length, transparent })
+      return { isFenceLine: true, inOpaqueFence: !transparent }
+    }
+  }
+
+  return { isFenceLine: false, inOpaqueFence: false }
+}
+
+/**
+ * Returns true if any 0-based line index in `lineIndices` starts inside an open fence
+ * (including transparent `md`/`markdown` fences), so structural line swaps never split fences.
+ */
+export function hasLineInsideAnyFence(lines: readonly string[], lineIndices: readonly number[]): boolean {
+  if (lineIndices.length === 0) return false
+  const targetSet = new Set(lineIndices)
+  const fenceStack: FenceFrame[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (targetSet.has(i) && fenceStack.length > 0) {
+      return true
+    }
+    stepFenceStack(lines[i], fenceStack)
+  }
+  return false
 }
 
 /**
@@ -98,7 +135,7 @@ export function findAutoTocBlocks(markdown: string): AutoTocBlockRange[] {
   if (!markdown || !markdown.includes(AUTO_TOC_START)) return []
   const lines = markdown.split('\n')
   const ranges: AutoTocBlockRange[] = []
-  let inFence: FenceState | null = null
+  const fenceStack: FenceFrame[] = []
   let inMath = false
   let openStartLine = -1
   let openStartOffset = 0
@@ -107,9 +144,8 @@ export function findAutoTocBlocks(markdown: string): AutoTocBlockRange[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const lineEndOffset = offset + line.length
-    const fenceUpdate = updateFenceState(line, inFence)
-    inFence = fenceUpdate.fence
-    if (!fenceUpdate.isFenceLine && !inFence) {
+    const fenceUpdate = stepFenceStack(line, fenceStack)
+    if (!fenceUpdate.isFenceLine && !fenceUpdate.inOpaqueFence) {
       const trimmed = line.trim()
       if (trimmed.startsWith('$$')) {
         if (!(trimmed.length > 4 && trimmed.endsWith('$$'))) {
@@ -168,16 +204,15 @@ export function extractHeadingsFromMarkdown(markdown: string): TocHeading[] {
   const tocBlocks = findAutoTocBlocks(markdown)
   const slugGen = createHeadingSlugGenerator()
   const lines = markdown.split('\n')
-  let inFence: FenceState | null = null
+  const fenceStack: FenceFrame[] = []
   let inMath = false
   let counter = 0
 
   for (let i = 0; i < lines.length; i++) {
     if (tocBlocks.length > 0 && isLineInRanges(i, tocBlocks)) continue
     const line = lines[i]
-    const fenceUpdate = updateFenceState(line, inFence)
-    inFence = fenceUpdate.fence
-    if (fenceUpdate.isFenceLine || inFence) continue
+    const fenceUpdate = stepFenceStack(line, fenceStack)
+    if (fenceUpdate.isFenceLine || fenceUpdate.inOpaqueFence) continue
 
     const trimmed = line.trim()
     if (trimmed.startsWith('$$')) {
@@ -270,14 +305,13 @@ export function extractFencedCodeAtSourceLine(markdown: string, sourceLine: numb
 export function toggleTaskCheckboxInMarkdown(md: string, targetIndex: number): string {
   if (targetIndex < 0) return md
   const lines = md.split('\n')
-  let inFence: FenceState | null = null
+  const fenceStack: FenceFrame[] = []
   let currentIdx = 0
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const fenceUpdate = updateFenceState(line, inFence)
-    inFence = fenceUpdate.fence
-    if (fenceUpdate.isFenceLine || inFence) continue
+    const fenceUpdate = stepFenceStack(line, fenceStack)
+    if (fenceUpdate.isFenceLine || fenceUpdate.inOpaqueFence) continue
 
     const match = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(line)
     if (match) {

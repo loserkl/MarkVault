@@ -4,6 +4,7 @@ import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/sta
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { polishMarkdownTypography } from '@shared/textPolish'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { search, searchKeymap } from '@codemirror/search'
@@ -179,11 +180,12 @@ function readFileAsBase64(file: Blob): Promise<string> {
 }
 
 export function insertCodeBlockAtCursor(view: EditorView, lang = 'ts'): boolean {
+  const safeLang = isMarkdownFenceLanguage(lang) ? '' : lang
   const { from, to } = view.state.selection.main
   const selected = view.state.sliceDoc(from, to)
   const line = view.state.doc.lineAt(from)
   const needsLeadingNewline = from > line.from && line.text.slice(0, from - line.from).trim().length > 0
-  const prefix = `${needsLeadingNewline ? '\n\n' : ''}\`\`\`${lang}\n`
+  const prefix = `${needsLeadingNewline ? '\n\n' : ''}\`\`\`${safeLang}\n`
   const suffix = `\n\`\`\`\n`
   const insert = `${prefix}${selected}${suffix}`
   view.dispatch({
@@ -882,12 +884,16 @@ export function useCodeMirror(params: {
                 }
 
                 const plainLarge = shouldFastPastePlainAsCodeBlock(text)
-                if (plainLarge.fastPaste) {
+                if (
+                  plainLarge.fastPaste &&
+                  !(isMarkdownFenceLanguage(ideLanguage) && plainLarge.reason !== 'large-table')
+                ) {
                   const safeIdeLang =
                     isIdeClipboard &&
                     ideLanguage &&
                     /^[a-z0-9_+#.-]+$/i.test(ideLanguage) &&
-                    ideLanguage !== 'plaintext'
+                    ideLanguage !== 'plaintext' &&
+                    !isMarkdownFenceLanguage(ideLanguage)
                       ? ideLanguage
                       : 'text'
                   event.preventDefault()

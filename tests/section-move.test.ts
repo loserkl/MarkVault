@@ -98,7 +98,7 @@ describe('Outline section moving (Markdown & ProseMirror)', () => {
       '',
       '### 重复章节',
       '',
-      '```markdown',
+      '```text',
       '## 伪标题不应出现在大纲',
       '### 也不应截断章节',
       '```',

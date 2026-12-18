@@ -16,8 +16,21 @@ import {
 import { getNoteTemplates } from '../src/renderer/src/data/templates'
 import {
   extractHeadingsFromMarkdown,
+  renderMarkdownChunksWithToc,
   renderMarkdownWithToc
 } from '../src/renderer/src/utils/markdown'
+import { toggleTaskCheckboxInMarkdown } from '../src/renderer/src/utils/markdownLight'
+import {
+  CODE_LANGUAGES,
+  detectCodeLanguage,
+  lowlight,
+  normalizeCodeLanguage
+} from '../src/renderer/src/components/editor/lowlightSetup'
+import { moveMarkdownSection } from '../src/renderer/src/utils/sectionMove'
+import {
+  CODE_BLOCK_BACKTICK_INPUT_REGEX,
+  CODE_BLOCK_TILDE_INPUT_REGEX
+} from '../src/shared/markdownFence'
 
 const TestCallout = Node.create({
   name: 'callout',
@@ -355,4 +368,177 @@ it('preserves aligned image metadata and aliased wiki links in markdown', () => 
   const { html } = renderMarkdownWithToc(md)
   expect(html).toContain('data-align="center"')
   expect(html).toContain('data-wikilink="原笔记">别名')
+})
+
+describe('Direct parsing of md/markdown fences & removal of Markdown code block type', () => {
+  it('excludes markdown/md from CODE_LANGUAGES, lowlight registration, normalization, and auto-detection', () => {
+    expect(CODE_LANGUAGES.some((item) => item.value === 'markdown' || item.value === 'md')).toBe(false)
+    expect(lowlight.registered('markdown')).toBe(false)
+    expect(lowlight.registered('md')).toBe(false)
+    expect(normalizeCodeLanguage('md')).toBe('auto')
+    expect(normalizeCodeLanguage('markdown')).toBe('auto')
+    expect(normalizeCodeLanguage('Markdown')).toBe('auto')
+
+    const detected = detectCodeLanguage('# 标题\n\n- **加粗** 列表\n- [ ] 待办事项\n\n> 引用正文')
+    expect(detected).not.toBe('markdown')
+    expect(detected).not.toBe('md')
+
+    // Serialization guard: even if a codeBlock node carries legacy md/markdown language, never emit ```md/```markdown
+    const legacyDoc = schema.node('doc', null, [
+      schema.node('codeBlock', { language: 'markdown' }, [schema.text('# hello')]),
+      schema.node('codeBlock', { language: 'md' }, [schema.text('world')])
+    ])
+    const serialized = serializeProseMirrorDocToMarkdown(legacyDoc)
+    expect(serialized).not.toContain('```markdown')
+    expect(serialized).not.toContain('```md')
+    expect(serialized).toContain('```\n# hello\n```')
+  })
+
+  it('directly parses md/markdown fenced blocks in Rich Editor bridge, Preview, TOC, and task toggling', () => {
+    const md = [
+      '# 外层标题',
+      '',
+      '```markdown',
+      '## 内层标题',
+      '',
+      '包含 **加粗**、==高亮==、$E=mc^2$ 与 [[关联笔记]]。',
+      '',
+      '> [!TIP]',
+      '> 内层提示卡片',
+      '',
+      '- [ ] 内层待办',
+      '- [x] 内层已完成',
+      '',
+      '<!-- markvault:table {"position":"center","widths":[180]} -->',
+      '| 字段 | 值 |',
+      '| --- | --- |',
+      '| A | 1 |',
+      '```',
+      '',
+      '~~~md',
+      '### 波浪号简写标题',
+      '~~~',
+      '',
+      '````markdown',
+      '#### 四反引号嵌套示例',
+      '',
+      '```ts',
+      'const keepCode = 42',
+      '```',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '````',
+      '',
+      '```md',
+      '```',
+      '',
+      '- [ ] 尾部待办'
+    ].join('\n')
+
+    // 1. Rich Editor HTML bridge
+    const richHtml = markdownToTiptapHtml(md)
+    expect(richHtml).toContain('<h1>外层标题</h1>')
+    expect(richHtml).toContain('<h2>内层标题</h2>')
+    expect(richHtml).toContain('<strong>加粗</strong>')
+    expect(richHtml).toContain('<mark>高亮</mark>')
+    expect(richHtml).toContain('data-type="math-inline" data-latex="E=mc^2"')
+    expect(richHtml).toContain('data-type="wiki-link" data-title="关联笔记"')
+    expect(richHtml).toContain('data-type="callout" data-kind="tip"')
+    expect(richHtml).toContain('data-type="taskItem" data-checked="false"')
+    expect(richHtml).toContain('data-mv-table-position="center"')
+    expect(richHtml).toContain('<col width="180" />')
+    expect(richHtml).toContain('<h3>波浪号简写标题</h3>')
+    expect(richHtml).toContain('<h4>四反引号嵌套示例</h4>')
+    expect(richHtml).toContain('<code class="language-ts">const keepCode = 42</code>')
+    expect(richHtml).toContain('data-type="mermaid-block"')
+    expect(richHtml).not.toContain('language-markdown')
+    expect(richHtml).not.toContain('language-md')
+
+    // 2. Preview renderer (single & chunked)
+    const preview = renderMarkdownWithToc(md, { cacheable: false })
+    expect(preview.html).toContain('>内层标题</h2>')
+    expect(preview.html).toContain('>波浪号简写标题</h3>')
+    expect(preview.html).toContain('>四反引号嵌套示例</h4>')
+    expect(preview.html).toContain('class="code-lang">ts</span>')
+    expect(preview.html).not.toContain('class="code-lang">markdown</span>')
+    expect(preview.html).not.toContain('class="code-lang">md</span>')
+    expect(preview.hasMermaid).toBe(true)
+    expect(preview.hasMath).toBe(true)
+
+    // 3. Outline / TOC heading extraction matches Preview 1:1 (including exact source line offsets)
+    const lightHeadings = extractHeadingsFromMarkdown(md)
+    expect(lightHeadings.map((h) => `${h.level}:${h.text}:${h.line}`)).toEqual([
+      '1:外层标题:0',
+      '2:内层标题:3',
+      '3:波浪号简写标题:20',
+      '4:四反引号嵌套示例:24'
+    ])
+    expect(preview.headings.map((h) => `${h.level}:${h.text}:${h.line}`)).toEqual(
+      lightHeadings.map((h) => `${h.level}:${h.text}:${h.line}`)
+    )
+
+    // 4. Chunked preview keeps parity too
+    const chunked = renderMarkdownChunksWithToc(md, { cacheable: false })
+    expect(chunked.headings.map((h) => h.slug)).toEqual(preview.headings.map((h) => h.slug))
+
+    // 5. Task checkbox toggling indices stay 1:1 with preview checkboxes
+    const toggledFirst = toggleTaskCheckboxInMarkdown(md, 0)
+    expect(toggledFirst).toContain('- [x] 内层待办')
+    expect(toggledFirst).toContain('- [ ] 尾部待办')
+    const toggledLast = toggleTaskCheckboxInMarkdown(md, 2)
+    expect(toggledLast).toContain('- [ ] 内层待办')
+    expect(toggledLast).toContain('- [x] 尾部待办')
+
+    // 6. looksLikeMarkdown detects tilde markdown fences too
+    expect(looksLikeMarkdown('~~~markdown\n普通文本\n~~~')).toBe(true)
+    expect(looksLikeMarkdown('~~~md\n普通文本\n~~~')).toBe(true)
+
+    // 7. Section move refuses safely when heading boundary is inside a raw md fence (never corrupts fences)
+    expect(moveMarkdownSection(md, 1, 'down')).toEqual({ changed: false })
+  })
+
+  it('guards deeply nested markdown fences without infinite recursion or markdown language leakage', () => {
+    const deep = [
+      '````````markdown',
+      '```````markdown',
+      '``````markdown',
+      '`````markdown',
+      '````markdown',
+      '```markdown',
+      '# 极深嵌套',
+      '```',
+      '````',
+      '`````',
+      '``````',
+      '```````',
+      '````````'
+    ].join('\n')
+    const html = markdownToTiptapHtml(deep)
+    expect(html).not.toContain('language-markdown')
+    expect(html).not.toContain('language-md')
+    expect(html).toContain('# 极深嵌套')
+
+    const preview = renderMarkdownWithToc(deep, { cacheable: false })
+    expect(preview.html).not.toContain('class="code-lang">markdown</span>')
+    expect(preview.html).not.toContain('class="code-lang">md</span>')
+  })
+
+  it('prevents CodeBlock input rules from creating md/markdown code blocks while keeping other languages', () => {
+    // Real code languages and bare fences still match
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('``` ')).toBe(true)
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('```ts ')).toBe(true)
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('```sql\n')).toBe(true)
+    expect(CODE_BLOCK_TILDE_INPUT_REGEX.test('~~~python ')).toBe(true)
+
+    // md / markdown fences must NEVER trigger a code block
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('```md ')).toBe(false)
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('```markdown ')).toBe(false)
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('```MD\n')).toBe(false)
+    expect(CODE_BLOCK_BACKTICK_INPUT_REGEX.test('```Markdown ')).toBe(false)
+    expect(CODE_BLOCK_TILDE_INPUT_REGEX.test('~~~md ')).toBe(false)
+    expect(CODE_BLOCK_TILDE_INPUT_REGEX.test('~~~markdown\n')).toBe(false)
+  })
 })

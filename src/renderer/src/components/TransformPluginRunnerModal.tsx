@@ -20,6 +20,7 @@ import {
   WrapText
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import type { PluginHandoffPayload } from '@shared/workbenchTypes'
 import { normalizeScriptForHash, OFFICIAL_BATCH1_UPGRADED_MANIFESTS } from '@shared/officialPluginUpgrades'
 import { isUnmodifiedBatch1OfficialExtension, runOfficialBatch1Fast } from '@shared/officialBatch1FastRunner'
@@ -706,7 +707,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   }
 
   const formatMarkdownBlock = (body: string) => {
-    if (outLang === 'markdown') return `\n${body}\n`
+    if (isMarkdownFenceLanguage(outLang)) return `\n${body}\n`
     let backticks = 2
     for (const m of body.matchAll(/`{3,}/g)) backticks = Math.max(backticks, m[0].length)
     const fence = '`'.repeat(backticks + 1)

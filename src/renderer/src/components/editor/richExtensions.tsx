@@ -2,11 +2,16 @@ import { Button, formatShortcut, IconButton } from '../../ui'
 import { TagPill } from '../../ui'
 import type { WikiLinkPreview } from '@shared/types'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
+import {
+  CODE_BLOCK_BACKTICK_INPUT_REGEX,
+  CODE_BLOCK_TILDE_INPUT_REGEX,
+  isMarkdownFenceLanguage
+} from '@shared/markdownFence'
 import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import React, { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
+import { Node, Extension, mergeAttributes, nodeInputRule, textblockTypeInputRule } from '@tiptap/core'
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView as PmEditorView } from '@tiptap/pm/view'
 import { computeFoldedBlocks, findHeadingSectionEndIndex } from '../../utils/headingFold'
@@ -1145,6 +1150,45 @@ export function createCodeBlockCardExtension(
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 ) {
   return CodeBlock.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        language: {
+          default: this.options.defaultLanguage,
+          parseHTML: (element: HTMLElement) => {
+            const { languageClassPrefix } = this.options
+            if (!languageClassPrefix) return null
+            const classNames = [...(element.firstElementChild?.classList || [])]
+            const language = classNames
+              .filter((className) => className.startsWith(languageClassPrefix))
+              .map((className) => className.replace(languageClassPrefix, ''))[0]
+            if (!language || isMarkdownFenceLanguage(language)) {
+              return null
+            }
+            return language
+          },
+          rendered: false
+        }
+      }
+    },
+    addInputRules() {
+      return [
+        textblockTypeInputRule({
+          find: CODE_BLOCK_BACKTICK_INPUT_REGEX,
+          type: this.type,
+          getAttributes: (match) => ({
+            language: match[1] ? match[1].toLowerCase() : null
+          })
+        }),
+        textblockTypeInputRule({
+          find: CODE_BLOCK_TILDE_INPUT_REGEX,
+          type: this.type,
+          getAttributes: (match) => ({
+            language: match[1] ? match[1].toLowerCase() : null
+          })
+        })
+      ]
+    },
     addKeyboardShortcuts() {
       return {
         ...this.parent?.(),
@@ -1189,7 +1233,42 @@ export function createCodeBlockCardExtension(
       }
     },
     addProseMirrorPlugins() {
-      return [...(this.parent?.() || []), createCodeHighlightPlugin(this.name)]
+      const vsCodePlugin = new Plugin({
+        key: new PluginKey('codeBlockVSCodeHandler'),
+        props: {
+          handlePaste: (view, event) => {
+            if (!event.clipboardData) return false
+            if (this.editor.isActive(this.name)) return false
+            const text = event.clipboardData.getData('text/plain')
+            const vscode = event.clipboardData.getData('vscode-editor-data')
+            if (!text || !vscode) return false
+            let language: string | undefined
+            try {
+              const vscodeData = JSON.parse(vscode) as { mode?: unknown }
+              if (typeof vscodeData?.mode === 'string') {
+                language = vscodeData.mode.trim().toLowerCase()
+              }
+            } catch {
+              return false
+            }
+            if (!language || isMarkdownFenceLanguage(language) || language === 'mdx') {
+              return false
+            }
+            const { tr, schema } = view.state
+            const textNode = schema.text(text.replace(/\r\n?/g, '\n'))
+            tr.replaceSelectionWith(this.type.create({ language }, textNode))
+            if (tr.selection.$from.parent.type !== this.type) {
+              tr.setSelection(
+                TextSelection.near(tr.doc.resolve(Math.max(0, tr.selection.from - 2)))
+              )
+            }
+            tr.setMeta('paste', true)
+            view.dispatch(tr)
+            return true
+          }
+        }
+      })
+      return [vsCodePlugin, createCodeHighlightPlugin(this.name)]
     },
     addNodeView() {
       return ReactNodeViewRenderer(createCodeBlockCardView(onToast), {

@@ -254,4 +254,16 @@ describe('Office / Word / Excel / Google Docs rich paste parser', () => {
     const res = parseOfficeHtmlToMarkdown(nestedWord, { parseHtml })
     expect(res?.markdown).toBe('**不要双粗** 与 *不要双斜* 与 ~~不要双删~~')
   })
+
+  it('unwraps <pre><code class="language-markdown|md"> directly into Markdown while keeping real code fences', () => {
+    const html =
+      '<div><pre><code class="language-markdown"># 直接解析标题\n\n- **要点一**\n- 要点二</code></pre><pre><code class="language-md">## 简写标题</code></pre><pre><code class="language-ts">const n = 1</code></pre></div>'
+    const res = parseOfficeHtmlToMarkdown(html, { parseHtml })
+    expect(res?.markdown).toContain('# 直接解析标题')
+    expect(res?.markdown).toContain('- **要点一**')
+    expect(res?.markdown).toContain('## 简写标题')
+    expect(res?.markdown).not.toContain('```markdown')
+    expect(res?.markdown).not.toContain('```md')
+    expect(res?.markdown).toContain('```ts\nconst n = 1\n```')
+  })
 })

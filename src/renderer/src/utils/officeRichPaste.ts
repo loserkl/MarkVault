@@ -1,5 +1,6 @@
 // 统一解析 Word / Excel / WPS / Numbers / Google Docs / 飞书 / 网页剪贴板富文本为干净的 Markdown。
 import TurndownService from 'turndown'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import { inspectRawHtmlTableSize } from './largePasteGuard'
 
 const MAX_TABLE_COLUMNS = 100
@@ -1052,6 +1053,9 @@ function createMarkdownTurndown(
       const lang = langMatch ? langMatch[1].toLowerCase() : ''
       const rawCode = (codeEl ? codeEl.textContent : el.textContent) ?? ''
       const cleanCode = rawCode.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/\n+$/, '')
+      if (isMarkdownFenceLanguage(lang)) {
+        return cleanCode.trim() ? `\n\n${cleanCode}\n\n` : '\n\n'
+      }
       const maxTicks = Math.max(2, ...(cleanCode.match(/`{3,}/g) ?? []).map((m) => m.length))
       const fence = '`'.repeat(maxTicks + 1)
       return `\n\n${fence}${lang}\n${cleanCode}\n${fence}\n\n`

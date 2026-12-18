@@ -1,4 +1,5 @@
 import { createLowlight } from 'lowlight'
+import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
 import python from 'highlight.js/lib/languages/python'
@@ -16,7 +17,6 @@ import yaml from 'highlight.js/lib/languages/yaml'
 import xml from 'highlight.js/lib/languages/xml'
 import css from 'highlight.js/lib/languages/css'
 import scss from 'highlight.js/lib/languages/scss'
-import markdown from 'highlight.js/lib/languages/markdown'
 import diff from 'highlight.js/lib/languages/diff'
 import dockerfile from 'highlight.js/lib/languages/dockerfile'
 import nginx from 'highlight.js/lib/languages/nginx'
@@ -61,7 +61,6 @@ export const CODE_LANGUAGES: CodeLanguageMeta[] = [
   { value: 'graphql', label: 'GraphQL', dotClass: 'bg-pink-400' },
   { value: 'http', label: 'HTTP', dotClass: 'bg-teal-500' },
   { value: 'diff', label: 'Diff', dotClass: 'bg-slate-400' },
-  { value: 'markdown', label: 'Markdown', hint: 'md', dotClass: 'bg-slate-500' },
   { value: 'text', label: '纯文本', hint: 'Plain', dotClass: 'bg-tertiary' }
 ]
 
@@ -83,7 +82,6 @@ export const lowlight = createLowlight({
   xml,
   css,
   scss,
-  markdown,
   diff,
   dockerfile,
   nginx,
@@ -97,7 +95,7 @@ export const lowlight = createLowlight({
   plaintext
 })
 
-// Register aliases without duplicating language entries so highlightAuto only scans 29 grammars instead of 50.
+// Register aliases without duplicating language entries so highlightAuto only scans 28 grammars instead of 50.
 lowlight.registerAlias({
   javascript: ['js', 'jsx'],
   typescript: ['ts', 'tsx'],
@@ -110,7 +108,6 @@ lowlight.registerAlias({
   bash: ['sh', 'zsh'],
   yaml: ['yml'],
   xml: ['html', 'vue'],
-  markdown: ['md'],
   dockerfile: ['docker'],
   ini: ['toml'],
   plaintext: ['text']
@@ -131,7 +128,7 @@ export function normalizeCodeLanguage(raw: string | null | undefined): string {
   if (s === 'cs') return 'csharp'
   if (s === 'rs') return 'rust'
   if (s === 'golang') return 'go'
-  if (s === 'md') return 'markdown'
+  if (isMarkdownFenceLanguage(s)) return 'auto'
   if (s === 'docker') return 'dockerfile'
   if (s === 'plaintext') return 'text'
   return s

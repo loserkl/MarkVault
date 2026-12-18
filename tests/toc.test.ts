@@ -41,7 +41,7 @@ describe('Unified jumpable & updatable Markdown TOC', () => {
       '',
       '## 讨论',
       '',
-      '```markdown',
+      '```text',
       '## 代码块中的示例标题',
       '<!-- mv-toc:start -->',
       '## 伪目录',

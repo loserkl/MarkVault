@@ -40,13 +40,13 @@ describe('markdownLight: heading extraction & task checkbox toggling', () => {
   it('extracts H1-H6 headings while stripping inline formatting and skipping fences/math', () => {
     const md = [
       '# 一级标题 ###',
-      '```md',
+      '```text',
       '# 反引号围栏内的伪标题',
       '```',
-      '~~~markdown',
+      '~~~bash',
       '## 波浪号围栏内的伪标题',
       '~~~',
-      '````md',
+      '````text',
       '```',
       '### 嵌套四反引号内的伪标题',
       '````',
@@ -69,13 +69,13 @@ describe('markdownLight: heading extraction & task checkbox toggling', () => {
 
   it('toggles task checkboxes across list styles while skipping both ``` and ~~~ and nested fences', () => {
     const md = [
-      '```md',
+      '```text',
       '- [ ] 反引号伪任务',
       '```',
-      '~~~md',
+      '~~~bash',
       '- [ ] 波浪号伪任务',
       '~~~',
-      '````md',
+      '````text',
       '```',
       '- [ ] 嵌套四反引号伪任务',
       '````',

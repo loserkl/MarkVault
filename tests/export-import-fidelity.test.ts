@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { VaultDatabase } from '../src/main/core/database'
 import { areImportedNotesDuplicate } from '../src/main/core/pathUtils'
 import {
+  exportNoteTablesToCsvFile,
   exportNoteToDocxFile,
   exportNoteToHtmlFile,
   exportNoteToMarkdownFile,
@@ -771,6 +772,49 @@ describe('Import Deduplication Optimization', () => {
       expect(tableCodeMatch).toEqual({ isDuplicate: true, incomingHasRicherImages: false })
     } finally {
       seedDb.close()
+      db.close()
+    }
+  })
+
+  it('directly parses md/markdown fenced blocks when exporting to HTML, DOCX, and CSV', async () => {
+    const vault = makeTempDir('md-unwrap-export-vault')
+    const outDir = makeTempDir('md-unwrap-export-out')
+    const db = new VaultDatabase(vault, 'Mac')
+    try {
+      const note = db.createNote({
+        title: 'MD围栏直出导出测试',
+        contentMd: [
+          '```markdown',
+          '## 导出标题',
+          '',
+          '正文包含 **加粗**。',
+          '',
+          '| 名称 | 数量 |',
+          '| --- | --- |',
+          '| 苹果 | 3 |',
+          '```'
+        ].join('\n')
+      })
+
+      const { html: standaloneHtml } = renderNoteToStandaloneHtml(db, note.id)
+      expect(standaloneHtml).toContain('<h2>导出标题</h2>')
+      expect(standaloneHtml).toContain('<strong>加粗</strong>')
+      expect(standaloneHtml).toContain('<table>')
+      expect(standaloneHtml).not.toContain('<pre class="hljs">')
+
+      const docxPath = path.join(outDir, 'unwrap.docx')
+      await exportNoteToDocxFile(db, note.id, docxPath)
+      const docxZip = await JSZip.loadAsync(fs.readFileSync(docxPath))
+      const docXml = await docxZip.file('word/document.xml')!.async('string')
+      expect(docXml).toContain('导出标题')
+      expect(docXml).toContain('Heading2')
+      expect(docXml).toContain('<w:tbl>')
+
+      const csvPath = path.join(outDir, 'tables.csv')
+      const csvStats = exportNoteTablesToCsvFile(db, note.id, csvPath)
+      expect(csvStats).toEqual({ tableCount: 1, rowCount: 2 })
+      expect(fs.readFileSync(csvPath, 'utf8')).toContain('名称,数量')
+    } finally {
       db.close()
     }
   })
