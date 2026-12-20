@@ -104,6 +104,8 @@ import type {
   ApiWorkbenchRequest,
   ClipboardPasteResult,
   ClipboardWorkbenchItem,
+  FolderDirectoryListOptions,
+  FolderPathResolveResult,
   FolderSearchOpenMode,
   FolderSearchOptions,
   FolderSearchPreviewResult,
@@ -8217,6 +8219,29 @@ function registerIpcHandlers(): void {
         },
         15_000
       )
+  )
+  handle(
+    'workbench:folder-search-list-dir',
+    (e, targetPath: string, options?: FolderDirectoryListOptions) =>
+      runWorkbenchJob(
+        e.sender,
+        [FOLDER_SEARCH_PLUGIN_ID],
+        async (signal) => {
+          const { listDirectoryEntries } = await import('./plugins/folderSearchService')
+          const opts: FolderDirectoryListOptions =
+            options && typeof options === 'object' ? options : {}
+          return listDirectoryEntries(targetPath, signal, opts)
+        },
+        15_000
+      )
+  )
+  handle(
+    'workbench:folder-search-resolve-path',
+    async (e, rawInput: string): Promise<FolderPathResolveResult> => {
+      requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+      const { resolveDirectPath } = await import('./plugins/folderSearchService')
+      return resolveDirectPath(rawInput)
+    }
   )
   handle(
     'workbench:folder-search-prewarm',

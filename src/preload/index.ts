@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { AiMemory, MemoryChange } from '../shared/ai/assistantTasks'
 import type { GitDigest, GitDigestPeriod } from '../shared/ai/gitDigest'
 import type { OrganizationReport } from '../shared/ai/organize'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolBookmarkItem, WebToolClipResult, WebToolContextAction, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolFindCommand, WebToolFindOptions, WebToolFindResult, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderDirectoryListOptions, FolderPathResolveResult, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolBookmarkItem, WebToolClipResult, WebToolContextAction, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolFindCommand, WebToolFindOptions, WebToolFindResult, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
@@ -213,6 +213,13 @@ export const api = {
     optionsOrForce?: FolderSearchOptions | boolean
   ): Promise<PathSearchResult> =>
     ipcRenderer.invoke('workbench:folder-search', query, directory, optionsOrForce),
+  listWorkbenchDirectory: (
+    targetPath: string,
+    options?: FolderDirectoryListOptions
+  ): Promise<PathSearchResult> =>
+    ipcRenderer.invoke('workbench:folder-search-list-dir', targetPath, options),
+  resolveWorkbenchPath: (rawInput: string): Promise<FolderPathResolveResult> =>
+    ipcRenderer.invoke('workbench:folder-search-resolve-path', rawInput),
   prewarmFolderSearchScope: (directory: string | null): Promise<boolean> =>
     ipcRenderer.invoke('workbench:folder-search-prewarm', directory),
   getFolderSearchQuickScopes: (): Promise<FolderSearchQuickScope[]> =>

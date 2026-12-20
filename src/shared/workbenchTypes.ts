@@ -274,6 +274,27 @@ export interface FolderSearchOptions {
   sortBy?: FolderSearchSort
 }
 
+export interface FolderDirectoryListOptions {
+  recursive?: boolean
+  includeHidden?: boolean
+  category?: FolderSearchCategory
+  sortBy?: FolderSearchSort
+  filterQuery?: string
+  limit?: number
+  forceRefresh?: boolean
+  /** When true, allows a non-existent path whose parent directory exists to filter that parent directory */
+  allowPartialPath?: boolean
+}
+
+export interface FolderPathResolveResult {
+  exists: boolean
+  kind: 'file' | 'folder' | null
+  resolvedPath: string
+  directory: string | null
+  parentDirectory: string | null
+  error?: string
+}
+
 export interface FolderSearchQuickScope {
   id:
     | 'system'
@@ -304,6 +325,22 @@ export interface PathSearchResult {
   limited: boolean
   mode?: FolderSearchMode
   scannedFiles?: number
+  /** Canonical directory path when results come from direct path access / directory listing */
+  resolvedDirectory?: string
+  /** Parent directory of resolvedDirectory, or null at filesystem root */
+  parentDirectory?: string | null
+  /** Total matched entries before result cap (when known) */
+  totalCount?: number
+  /** Number of hidden entries omitted because includeHidden is false */
+  hiddenCount?: number
+  /** Whether the directory listing included subdirectories recursively */
+  recursive?: boolean
+  /** Trailing partial filename filter when typing an incomplete path */
+  partialPathFilter?: string
+  /** Set when direct path input pointed to an exact existing file */
+  matchedFilePath?: string
+  /** Set when direct path input did not match any existing path or parent directory */
+  pathNotFound?: string
 }
 
 export type FolderSearchOpenMode = 'default' | 'reveal' | 'open'

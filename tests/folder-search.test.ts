@@ -11,11 +11,21 @@ import {
   clearFolderSearchCache,
   getSearchPathKind,
   isDriveRootScope,
+  listDirectoryEntries,
   listFolderSearchVolumeScopes,
   prewarmFolderSearchScope,
+  resolveDirectPath,
   searchPaths
 } from '../src/main/plugins/folderSearchService'
-import { getParentDirLabel, isSameSearchPath } from '../src/shared/folderSearchActions'
+import {
+  getParentDirectoryPath,
+  getParentDirLabel,
+  isSameSearchPath,
+  joinSearchPathWithTrailingSep,
+  looksLikeDirectPathInput,
+  parseDirectPathInput,
+  splitPathBreadcrumbs
+} from '../src/shared/folderSearchActions'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
@@ -262,5 +272,193 @@ describe('本地文件与文件夹搜索', () => {
     expect(isSameSearchPath('C:\\Users\\Alice\\', 'c:/users/alice')).toBe(true)
     expect(getParentDirLabel('D:\\report.pdf')).toBe('D:\\')
     expect(getParentDirLabel('D:\\')).toBe('D:\\')
+  })
+
+  it('准确识别指定路径输入（POSIX/Windows/~/引号/file URI/附带筛选操作符）并生成面包屑与上级路径', () => {
+    expect(looksLikeDirectPathInput('/Applications/data/markdown')).toBe(true)
+    expect(looksLikeDirectPathInput('~/Downloads')).toBe(true)
+    expect(looksLikeDirectPathInput('~')).toBe(true)
+    expect(looksLikeDirectPathInput('D:\\Projects')).toBe(true)
+    expect(looksLikeDirectPathInput('D:')).toBe(true)
+    expect(looksLikeDirectPathInput('\\\\server\\share\\docs')).toBe(true)
+    expect(looksLikeDirectPathInput('"/Users/alice/My Folder" *.pdf')).toBe(true)
+    expect(looksLikeDirectPathInput('file:///Applications/data/markdown')).toBe(true)
+
+    // Normal queries & relative paths must NOT be misclassified as direct paths
+    expect(looksLikeDirectPathInput('report')).toBe(false)
+    expect(looksLikeDirectPathInput('src/main/index.ts')).toBe(false)
+    expect(looksLikeDirectPathInput('ext:md')).toBe(false)
+    expect(looksLikeDirectPathInput('type:dir')).toBe(false)
+    expect(looksLikeDirectPathInput('alpha/beta/config.json')).toBe(false)
+
+    expect(parseDirectPathInput('"/Users/alice/My Folder" *.pdf -tmp')).toEqual({
+      pathCandidate: '/Users/alice/My Folder',
+      filterSuffix: '*.pdf -tmp',
+      isFileUri: false
+    })
+    expect(parseDirectPathInput('/Applications/data/markdown *.ts -dist')).toEqual({
+      pathCandidate: '/Applications/data/markdown',
+      filterSuffix: '*.ts -dist',
+      isFileUri: false
+    })
+    expect(parseDirectPathInput('file:///Users/alice/My%20Folder')).toEqual({
+      pathCandidate: '/Users/alice/My Folder',
+      filterSuffix: '',
+      isFileUri: true
+    })
+    expect(parseDirectPathInput('file:///C:/Users/Alice/Docs')).toEqual({
+      pathCandidate: 'C:/Users/Alice/Docs',
+      filterSuffix: '',
+      isFileUri: true
+    })
+
+    expect(getParentDirectoryPath('/')).toBeNull()
+    expect(getParentDirectoryPath('/Applications')).toBe('/')
+    expect(getParentDirectoryPath('/Applications/data/markdown/')).toBe('/Applications/data')
+    expect(getParentDirectoryPath('C:\\')).toBeNull()
+    expect(getParentDirectoryPath('C:\\Users\\Alice')).toBe('C:\\Users')
+    expect(getParentDirectoryPath('\\\\server\\share')).toBeNull()
+    expect(getParentDirectoryPath('\\\\server\\share\\sub')).toBe('\\\\server\\share')
+
+    expect(splitPathBreadcrumbs('/Applications/data/markdown')).toEqual([
+      { label: '/', path: '/' },
+      { label: 'Applications', path: '/Applications' },
+      { label: 'data', path: '/Applications/data' },
+      { label: 'markdown', path: '/Applications/data/markdown' }
+    ])
+    expect(splitPathBreadcrumbs('/Users/alice/Downloads/docs', '/Users/alice')).toEqual([
+      { label: '~', path: '/Users/alice' },
+      { label: 'Downloads', path: '/Users/alice/Downloads' },
+      { label: 'docs', path: '/Users/alice/Downloads/docs' }
+    ])
+    expect(splitPathBreadcrumbs('D:\\Projects\\App')).toEqual([
+      { label: 'D:', path: 'D:\\' },
+      { label: 'Projects', path: 'D:\\Projects' },
+      { label: 'App', path: 'D:\\Projects\\App' }
+    ])
+
+    expect(joinSearchPathWithTrailingSep('/a/b')).toBe('/a/b/')
+    expect(joinSearchPathWithTrailingSep('/')).toBe('/')
+    expect(joinSearchPathWithTrailingSep('D:\\Projects')).toBe('D:\\Projects\\')
+  })
+
+  it('指定路径访问可完整列出目录内所有文件（不受 60 项搜索上限截断），支持隐藏项统计、符号链接与排序', async () => {
+    const subFolder = path.join(root, 'sub-dir')
+    const hiddenFile = path.join(root, '.env')
+    const hiddenFolder = path.join(root, '.secret')
+    await fs.mkdir(subFolder)
+    await fs.mkdir(hiddenFolder)
+    await fs.writeFile(hiddenFile, 'KEY=1')
+    await Promise.all(
+      Array.from({ length: 85 }, (_, i) => fs.writeFile(path.join(root, `file-${i + 1}.txt`), 'x'.repeat(i + 1)))
+    )
+    const linkTarget = path.join(root, 'file-1.txt')
+    const validLink = path.join(root, 'alias-link.txt')
+    const brokenLink = path.join(root, 'broken-link.txt')
+    await fs.symlink(linkTarget, validLink).catch(() => undefined)
+    await fs.symlink(path.join(root, 'does-not-exist-target'), brokenLink).catch(() => undefined)
+
+    const signal = new AbortController().signal
+    const listed = await listDirectoryEntries(root, signal)
+    expect(listed.limited).toBe(false)
+    expect(listed.resolvedDirectory).toBe(path.resolve(root))
+    expect(listed.parentDirectory).toBe(path.dirname(path.resolve(root)))
+    expect(listed.hiddenCount).toBe(2)
+    // Folders first, then naturally ordered files (file-2 before file-10), > 60 items all returned
+    expect(listed.items[0]).toMatchObject({ name: 'sub-dir', kind: 'folder' })
+    expect(listed.items.length).toBeGreaterThanOrEqual(86)
+    const names = listed.items.map((i) => i.name)
+    expect(names.indexOf('file-2.txt')).toBeLessThan(names.indexOf('file-10.txt'))
+    expect(names).not.toContain('.env')
+    expect(names).not.toContain('broken-link.txt')
+
+    // Including hidden files reveals dotfiles & dotfolders
+    const withHidden = await listDirectoryEntries(root, signal, { includeHidden: true })
+    expect(withHidden.hiddenCount).toBe(0)
+    expect(withHidden.items.map((i) => i.name)).toEqual(expect.arrayContaining(['.env', '.secret']))
+
+    // Sort by size descending puts largest file first
+    const bySize = await listDirectoryEntries(root, signal, { sortBy: 'size' })
+    expect(bySize.items[0]?.name).toBe('file-85.txt')
+    expect(bySize.items[0]?.sizeBytes).toBe(85)
+
+    // Category filter (folder only)
+    const foldersOnly = await listDirectoryEntries(root, signal, { category: 'folder' })
+    expect(foldersOnly.items).toEqual([expect.objectContaining({ name: 'sub-dir', kind: 'folder' })])
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('指定路径支持精确文件、路径前缀补全、附带操作符筛选、递归列出子目录及无效路径提示', async () => {
+    const dirWithSpace = path.join(root, 'My Docs')
+    const nestedDir = path.join(dirWithSpace, 'nested')
+    const archiveDir = path.join(dirWithSpace, 'archive')
+    await fs.mkdir(nestedDir, { recursive: true })
+    await fs.mkdir(archiveDir, { recursive: true })
+
+    const topMd = path.join(dirWithSpace, 'readme.md')
+    const topSql = path.join(dirWithSpace, 'init.sql')
+    const nestedSql = path.join(nestedDir, 'query.sql')
+    const archivedSql = path.join(archiveDir, 'legacy.sql')
+    const dotEnv = path.join(dirWithSpace, '.env.local')
+    await Promise.all([
+      fs.writeFile(topMd, '# hi'),
+      fs.writeFile(topSql, 'SELECT 1;'),
+      fs.writeFile(nestedSql, 'SELECT 2;'),
+      fs.writeFile(archivedSql, 'SELECT 3;'),
+      fs.writeFile(dotEnv, 'SECRET=1')
+    ])
+
+    const signal = new AbortController().signal
+
+    // 1. Direct path resolution (quoted dir, file, non-existent, relative rejection)
+    const dirRes = await resolveDirectPath(`"${dirWithSpace}"`)
+    expect(dirRes).toMatchObject({ exists: true, kind: 'folder', directory: path.resolve(dirWithSpace) })
+
+    const fileRes = await resolveDirectPath(topMd)
+    expect(fileRes).toMatchObject({
+      exists: true,
+      kind: 'file',
+      resolvedPath: path.resolve(topMd),
+      directory: path.resolve(dirWithSpace)
+    })
+
+    const missingRes = await resolveDirectPath(path.join(root, 'no-such-dir'))
+    expect(missingRes.exists).toBe(false)
+    expect(missingRes.error).toContain('路径不存在或无法访问')
+
+    const relRes = await resolveDirectPath('relative/only')
+    expect(relRes.exists).toBe(false)
+    expect(relRes.error).toContain('完整路径')
+
+    // 2. Exact file path listing returns matched file + parent directory metadata
+    const fileListed = await listDirectoryEntries(topMd, signal, { allowPartialPath: true })
+    expect(fileListed.matchedFilePath).toBe(path.resolve(topMd))
+    expect(fileListed.resolvedDirectory).toBe(path.resolve(dirWithSpace))
+    expect(fileListed.items).toEqual([expect.objectContaining({ name: 'readme.md', kind: 'file' })])
+
+    // 3. Partial path completion matches sibling entries in parent directory (and auto-reveals dotfiles when typing `.`)
+    const partial = await listDirectoryEntries(path.join(dirWithSpace, 'read'), signal, { allowPartialPath: true })
+    expect(partial.resolvedDirectory).toBe(path.resolve(dirWithSpace))
+    expect(partial.partialPathFilter).toBe('read')
+    expect(partial.items.map((i) => i.name)).toEqual(['readme.md'])
+
+    const dotPartial = await listDirectoryEntries(path.join(dirWithSpace, '.env'), signal, { allowPartialPath: true })
+    expect(dotPartial.items.map((i) => i.name)).toEqual(['.env.local'])
+
+    // 4. Quoted path with spaces + trailing operators + recursive listing
+    const recursiveSql = await listDirectoryEntries(`"${dirWithSpace}" *.sql -archive`, signal, {
+      recursive: true,
+      allowPartialPath: true
+    })
+    expect(recursiveSql.recursive).toBe(true)
+    expect(recursiveSql.items.map((i) => i.name)).toEqual(['init.sql', 'query.sql'])
+
+    // 5. Non-existent path returns pathNotFound gracefully
+    const missing = await listDirectoryEntries(path.join(root, 'missing-parent', 'child'), signal, {
+      allowPartialPath: true
+    })
+    expect(missing.items).toEqual([])
+    expect(missing.pathNotFound).toBeTruthy()
+    expect(spawn).not.toHaveBeenCalled()
   })
 })

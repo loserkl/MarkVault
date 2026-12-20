@@ -221,6 +221,253 @@ export function isAttachableSearchEntry(
   return true
 }
 
+export interface ParsedDirectPathInput {
+  /** Normalized path candidate (quotes and file:// stripped, ~ preserved for main-process expansion) */
+  pathCandidate: string
+  /** Optional trailing search operators (e.g. `*.md -dist type:file`) */
+  filterSuffix: string
+  /** Whether input originated from a file:// URI */
+  isFileUri: boolean
+}
+
+const DIRECT_OPERATOR_RE =
+  /^(?:ext:[a-zA-Z0-9,._-]+|\*\.[a-zA-Z0-9_-]{1,12}|type:(?:file|files|dir|dirs|folder|folders)|-[^\s-]+)$/i
+
+function decodeFileUriPath(rawUri: string): string {
+  let body = rawUri.replace(/^file:\/\//i, '')
+  if (/^localhost\//i.test(body)) {
+    body = body.slice('localhost'.length)
+  }
+  try {
+    body = decodeURIComponent(body)
+  } catch {
+    // keep raw URI body if percent-encoding is incomplete while typing
+  }
+  // Convert file:///C:/Users/... -> C:/Users/...
+  if (/^\/[a-zA-Z]:[\\/]/.test(body)) {
+    body = body.slice(1)
+  }
+  return body
+}
+
+function startsWithPathPrefix(text: string): boolean {
+  if (!text) return false
+  if (text.startsWith('/')) return true
+  if (text === '~' || /^~(?:[\\/]|$)/.test(text)) return true
+  if (/^[a-zA-Z]:(?:[\\/]|$)/.test(text)) return true
+  if (text.startsWith('\\\\')) return true
+  return false
+}
+
+/**
+ * Returns true when raw user input looks like an explicit filesystem path
+ * (POSIX absolute `/...`, home `~` / `~/...`, Windows `C:\...` / `D:`, UNC `\\...`,
+ * `file://...`, or quoted variants thereof), optionally followed by search operators.
+ */
+export function looksLikeDirectPathInput(rawInput: string): boolean {
+  return parseDirectPathInput(rawInput) !== null
+}
+
+export function parseDirectPathInput(rawInput: string): ParsedDirectPathInput | null {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return null
+
+  let working = trimmed
+  let filterSuffix = ''
+  let wasQuoted = false
+
+  // Extract leading quoted path: "/Users/foo/My Folder" *.pdf
+  const firstChar = working[0]
+  if (firstChar === '"' || firstChar === "'") {
+    const closeIdx = working.indexOf(firstChar, 1)
+    if (closeIdx > 1) {
+      filterSuffix = working.slice(closeIdx + 1).trim()
+      working = working.slice(1, closeIdx).trim()
+      wasQuoted = true
+    } else if (working.length > 1) {
+      working = working.slice(1).trim()
+      wasQuoted = true
+    }
+  }
+
+  let isFileUri = false
+  if (/^file:\/\//i.test(working)) {
+    isFileUri = true
+    // Peel trailing operators if unquoted file URI has them separated by space
+    if (!wasQuoted) {
+      const spaceIdx = working.search(/\s/)
+      if (spaceIdx > 0) {
+        const tail = working.slice(spaceIdx + 1).trim()
+        const head = working.slice(0, spaceIdx)
+        working = decodeFileUriPath(head)
+        filterSuffix = tail
+      } else {
+        working = decodeFileUriPath(working)
+      }
+    } else {
+      working = decodeFileUriPath(working)
+    }
+  }
+
+  // Peel explicit trailing advanced operators from unquoted path input
+  if (!wasQuoted && !filterSuffix) {
+    const peeled: string[] = []
+    let head = working
+    while (true) {
+      const match = /^(.*\S)\s+(\S+)$/.exec(head)
+      if (!match) break
+      const lastToken = match[2]
+      if (!DIRECT_OPERATOR_RE.test(lastToken)) break
+      peeled.unshift(lastToken)
+      head = match[1]
+    }
+    if (peeled.length > 0) {
+      working = head
+      filterSuffix = peeled.join(' ')
+    }
+  }
+
+  // Also check bare `~ <text>` or `D: <text>` only when first token is exact path prefix
+  if (!startsWithPathPrefix(working)) {
+    // Handle `~ foo` or `D:\ foo`? Those already start with `~/` or `D:\`.
+    // Handle `~ keyword` (exact tilde + space + keyword)
+    if (/^~\s+\S/.test(working)) {
+      const rest = working.slice(1).trim()
+      return {
+        pathCandidate: '~',
+        filterSuffix: filterSuffix ? `${rest} ${filterSuffix}` : rest,
+        isFileUri
+      }
+    }
+    if (/^[a-zA-Z]:\s+\S/.test(working)) {
+      const drive = working.slice(0, 2)
+      const rest = working.slice(2).trim()
+      return {
+        pathCandidate: drive,
+        filterSuffix: filterSuffix ? `${rest} ${filterSuffix}` : rest,
+        isFileUri
+      }
+    }
+    return null
+  }
+
+  return {
+    pathCandidate: working,
+    filterSuffix,
+    isFileUri
+  }
+}
+
+export function getParentDirectoryPath(dirPath: string): string | null {
+  const trimmed = dirPath.trim()
+  if (!trimmed) return null
+  if (trimmed === '/') return null
+  if (isWindowsDriveRootPath(trimmed)) return null
+
+  // Windows UNC root: \\server\share or \\server\share\
+  const uncCleaned = trimmed.replace(/[\\/]+$/, '')
+  if (/^\\\\[^\\/]+\\[^\\/]+$/.test(uncCleaned)) return null
+
+  const cleaned = trimmed.replace(/[\\/]+$/, '')
+  if (!cleaned) return null
+  const sepIdx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'))
+  if (sepIdx < 0) return null
+  if (sepIdx === 0) return cleaned.startsWith('/') ? '/' : null
+  const parent = cleaned.slice(0, sepIdx)
+  if (/^[a-zA-Z]:$/.test(parent)) return `${parent}\\`
+  if (parent === '\\') return null
+  return parent
+}
+
+export interface PathBreadcrumbSegment {
+  label: string
+  path: string
+}
+
+export function splitPathBreadcrumbs(
+  dirPath: string,
+  homeDir?: string | null
+): PathBreadcrumbSegment[] {
+  const trimmed = dirPath.trim()
+  if (!trimmed) return []
+
+  const isWin = /^[a-zA-Z]:/.test(trimmed) || trimmed.startsWith('\\\\')
+  const sep = isWin ? '\\' : '/'
+
+  // Collapse homeDir prefix to `~` when applicable for compact breadcrumbs
+  if (homeDir) {
+    const cleanHome = homeDir.replace(/[\\/]+$/, '')
+    const cmpPath = isWin ? trimmed.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase() : trimmed.replace(/\/+$/, '')
+    const cmpHome = isWin ? cleanHome.replaceAll('/', '\\').toLowerCase() : cleanHome
+    if (cleanHome && cmpPath === cmpHome) {
+      return [{ label: '~', path: cleanHome }]
+    }
+    if (
+      cleanHome &&
+      cmpPath.startsWith(cmpHome) &&
+      (trimmed[cleanHome.length] === '/' || trimmed[cleanHome.length] === '\\')
+    ) {
+      const rest = trimmed.slice(cleanHome.length).replace(/^[\\/]+|[\\/]+$/g, '')
+      const segs: PathBreadcrumbSegment[] = [{ label: '~', path: cleanHome }]
+      let acc = cleanHome
+      for (const part of rest.split(/[\\/]+/).filter(Boolean)) {
+        acc = `${acc}${sep}${part}`
+        segs.push({ label: part, path: acc })
+      }
+      return segs
+    }
+  }
+
+  if (trimmed === '/') {
+    return [{ label: '/', path: '/' }]
+  }
+
+  if (trimmed.startsWith('\\\\')) {
+    const parts = trimmed.replace(/^\\\\+|[\\/]+$/g, '').split(/[\\/]+/).filter(Boolean)
+    if (parts.length < 2) return [{ label: trimmed, path: trimmed }]
+    const root = `\\\\${parts[0]}\\${parts[1]}`
+    const segs: PathBreadcrumbSegment[] = [{ label: root, path: root }]
+    let acc = root
+    for (let i = 2; i < parts.length; i++) {
+      acc = `${acc}\\${parts[i]}`
+      segs.push({ label: parts[i], path: acc })
+    }
+    return segs
+  }
+
+  if (/^[a-zA-Z]:/.test(trimmed)) {
+    const drive = `${trimmed[0].toUpperCase()}:`
+    const root = `${drive}\\`
+    const rest = trimmed.slice(2).replace(/^[\\/]+|[\\/]+$/g, '')
+    const segs: PathBreadcrumbSegment[] = [{ label: drive, path: root }]
+    if (!rest) return segs
+    let acc = drive
+    for (const part of rest.split(/[\\/]+/).filter(Boolean)) {
+      acc = `${acc}\\${part}`
+      segs.push({ label: part, path: acc })
+    }
+    return segs
+  }
+
+  const parts = trimmed.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean)
+  const segs: PathBreadcrumbSegment[] = [{ label: '/', path: '/' }]
+  let acc = ''
+  for (const part of parts) {
+    acc = `${acc}/${part}`
+    segs.push({ label: part, path: acc })
+  }
+  return segs
+}
+
+export function joinSearchPathWithTrailingSep(dirPath: string): string {
+  const trimmed = dirPath.trim()
+  if (!trimmed) return ''
+  if (trimmed === '/') return '/'
+  if (/[\\/]$/.test(trimmed)) return trimmed
+  const isWin = /^[a-zA-Z]:/.test(trimmed) || trimmed.startsWith('\\\\')
+  return `${trimmed}${isWin ? '\\' : '/'}`
+}
+
 export function isWindowsDriveRootPath(dirPath: string | null | undefined): boolean {
   if (!dirPath) return false
   return /^[a-zA-Z]:[\\/]?$/.test(dirPath.trim())

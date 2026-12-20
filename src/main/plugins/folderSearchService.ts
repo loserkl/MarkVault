@@ -1,17 +1,22 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
+import type { Stats } from 'node:fs'
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import {
+  getParentDirectoryPath,
   isPreviewTextPath,
   isWindowsDriveRootPath,
   matchesSearchCategory,
   parseAdvancedSearchTokens,
+  parseDirectPathInput,
   type ParsedAdvancedSearchQuery
 } from '../../shared/folderSearchActions'
 import {
   PATH_SEARCH_QUERY_LIMIT,
+  type FolderDirectoryListOptions,
+  type FolderPathResolveResult,
   type FolderSearchCategory,
   type FolderSearchOptions,
   type FolderSearchQuickScope,
@@ -23,6 +28,12 @@ import {
 const MAX_RESULTS = 60
 const MAX_INDEX_PATHS = 280
 const MAX_STAT_FOR_SORT = 160
+const DEFAULT_DIRECT_LIST_LIMIT = 5_000
+const DEFAULT_RECURSIVE_LIST_LIMIT = 2_000
+const MAX_DIRECTORY_LIST_LIMIT = 5_000
+const RECURSIVE_LIST_BUDGET_MS = 5_000
+const LIST_STAT_BATCH = 32
+const OS_HIDDEN_JUNK_LOWER = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 const CONTENT_SCAN_CONCURRENCY = 16
 const CONTENT_SCAN_BUDGET_MS = 7_500
 const MAX_CONTENT_SCAN_FILES = 4_000
@@ -2145,5 +2156,650 @@ export async function searchPaths(
     items: sorted.slice(0, MAX_RESULTS),
     limited: found.limited || sorted.length > MAX_RESULTS,
     mode: 'name'
+  }
+}
+
+function compareNaturalNames(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+}
+
+function isHiddenEntryName(name: string): boolean {
+  return name.startsWith('.') || OS_HIDDEN_JUNK_LOWER.has(name.toLowerCase())
+}
+
+function expandUserPathCandidate(rawCandidate: string): string {
+  let text = rawCandidate.trim()
+  if (!text) return ''
+  if (text === '~') {
+    text = homedir()
+  } else if (/^~[/\\]/.test(text)) {
+    text = path.join(homedir(), text.slice(2))
+  } else if (process.platform === 'win32' && /^[a-zA-Z]:$/.test(text)) {
+    text = `${text}\\`
+  }
+  if (!path.isAbsolute(text)) return ''
+  return path.resolve(text)
+}
+
+function unescapePosixShellPath(raw: string): string {
+  return raw.replace(/\\([ ()'"&;,\[\]])/g, '$1')
+}
+
+async function statPathWithFallback(
+  rawCandidate: string
+): Promise<{ resolvedPath: string; stats: Stats } | null> {
+  const normalized = expandUserPathCandidate(rawCandidate)
+  if (!normalized || !isAbsoluteSearchPath(normalized)) return null
+  const direct = await stat(normalized).catch(() => null)
+  if (direct) return { resolvedPath: normalized, stats: direct }
+  if (process.platform !== 'win32' && /\\[ ()'"&;,\[\]]/.test(rawCandidate)) {
+    const unescaped = expandUserPathCandidate(unescapePosixShellPath(rawCandidate))
+    if (unescaped && unescaped !== normalized && isAbsoluteSearchPath(unescaped)) {
+      const alt = await stat(unescaped).catch(() => null)
+      if (alt) return { resolvedPath: unescaped, stats: alt }
+    }
+  }
+  return null
+}
+
+function sortDirectoryMatches(
+  items: PathSearchMatch[],
+  sortBy: FolderSearchSort,
+  options?: { foldersFirstOnDefault?: boolean; rankMap?: Map<string, { rank: number; depth: number }> }
+): PathSearchMatch[] {
+  const copy = items.slice()
+  if (sortBy === 'mtime') {
+    copy.sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || compareNaturalNames(a.name, b.name))
+    return copy
+  }
+  if (sortBy === 'size') {
+    copy.sort((a, b) => {
+      const aSize = a.kind === 'file' ? (a.sizeBytes ?? -1) : -2
+      const bSize = b.kind === 'file' ? (b.sizeBytes ?? -1) : -2
+      return bSize - aSize || compareNaturalNames(a.name, b.name)
+    })
+    return copy
+  }
+  if (sortBy === 'name') {
+    copy.sort((a, b) => compareNaturalNames(a.name, b.name) || a.path.localeCompare(b.path))
+    return copy
+  }
+  // 'relevance': rank (when filtering) -> depth (when recursive) -> folders first -> natural name
+  const rankMap = options?.rankMap
+  const foldersFirst = options?.foldersFirstOnDefault !== false
+  copy.sort((a, b) => {
+    if (rankMap) {
+      const ra = rankMap.get(a.path)
+      const rb = rankMap.get(b.path)
+      if (ra && rb) {
+        if (ra.rank !== rb.rank) return ra.rank - rb.rank
+        if (ra.depth !== rb.depth) return ra.depth - rb.depth
+      }
+    }
+    if (foldersFirst && a.kind !== b.kind) {
+      return a.kind === 'folder' ? -1 : 1
+    }
+    return compareNaturalNames(a.name, b.name) || a.path.localeCompare(b.path)
+  })
+  return copy
+}
+
+/**
+ * Resolves a user-entered path (supporting `~`, quoted paths, `file://` URIs, and shell-escaped spaces)
+ * to verify whether it exists as a directory or file.
+ */
+export async function resolveDirectPath(rawInput: string): Promise<FolderPathResolveResult> {
+  if (typeof rawInput !== 'string' || rawInput.length > PATH_SEARCH_QUERY_LIMIT || /[\u0000-\u001f]/.test(rawInput)) {
+    return {
+      exists: false,
+      kind: null,
+      resolvedPath: '',
+      directory: null,
+      parentDirectory: null,
+      error: '请输入有效的目录或文件路径'
+    }
+  }
+  const trimmed = rawInput.trim()
+  if (!trimmed) {
+    return {
+      exists: false,
+      kind: null,
+      resolvedPath: '',
+      directory: null,
+      parentDirectory: null,
+      error: '请输入要访问的路径'
+    }
+  }
+  const parsed = parseDirectPathInput(trimmed)
+  // If user pasted a bare path (e.g. from path address bar), allow even when no operators peeled
+  let candidate = parsed ? parsed.pathCandidate : trimmed.replace(/^(['"])(.*)\1$/, '$2').trim()
+  if (parsed?.filterSuffix) {
+    // In explicit path resolution, check whether the full unquoted string itself is a real path first
+    const fullCheck = await statPathWithFallback(trimmed.replace(/^(['"])(.*)\1$/, '$2').trim())
+    if (fullCheck) {
+      const kind = getPathKind(fullCheck.stats)
+      if (kind) {
+        const directory = kind === 'folder' ? fullCheck.resolvedPath : path.dirname(fullCheck.resolvedPath)
+        return {
+          exists: true,
+          kind,
+          resolvedPath: fullCheck.resolvedPath,
+          directory,
+          parentDirectory: getParentDirectoryPath(directory)
+        }
+      }
+    }
+  }
+  if (!candidate) {
+    return {
+      exists: false,
+      kind: null,
+      resolvedPath: '',
+      directory: null,
+      parentDirectory: null,
+      error: '请输入有效的目录或文件路径'
+    }
+  }
+
+  const found = await statPathWithFallback(candidate)
+  if (!found) {
+    const expanded = expandUserPathCandidate(candidate)
+    if (!expanded) {
+      return {
+        exists: false,
+        kind: null,
+        resolvedPath: candidate,
+        directory: null,
+        parentDirectory: null,
+        error:
+          process.platform === 'win32'
+            ? '请输入完整路径（如 C:\\Users\\... 或 D:\\）'
+            : '请输入完整路径（如 /Users/... 或 ~/Downloads）'
+      }
+    }
+    return {
+      exists: false,
+      kind: null,
+      resolvedPath: expanded,
+      directory: null,
+      parentDirectory: null,
+      error: `路径不存在或无法访问：${expanded}`
+    }
+  }
+  const kind = getPathKind(found.stats)
+  if (!kind) {
+    return {
+      exists: false,
+      kind: null,
+      resolvedPath: found.resolvedPath,
+      directory: null,
+      parentDirectory: null,
+      error: `不支持访问该路径类型：${found.resolvedPath}`
+    }
+  }
+  const directory = kind === 'folder' ? found.resolvedPath : path.dirname(found.resolvedPath)
+  return {
+    exists: true,
+    kind,
+    resolvedPath: found.resolvedPath,
+    directory,
+    parentDirectory: getParentDirectoryPath(directory)
+  }
+}
+
+function mapReadDirError(err: unknown): Error {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code
+  if (code === 'EACCES' || code === 'EPERM') {
+    return new Error('没有权限读取该目录（可在系统设置中授权）')
+  }
+  if (code === 'ENOENT') {
+    return new Error('该目录不存在或已移动')
+  }
+  return new Error('所选目录无法读取')
+}
+
+/**
+ * Directly accesses a specified directory or file path and lists all matching files & folders.
+ * Supports:
+ * - Exact directory listing (all direct children, up to 5,000 entries — not capped at 60)
+ * - Optional recursive listing (`recursive: true`) with 2-tier BFS so user files precede heavy build/vendor dirs
+ * - Partial path completion (`allowPartialPath: true`, e.g. `/Users/alice/Down` -> filters `/Users/alice` by `Down`)
+ * - Inline search operators (`*.ext`, `ext:...`, `type:file|dir`, `-exclude`) and `~` / quoted / `file://` paths
+ */
+export async function listDirectoryEntries(
+  rawTarget: string,
+  signal: AbortSignal,
+  options?: FolderDirectoryListOptions
+): Promise<PathSearchResult> {
+  signal.throwIfAborted()
+  if (typeof rawTarget !== 'string' || rawTarget.length > PATH_SEARCH_QUERY_LIMIT || /[\u0000-\u001f]/.test(rawTarget)) {
+    throw new Error('请输入有效的目录或文件路径')
+  }
+  const trimmed = rawTarget.trim()
+  if (!trimmed) {
+    return { items: [], limited: false, mode: 'name', totalCount: 0, hiddenCount: 0 }
+  }
+
+  const category: FolderSearchCategory = options?.category ?? 'all'
+  const sortBy: FolderSearchSort = options?.sortBy ?? 'relevance'
+  const allowPartialPath = Boolean(options?.allowPartialPath)
+
+  const parsedDirect = parseDirectPathInput(trimmed)
+  let pathCandidate = parsedDirect ? parsedDirect.pathCandidate : trimmed
+  let filterText = [parsedDirect?.filterSuffix ?? '', options?.filterQuery ?? ''].filter(Boolean).join(' ').trim()
+
+  let targetDir: string | null = null
+  let partialPathFilter = ''
+
+  // Step 1: Check if candidate itself exists on disk (file or folder)
+  let directHit = await statPathWithFallback(pathCandidate)
+  if (!directHit && parsedDirect?.filterSuffix) {
+    // Handle rare directory names containing space + `-something`
+    const unquoted = trimmed.replace(/^(['"])(.*)\1$/, '$2').trim()
+    const fullHit = await statPathWithFallback(unquoted)
+    if (fullHit) {
+      directHit = fullHit
+      pathCandidate = unquoted
+      filterText = (options?.filterQuery ?? '').trim()
+    }
+  }
+  signal.throwIfAborted()
+
+  if (directHit) {
+    const kind = getPathKind(directHit.stats)
+    if (kind === 'file') {
+      const parentDir = path.dirname(directHit.resolvedPath)
+      const fileItem: PathSearchMatch = {
+        path: directHit.resolvedPath,
+        name: path.basename(directHit.resolvedPath) || directHit.resolvedPath,
+        kind: 'file',
+        sizeBytes: directHit.stats.size,
+        mtimeMs: Math.round(directHit.stats.mtimeMs)
+      }
+      return {
+        items: [fileItem],
+        limited: false,
+        mode: 'name',
+        resolvedDirectory: parentDir,
+        parentDirectory: getParentDirectoryPath(parentDir),
+        totalCount: 1,
+        hiddenCount: 0,
+        recursive: false,
+        matchedFilePath: directHit.resolvedPath
+      }
+    }
+    if (kind === 'folder') {
+      targetDir = directHit.resolvedPath
+    }
+  }
+
+  // Step 2: If exact path doesn't exist and partial path completion is enabled, check:
+  // (a) existing directory prefix before whitespace (e.g. `/Applications/data/markdown readme`)
+  // (b) existing parent directory + trailing leaf filter (e.g. `/Applications/data/mark`)
+  if (!targetDir && allowPartialPath) {
+    if (/\s/.test(pathCandidate)) {
+      let splitIdx = pathCandidate.lastIndexOf(' ')
+      while (splitIdx > 0) {
+        const prefix = pathCandidate.slice(0, splitIdx).trim()
+        const suffix = pathCandidate.slice(splitIdx + 1).trim()
+        if (prefix && suffix) {
+          const prefixHit = await statPathWithFallback(prefix)
+          signal.throwIfAborted()
+          if (prefixHit && prefixHit.stats.isDirectory()) {
+            targetDir = prefixHit.resolvedPath
+            partialPathFilter = suffix
+            break
+          }
+        }
+        splitIdx = pathCandidate.lastIndexOf(' ', splitIdx - 1)
+      }
+    }
+
+    if (!targetDir && !/[\\/]$/.test(pathCandidate)) {
+      const normalizedAttempt = expandUserPathCandidate(pathCandidate)
+      const parentAttempt = getParentDirectoryPath(normalizedAttempt)
+      const leaf = path.basename(normalizedAttempt)
+      if (parentAttempt && leaf) {
+        const parentHit = await statPathWithFallback(parentAttempt)
+        signal.throwIfAborted()
+        if (parentHit && parentHit.stats.isDirectory()) {
+          targetDir = parentHit.resolvedPath
+          partialPathFilter = leaf
+        }
+      }
+    }
+  }
+
+  if (!targetDir) {
+    const attempted = expandUserPathCandidate(pathCandidate) || pathCandidate
+    return {
+      items: [],
+      limited: false,
+      mode: 'name',
+      totalCount: 0,
+      hiddenCount: 0,
+      recursive: Boolean(options?.recursive),
+      pathNotFound: attempted
+    }
+  }
+
+  const combinedFilter = [partialPathFilter, filterText].filter(Boolean).join(' ').trim()
+  const parsedFilter = combinedFilter ? parseSearchQuery(combinedFilter, category) : null
+  const wantsHiddenByFilter = Boolean(
+    partialPathFilter.startsWith('.') || parsedFilter?.tokens.some((token) => token.startsWith('.'))
+  )
+  const includeHidden = Boolean(options?.includeHidden) || wantsHiddenByFilter
+  // Keep partial-path typing focused on the parent directory for crisp completion
+  const recursive = Boolean(options?.recursive) && !partialPathFilter
+  const limit = Math.max(
+    1,
+    Math.min(
+      MAX_DIRECTORY_LIST_LIMIT,
+      options?.limit ?? (recursive ? DEFAULT_RECURSIVE_LIST_LIMIT : DEFAULT_DIRECT_LIST_LIMIT)
+    )
+  )
+
+  const parentDirectory = getParentDirectoryPath(targetDir)
+
+  if (!recursive) {
+    let dirents
+    try {
+      dirents = await readdir(targetDir, { withFileTypes: true })
+    } catch (err) {
+      throw mapReadDirError(err)
+    }
+    signal.throwIfAborted()
+
+    let hiddenCount = 0
+    interface DirectCandidate {
+      name: string
+      fullPath: string
+      kind: PathKind
+      rank: number
+      stats?: Stats | null
+    }
+    const rawEntries: Array<{ name: string; fullPath: string; kind: PathKind | null; isSymlink: boolean }> = []
+    for (const entry of dirents) {
+      const name = entry.name
+      if (!includeHidden && isHiddenEntryName(name)) {
+        hiddenCount++
+        continue
+      }
+      const kind = getPathKind(entry)
+      const isSymlink = !kind && entry.isSymbolicLink()
+      if (!kind && !isSymlink) continue
+      rawEntries.push({
+        name,
+        fullPath: joinChildPath(targetDir, name),
+        kind,
+        isSymlink
+      })
+    }
+
+    // Resolve symlinks in parallel batches so symlinked folders/files (e.g. /tmp, /Volumes) appear accurately
+    const resolvedCandidates: DirectCandidate[] = []
+    const symlinks = rawEntries.filter((e) => e.isSymlink)
+    const symlinkStats = new Map<string, Stats | null>()
+    for (let i = 0; i < symlinks.length; i += LIST_STAT_BATCH) {
+      const batch = symlinks.slice(i, i + LIST_STAT_BATCH)
+      const res = await Promise.all(batch.map(async (item) => ({ path: item.fullPath, st: await stat(item.fullPath).catch(() => null) })))
+      signal.throwIfAborted()
+      for (const item of res) symlinkStats.set(item.path, item.st)
+    }
+
+    for (const entry of rawEntries) {
+      let kind = entry.kind
+      let preStats: Stats | null | undefined = undefined
+      if (!kind && entry.isSymlink) {
+        const st = symlinkStats.get(entry.fullPath) ?? null
+        kind = getPathKind(st)
+        if (!kind) continue
+        preStats = st
+      }
+      if (!kind) continue
+
+      let rank = 2
+      if (parsedFilter) {
+        rank = scoreCandidate(entry.fullPath, parsedFilter, foldPath(entry.name), kind)
+        if (rank < 0) continue
+      } else if (category !== 'all' && !matchesSearchCategory({ path: entry.fullPath, kind }, category)) {
+        continue
+      }
+      resolvedCandidates.push({
+        name: entry.name,
+        fullPath: entry.fullPath,
+        kind,
+        rank,
+        stats: preStats
+      })
+    }
+
+    const totalCount = resolvedCandidates.length
+    const needsStatSort = sortBy === 'mtime' || sortBy === 'size'
+    let toStat = resolvedCandidates
+    if (!needsStatSort && resolvedCandidates.length > limit) {
+      // Pre-sort before statting so huge flat directories only stat up to `limit`
+      resolvedCandidates.sort((a, b) => {
+        if (sortBy === 'relevance') {
+          if (parsedFilter && !parsedFilter.hasFilterOnly && a.rank !== b.rank) return a.rank - b.rank
+          if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+        }
+        return compareNaturalNames(a.name, b.name) || a.fullPath.localeCompare(b.fullPath)
+      })
+      toStat = resolvedCandidates.slice(0, limit)
+    } else if (needsStatSort && resolvedCandidates.length > MAX_DIRECTORY_LIST_LIMIT) {
+      toStat = resolvedCandidates.slice(0, MAX_DIRECTORY_LIST_LIMIT)
+    }
+
+    const items: PathSearchMatch[] = []
+    const rankMap = parsedFilter && !parsedFilter.hasFilterOnly
+      ? new Map<string, { rank: number; depth: number }>()
+      : undefined
+
+    for (let i = 0; i < toStat.length; i += LIST_STAT_BATCH) {
+      const batch = toStat.slice(i, i + LIST_STAT_BATCH)
+      const built = await Promise.all(
+        batch.map(async (entry) => {
+          const st = entry.stats !== undefined ? entry.stats : await stat(entry.fullPath).catch(() => null)
+          const item: PathSearchMatch = {
+            path: entry.fullPath,
+            name: entry.name,
+            kind: entry.kind,
+            ...(entry.kind === 'file' && st ? { sizeBytes: st.size } : {}),
+            ...(st ? { mtimeMs: Math.round(st.mtimeMs) } : {})
+          }
+          return { item, rank: entry.rank }
+        })
+      )
+      signal.throwIfAborted()
+      for (const { item, rank } of built) {
+        items.push(item)
+        if (rankMap) rankMap.set(item.path, { rank, depth: 1 })
+      }
+    }
+
+    const sorted = sortDirectoryMatches(items, sortBy, {
+      foldersFirstOnDefault: true,
+      rankMap
+    })
+
+    return {
+      items: sorted.slice(0, limit),
+      limited: totalCount > limit,
+      mode: 'name',
+      resolvedDirectory: targetDir,
+      parentDirectory,
+      totalCount,
+      hiddenCount,
+      recursive: false,
+      ...(partialPathFilter ? { partialPathFilter } : {})
+    }
+  }
+
+  // Recursive directory listing (2-tier BFS so normal project files precede heavy build/vendor dirs)
+  let rootDirents
+  try {
+    rootDirents = await readdir(targetDir, { withFileTypes: true })
+  } catch (err) {
+    throw mapReadDirError(err)
+  }
+  signal.throwIfAborted()
+
+  const isDriveRoot = isDriveRootScope(targetDir)
+  const homeDir = homedir()
+  const skipAbs =
+    process.platform === 'darwin'
+      ? MAC_SKIP_ABS
+      : process.platform === 'linux'
+        ? LINUX_SKIP_ABS
+        : null
+
+  interface RecursiveCandidate {
+    name: string
+    fullPath: string
+    kind: PathKind
+    rank: number
+    depth: number
+  }
+  const collected: RecursiveCandidate[] = []
+  const collectCap =
+    sortBy === 'mtime' || sortBy === 'size'
+      ? Math.min(MAX_DIRECTORY_LIST_LIMIT, Math.max(limit, 3_000))
+      : limit
+  const deadline = performance.now() + RECURSIVE_LIST_BUDGET_MS
+  let hiddenCount = 0
+  let truncated = false
+
+  const normalQueue: Array<{ dir: string; depth: number }> = []
+  const deferredQueue: Array<{ dir: string; depth: number }> = []
+
+  const processDirEntries = (dir: string, depth: number, entries: typeof rootDirents) => {
+    for (const entry of entries) {
+      const name = entry.name
+      const isHidden = isHiddenEntryName(name)
+      if (!includeHidden && isHidden) {
+        hiddenCount++
+        continue
+      }
+      const kind = getPathKind(entry)
+      if (!kind) continue
+      const fullPath = joinChildPath(dir, name)
+      if (skipAbs?.has(fullPath)) continue
+      if (parsedFilter && parsedFilter.excludes.length > 0) {
+        const foldedFull = foldPath(fullPath)
+        if (parsedFilter.excludes.some((ex) => foldedFull.includes(ex))) continue
+      }
+      let winClass: 'skip' | 3 | 2 | null = null
+      if (process.platform === 'win32') {
+        winClass = classifyWindowsSystemDir(fullPath, name, homeDir, isDriveRoot)
+        if (winClass === 'skip') continue
+      }
+
+      if (kind === 'folder') {
+        const isMacPkg = process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(name)
+        if (!isMacPkg) {
+          const isDeferred =
+            winClass === 3 ||
+            winClass === 2 ||
+            (process.platform === 'win32'
+              ? DEFERRED_DIR_NAMES_LOWER.has(name.toLowerCase())
+              : DEFERRED_DIR_NAMES.has(name)) ||
+            isHidden
+          if (isDeferred) {
+            if (includeHidden || (!isHidden && !isDriveRoot)) {
+              deferredQueue.push({ dir: fullPath, depth: depth + 1 })
+            }
+          } else {
+            normalQueue.push({ dir: fullPath, depth: depth + 1 })
+          }
+        }
+      }
+
+      let rank = 2
+      if (parsedFilter) {
+        rank = scoreCandidate(fullPath, parsedFilter, foldPath(name), kind)
+        if (rank < 0) continue
+      } else if (category !== 'all' && !matchesSearchCategory({ path: fullPath, kind }, category)) {
+        continue
+      }
+
+      if (collected.length < collectCap) {
+        collected.push({ name, fullPath, kind, rank, depth })
+      } else {
+        truncated = true
+        break
+      }
+    }
+  }
+
+  processDirEntries(targetDir, 1, rootDirents)
+
+  while ((normalQueue.length > 0 || deferredQueue.length > 0) && collected.length < collectCap) {
+    if (performance.now() >= deadline) {
+      truncated = true
+      break
+    }
+    signal.throwIfAborted()
+    const source = normalQueue.length > 0 ? normalQueue : deferredQueue
+    const batch = source.splice(0, SCAN_CONCURRENCY)
+    const listings = await Promise.all(
+      batch.map(async (item) => ({
+        dir: item.dir,
+        depth: item.depth,
+        entries: await readdir(item.dir, { withFileTypes: true }).catch(() => [])
+      }))
+    )
+    signal.throwIfAborted()
+    for (const listing of listings) {
+      if (collected.length >= collectCap) {
+        truncated = true
+        break
+      }
+      processDirEntries(listing.dir, listing.depth, listing.entries)
+    }
+  }
+
+  if (normalQueue.length > 0 || deferredQueue.length > 0) {
+    truncated = true
+  }
+
+  const items: PathSearchMatch[] = []
+  const rankMap = new Map<string, { rank: number; depth: number }>()
+  for (let i = 0; i < collected.length; i += LIST_STAT_BATCH) {
+    const batch = collected.slice(i, i + LIST_STAT_BATCH)
+    const built = await Promise.all(
+      batch.map(async (entry) => {
+        const st = await stat(entry.fullPath).catch(() => null)
+        const item: PathSearchMatch = {
+          path: entry.fullPath,
+          name: entry.name,
+          kind: entry.kind,
+          ...(entry.kind === 'file' && st ? { sizeBytes: st.size } : {}),
+          ...(st ? { mtimeMs: Math.round(st.mtimeMs) } : {})
+        }
+        return { item, rank: entry.rank, depth: entry.depth }
+      })
+    )
+    signal.throwIfAborted()
+    for (const { item, rank, depth } of built) {
+      items.push(item)
+      rankMap.set(item.path, { rank, depth })
+    }
+  }
+
+  const sorted = sortDirectoryMatches(items, sortBy, {
+    foldersFirstOnDefault: !parsedFilter || parsedFilter.hasFilterOnly,
+    rankMap
+  })
+
+  return {
+    items: sorted.slice(0, limit),
+    limited: truncated || sorted.length > limit,
+    mode: 'name',
+    resolvedDirectory: targetDir,
+    parentDirectory,
+    totalCount: sorted.length,
+    hiddenCount,
+    recursive: true
   }
 }

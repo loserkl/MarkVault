@@ -238,8 +238,8 @@ export const PLUGIN_CENTER_GUIDES = {
 // IDs follow the built-in manifests so usage remains consistent across entry points.
 export const BUILTIN_PLUGIN_GUIDES: Record<string, PageGuideContent> = {
   'builtin.folder-search': guide('plugin.builtin.folder-search', '文件搜索',
-    ['进阶检索语法', '支持 *.md 通配、-node_modules 排除目录、type:dir 仅查文件夹，以及切换正文内容检索。', '[aria-label="搜索文件和文件夹"]'],
-    ['快捷操作与对比', '选中结果按空格快速预览、双击或回车打开、右键复制路径或定位；开启多选后可选中两个文件直接比对。', '[data-guide-target="folder-search-scope"]']),
+    ['指定路径访问与进阶语法', '可直接输入路径（如 /path 或 ~/Downloads）或点「指定路径」列出全部文件，也支持 *.md、-node_modules、type:dir 与搜内容。', '[aria-label="搜索文件和文件夹"]'],
+    ['快捷操作与对比', '选中结果按空格快速预览、双击或回车进入目录/打开文件、右键复制路径或定位；开启多选后可选中两个文件直接比对。', '[data-guide-target="folder-search-scope"]']),
   'builtin.disk-analyzer': guide('plugin.builtin.disk-analyzer', '磁盘空间分析',
     ['选择磁盘或目录扫描', '从磁盘概览选择卷或常用目录，也可直接拖入任意文件夹开始分析。', '[data-guide-target="disk-target-picker"]'],
     ['旭日图与矩形树图下钻', '点击扇区或双击色块下钻目录，切换视图查看文件分类与大文件排行。', '[data-guide-target="disk-view-switcher"]'],

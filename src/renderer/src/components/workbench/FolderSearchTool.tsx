@@ -10,32 +10,39 @@ import {
   useMemo,
   useRef,
   useState,
+  type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode
 } from 'react'
 import {
   ArrowLeftRight,
+  ArrowUp,
   Check,
   CheckSquare,
+  ChevronRight,
   Clock,
   Copy,
   ExternalLink,
   Eye,
+  EyeOff,
   File,
   FileCode2,
   FileDiff,
   FileSpreadsheet,
   FileText,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderSearch,
   GitCompareArrows,
   HardDrive,
   Image as ImageIcon,
   Keyboard,
+  Layers,
   MoreHorizontal,
   Paperclip,
+  Pencil,
   Pin,
   Plus,
   RefreshCw,
@@ -53,16 +60,22 @@ import {
   classifySearchEntryCategory,
   computeRelativeSearchPath,
   describeSearchEntryActions,
+  getParentDirectoryPath,
   getParentDirLabel,
   getSearchPreviewKind,
   isAttachableSearchEntry,
   isComparableDataPath,
   isComparableDocumentPath,
+  isMacPackagePath,
   isOcrImagePath,
   isSameSearchPath,
   isWindowsDriveRootPath,
+  joinSearchPathWithTrailingSep,
+  looksLikeDirectPathInput,
   parseAdvancedSearchTokens,
+  parseDirectPathInput,
   resolveSearchEntryToolHandoff,
+  splitPathBreadcrumbs,
   type SearchEntryToolHandoff
 } from '@shared/folderSearchActions'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '@shared/workbenchPlugins'
@@ -109,6 +122,8 @@ const PINNED_DIRS_STORAGE_KEY = 'mv:folderSearchPinnedDirs'
 const LAST_DIR_STORAGE_KEY = 'mv:folderSearch:lastDir'
 const REMEMBER_LAST_DIR_STORAGE_KEY = 'mv:folderSearch:rememberLastDir'
 const SHOW_FILE_SIZE_STORAGE_KEY = 'mv:folderSearch:showFileSize'
+const SHOW_HIDDEN_STORAGE_KEY = 'mv:folderSearch:showHidden'
+const LIST_RENDER_STEP = 200
 const MAX_HISTORY_ITEMS = 8
 const MAX_RECENT_DIRS = 5
 
@@ -170,6 +185,7 @@ const SORT_OPTIONS: Array<{ value: FolderSearchSort; label: string }> = [
 ]
 
 const SYNTAX_HINTS = [
+  { label: '~/', tip: '直接访问主目录并列出所有文件' },
   { label: '*.md', tip: '仅查 Markdown 文件' },
   { label: '*.sql', tip: '仅查 SQL 文件' },
   { label: '*.pdf', tip: '仅查 PDF 文件' },
@@ -309,9 +325,19 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const [showFileSize, setShowFileSize] = useState<boolean>(() =>
     readBoolPref(SHOW_FILE_SIZE_STORAGE_KEY, true)
   )
+  const [showHidden, setShowHidden] = useState<boolean>(() =>
+    readBoolPref(SHOW_HIDDEN_STORAGE_KEY, false)
+  )
+  const [listRecursive, setListRecursive] = useState(false)
   const [directory, setDirectory] = useState<string | null>(() => readStoredLastDir())
   const [previousDirectory, setPreviousDirectory] = useState<string | null | undefined>(undefined)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [pathEditorOpen, setPathEditorOpen] = useState(false)
+  const [pathInput, setPathInput] = useState('')
+  const [pathInputError, setPathInputError] = useState('')
+  const [pathSubmitting, setPathSubmitting] = useState(false)
+  const [forceKeywordQuery, setForceKeywordQuery] = useState<string | null>(null)
+  const [visibleLimit, setVisibleLimit] = useState(LIST_RENDER_STEP)
   const [searchMode, setSearchMode] = useState<FolderSearchMode>('name')
   const [category, setCategory] = useState<FolderSearchCategory>('all')
   const [sortBy, setSortBy] = useStoredChoice<FolderSearchSort>(
@@ -365,16 +391,21 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const pathInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const breadcrumbScrollRef = useRef<HTMLDivElement>(null)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
   const settingsBtnRef = useRef<HTMLButtonElement>(null)
   const verifiedRestoredDirRef = useRef<string | null>(null)
+  const pendingHighlightPathRef = useRef<string | null>(null)
   const resultRef = useRef(result)
   resultRef.current = result
   const composingRef = useRef(composing)
   composingRef.current = composing
   const queryRef = useRef(query)
   queryRef.current = query
+  const directoryRef = useRef(directory)
+  directoryRef.current = directory
   const resultsEvictedRef = useRef(resultsEvicted)
   resultsEvictedRef.current = resultsEvicted
   const activePathRef = useRef<string | null>(null)
@@ -383,15 +414,51 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const listId = useId()
   const items = result?.items ?? []
+  const visibleItems = useMemo(
+    () => (items.length > visibleLimit ? items.slice(0, visibleLimit) : items),
+    [items, visibleLimit]
+  )
   const selected = items[activeIndex]
   activePathRef.current = selected?.path ?? null
 
   const parsedAdv = useMemo(() => parseAdvancedSearchTokens(query), [query])
-  const currentQueryKey = `${directory ?? ''}::${searchMode}::${category}::${sortBy}::${query.trim()}`
-  const hasQuery = Boolean(query.trim())
+  const trimmedQuery = query.trim()
+  const isDirectPathQuery =
+    searchMode === 'name' &&
+    trimmedQuery.length > 0 &&
+    forceKeywordQuery !== trimmedQuery &&
+    looksLikeDirectPathInput(trimmedQuery)
+  const isDirectoryBrowse = searchMode === 'name' && !trimmedQuery && directory !== null
+  const isListingMode = isDirectPathQuery || isDirectoryBrowse
+  const hasActiveFetch = Boolean(trimmedQuery) || isDirectoryBrowse
+  const currentQueryKey = isListingMode
+    ? `list::${isDirectPathQuery ? trimmedQuery : (directory ?? '')}::${listRecursive ? 1 : 0}::${showHidden ? 1 : 0}::${category}::${sortBy}`
+    : `search::${directory ?? ''}::${searchMode}::${category}::${sortBy}::${trimmedQuery}`
   const queryPending =
-    visible && !composing && !resultsEvicted && hasQuery && !error && (result === null || resultQueryKey !== currentQueryKey)
-  const resultStale = hasQuery && resultQueryKey !== currentQueryKey
+    visible && !composing && !resultsEvicted && hasActiveFetch && !error && (result === null || resultQueryKey !== currentQueryKey)
+  const resultStale = hasActiveFetch && resultQueryKey !== currentQueryKey
+  const highlightTerms = useMemo(() => {
+    if (!isDirectPathQuery) return parsedAdv.highlightTerms
+    const direct = parseDirectPathInput(query)
+    const suffixTerms = direct?.filterSuffix ? parseAdvancedSearchTokens(direct.filterSuffix).highlightTerms : []
+    const partialTerms = result?.partialPathFilter
+      ? parseAdvancedSearchTokens(result.partialPathFilter).highlightTerms
+      : []
+    return [...partialTerms, ...suffixTerms]
+  }, [isDirectPathQuery, parsedAdv.highlightTerms, query, result?.partialPathFilter])
+  const activeBrowseDir = useMemo(() => {
+    if (!isListingMode) return null
+    if (result?.resolvedDirectory) return result.resolvedDirectory
+    if (isDirectoryBrowse) return directory
+    return null
+  }, [directory, isDirectoryBrowse, isListingMode, result?.resolvedDirectory])
+  const activeParentDir = useMemo(() => {
+    if (!activeBrowseDir) return null
+    if (result?.resolvedDirectory === activeBrowseDir && result.parentDirectory !== undefined) {
+      return result.parentDirectory
+    }
+    return getParentDirectoryPath(activeBrowseDir)
+  }, [activeBrowseDir, result?.parentDirectory, result?.resolvedDirectory])
 
   const plugin = tool.plugins.find(({ manifest }) => manifest.id === tool.pluginId)?.manifest
   const pluginById = useMemo(
@@ -583,19 +650,25 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
-  // Layered Escape: capture phase so preview closes and returns focus to the same row before Sheet closes
+  // Layered Escape: capture phase so preview / path editor closes before Sheet closes
   useEffect(() => {
-    if (!previewOpen) return
+    if (!previewOpen && !pathEditorOpen) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        closePreview(true)
+        if (previewOpen) {
+          closePreview(true)
+        } else if (pathEditorOpen) {
+          setPathEditorOpen(false)
+          setPathInputError('')
+          inputRef.current?.focus({ preventScroll: true })
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [closePreview, previewOpen])
+  }, [closePreview, pathEditorOpen, previewOpen])
 
   const clearResult = useCallback(() => {
     setResult(null)
@@ -603,11 +676,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     setError('')
     setActionError('')
     setActiveIndex(0)
+    setVisibleLimit(LIST_RENDER_STEP)
     setResultsEvicted(false)
   }, [])
 
   const resetSearch = useCallback(() => {
     setQuery('')
+    setForceKeywordQuery(null)
+    setPathEditorOpen(false)
+    setPathInputError('')
     setComposing(false)
     setMultiSelect(false)
     setSelectedEntries([])
@@ -655,7 +732,11 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     if (!visible || !resultsEvicted) return
     const rehydrateOnFocus = () => {
-      if (resultsEvictedRef.current && !composingRef.current && queryRef.current.trim()) {
+      if (
+        resultsEvictedRef.current &&
+        !composingRef.current &&
+        (queryRef.current.trim() || directoryRef.current !== null)
+      ) {
         setResultsEvicted(false)
         setRehydrateSeq((n) => n + 1)
       }
@@ -666,29 +747,56 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     const text = query.trim()
-    if (!visible || composing || resultsEvicted || !text) return
+    const directPath =
+      searchMode === 'name' &&
+      text.length > 0 &&
+      forceKeywordQuery !== text &&
+      looksLikeDirectPathInput(text)
+    const dirBrowse = searchMode === 'name' && !text && directory !== null
+    if (!visible || composing || resultsEvicted || (!text && !dirBrowse)) return
     let current = true
     let running = false
     const forceRefresh = refreshSeq > 0
-    const delayMs = forceRefresh ? 0 : searchMode === 'content' ? 220 : 80
-    const reqKey = `${directory ?? ''}::${searchMode}::${category}::${sortBy}::${text}`
+    const delayMs = forceRefresh || dirBrowse ? 0 : searchMode === 'content' ? 220 : 80
+    const reqKey =
+      directPath || dirBrowse
+        ? `list::${directPath ? text : (directory ?? '')}::${listRecursive ? 1 : 0}::${showHidden ? 1 : 0}::${category}::${sortBy}`
+        : `search::${directory ?? ''}::${searchMode}::${category}::${sortBy}::${text}`
     const timer = window.setTimeout(() => {
       running = true
       const startedAt = performance.now()
-      void window.api
-        .searchWorkbenchPaths(text, directory, {
-          forceRefresh,
-          mode: searchMode,
-          category,
-          sortBy
-        })
+      const request =
+        directPath || dirBrowse
+          ? window.api.listWorkbenchDirectory(directPath ? text : directory!, {
+              recursive: listRecursive,
+              includeHidden: showHidden,
+              category,
+              sortBy,
+              forceRefresh,
+              allowPartialPath: directPath
+            })
+          : window.api.searchWorkbenchPaths(text, directory, {
+              forceRefresh,
+              mode: searchMode,
+              category,
+              sortBy
+            })
+      void request
         .then((next) => {
           if (!current) return
+          if (dirBrowse && next.pathNotFound && directory && verifiedRestoredDirRef.current !== directory) {
+            verifiedRestoredDirRef.current = null
+            writeStoredLastDir(null)
+            setDirectory(null)
+            setResult(null)
+            setResultQueryKey('')
+            return
+          }
           setError('')
           setResult(next)
           setSearchElapsedMs(Math.max(1, Math.round(performance.now() - startedAt)))
           setResultQueryKey(reqKey)
-          if (next.items.length > 0) recordHistoryQuery(text)
+          if (!directPath && !dirBrowse && next.items.length > 0) recordHistoryQuery(text)
           const nextByPath = new Map(next.items.map((item) => [item.path, item]))
           if (savedSelectedPathsRef.current.length > 0 && rehydrateSeq > 0) {
             const kept = savedSelectedPathsRef.current
@@ -696,19 +804,39 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               .filter((entry): entry is PathSearchMatch => Boolean(entry))
             if (kept.length > 0) setSelectedEntries(kept)
           }
+          const targetHighlight = pendingHighlightPathRef.current
+          if (targetHighlight) {
+            pendingHighlightPathRef.current = null
+            const hitIdx = next.items.findIndex((item) => isSameSearchPath(item.path, targetHighlight))
+            if (hitIdx >= 0) {
+              setVisibleLimit(Math.max(LIST_RENDER_STEP, hitIdx + 40))
+              setActiveIndex(hitIdx)
+              requestAnimationFrame(() => {
+                const rowEl = document.getElementById(`${listId}-${hitIdx}`)
+                if (listRef.current && rowEl) scrollItemIntoView(listRef.current, rowEl)
+              })
+              return
+            }
+          }
           const prevActivePath = activePathRef.current
           const restoredIdx = prevActivePath ? next.items.findIndex((item) => item.path === prevActivePath) : -1
-          setActiveIndex(restoredIdx >= 0 ? restoredIdx : 0)
+          const nextIdx = restoredIdx >= 0 ? restoredIdx : 0
+          setVisibleLimit((prev) =>
+            restoredIdx >= 0 ? Math.max(prev, restoredIdx + 20) : LIST_RENDER_STEP
+          )
+          setActiveIndex(nextIdx)
           if (savedScrollTopRef.current !== null) {
             const targetScroll = savedScrollTopRef.current
             savedScrollTopRef.current = null
             requestAnimationFrame(() => {
               if (listRef.current) listRef.current.scrollTop = targetScroll
             })
+          } else if (restoredIdx < 0 && listRef.current) {
+            listRef.current.scrollTop = 0
           }
         })
         .catch((failure) => {
-          if (current) setError(messageFor(failure, '搜索失败'))
+          if (current) setError(messageFor(failure, directPath || dirBrowse ? '无法读取该目录' : '搜索失败'))
         })
         .finally(() => {
           running = false
@@ -720,13 +848,30 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       window.clearTimeout(timer)
       if (running) void window.api.cancelWorkbenchJob().catch(() => undefined)
     }
-  }, [category, composing, directory, query, recordHistoryQuery, refreshSeq, rehydrateSeq, resultsEvicted, searchMode, sortBy, visible])
+  }, [
+    category,
+    composing,
+    directory,
+    forceKeywordQuery,
+    listId,
+    listRecursive,
+    query,
+    recordHistoryQuery,
+    refreshSeq,
+    rehydrateSeq,
+    resultsEvicted,
+    searchMode,
+    showHidden,
+    sortBy,
+    visible
+  ])
 
   const changeQuery = (value: string) => {
     if (value === query) return
     setActionError('')
     setError('')
     setMenuState(null)
+    setForceKeywordQuery(null)
     if (previewOpen) closePreview(false)
     if (!value.trim()) {
       clearResult()
@@ -739,15 +884,43 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const applyDirectoryScope = useCallback(
     (nextDir: string | null, savePrevious = true) => {
-      if (isSameSearchPath(nextDir, directory)) return
+      const currentDirectPath = looksLikeDirectPathInput(queryRef.current.trim())
+      if (isSameSearchPath(nextDir, directory)) {
+        if (!currentDirectPath) return
+        setMenuState(null)
+        setActionError('')
+        setError('')
+        setForceKeywordQuery(null)
+        if (previewOpen) closePreview(false)
+        setQuery('')
+        setResultsEvicted(false)
+        setResultQueryKey('')
+        setActiveIndex(0)
+        setVisibleLimit(LIST_RENDER_STEP)
+        if (nextDir === null) setResult(null)
+        inputRef.current?.focus({ preventScroll: true })
+        return
+      }
       if (savePrevious) setPreviousDirectory(directory)
       else setPreviousDirectory(undefined)
       setMenuState(null)
       setActionError('')
       setError('')
+      setForceKeywordQuery(null)
       if (previewOpen) closePreview(false)
+      if (currentDirectPath) {
+        setQuery('')
+      }
       setResultsEvicted(false)
       setResultQueryKey('')
+      setActiveIndex(0)
+      setVisibleLimit(LIST_RENDER_STEP)
+      if (!nextDir || nextDir === '/' || isWindowsDriveRootPath(nextDir)) {
+        setListRecursive(false)
+      }
+      if (nextDir === null && (currentDirectPath || !queryRef.current.trim())) {
+        setResult(null)
+      }
       verifiedRestoredDirRef.current = nextDir
       setDirectory(nextDir)
       if (rememberLastDir) {
@@ -763,6 +936,153 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     },
     [closePreview, directory, previewOpen, recordRecentDir, rememberLastDir, searchMode]
   )
+
+  const openPathEditor = useCallback(
+    (initialPath?: string) => {
+      setMenuState(null)
+      setPathInputError('')
+      setPathInput(initialPath ?? activeBrowseDir ?? directory ?? '')
+      setPathEditorOpen(true)
+      requestAnimationFrame(() => {
+        pathInputRef.current?.focus({ preventScroll: true })
+        pathInputRef.current?.select()
+      })
+    },
+    [activeBrowseDir, directory]
+  )
+
+  const closePathEditor = useCallback((restoreSearchFocus = true) => {
+    setPathEditorOpen(false)
+    setPathInputError('')
+    if (restoreSearchFocus) {
+      inputRef.current?.focus({ preventScroll: true })
+    }
+  }, [])
+
+  const navigateBrowseDirectory = useCallback(
+    (targetDir: string) => {
+      setActionError('')
+      setError('')
+      setMenuState(null)
+      setForceKeywordQuery(null)
+      if (previewOpen) closePreview(false)
+      if (isDirectPathQuery) {
+        setQuery(targetDir)
+        setResultsEvicted(false)
+        setResultQueryKey('')
+        setActiveIndex(0)
+        setVisibleLimit(LIST_RENDER_STEP)
+        inputRef.current?.focus({ preventScroll: true })
+        return
+      }
+      if (searchMode === 'content') setSearchMode('name')
+      setQuery('')
+      if (isSameSearchPath(targetDir, directory)) {
+        setResultQueryKey('')
+        setRefreshSeq((n) => n + 1)
+        inputRef.current?.focus({ preventScroll: true })
+      } else {
+        applyDirectoryScope(targetDir, true)
+      }
+    },
+    [applyDirectoryScope, closePreview, directory, isDirectPathQuery, previewOpen, searchMode]
+  )
+
+  const lockDirectPathAsScope = useCallback(
+    (targetDir: string) => {
+      const parsed = parseDirectPathInput(query)
+      const nextQuery = parsed?.filterSuffix ?? ''
+      setForceKeywordQuery(null)
+      setQuery(nextQuery)
+      if (isSameSearchPath(targetDir, directory)) {
+        setResultQueryKey('')
+        setRefreshSeq((n) => n + 1)
+        inputRef.current?.focus({ preventScroll: true })
+      } else {
+        applyDirectoryScope(targetDir, true)
+      }
+    },
+    [applyDirectoryScope, directory, query]
+  )
+
+  const handleSubmitPathInput = useCallback(
+    async (event?: FormEvent) => {
+      event?.preventDefault()
+      if (pathSubmitting) return
+      const trimmed = pathInput.trim()
+      if (!trimmed) {
+        setPathInputError('请输入要访问的路径')
+        pathInputRef.current?.focus({ preventScroll: true })
+        return
+      }
+      setPathSubmitting(true)
+      setPathInputError('')
+      try {
+        const resolved = await window.api.resolveWorkbenchPath(trimmed)
+        if (!resolved.exists || !resolved.directory) {
+          setPathInputError(resolved.error || '路径不存在或无法访问')
+          pathInputRef.current?.focus({ preventScroll: true })
+          return
+        }
+        if (resolved.kind === 'file') {
+          pendingHighlightPathRef.current = resolved.resolvedPath
+        }
+        if (searchMode === 'content') setSearchMode('name')
+        setForceKeywordQuery(null)
+        setQuery('')
+        setPathEditorOpen(false)
+        setPathInputError('')
+        if (isSameSearchPath(resolved.directory, directory)) {
+          verifiedRestoredDirRef.current = resolved.directory
+          recordRecentDir(resolved.directory)
+          setResultQueryKey('')
+          setRefreshSeq((n) => n + 1)
+          inputRef.current?.focus({ preventScroll: true })
+        } else {
+          applyDirectoryScope(resolved.directory, true)
+        }
+      } catch (failure) {
+        setPathInputError(messageFor(failure, '无法访问该路径'))
+        pathInputRef.current?.focus({ preventScroll: true })
+      } finally {
+        setPathSubmitting(false)
+      }
+    },
+    [applyDirectoryScope, directory, pathInput, pathSubmitting, recordRecentDir, searchMode]
+  )
+
+  // Global keyboard shortcuts inside File Search: Cmd+Shift+G / Cmd+L (go to path) & Cmd+Up / Alt+Up (parent dir)
+  useEffect(() => {
+    if (!visible || shortcutOpen) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        const k = event.key.toLowerCase()
+        if ((event.shiftKey && k === 'g') || (!event.shiftKey && k === 'l')) {
+          event.preventDefault()
+          event.stopPropagation()
+          openPathEditor()
+          return
+        }
+      }
+      const parentShortcut = isMac
+        ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key === 'ArrowUp'
+        : event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === 'ArrowUp'
+      if (parentShortcut && activeParentDir && !pathEditorOpen && !previewOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        navigateBrowseDirectory(activeParentDir)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeParentDir, isMac, navigateBrowseDirectory, openPathEditor, pathEditorOpen, previewOpen, shortcutOpen, visible])
+
+  // Keep current directory breadcrumb segment scrolled into view
+  useEffect(() => {
+    const el = breadcrumbScrollRef.current
+    if (!el) return
+    el.scrollLeft = el.scrollWidth
+  }, [activeBrowseDir])
 
   const chooseDirectory = async () => {
     if (choosing) return
@@ -790,11 +1110,15 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       const vaultScope = quickScopes.find((s) => s.id === 'vault' && s.path)
       if (vaultScope?.path) {
         applyDirectoryScope(vaultScope.path, true)
+        if (!queryRef.current.trim()) setResult(null)
         setSearchMode('content')
         return
       }
       const picked = await chooseDirectory()
       if (!picked) return
+    }
+    if (nextMode === 'content' && !queryRef.current.trim()) {
+      setResult(null)
     }
     setResultQueryKey('')
     setSearchMode(nextMode)
@@ -1109,6 +1433,36 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     openEntryMenu(entry, null, { x: event.clientX, y: event.clientY })
   }
 
+  const handleActivateEntry = useCallback(
+    (entry: PathSearchMatch) => {
+      if (isListingMode && entry.kind === 'folder' && !isMacPackagePath(entry.path, isMac)) {
+        navigateBrowseDirectory(entry.path)
+        return
+      }
+      void runOpenAction(entry, 'default')
+    },
+    [isListingMode, isMac, navigateBrowseDirectory, runOpenAction]
+  )
+
+  const moveActiveIndex = useCallback(
+    (next: number, focusRow = false) => {
+      if (items.length === 0) return
+      const wrapped = ((next % items.length) + items.length) % items.length
+      if (wrapped >= visibleLimit - 10) {
+        setVisibleLimit((prev) => Math.max(prev, Math.min(items.length, wrapped + LIST_RENDER_STEP)))
+      }
+      setActiveIndex(wrapped)
+      requestAnimationFrame(() => {
+        const nextEl = document.getElementById(`${listId}-${wrapped}`)
+        if (nextEl) {
+          if (listRef.current) scrollItemIntoView(listRef.current, nextEl)
+          if (focusRow) nextEl.focus({ preventScroll: true })
+        }
+      })
+    },
+    [items.length, listId, visibleLimit]
+  )
+
   const handleQueryKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape' && multiSelect) {
@@ -1118,6 +1472,18 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       return
     }
     if (!selected || resultStale) return
+    if (
+      event.key === 'Tab' &&
+      !event.shiftKey &&
+      isDirectPathQuery &&
+      result?.partialPathFilter &&
+      selected.kind === 'folder' &&
+      !isMacPackagePath(selected.path, isMac)
+    ) {
+      event.preventDefault()
+      changeQuery(joinSearchPathWithTrailingSep(selected.path))
+      return
+    }
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault()
       const rowEl = document.getElementById(`${listId}-${activeIndex}`)
@@ -1126,16 +1492,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
     if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault()
-      if (!event.repeat) void runOpenAction(selected, 'default')
+      if (!event.repeat) handleActivateEntry(selected)
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
     const step = event.key === 'ArrowDown' ? 1 : -1
-    const next = (activeIndex + step + items.length) % items.length
-    setActiveIndex(next)
-    const item = document.getElementById(`${listId}-${next}`)
-    if (listRef.current && item) scrollItemIntoView(listRef.current, item)
+    moveActiveIndex(activeIndex + step, false)
   }
 
   const handleRowKeyDown = (event: KeyboardEvent<HTMLElement>, item: PathSearchMatch, index: number) => {
@@ -1149,13 +1512,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const step = event.key === 'ArrowDown' ? 1 : -1
-      const next = (index + step + items.length) % items.length
-      setActiveIndex(next)
-      const nextEl = document.getElementById(`${listId}-${next}`)
-      if (nextEl) {
-        if (listRef.current) scrollItemIntoView(listRef.current, nextEl)
-        nextEl.focus({ preventScroll: true })
-      }
+      moveActiveIndex(index + step, true)
+      return
+    }
+    if (event.key === 'ArrowRight' && item.kind === 'folder' && !isMacPackagePath(item.path, isMac) && !resultStale) {
+      event.preventDefault()
+      navigateBrowseDirectory(item.path)
+      return
+    }
+    if (event.key === 'Backspace' && activeParentDir && !resultStale) {
+      event.preventDefault()
+      navigateBrowseDirectory(activeParentDir)
       return
     }
     if (event.key === ' ') {
@@ -1178,7 +1545,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
     if (event.key === 'Enter' && !event.repeat && !resultStale) {
       event.preventDefault()
-      void runOpenAction(item, 'default')
+      handleActivateEntry(item)
     }
   }
 
@@ -1191,7 +1558,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
   const menuEntry = menuState?.entry
   const menuMeta = menuEntry ? describeSearchEntryActions(menuEntry, isMac) : null
-  const menuRelativePath = menuEntry ? computeRelativeSearchPath(menuEntry.path, directory) : null
+  const menuRelativePath = menuEntry ? computeRelativeSearchPath(menuEntry.path, activeBrowseDir ?? directory) : null
   const menuPreviewable = Boolean(getSearchPreviewKind(menuEntry))
   const menuOcrImage = Boolean(menuEntry && menuEntry.kind === 'file' && isOcrImagePath(menuEntry.path))
   const menuSmartTool = resolveSearchEntryToolHandoff(menuEntry)
@@ -1239,6 +1606,10 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     const sample = quickScopes.find((s) => s.id === 'desktop' || s.id === 'documents' || s.id === 'downloads')?.path
     return sample ? getParentDirLabel(sample) || null : null
   }, [quickScopes])
+  const breadcrumbs = useMemo(
+    () => (activeBrowseDir ? splitPathBreadcrumbs(activeBrowseDir, homeDirPrefix) : []),
+    [activeBrowseDir, homeDirPrefix]
+  )
   const activeScopeLabel = useMemo(() => {
     if (!directory) return '全系统'
     const matched = quickScopes.find((s) => isSameSearchPath(s.path, directory))
@@ -1258,6 +1629,10 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       minWidth={620}
       onClose={tool.onClose}
       onPrimary={() => {
+        if (pathEditorOpen) {
+          void handleSubmitPathInput()
+          return
+        }
         if (resultStale) return
         if (compareConfirm) {
           void handleConfirmCompareHandoff()
@@ -1271,7 +1646,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           void handleTriggerCompareFlow('data-compare', comparableDataPair)
           return
         }
-        if (selected) void runOpenAction(selected, 'default')
+        if (selected) handleActivateEntry(selected)
       }}
       onFind={() => inputRef.current?.focus({ preventScroll: true })}
       headerExtra={
@@ -1348,7 +1723,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               ref={inputRef}
               controlSize="md"
               data-initial-focus
-              className="flex-1 min-w-[200px]"
+              className="flex-1 min-w-[180px]"
               aria-label="搜索文件和文件夹"
               role="combobox"
               aria-autocomplete="list"
@@ -1358,7 +1733,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               autoComplete="off"
               spellCheck={false}
               maxLength={PATH_SEARCH_QUERY_LIMIT}
-              placeholder={searchMode === 'content' ? '搜目录内文本内容…' : '搜文件名或路径…'}
+              placeholder={
+                searchMode === 'content'
+                  ? '搜目录内文本内容…'
+                  : directory
+                    ? '在当前目录搜索，或输入新路径访问…'
+                    : '搜文件名，或输入路径直接访问（如 ~/Downloads）…'
+              }
               value={query}
               onValueChange={changeQuery}
               onCompositionStart={() => setComposing(true)}
@@ -1379,6 +1760,16 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               ]}
             />
             <Button
+              variant={pathEditorOpen ? 'primary' : 'secondary'}
+              size="md"
+              className="px-2.5 text-footnote gap-1.5"
+              title={`输入指定路径直接访问 (${isMac ? '⌘⇧G / ⌘L' : 'Ctrl+L'})`}
+              icon={<FolderInput size={14} strokeWidth={1.75} />}
+              onClick={() => (pathEditorOpen ? closePathEditor(true) : openPathEditor())}
+            >
+              指定路径
+            </Button>
+            <Button
               data-guide-target="folder-search-scope"
               variant="secondary"
               size="md"
@@ -1391,11 +1782,69 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             </Button>
           </div>
 
+          {pathEditorOpen && (
+            <form onSubmit={(event) => void handleSubmitPathInput(event)} className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <FolderInput
+                    size={14}
+                    strokeWidth={1.75}
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-tertiary"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={pathInputRef}
+                    type="text"
+                    aria-label="输入指定路径访问"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={PATH_SEARCH_QUERY_LIMIT}
+                    value={pathInput}
+                    onChange={(event) => {
+                      setPathInput(event.currentTarget.value)
+                      if (pathInputError) setPathInputError('')
+                    }}
+                    placeholder={
+                      isMac
+                        ? '输入或粘贴目录/文件路径，如 /Applications/data 或 ~/Downloads'
+                        : '输入或粘贴目录/文件路径，如 C:\\Users\\... 或 D:\\'
+                    }
+                    className="h-8 w-full rounded-md border border-separator-strong bg-window pl-8 pr-2.5 font-mono text-caption text-primary placeholder:text-tertiary focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="primary"
+                  disabled={pathSubmitting || !pathInput.trim()}
+                >
+                  {pathSubmitting ? '访问中…' : '访问'}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={pathSubmitting}
+                  onClick={() => closePathEditor(true)}
+                >
+                  取消
+                </Button>
+              </div>
+              {pathInputError && (
+                <p role="alert" className="px-0.5 text-caption text-danger break-words">
+                  {pathInputError}
+                </p>
+              )}
+            </form>
+          )}
+
           {/* Scope Rail */}
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {folderScopes.map((scope) => {
-                const active = isSameSearchPath(directory, scope.path)
+                const active = isDirectPathQuery
+                  ? Boolean(activeBrowseDir && scope.path && isSameSearchPath(activeBrowseDir, scope.path))
+                  : isSameSearchPath(directory, scope.path)
                 const disabledInContent = searchMode === 'content' && scope.path === null
                 return (
                   <FilterChip
@@ -1413,7 +1862,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 <>
                   <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-separator" />
                   {driveScopes.map((scope) => {
-                    const active = isSameSearchPath(directory, scope.path)
+                    const active = isDirectPathQuery
+                      ? Boolean(activeBrowseDir && scope.path && isSameSearchPath(activeBrowseDir, scope.path))
+                      : isSameSearchPath(directory, scope.path)
                     return (
                       <FilterChip
                         key={scope.id}
@@ -1465,10 +1916,10 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               )}
             </div>
 
-            {query.trim() && (
+            {hasActiveFetch && (
               <IconButton
                 size="xs"
-                label="刷新结果"
+                label={isListingMode ? '刷新目录内容' : '刷新结果'}
                 disabled={queryPending}
                 onClick={() => {
                   setActionError('')
@@ -1494,25 +1945,168 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           )}
         </div>
 
+        {/* Directory Browse & Breadcrumb Bar (visible when accessing/listing a path) */}
+        {activeBrowseDir && (
+          <div className="shrink-0 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 px-3 py-1 flex items-center justify-between gap-2 min-h-[34px]">
+            <div className="flex items-center gap-1 min-w-0 flex-1">
+              <IconButton
+                size="xs"
+                label={activeParentDir ? `返回上级目录 (${isMac ? '⌘↑' : 'Alt+↑'})` : '已在根目录'}
+                disabled={!activeParentDir}
+                onClick={() => {
+                  if (activeParentDir) navigateBrowseDirectory(activeParentDir)
+                }}
+              >
+                <ArrowUp size={13} strokeWidth={1.75} />
+              </IconButton>
+              <div
+                ref={breadcrumbScrollRef}
+                aria-label="当前访问路径"
+                className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                title={activeBrowseDir}
+              >
+                {breadcrumbs.map((seg, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1
+                  return (
+                    <span key={seg.path} className="inline-flex items-center gap-0.5 shrink-0">
+                      {idx > 0 && (
+                        <ChevronRight size={11} strokeWidth={1.75} className="text-tertiary shrink-0" aria-hidden="true" />
+                      )}
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="plain"
+                        onClick={() => navigateBrowseDirectory(seg.path)}
+                        title={seg.path}
+                        className={`h-6 px-1.5 text-caption ${
+                          isLast ? 'font-medium text-primary' : 'text-secondary hover:text-primary'
+                        }`}
+                      >
+                        {seg.label}
+                      </Button>
+                    </span>
+                  )
+                })}
+              </div>
+              <IconButton
+                size="xs"
+                label={`编辑访问路径 (${isMac ? '⌘⇧G' : 'Ctrl+L'})`}
+                onClick={() => openPathEditor(activeBrowseDir)}
+              >
+                <Pencil size={12} strokeWidth={1.75} />
+              </IconButton>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {result?.matchedFilePath && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => {
+                    pendingHighlightPathRef.current = result.matchedFilePath ?? null
+                    navigateBrowseDirectory(activeBrowseDir)
+                  }}
+                >
+                  列出所在目录
+                </Button>
+              )}
+              {isDirectPathQuery && !isSameSearchPath(activeBrowseDir, directory) && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  title="将此路径设为当前搜索目录范围，并清空搜索框以便输入关键词筛选"
+                  onClick={() => lockDirectPathAsScope(activeBrowseDir)}
+                >
+                  设为范围
+                </Button>
+              )}
+              {!result?.matchedFilePath && !result?.partialPathFilter && (
+                <FilterChip
+                  active={listRecursive}
+                  title="切换仅列出当前目录或递归列出所有子目录文件"
+                  onClick={() => {
+                    setListRecursive((prev) => !prev)
+                    setResultQueryKey('')
+                  }}
+                >
+                  <Layers size={11} strokeWidth={1.75} className="shrink-0 opacity-80" />
+                  含子目录
+                </FilterChip>
+              )}
+              {!result?.matchedFilePath && (
+                <FilterChip
+                  active={showHidden}
+                  title={showHidden ? '隐藏以 . 开头的隐藏文件' : '显示隐藏文件与文件夹'}
+                  onClick={() => {
+                    setShowHidden((prev) => {
+                      const next = !prev
+                      writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, next)
+                      return next
+                    })
+                    setResultQueryKey('')
+                  }}
+                >
+                  {showHidden ? (
+                    <Eye size={11} strokeWidth={1.75} className="shrink-0 opacity-80" />
+                  ) : (
+                    <EyeOff size={11} strokeWidth={1.75} className="shrink-0 opacity-75" />
+                  )}
+                  {!showHidden && (result?.hiddenCount ?? 0) > 0 ? `隐藏 +${result!.hiddenCount}` : '隐藏'}
+                </FilterChip>
+              )}
+              <IconButton
+                size="xs"
+                label={isMac ? '在 Finder 中打开当前目录' : '在资源管理器中打开当前目录'}
+                onClick={() =>
+                  void runOpenAction(
+                    { path: activeBrowseDir, name: shortDirLabel(activeBrowseDir), kind: 'folder' },
+                    'open'
+                  )
+                }
+              >
+                <ExternalLink size={12} strokeWidth={1.75} />
+              </IconButton>
+            </div>
+          </div>
+        )}
+
         {/* Main Body: Results List + Optional On-Demand Inline Preview Drawer */}
         <div className="relative min-h-0 flex-1 flex bg-window overflow-hidden">
           <div
             ref={listRef}
             id={listId}
             role="listbox"
-            aria-label="搜索结果"
+            aria-label={isListingMode ? '目录文件列表' : '搜索结果'}
             aria-multiselectable={multiSelect}
             aria-busy={queryPending}
+            onScroll={(event) => {
+              if (items.length <= visibleLimit) return
+              const el = event.currentTarget
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+                setVisibleLimit((prev) => Math.min(items.length, prev + LIST_RENDER_STEP))
+              }
+            }}
             className={`min-w-0 flex-1 h-full overflow-y-auto overflow-x-hidden mv-thin-scroll px-2 py-1.5 transition-opacity ${
               resultStale && items.length > 0 ? 'opacity-60' : ''
             }`}
           >
-            {items.map((item, index) => {
+            {visibleItems.map((item, index) => {
               const isFile = item.kind === 'file'
+              const isNormalFolder = item.kind === 'folder' && !isMacPackagePath(item.path, isMac)
               const checked = selectedPathSet.has(item.path)
               const parentPath = getParentDirLabel(item.path) || item.path
-              const relParent = directory ? computeRelativeSearchPath(parentPath, directory) : null
-              const displayDir = relParent ? `./${relParent}` : parentPath
+              const baseScopeDir = activeBrowseDir ?? directory
+              const relParent = baseScopeDir ? computeRelativeSearchPath(parentPath, baseScopeDir) : null
+              const isDirectChildOfBrowse = Boolean(
+                activeBrowseDir && isSameSearchPath(parentPath, activeBrowseDir)
+              )
+              const displayDir = relParent
+                ? `./${relParent}`
+                : isDirectChildOfBrowse
+                  ? isFile
+                    ? '当前目录'
+                    : '子文件夹'
+                  : parentPath
               return (
                 <div
                   key={item.path}
@@ -1541,7 +2135,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                     }
                   }}
                   onDoubleClick={() => {
-                    if (!resultStale && !multiSelect) void runOpenAction(item, 'default')
+                    if (!resultStale && !multiSelect) handleActivateEntry(item)
                   }}
                   onContextMenu={(event) => handleRowContextMenu(event, item, index)}
                   onKeyDown={(event) => handleRowKeyDown(event, item, index)}
@@ -1559,7 +2153,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="flex min-w-0 items-center justify-between gap-2">
                       <span className="truncate text-body font-medium text-primary">
-                        {highlightMatchText(item.name, parsedAdv.highlightTerms)}
+                        {highlightMatchText(item.name, highlightTerms)}
                       </span>
                       <span className="flex shrink-0 items-center gap-2 text-caption tabular-nums text-tertiary">
                         {showFileSize && typeof item.sizeBytes === 'number' && (
@@ -1569,7 +2163,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                       </span>
                     </span>
                     <span className="truncate text-caption text-secondary" title={item.path}>
-                      {highlightMatchText(displayDir, parsedAdv.highlightTerms)}
+                      {highlightMatchText(displayDir, highlightTerms)}
                     </span>
                     {item.matchSnippet && (
                       <span className="flex items-center gap-1.5 truncate font-mono text-caption text-secondary">
@@ -1579,11 +2173,24 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                           </span>
                         )}
                         <span className="truncate">
-                          {highlightMatchText(item.matchSnippet, parsedAdv.highlightTerms)}
+                          {highlightMatchText(item.matchSnippet, highlightTerms)}
                         </span>
                       </span>
                     )}
                   </span>
+                  {!multiSelect && isNormalFolder && (
+                    <IconButton
+                      size="xs"
+                      label="进入目录并列出文件"
+                      className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        navigateBrowseDirectory(item.path)
+                      }}
+                    >
+                      <ChevronRight size={14} strokeWidth={1.75} />
+                    </IconButton>
+                  )}
                   {!multiSelect && getSearchPreviewKind(item) && (
                     <IconButton
                       size="xs"
@@ -1601,6 +2208,27 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                 </div>
               )
             })}
+            {items.length > visibleItems.length && (
+              <div className="flex items-center justify-center gap-2 py-2.5 text-caption text-tertiary tabular-nums">
+                <span>
+                  已展示 {visibleItems.length} / {items.length} 项
+                </span>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => setVisibleLimit((prev) => Math.min(items.length, prev + LIST_RENDER_STEP))}
+                >
+                  加载更多
+                </Button>
+                <Button
+                  size="xs"
+                  variant="plain"
+                  onClick={() => setVisibleLimit(items.length)}
+                >
+                  全部显示
+                </Button>
+              </div>
+            )}
           </div>
 
           {previewOpen && previewEntry && (
@@ -1772,9 +2400,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
           {!items.length && (
             <div
               className={`${
-                error || !hasQuery ? '' : 'pointer-events-none'
+                error || !hasActiveFetch || Boolean(result) ? '' : 'pointer-events-none'
               } absolute inset-0 overflow-y-auto mv-thin-scroll flex flex-col ${
-                !hasQuery && !error && !queryPending ? 'justify-start p-4' : 'items-center justify-center px-6 text-center'
+                !hasActiveFetch && !error && !queryPending ? 'justify-start p-4' : 'items-center justify-center px-6 text-center'
               } gap-3 text-footnote text-secondary`}
             >
               {error ? (
@@ -1782,13 +2410,61 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                   {error}
                 </p>
               ) : queryPending ? (
-                <p>{searchMode === 'content' ? '正在扫描目录内文本内容…' : '正在索引并搜索…'}</p>
+                <p>
+                  {isListingMode
+                    ? listRecursive
+                      ? '正在扫描目录及子目录文件…'
+                      : '正在读取目录文件…'
+                    : searchMode === 'content'
+                      ? '正在扫描目录内文本内容…'
+                      : '正在索引并搜索…'}
+                </p>
+              ) : result?.pathNotFound ? (
+                <>
+                  <p className="max-w-md break-all">
+                    路径不存在或无法访问：<span className="font-mono text-primary">{result.pathNotFound}</span>
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    {isDirectPathQuery && (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => {
+                          setForceKeywordQuery(trimmedQuery)
+                          setResultQueryKey('')
+                        }}
+                      >
+                        按路径片段搜索
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => openPathEditor(isDirectPathQuery ? trimmedQuery : result.pathNotFound)}
+                    >
+                      修改路径
+                    </Button>
+                    {isDirectoryBrowse && (
+                      <Button size="xs" variant="secondary" onClick={() => applyDirectoryScope(null, false)}>
+                        切换到全系统
+                      </Button>
+                    )}
+                  </div>
+                </>
               ) : result ? (
                 <>
                   <p>
-                    {result.limited
-                      ? '当前范围索引未覆盖全部目录，可切换目录或缩小范围再试'
-                      : '没有匹配结果'}
+                    {isListingMode
+                      ? category !== 'all'
+                        ? '当前目录下没有该类型的文件'
+                        : !showHidden && (result.hiddenCount ?? 0) > 0
+                          ? `当前目录仅有 ${result.hiddenCount} 个隐藏项`
+                          : result.partialPathFilter
+                            ? `未找到匹配「${result.partialPathFilter}」的项目`
+                            : '该目录为空'
+                      : result.limited
+                        ? '当前范围索引未覆盖全部目录，可切换目录或缩小范围再试'
+                        : '没有匹配结果'}
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-1.5">
                     {category !== 'all' && (
@@ -1796,7 +2472,25 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                         重置为「全部」类型
                       </Button>
                     )}
-                    {!directory && (
+                    {isListingMode && !showHidden && (result.hiddenCount ?? 0) > 0 && (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => {
+                          setShowHidden(true)
+                          writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, true)
+                          setResultQueryKey('')
+                        }}
+                      >
+                        显示 {result.hiddenCount} 个隐藏项
+                      </Button>
+                    )}
+                    {isListingMode && activeParentDir && (
+                      <Button size="xs" variant="secondary" onClick={() => navigateBrowseDirectory(activeParentDir)}>
+                        返回上级目录
+                      </Button>
+                    )}
+                    {!isListingMode && !directory && (
                       <Button size="xs" variant="secondary" onClick={() => void chooseDirectory()}>
                         选择具体目录
                       </Button>
@@ -2044,11 +2738,19 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
             {(queryPending || result) && (
               <span className="min-w-[56px]">
                 {queryPending
-                  ? '搜索中…'
+                  ? isListingMode
+                    ? '读取中…'
+                    : '搜索中…'
                   : result
-                    ? `${items.length} 项${
+                    ? `${
+                        isListingMode && typeof result.totalCount === 'number' && result.totalCount > items.length
+                          ? `显示 ${items.length} / ${result.totalCount} 项`
+                          : `${items.length} 项`
+                      }${
                         searchElapsedMs !== null ? ` · ${searchElapsedMs} ms` : ''
-                      }${result.mode === 'content' && result.scannedFiles ? `（扫 ${result.scannedFiles} 文件）` : ''}${result.limited ? ' · 部分结果' : ''}`
+                      }${result.recursive ? ' · 含子目录' : ''}${
+                        result.mode === 'content' && result.scannedFiles ? `（扫 ${result.scannedFiles} 文件）` : ''
+                      }${result.limited ? (isListingMode ? ' · 已达上限' : ' · 部分结果') : ''}`
                     : ''}
               </span>
             )}
@@ -2058,7 +2760,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               </span>
             ) : selected ? (
               <span>
-                ↑↓ 选择 · Enter {actionMeta.enterHint}
+                ↑↓ 选择 · Enter {isListingMode && actionMeta.isNormalFolder ? '进入目录' : actionMeta.enterHint}
+                {isDirectPathQuery && result?.partialPathFilter && actionMeta.isNormalFolder ? ' · Tab 补全' : ''}
                 {getSearchPreviewKind(selected) ? ' · 空格预览' : ''} · 右键更多
               </span>
             ) : searchMode === 'content' && !directory ? (
@@ -2147,17 +2850,38 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
                     定位
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={resultStale}
-                  onClick={() => {
-                    const mode: FolderSearchOpenMode = actionMeta.canOpenFile || actionMeta.isNormalFolder ? 'open' : 'reveal'
-                    void runOpenAction(selected, mode)
-                  }}
-                >
-                  {actionMeta.primaryLabel}
-                </Button>
+                {isListingMode && actionMeta.isNormalFolder ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={resultStale}
+                      onClick={() => void runOpenAction(selected, 'open')}
+                    >
+                      打开目录
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={resultStale}
+                      onClick={() => navigateBrowseDirectory(selected.path)}
+                    >
+                      进入目录
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={resultStale}
+                    onClick={() => {
+                      const mode: FolderSearchOpenMode = actionMeta.canOpenFile || actionMeta.isNormalFolder ? 'open' : 'reveal'
+                      void runOpenAction(selected, mode)
+                    }}
+                  >
+                    {actionMeta.primaryLabel}
+                  </Button>
+                )}
                 <Button
                   ref={moreBtnRef}
                   size="sm"
@@ -2232,13 +2956,18 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               <>
                 <MenuItem
                   icon={<FolderOpen size={14} strokeWidth={1.75} />}
+                  label="进入目录（列出文件）"
+                  onSelect={() => navigateBrowseDirectory(menuEntry.path)}
+                />
+                <MenuItem
+                  icon={<ExternalLink size={14} strokeWidth={1.75} />}
                   label="打开目录"
                   onSelect={() => void runOpenAction(menuEntry, 'open')}
                 />
                 <MenuItem
                   icon={<Search size={14} strokeWidth={1.75} />}
                   label="设为搜索范围"
-                  onSelect={() => applyDirectoryScope(menuEntry.path, true)}
+                  onSelect={() => lockDirectPathAsScope(menuEntry.path)}
                 />
               </>
             )}
@@ -2310,6 +3039,21 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               onChange={(next) => {
                 setShowFileSize(next)
                 writeBoolPref(SHOW_FILE_SIZE_STORAGE_KEY, next)
+              }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3 px-0.5">
+            <div className="min-w-0">
+              <div className="text-footnote font-medium text-primary">显示隐藏文件</div>
+              <div className="text-caption text-tertiary">列出目录时包含以 . 开头的隐藏项</div>
+            </div>
+            <Switch
+              checked={showHidden}
+              ariaLabel="显示隐藏文件"
+              onChange={(next) => {
+                setShowHidden(next)
+                writeBoolPref(SHOW_HIDDEN_STORAGE_KEY, next)
+                setResultQueryKey('')
               }}
             />
           </div>
