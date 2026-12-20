@@ -466,6 +466,40 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     autoTitleTags: false,
     semanticIndex: false
   })
+  const [vaultNoteTitles, setVaultNoteTitles] = useState<string[]>([])
+  const vaultNoteTitlesSigRef = useRef('')
+
+  useEffect(() => {
+    if (!workspaceVisible) return
+    let alive = true
+    const refreshTitles = () => {
+      void window.api
+        ?.listNotes?.({})
+        .then((list) => {
+          if (!alive || !Array.isArray(list)) return
+          const titles: string[] = []
+          for (const item of list) {
+            if (!item || item.isDeleted) continue
+            const t = typeof item.title === 'string' ? item.title.trim() : ''
+            if (t) titles.push(t)
+          }
+          const sig = titles.join('\u0001')
+          if (sig !== vaultNoteTitlesSigRef.current) {
+            vaultNoteTitlesSigRef.current = sig
+            setVaultNoteTitles(titles)
+          }
+        })
+        .catch(() => undefined)
+    }
+    refreshTitles()
+    const unsubReload = window.api?.onVaultReloaded?.(() => {
+      refreshTitles()
+    })
+    return () => {
+      alive = false
+      unsubReload?.()
+    }
+  }, [workspaceVisible, note?.id, note?.title, folders, allTags, backlinks])
   useEffect(() => {
     if (!workspaceVisible) return
     let alive = true
@@ -1299,7 +1333,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         return
       }
 
-      const wikiEl = target.closest<HTMLAnchorElement>('.md-wikilink')
+      const wikiEl = target.closest<HTMLAnchorElement>('.md-wikilink, .md-autolink')
       if (wikiEl) {
         e.preventDefault()
         const title = wikiEl.getAttribute('data-wikilink')
@@ -2607,6 +2641,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   isDark={isDark}
                   showFormatBar={showFormatBar}
                   heading={documentHeading}
+                  noteTitles={vaultNoteTitles}
                   typewriterMode={typewriterMode}
                   paragraphFocus={paragraphFocus}
                   trackActiveHeading={showOutline}
@@ -2665,6 +2700,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   isDark={isDark}
                   isSplit={viewMode === 'split'}
                   heading={viewMode === 'preview' ? documentHeading : undefined}
+                  noteTitles={vaultNoteTitles}
                   previewRef={previewRef}
                   trackActiveHeading={showOutline}
                   onActiveHeadingChange={setActiveHeadingIdx}

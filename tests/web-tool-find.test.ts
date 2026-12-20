@@ -192,8 +192,26 @@ describe('WebTool Find isolated-world script generation & host wiring', () => {
     expect(scripts[1]).toContain('parent.scrollTop = nextTop')
     expect(scripts[1]).toContain('parent.scrollLeft = nextLeft')
     expect(scripts[1]).not.toContain("behavior: 'smooth'")
+    // Never calls native scrollIntoView() (which forcibly scrolls overflow:hidden ERP headers off-screen)
+    expect(scripts[1]).not.toContain('.scrollIntoView(')
+    expect(scripts[1]).toContain('__mvCanScrollDocument')
+    expect(scripts[1]).toContain('handledByInnerY')
+    expect(scripts[1]).toContain('lockedAppShellY')
+    expect(scripts[1]).toContain('hasNativeFallbackSurface')
     // Detects domDirty during step navigation
     expect(scripts[4]).toContain('state.domDirty')
+  })
+
+  it('prevents ERP header squeeze by gating native findInPage and rescanning silently on route changes', () => {
+    const viewSrc = fs.readFileSync(path.join(ROOT, 'src/main/plugins/webToolView.ts'), 'utf8')
+    expect(viewSrc).toContain('domResult.hasNativeFallbackSurface')
+    expect(viewSrc).toContain('const canTryNative = Boolean(')
+
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/WebToolPluginModal.tsx'),
+      'utf8'
+    )
+    expect(modalSrc).toContain('executeFindNow({ silent: true })')
   })
 
   it('wires Cmd/Ctrl+F, F3, Cmd/Ctrl+G, focus handoff, and IPC across WebToolView, main, preload, and modal', () => {

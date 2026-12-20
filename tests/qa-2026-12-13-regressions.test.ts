@@ -263,7 +263,7 @@ describe('QA 2026-12-13 Regressions', () => {
     it('waits on current stable Home and directory controls instead of removed .mv-home-note-card', () => {
       const scriptSrc = readRepoFile('scripts/test-desktop-directory.cjs')
       expect(scriptSrc).not.toContain('.mv-home-note-card')
-      expect(scriptSrc).toContain("await exists('[aria-label=\"文件目录\"]')")
+      expect(scriptSrc).toContain("await exists('[aria-label=\"笔记目录\"]')")
       expect(scriptSrc).toContain("await exists('.mv-home-list-row')")
     })
   })

@@ -518,6 +518,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const visibleIds = useMemo(() => visibleOrderedNotes.map((note) => note.id), [visibleOrderedNotes])
     const selectedRows = visibleOrderedNotes.filter((note) => multiSelection.ids.has(note.id))
+    const hasMultiSelection = selectedRows.length > 0
     const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
     const [keyboardFolderId, setKeyboardFolderId] = useState<string | null>(null)
     const [kbNav, setKbNav] = useState(false)
@@ -593,15 +594,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       setKeyboardFolderId(null)
       setKeyboardNoteId(id)
       if (!isTrashView && !event.altKey && (event.metaKey || event.ctrlKey)) {
-        setMultiSelection((previous) => {
-          const anchor = previous.anchor
-          const initial = previous.ids.size || !anchor || anchor === id || !visibleIds.includes(anchor)
-            ? previous
-            : { ...previous, ids: new Set([anchor]) }
-          return multi.toggle(initial, id)
-        })
+        setMultiSelection((previous) => multi.toggleFromActive(previous, visibleIds, id, selectedNoteId))
       } else if (!isTrashView && event.shiftKey) {
-        setMultiSelection((previous) => multi.range({ ...previous, anchor: previous.anchor ?? selectedNoteId }, visibleIds, id))
+        setMultiSelection((previous) => multi.rangeFromActive(previous, visibleIds, id, selectedNoteId))
       } else {
         setMultiSelection({ ...multi.clear(), anchor: id })
         onSelectNote(id)
@@ -656,7 +651,20 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       const key = event.key.toLowerCase()
       if (!isTrashView && mod && key === 'a') {
         event.preventDefault()
+        setKeyboardFolderId(null)
+        if (visibleIds[0]) setKeyboardNoteId(visibleIds[0])
         setMultiSelection(multi.selectAll(visibleIds))
+        return
+      }
+      if (!isTrashView && (key === 'backspace' || key === 'delete') && selectedRows.length > 0) {
+        event.preventDefault()
+        if (selectedRows.length > 1) {
+          void runBatch({ type: 'delete' })
+        } else {
+          const target = selectedRows[0]
+          setMultiSelection(multi.clear())
+          onDeleteNote(target)
+        }
         return
       }
       if (!isTrashView && mod && !event.shiftKey && !event.altKey && key === 'c') {
@@ -845,15 +853,16 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const renderTreeNoteRow = (note: NoteSummary) => {
       if (renamingNoteId === note.id) return renderNoteRenameRow(note.id)
       const isSelected = note.id === selectedNoteId
+      const isRowSelected = hasMultiSelection ? multiSelection.ids.has(note.id) : isSelected
       return (
         <div
           key={note.id}
           id={`mv-note-option-${note.id}`}
           role="option"
-          aria-selected={isSelected || multiSelection.ids.has(note.id)}
+          aria-selected={isRowSelected}
           data-kb-cursor={(!keyboardFolderId && (keyboardNoteId ?? selectedNoteId) === note.id) || undefined}
           data-note-id={note.id}
-          data-selected={isSelected || multiSelection.ids.has(note.id)}
+          data-selected={isRowSelected}
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
           data-menu-open={ctxMenu?.note.id === note.id || undefined}
           title={`${note.title || '无标题笔记'}${isTrashView ? '（右键恢复或删除）' : '（右键更多 · 可拖动）'}`}
@@ -877,7 +886,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           ) : (
             <FileText
               className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                isSelected ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
+                isRowSelected ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
               }`}
               strokeWidth={1.75}
             />
@@ -1465,16 +1474,17 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         return <div key={note.id} className="mv-note-item px-1 py-1">{renderNoteRenameRow(note.id)}</div>
                       }
                       const isSelected = note.id === selectedNoteId
+                      const isRowSelected = hasMultiSelection ? multiSelection.ids.has(note.id) : isSelected
 
                       return (
                         <div key={note.id} className="mv-note-item">
                           <div
                             id={`mv-note-option-${note.id}`}
                             role="option"
-                            aria-selected={isSelected || multiSelection.ids.has(note.id)}
+                            aria-selected={isRowSelected}
                             data-kb-cursor={(!keyboardFolderId && (keyboardNoteId ?? selectedNoteId) === note.id) || undefined}
                             data-note-id={note.id}
-                            data-selected={isSelected || multiSelection.ids.has(note.id)}
+                            data-selected={isRowSelected}
                             data-multi-selected={multiSelection.ids.has(note.id) || undefined}
                             data-menu-open={ctxMenu?.note.id === note.id || undefined}
                             draggable={!isTrashView}
@@ -1644,7 +1654,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   if (row) onMoveNotePicker(ctxMenu.note, row)
                 } : undefined,
                 remind: onSetNoteReminder ? () => onSetNoteReminder(ctxMenu.note.id) : undefined,
-                remove: () => onDeleteNote(ctxMenu.note)
+                remove: () => {
+                  setMultiSelection(multi.clear())
+                  onDeleteNote(ctxMenu.note)
+                }
               }} />
             ))}
         </PortalMenu>

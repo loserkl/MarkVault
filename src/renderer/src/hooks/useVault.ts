@@ -242,7 +242,7 @@ export function useVault(vaultPath: string | null) {
   }, [vaultPath, refreshNotesList])
 
   const activeListTitle = useMemo(() => {
-    if (selection.type === 'tree') return '文件目录'
+    if (selection.type === 'tree') return '笔记目录'
     if (selection.type === 'favorites') return '收藏夹'
     if (selection.type === 'conflicts') return '冲突副本'
     if (selection.type === 'trash') return '废纸篓'
@@ -252,7 +252,7 @@ export function useVault(vaultPath: string | null) {
     if (selection.type === 'tag') {
       return `#${tags.find((t) => t.id === selection.tagId)?.name || '标签'}`
     }
-    return '文件目录'
+    return '笔记目录'
   }, [selection, folders, tags])
 
   const isScopePending = Boolean(vaultPath && loadedScope.key !== currentScopeKey)

@@ -2,6 +2,7 @@ import { Button, formatShortcut, IconButton } from '../../ui'
 import { TagPill } from '../../ui'
 import type { WikiLinkPreview } from '@shared/types'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '@shared/wikiLinks'
+import type { CompiledAutoNoteLinkMatcher } from '@shared/autoNoteLinks'
 import {
   CODE_BLOCK_BACKTICK_INPUT_REGEX,
   CODE_BLOCK_TILDE_INPUT_REGEX,
@@ -101,6 +102,7 @@ export interface RichEditorCallbacks {
   onOpenWikiLink: (title: string) => void
   onOpenImageLightbox: (src: string) => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
+  getAutoNoteLinkMatcher?: () => CompiledAutoNoteLinkMatcher | null
 }
 
 const PASS_THROUGH_SELECTION_EVENTS = new Set([
@@ -1919,11 +1921,21 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
     if (!parsedFlow) return
     const nextCode = serializeFlowchartToMermaid({
       ...parsedFlow,
-      direction: parsedFlow.direction === 'LR' ? 'TD' : 'LR'
+      direction: parsedFlow.direction === 'LR' || parsedFlow.direction === 'RL' ? 'TD' : 'LR'
     })
     setDraft(nextCode)
     if (!editing) updateAttributes({ code: nextCode })
   }
+
+  const directionLabel = parsedFlow
+    ? parsedFlow.direction === 'LR'
+      ? '横向'
+      : parsedFlow.direction === 'RL'
+        ? '反向横'
+        : parsedFlow.direction === 'BT'
+          ? '自下而上'
+          : '纵向'
+    : ''
 
   const handleVisualChange = (nextCode: string) => {
     setDraft(nextCode)
@@ -1945,7 +1957,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
           <span className="text-caption font-semibold text-primary truncate">流程图</span>
           {parsedFlow && (
             <span className="text-caption text-tertiary tabular-nums hidden sm:inline">
-              {parsedFlow.nodes.length} 步 · {parsedFlow.direction === 'LR' ? '横向' : '纵向'}
+              {parsedFlow.nodes.length} 步
+              {parsedFlow.subgraphs?.length ? ` · ${parsedFlow.subgraphs.length} 分组` : ''} ·{' '}
+              {directionLabel}
             </span>
           )}
         </div>
@@ -1976,9 +1990,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
                   size="xs"
                   type="button"
                   label="缩小预览"
-                  disabled={zoom <= 0.7}
+                  disabled={zoom <= 0.5}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setZoom((z) => Math.max(0.7, Math.round((z - 0.15) * 100) / 100))}
+                  onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))}
                 >
                   <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
@@ -1998,9 +2012,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
                   size="xs"
                   type="button"
                   label="放大预览"
-                  disabled={zoom >= 1.6}
+                  disabled={zoom >= 2.2}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.15) * 100) / 100))}
+                  onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.15) * 100) / 100))}
                 >
                   <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
@@ -2101,8 +2115,8 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
           <div className="mermaid-loading text-center py-6">正在绘制流程图…</div>
         ) : svgHtml ? (
           <div
-            className="mermaid-block flex justify-center transition-transform duration-[var(--mv-dur-fast)]"
-            style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center top' } : undefined}
+            className={`mermaid-block w-fit mx-auto ${zoom > 1 ? 'mv-mermaid-zoomed max-w-none' : 'max-w-full'}`}
+            style={zoom !== 1 ? { zoom } : undefined}
             dangerouslySetInnerHTML={{ __html: svgHtml }}
           />
         ) : !renderError ? (
@@ -2123,7 +2137,12 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
               size="sm"
               label="流程图编辑模式"
               value={editorMode}
-              onChange={(m) => setEditorMode(m)}
+              onChange={(m) => {
+                if (m === 'visual' && draft !== code) {
+                  updateAttributes({ code: draft })
+                }
+                setEditorMode(m)
+              }}
               options={[
                 { value: 'visual', label: '可视化编辑' },
                 { value: 'code', label: '高级源码' }
@@ -2137,7 +2156,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
           </div>
 
           {editorMode === 'visual' ? (
-            <div className="px-3.5 py-3 max-h-[360px] overflow-y-auto mv-thin-scroll">
+            <div className="px-3.5 py-3 max-h-[460px] overflow-y-auto mv-thin-scroll">
               <Suspense
                 fallback={
                   <div className="py-6 text-center text-caption text-tertiary">
@@ -2562,6 +2581,146 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
     )
   })
   return WikiLinkView
+}
+
+export const autoNoteLinkPluginKey = new PluginKey<{
+  signature: string
+  decorations: DecorationSet
+  needsRefresh?: boolean
+}>('mvAutoNoteLink')
+
+const AUTO_LINK_SKIP_PARENTS = new Set([
+  'codeBlock',
+  'mathBlock',
+  'mathInline',
+  'mermaidBlock',
+  'wikiLink',
+  'autoTocBlock'
+])
+const MAX_AUTO_LINK_DECORATIONS = 600
+
+function buildAutoNoteLinkDecorations(
+  doc: import('@tiptap/pm/model').Node,
+  matcher: CompiledAutoNoteLinkMatcher | null
+): DecorationSet {
+  if (!matcher || matcher.count === 0) return DecorationSet.empty
+  const decos: Decoration[] = []
+  doc.descendants((node, pos, parent) => {
+    if (decos.length >= MAX_AUTO_LINK_DECORATIONS) return false
+    if (AUTO_LINK_SKIP_PARENTS.has(node.type.name)) return false
+    if (!node.isText || !node.text) return true
+    if (parent && AUTO_LINK_SKIP_PARENTS.has(parent.type.name)) return false
+    if (node.marks.some((m) => m.type.name === 'code' || m.type.name === 'link')) return false
+    const remaining = MAX_AUTO_LINK_DECORATIONS - decos.length
+    const hits = matcher.findMatches(node.text, Math.min(40, remaining))
+    for (const hit of hits) {
+      const from = pos + hit.start
+      const to = pos + hit.end
+      decos.push(
+        Decoration.inline(from, to, {
+          class: 'mv-autolink',
+          'data-autolink-title': hit.title,
+          title: `点击穿透到笔记：${hit.title}（按住 Option/Alt 点击可编辑文字）`
+        })
+      )
+      if (decos.length >= MAX_AUTO_LINK_DECORATIONS) break
+    }
+    return false
+  })
+  return decos.length > 0 ? DecorationSet.create(doc, decos) : DecorationSet.empty
+}
+
+export function createAutoNoteLinkExtension(
+  onOpenWikiLink: (title: string) => void,
+  getMatcher?: () => CompiledAutoNoteLinkMatcher | null
+) {
+  return Extension.create({
+    name: 'mvAutoNoteLink',
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          key: autoNoteLinkPluginKey,
+          state: {
+            init: (_config, state) => {
+              const matcher = getMatcher?.() ?? null
+              return {
+                signature: matcher?.signature ?? '',
+                decorations: buildAutoNoteLinkDecorations(state.doc, matcher)
+              }
+            },
+            apply: (tr, prev, _oldState, newState) => {
+              const meta = tr.getMeta(autoNoteLinkPluginKey) as { refresh?: boolean } | undefined
+              if (meta?.refresh) {
+                const matcher = getMatcher?.() ?? null
+                return {
+                  signature: matcher?.signature ?? '',
+                  decorations: buildAutoNoteLinkDecorations(newState.doc, matcher)
+                }
+              }
+              if (tr.docChanged) {
+                const matcher = getMatcher?.() ?? null
+                if (!matcher || matcher.count === 0) {
+                  return { signature: '', decorations: DecorationSet.empty }
+                }
+                return {
+                  signature: prev.signature,
+                  decorations: prev.decorations.map(tr.mapping, newState.doc),
+                  needsRefresh: true
+                }
+              }
+              return prev
+            }
+          },
+          view() {
+            let timer: number | null = null
+            return {
+              update(view) {
+                const st = autoNoteLinkPluginKey.getState(view.state)
+                if (!st?.needsRefresh) return
+                if (timer !== null) window.clearTimeout(timer)
+                timer = window.setTimeout(() => {
+                  timer = null
+                  if (view.isDestroyed) return
+                  const cur = autoNoteLinkPluginKey.getState(view.state)
+                  if (!cur?.needsRefresh) return
+                  view.dispatch(
+                    view.state.tr
+                      .setMeta(autoNoteLinkPluginKey, { refresh: true })
+                      .setMeta('addToHistory', false)
+                  )
+                }, 140)
+              },
+              destroy() {
+                if (timer !== null) window.clearTimeout(timer)
+              }
+            }
+          },
+          props: {
+            decorations(state) {
+              return autoNoteLinkPluginKey.getState(state)?.decorations ?? DecorationSet.empty
+            },
+            handleDOMEvents: {
+              click(_view, event) {
+                if (event.altKey || event.button !== 0) return false
+                if (hasActiveDomTextSelection()) return false
+                const rawTarget = event.target as globalThis.Node | null
+                const targetEl =
+                  rawTarget instanceof HTMLElement ? rawTarget : rawTarget?.parentElement ?? null
+                const autoLinkEl = targetEl?.closest<HTMLElement>('.mv-autolink[data-autolink-title]')
+                if (!autoLinkEl) return false
+                const title = autoLinkEl.getAttribute('data-autolink-title')?.trim()
+                if (!title) return false
+                event.preventDefault()
+                event.stopPropagation()
+                onOpenWikiLink(title)
+                return true
+              }
+            }
+          }
+        })
+      ]
+    }
+  })
 }
 
 export function createWikiLinkExtension(onOpenWikiLink: (title: string) => void) {
@@ -3055,6 +3214,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     DetailsBlockExtension,
     AutoTocBlockExtension,
     createWikiLinkExtension(callbacks.onOpenWikiLink),
+    createAutoNoteLinkExtension(callbacks.onOpenWikiLink, callbacks.getAutoNoteLinkMatcher),
     createVaultImageExtension(callbacks.onOpenImageLightbox),
     TaskList,
     TaskItem.configure({ nested: true }),

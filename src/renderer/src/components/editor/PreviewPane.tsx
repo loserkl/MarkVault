@@ -3,6 +3,7 @@ import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, u
 import { FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { renderMarkdownChunksWithToc, type TocHeading } from '../../utils/markdown'
+import { compileAutoNoteLinkMatcher, linkifyAutoNoteTitlesInHtml } from '@shared/autoNoteLinks'
 import { computeFoldedBlocks, findHeadingSectionEndIndex } from '../../utils/headingFold'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { getCachedMermaidSvg, renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
@@ -19,6 +20,7 @@ interface PreviewPaneProps {
   isDark: boolean
   isSplit: boolean
   heading?: React.ReactNode
+  noteTitles?: readonly string[]
   previewRef: React.RefObject<HTMLDivElement | null>
   trackActiveHeading?: boolean
   onActiveHeadingChange?: (index: number) => void
@@ -96,6 +98,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       isDark,
       isSplit,
       heading,
+      noteTitles,
       previewRef,
       trackActiveHeading = false,
       onActiveHeadingChange,
@@ -204,6 +207,19 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [effectiveMd, katexVersion]
     )
+
+    const autoLinkMatcher = useMemo(
+      () => compileAutoNoteLinkMatcher(noteTitles ?? [], note.title),
+      [noteTitles, note.title]
+    )
+
+    const displayChunks = useMemo(() => {
+      if (autoLinkMatcher.count === 0) return previewResult.chunks
+      return previewResult.chunks.map((chunk) => ({
+        ...chunk,
+        html: linkifyAutoNoteTitlesInHtml(chunk.html, autoLinkMatcher)
+      }))
+    }, [previewResult.chunks, autoLinkMatcher])
 
     // Clear transient heading fold indices whenever the note or rendered HTML structure changes
     useLayoutEffect(() => {
@@ -610,7 +626,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         ) : (
           <div className={`mv-document-content ${isSplit ? '' : 'mv-document-column'}`}>
             <article key={note.id} className="markdown-preview" data-version-key={previewResult.versionKey}>
-              {previewResult.chunks.map((chunk) => (
+              {displayChunks.map((chunk) => (
                 <PreviewChunk key={`${note.id}:${chunk.key}`} html={chunk.html} />
               ))}
             </article>

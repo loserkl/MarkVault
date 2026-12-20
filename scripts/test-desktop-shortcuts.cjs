@@ -130,7 +130,7 @@ async function runElectron() {
       BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes('#workspace'))
     )
     await waitFor('workspace ready', () =>
-      mainWin.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="文件目录"]'))`)
+      mainWin.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="笔记目录"]'))`)
     )
     await delay(800)
 

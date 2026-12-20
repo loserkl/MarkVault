@@ -7,6 +7,7 @@
 
 import { BoundedCache } from './boundedCache'
 import { registerMemoryCache } from './cacheRegistry'
+import { preprocessMermaidSource, repairPastedFlowchartForRender } from './flowchartCodec'
 
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
@@ -63,10 +64,10 @@ export function getCachedMermaidSvg(
   isDark: boolean,
   options?: MermaidRenderOptions
 ): string | undefined {
-  const trimmed = code.trim()
-  if (!trimmed) return undefined
+  const prepared = preprocessMermaidSource(code)
+  if (!prepared) return undefined
   const configKey = buildMermaidConfigKey(isDark, options)
-  return mermaidSvgCache.get(`${configKey}\0${trimmed}`)
+  return mermaidSvgCache.get(`${configKey}\0${prepared}`)
 }
 
 export async function renderMermaidSvg(
@@ -76,14 +77,14 @@ export async function renderMermaidSvg(
   options?: MermaidRenderOptions
 ): Promise<{ svg?: string; error?: string }> {
   if (signal?.aborted) return {}
-  const trimmed = code.trim()
-  if (!trimmed) return { error: '请输入 Mermaid 图表代码' }
+  const prepared = preprocessMermaidSource(code)
+  if (!prepared) return { error: '请输入 Mermaid 图表代码' }
 
   const htmlLabels = options?.htmlLabels ?? true
   const themeChoice = options?.theme ?? 'auto'
   const look = options?.look ?? 'classic'
   const configKey = buildMermaidConfigKey(isDark, options)
-  const cacheKey = `${configKey}\0${trimmed}`
+  const cacheKey = `${configKey}\0${prepared}`
   const cached = mermaidSvgCache.get(cacheKey)
   if (cached) return { svg: cached }
   const requestedGeneration = cacheGeneration
@@ -169,18 +170,39 @@ export async function renderMermaidSvg(
     }
 
     const renderId = `mv-mermaid-${++mermaidRenderSeq}`
+    const cleanupRenderDom = (id: string) => {
+      document.getElementById(`d${id}`)?.remove()
+      document.getElementById(id)?.remove()
+    }
     try {
-      const rendered = await mermaid.render(renderId, trimmed)
+      const rendered = await mermaid.render(renderId, prepared)
       result = { svg: rendered.svg }
       if (requestedGeneration === cacheGeneration && rendered.svg.length <= MAX_MERMAID_SVG_BYTES) {
         mermaidSvgCache.set(cacheKey, rendered.svg, (cacheKey.length + rendered.svg.length) * 2)
       }
     } catch (err) {
-      result = { error: err instanceof Error ? err.message : String(err) }
+      cleanupRenderDom(renderId)
+      // Fallback retry for complex pasted Markdown flowcharts with unquoted parens/punctuation in labels
+      const repaired = repairPastedFlowchartForRender(prepared)
+      if (repaired && !signal?.aborted) {
+        const retryId = `mv-mermaid-${++mermaidRenderSeq}`
+        try {
+          const retried = await mermaid.render(retryId, repaired)
+          result = { svg: retried.svg }
+          if (requestedGeneration === cacheGeneration && retried.svg.length <= MAX_MERMAID_SVG_BYTES) {
+            mermaidSvgCache.set(cacheKey, retried.svg, (cacheKey.length + retried.svg.length) * 2)
+          }
+        } catch {
+          result = { error: err instanceof Error ? err.message : String(err) }
+        } finally {
+          cleanupRenderDom(retryId)
+        }
+      } else {
+        result = { error: err instanceof Error ? err.message : String(err) }
+      }
     } finally {
       // Clean up any stray temp containers Mermaid v12 may attach to document.body
-      document.getElementById(`d${renderId}`)?.remove()
-      document.getElementById(renderId)?.remove()
+      cleanupRenderDom(renderId)
     }
   }
 

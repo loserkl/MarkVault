@@ -45,6 +45,8 @@ export interface WebToolFindOptions {
   multiTerm?: boolean
   /** Optional term index filter (0..4) when stepping or filtering in multi-term mode. */
   termFilter?: number | null
+  /** Refresh highlights/counts without scrolling the page (used on dynamic DOM / route changes). */
+  silent?: boolean
 }
 
 export interface WebToolFindTermStat {

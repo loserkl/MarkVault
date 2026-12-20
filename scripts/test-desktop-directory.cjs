@@ -55,7 +55,7 @@ async function testDirectory(BrowserWindow) {
   await dispatch('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
   })
-  await exists('[aria-label="文件目录"]')
+  await exists('[aria-label="笔记目录"]')
   const { parent, child } = await evaluate(async () => {
     const parent = await window.api.createFolder('笔记整理', null)
     const child = await window.api.createFolder('工作流', parent.id)
@@ -72,9 +72,9 @@ async function testDirectory(BrowserWindow) {
   const loaded = new Promise((resolve) => page.once('did-finish-load', resolve))
   page.reload()
   await loaded
-  await exists('[aria-label="文件目录"]')
+  await exists('[aria-label="笔记目录"]')
   await exists('.mv-home-list-row')
-  await evaluate(() => document.querySelector('[aria-label="文件目录"]').click())
+  await evaluate(() => document.querySelector('[aria-label="笔记目录"]').click())
 
   const parentRow = `[data-folder-id="${parent}"]`
   const childRow = `[data-folder-id="${child}"]`

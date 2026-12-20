@@ -458,6 +458,29 @@
   opacity: 0.8;
 }
 
+.mv-autolink,
+.markdown-preview a.md-autolink {
+  color: var(--mv-fill-accent);
+  background: color-mix(in srgb, var(--mv-fill-accent-soft) 72%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--mv-fill-accent) 70%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background-color 140ms ease, text-decoration-color 140ms ease;
+}
+
+.mv-autolink:hover,
+.markdown-preview a.md-autolink:hover {
+  background: var(--mv-fill-accent-soft);
+  text-decoration-color: var(--mv-fill-accent);
+}
+
 .markdown-preview mark.md-highlight {
   background: var(--mv-highlight-bg);
   color: inherit;
@@ -728,8 +751,8 @@
   border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-elevated);
   border: 1px solid var(--mv-separator);
-  display: flex;
-  justify-content: center;
+  display: block;
+  text-align: center;
   overflow-x: auto;
   overflow-y: hidden;
   min-height: 72px;
@@ -741,12 +764,9 @@
 }
 
 .mv-rich-mermaid-card .mermaid-block {
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  display: block;
+  text-align: center;
   min-height: 72px;
-  overflow-x: auto;
-  overflow-y: hidden;
 }
 
 .mermaid-block svg {
@@ -754,6 +774,10 @@
   height: auto !important;
   display: block;
   margin: 0 auto;
+}
+
+.mv-rich-mermaid-card .mermaid-block.mv-mermaid-zoomed svg {
+  max-width: none;
 }
 
 :root.dark[data-theme="monochrome"] :is(.markdown-preview, .mv-rich-prosemirror) .mermaid-block svg {

@@ -117,7 +117,7 @@ async function runElectron() {
   const dispatch = (method, params) => page.debugger.sendCommand(method, params)
 
   page.debugger.attach('1.3')
-  await waitSelector('[aria-label="文件目录"]')
+  await waitSelector('[aria-label="笔记目录"]')
 
   const readState = () => (fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { report: {} })
   const saveState = (st) => fs.writeFileSync(stateFile, JSON.stringify(st, null, 2))
@@ -153,7 +153,7 @@ async function runElectron() {
       for (const id of ['home', 'library.tree', 'editor.empty']) {
         localStorage.setItem(`mv:pageGuideSeen:${id}`, '1')
       }
-      document.querySelector('[aria-label="文件目录"]')?.click()
+      document.querySelector('[aria-label="笔记目录"]')?.click()
     })
     await delay(250)
   }

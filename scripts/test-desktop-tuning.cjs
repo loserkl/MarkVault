@@ -957,7 +957,7 @@ async function runElectronChild() {
   // Wait until workspace is genuinely interactive (nav rendered & boot splash gone)
   await waitFor('workspace interactive', () =>
     evalMain(() => {
-      const hasNav = Boolean(document.querySelector('[aria-label="文件目录"]'))
+      const hasNav = Boolean(document.querySelector('[aria-label="笔记目录"]'))
       const splash = document.getElementById('mv-boot-splash')
       return hasNav && (!splash || splash.dataset.contentReady === 'true')
     })
@@ -1256,7 +1256,7 @@ async function runElectronChild() {
     })
 
     // Switch to File Directory view
-    await evalMain(() => document.querySelector('[aria-label="文件目录"]')?.click())
+    await evalMain(() => document.querySelector('[aria-label="笔记目录"]')?.click())
     await delay(250)
 
     const openNoteById = async (noteId, expectedTitle) => {

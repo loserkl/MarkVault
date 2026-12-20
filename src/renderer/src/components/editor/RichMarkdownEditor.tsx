@@ -117,6 +117,7 @@ import { applyBatchedFindReplaceAll } from './findReplaceBatch'
 import { scrollFindMatchIntoView } from '../../utils/findScroll'
 import {
   activeBlockFocusPluginKey,
+  autoNoteLinkPluginKey,
   createRichEditorExtensions,
   EditorEditableContext,
   EditorNoteIdContext,
@@ -124,6 +125,7 @@ import {
   findHighlightPluginKey,
   unfoldHeadingEnclosingPos
 } from './richExtensions'
+import { compileAutoNoteLinkMatcher } from '@shared/autoNoteLinks'
 import {
   applyScopedBlockFormat,
   focusEditorWithoutScroll,
@@ -316,6 +318,7 @@ interface RichMarkdownEditorProps {
   isDark: boolean
   showFormatBar?: boolean
   heading?: React.ReactNode
+  noteTitles?: readonly string[]
   typewriterMode?: boolean
   paragraphFocus?: boolean
   trackActiveHeading?: boolean
@@ -502,6 +505,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       isDark,
       showFormatBar = false,
       heading,
+      noteTitles,
       typewriterMode = false,
       paragraphFocus = false,
       trackActiveHeading = false,
@@ -1017,12 +1021,20 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       })
     }, [resolveNearestFindPos])
 
+    const autoLinkMatcher = useMemo(
+      () => compileAutoNoteLinkMatcher(noteTitles ?? [], note.title),
+      [noteTitles, note.title]
+    )
+    const autoLinkMatcherRef = useRef(autoLinkMatcher)
+    autoLinkMatcherRef.current = autoLinkMatcher
+
     const extensions = useMemo(
       () =>
         createRichEditorExtensions({
           onOpenWikiLink: (title) => onWikiRef.current(title),
           onOpenImageLightbox: (src) => onLightboxRef.current(src),
-          onToast: (m, k) => onToastRef.current(m, k)
+          onToast: (m, k) => onToastRef.current(m, k),
+          getAutoNoteLinkMatcher: () => autoLinkMatcherRef.current
         }),
       []
     )
@@ -1590,6 +1602,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
     })
     editorRef.current = editor
+
+    useEffect(() => {
+      const view = getMountedEditorView(editor)
+      if (!editor || editor.isDestroyed || !view) return
+      view.dispatch(
+        editor.state.tr
+          .setMeta(autoNoteLinkPluginKey, { refresh: true })
+          .setMeta('addToHistory', false)
+      )
+    }, [editor, autoLinkMatcher.signature, note.id])
 
     const openTableEditor = () => {
       if (!editor || editor.isDestroyed || !editor.isEditable) return

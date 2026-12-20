@@ -139,11 +139,33 @@ describe('ConfigStore OS-encrypted online web-tool credentials', () => {
       id: saved.id,
       pluginId: 'custom.scm',
       origin: 'https://scm.example.com',
+      label: '主生产账号',
       username: 'alice@example.com',
       autoFill: false
     })
     expect(store2.findAutoFillWebToolCredential('custom.scm', 'https://scm.example.com')).toBeNull()
     expect(store2.getDecryptedWebToolCredential(saved.id)?.password).toBe('SuperSecret!#123')
+    expect(store2.listWebToolCredentials('custom.scm', 'https://scm.example.com')[0]?.label).toBe('主生产账号')
+
+    // Adding a second account with autoFill=true keeps autoFill mutually exclusive per (pluginId, origin)
+    store2.upsertWebToolCredential({
+      id: saved.id,
+      pluginId: 'custom.scm',
+      origin: 'https://scm.example.com',
+      username: 'alice@example.com',
+      autoFill: true
+    })
+    const { saved: second, credentials: afterSecond } = store2.upsertWebToolCredential({
+      pluginId: 'custom.scm',
+      origin: 'https://scm.example.com',
+      label: '测试账号',
+      username: 'bob@example.com',
+      password: 'BobSecret#456',
+      autoFill: true
+    })
+    expect(afterSecond.find((c) => c.id === second.id)?.autoFill).toBe(true)
+    expect(afterSecond.find((c) => c.id === saved.id)?.autoFill).toBe(false)
+    expect(store2.findAutoFillWebToolCredential('custom.scm', 'https://scm.example.com')?.username).toBe('bob@example.com')
 
     // Rejects non-HTTP(S) origins
     expect(() =>
@@ -173,12 +195,33 @@ describe('ConfigStore OS-encrypted online web-tool credentials', () => {
     ).toThrow(/系统安全存储不可用/)
   })
 
-  it('generates safely escaped isolated-world autofill & watcher scripts', () => {
+  it('generates safely escaped isolated-world autofill & watcher scripts with SPA/framework/decoy guards', () => {
     const fill = buildFillCredentialScript('user"name', "p'w\\d\n</script>", true)
     expect(fill).toContain(JSON.stringify('user"name'))
     expect(fill).toContain(JSON.stringify("p'w\\d\n</script>"))
+    expect(fill).toContain("execCommand('insertText'")
+    expect(fill).toContain('InputEvent')
+    expect(fill).toContain('__mvIsClippedToZero')
+    expect(fill).toContain('different-user-typed')
+    expect(fill).toContain('preventScroll: true')
     expect(() => new Function(fill)).not.toThrow()
-    expect(() => new Function(buildInstallCredentialWatcherScript())).not.toThrow()
+
+    const watcher = buildInstallCredentialWatcherScript()
+    expect(watcher).toContain('isNonSubmitControl')
+    expect(() => new Function(watcher)).not.toThrow()
+
+    const viewSrc = fs.readFileSync(path.join(ROOT, 'src/main/plugins/webToolView.ts'), 'utf8')
+    expect(viewSrc).toContain('resetAutoFillState()')
+    expect(viewSrc).toContain('this.lastInPageUrl')
+    expect(viewSrc).toMatch(/did-finish-load'[\s\S]*?scheduleCredentialHooks/)
+
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT, 'src/renderer/src/components/WebToolPluginModal.tsx'),
+      'utf8'
+    )
+    expect(modalSrc).toContain('startEditCredential')
+    expect(modalSrc).toContain('closeCredentialPanel')
+    expect(modalSrc).toContain('hostEnhancementRef.current.credOpen')
   })
 })
 

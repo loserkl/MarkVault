@@ -757,6 +757,7 @@ export class ConfigStore {
         encryptedPassword = this.encryptSecret(input.password, '网页密码')
         passwordEncryptedWithOs = true
       }
+      const nextAutoFill = input.autoFill !== undefined ? Boolean(input.autoFill) : prev.autoFill
       const next: PersistedWebToolCredential = {
         ...prev,
         origin,
@@ -764,10 +765,17 @@ export class ConfigStore {
         label: input.label !== undefined ? label : prev.label,
         encryptedPassword,
         passwordEncryptedWithOs,
-        autoFill: input.autoFill !== undefined ? Boolean(input.autoFill) : prev.autoFill,
+        autoFill: nextAutoFill,
         updatedAt: now
       }
       list[existingIdx] = next
+      if (nextAutoFill) {
+        for (let i = 0; i < list.length; i++) {
+          if (i !== existingIdx && list[i].pluginId === pluginId && list[i].origin === origin && list[i].autoFill) {
+            list[i] = { ...list[i], autoFill: false }
+          }
+        }
+      }
       this.data.webToolCredentials = list
       this.save()
       return {
@@ -780,6 +788,7 @@ export class ConfigStore {
       throw new Error('请输入登录密码')
     }
     const encryptedPassword = this.encryptSecret(input.password, '网页密码')
+    const autoFill = input.autoFill !== false
     const created: PersistedWebToolCredential = {
       id: `wcred-${crypto.randomUUID().slice(0, 12)}`,
       pluginId,
@@ -788,10 +797,17 @@ export class ConfigStore {
       username,
       encryptedPassword,
       passwordEncryptedWithOs: true,
-      autoFill: input.autoFill !== false,
+      autoFill,
       updatedAt: now
     }
-    const nextList = [created, ...list].slice(0, 200)
+    const updatedList = autoFill
+      ? list.map((item) =>
+          item.pluginId === pluginId && item.origin === origin && item.autoFill
+            ? { ...item, autoFill: false }
+            : item
+        )
+      : list
+    const nextList = [created, ...updatedList].slice(0, 200)
     this.data.webToolCredentials = nextList
     this.save()
     return {

@@ -1902,7 +1902,7 @@ async function runElectronChild() {
   const evalJs = (fn, ...args) =>
     page.executeJavaScript(`(${fn})(...${JSON.stringify(args)})`, true)
   await waitFor('workspace sidebar ready', () =>
-    evalJs(() => Boolean(document.querySelector('[aria-label="文件目录"]')))
+    evalJs(() => Boolean(document.querySelector('[aria-label="笔记目录"]')))
   )
 
   const stateDoc = JSON.parse(fs.readFileSync(stateFile, 'utf8'))

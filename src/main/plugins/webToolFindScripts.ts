@@ -413,6 +413,50 @@ function __mvIsScrollableOverflow(val) {
   return val === 'auto' || val === 'scroll' || val === 'overlay';
 }
 
+function __mvCanScrollDocument(doc, win, axis) {
+  try {
+    const se = doc.scrollingElement || doc.documentElement || doc.body;
+    if (!se) return false;
+    const htmlStyle = doc.documentElement ? win.getComputedStyle(doc.documentElement) : null;
+    const bodyStyle = doc.body ? win.getComputedStyle(doc.body) : null;
+    const prop = axis === 'x' ? 'overflowX' : 'overflowY';
+    const htmlOv = htmlStyle ? htmlStyle[prop] : '';
+    const bodyOv = bodyStyle ? bodyStyle[prop] : '';
+    // App-shell SPAs (ERP/Vue/AntD/Element) lock html/body overflow to hidden/clip;
+    // programmatic window.scrollTo on hidden roots permanently shoves top headers off-screen!
+    if (htmlOv === 'hidden' || htmlOv === 'clip' || bodyOv === 'hidden' || bodyOv === 'clip') {
+      return false;
+    }
+    if (axis === 'x') {
+      return se.scrollWidth > (win.innerWidth || se.clientWidth) + 2;
+    }
+    return se.scrollHeight > (win.innerHeight || se.clientHeight) + 2;
+  } catch {
+    return false;
+  }
+}
+
+function __mvScrollElementIntoScrollableAncestors(el, doc, win) {
+  let parent = el ? el.parentElement : null;
+  while (parent && parent !== doc.body && parent !== doc.documentElement) {
+    try {
+      const style = win.getComputedStyle(parent);
+      const canY = style && __mvIsScrollableOverflow(style.overflowY) && parent.scrollHeight > parent.clientHeight + 2;
+      if (canY) {
+        const er = el.getBoundingClientRect();
+        const pr = parent.getBoundingClientRect();
+        if (er.top < pr.top + 16 || er.bottom > pr.bottom - 16) {
+          const idealTop = pr.top + Math.max(16, pr.height * 0.35);
+          parent.scrollTop = __mvClamp(parent.scrollTop + (er.top - idealTop), 0, parent.scrollHeight - parent.clientHeight);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    parent = parent.parentElement;
+  }
+}
+
 function __mvDetectStickyTopInset(container, win) {
   try {
     const cr = container.getBoundingClientRect();
@@ -481,13 +525,24 @@ function __mvScrollMatchIntoView(entry) {
       walker = walker.parentElement;
     }
 
-    // Step 1: Synchronously scroll inner scrollable containers (BOTH Y and X!) so subsequent measurements are exact.
+    // Step 1: Synchronously scroll ONLY explicitly scrollable inner containers (never overflow:hidden/clip!).
+    const topVh = targetWin.innerHeight || 0;
+    const topVw = targetWin.innerWidth || 0;
+    let handledByInnerY = false;
+    let handledByInnerX = false;
+    let lockedAppShellY = false;
     let parent = targetNode.parentElement;
     while (parent && parent !== targetDoc.body && parent !== targetDoc.documentElement) {
       try {
         const style = targetWin.getComputedStyle(parent);
         const canY = style && __mvIsScrollableOverflow(style.overflowY) && parent.scrollHeight > parent.clientHeight + 2;
         const canX = style && __mvIsScrollableOverflow(style.overflowX) && parent.scrollWidth > parent.clientWidth + 2;
+        if (style && (style.overflowY === 'hidden' || style.overflowY === 'clip') && topVh > 0) {
+          const prLock = parent.getBoundingClientRect();
+          if (prLock.height >= topVh * 0.8 && prLock.top <= 16) {
+            lockedAppShellY = true;
+          }
+        }
         if (canY || canX) {
           const r = __mvGetRawMatchRect(entry);
           if (!r) break;
@@ -498,6 +553,9 @@ function __mvScrollMatchIntoView(entry) {
           const sy = scaleY > 0.1 && scaleY <= 5 ? scaleY : 1;
 
           if (canY) {
+            if (topVh > 0 && pr.top >= -8 && pr.bottom <= topVh + 8) {
+              handledByInnerY = true;
+            }
             const stickyTop = __mvDetectStickyTopInset(parent, targetWin);
             const usableH = Math.max(24, pr.height - stickyTop);
             const padY = Math.min(44, Math.max(16, usableH * 0.16));
@@ -511,6 +569,9 @@ function __mvScrollMatchIntoView(entry) {
           }
 
           if (canX) {
+            if (topVw > 0 && pr.left >= -8 && pr.right <= topVw + 8) {
+              handledByInnerX = true;
+            }
             const rAfterY = __mvGetRawMatchRect(entry) || r;
             const padX = Math.min(32, Math.max(12, pr.width * 0.08));
             const safeLeft = pr.left + padX;
@@ -528,16 +589,22 @@ function __mvScrollMatchIntoView(entry) {
       parent = parent.parentElement;
     }
 
-    // If match lives inside an iframe, ensure the iframe itself is visible only if off-screen
+    // If match lives inside an iframe, adjust only explicitly scrollable ancestors (never native scrollIntoView,
+    // which forcibly scrolls overflow:hidden app-shell headers out of view!).
     if (entry.frameEl && entry.frameEl.isConnected) {
       const fr = entry.frameEl.getBoundingClientRect();
-      const topVh = window.innerHeight || 0;
-      if (topVh > 0 && (fr.bottom < 32 || fr.top > topVh - 32)) {
-        entry.frameEl.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
+      const outerVh = window.innerHeight || 0;
+      if (outerVh > 0 && (fr.bottom < 32 || fr.top > outerVh - 32)) {
+        __mvScrollElementIntoScrollableAncestors(entry.frameEl, document, window);
+        if (__mvCanScrollDocument(document, window, 'y')) {
+          const curY = window.scrollY || window.pageYOffset || 0;
+          window.scrollTo({ top: Math.max(0, curY + fr.top - outerVh * 0.25), behavior: 'auto' });
+        }
       }
     }
 
-    // Step 2: Check post-inner-scroll viewport rect; ONLY move the outer window when genuinely outside safe band!
+    // Step 2: Check post-inner-scroll viewport rect; ONLY move the outer window when the document itself
+    // is genuinely user-scrollable AND the match is not already managed by an in-viewport inner scroll pane.
     const finalRect = __mvGetRawMatchRect(entry);
     if (!finalRect) return;
     const vh = targetWin.innerHeight || 0;
@@ -550,12 +617,12 @@ function __mvScrollMatchIntoView(entry) {
 
     let nextWinY = null;
     let nextWinX = null;
-    if (vh > 0 && (finalRect.top < safeTop || finalRect.bottom > safeBottom)) {
+    if (!handledByInnerY && !lockedAppShellY && vh > 0 && __mvCanScrollDocument(targetDoc, targetWin, 'y') && (finalRect.top < safeTop || finalRect.bottom > safeBottom)) {
       const curY = targetWin.scrollY || targetWin.pageYOffset || 0;
       const idealY = Math.max(safeTop + 12, vh * 0.38 - finalRect.height / 2);
       nextWinY = Math.max(0, curY + (finalRect.top - idealY));
     }
-    if (vw > 0 && (finalRect.left < safeLeft || finalRect.right > safeRight)) {
+    if (!handledByInnerX && vw > 0 && __mvCanScrollDocument(targetDoc, targetWin, 'x') && (finalRect.left < safeLeft || finalRect.right > safeRight)) {
       const curX = targetWin.scrollX || targetWin.pageXOffset || 0;
       const idealX = Math.max(safeLeft + 12, vw * 0.3);
       nextWinX = Math.max(0, curX + (finalRect.left - idealX));
@@ -568,14 +635,7 @@ function __mvScrollMatchIntoView(entry) {
       });
     }
   } catch {
-    try {
-      const fallbackEl = entry.kind === 'input'
-        ? entry.element
-        : (entry.range?.startContainer?.parentElement ?? null);
-      fallbackEl?.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
-    } catch {
-      // ignore
-    }
+    // Never fall back to native scrollIntoView(): in Chromium it scrolls overflow:hidden ERP app shells upward.
   }
 }
 
@@ -742,6 +802,10 @@ export function buildExecuteFindScript(params: {
     const matches = [];
     const items = [];
     const subDocs = [];
+    let hasCrossOriginFrame = false;
+    const isEmbedOrPdf =
+      document.contentType === 'application/pdf' ||
+      Boolean(document.querySelector('embed[type*="pdf" i], object[type*="pdf" i]'));
     const hasRealLayout = (window.innerWidth || 0) > 0 && (window.innerHeight || 0) > 0;
     const docHeight = Math.max(
       1,
@@ -987,9 +1051,12 @@ export function buildExecuteFindScript(params: {
               if (node.contentDocument && node.contentDocument.body) {
                 subDocs.push(node.contentDocument);
                 walkDocument(node.contentDocument, node);
+              } else {
+                hasCrossOriginFrame = true;
               }
             } catch {
               // Cross-origin iframe
+              hasCrossOriginFrame = true;
             }
             return;
           }
@@ -1169,6 +1236,7 @@ export function buildExecuteFindScript(params: {
       activeIndex,
       engine: 'dom',
       truncated,
+      hasNativeFallbackSurface: hasCrossOriginFrame || isEmbedOrPdf,
       termStats: termCounts,
       items
     };

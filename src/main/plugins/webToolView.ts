@@ -143,6 +143,7 @@ export class WebToolView {
   private captureCheckTimer: ReturnType<typeof setTimeout> | null = null
   private pendingCredential: PendingCapturedCredential | null = null
   private lastAutoFilledKey = ''
+  private lastInPageUrl = ''
   private findCssKey: string | null = null
   private findActiveEngine: 'none' | 'dom' | 'native' = 'none'
   private findQueryActive = false
@@ -251,8 +252,15 @@ export class WebToolView {
       if (!isMainFrame) return
       const publicUrl = this.toPublicUrl(navUrl)
       if (publicUrl) {
-        if (this.isLocalHtml) this.currentInternalUrl = navUrl
-        else this.scheduleCredentialHooks()
+        if (this.isLocalHtml) {
+          this.currentInternalUrl = navUrl
+        } else {
+          if (navUrl !== this.lastInPageUrl) {
+            this.lastInPageUrl = navUrl
+            this.lastAutoFilledKey = ''
+          }
+          this.scheduleCredentialHooks()
+        }
         this.updateState({
           ...this.state,
           url: publicUrl,
@@ -301,6 +309,9 @@ export class WebToolView {
     })
     contents.on('did-finish-load', () => {
       this.applyZoomFactor()
+      if (!this.isLocalHtml) {
+        this.scheduleCredentialHooks()
+      }
       if (this.findQueryActive) {
         this.scheduleFindPageChangedNotify(200)
       }
@@ -761,10 +772,15 @@ export class WebToolView {
     const attemptFill = () => {
       void this.tryAutoFillCurrentOrigin()
     }
-    // Try immediately and retry for SPA login forms hydrated asynchronously
+    // Try immediately and retry across SPA bundle load + async login route hydration
     attemptFill()
-    this.autoFillTimers.push(setTimeout(attemptFill, 450))
-    this.autoFillTimers.push(setTimeout(attemptFill, 1300))
+    for (const delay of [400, 1100, 2200, 4000]) {
+      this.autoFillTimers.push(setTimeout(attemptFill, delay))
+    }
+  }
+
+  resetAutoFillState(): void {
+    this.lastAutoFilledKey = ''
   }
 
   private async tryAutoFillCurrentOrigin(): Promise<void> {
@@ -791,6 +807,13 @@ export class WebToolView {
     if (this.isLocalHtml || !this.hasLiveWebContents()) return false
     const liveOrigin = this.getLiveHttpOrigin()
     if (!liveOrigin || liveOrigin !== expectedOrigin.toLowerCase()) return false
+    if (!onlyIfEmpty) {
+      try {
+        this.webContents!.focus()
+      } catch {
+        // ignore
+      }
+    }
     const script = buildFillCredentialScript(username, password, onlyIfEmpty)
     try {
       const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
@@ -1424,32 +1447,53 @@ export class WebToolView {
     }
     await this.ensureFindHighlightCss()
 
-    let domResult: WebToolFindResult | null = null
+    const isSilent = Boolean(internal?.silent || options?.silent)
+    let domResult: (WebToolFindResult & { hasNativeFallbackSurface?: boolean }) | null = null
     try {
       const script = buildExecuteFindScript({
         query: rawQuery,
         patterns: plan.patterns,
-        silent: internal?.silent,
+        silent: isSilent,
         stepDelta: internal?.stepDelta,
         termFilter: internal?.termFilter
       })
       domResult = (await wc.executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
         { code: script }
-      ])) as WebToolFindResult | null
+      ])) as (WebToolFindResult & { hasNativeFallbackSurface?: boolean }) | null
     } catch {
       domResult = null
     }
 
-    if (domResult && (domResult.total > 0 || !plan.canFallbackNative)) {
+    const cleanDomResult: WebToolFindResult | null = domResult
+      ? {
+          query: domResult.query,
+          total: domResult.total,
+          activeIndex: domResult.activeIndex,
+          engine: domResult.engine,
+          truncated: domResult.truncated,
+          error: domResult.error,
+          termStats: domResult.termStats,
+          items: domResult.items
+        }
+      : null
+    const canTryNative = Boolean(
+      plan.canFallbackNative &&
+        plan.nativeQuery &&
+        !isSilent &&
+        (!domResult || domResult.hasNativeFallbackSurface)
+    )
+
+    if (cleanDomResult && (cleanDomResult.total > 0 || !canTryNative)) {
       this.findQueryActive = true
-      this.findActiveEngine = domResult.total > 0 ? 'dom' : 'none'
-      this.lastFindOptions = { ...options, query: rawQuery }
+      this.findActiveEngine = cleanDomResult.total > 0 ? 'dom' : 'none'
+      this.lastFindOptions = { ...options, query: rawQuery, silent: undefined }
       this.ensureFindDomWatcher()
-      return domResult
+      return cleanDomResult
     }
 
-    // Fallback to Chromium native findInPage for cross-origin iframes or built-in PDF viewer
-    if (plan.canFallbackNative && plan.nativeQuery && !internal?.silent) {
+    // Fallback to Chromium native findInPage ONLY for cross-origin iframes or built-in PDF viewer
+    // (never on normal HTML/SPA pages, where native findInPage scrolls overflow:hidden app headers off-screen!).
+    if (canTryNative && plan.nativeQuery) {
       const nativeRes = await this.runNativeFind(plan.nativeQuery, {
         forward: true,
         findNext: true,
@@ -1458,7 +1502,7 @@ export class WebToolView {
       if (nativeRes.matches > 0) {
         this.findQueryActive = true
         this.findActiveEngine = 'native'
-        this.lastFindOptions = { ...options, query: rawQuery }
+        this.lastFindOptions = { ...options, query: rawQuery, silent: undefined }
         this.stopFindDomWatcher()
         return {
           query: rawQuery,
@@ -1473,10 +1517,10 @@ export class WebToolView {
 
     this.findQueryActive = true
     this.findActiveEngine = 'none'
-    this.lastFindOptions = { ...options, query: rawQuery }
+    this.lastFindOptions = { ...options, query: rawQuery, silent: undefined }
     this.ensureFindDomWatcher()
     return (
-      domResult ?? {
+      cleanDomResult ?? {
         query: rawQuery,
         total: 0,
         activeIndex: -1,

@@ -5900,7 +5900,11 @@ function registerIpcHandlers(): void {
       const db = requireDb()
       assertNoteUnlocked(db, id)
       db.softDeleteNote(id)
-      aiRuntime?.indexManager.purgeNote(id)
+      try {
+        aiRuntime?.indexManager.purgeNote(id)
+      } catch (err) {
+        console.warn('[MarkVault] Failed to purge AI index for deleted note:', id, err)
+      }
       activeSync?.notifyLocalChange()
       notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [id] })
       return true
@@ -9666,13 +9670,18 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('web-tool:list-credentials', (_e, pluginId: string, origin?: string) =>
     typeof pluginId === 'string' ? configStore.listWebToolCredentials(pluginId, origin) : []
   )
-  handle('web-tool:save-credential', (_e, input: WebToolCredentialUpsertInput) =>
-    configStore.upsertWebToolCredential(input)
-  )
+  handle('web-tool:save-credential', (e, input: WebToolCredentialUpsertInput) => {
+    const res = configStore.upsertWebToolCredential(input)
+    findStandalonePluginEntryBySender(e.sender)?.webToolView?.resetAutoFillState()
+    return res
+  })
   handle(
     'web-tool:delete-credential',
-    (_e, credentialId: string, pluginId?: string, origin?: string) =>
-      configStore.deleteWebToolCredential(credentialId, pluginId, origin)
+    (e, credentialId: string, pluginId?: string, origin?: string) => {
+      const res = configStore.deleteWebToolCredential(credentialId, pluginId, origin)
+      findStandalonePluginEntryBySender(e.sender)?.webToolView?.resetAutoFillState()
+      return res
+    }
   )
   handle('web-tool:fill-credential', async (e, credentialId: string) => {
     const entry = findStandalonePluginEntryBySender(e.sender)

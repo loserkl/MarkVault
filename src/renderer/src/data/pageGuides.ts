@@ -77,7 +77,7 @@ export const EDITOR_GUIDES = {
 }
 
 export const LIBRARY_GUIDES = {
-  tree: guide('library.tree', '文件目录',
+  tree: guide('library.tree', '笔记目录',
     ['右键目录管理', '右键文件夹可新建子目录、重命名或定向导入；顶部按钮可一键折叠或展开全部目录。', ['[aria-label="新建文件夹"]', '.mv-library-title']],
     ['拖拽移动与导入', '拖动笔记即可更换目录，把外部文件或文件夹拖到目录上会按层级直接导入。', '.mv-library-list']),
   folder: guide('library.folder', '文件夹',

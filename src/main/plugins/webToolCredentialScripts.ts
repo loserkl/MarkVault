@@ -4,21 +4,90 @@
 export const WEB_TOOL_ISOLATED_WORLD_ID = 9001
 
 const FIND_LOGIN_INPUTS_HELPER = `
-function __mvIsVisible(el) {
-  if (!el || el.disabled || el.readOnly) return false;
-  const style = window.getComputedStyle(el);
-  if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+function __mvIsClippedToZero(el, doc, win) {
+  let parent = el ? el.parentElement : null;
+  while (parent && parent !== doc.body && parent !== doc.documentElement) {
+    try {
+      const style = win.getComputedStyle(parent);
+      if (style && (style.overflow === 'hidden' || style.overflowY === 'hidden' || style.overflowX === 'hidden' || style.overflow === 'clip')) {
+        const pr = parent.getBoundingClientRect();
+        if (pr.width < 12 || pr.height < 12) return true;
+      }
+    } catch {
+      // ignore
+    }
+    parent = parent.parentElement;
+  }
+  return false;
+}
+function __mvIsInputVisible(el, doc, win, allowReadOnly) {
+  if (!el || el.disabled) return false;
+  if (!allowReadOnly && el.readOnly) return false;
+  if (typeof el.checkVisibility === 'function') {
+    try {
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    } catch {
+      // fall through
+    }
+  }
+  const style = win.getComputedStyle(el);
+  if (!style || style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') <= 0.01) {
+    return false;
+  }
   const rect = el.getBoundingClientRect();
-  return rect.width > 4 && rect.height > 4;
+  if (rect.width < 20 || rect.height < 12) return false;
+  const vw = win.innerWidth || 0;
+  const vh = win.innerHeight || 0;
+  if (vw > 0 && vh > 0) {
+    // Reject off-screen anti-autofill decoy inputs (e.g. left: -9999px)
+    if (rect.right <= 0 || rect.bottom <= 0 || rect.left >= vw || rect.top >= vh) return false;
+  }
+  if (__mvIsClippedToZero(el, doc, win)) return false;
+  return true;
+}
+function __mvCollectInputsDeep(root) {
+  const out = [];
+  if (!root) return out;
+  const stack = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur) continue;
+    if (cur.nodeType === 1) {
+      if (cur.tagName === 'INPUT') {
+        out.push(cur);
+        continue;
+      }
+      if (cur.shadowRoot) {
+        stack.push(cur.shadowRoot);
+      }
+    }
+    const children = cur.children;
+    if (children && children.length > 0) {
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push(children[i]);
+      }
+    }
+  }
+  return out;
 }
 function __mvLooksLikeCaptcha(el) {
   const hint = [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.autocomplete].filter(Boolean).join(' ');
   return /captcha|verify|vcode|smscode|otp|totp|验证|校验|动态码|短信/i.test(hint);
 }
+function __mvLooksLikePasswordText(el) {
+  const type = (el.type || 'text').toLowerCase();
+  if (type === 'password') return true;
+  const ac = (el.autocomplete || '').toLowerCase();
+  if (ac === 'current-password') return true;
+  if (type !== 'text') return false;
+  if (__mvLooksLikeCaptcha(el)) return false;
+  const hint = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')].filter(Boolean).join(' ');
+  return /(^|[^a-z])(password|passwd|pwd)([^a-z]|$)|登录密码|输入密码|密码/i.test(hint);
+}
 function __mvUserScore(el) {
   const type = (el.type || 'text').toLowerCase();
   if (!['text', 'email', 'tel', 'search', ''].includes(type)) return -1;
-  if (__mvLooksLikeCaptcha(el)) return -1;
+  if (__mvLooksLikeCaptcha(el) || __mvLooksLikePasswordText(el)) return -1;
   const ac = (el.autocomplete || '').toLowerCase();
   if (ac === 'username' || ac === 'email') return 100;
   const hint = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')].filter(Boolean).join(' ');
@@ -44,21 +113,50 @@ function __mvCollectDocs() {
   }
   return docs;
 }
+function __mvPickBestPwd(candidates) {
+  if (candidates.length === 0) return null;
+  const scored = candidates.map((el, idx) => {
+    let score = 0;
+    if ((el.type || '').toLowerCase() === 'password') score += 50;
+    if ((el.autocomplete || '').toLowerCase() === 'current-password') score += 20;
+    if (el.value) score += 15;
+    if (!el.readOnly) score += 10;
+    if (el.tabIndex < 0) score -= 40;
+    const rect = el.getBoundingClientRect();
+    if (rect.width >= 100 && rect.height >= 24) score += 10;
+    return { el, score, idx };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored[0].el;
+}
 function __mvFindLoginInputsInDoc(doc) {
   const win = doc.defaultView || window;
-  const isVis = (el) => {
-    if (!el || el.disabled || el.readOnly) return false;
-    const style = win.getComputedStyle(el);
-    if (!style || style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 4 && rect.height > 4;
-  };
-  const allPwds = Array.from(doc.querySelectorAll('input[type="password"], input[autocomplete="current-password"]'))
-    .filter(isVis);
-  if (allPwds.length === 0) return { userEl: null, pwdEl: null, doc };
-  const pwdEl = allPwds.find((el) => Boolean(el.value)) || allPwds[0];
-  const scope = pwdEl.form || pwdEl.closest('[role="form"], form, section, main') || doc;
-  const allInputs = Array.from(scope.querySelectorAll('input')).filter(isVis);
+  const allDocInputs = __mvCollectInputsDeep(doc.body || doc.documentElement);
+  let pwdCandidates = allDocInputs.filter(
+    (el) => ((el.type || '').toLowerCase() === 'password' || (el.autocomplete || '').toLowerCase() === 'current-password') &&
+      __mvIsInputVisible(el, doc, win, false)
+  );
+  // Fallback 1: support anti-autofill password inputs that stay readonly until focus
+  if (pwdCandidates.length === 0) {
+    pwdCandidates = allDocInputs.filter(
+      (el) => ((el.type || '').toLowerCase() === 'password' || (el.autocomplete || '').toLowerCase() === 'current-password') &&
+        __mvIsInputVisible(el, doc, win, true)
+    );
+  }
+  // Fallback 2: password input toggled to type="text" (show-password active)
+  if (pwdCandidates.length === 0) {
+    pwdCandidates = allDocInputs.filter(
+      (el) => __mvLooksLikePasswordText(el) && __mvIsInputVisible(el, doc, win, true)
+    );
+  }
+  const pwdEl = __mvPickBestPwd(pwdCandidates);
+  if (!pwdEl) return { userEl: null, pwdEl: null, doc };
+  const scope =
+    pwdEl.form ||
+    (pwdEl.closest && pwdEl.closest('[role="form"], form, .el-form, .ant-form, [class*="login"], dialog, [role="dialog"], section, main')) ||
+    doc.body ||
+    doc;
+  const allInputs = __mvCollectInputsDeep(scope).filter((el) => __mvIsInputVisible(el, doc, win, true));
   const pwdIdx = allInputs.indexOf(pwdEl);
   const before = pwdIdx >= 0 ? allInputs.slice(0, pwdIdx) : allInputs;
   let best = null;
@@ -68,7 +166,7 @@ function __mvFindLoginInputsInDoc(doc) {
     if (el === pwdEl) continue;
     const score = __mvUserScore(el);
     if (score < 0) continue;
-    const weighted = score + (i / Math.max(1, before.length)) * 5;
+    const weighted = score + (i / Math.max(1, before.length)) * 5 - (el.tabIndex < 0 ? 30 : 0);
     if (weighted > bestScore) {
       bestScore = weighted;
       best = el;
@@ -96,6 +194,31 @@ export function buildInstallCredentialWatcherScript(): string {
       submitted: false,
       updatedAt: 0
     });
+    function isNonSubmitControl(target, userEl, pwdEl) {
+      if (!target) return true;
+      const hint = [
+        target.getAttribute && target.getAttribute('aria-label'),
+        target.getAttribute && target.getAttribute('title'),
+        target.name,
+        target.id,
+        typeof target.className === 'string' ? target.className : '',
+        (target.textContent || '').trim().slice(0, 24)
+      ].filter(Boolean).join(' ');
+      if (/eye|show-?pass|hide-?pass|toggle-?pass|visible|invisible|clear|reset|captcha|verify|vcode|sms|otp|forgot|register|signup|close|cancel|显示|隐藏|清除|清空|重置|验证码|刷新|忘记密码|注册|取消|关闭/i.test(hint)) {
+        return true;
+      }
+      // Ignore small suffix/icon buttons inside the password or username input wrapper (e.g. eye toggle / clear x)
+      const pwdWrap = pwdEl && pwdEl.parentElement;
+      const userWrap = userEl && userEl.parentElement;
+      if ((pwdWrap && pwdWrap.contains(target)) || (userWrap && userWrap.contains(target))) {
+        return true;
+      }
+      if (target.tagName === 'A') {
+        const txt = (target.textContent || '').trim();
+        if (!/^(登录|登入|登陆|提交|确认|sign in|log in|login|submit)$/i.test(txt)) return true;
+      }
+      return false;
+    }
     function snapshot(markSubmitted) {
       const { userEl, pwdEl } = __mvFindLoginInputs();
       if (!pwdEl) return;
@@ -117,11 +240,22 @@ export function buildInstallCredentialWatcherScript(): string {
       doc.addEventListener('change', () => snapshot(false), true);
       doc.addEventListener('submit', () => snapshot(true), true);
       doc.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') snapshot(true);
+        if (e.key !== 'Enter') return;
+        const { userEl, pwdEl } = __mvFindLoginInputs();
+        if (!pwdEl) return;
+        const scope = pwdEl.form || (pwdEl.closest && pwdEl.closest('[role="form"], form, .el-form, .ant-form, [class*="login"]'));
+        const t = e.target;
+        if (t === pwdEl || t === userEl || (scope && t && scope.contains(t))) {
+          snapshot(true);
+        }
       }, true);
       doc.addEventListener('click', (e) => {
         const target = e.target && e.target.closest ? e.target.closest('button, input[type="submit"], input[type="button"], [role="button"], a') : null;
-        if (target) snapshot(true);
+        if (!target) return;
+        const { userEl, pwdEl } = __mvFindLoginInputs();
+        if (!pwdEl) return;
+        if (isNonSubmitControl(target, userEl, pwdEl)) return;
+        snapshot(true);
       }, true);
     }
     for (const doc of __mvCollectDocs()) bindDoc(doc);
@@ -172,21 +306,56 @@ export function buildFillCredentialScript(
     const { userEl, pwdEl, doc } = __mvFindLoginInputs();
     if (!pwdEl) return { filled: false, reason: 'no-password-field' };
     if (onlyIfEmpty && pwdEl.value) return { filled: false, reason: 'already-filled' };
+    if (onlyIfEmpty && userEl && typeof userEl.value === 'string') {
+      const existingUser = userEl.value.trim();
+      if (existingUser && existingUser !== username) {
+        return { filled: false, reason: 'different-user-typed' };
+      }
+    }
     const win = (doc && doc.defaultView) || window;
     const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')?.set;
     function setVal(el, val) {
-      if (!el) return;
-      if (setter) setter.call(el, val);
-      else el.value = val;
-      el.dispatchEvent(new win.Event('input', { bubbles: true }));
+      if (!el) return false;
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        try { el.focus(); } catch {}
+      }
+      if (el.readOnly && !el.disabled) {
+        try { el.readOnly = false; } catch {}
+      }
+      let inserted = false;
+      try {
+        if (typeof el.select === 'function') {
+          el.select();
+        } else if (typeof el.setSelectionRange === 'function') {
+          el.setSelectionRange(0, String(el.value || '').length);
+        }
+        if (doc && typeof doc.execCommand === 'function') {
+          inserted = Boolean(doc.execCommand('insertText', false, val)) && el.value === val;
+        }
+      } catch {
+        inserted = false;
+      }
+      if (!inserted) {
+        if (setter) setter.call(el, val);
+        else el.value = val;
+        try {
+          el.dispatchEvent(new win.InputEvent('input', { bubbles: true, cancelable: false, data: val, inputType: 'insertText' }));
+        } catch {
+          el.dispatchEvent(new win.Event('input', { bubbles: true }));
+        }
+      }
       el.dispatchEvent(new win.Event('change', { bubbles: true }));
+      el.dispatchEvent(new win.Event('blur', { bubbles: true }));
+      return el.value === val;
     }
     let filledUsername = false;
     if (userEl && username) {
-      setVal(userEl, username);
-      filledUsername = true;
+      filledUsername = setVal(userEl, username);
     }
-    setVal(pwdEl, password);
+    const filledPassword = setVal(pwdEl, password);
+    if (!filledPassword) return { filled: false, reason: 'write-failed' };
     if (globalThis.__mvCredState) {
       globalThis.__mvCredState.username = username;
       globalThis.__mvCredState.password = password;

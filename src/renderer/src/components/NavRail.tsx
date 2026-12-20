@@ -218,7 +218,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
         <div className="mv-rail-group" role="group" aria-label="笔记管理">
           <RailButton icon={<House />} label="首页" shortcut={shortcut('home')} active={homeActive && !aiHubActive} onClick={onOpenHome} />
-          <RailButton icon={<FolderTree />} label="文件目录" active={!homeActive && !aiHubActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
+          <RailButton icon={<FolderTree />} label="笔记目录" active={!homeActive && !aiHubActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
           <RailButton icon={<Star />} label="收藏夹" active={!homeActive && !aiHubActive && selection.type === 'favorites'} onClick={() => onSelectNav({ type: 'favorites' })} />
           <RailButton ref={tagBtnRef} icon={<Tags />} label="标签筛选" active={!homeActive && !aiHubActive && selection.type === 'tag'} expanded={tagMenuOpen} onClick={() => setTagMenuOpen(v => !v)} />
         </div>

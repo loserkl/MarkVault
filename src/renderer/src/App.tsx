@@ -1271,6 +1271,7 @@ export default function App() {
   const captureWorkspace = () => ({ tabs: openTabsRef.current.slice(), pinned: getPref('pinnedTabs'), history: { stack: navHistoryRef.current.stack.slice(), index: navHistoryRef.current.index }, activeId: activeNoteRef.current?.id, selection: selectionRef.current })
   const visibleOrder = () => Array.from(document.querySelectorAll<HTMLElement>('.mv-library-list [data-note-id]')).map((row) => row.dataset.noteId!).filter(Boolean)
   const removeFromWorkspace = async (removed: Set<string>, order: string[]) => {
+    for (const id of removed) discardPendingForNote(id)
     setOpenTabs((tabs) => tabs.filter((tab) => !removed.has(tab.id)))
     setPref('recentNotes', getPref('recentNotes').filter((id) => !removed.has(id)))
     setPinnedTabs((ids) => ids.filter((id) => !removed.has(id)))
@@ -1785,12 +1786,15 @@ export default function App() {
   }, [])
 
   const handleBatchNotes = useCallback(async (ids: string[], action: NoteBatchAction) => {
+    const uniqueIds = Array.from(new Set(ids))
+    if (!uniqueIds.length) return
     if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
     const snapshot = captureWorkspace()
     const order = visibleOrder()
-    const previousFolders = action.type === 'move' ? new Map((await Promise.all(ids.map((id) => window.api.getNote(id)))).filter((note): note is Note => !!note).map((note) => [note.id, note.folderId])) : new Map<string, string | null>()
+    const previousFolders = action.type === 'move' ? new Map((await Promise.all(uniqueIds.map((id) => window.api.getNote(id)))).filter((note): note is Note => !!note).map((note) => [note.id, note.folderId])) : new Map<string, string | null>()
     const completed: string[] = []
-    for (const id of ids) {
+    let lockedFailures = 0
+    for (const id of uniqueIds) {
       try {
         if (action.type === 'delete') {
           if (!await window.api.deleteNote(id)) continue
@@ -1803,6 +1807,7 @@ export default function App() {
         }
         completed.push(id)
       } catch (error) {
+        if (error instanceof Error && error.message.includes('已加锁')) lockedFailures++
         console.warn('批量处理笔记失败', id, error)
       }
     }
@@ -1822,9 +1827,12 @@ export default function App() {
       })
       else if (completed.length && action.type === 'tag') toast({ kind: 'success', message: `已更新 ${completed.length} 篇笔记` })
     }
-    const failures = ids.length - completed.length
-    if (failures) toast({ kind: 'warning', message: `成功 ${completed.length} 篇，失败 ${failures} 篇。请刷新后重试` })
-  }, [flushPendingSave, handleVaultReloaded, setActiveNote, toast, showUndo, refreshVaultLists])
+    const failures = uniqueIds.length - completed.length
+    if (failures) {
+      const lockedHint = lockedFailures > 0 ? `（含 ${lockedFailures} 篇已加锁笔记，请先解锁）` : '。请刷新后重试'
+      toast({ kind: 'warning', message: `成功 ${completed.length} 篇，失败 ${failures} 篇${lockedHint}` })
+    }
+  }, [discardPendingForNote, flushPendingSave, handleVaultReloaded, setActiveNote, toast, showUndo, refreshVaultLists])
 
   const handleDuplicateNote = useCallback((id: string) => createAndOpen({ copyId: id, message: '已创建副本' }), [createAndOpen])
   const handleMoveNoteToFolder = useCallback(async (noteId: string, folderId: string | null) => {

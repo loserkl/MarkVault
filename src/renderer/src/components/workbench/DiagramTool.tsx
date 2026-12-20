@@ -251,9 +251,12 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
 
   const flipDirection = () => {
     setSource((prev) => {
-      if (/\b(flowchart|graph)\s+TD\b/.test(prev)) return prev.replace(/\b(flowchart|graph)\s+TD\b/, '$1 LR')
-      if (/\b(flowchart|graph)\s+LR\b/.test(prev)) return prev.replace(/\b(flowchart|graph)\s+LR\b/, '$1 TD')
-      if (/\b(flowchart|graph)\s+TB\b/.test(prev)) return prev.replace(/\b(flowchart|graph)\s+TB\b/, '$1 LR')
+      if (/\b(flowchart|graph)\s+(TD|TB|BT)\b/i.test(prev)) {
+        return prev.replace(/\b(flowchart|graph)\s+(TD|TB|BT)\b/i, '$1 LR')
+      }
+      if (/\b(flowchart|graph)\s+(LR|RL)\b/i.test(prev)) {
+        return prev.replace(/\b(flowchart|graph)\s+(LR|RL)\b/i, '$1 TD')
+      }
       return prev
     })
   }
