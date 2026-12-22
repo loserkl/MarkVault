@@ -1255,7 +1255,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const handlePreviewClick = useCallback(
     async (e: React.MouseEvent<HTMLDivElement>) => {
-      const target = e.target as HTMLElement
+      const rawTarget = e.target
+      const target =
+        rawTarget instanceof Element
+          ? rawTarget
+          : rawTarget instanceof Node
+            ? rawTarget.parentElement
+            : null
+      if (!target) return
       const curNote = noteRef.current
       const curViewMode = viewModeRef.current
 
@@ -2812,11 +2819,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       </Sheet>
 
       <LazyPresence open={Boolean(mermaidLightbox)}>
-        <MermaidLightboxModal
-          payload={mermaidLightbox}
-          onClose={() => setMermaidLightbox(null)}
-          onToast={onToast}
-        />
+        <FeatureBoundary>
+          <MermaidLightboxModal
+            payload={mermaidLightbox}
+            onClose={() => setMermaidLightbox(null)}
+            onToast={onToast}
+          />
+        </FeatureBoundary>
       </LazyPresence>
     </main>
   )

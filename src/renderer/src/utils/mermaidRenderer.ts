@@ -114,6 +114,7 @@ export async function renderMermaidSvg(
         startOnLoad: false,
         theme: resolvedTheme,
         look,
+        htmlLabels,
         ...(useCustomDark
           ? {
               themeVariables: {

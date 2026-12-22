@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   Copy,
@@ -15,7 +15,8 @@ import { parseMermaidFlowchart } from '../../utils/flowchartCodec'
 import {
   copyMermaidDiagramAsPng,
   downloadMermaidDiagramPng,
-  parseMermaidSvgDimensions
+  parseMermaidSvgDimensions,
+  scopeMermaidSvgIds
 } from '../../utils/mermaidExport'
 
 export interface MermaidLightboxPayload {
@@ -45,11 +46,18 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
   onClose,
   onToast
 }) => {
+  const rawScopeId = useId()
+  const svgScopeSuffix = useMemo(
+    () => `lb${rawScopeId.replace(/[^A-Za-z0-9_-]/g, '') || '0'}`,
+    [rawScopeId]
+  )
+
   const lastPayloadRef = useRef<MermaidLightboxPayload | null>(null)
   if (payload) lastPayloadRef.current = payload
   const active = payload ?? lastPayloadRef.current
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const backdropMouseDownRef = useRef(false)
   const dragRef = useRef<{
     active: boolean
     moved: boolean
@@ -59,8 +67,10 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
     scrollTop: number
   } | null>(null)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const zoomRef = useRef(1)
 
   const [zoom, setZoom] = useState(1)
+  zoomRef.current = zoom
   const [fitScale, setFitScale] = useState(1)
   const [dragging, setDragging] = useState(false)
   const [busyPng, setBusyPng] = useState(false)
@@ -69,6 +79,12 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
   const svgDims = useMemo(
     () => (active?.svgHtml ? parseMermaidSvgDimensions(active.svgHtml) : { width: 720, height: 360 }),
     [active?.svgHtml]
+  )
+
+  // Scope all SVG DOM IDs & style/marker references so lightbox SVG never collides with the editor card SVG
+  const scopedSvgHtml = useMemo(
+    () => (active?.svgHtml ? scopeMermaidSvgIds(active.svgHtml, svgScopeSuffix) : ''),
+    [active?.svgHtml, svgScopeSuffix]
   )
 
   const parsedFlow = useMemo(
@@ -88,11 +104,49 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
 
   const computeFitScale = useCallback(() => {
     const vp = viewportRef.current
-    if (!vp) return 1
+    if (!vp || vp.clientWidth <= 0 || vp.clientHeight <= 0) return 1
     const availW = Math.max(240, vp.clientWidth - 64)
     const availH = Math.max(200, vp.clientHeight - 64)
     return clampZoom(Math.min(availW / svgDims.width, availH / svgDims.height))
   }, [svgDims.height, svgDims.width])
+
+  const applyZoomAnchored = useCallback(
+    (nextZoomRaw: number, anchorClientX?: number, anchorClientY?: number) => {
+      const nextZoom = clampZoom(nextZoomRaw)
+      const prevZoom = zoomRef.current
+      if (Math.abs(nextZoom - prevZoom) < 0.001) return
+
+      const vp = viewportRef.current
+      let anchorOffsetX = 0
+      let anchorOffsetY = 0
+      let relContentX = 0.5
+      let relContentY = 0.5
+      let hadViewport = false
+
+      if (vp && vp.clientWidth > 0 && vp.clientHeight > 0 && vp.scrollWidth > 0 && vp.scrollHeight > 0) {
+        hadViewport = true
+        const rect = vp.getBoundingClientRect()
+        anchorOffsetX =
+          typeof anchorClientX === 'number' ? anchorClientX - rect.left : vp.clientWidth / 2
+        anchorOffsetY =
+          typeof anchorClientY === 'number' ? anchorClientY - rect.top : vp.clientHeight / 2
+        relContentX = (vp.scrollLeft + anchorOffsetX) / vp.scrollWidth
+        relContentY = (vp.scrollTop + anchorOffsetY) / vp.scrollHeight
+      }
+
+      setZoom(nextZoom)
+
+      if (hadViewport) {
+        requestAnimationFrame(() => {
+          const curVp = viewportRef.current
+          if (!curVp) return
+          curVp.scrollLeft = Math.max(0, relContentX * curVp.scrollWidth - anchorOffsetX)
+          curVp.scrollTop = Math.max(0, relContentY * curVp.scrollHeight - anchorOffsetY)
+        })
+      }
+    },
+    []
+  )
 
   useLayoutEffect(() => {
     if (!payload) return
@@ -104,22 +158,37 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
     setZoom(initialZoom)
     setCopiedKind(null)
     setBusyPng(false)
-    const vp = viewportRef.current
-    if (vp) {
-      if (initialZoom >= 1 && svgDims.width * initialZoom > vp.clientWidth - 48) {
-        vp.scrollLeft = 0
-      } else {
-        vp.scrollLeft = Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2)
-      }
-      vp.scrollTop = Math.max(0, (vp.scrollHeight - vp.clientHeight) / 2)
-    }
-  }, [payload, computeFitScale, svgDims.width])
+
+    const raf = requestAnimationFrame(() => {
+      const vp = viewportRef.current
+      if (!vp) return
+      const refreshedFit = computeFitScale()
+      setFitScale(refreshedFit)
+      // For wide/tall diagrams, start cleanly at the top-left reading origin; otherwise center.
+      vp.scrollLeft =
+        vp.scrollWidth > vp.clientWidth + 4 ? 0 : Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2)
+      vp.scrollTop =
+        vp.scrollHeight > vp.clientHeight + 4
+          ? 0
+          : Math.max(0, (vp.scrollHeight - vp.clientHeight) / 2)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [payload, computeFitScale])
 
   useEffect(() => {
     if (!payload) return
+    const vp = viewportRef.current
     const onResize = () => setFitScale(computeFitScale())
     window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    let observer: ResizeObserver | null = null
+    if (vp && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(onResize)
+      observer.observe(vp)
+    }
+    return () => {
+      window.removeEventListener('resize', onResize)
+      observer?.disconnect()
+    }
   }, [payload, computeFitScale])
 
   useEffect(() => {
@@ -128,7 +197,7 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
     }
   }, [])
 
-  // Trackpad pinch / Ctrl+Wheel smooth zoom inside the lightbox viewport
+  // Trackpad pinch / Ctrl+Wheel smooth cursor-anchored zoom inside the lightbox viewport
   useEffect(() => {
     if (!payload) return
     const vp = viewportRef.current
@@ -137,11 +206,38 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
       if (!event.ctrlKey && !event.metaKey) return
       event.preventDefault()
       const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
-      setZoom((prev) => clampZoom(prev * factor))
+      applyZoomAnchored(zoomRef.current * factor, event.clientX, event.clientY)
     }
     vp.addEventListener('wheel', onWheel, { passive: false })
     return () => vp.removeEventListener('wheel', onWheel)
-  }, [payload])
+  }, [payload, applyZoomAnchored])
+
+  // Keyboard zoom shortcuts inside lightbox (+, -, 0, f)
+  useEffect(() => {
+    if (!payload) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return
+      }
+      if (event.key === '+' || event.key === '=') {
+        event.preventDefault()
+        applyZoomAnchored(zoomRef.current + ZOOM_STEP)
+      } else if (event.key === '-' || event.key === '_') {
+        event.preventDefault()
+        applyZoomAnchored(zoomRef.current - ZOOM_STEP)
+      } else if (event.key === '0') {
+        event.preventDefault()
+        applyZoomAnchored(1)
+      } else if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault()
+        applyZoomAnchored(computeFitScale())
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [payload, applyZoomAnchored, computeFitScale])
 
   const flashCopied = (kind: 'png' | 'code') => {
     setCopiedKind(kind)
@@ -252,7 +348,15 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
     >
       <div
         className="relative flex-1 min-h-0 flex items-center justify-center p-4 sm:p-6 cursor-zoom-out"
-        onClick={onClose}
+        onMouseDown={(e) => {
+          backdropMouseDownRef.current = e.target === e.currentTarget
+        }}
+        onClick={(e) => {
+          if (backdropMouseDownRef.current && e.target === e.currentTarget) {
+            backdropMouseDownRef.current = false
+            onClose()
+          }
+        }}
       >
         {active && (
           <div
@@ -279,9 +383,9 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
                   <IconButton
                     size="xs"
                     type="button"
-                    label="缩小"
+                    label="缩小 (-)"
                     disabled={zoom <= MIN_ZOOM}
-                    onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+                    onClick={() => applyZoomAnchored(zoom - ZOOM_STEP)}
                   >
                     <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
@@ -289,18 +393,18 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
                     size="xs"
                     variant="plain"
                     type="button"
-                    title="重置为 100% 原始尺寸"
+                    title="重置为 100% 原始尺寸 (0)"
                     className="min-w-[46px] px-1 font-mono tabular-nums text-caption"
-                    onClick={() => setZoom(1)}
+                    onClick={() => applyZoomAnchored(1)}
                   >
                     {Math.round(zoom * 100)}%
                   </Button>
                   <IconButton
                     size="xs"
                     type="button"
-                    label="放大"
+                    label="放大 (+)"
                     disabled={zoom >= MAX_ZOOM}
-                    onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+                    onClick={() => applyZoomAnchored(zoom + ZOOM_STEP)}
                   >
                     <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
@@ -308,7 +412,8 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
                     size="xs"
                     variant={isFitActive ? 'secondary' : 'plain'}
                     type="button"
-                    onClick={() => setZoom(computeFitScale())}
+                    title="适应窗口 (F)"
+                    onClick={() => applyZoomAnchored(computeFitScale())}
                   >
                     适应
                   </Button>
@@ -374,16 +479,19 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
             <div
               ref={viewportRef}
               onMouseDown={handlePointerDown}
-              onDoubleClick={() => setZoom((prev) => (Math.abs(prev - fitScale) < 0.02 ? 1 : computeFitScale()))}
+              onDoubleClick={(e) => {
+                const targetFit = computeFitScale()
+                applyZoomAnchored(Math.abs(zoom - targetFit) < 0.02 ? 1 : targetFit, e.clientX, e.clientY)
+              }}
               className={`mv-flow-canvas flex-1 min-h-0 overflow-auto mv-thin-scroll select-none ${
                 dragging ? 'cursor-grabbing' : 'cursor-grab'
               }`}
             >
-              <div className="min-w-full min-h-full p-8 grid place-items-center">
+              <div className="w-max min-w-full min-h-full p-8 flex items-center justify-center">
                 <div
                   className="mermaid-block mv-mermaid-zoomed mv-mermaid-lightbox-svg"
                   style={{ width: `${displayWidth}px` }}
-                  dangerouslySetInnerHTML={{ __html: active.svgHtml }}
+                  dangerouslySetInnerHTML={{ __html: scopedSvgHtml }}
                 />
               </div>
             </div>

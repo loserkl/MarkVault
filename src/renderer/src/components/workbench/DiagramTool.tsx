@@ -29,6 +29,7 @@ import {
   serializeFlowchartToMermaid
 } from '../../utils/flowchartCodec'
 import { renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
+import { hasSvgForeignObject, normalizeMermaidSvgForRaster } from '../../utils/mermaidExport'
 import { FlowchartVisualBuilder } from '../editor/FlowchartVisualBuilder'
 import { SplitPane } from './SplitPane'
 import {
@@ -116,21 +117,6 @@ const SNIPPETS = [
   { label: '+ 条件', code: '\n  Cond{判断条件}\n  Cond -->|是| Yes[执行分支]\n  Cond -->|否| No[备选分支]' },
   { label: '+ 子图', code: '\n  subgraph 模块名\n    S1[步骤一] --> S2[步骤二]\n  end' }
 ]
-
-function normalizeSvgForRaster(rawSvg: string): { svg: string; width: number; height: number } {
-  const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml')
-  const el = doc.documentElement
-  const vb = el.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
-  const vbW = vb && vb.length === 4 && Number.isFinite(vb[2]) && vb[2] > 0 ? vb[2] : 0
-  const vbH = vb && vb.length === 4 && Number.isFinite(vb[3]) && vb[3] > 0 ? vb[3] : 0
-  const attrW = parseFloat(el.getAttribute('width') ?? '')
-  const attrH = parseFloat(el.getAttribute('height') ?? '')
-  const width = vbW || (Number.isFinite(attrW) && attrW > 0 ? attrW : 800)
-  const height = vbH || (Number.isFinite(attrH) && attrH > 0 ? attrH : 600)
-  el.setAttribute('width', String(Math.ceil(width)))
-  el.setAttribute('height', String(Math.ceil(height)))
-  return { svg: new XMLSerializer().serializeToString(el), width, height }
-}
 
 export default function DiagramTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(DIAGRAM_TEMPLATES[0].code)
@@ -267,11 +253,15 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       htmlLabels: false
     })
     const rawSvg = exportResult.svg ?? fallbackSvg ?? svg
-    const normalized = normalizeSvgForRaster(rawSvg)
-    const url = URL.createObjectURL(new Blob([normalized.svg], { type: 'image/svg+xml;charset=utf-8' }))
+    const normalized = normalizeMermaidSvgForRaster(rawSvg)
+    const useDataUri = hasSvgForeignObject(normalized.svg)
+    const url = useDataUri
+      ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized.svg)}`
+      : URL.createObjectURL(new Blob([normalized.svg], { type: 'image/svg+xml;charset=utf-8' }))
     const canvas = document.createElement('canvas')
     try {
       const image = new Image()
+      image.crossOrigin = 'anonymous'
       image.src = url
       await image.decode()
       const natW = image.naturalWidth || normalized.width
@@ -294,7 +284,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       if (!blob) throw new Error('无法生成 PNG')
       return { blob, dataUrl }
     } finally {
-      URL.revokeObjectURL(url)
+      if (!useDataUri) URL.revokeObjectURL(url)
       canvas.width = 0
       canvas.height = 0
     }

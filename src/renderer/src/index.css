@@ -780,6 +780,11 @@
   overflow: visible;
 }
 
+.mermaid-block svg foreignObject p,
+.mermaid-block svg foreignObject div {
+  margin: 0;
+}
+
 .markdown-preview .mermaid-block.mermaid-rendered,
 .mv-rich-mermaid-card .mermaid-block.mv-mermaid-clickable {
   cursor: zoom-in;

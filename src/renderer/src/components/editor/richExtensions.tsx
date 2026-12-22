@@ -1772,9 +1772,30 @@ function createMermaidBlockView(
     [svgHtml]
   )
   const cardHostRef = useRef<HTMLDivElement | null>(null)
+  const canvasRef = useRef<HTMLDivElement | null>(null)
+  const [canvasInnerWidth, setCanvasInnerWidth] = useState(0)
   const [hasBeenVisible, setHasBeenVisible] = useState(
     () => Boolean(initialCached) || typeof IntersectionObserver === 'undefined'
   )
+
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const measure = () => {
+      const next = Math.max(0, el.clientWidth - 40)
+      setCanvasInnerWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [svgHtml])
+
+  const baseDisplayWidth = useMemo(() => {
+    if (!svgDims) return null
+    return canvasInnerWidth > 0 ? Math.min(svgDims.width, canvasInnerWidth) : svgDims.width
+  }, [svgDims, canvasInnerWidth])
 
   const openLightbox = () => {
     if (!svgHtml || !onOpenMermaidLightbox) return
@@ -2126,6 +2147,7 @@ function createMermaidBlockView(
 
       {/* Rendered Diagram Canvas with subtle dot grid */}
       <div
+        ref={canvasRef}
         onMouseDown={(e) => e.preventDefault()}
         className="mv-flow-canvas px-5 py-6 overflow-x-auto mv-thin-scroll"
       >
@@ -2140,6 +2162,7 @@ function createMermaidBlockView(
             onClick={
               !editing && onOpenMermaidLightbox
                 ? (e) => {
+                    if (hasActiveDomTextSelection()) return
                     e.stopPropagation()
                     openLightbox()
                   }
@@ -2159,8 +2182,8 @@ function createMermaidBlockView(
               !editing && onOpenMermaidLightbox ? 'mv-mermaid-clickable' : ''
             } ${zoom !== 1 ? 'mv-mermaid-zoomed max-w-none' : 'w-full max-w-full'}`}
             style={
-              zoom !== 1 && svgDims
-                ? { width: `${Math.max(120, Math.round(svgDims.width * zoom))}px`, maxWidth: 'none' }
+              zoom !== 1 && baseDisplayWidth
+                ? { width: `${Math.max(120, Math.round(baseDisplayWidth * zoom))}px`, maxWidth: 'none' }
                 : undefined
             }
             dangerouslySetInnerHTML={{ __html: svgHtml }}
