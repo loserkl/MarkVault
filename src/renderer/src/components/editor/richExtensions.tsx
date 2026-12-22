@@ -66,6 +66,8 @@ import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
 import { LARGE_CODE_BLOCK_CLAMP_LINES } from '../../utils/largePasteGuard'
 import { getCachedMermaidSvg, renderMermaidSvg } from '../../utils/mermaidRenderer'
+import { copyMermaidDiagramAsPng, parseMermaidSvgDimensions } from '../../utils/mermaidExport'
+import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { DropdownSelect, SatinCollapse, SegmentedControl, type DropdownOption } from '../../ui'
 import {
@@ -101,6 +103,7 @@ export const EditorNoteIdContext = createContext<string>('')
 export interface RichEditorCallbacks {
   onOpenWikiLink: (title: string) => void
   onOpenImageLightbox: (src: string) => void
+  onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
   getAutoNoteLinkMatcher?: () => CompiledAutoNoteLinkMatcher | null
 }
@@ -1728,46 +1731,17 @@ export const MathInlineExtension = Node.create({
 
 // ==================== 4. Interactive Visual Flowchart Card (Non-IT Visual Builder + Mermaid Source) ====================
 
-async function copyMermaidSvgAsPng(rawSvg: string): Promise<boolean> {
-  const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml')
-  const el = doc.documentElement
-  const vb = el.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
-  const w = vb && vb.length === 4 && vb[2] > 0 ? vb[2] : parseFloat(el.getAttribute('width') ?? '') || 720
-  const h = vb && vb.length === 4 && vb[3] > 0 ? vb[3] : parseFloat(el.getAttribute('height') ?? '') || 360
-  el.setAttribute('width', String(Math.ceil(w)))
-  el.setAttribute('height', String(Math.ceil(h)))
-  const serialized = new XMLSerializer().serializeToString(el)
-  const img = new window.Image()
-  const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve()
-    img.onerror = () => reject(new Error('SVG 渲染失败'))
-    img.src = dataUrl
-  })
-  const pad = 24
-  const scale = 2
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.ceil((w + pad * 2) * scale)
-  canvas.height = Math.ceil((h + pad * 2) * scale)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return false
-  const bg = getComputedStyle(document.documentElement).getPropertyValue('--mv-bg-window').trim() || 'white'
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.scale(scale, scale)
-  ctx.drawImage(img, pad, pad, w, h)
-  const pngUrl = canvas.toDataURL('image/png')
-  canvas.width = canvas.height = 0
-  return Boolean(await window.api?.writeWorkbenchImage?.(pngUrl))
-}
-
-const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
-  node,
-  updateAttributes,
-  deleteNode,
-  editor,
-  getPos
-}) => {
+function createMermaidBlockView(
+  onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void,
+  onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
+): React.FC<NodeViewProps> {
+  const MermaidBlockViewInner: React.FC<NodeViewProps> = React.memo(({
+    node,
+    updateAttributes,
+    deleteNode,
+    editor,
+    getPos
+  }) => {
   const noteId = useContext(EditorNoteIdContext)
   const isDark = useContext(EditorThemeContext)
   const code = String(node.attrs.code || '')
@@ -1782,6 +1756,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
   const [renderError, setRenderError] = useState<string | null>(null)
   const [loading, setLoading] = useState<boolean>(!initialCached && Boolean(code.trim()))
   const [copiedKind, setCopiedKind] = useState<'code' | 'png' | null>(null)
+  const [copyingPng, setCopyingPng] = useState(false)
 
   const renderSeqRef = useRef(0)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1792,10 +1767,50 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
   const isEditable = useContext(EditorEditableContext)
   const activeCode = editing ? draft : code
   const parsedFlow = useMemo(() => parseMermaidFlowchart(activeCode), [activeCode])
+  const svgDims = useMemo(
+    () => (svgHtml ? parseMermaidSvgDimensions(svgHtml) : null),
+    [svgHtml]
+  )
   const cardHostRef = useRef<HTMLDivElement | null>(null)
   const [hasBeenVisible, setHasBeenVisible] = useState(
     () => Boolean(initialCached) || typeof IntersectionObserver === 'undefined'
   )
+
+  const openLightbox = () => {
+    if (!svgHtml || !onOpenMermaidLightbox) return
+    onOpenMermaidLightbox({
+      code: activeCode,
+      svgHtml,
+      isDark,
+      title: '流程图预览',
+      onEdit: isEditable
+        ? () => {
+            setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
+            setEditing(true)
+          }
+        : undefined
+    })
+  }
+
+  const handleCopyPng = async () => {
+    if (!svgHtml || copyingPng) return
+    setCopyingPng(true)
+    try {
+      const res = await copyMermaidDiagramAsPng({
+        rawSvg: svgHtml,
+        code: activeCode,
+        isDark
+      })
+      if (res.ok) {
+        flashCopied('png')
+        onToast?.('已复制图片到剪贴板', 'success')
+      } else {
+        onToast?.(`复制图片失败：${res.error || '请重试'}`, 'error')
+      }
+    } finally {
+      setCopyingPng(false)
+    }
+  }
 
   // Reset transient state synchronously on note switch so Note A's SVG never bleeds into Note B
   const prevNoteIdRef = useRef(noteId)
@@ -1811,6 +1826,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
     setRenderError(null)
     setLoading(!cached && Boolean(code.trim()))
     setCopiedKind(null)
+    setCopyingPng(false)
   }, [noteId, code, isDark])
 
   useEffect(() => {
@@ -2012,29 +2028,37 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
                   size="xs"
                   type="button"
                   label="放大预览"
-                  disabled={zoom >= 2.2}
+                  disabled={zoom >= 3}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setZoom((z) => Math.min(2.2, Math.round((z + 0.15) * 100) / 100))}
+                  onClick={() => setZoom((z) => Math.min(3, Math.round((z + 0.2) * 100) / 100))}
                 >
                   <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
+                {onOpenMermaidLightbox && (
+                  <IconButton
+                    size="xs"
+                    type="button"
+                    label="大图查看"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={openLightbox}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                )}
                 <Button
                   variant={copiedKind === 'png' ? 'primary' : 'plain'}
                   size="xs"
                   type="button"
+                  disabled={copyingPng}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    void copyMermaidSvgAsPng(svgHtml).then((ok) => {
-                      if (ok) flashCopied('png')
-                    })
-                  }}
+                  onClick={() => void handleCopyPng()}
                 >
                   {copiedKind === 'png' ? (
                     <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
                   ) : (
                     <ImageIcon className="w-3 h-3" strokeWidth={1.75} />
                   )}
-                  <span>{copiedKind === 'png' ? '已复制图片' : '复制图片'}</span>
+                  <span>{copiedKind === 'png' ? '已复制图片' : copyingPng ? '复制中…' : '复制图片'}</span>
                 </Button>
               </>
             )}
@@ -2103,20 +2127,42 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
       {/* Rendered Diagram Canvas with subtle dot grid */}
       <div
         onMouseDown={(e) => e.preventDefault()}
-        onDoubleClick={() => {
-          if (isEditable && !editing) {
-            setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
-            setEditing(true)
-          }
-        }}
         className="mv-flow-canvas px-5 py-6 overflow-x-auto mv-thin-scroll"
       >
         {loading && !svgHtml ? (
           <div className="mermaid-loading text-center py-6">正在绘制流程图…</div>
         ) : svgHtml ? (
           <div
-            className={`mermaid-block w-fit mx-auto ${zoom > 1 ? 'mv-mermaid-zoomed max-w-none' : 'max-w-full'}`}
-            style={zoom !== 1 ? { zoom } : undefined}
+            title={!editing && onOpenMermaidLightbox ? '点击放大查看流程图' : undefined}
+            role={!editing && onOpenMermaidLightbox ? 'button' : undefined}
+            tabIndex={!editing && onOpenMermaidLightbox ? 0 : undefined}
+            aria-label={!editing && onOpenMermaidLightbox ? '点击放大查看流程图' : undefined}
+            onClick={
+              !editing && onOpenMermaidLightbox
+                ? (e) => {
+                    e.stopPropagation()
+                    openLightbox()
+                  }
+                : undefined
+            }
+            onKeyDown={
+              !editing && onOpenMermaidLightbox
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      openLightbox()
+                    }
+                  }
+                : undefined
+            }
+            className={`mermaid-block mx-auto ${
+              !editing && onOpenMermaidLightbox ? 'mv-mermaid-clickable' : ''
+            } ${zoom !== 1 ? 'mv-mermaid-zoomed max-w-none' : 'w-full max-w-full'}`}
+            style={
+              zoom !== 1 && svgDims
+                ? { width: `${Math.max(120, Math.round(svgDims.width * zoom))}px`, maxWidth: 'none' }
+                : undefined
+            }
             dangerouslySetInnerHTML={{ __html: svgHtml }}
           />
         ) : !renderError ? (
@@ -2202,38 +2248,47 @@ const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
       </SatinCollapse>
     </NodeViewWrapper>
   )
-})
+  })
+  return MermaidBlockViewInner
+}
 
-export const MermaidBlockExtension = Node.create({
-  name: 'mermaidBlock',
-  group: 'block',
-  atom: true,
-  selectable: true,
+export function createMermaidBlockExtension(
+  onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void,
+  onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
+) {
+  return Node.create({
+    name: 'mermaidBlock',
+    group: 'block',
+    atom: true,
+    selectable: true,
 
-  addAttributes() {
-    return {
-      code: {
-        default: DEFAULT_STARTER_FLOWCHART_CODE,
-        parseHTML: (el) => el.getAttribute('data-code') || '',
-        renderHTML: (attrs) => ({ 'data-code': attrs.code })
+    addAttributes() {
+      return {
+        code: {
+          default: DEFAULT_STARTER_FLOWCHART_CODE,
+          parseHTML: (el) => el.getAttribute('data-code') || '',
+          renderHTML: (attrs) => ({ 'data-code': attrs.code })
+        }
       }
+    },
+
+    parseHTML() {
+      return [{ tag: 'div[data-type="mermaid-block"]' }]
+    },
+
+    renderHTML({ HTMLAttributes }) {
+      return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'mermaid-block' })]
+    },
+
+    addNodeView() {
+      return ReactNodeViewRenderer(createMermaidBlockView(onOpenMermaidLightbox, onToast), {
+        stopEvent: stopInteractiveNodeViewEvent
+      })
     }
-  },
+  })
+}
 
-  parseHTML() {
-    return [{ tag: 'div[data-type="mermaid-block"]' }]
-  },
-
-  renderHTML({ HTMLAttributes }) {
-    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'mermaid-block' })]
-  },
-
-  addNodeView() {
-    return ReactNodeViewRenderer(MermaidBlockView, {
-      stopEvent: stopInteractiveNodeViewEvent
-    })
-  }
-})
+export const MermaidBlockExtension = createMermaidBlockExtension()
 
 // ==================== 5. Collapsible Details Block ====================
 
@@ -3210,7 +3265,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     CalloutExtension,
     MathBlockExtension,
     MathInlineExtension,
-    MermaidBlockExtension,
+    createMermaidBlockExtension(callbacks.onOpenMermaidLightbox, callbacks.onToast),
     DetailsBlockExtension,
     AutoTocBlockExtension,
     createWikiLinkExtension(callbacks.onOpenWikiLink),

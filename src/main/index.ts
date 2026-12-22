@@ -6185,6 +6185,40 @@ function registerIpcHandlers(): void {
       : runWrite()
   })
 
+  const writeImageDataUrlToClipboard = async (
+    dataUrl: string,
+    maxBytes: number
+  ): Promise<boolean> => {
+    if (
+      typeof dataUrl !== 'string' ||
+      dataUrl.length > maxBytes ||
+      !/^data:image\/(?:png|jpeg|webp);base64,/.test(dataUrl)
+    ) {
+      throw new Error('图片格式无效')
+    }
+    const image = nativeImage.createFromDataURL(dataUrl)
+    if (image.isEmpty()) throw new Error('图片为空')
+    const pngBuf = image.toPNG()
+    const runWrite = () =>
+      writeSystemClipboardItems(() => [
+        new ClipboardItem({
+          'image/png': new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
+        })
+      ])
+    const ok = clipboardHistoryService
+      ? await clipboardHistoryService.runWithClipboardWriteLock(runWrite)
+      : await runWrite()
+    if (!ok) {
+      throw new Error('写入剪贴板失败')
+    }
+    clipboardHistoryService?.recordImageDataUrl(dataUrl)
+    return true
+  }
+
+  handle('clipboard:write-image', async (_e, dataUrl: string): Promise<boolean> => {
+    return writeImageDataUrlToClipboard(dataUrl, 16 * 1024 * 1024)
+  })
+
   handle('clipboard:read-text', async (): Promise<string> => {
     const runRead = () => readSystemClipboardTextWithRetry()
     return clipboardHistoryService
@@ -8925,30 +8959,15 @@ function registerIpcHandlers(): void {
       'builtin.image-studio',
       'builtin.image-stitch'
     ])
-    if (
-      typeof dataUrl !== 'string' ||
-      dataUrl.length > (['builtin.screenshot-beautifier','builtin.text-card','builtin.universal-box'].includes(sourceId) ? 28 : 8) * 1024 * 1024 ||
-      !/^data:image\/(?:png|jpeg|webp);base64,/.test(dataUrl)
-    ) {
-      throw new Error('图片格式无效')
-    }
-    const image = nativeImage.createFromDataURL(dataUrl)
-    if (image.isEmpty()) throw new Error('图片为空')
-    const pngBuf = image.toPNG()
-    const runWrite = () =>
-      writeSystemClipboardItems(() => [
-        new ClipboardItem({
-          'image/png': new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
-        })
-      ])
-    const ok = clipboardHistoryService
-      ? await clipboardHistoryService.runWithClipboardWriteLock(runWrite)
-      : await runWrite()
-    if (!ok) {
-      throw new Error('写入剪贴板失败')
-    }
-    clipboardHistoryService?.recordImageDataUrl(dataUrl)
-    return true
+    const maxBytes =
+      (['builtin.screenshot-beautifier', 'builtin.text-card', 'builtin.universal-box'].includes(
+        sourceId
+      )
+        ? 28
+        : 8) *
+      1024 *
+      1024
+    return writeImageDataUrlToClipboard(dataUrl, maxBytes)
   })
   // Read-only hydration is also used by the hidden, prewarmed clipboard window.
   const isClipboardRenderer = (sender: Electron.WebContents) =>

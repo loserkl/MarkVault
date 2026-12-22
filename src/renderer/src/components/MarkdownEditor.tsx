@@ -80,6 +80,7 @@ import {
 } from './editor/SnippetPickerModal'
 import type { SelectionPluginOption } from './editor/SelectionBubble'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
+import type { MermaidLightboxPayload } from './editor/MermaidLightboxModal'
 
 const EMPTY_FORMAT_STATE: ActiveFormatState = {
   h1: false,
@@ -112,6 +113,9 @@ import {
 const loadRich = () => import('./editor/RichMarkdownEditor').then((m) => ({ default: m.RichMarkdownEditor }))
 const loadSplit = () => import('./editor/SplitCodeEditor')
 const loadPreview = () => import('./editor/PreviewPane')
+const MermaidLightboxModal = lazy(() =>
+  import('./editor/MermaidLightboxModal').then((m) => ({ default: m.MermaidLightboxModal }))
+)
 const RichMarkdownEditor = lazy(loadRich)
 const SplitCodeEditor = lazy(loadSplit)
 const PreviewPane = lazy(loadPreview)
@@ -602,6 +606,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const lastLightboxSrcRef = useRef<string | null>(null)
   if (lightboxSrc) lastLightboxSrcRef.current = lightboxSrc
+  const [mermaidLightbox, setMermaidLightbox] = useState<MermaidLightboxPayload | null>(null)
   const [tableModal, setTableModal] = useState<{ noteId: string; edit?: TableEditRequest } | null>(null)
   const tableModalOpen = !!tableModal && tableModal.noteId === note?.id && !note.isDeleted
   const openTableModal = useCallback(() => {
@@ -610,6 +615,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [])
   useEffect(() => {
     setTableModal((current) => current?.noteId === note?.id ? current : null)
+    setMermaidLightbox(null)
   }, [note?.id])
 
   const [snippetSession, setSnippetSession] = useState<{
@@ -1383,12 +1389,33 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         return
       }
 
+      const mermaidBlock = target.closest<HTMLElement>('.mermaid-block.mermaid-rendered')
+      if (mermaidBlock) {
+        const svg = mermaidBlock.querySelector('svg')
+        if (svg) {
+          const encoded = mermaidBlock.getAttribute('data-mermaid') ?? ''
+          let decoded = ''
+          try {
+            decoded = decodeURIComponent(encoded)
+          } catch {
+            decoded = encoded
+          }
+          setMermaidLightbox({
+            code: decoded,
+            svgHtml: svg.outerHTML,
+            isDark,
+            title: '流程图预览'
+          })
+          return
+        }
+      }
+
       if (target.tagName === 'IMG' && (target.classList.contains('md-zoomable-img') || Boolean(target.closest('.markdown-preview')))) {
         const src = target.getAttribute('src')
         if (src) setLightboxSrc(src)
       }
     },
-    [handleJumpHeading, onChangeContent, onOpenWikiLink, onToast]
+    [handleJumpHeading, isDark, onChangeContent, onOpenWikiLink, onToast]
   )
 
   const handlePreviewClickEvent = useCallback(
@@ -2652,6 +2679,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onChangeContent={onChangeContent}
                   onOpenWikiLink={handleOpenWikiLinkCb}
                   onOpenImageLightbox={setLightboxSrc}
+                  onOpenMermaidLightbox={setMermaidLightbox}
                   onPickImage={handlePickImageRich}
                   onOpenTableModal={openTableModal}
                   onEditTable={handleEditTable}
@@ -2782,6 +2810,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           {lastLightboxSrcRef.current && <img src={lastLightboxSrcRef.current} alt="图片预览" onClick={(event) => event.stopPropagation()} className="max-w-full max-h-full rounded-xl shadow-modal object-contain cursor-default" />}
         </div>
       </Sheet>
+
+      <LazyPresence open={Boolean(mermaidLightbox)}>
+        <MermaidLightboxModal
+          payload={mermaidLightbox}
+          onClose={() => setMermaidLightbox(null)}
+          onToast={onToast}
+        />
+      </LazyPresence>
     </main>
   )
 })

@@ -776,8 +776,29 @@
   margin: 0 auto;
 }
 
-.mv-rich-mermaid-card .mermaid-block.mv-mermaid-zoomed svg {
-  max-width: none;
+.mermaid-block svg foreignObject {
+  overflow: visible;
+}
+
+.markdown-preview .mermaid-block.mermaid-rendered,
+.mv-rich-mermaid-card .mermaid-block.mv-mermaid-clickable {
+  cursor: zoom-in;
+}
+
+.mv-rich-mermaid-card .mermaid-block.mv-mermaid-zoomed svg,
+.mv-mermaid-lightbox-svg svg {
+  width: 100% !important;
+  max-width: none !important;
+  height: auto !important;
+}
+
+.mv-mermaid-lightbox-svg {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
 }
 
 :root.dark[data-theme="monochrome"] :is(.markdown-preview, .mv-rich-prosemirror) .mermaid-block svg {

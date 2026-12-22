@@ -126,6 +126,7 @@ import {
   unfoldHeadingEnclosingPos
 } from './richExtensions'
 import { compileAutoNoteLinkMatcher } from '@shared/autoNoteLinks'
+import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import {
   applyScopedBlockFormat,
   focusEditorWithoutScroll,
@@ -328,6 +329,7 @@ interface RichMarkdownEditorProps {
   onChangeContent: (contentMd: string, noteId?: string) => void
   onOpenWikiLink: (title: string) => void
   onOpenImageLightbox: (src: string) => void
+  onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void
   onPickImage: () => void
   onOpenTableModal: () => void
   onEditTable: (request: TableEditRequest) => void
@@ -515,6 +517,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       onChangeContent,
       onOpenWikiLink,
       onOpenImageLightbox,
+      onOpenMermaidLightbox,
       onPickImage,
       onOpenTableModal,
       onEditTable,
@@ -538,6 +541,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     currentNoteIdRef.current = note.id
     const onWikiRef = useRef(onOpenWikiLink)
     const onLightboxRef = useRef(onOpenImageLightbox)
+    const onMermaidLightboxRef = useRef(onOpenMermaidLightbox)
     const onToastRef = useRef(onToast)
     const onFormatChangeRef = useRef(onActiveFormatChange)
     const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
@@ -565,6 +569,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     onCleanRef.current = onClean
     onWikiRef.current = onOpenWikiLink
     onLightboxRef.current = onOpenImageLightbox
+    onMermaidLightboxRef.current = onOpenMermaidLightbox
     onToastRef.current = onToast
     onFormatChangeRef.current = onActiveFormatChange
     onActiveHeadingChangeRef.current = onActiveHeadingChange
@@ -1033,6 +1038,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         createRichEditorExtensions({
           onOpenWikiLink: (title) => onWikiRef.current(title),
           onOpenImageLightbox: (src) => onLightboxRef.current(src),
+          onOpenMermaidLightbox: (payload) => onMermaidLightboxRef.current?.(payload),
           onToast: (m, k) => onToastRef.current(m, k),
           getAutoNoteLinkMatcher: () => autoLinkMatcherRef.current
         }),
