@@ -401,11 +401,15 @@ export const api = {
     ipcRenderer.invoke('folders:rename', id, name),
   moveFolder: (id: string, parentId: string | null): Promise<Folder> =>
     ipcRenderer.invoke('folders:move', id, parentId),
+  reorderFolders: (orderedIds: string[]): Promise<number> =>
+    ipcRenderer.invoke('folders:reorder', orderedIds),
   deleteFolder: (id: string): Promise<boolean> => ipcRenderer.invoke('folders:delete', id),
 
   // Notes & Version History
   listNotes: (filter: NoteQueryFilter): Promise<NoteSummary[]> =>
     ipcRenderer.invoke('notes:list', filter),
+  reorderNotes: (orderedIds: string[]): Promise<number> =>
+    ipcRenderer.invoke('notes:reorder', orderedIds),
   getNote: (id: string): Promise<Note | null> => ipcRenderer.invoke('notes:get', id),
   createNote: (input: {
     folderId?: string | null

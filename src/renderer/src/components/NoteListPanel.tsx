@@ -3,6 +3,11 @@ import { NoteMenuItems } from './NoteMenu'
 import { ViewStateCache } from '../utils/noteViewState'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowDownAZ,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
   ChevronRight,
   Search,
   Folder as FolderIcon,
@@ -40,7 +45,14 @@ import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
 import { formatRelativeTime } from '../utils/format'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
-import { buildVisibleTreeItems, resolveTreeKeyAction, type TreeNavCursor } from '../utils/treeNav'
+import {
+  buildSortedFolderOrderGroups,
+  buildVisibleTreeItems,
+  computeSwappedSiblingIds,
+  getSiblingMoveBounds,
+  resolveTreeKeyAction,
+  type TreeNavCursor
+} from '../utils/treeNav'
 import { SearchEnterGuard } from '../utils/searchCommitGuard'
 import {
   Button,
@@ -88,9 +100,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     selectedNoteId,
     filterText,
     sortBy,
+    sortDir = 'desc',
     onSelectNav,
     onFilterTextChange,
     onCommitFilterNow,
+    onSortByChange,
+    onReorderNotes,
+    onReorderFolders,
+    onSortFoldersByName,
     onSelectNote,
     onFocusEditor,
     onCreateNote,
@@ -170,6 +187,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       y: number
     } | null>(null)
     const [emptyCtxMenu, setEmptyCtxMenu] = useState<{ x: number; y: number } | null>(null)
+    const [sortMenuAnchor, setSortMenuAnchor] = useState<HTMLButtonElement | null>(null)
 
     const browserRef = useRef<HTMLElement | null>(null)
     const [isNarrowList, setIsNarrowList] = useState(true)
@@ -290,7 +308,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       if (effectiveQuickFilter === 'pinned') return notes.filter(note => note.isPinned)
       return notes.filter(note => note.tags.some(tag => `tag:${tag.id}` === effectiveQuickFilter))
     }, [notes, effectiveQuickFilter])
-    const groupedNotes = useMemo(() => sortBy === 'title'
+    const groupedNotes = useMemo(() => sortBy === 'title' || sortBy === 'manual'
       ? [{ id: 'all', label: '', notes: displayedNotes }]
       : groupNotesByDate(displayedNotes, groupDate, sortBy), [displayedNotes, groupDate, sortBy])
 
@@ -298,6 +316,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     // O(N) indexed tree data structures (skips full tree map & subtree recursion in flat-list views!)
     const {
+      folderIdSet,
       childrenByParent,
       notesByFolder,
       subtreeNoteCounts,
@@ -308,6 +327,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         const ordered: NoteSummary[] = []
         for (const group of groupedNotes) ordered.push(...group.notes)
         return {
+          folderIdSet: new Set<string>(),
           childrenByParent: new Map<string | null, Folder[]>(),
           notesByFolder: new Map<string | null, NoteSummary[]>(),
           subtreeNoteCounts: new Map<string, number>(),
@@ -316,11 +336,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         }
       }
 
-      const folderIdSet = new Set(folders.map((f) => f.id))
+      const fIdSet = new Set(folders.map((f) => f.id))
       const childMap = new Map<string | null, Folder[]>()
 
       for (const f of folders) {
-        const pid = f.parentId && folderIdSet.has(f.parentId) ? f.parentId : null
+        const pid = f.parentId && fIdSet.has(f.parentId) ? f.parentId : null
         const arr = childMap.get(pid)
         if (arr) arr.push(f)
         else childMap.set(pid, [f])
@@ -328,7 +348,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
       const noteMap = new Map<string | null, NoteSummary[]>()
       for (const n of notes) {
-        const fid = n.folderId && folderIdSet.has(n.folderId) ? n.folderId : null
+        const fid = n.folderId && fIdSet.has(n.folderId) ? n.folderId : null
         const arr = noteMap.get(fid)
         if (arr) arr.push(n)
         else noteMap.set(fid, [n])
@@ -368,6 +388,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       const treeItems = buildVisibleTreeItems(childMap, noteMap, expandedFolders)
 
       return {
+        folderIdSet: fIdSet,
         childrenByParent: childMap,
         notesByFolder: noteMap,
         subtreeNoteCounts: counts,
@@ -375,6 +396,34 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         visibleTreeItems: treeItems
       }
     }, [folders, notes, expandedFolders, isTreeView, groupedNotes])
+
+    const getNoteSiblings = (note: NoteSummary): NoteSummary[] => {
+      const fid = note.folderId && folderIdSet.has(note.folderId) ? note.folderId : null
+      return (notesByFolder.get(fid) ?? []).filter((n) => n.isPinned === note.isPinned)
+    }
+
+    const getFolderSiblings = (folder: Folder): Folder[] => {
+      const pid = folder.parentId && folderIdSet.has(folder.parentId) ? folder.parentId : null
+      return childrenByParent.get(pid) ?? []
+    }
+
+    const hasSortableFolderGroup = useMemo(
+      () => buildSortedFolderOrderGroups(folders).length > 0,
+      [folders]
+    )
+
+    const sortLabel =
+      sortBy === 'manual'
+        ? '手动排序'
+        : sortBy === 'created_at'
+          ? '创建时间'
+          : sortBy === 'title'
+            ? '标题'
+            : '更新时间'
+    const sortAriaLabel =
+      sortBy === 'manual'
+        ? '排序方式：手动排序'
+        : `排序方式：${sortLabel}（${sortDir === 'asc' ? '升序' : '降序'}）`
 
 
     const toggleFolderExpand = (id: string) => {
@@ -1259,15 +1308,36 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 ))}
               </div>
             )}
-            {isTreeView && (
-              <div className="mv-list-tree-actions justify-end">
-                <div className="flex items-center gap-1">
-                  <IconButton size="xs" label="定位当前笔记" disabled={!selectedNoteId} onClick={locateActiveNote}><Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
-                  <IconButton size="xs" label="新建文件夹" onClick={beginCreateFolder}><FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
-                  <IconButton size="xs" label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'} disabled={!folders.length} onClick={toggleAllFolders}>
-                    {allFoldersCollapsed ? <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} /> : <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  </IconButton>
-                </div>
+            {!isTrashView && (
+              <div className="mv-list-tree-actions">
+                <button
+                  type="button"
+                  aria-label={sortAriaLabel}
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(sortMenuAnchor)}
+                  title={sortAriaLabel}
+                  onClick={(e) => setSortMenuAnchor((prev) => (prev ? null : e.currentTarget))}
+                  className="mv-keyboard-focus inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors max-w-[140px] cursor-pointer"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="truncate">{sortLabel}</span>
+                  {sortBy === 'manual' ? (
+                    <ChevronDown className="w-3 h-3 shrink-0 opacity-70" strokeWidth={1.75} />
+                  ) : sortDir === 'asc' ? (
+                    <ArrowUp className="w-3 h-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                  ) : (
+                    <ArrowDown className="w-3 h-3 shrink-0 opacity-75" strokeWidth={1.75} />
+                  )}
+                </button>
+                {isTreeView && (
+                  <div className="flex items-center gap-1">
+                    <IconButton size="xs" label="定位当前笔记" disabled={!selectedNoteId} onClick={locateActiveNote}><Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+                    <IconButton size="xs" label="新建文件夹" onClick={beginCreateFolder}><FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+                    <IconButton size="xs" label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'} disabled={!folders.length} onClick={toggleAllFolders}>
+                      {allFoldersCollapsed ? <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} /> : <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    </IconButton>
+                  </div>
+                )}
               </div>
             )}
             {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
@@ -1602,6 +1672,65 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           </form>
         </Popover>
 
+        {/* Portal: Sidebar Sort Menu */}
+        <PortalMenu
+          open={Boolean(sortMenuAnchor)}
+          anchorEl={sortMenuAnchor}
+          widthClass="w-48"
+          onClose={() => setSortMenuAnchor(null)}
+        >
+          <MenuSection title="排序方式" />
+          <MenuItem
+            label="手动排序"
+            checked={sortBy === 'manual'}
+            onSelect={() => onSortByChange('manual', 'asc')}
+          />
+          <MenuItem
+            label="更新时间"
+            checked={sortBy === 'updated_at'}
+            onSelect={() => onSortByChange('updated_at', sortBy === 'updated_at' ? sortDir : 'desc')}
+          />
+          <MenuItem
+            label="创建时间"
+            checked={sortBy === 'created_at'}
+            onSelect={() => onSortByChange('created_at', sortBy === 'created_at' ? sortDir : 'desc')}
+          />
+          <MenuItem
+            label="标题"
+            checked={sortBy === 'title'}
+            onSelect={() => onSortByChange('title', sortBy === 'title' ? sortDir : 'asc')}
+          />
+          {sortBy !== 'manual' && (
+            <>
+              <MenuSeparator />
+              <MenuSection title="排序方向" />
+              <MenuItem
+                icon={<ArrowDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label={sortBy === 'title' ? 'Z → A（降序）' : '从新到旧（降序）'}
+                checked={sortDir === 'desc'}
+                onSelect={() => onSortByChange(sortBy, 'desc')}
+              />
+              <MenuItem
+                icon={<ArrowUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label={sortBy === 'title' ? 'A → Z（升序）' : '从旧到新（升序）'}
+                checked={sortDir === 'asc'}
+                onSelect={() => onSortByChange(sortBy, 'asc')}
+              />
+            </>
+          )}
+          {isTreeView && folders.length > 1 && onSortFoldersByName && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                icon={<ArrowDownAZ className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="文件夹按名称排序"
+                disabled={!hasSortableFolderGroup}
+                onSelect={() => void onSortFoldersByName()}
+              />
+            </>
+          )}
+        </PortalMenu>
+
         {/* Portal: Note Right-Click Context Menu */}
         <PortalMenu
           open={Boolean(ctxMenu)}
@@ -1636,30 +1765,45 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 <MenuSeparator />
                 <MenuItem icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />} label="批量删除" danger onSelect={() => void runBatch({type:'delete'})} />
               </>
-            ) : (
-              <NoteMenuItems note={ctxMenu.note} context={{
-                open: () => onSelectNote(ctxMenu.note.id, true),
-                openInTab: () => onSelectNote(ctxMenu.note.id),
-                locateInTree: !isTreeView && onLocateNoteInTree ? () => onLocateNoteInTree(ctxMenu.note.id) : undefined,
-                rename: onRenameNote && !ctxMenu.note.isLocked ? () => beginRenameNote(ctxMenu.note) : undefined,
-                pin: () => onTogglePin(ctxMenu.note),
-                favorite: () => onToggleFavorite(ctxMenu.note),
-                toggleLock: onToggleLock ? () => onToggleLock(ctxMenu.note) : undefined,
-                copyLink: onCopyWikiLink ? () => onCopyWikiLink(ctxMenu.note) : undefined,
-                copyFile: () => void onCopyNoteFile(ctxMenu.note.id),
-                duplicate: () => onDuplicateNote(ctxMenu.note.id),
-                saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(ctxMenu.note.id) : undefined,
-                move: onMoveNotePicker ? () => {
-                  const row = scrollAreaRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(ctxMenu.note.id)}"]`)
-                  if (row) onMoveNotePicker(ctxMenu.note, row)
+            ) : (() => {
+              const targetNote = ctxMenu.note
+              const siblings = isTreeView && onReorderNotes ? getNoteSiblings(targetNote) : null
+              const bounds = siblings ? getSiblingMoveBounds(siblings, targetNote.id) : null
+              return (
+              <NoteMenuItems note={targetNote} context={{
+                open: () => onSelectNote(targetNote.id, true),
+                openInTab: () => onSelectNote(targetNote.id),
+                locateInTree: !isTreeView && onLocateNoteInTree ? () => onLocateNoteInTree(targetNote.id) : undefined,
+                rename: onRenameNote && !targetNote.isLocked ? () => beginRenameNote(targetNote) : undefined,
+                pin: () => onTogglePin(targetNote),
+                favorite: () => onToggleFavorite(targetNote),
+                toggleLock: onToggleLock ? () => onToggleLock(targetNote) : undefined,
+                copyLink: onCopyWikiLink ? () => onCopyWikiLink(targetNote) : undefined,
+                copyFile: () => void onCopyNoteFile(targetNote.id),
+                duplicate: () => onDuplicateNote(targetNote.id),
+                saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(targetNote.id) : undefined,
+                moveUp: siblings && bounds && onReorderNotes ? () => {
+                  const ordered = computeSwappedSiblingIds(siblings, targetNote.id, 'up')
+                  if (ordered) void onReorderNotes(ordered)
                 } : undefined,
-                remind: onSetNoteReminder ? () => onSetNoteReminder(ctxMenu.note.id) : undefined,
+                moveUpDisabled: bounds ? !bounds.canMoveUp : true,
+                moveDown: siblings && bounds && onReorderNotes ? () => {
+                  const ordered = computeSwappedSiblingIds(siblings, targetNote.id, 'down')
+                  if (ordered) void onReorderNotes(ordered)
+                } : undefined,
+                moveDownDisabled: bounds ? !bounds.canMoveDown : true,
+                move: onMoveNotePicker ? () => {
+                  const row = scrollAreaRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(targetNote.id)}"]`)
+                  if (row) onMoveNotePicker(targetNote, row)
+                } : undefined,
+                remind: onSetNoteReminder ? () => onSetNoteReminder(targetNote.id) : undefined,
                 remove: () => {
                   setMultiSelection(multi.clear())
-                  onDeleteNote(ctxMenu.note)
+                  onDeleteNote(targetNote)
                 }
               }} />
-            ))}
+              )
+            })())}
         </PortalMenu>
 
         {/* Portal: Folder Right-Click / More Context Menu */}
@@ -1669,22 +1813,26 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           widthClass="w-48"
           onClose={() => setFolderCtxMenu(null)}
         >
-          {folderCtxMenu && (
+          {folderCtxMenu && (() => {
+            const targetFolder = folderCtxMenu.folder
+            const fSiblings = onReorderFolders ? getFolderSiblings(targetFolder) : null
+            const fBounds = fSiblings ? getSiblingMoveBounds(fSiblings, targetFolder.id) : null
+            return (
             <>
               <MenuItem
                 icon={<FilePlus2 className="w-4 h-4" strokeWidth={1.75} />}
                 label="新建笔记"
                 onSelect={() => {
-                  expandFolder(folderCtxMenu.folder.id)
-                  onCreateNote(folderCtxMenu.folder.id)
+                  expandFolder(targetFolder.id)
+                  onCreateNote(targetFolder.id)
                 }}
               />
               <MenuItem
                 icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
                 label="新建子文件夹"
                 onSelect={() => {
-                  expandFolder(folderCtxMenu.folder.id)
-                  setCreatingParentId(folderCtxMenu.folder.id)
+                  expandFolder(targetFolder.id)
+                  setCreatingParentId(targetFolder.id)
                   setNewFolderName('')
                 }}
               />
@@ -1692,39 +1840,62 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 icon={<Pencil className="w-4 h-4" strokeWidth={1.75} />}
                 label="重命名文件夹"
                 onSelect={() => {
-                  setRenamingId(folderCtxMenu.folder.id)
-                  setRenameText(folderCtxMenu.folder.name)
+                  setRenamingId(targetFolder.id)
+                  setRenameText(targetFolder.name)
                 }}
               />
               {onCopyFolderFiles && (
                 <MenuItem
                   icon={<ClipboardCopy className="w-4 h-4" strokeWidth={1.75} />}
                   label="复制 MD 文件"
-                  onSelect={() => void onCopyFolderFiles(folderCtxMenu.folder.id)}
+                  onSelect={() => void onCopyFolderFiles(targetFolder.id)}
                 />
               )}
               {onExportFolderZip && (
                 <MenuItem
                   icon={<FileArchive className="w-4 h-4" strokeWidth={1.75} />}
                   label="导出文件夹 (.zip)"
-                  onSelect={() => onExportFolderZip(folderCtxMenu.folder.id)}
+                  onSelect={() => onExportFolderZip(targetFolder.id)}
                 />
+              )}
+              {fSiblings && fBounds && onReorderFolders && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={<ArrowUp className="w-4 h-4" strokeWidth={1.75} />}
+                    label="上移"
+                    disabled={!fBounds.canMoveUp}
+                    onSelect={() => {
+                      const ordered = computeSwappedSiblingIds(fSiblings, targetFolder.id, 'up')
+                      if (ordered) void onReorderFolders(ordered)
+                    }}
+                  />
+                  <MenuItem
+                    icon={<ArrowDown className="w-4 h-4" strokeWidth={1.75} />}
+                    label="下移"
+                    disabled={!fBounds.canMoveDown}
+                    onSelect={() => {
+                      const ordered = computeSwappedSiblingIds(fSiblings, targetFolder.id, 'down')
+                      if (ordered) void onReorderFolders(ordered)
+                    }}
+                  />
+                </>
               )}
               <MenuSeparator />
               <MenuItem
                 icon={<Upload size={16} strokeWidth={1.75} />}
                 label="导入文件"
                 onSelect={() => {
-                  expandFolder(folderCtxMenu.folder.id)
-                  onImportFiles(folderCtxMenu.folder.id)
+                  expandFolder(targetFolder.id)
+                  onImportFiles(targetFolder.id)
                 }}
               />
               <MenuItem
                 icon={<FolderInput size={16} strokeWidth={1.75} />}
                 label="导入文件夹"
                 onSelect={() => {
-                  expandFolder(folderCtxMenu.folder.id)
-                  onImportFolder(folderCtxMenu.folder.id)
+                  expandFolder(targetFolder.id)
+                  onImportFolder(targetFolder.id)
                 }}
               />
               <MenuSeparator />
@@ -1745,19 +1916,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 label="删除文件夹"
                 danger
                 onSelect={() => {
-                  const target = folderCtxMenu.folder
                   void confirm({
-                    title: `删除文件夹「${target.name}」？`,
+                    title: `删除文件夹「${targetFolder.name}」？`,
                     message: '文件夹内的笔记会移到废纸篓，可恢复。',
                     confirmText: '删除文件夹',
                     destructive: true
                   }).then((ok) => {
-                    if (ok) void onDeleteFolder(target.id)
+                    if (ok) void onDeleteFolder(targetFolder.id)
                   })
                 }}
               />
             </>
-          )}
+            )
+          })()}
         </PortalMenu>
         {/* Portal: Empty Tree Area / Root Context Menu */}
         <PortalMenu

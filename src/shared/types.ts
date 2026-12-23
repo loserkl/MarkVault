@@ -30,6 +30,7 @@ export interface NoteSummary {
   isPinned: boolean
   isFavorite: boolean
   isLocked: boolean
+  sortOrder?: number | null
   isConflictCopy: boolean
   conflictSourceId: string | null
   isDeleted: boolean
@@ -224,6 +225,7 @@ export interface VaultReloadPayload {
   conflictCount?: number
   localSource?: boolean
   foldersChanged?: boolean
+  noteOrderChanged?: boolean
   tagsChanged?: boolean
   remindersChanged?: boolean
 }
@@ -281,7 +283,7 @@ export interface NoteQueryFilter {
   conflictsOnly?: boolean
   trashOnly?: boolean
   search?: string
-  sortBy?: 'updated_at' | 'created_at' | 'title'
+  sortBy?: 'updated_at' | 'created_at' | 'title' | 'manual'
   sortDir?: 'asc' | 'desc'
 }
 

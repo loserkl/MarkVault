@@ -755,7 +755,7 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
  */
 function notifyPeerWindowsOnLocalVaultWrite(
   sender: Electron.WebContents | null | undefined,
-  payload: { changedNoteIds: string[]; foldersChanged?: boolean }
+  payload: { changedNoteIds: string[]; foldersChanged?: boolean; noteOrderChanged?: boolean }
 ): void {
   const fullPayload = { ...payload, localSource: true }
   if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents !== sender) {
@@ -1153,6 +1153,9 @@ function showStandalonePluginWindowOnActiveSpace(
   entry.win.show()
   entry.win.moveTop()
   entry.win.focus()
+  if (entry.pluginId === 'builtin.clipboard-history' && !entry.win.webContents.isDestroyed()) {
+    entry.win.webContents.focus()
+  }
 
   entry.lastFocusedAt = Date.now()
 }
@@ -1374,6 +1377,15 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
     deliverStandalonePluginEdit(entry)
     deliverStandalonePluginInitialText(entry)
     deliverStandalonePluginHandoff(entry)
+    if (
+      entry.pluginId === 'builtin.clipboard-history' &&
+      !entry.win.isDestroyed() &&
+      !entry.win.isFocused() &&
+      entry.standbyMounted
+    ) {
+      entry.revealRevision++
+      entry.win.webContents.send('plugin-window:visibility', true, entry.revealRevision)
+    }
     showStandalonePluginWindowOnActiveSpace(entry, true)
   } else {
     revealStandalonePluginWindowIfReady(entry)
@@ -5759,6 +5771,18 @@ function registerIpcHandlers(): void {
     })
   )
 
+  handle('folders:reorder', (e, orderedIds: string[]) =>
+    runDbWrite(() => {
+      if (!Array.isArray(orderedIds)) throw new Error('无效的文件夹排序列表')
+      const changed = requireDb().reorderFolders(orderedIds)
+      if (changed > 0) {
+        activeSync?.notifyLocalChange()
+        notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [], foldersChanged: true })
+      }
+      return changed
+    })
+  )
+
   handle('folders:delete', (_e, id: string) =>
     runDbWrite(() => {
       const db = requireDb()
@@ -5825,6 +5849,18 @@ function registerIpcHandlers(): void {
 
   // ==================== Notes ====================
   handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
+
+  handle('notes:reorder', (e, orderedIds: string[]) =>
+    runDbWrite(() => {
+      if (!Array.isArray(orderedIds)) throw new Error('无效的笔记排序列表')
+      const changed = requireDb().reorderNotes(orderedIds)
+      if (changed > 0) {
+        activeSync?.notifyLocalChange()
+        notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [], noteOrderChanged: true })
+      }
+      return changed
+    })
+  )
 
   handle('notes:get', (_e, id: string) => redactNoteIfLocked(requireDb().getNote(id)))
 

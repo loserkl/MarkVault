@@ -35,6 +35,7 @@ import {
   FilterChip,
   hasOpenPortalMenu,
   IconButton,
+  isPageGuideTourOpen,
   Kbd,
   MenuItem,
   MenuSeparator,
@@ -273,6 +274,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const copyFlashTimerRef = useRef<number | null>(null)
   const pastingRef = useRef(false)
   const pendingRevealSelectFirstRef = useRef(false)
+  const pendingRevealFocusRef = useRef(true)
   const fullImagesRef = useRef(fullImages)
   fullImagesRef.current = fullImages
   const fullImageFetchSeqRef = useRef(0)
@@ -319,11 +321,21 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
-  // Reset the view before revealing a cached window. Sheet handles the search field focus.
+  const focusSearchInput = useCallback(() => {
+    if (hasOpenPortalMenu() || isPageGuideTourOpen()) return
+    const input = searchRef.current
+    if (!input || !input.isConnected || input.disabled) return
+    if (document.activeElement !== input) {
+      input.focus({ preventScroll: true })
+    }
+  }, [])
+
+  // Reset the view before revealing a cached window and re-arm search focus for OS window activation.
   useLayoutEffect(() => {
     if (revealSeq === 0) return
     pastingRef.current = false
     pendingRevealSelectFirstRef.current = true
+    pendingRevealFocusRef.current = true
     setSettingsOpen(false)
     setContext(null)
     setQueue(null)
@@ -343,6 +355,46 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       setDraft('')
     }
   }, [revealSeq]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep cursor in the search input on open, warm reveal, view toggle, and OS focus arrival.
+  useLayoutEffect(() => {
+    if (!isWindowVisible) {
+      pendingRevealFocusRef.current = true
+      return
+    }
+    focusSearchInput()
+  }, [isWindowVisible, revealSeq, viewStyle, focusSearchInput])
+
+  useEffect(() => {
+    if (!isWindowVisible) return
+    const raf = window.requestAnimationFrame(() => {
+      if (pendingRevealFocusRef.current) {
+        focusSearchInput()
+        if (document.hasFocus()) {
+          pendingRevealFocusRef.current = false
+        }
+      }
+    })
+    const handleWindowFocus = () => {
+      if (pendingRevealFocusRef.current) {
+        pendingRevealFocusRef.current = false
+        focusSearchInput()
+        return
+      }
+      const active = document.activeElement
+      const hasFocusedField =
+        active instanceof HTMLElement &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
+      if (!hasFocusedField) {
+        focusSearchInput()
+      }
+    }
+    window.addEventListener('focus', handleWindowFocus)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.removeEventListener('focus', handleWindowFocus)
+    }
+  }, [isWindowVisible, revealSeq, viewStyle, focusSearchInput])
 
   useEffect(() => {
     try {

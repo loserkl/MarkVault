@@ -40,6 +40,7 @@ interface RawNote {
   is_pinned: number
   is_favorite: number
   is_locked?: number
+  sort_order?: number | null
   is_conflict_copy: number
   conflict_source_id: string | null
   is_deleted: number
@@ -139,15 +140,17 @@ function chooseReminderPlan(l: RawReminder, r: RawReminder, base?: RawReminder):
 
 // Concurrent incompatible moves must pick one permutation for the whole list.
 // Break ties by the first conflicting ID, independent of merge direction.
-function conflictingOrderWinner(
-  local: Map<string, RawReminder>,
-  remote: Map<string, RawReminder>,
-  base: Map<string, RawReminder>
+function conflictingOrderWinner<T extends { sort_order?: number | null }>(
+  local: Map<string, T>,
+  remote: Map<string, T>,
+  base: Map<string, T>,
+  ids?: Iterable<string>
 ): 'local' | 'remote' | undefined {
   let firstId: string | undefined
   let winner: 'local' | 'remote' | undefined
-  for (const [id, row] of local) {
-    const l = row.sort_order
+  const iter = ids ?? local.keys()
+  for (const id of iter) {
+    const l = local.get(id)?.sort_order
     const r = remote.get(id)?.sort_order
     const b = base.get(id)?.sort_order
     if (l == null || r == null || l === r || l === b || r === b) continue
@@ -223,9 +226,10 @@ export async function recoverLegacyReminderOrder(
 
 function buildNoteMetaSql(db: Database.Database): string {
   const hasLocked = hasColumn(db, 'notes', 'is_locked')
+  const hasSortOrder = hasColumn(db, 'notes', 'sort_order')
   return `SELECT id, folder_id, title, content_hash, revision, is_pinned, is_favorite, ${
     hasLocked ? 'is_locked' : '0 AS is_locked'
-  }, is_deleted, deleted_at, updated_at, updated_by FROM notes`
+  }, ${hasSortOrder ? 'sort_order' : 'NULL AS sort_order'}, is_deleted, deleted_at, updated_at, updated_by FROM notes`
 }
 
 function mergeField3Way<T>(
@@ -343,26 +347,81 @@ export function mergeSqliteDatabases(params: {
 
     const now = Date.now()
 
-    // 1. Merge folders (LWW by updated_at)
+    // 1. Merge folders (field-level 3-way merge; sort_order conflicts resolved per parent group)
     const localFolders = new Map(
       readRequiredAll<RawFolder>(localDb, `SELECT * FROM folders`, 'local.folders').map((r) => [r.id, r])
     )
     const remoteFolders = new Map(
       readRequiredAll<RawFolder>(remoteDb, `SELECT * FROM folders`, 'remote.folders').map((r) => [r.id, r])
     )
+    const baseFolders = new Map(
+      baseDb
+        ? readRequiredAll<RawFolder>(baseDb, `SELECT * FROM folders`, 'base.folders').map((r) => [r.id, r])
+        : []
+    )
     const allFolderIds = new Set([...localFolders.keys(), ...remoteFolders.keys()])
+    const folderMergedParent = new Map<string, string | null>()
+    const folderIdsByParent = new Map<string, string[]>()
+    for (const id of allFolderIds) {
+      const l = localFolders.get(id)
+      const r = remoteFolders.get(id)
+      if (!l || !r) continue
+      const b = baseFolders.get(id)
+      const preferRemote = r.updated_at >= l.updated_at
+      const mergedParentId = mergeField3Way(l.parent_id, r.parent_id, b?.parent_id, Boolean(b), preferRemote)
+      folderMergedParent.set(id, mergedParentId)
+      const key = mergedParentId ?? '\u0000root'
+      const group = folderIdsByParent.get(key)
+      if (group) group.push(id)
+      else folderIdsByParent.set(key, [id])
+    }
+    const folderOrderWinnerByParent = new Map<string, 'local' | 'remote' | undefined>()
+    for (const [key, ids] of folderIdsByParent) {
+      folderOrderWinnerByParent.set(key, conflictingOrderWinner(localFolders, remoteFolders, baseFolders, ids))
+    }
+
     const mergedFolders: RawFolder[] = []
     for (const id of allFolderIds) {
       const l = localFolders.get(id)
       const r = remoteFolders.get(id)
+      const b = baseFolders.get(id)
       if (l && !r) {
         mergedFolders.push(l)
       } else if (!l && r) {
         mergedFolders.push(r)
         report.mergedFolders++
       } else if (l && r) {
-        mergedFolders.push(r.updated_at >= l.updated_at ? r : l)
-        if (r.updated_at > l.updated_at) report.mergedFolders++
+        const hasBase = Boolean(b)
+        const preferRemote = r.updated_at >= l.updated_at
+        const mergedParentId = folderMergedParent.get(id) ?? null
+        const mergedName = mergeField3Way(l.name, r.name, b?.name, hasBase, preferRemote)
+        const mergedIsDeleted = mergeField3Way(l.is_deleted, r.is_deleted, b?.is_deleted, hasBase, preferRemote)
+        const orderWinner = folderOrderWinnerByParent.get(mergedParentId ?? '\u0000root')
+        const mergedSortOrder = orderWinner
+          ? (orderWinner === 'local' ? l.sort_order : r.sort_order)
+          : mergeField3Way(l.sort_order, r.sort_order, b?.sort_order, hasBase, preferRemote)
+        const mergedUpdatedAt = Math.max(l.updated_at, r.updated_at)
+        const mergedUpdatedBy = preferRemote ? r.updated_by : l.updated_by
+        const mergedCreatedAt = Math.min(l.created_at, r.created_at)
+        mergedFolders.push({
+          id,
+          name: mergedName,
+          parent_id: mergedParentId,
+          sort_order: mergedSortOrder,
+          is_deleted: mergedIsDeleted,
+          created_at: mergedCreatedAt,
+          updated_at: mergedUpdatedAt,
+          updated_by: mergedUpdatedBy
+        })
+        if (
+          mergedName !== l.name ||
+          mergedParentId !== l.parent_id ||
+          mergedSortOrder !== l.sort_order ||
+          mergedIsDeleted !== l.is_deleted ||
+          mergedUpdatedAt > l.updated_at
+        ) {
+          report.mergedFolders++
+        }
       }
     }
 
@@ -456,6 +515,7 @@ export function mergeSqliteDatabases(params: {
       is_pinned: number
       is_favorite: number
       is_locked: number
+      sort_order: number | null
       is_deleted: number
       deleted_at: number | null
       updated_at: number
@@ -468,6 +528,7 @@ export function mergeSqliteDatabases(params: {
       isPinned?: number
       isFavorite?: number
       isLocked?: number
+      sortOrder?: number | null
       revision?: number
       updatedAt?: number
     }
@@ -542,7 +603,28 @@ export function mergeSqliteDatabases(params: {
     // Track conflict copy cloning so we can copy note_tags & note_attachments too
     const conflictCopySourceMap = new Map<string, string>() // newConflictId -> originalNoteId
 
-    for (const id of new Set([...localNotes.keys(), ...remoteNotes.keys()])) {
+    const allNoteIds = new Set([...localNotes.keys(), ...remoteNotes.keys()])
+    const noteMergedFolder = new Map<string, string | null>()
+    const noteIdsByFolder = new Map<string, string[]>()
+    for (const id of allNoteIds) {
+      const l = localNotes.get(id)
+      const r = remoteNotes.get(id)
+      if (!l || !r) continue
+      const b = baseNotes.get(id)
+      const preferRemote = r.updated_at >= l.updated_at
+      const mergedFolderId = mergeField3Way(l.folder_id, r.folder_id, b?.folder_id, Boolean(b), preferRemote)
+      noteMergedFolder.set(id, mergedFolderId)
+      const key = mergedFolderId ?? '\u0000root'
+      const group = noteIdsByFolder.get(key)
+      if (group) group.push(id)
+      else noteIdsByFolder.set(key, [id])
+    }
+    const noteOrderWinnerByFolder = new Map<string, 'local' | 'remote' | undefined>()
+    for (const [key, ids] of noteIdsByFolder) {
+      noteOrderWinnerByFolder.set(key, conflictingOrderWinner(localNotes, remoteNotes, baseNotes, ids))
+    }
+
+    for (const id of allNoteIds) {
       const l = localNotes.get(id)
       const r = remoteNotes.get(id)
       const b = baseNotes.get(id)
@@ -567,13 +649,7 @@ export function mergeSqliteDatabases(params: {
 
       const preferRemote = r.updated_at >= l.updated_at
       const hasBase = Boolean(b)
-      const mergedFolderId = mergeField3Way(
-        l.folder_id,
-        r.folder_id,
-        b?.folder_id,
-        hasBase,
-        preferRemote
-      )
+      const mergedFolderId = noteMergedFolder.get(id) ?? null
       const mergedIsPinned = mergeField3Way(
         l.is_pinned,
         r.is_pinned,
@@ -589,12 +665,25 @@ export function mergeSqliteDatabases(params: {
         preferRemote
       )
       const mergedIsLocked = mergeLocked3Way(l, r, b)
+      const localRank = l.sort_order ?? null
+      const remoteRank = r.sort_order ?? null
+      const noteOrderWinner = noteOrderWinnerByFolder.get(mergedFolderId ?? '\u0000root')
+      // Legacy clients lack sort_order; absence is never an explicit reset.
+      const mergedSortOrder =
+        localRank == null || remoteRank == null
+          ? localRank ?? remoteRank ?? b?.sort_order ?? null
+          : noteOrderWinner
+            ? noteOrderWinner === 'local'
+              ? localRank
+              : remoteRank
+            : mergeField3Way(localRank, remoteRank, b?.sort_order ?? undefined, hasBase, false)
 
       const metaOverrides: NoteFieldOverrides = {
         folderId: mergedFolderId,
         isPinned: mergedIsPinned,
         isFavorite: mergedIsFavorite,
-        isLocked: mergedIsLocked
+        isLocked: mergedIsLocked,
+        sortOrder: mergedSortOrder
       }
 
       const metaDiffersFrom = (row: NoteMergeMeta): boolean =>
@@ -602,6 +691,8 @@ export function mergeSqliteDatabases(params: {
         row.is_pinned !== mergedIsPinned ||
         row.is_favorite !== mergedIsFavorite ||
         (row.is_locked ? 1 : 0) !== mergedIsLocked
+      const sortOrderDiffersFrom = (row: NoteMergeMeta): boolean =>
+        (row.sort_order ?? null) !== (mergedSortOrder ?? null)
 
       const sameContent = l.content_hash === r.content_hash
       const sameDeleted = l.is_deleted === r.is_deleted
@@ -619,7 +710,7 @@ export function mergeSqliteDatabases(params: {
             updatedAt: localChanged || remoteChanged ? Math.max(l.updated_at, r.updated_at) : undefined
           }
         })
-        if (localChanged) report.updatedNotes++
+        if (localChanged || sortOrderDiffersFrom(l)) report.updatedNotes++
         continue
       }
 
@@ -927,9 +1018,9 @@ export function mergeSqliteDatabases(params: {
       const insNote = outDb.prepare(
         `INSERT INTO notes (
           id, folder_id, title, content_md, summary, content_hash, revision,
-          word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
+          word_count, is_pinned, is_favorite, is_locked, sort_order, is_conflict_copy, conflict_source_id,
           is_deleted, deleted_at, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       for (const plan of noteWritePlans) {
         const stmt = plan.source === 'local' ? selLocalNote : selRemoteNote
@@ -951,6 +1042,7 @@ export function mergeSqliteDatabases(params: {
             ov?.isPinned !== undefined ? ov.isPinned : n.is_pinned,
             ov?.isFavorite !== undefined ? ov.isFavorite : n.is_favorite,
             ov?.isLocked !== undefined ? ov.isLocked : (n.is_locked ?? 0),
+            ov?.sortOrder !== undefined ? ov.sortOrder : (n.sort_order ?? null),
             n.is_conflict_copy,
             n.conflict_source_id,
             n.is_deleted,
@@ -976,6 +1068,7 @@ export function mergeSqliteDatabases(params: {
             0,
             plan.overrideIsFavorite !== undefined ? plan.overrideIsFavorite : loser.is_favorite,
             plan.overrideIsLocked !== undefined ? plan.overrideIsLocked : (loser.is_locked ?? 0),
+            null,
             1,
             plan.winnerId,
             0,

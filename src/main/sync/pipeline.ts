@@ -998,6 +998,7 @@ export class SyncPipeline {
           mergedCount: changedCount,
           conflictCount: report?.conflictCopiesCreated ?? 0,
           foldersChanged: integration.foldersChanged,
+          noteOrderChanged: integration.noteOrderChanged,
           tagsChanged: integration.tagsChanged,
           remindersChanged: integration.remindersChanged
         })
@@ -1074,6 +1075,7 @@ export class SyncPipeline {
     needsPush: boolean
     changedNoteIds: string[]
     foldersChanged: boolean
+    noteOrderChanged: boolean
     tagsChanged: boolean
     remindersChanged: boolean
     hasAnyChange: boolean
@@ -1203,6 +1205,7 @@ export class SyncPipeline {
 
       let changedNoteIds: string[] = []
       let foldersChanged = false
+      let noteOrderChanged = false
       let tagsChanged = false
       let remindersChanged = false
       let hasAnyChange = false
@@ -1245,6 +1248,7 @@ export class SyncPipeline {
           })
           changedNoteIds = swapRes.changedNoteIds
           foldersChanged = swapRes.foldersChanged
+          noteOrderChanged = swapRes.noteOrderChanged
           tagsChanged = swapRes.tagsChanged
           remindersChanged = swapRes.remindersChanged
           hasAnyChange = swapRes.hasAnyChange
@@ -1273,6 +1277,7 @@ export class SyncPipeline {
           needsPush: false,
           changedNoteIds,
           foldersChanged,
+          noteOrderChanged,
           tagsChanged,
           remindersChanged,
           hasAnyChange,
@@ -1298,6 +1303,7 @@ export class SyncPipeline {
           needsPush: true,
           changedNoteIds,
           foldersChanged,
+          noteOrderChanged,
           tagsChanged,
           remindersChanged,
           hasAnyChange,
@@ -1343,6 +1349,7 @@ export class SyncPipeline {
         needsPush: true,
         changedNoteIds,
         foldersChanged,
+        noteOrderChanged,
         tagsChanged,
         remindersChanged,
         hasAnyChange,

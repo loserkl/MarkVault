@@ -1,5 +1,5 @@
 // 侧栏、标签页和首页共用笔记菜单，各入口按可用操作传入回调。
-import { BellPlus, BookmarkPlus, ClipboardCopy, Copy, Crosshair, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, Copy, Crosshair, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -18,6 +18,10 @@ export interface NoteMenuContext {
   copyFile?: () => void
   duplicate: () => void
   saveTemplate?: () => void
+  moveUp?: () => void
+  moveUpDisabled?: boolean
+  moveDown?: () => void
+  moveDownDisabled?: boolean
   move?: () => void
   remind?: () => void
   remove: () => void
@@ -27,7 +31,7 @@ export function buildNoteMenu(
   note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean },
   context: NoteMenuContext
 ) {
-  const groups: Array<Array<{ label: string; glyph: LucideIcon; run?: () => void; shortcut?: string; danger?: boolean }>> = [
+  const groups: Array<Array<{ label: string; glyph: LucideIcon; run?: () => void; shortcut?: string; danger?: boolean; disabled?: boolean }>> = [
     [
       { label: '打开', glyph: FileText, run: context.open },
       { label: '在新标签页打开', glyph: FileText, shortcut: shortcut('openInTab'), run: context.openInTab },
@@ -47,6 +51,8 @@ export function buildNoteMenu(
       { label: '存为模板', glyph: BookmarkPlus, run: context.saveTemplate }
     ],
     [
+      { label: '上移', glyph: ArrowUp, run: context.moveUp, disabled: context.moveUpDisabled },
+      { label: '下移', glyph: ArrowDown, run: context.moveDown, disabled: context.moveDownDisabled },
       { label: '移动到…', glyph: Folder, run: context.move },
       { label: '设提醒…', glyph: BellPlus, run: context.remind }
     ],
@@ -65,8 +71,8 @@ export function NoteMenuItems({
   return buildNoteMenu(note, context).map((group, index) => (
     <div key={group[0].label} role="group">
       {index > 0 && <MenuSeparator />}
-      {group.map(({ label, glyph, shortcut: keys, run, danger }) => (
-        <MenuItem key={label} label={label} icon={<Icon as={glyph} size="sm" />} shortcut={keys} danger={danger} onSelect={run!} />
+      {group.map(({ label, glyph, shortcut: keys, run, danger, disabled }) => (
+        <MenuItem key={label} label={label} icon={<Icon as={glyph} size="sm" />} shortcut={keys} danger={danger} disabled={disabled} onSelect={run!} />
       ))}
     </div>
   ))

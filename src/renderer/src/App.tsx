@@ -98,6 +98,7 @@ import { useSyncStatus } from './hooks/useSyncStatus'
 import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
 import { buildFolderHierarchy } from './utils/folders'
+import { buildSortedFolderOrderGroups } from './utils/treeNav'
 import { formatShortcut, LaunchLoadingOverlay, LazyPresence, MenuItem, Popover, SearchField, useConfirm, useToast } from './ui'
 
 // Lazy-load secondary screens & modals so initial startup bundle stays lean
@@ -631,6 +632,8 @@ export default function App() {
   notesRef.current = notes
   const foldersRef = useRef(folders)
   foldersRef.current = folders
+  const sortByRef = useRef(sortBy)
+  sortByRef.current = sortBy
   const selectionRef = useRef(selection)
   selectionRef.current = selection
   const platformRef = useRef(appConfig?.platform)
@@ -1447,6 +1450,53 @@ export default function App() {
       }
     },
     [isDescendantFolder, refreshMetadata, showUndo, toast]
+  )
+  const handleReorderFolders = useCallback(
+    async (orderedIds: string[]) => {
+      if (orderedIds.length < 2) return
+      try {
+        await window.api.reorderFolders(orderedIds)
+        await refreshMetadata()
+      } catch (error) {
+        toast({ kind: 'error', message: `调整文件夹顺序失败：${error instanceof Error ? error.message : String(error)}` })
+      }
+    },
+    [refreshMetadata, toast]
+  )
+  const handleSortFoldersByName = useCallback(async () => {
+    const groups = buildSortedFolderOrderGroups(foldersRef.current)
+    if (groups.length === 0) return
+    try {
+      for (const group of groups) {
+        await window.api.reorderFolders(group.nextIds)
+      }
+      await refreshMetadata()
+      showUndo('文件夹已按名称排序', async () => {
+        for (const group of groups) {
+          await window.api.reorderFolders(group.prevIds)
+        }
+        await refreshMetadata()
+      })
+    } catch (error) {
+      toast({ kind: 'error', message: `文件夹排序失败：${error instanceof Error ? error.message : String(error)}` })
+    }
+  }, [refreshMetadata, showUndo, toast])
+  const handleReorderNotes = useCallback(
+    async (orderedIds: string[]) => {
+      if (orderedIds.length < 2) return
+      try {
+        await window.api.reorderNotes(orderedIds)
+        if (sortByRef.current !== 'manual') {
+          setSortBy('manual', 'asc')
+          toast({ kind: 'info', message: '已切换为手动排序（可在排序菜单切回）' })
+        } else {
+          await refreshNotesList()
+        }
+      } catch (error) {
+        toast({ kind: 'error', message: `调整笔记顺序失败：${error instanceof Error ? error.message : String(error)}` })
+      }
+    },
+    [refreshNotesList, setSortBy, toast]
   )
   const handleRenameNoteFromSidebar = useCallback(
     async (noteId: string, newTitle: string) => {
@@ -2941,7 +2991,17 @@ export default function App() {
     const unsubReload = window.api.onVaultReloaded((payload) => {
       clearWikiPreviewCache()
       void refreshVaultLists()
-      void handleVaultReloaded(payload)
+      if (
+        !(
+          payload &&
+          payload.changedNoteIds.length === 0 &&
+          !payload.foldersChanged &&
+          !payload.tagsChanged &&
+          payload.noteOrderChanged
+        )
+      ) {
+        void handleVaultReloaded(payload)
+      }
       if (payload?.conflictCount && payload.conflictCount > 0) {
         toast({
           kind: 'info',
@@ -2953,6 +3013,7 @@ export default function App() {
         payload &&
         (payload.changedNoteIds.length > 0 ||
           payload.foldersChanged ||
+          payload.noteOrderChanged ||
           payload.tagsChanged ||
           payload.remindersChanged) &&
         !payload.localSource
@@ -3963,6 +4024,9 @@ export default function App() {
           onFilterTextChange={setFilterText}
           onCommitFilterNow={commitFilterNow}
           onSortByChange={setSortBy}
+          onReorderNotes={handleReorderNotes}
+          onReorderFolders={handleReorderFolders}
+          onSortFoldersByName={handleSortFoldersByName}
           onSelectNote={handleSelectListNote}
           onFocusEditor={handleFocusEditor}
           onCreateNote={handleCreateNoteCb}

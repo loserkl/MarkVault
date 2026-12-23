@@ -61,8 +61,13 @@ export function assertSchemaVersionCompatible(
 
 function ensureV1BaselineColumns(db: Database.Database): void {
   const noteCols = db.prepare(`PRAGMA table_info(notes)`).all() as Array<{ name: string }>
-  if (noteCols.length > 0 && !noteCols.some((c) => c.name === 'is_locked')) {
-    db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
+  if (noteCols.length > 0) {
+    if (!noteCols.some((c) => c.name === 'is_locked')) {
+      db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
+    }
+    if (!noteCols.some((c) => c.name === 'sort_order')) {
+      db.exec(`ALTER TABLE notes ADD COLUMN sort_order INTEGER NULL`)
+    }
   }
 
   const remCols = new Set(
@@ -163,6 +168,7 @@ CREATE TABLE IF NOT EXISTS notes (
   is_pinned INTEGER NOT NULL DEFAULT 0,
   is_favorite INTEGER NOT NULL DEFAULT 0,
   is_locked INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NULL,
   is_conflict_copy INTEGER NOT NULL DEFAULT 0,
   conflict_source_id TEXT NULL,
   is_deleted INTEGER NOT NULL DEFAULT 0,

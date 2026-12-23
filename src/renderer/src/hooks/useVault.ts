@@ -49,11 +49,28 @@ export function resolveTargetFolderId(
   return null
 }
 
-export type NoteSortBy = 'updated_at' | 'created_at' | 'title'
+export type NoteSortBy = 'manual' | 'updated_at' | 'created_at' | 'title'
 export type NoteSortDir = 'asc' | 'desc'
 
 export function defaultSortDirFor(sortBy: NoteSortBy): NoteSortDir {
-  return sortBy === 'title' ? 'asc' : 'desc'
+  return sortBy === 'title' || sortBy === 'manual' ? 'asc' : 'desc'
+}
+
+export function readStoredNoteSort(): { sortBy: NoteSortBy; sortDir: NoteSortDir } {
+  try {
+    const rawBy = localStorage.getItem('mv:sortBy')
+    const rawDir = localStorage.getItem('mv:sortDir')
+    const sortBy: NoteSortBy =
+      rawBy === 'manual' || rawBy === 'updated_at' || rawBy === 'created_at' || rawBy === 'title'
+        ? rawBy
+        : 'updated_at'
+    if (sortBy === 'manual') return { sortBy: 'manual', sortDir: 'asc' }
+    const sortDir: NoteSortDir =
+      rawDir === 'asc' || rawDir === 'desc' ? rawDir : defaultSortDirFor(sortBy)
+    return { sortBy, sortDir }
+  } catch {
+    return { sortBy: 'updated_at', sortDir: 'desc' }
+  }
 }
 
 function compareNotes(
@@ -63,6 +80,13 @@ function compareNotes(
   sortDir: NoteSortDir
 ): number {
   if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1
+  if (sortBy === 'manual') {
+    const aHas = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder)
+    const bHas = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder)
+    if (aHas && bHas && a.sortOrder !== b.sortOrder) return a.sortOrder! - b.sortOrder!
+    if (aHas !== bHas) return aHas ? -1 : 1
+    return b.updatedAt - a.updatedAt
+  }
   const dir = sortDir === 'asc' ? 1 : -1
   if (sortBy === 'created_at') return (a.createdAt - b.createdAt) * dir
   if (sortBy === 'title') {
@@ -85,8 +109,8 @@ export function useVault(vaultPath: string | null) {
     selection: NavSelection
     filter: string
   }>({ key: '', selection: { type: 'tree' }, filter: '' })
-  const [sortBy, setSortByState] = useState<NoteSortBy>('updated_at')
-  const [sortDir, setSortDirState] = useState<NoteSortDir>('desc')
+  const [sortBy, setSortByState] = useState<NoteSortBy>(() => readStoredNoteSort().sortBy)
+  const [sortDir, setSortDirState] = useState<NoteSortDir>(() => readStoredNoteSort().sortDir)
 
   const listSeqRef = useRef(0)
   const metaSeqRef = useRef(0)
@@ -99,17 +123,54 @@ export function useVault(vaultPath: string | null) {
   const sortDirRef = useRef(sortDir)
   sortDirRef.current = sortDir
 
-  const setSortBy = useCallback((next: NoteSortBy) => {
+  const setSortBy = useCallback((next: NoteSortBy, explicitDir?: NoteSortDir) => {
+    if (next === 'manual') {
+      sortByRef.current = 'manual'
+      sortDirRef.current = 'asc'
+      setSortByState('manual')
+      setSortDirState('asc')
+      try {
+        localStorage.setItem('mv:sortBy', 'manual')
+        localStorage.setItem('mv:sortDir', 'asc')
+      } catch {
+        // ignore storage errors
+      }
+      return
+    }
+    if (explicitDir) {
+      sortByRef.current = next
+      sortDirRef.current = explicitDir
+      setSortByState(next)
+      setSortDirState(explicitDir)
+      try {
+        localStorage.setItem('mv:sortBy', next)
+        localStorage.setItem('mv:sortDir', explicitDir)
+      } catch {
+        // ignore storage errors
+      }
+      return
+    }
     if (next === sortByRef.current) {
       const toggled: NoteSortDir = sortDirRef.current === 'asc' ? 'desc' : 'asc'
+      sortDirRef.current = toggled
       setSortDirState(toggled)
-      localStorage.setItem('mv:sortDir', toggled)
+      try {
+        localStorage.setItem('mv:sortDir', toggled)
+      } catch {
+        // ignore storage errors
+      }
     } else {
       const nextDir = defaultSortDirFor(next)
+      sortByRef.current = next
+      sortDirRef.current = nextDir
       setSortByState(next)
       setSortDirState(nextDir)
-      localStorage.setItem('mv:sortBy', next)
-      localStorage.setItem('mv:sortDir', nextDir)
+      try {
+        localStorage.setItem('mv:sortBy', next)
+        localStorage.setItem('mv:sortDir', nextDir)
+      } catch {
+        // ignore storage errors
+      }
     }
   }, [])
 

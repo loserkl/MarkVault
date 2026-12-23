@@ -113,3 +113,57 @@ export function resolveTreeKeyAction(
   }
   return { type: 'none' }
 }
+
+export function getSiblingMoveBounds(
+  siblings: ReadonlyArray<{ id: string }>,
+  targetId: string
+): { canMoveUp: boolean; canMoveDown: boolean } | null {
+  const idx = siblings.findIndex((item) => item.id === targetId)
+  if (idx < 0) return null
+  return {
+    canMoveUp: idx > 0,
+    canMoveDown: idx < siblings.length - 1
+  }
+}
+
+export function computeSwappedSiblingIds(
+  siblings: ReadonlyArray<{ id: string }>,
+  targetId: string,
+  direction: 'up' | 'down'
+): string[] | null {
+  const idx = siblings.findIndex((item) => item.id === targetId)
+  if (idx < 0) return null
+  const nextIdx = direction === 'up' ? idx - 1 : idx + 1
+  if (nextIdx < 0 || nextIdx >= siblings.length) return null
+  const orderedIds = siblings.map((item) => item.id)
+  ;[orderedIds[idx], orderedIds[nextIdx]] = [orderedIds[nextIdx], orderedIds[idx]]
+  return orderedIds
+}
+
+export function buildSortedFolderOrderGroups<
+  F extends { id: string; parentId: string | null; name: string }
+>(
+  folders: readonly F[]
+): Array<{ parentId: string | null; prevIds: string[]; nextIds: string[] }> {
+  const idSet = new Set(folders.map((f) => f.id))
+  const byParent = new Map<string | null, F[]>()
+  for (const folder of folders) {
+    const pid = folder.parentId && idSet.has(folder.parentId) ? folder.parentId : null
+    const list = byParent.get(pid)
+    if (list) list.push(folder)
+    else byParent.set(pid, [folder])
+  }
+
+  const groups: Array<{ parentId: string | null; prevIds: string[]; nextIds: string[] }> = []
+  for (const [parentId, siblings] of byParent) {
+    if (siblings.length < 2) continue
+    const prevIds = siblings.map((f) => f.id)
+    const nextIds = [...siblings]
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' }))
+      .map((f) => f.id)
+    if (prevIds.some((id, index) => id !== nextIds[index])) {
+      groups.push({ parentId, prevIds, nextIds })
+    }
+  }
+  return groups
+}

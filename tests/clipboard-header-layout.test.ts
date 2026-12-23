@@ -34,5 +34,20 @@ describe('Batch 1B: Plugin header container queries & Clipboard 340px narrow lay
     expect(clipSrc).toContain("triggerPageGuide('plugin.builtin.clipboard-history')")
     expect(pageGuideSrc).toContain('export function triggerPageGuide(')
   })
+
+  it('defaults cursor focus into the search input on open, warm reveal, view toggle, and OS focus arrival', () => {
+    const clipSrc = read('components/workbench/ClipboardHistoryTool.tsx')
+    const mainSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/index.ts'), 'utf8')
+    const uiIndex = read('ui/index.ts')
+
+    expect(uiIndex).toContain('isPageGuideTourOpen')
+    expect(clipSrc).toContain('pendingRevealFocusRef')
+    expect(clipSrc).toContain('focusSearchInput')
+    expect(clipSrc).toContain('[isWindowVisible, revealSeq, viewStyle, focusSearchInput]')
+    expect(clipSrc).toContain("window.addEventListener('focus', handleWindowFocus)")
+    expect(mainSrc).toContain('entry.win.webContents.focus()')
+    expect(mainSrc).toContain("entry.pluginId === 'builtin.clipboard-history' &&")
+    expect(mainSrc).toContain('!entry.win.isFocused()')
+  })
 })
 

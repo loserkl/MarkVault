@@ -180,6 +180,7 @@ interface NoteSummaryRow {
   is_pinned: number
   is_favorite: number
   is_locked: number
+  sort_order: number | null
   is_conflict_copy: number
   conflict_source_id: string | null
   is_deleted: number
@@ -197,7 +198,7 @@ interface NoteRow extends NoteSummaryRow {
 
 const NOTE_SUMMARY_COLUMNS = `
   n.id, n.folder_id, n.title, n.summary, n.word_count,
-  n.is_pinned, n.is_favorite, n.is_locked, n.is_conflict_copy, n.conflict_source_id,
+  n.is_pinned, n.is_favorite, n.is_locked, n.sort_order, n.is_conflict_copy, n.conflict_source_id,
   n.is_deleted, n.deleted_at, n.created_at, n.updated_at, n.updated_by
 `
 
@@ -891,6 +892,7 @@ flowchart LR
 
   private getEntityChangeSnapshot(): {
     notes: Map<string, string>
+    noteOrders: Map<string, string>
     folders: Map<string, string>
     tags: Map<string, string>
     tagSearchTokens: Map<string, string>
@@ -898,6 +900,13 @@ flowchart LR
     reminders: Map<string, string>
   } {
     const notes = this.getNoteFingerprints()
+    const noteOrders = new Map<string, string>()
+    for (const r of this.db.prepare(`SELECT id, sort_order FROM notes`).all() as Array<{
+      id: string
+      sort_order: number | null
+    }>) {
+      noteOrders.set(r.id, r.sort_order == null ? '' : String(r.sort_order))
+    }
     const folders = new Map<string, string>()
     for (const r of this.db
       .prepare(`SELECT id, name, parent_id, sort_order, is_deleted, updated_at FROM folders`)
@@ -962,7 +971,7 @@ flowchart LR
       )
     }
 
-    return { notes, folders, tags, tagSearchTokens, noteTags, reminders }
+    return { notes, noteOrders, folders, tags, tagSearchTokens, noteTags, reminders }
   }
 
   private mapsDiffer(a: Map<string, string>, b: Map<string, string>): boolean {
@@ -1051,6 +1060,7 @@ flowchart LR
     changedNoteIds: string[]
     rollbackPath: string | null
     foldersChanged: boolean
+    noteOrderChanged: boolean
     tagsChanged: boolean
     remindersChanged: boolean
     hasAnyChange: boolean
@@ -1176,6 +1186,7 @@ flowchart LR
       }
 
       const foldersChanged = this.mapsDiffer(beforeSnap.folders, afterSnap.folders)
+      const noteOrderChanged = this.mapsDiffer(beforeSnap.noteOrders, afterSnap.noteOrders)
       const remindersChanged = this.mapsDiffer(beforeSnap.reminders, afterSnap.reminders)
       let tagsChanged = this.mapsDiffer(beforeSnap.tags, afterSnap.tags)
 
@@ -1203,7 +1214,7 @@ flowchart LR
 
       const changedNoteIds = Array.from(changedNoteIdSet)
       const hasAnyChange =
-        changedNoteIds.length > 0 || foldersChanged || tagsChanged || remindersChanged
+        changedNoteIds.length > 0 || foldersChanged || noteOrderChanged || tagsChanged || remindersChanged
 
       const runFullFtsRebuildSafe = (): void => {
         try {
@@ -1247,6 +1258,7 @@ flowchart LR
         changedNoteIds,
         rollbackPath,
         foldersChanged,
+        noteOrderChanged,
         tagsChanged,
         remindersChanged,
         hasAnyChange
@@ -1673,6 +1685,35 @@ flowchart LR
     }
   }
 
+  public reorderFolders(orderedIds: string[]): number {
+    const uniqueIds: string[] = []
+    const seen = new Set<string>()
+    for (const raw of orderedIds) {
+      if (typeof raw !== 'string') continue
+      const id = raw.trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      uniqueIds.push(id)
+    }
+    if (uniqueIds.length === 0) return 0
+
+    // updated_at/updated_by resolve business edits (rename/move/delete);
+    // reordering must never advance those clocks.
+    const updateStmt = this.db.prepare(
+      `UPDATE folders SET sort_order = ?
+       WHERE id = ? AND is_deleted = 0 AND sort_order IS NOT ?`
+    )
+    return this.db.transaction(() => {
+      let changed = 0
+      for (let i = 0; i < uniqueIds.length; i++) {
+        const nextOrder = (i + 1) * 10
+        changed += updateStmt.run(nextOrder, uniqueIds[i], nextOrder).changes
+      }
+      if (changed > 0) this.bumpDataVersion()
+      return changed
+    })()
+  }
+
   public folderHasLockedNotes(id: string): boolean {
     return this.prep(
       `WITH RECURSIVE descendant_folders(id) AS (
@@ -1800,6 +1841,10 @@ flowchart LR
       isPinned: Boolean(row.is_pinned),
       isFavorite: Boolean(row.is_favorite),
       isLocked,
+      sortOrder:
+        typeof row.sort_order === 'number' && Number.isFinite(row.sort_order)
+          ? row.sort_order
+          : null,
       isConflictCopy: Boolean(row.is_conflict_copy),
       conflictSourceId: row.conflict_source_id,
       isDeleted: Boolean(row.is_deleted),
@@ -1962,14 +2007,18 @@ flowchart LR
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    const sortCol =
-      filter.sortBy === 'created_at'
-        ? 'n.created_at'
-        : filter.sortBy === 'title'
-          ? 'n.title COLLATE NOCASE'
-          : 'n.updated_at'
     const sortDir = filter.sortDir === 'asc' ? 'ASC' : 'DESC'
     const pinnedOrder = filter.prioritizePinned === false ? '' : 'n.is_pinned DESC, '
+    const orderByClause =
+      filter.sortBy === 'manual'
+        ? `${pinnedOrder}CASE WHEN n.sort_order IS NULL THEN 1 ELSE 0 END ASC, n.sort_order ASC, n.updated_at DESC`
+        : `${pinnedOrder}${
+            filter.sortBy === 'created_at'
+              ? 'n.created_at'
+              : filter.sortBy === 'title'
+                ? 'n.title COLLATE NOCASE'
+                : 'n.updated_at'
+          } ${sortDir}`
     const limit = Number.isInteger(filter.limit) && filter.limit! > 0 ? filter.limit : undefined
     if (limit !== undefined) params.push(limit)
 
@@ -1977,7 +2026,7 @@ flowchart LR
       .prepare(
         `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
          ${whereClause}
-         ORDER BY ${pinnedOrder}${sortCol} ${sortDir}${limit === undefined ? '' : ' LIMIT ?'}`
+         ORDER BY ${orderByClause}${limit === undefined ? '' : ' LIMIT ?'}`
       )
       .all(...params) as NoteSummaryRow[]
 
@@ -2450,6 +2499,10 @@ flowchart LR
       isPinned: Boolean(isPinned),
       isFavorite: Boolean(isFavorite),
       isLocked: Boolean(isLocked),
+      sortOrder:
+        typeof existing.sort_order === 'number' && Number.isFinite(existing.sort_order)
+          ? existing.sort_order
+          : null,
       isConflictCopy: Boolean(existing.is_conflict_copy),
       conflictSourceId: existing.conflict_source_id,
       isDeleted: Boolean(existing.is_deleted),
@@ -2468,6 +2521,34 @@ flowchart LR
         : { status: 'ok', note: updated }
     }
     return updated
+  }
+
+  public reorderNotes(orderedIds: string[]): number {
+    const uniqueIds: string[] = []
+    const seen = new Set<string>()
+    for (const raw of orderedIds) {
+      if (typeof raw !== 'string') continue
+      const id = raw.trim()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      uniqueIds.push(id)
+    }
+    if (uniqueIds.length === 0) return 0
+
+    // Never touch updated_at, updated_by, revision, or FTS on pure ordering edits.
+    const updateStmt = this.db.prepare(
+      `UPDATE notes SET sort_order = ?
+       WHERE id = ? AND is_deleted = 0 AND sort_order IS NOT ?`
+    )
+    return this.db.transaction(() => {
+      let changed = 0
+      for (let i = 0; i < uniqueIds.length; i++) {
+        const nextOrder = (i + 1) * 10
+        changed += updateStmt.run(nextOrder, uniqueIds[i], nextOrder).changes
+      }
+      if (changed > 0) this.bumpDataVersion()
+      return changed
+    })()
   }
 
   public softDeleteNote(id: string): void {
