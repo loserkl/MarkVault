@@ -352,6 +352,9 @@ let widgetRevealed = false
 let alertWindow: BrowserWindow | null = null
 let orbWindow: BrowserWindow | null = null
 let orbMenuWindow: BrowserWindow | null = null
+let orbMenuReady = false
+let orbMenuPendingShow = false
+let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let orbMenuOpenedAt = 0
 let orbMenuClosedByBlurAt = 0
 let orbTucked = false
@@ -4184,15 +4187,29 @@ function repositionFloatingOrb(): void {
   }
 }
 
-function closeOrbMenuWindow(options?: { fromBlur?: boolean; scheduleTuck?: boolean }): void {
+function closeOrbMenuWindow(options?: {
+  fromBlur?: boolean
+  scheduleTuck?: boolean
+  destroy?: boolean
+}): void {
   if (options?.fromBlur) {
     orbMenuClosedByBlurAt = Date.now()
   }
-  const menuWin = orbMenuWindow
-  orbMenuWindow = null
   orbMenuOpen = false
-  if (menuWin && !menuWin.isDestroyed()) {
-    menuWin.destroy()
+  orbMenuPendingShow = false
+  const menuWin = orbMenuWindow
+  if (options?.destroy) {
+    if (orbMenuPrewarmTimer) {
+      clearTimeout(orbMenuPrewarmTimer)
+      orbMenuPrewarmTimer = null
+    }
+    orbMenuWindow = null
+    orbMenuReady = false
+    if (menuWin && !menuWin.isDestroyed()) {
+      menuWin.destroy()
+    }
+  } else if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) {
+    menuWin.hide()
   }
   if (options?.scheduleTuck !== false) {
     scheduleOrbTuck(600)
@@ -4200,7 +4217,7 @@ function closeOrbMenuWindow(options?: { fromBlur?: boolean; scheduleTuck?: boole
 }
 
 function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
-  closeOrbMenuWindow({ scheduleTuck: false })
+  closeOrbMenuWindow({ scheduleTuck: false, destroy: true })
   clearOrbTimers()
   if (orbTickTimer) {
     clearInterval(orbTickTimer)
@@ -4323,6 +4340,13 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     if (nextPrefs.autoDockEdge && nextPrefs.dockEdge !== 'none') {
       scheduleOrbTuck(1_400)
     }
+    if (orbMenuPrewarmTimer) clearTimeout(orbMenuPrewarmTimer)
+    orbMenuPrewarmTimer = setTimeout(() => {
+      orbMenuPrewarmTimer = null
+      if (orbWindow && !orbWindow.isDestroyed()) {
+        ensureOrbMenuWindow()
+      }
+    }, 500)
   })
   win.on('closed', () => {
     if (orbWindow === win) {
@@ -4491,20 +4515,10 @@ function runOrbMenuAction(action: OrbMenuAction): void {
   }
 }
 
-function toggleOrbPluginMenu(): void {
+function revealOrbMenuWindow(): void {
   const win = orbWindow
-  if (!win || win.isDestroyed()) return
-  if (orbMenuWindow && !orbMenuWindow.isDestroyed()) {
-    closeOrbMenuWindow()
-    return
-  }
-  if (Date.now() - orbMenuClosedByBlurAt < 250) {
-    return
-  }
-  untuckOrbNow()
-  orbMenuOpen = true
-  orbMenuOpenedAt = Date.now()
-  const isMac = process.platform === 'darwin'
+  const menuWin = orbMenuWindow
+  if (!win || win.isDestroyed() || !menuWin || menuWin.isDestroyed()) return
   const prefs = configStore.getFloatingOrbPrefs()
   const ob = win.getBounds()
   const display = getOrbDisplayForBounds(ob)
@@ -4514,7 +4528,30 @@ function toggleOrbPluginMenu(): void {
     display.workArea,
     prefs.size
   )
+  menuWin.setBounds({ x: pos.x, y: pos.y, width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT }, false)
+  orbMenuOpen = true
+  orbMenuPendingShow = false
+  orbMenuOpenedAt = Date.now()
+  menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
+  menuWin.show()
+  menuWin.focus()
+}
 
+function ensureOrbMenuWindow(): BrowserWindow | null {
+  if (orbMenuWindow && !orbMenuWindow.isDestroyed()) return orbMenuWindow
+  const orbWin = orbWindow
+  const isMac = process.platform === 'darwin'
+  const prefs = configStore.getFloatingOrbPrefs()
+  const ob = orbWin && !orbWin.isDestroyed() ? orbWin.getBounds() : { x: 0, y: 0, width: 64, height: 64 }
+  const display = getOrbDisplayForBounds(ob)
+  const pos = placeOrbMenuBesideOrb(
+    ob,
+    { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
+    display.workArea,
+    prefs.size
+  )
+
+  orbMenuReady = false
   const menuWin = new BrowserWindow({
     x: pos.x,
     y: pos.y,
@@ -4532,7 +4569,7 @@ function toggleOrbPluginMenu(): void {
     focusable: true,
     skipTaskbar: true,
     alwaysOnTop: true,
-    title: 'MarkVault 插件工作台',
+    title: 'MarkVault 快捷工作台',
     backgroundColor: '#00000000',
     ...(isMac ? { type: 'panel' as const } : {}),
     webPreferences: {
@@ -4540,15 +4577,16 @@ function toggleOrbPluginMenu(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      backgroundThrottling: false
     }
   })
 
   if (!isMac) {
     menuWin.setMenu(null)
-    menuWin.setAlwaysOnTop(true, 'pop-up-menu')
-  } else {
-    menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+  }
+  menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+  if (isMac) {
     menuWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   }
 
@@ -4558,21 +4596,26 @@ function toggleOrbPluginMenu(): void {
   menuWin.webContents.on('will-redirect', (event) => event.preventDefault())
   menuWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   menuWin.webContents.on('render-process-gone', () => {
-    if (orbMenuWindow === menuWin) closeOrbMenuWindow()
+    if (orbMenuWindow === menuWin) closeOrbMenuWindow({ destroy: true })
   })
   menuWin.on('blur', () => {
-    if (orbMenuWindow !== menuWin) return
+    if (orbMenuWindow !== menuWin || !menuWin.isVisible()) return
     if (Date.now() - orbMenuOpenedAt < 200) return
     closeOrbMenuWindow({ fromBlur: true })
   })
   menuWin.once('ready-to-show', () => {
     if (orbMenuWindow !== menuWin || menuWin.isDestroyed()) return
-    menuWin.show()
-    menuWin.focus()
+    orbMenuReady = true
+    menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
+    if (orbMenuPendingShow) {
+      revealOrbMenuWindow()
+    }
   })
   menuWin.on('closed', () => {
     if (orbMenuWindow === menuWin) {
       orbMenuWindow = null
+      orbMenuReady = false
+      orbMenuPendingShow = false
       orbMenuOpen = false
       scheduleOrbTuck(600)
     }
@@ -4584,8 +4627,28 @@ function toggleOrbPluginMenu(): void {
   void menuWin.loadURL(entry.href).catch((error) => {
     if (menuWin.isDestroyed()) return
     console.error('[MarkVault orb-menu load]', error)
-    closeOrbMenuWindow()
+    closeOrbMenuWindow({ destroy: true })
   })
+  return menuWin
+}
+
+function toggleOrbPluginMenu(): void {
+  const win = orbWindow
+  if (!win || win.isDestroyed()) return
+  if (orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible()) {
+    closeOrbMenuWindow()
+    return
+  }
+  if (Date.now() - orbMenuClosedByBlurAt < 250) {
+    return
+  }
+  untuckOrbNow()
+  ensureOrbMenuWindow()
+  if (orbMenuReady) {
+    revealOrbMenuWindow()
+  } else {
+    orbMenuPendingShow = true
+  }
 }
 
 function showOrbContextMenu(): void {

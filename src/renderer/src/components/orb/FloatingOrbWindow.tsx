@@ -13,7 +13,7 @@ import {
 } from '@shared/floatingOrb'
 
 const DRAG_THRESHOLD_PX = 4
-const DOUBLE_CLICK_DELAY_MS = 220
+const DOUBLE_CLICK_DELAY_MS = 160
 
 function formatCountdown(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds))

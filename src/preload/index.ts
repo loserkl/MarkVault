@@ -702,6 +702,11 @@ export const api = {
   orbMenuAction: (action: OrbMenuAction): Promise<void> =>
     ipcRenderer.invoke('orb:menu-action', action),
   closeOrbMenu: (): Promise<void> => ipcRenderer.invoke('orb:close-menu'),
+  onOrbMenuData: (callback: (data: OrbMenuData) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, data: OrbMenuData) => callback(data)
+    ipcRenderer.on('orb:menu-data', handler)
+    return () => ipcRenderer.removeListener('orb:menu-data', handler)
+  },
   onOrbStatusChanged: (callback: (status: FloatingOrbStatus) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, status: FloatingOrbStatus) => callback(status)
     ipcRenderer.on('orb:status-changed', handler)

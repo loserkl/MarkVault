@@ -22,7 +22,7 @@ import type { FloatingOrbStatus, OrbMenuAction, OrbMenuPluginItem } from '@share
 import { PluginIcon } from '../PluginIcon'
 import { CloseButton, IconButton, SearchField } from '../../ui'
 
-const GRID_COLUMNS = 4
+const GRID_COLUMNS = 5
 
 type CoreGridItem = {
   kind: 'core'
@@ -50,28 +50,42 @@ export function OrbPluginMenuWindow() {
   const [activeIndex, setActiveIndex] = useState(0)
 
   const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const tileRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const applySnapshot = useCallback(
+    (data: { plugins: OrbMenuPluginItem[]; status: FloatingOrbStatus }, resetView: boolean) => {
+      setPlugins(data.plugins)
+      setStatus(data.status)
+      setLoaded(true)
+      if (resetView) {
+        setQuery('')
+        setActiveIndex(0)
+        if (listRef.current) listRef.current.scrollTop = 0
+        window.requestAnimationFrame(() => searchRef.current?.focus())
+      }
+    },
+    []
+  )
 
   const refreshData = useCallback(() => {
     window.api
       .getOrbMenuData()
-      .then((data) => {
-        setPlugins(data.plugins)
-        setStatus(data.status)
-        setLoaded(true)
-      })
+      .then((data) => applySnapshot(data, false))
       .catch(() => {
         setLoaded(true)
       })
-  }, [])
+  }, [applySnapshot])
 
   useEffect(() => {
     refreshData()
     const unsubStatus = window.api.onOrbStatusChanged((next) => {
       setStatus(next)
     })
+    const unsubData = window.api.onOrbMenuData((data) => {
+      applySnapshot(data, true)
+    })
     const onFocus = () => {
-      refreshData()
       searchRef.current?.focus()
     }
     window.addEventListener('focus', onFocus)
@@ -80,8 +94,9 @@ export function OrbPluginMenuWindow() {
       window.cancelAnimationFrame(raf)
       window.removeEventListener('focus', onFocus)
       unsubStatus()
+      unsubData()
     }
-  }, [refreshData])
+  }, [applySnapshot, refreshData])
 
   const dueCount = status?.dueCount ?? 0
   const pendingCount = status?.pendingCount ?? 0
@@ -233,13 +248,13 @@ export function OrbPluginMenuWindow() {
     >
       <div className="mv-orb-menu-card h-full w-full rounded-xl border border-separator-strong/90 bg-elevated/95 flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="h-[38px] px-3 flex items-center justify-between gap-2 border-b border-separator/80 bg-chrome/70 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        <header className="h-[34px] px-2.5 flex items-center justify-between gap-2 border-b border-separator/80 bg-chrome/70 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <img
               src={owlOrbUrl}
               alt=""
               draggable={false}
-              className="w-5 h-5 rounded-full object-cover border border-separator shrink-0"
+              className="w-4 h-4 rounded-full object-cover border border-separator shrink-0"
             />
             <span className="text-footnote font-semibold text-primary truncate">快捷工作台</span>
             <span
@@ -262,7 +277,7 @@ export function OrbPluginMenuWindow() {
         </header>
 
         {/* Search */}
-        <div className="px-2.5 pt-2 pb-1.5 shrink-0">
+        <div className="px-2.5 pt-1.5 pb-1 shrink-0">
           <SearchField
             ref={searchRef}
             controlSize="sm"
@@ -276,7 +291,8 @@ export function OrbPluginMenuWindow() {
 
         {/* Scrollable Square Tile Grid */}
         <div
-          className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 pt-1 pb-2.5"
+          ref={listRef}
+          className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 pt-1 pb-2"
           role="listbox"
           aria-label="快捷入口与已启用插件列表"
         >
@@ -290,7 +306,7 @@ export function OrbPluginMenuWindow() {
               <span className="text-caption text-secondary">未找到匹配的入口或插件</span>
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-5 gap-1.5">
               {gridItems.map((entry, idx) => {
                 const isActive = idx === activeIndex
                 if (entry.kind === 'core') {
@@ -309,7 +325,7 @@ export function OrbPluginMenuWindow() {
                       title={`${entry.name}\n${entry.description}`}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => handleActivateItem(entry)}
-                      className={`group relative aspect-square w-full min-w-0 p-1.5 rounded-lg border flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                      className={`group relative aspect-square w-full min-w-0 p-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
                         isActive
                           ? 'bg-accent-soft/60 border-accent/40'
                           : 'bg-window/90 border-separator-strong/80 hover:bg-subtle/90 hover:border-separator-strong'
@@ -318,14 +334,14 @@ export function OrbPluginMenuWindow() {
                       {isReminders && badgeCount > 0 && (
                         <span
                           aria-label={`${badgeCount} 项提醒已到期`}
-                          className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums"
+                          className="absolute top-0.5 right-0.5 min-w-[14px] h-3.5 px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums"
                         >
                           {badgeCount > 99 ? '99+' : badgeCount}
                         </span>
                       )}
                       <span
                         aria-hidden="true"
-                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
+                        className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
                           isReminders
                             ? badgeCount > 0
                               ? 'bg-danger-soft text-danger border border-danger/20'
@@ -334,9 +350,9 @@ export function OrbPluginMenuWindow() {
                         }`}
                       >
                         {isReminders ? (
-                          <Bell className="w-4 h-4" strokeWidth={1.75} />
+                          <Bell className="w-3.5 h-3.5" strokeWidth={1.75} />
                         ) : (
-                          <BookOpen className="w-4 h-4" strokeWidth={1.75} />
+                          <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
                         )}
                       </span>
                       <span className="text-micro font-semibold text-primary leading-tight line-clamp-2 w-full break-words">
@@ -364,7 +380,7 @@ export function OrbPluginMenuWindow() {
                     }
                     onMouseEnter={() => setActiveIndex(idx)}
                     onClick={() => handleActivateItem(entry)}
-                    className={`group relative aspect-square w-full min-w-0 p-1.5 rounded-lg border flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                    className={`group relative aspect-square w-full min-w-0 p-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
                       isActive
                         ? 'bg-accent-soft/60 border-accent/40'
                         : 'bg-window/80 border-separator/80 hover:bg-subtle/90 hover:border-separator-strong'
@@ -373,16 +389,16 @@ export function OrbPluginMenuWindow() {
                     {item.pinned && (
                       <Pin
                         aria-hidden="true"
-                        className="absolute top-1 right-1 w-2.5 h-2.5 text-tertiary/80"
+                        className="absolute top-0.5 right-0.5 w-2 h-2 text-tertiary/80"
                         strokeWidth={1.75}
                       />
                     )}
                     <span
                       aria-hidden="true"
                       data-category={item.category}
-                      className="mv-orb-plugin-icon w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105"
+                      className="mv-orb-plugin-icon w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105"
                     >
-                      <PluginIcon icon={item.icon} className="w-4 h-4" colored={false} />
+                      <PluginIcon icon={item.icon} className="w-3.5 h-3.5" colored={false} />
                     </span>
                     <span className="text-micro font-medium text-primary leading-tight line-clamp-2 w-full break-words">
                       {item.name}
@@ -395,7 +411,7 @@ export function OrbPluginMenuWindow() {
         </div>
 
         {/* Compact Utility Bar */}
-        <footer className="h-[40px] px-2 flex items-center justify-between gap-1 border-t border-separator/80 bg-chrome/70 shrink-0">
+        <footer className="h-[36px] px-2 flex items-center justify-between gap-1 border-t border-separator/80 bg-chrome/70 shrink-0">
           <div className="flex items-center gap-0.5">
             <IconButton
               size="sm"
