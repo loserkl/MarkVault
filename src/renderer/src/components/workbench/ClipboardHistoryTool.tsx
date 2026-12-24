@@ -1086,7 +1086,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             key={mode}
             active={filterMode === mode}
             count={cnt}
-            className="h-[26px] px-2 text-[11.5px]"
+            className="h-[26px] px-2 text-micro"
             onMouseDown={(e) => {
               if (e.button === 0) e.preventDefault()
             }}
@@ -1183,8 +1183,8 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   <div
                     className={`text-primary line-clamp-3 whitespace-pre-wrap ${
                       smartKind === 'code' || smartKind === 'json' || smartKind === 'color'
-                        ? 'text-[11.5px] font-mono leading-[1.5] break-all'
-                        : 'text-[12.5px] leading-[1.48] tracking-[-0.005em] break-words'
+                        ? 'text-micro font-mono leading-[1.5] break-all'
+                        : 'text-caption leading-[1.48] tracking-[-0.005em] break-words'
                     }`}
                   >
                     {item.kind === 'image'
@@ -1193,7 +1193,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   </div>
                   {item.kind === 'file' && item.filePaths && (
                     <p
-                      className="truncate text-[11px] leading-snug text-tertiary"
+                      className="truncate text-micro leading-snug text-tertiary"
                       title={item.filePaths.join('\n')}
                     >
                       {item.filePaths.length} 项 · {formatClipFileDir(item.filePaths[0])}
@@ -1259,7 +1259,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 </div>
               </div>
 
-              {!queue && <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/92 backdrop-blur-sm p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
+              {!queue && <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/95 backdrop-blur-sm p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
                 <IconButton
                   size="xs"
                   label="仅复制（保持窗口打开）"
