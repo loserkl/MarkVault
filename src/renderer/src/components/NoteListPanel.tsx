@@ -1316,16 +1316,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             )}
             {!isTrashView && (
               <div className="mv-list-tree-actions">
-                <button
+                <Button
                   type="button"
+                  variant="plain"
+                  size="xs"
+                  icon={<ArrowUpDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />}
                   aria-label={sortAriaLabel}
                   aria-haspopup="menu"
                   aria-expanded={Boolean(sortMenuAnchor)}
                   title={sortAriaLabel}
                   onClick={(e) => setSortMenuAnchor((prev) => (prev ? null : e.currentTarget))}
-                  className="mv-keyboard-focus inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors max-w-[140px] cursor-pointer"
+                  className="mv-keyboard-focus px-1.5 rounded-md transition-colors max-w-[140px] min-w-0 cursor-pointer"
                 >
-                  <ArrowUpDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   <span className="truncate">{sortLabel}</span>
                   {sortBy === 'manual' ? (
                     <ChevronDown className="w-3 h-3 shrink-0 opacity-70" strokeWidth={1.75} />
@@ -1334,7 +1336,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   ) : (
                     <ArrowDown className="w-3 h-3 shrink-0 opacity-75" strokeWidth={1.75} />
                   )}
-                </button>
+                </Button>
                 {isTreeView && (
                   <div className="flex items-center gap-1">
                     <IconButton size="xs" label="定位当前笔记" disabled={!selectedNoteId} onClick={locateActiveNote}><Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
