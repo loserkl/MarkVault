@@ -373,7 +373,10 @@ let orbMenuReady = false
 let orbMenuPendingShow = false
 let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let orbMenuResizing = false
+let orbMenuDragging = false
 let orbMenuPickingApp = false
+let orbMenuDragOffset = { x: 0, y: 0 }
+let orbMenuDragTimer: ReturnType<typeof setInterval> | null = null
 let orbMenuResizeTimer: ReturnType<typeof setInterval> | null = null
 let orbMenuResizeState: {
   edge: OrbMenuResizeEdge
@@ -4214,6 +4217,14 @@ function repositionFloatingOrb(): void {
   }
 }
 
+function stopOrbMenuDragLoop(): void {
+  if (orbMenuDragTimer) {
+    clearInterval(orbMenuDragTimer)
+    orbMenuDragTimer = null
+  }
+  orbMenuDragging = false
+}
+
 function stopOrbMenuResizeLoop(): void {
   if (orbMenuResizeTimer) {
     clearInterval(orbMenuResizeTimer)
@@ -4342,6 +4353,7 @@ function closeOrbMenuWindow(options?: {
   destroy?: boolean
 }): void {
   stopOrbMenuResizeLoop()
+  stopOrbMenuDragLoop()
   if (options?.fromBlur) {
     orbMenuClosedByBlurAt = Date.now()
   }
@@ -4589,6 +4601,14 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
     ...item,
     iconDataUrl: getCachedAppIconDataUrl(item.path)
   }))
+  const defaultKeys = [
+    ...orderedPlugins.map((p) => `plugin:${p.manifest.id}`),
+    ...externalApps.map((a) => `app:${a.id}`)
+  ]
+  const validSet = new Set(defaultKeys)
+  const savedOrder = configStore.getOrbMenuOrder().filter((k) => validSet.has(k))
+  const seenKeys = new Set(savedOrder)
+  const itemOrder = [...savedOrder, ...defaultKeys.filter((k) => !seenKeys.has(k))]
   return {
     plugins: orderedPlugins.map((p) => ({
       id: p.manifest.id,
@@ -4601,6 +4621,7 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
       shortcut: shortcutEntry(pluginShortcutId(p.manifest.id))
     })),
     externalApps,
+    itemOrder,
     coreShortcuts: {
       main: shortcutEntry('quickSearch'),
       widget: shortcutEntry('toggleWidget')
@@ -4755,7 +4776,15 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     if (orbMenuWindow === menuWin) closeOrbMenuWindow({ destroy: true })
   })
   menuWin.on('blur', () => {
-    if (orbMenuWindow !== menuWin || !menuWin.isVisible() || orbMenuResizing || orbMenuPickingApp) return
+    if (
+      orbMenuWindow !== menuWin ||
+      !menuWin.isVisible() ||
+      orbMenuResizing ||
+      orbMenuDragging ||
+      orbMenuPickingApp
+    ) {
+      return
+    }
     if (Date.now() - orbMenuOpenedAt < 200) return
     closeOrbMenuWindow({ fromBlur: true })
   })
@@ -6905,6 +6934,9 @@ function registerIpcHandlers(): void {
           'orb:pick-external-app',
           'orb:remove-external-app',
           'orb:move-external-app',
+          'orb:set-menu-order',
+          'orb:menu-drag-start',
+          'orb:menu-drag-end',
           'orb:launch-external-app',
           'orb:set-target-shortcut',
           'orb:set-shortcuts-paused',
@@ -8534,6 +8566,38 @@ function registerIpcHandlers(): void {
     }
     configStore.moveOrbExternalApp(move)
     return getOrbMenuDataSnapshot()
+  })
+  handle('orb:set-menu-order', (_e, keys: unknown) => {
+    if (Array.isArray(keys)) {
+      configStore.setOrbMenuOrder(keys.filter((k): k is string => typeof k === 'string'))
+    }
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:menu-drag-start', () => {
+    const menuWin = orbMenuWindow
+    if (!menuWin || menuWin.isDestroyed()) return
+    stopOrbMenuDragLoop()
+    orbMenuDragging = true
+    const cursor = screen.getCursorScreenPoint()
+    const b = menuWin.getBounds()
+    orbMenuDragOffset = { x: cursor.x - b.x, y: cursor.y - b.y }
+    let lastKey = `${b.x},${b.y}`
+    orbMenuDragTimer = setInterval(() => {
+      if (!orbMenuDragging || !orbMenuWindow || orbMenuWindow.isDestroyed()) {
+        stopOrbMenuDragLoop()
+        return
+      }
+      const p = screen.getCursorScreenPoint()
+      const nx = Math.round(p.x - orbMenuDragOffset.x)
+      const ny = Math.round(p.y - orbMenuDragOffset.y)
+      const key = `${nx},${ny}`
+      if (key === lastKey) return
+      lastKey = key
+      orbMenuWindow.setPosition(nx, ny, false)
+    }, 12)
+  })
+  handle('orb:menu-drag-end', () => {
+    stopOrbMenuDragLoop()
   })
   handle('orb:launch-external-app', async (_e, id: unknown) => {
     closeOrbMenuWindow({ scheduleTuck: false })

@@ -34,7 +34,6 @@ import type {
   OrbMenuPluginItem,
   OrbMenuResizeEdge
 } from '@shared/floatingOrb'
-import type { PluginMove } from '@shared/types'
 import { PluginIcon } from '../PluginIcon'
 import { CloseButton, IconButton, Kbd, SearchField } from '../../ui'
 import { OrbMenuSettingsView } from './OrbMenuSettingsView'
@@ -70,13 +69,10 @@ type ExternalGridItem = {
 
 type GridItem = CoreGridItem | PluginGridItem | ExternalGridItem
 
-type DragGroup = 'plugin-pinned' | 'plugin-unpinned' | 'external'
-
 type DragState = {
-  group: DragGroup
-  id: string
+  key: string
   name: string
-  groupIndex: number
+  orderIndex: number
   plugin?: OrbMenuPluginItem
   app?: OrbExternalApp
   startX: number
@@ -87,14 +83,13 @@ type DragState = {
   offsetY: number
   width: number
   height: number
-  dropTargetId: string | null
+  dropTargetKey: string | null
   dropPosition: 'before' | 'after' | null
 }
 
 type CachedTileRect = {
-  group: DragGroup
-  id: string
-  groupIndex: number
+  key: string
+  orderIndex: number
   rect: DOMRect
 }
 
@@ -104,13 +99,13 @@ type ContextMenuState = {
   item: GridItem
 }
 
-function reorderByMove<T extends { id: string }>(list: T[], move: PluginMove): T[] {
-  const from = list.findIndex((item) => item.id === move.id)
-  const target = list.findIndex((item) => item.id === move.targetId)
-  if (from < 0 || target < 0 || from === target) return list
-  const insertion = target + (move.position === 'after' ? 1 : 0) - (from < target ? 1 : 0)
-  if (insertion === from) return list
-  const next = list.slice()
+function moveOrderKey(order: string[], fromKey: string, targetKey: string, position: 'before' | 'after'): string[] {
+  const from = order.indexOf(fromKey)
+  const target = order.indexOf(targetKey)
+  if (from < 0 || target < 0 || from === target) return order
+  const insertion = target + (position === 'after' ? 1 : 0) - (from < target ? 1 : 0)
+  if (insertion === from) return order
+  const next = order.slice()
   const [moved] = next.splice(from, 1)
   next.splice(insertion, 0, moved)
   return next
@@ -119,6 +114,7 @@ function reorderByMove<T extends { id: string }>(list: T[], move: PluginMove): T
 export function OrbPluginMenuWindow() {
   const [plugins, setPlugins] = useState<OrbMenuPluginItem[]>([])
   const [externalApps, setExternalApps] = useState<OrbExternalApp[]>([])
+  const [itemOrder, setItemOrder] = useState<string[]>([])
   const [coreShortcuts, setCoreShortcuts] = useState<{ main?: string; widget?: string }>({})
   const [platform, setPlatform] = useState<string>('darwin')
   const [status, setStatus] = useState<FloatingOrbStatus | null>(null)
@@ -128,12 +124,14 @@ export function OrbPluginMenuWindow() {
   const [activeIndex, setActiveIndex] = useState(0)
   const [kbNavActive, setKbNavActive] = useState(false)
   const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const [columnCount, setColumnCount] = useState(5)
+  const [columnCount, setColumnCount] = useState(6)
   const [resizing, setResizing] = useState(false)
+  const [windowDragging, setWindowDragging] = useState(false)
   const [appIcons, setAppIcons] = useState<Record<string, string>>({})
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [shortcutTarget, setShortcutTarget] = useState<OrbShortcutModalTarget | null>(null)
   const [dragUI, setDragUI] = useState<{
+    key: string
     name: string
     plugin?: OrbMenuPluginItem
     app?: OrbExternalApp
@@ -141,7 +139,7 @@ export function OrbPluginMenuWindow() {
     y: number
     width: number
     height: number
-    dropTargetId: string | null
+    dropTargetKey: string | null
     dropPosition: 'before' | 'after' | null
   } | null>(null)
 
@@ -156,12 +154,11 @@ export function OrbPluginMenuWindow() {
   const suppressClickRef = useRef(false)
   const scrollOnActiveRef = useRef(false)
   const resizingRef = useRef(false)
+  const windowDraggingRef = useRef(false)
   const requestedIconsRef = useRef<Set<string>>(new Set())
-  const pluginsRef = useRef<OrbMenuPluginItem[]>([])
-  const externalAppsRef = useRef<OrbExternalApp[]>([])
+  const itemOrderRef = useRef<string[]>([])
   const shortcutTargetRef = useRef<OrbShortcutModalTarget | null>(null)
-  pluginsRef.current = plugins
-  externalAppsRef.current = externalApps
+  itemOrderRef.current = itemOrder
   shortcutTargetRef.current = shortcutTarget
 
   const isMac = platform === 'darwin'
@@ -184,6 +181,14 @@ export function OrbPluginMenuWindow() {
     (data: OrbMenuData, resetView: boolean) => {
       setPlugins(data.plugins)
       setExternalApps(data.externalApps ?? [])
+      setItemOrder(
+        data.itemOrder && data.itemOrder.length > 0
+          ? data.itemOrder
+          : [
+              ...data.plugins.map((p) => `plugin:${p.id}`),
+              ...(data.externalApps ?? []).map((a) => `app:${a.id}`)
+            ]
+      )
       setCoreShortcuts(data.coreShortcuts ?? {})
       if (data.platform) setPlatform(data.platform)
       setStatus(data.status)
@@ -315,27 +320,49 @@ export function OrbPluginMenuWindow() {
         entry.keywords.some((kw) => kw.includes(trimmed))
       )
     })
-    const matchedPlugins: GridItem[] = []
-    plugins.forEach((plugin, groupIndex) => {
-      if (
-        !trimmed ||
-        plugin.name.toLowerCase().includes(trimmed) ||
-        plugin.fullName.toLowerCase().includes(trimmed) ||
-        plugin.description.toLowerCase().includes(trimmed) ||
-        plugin.category.toLowerCase().includes(trimmed) ||
-        plugin.id.toLowerCase().includes(trimmed)
-      ) {
-        matchedPlugins.push({ kind: 'plugin', key: `plugin:${plugin.id}`, plugin, groupIndex })
+    const pluginMap = new Map(plugins.map((p) => [`plugin:${p.id}`, p]))
+    const appMap = new Map(externalApps.map((a) => [`app:${a.id}`, a]))
+    const defaultOrder = [
+      ...plugins.map((p) => `plugin:${p.id}`),
+      ...externalApps.map((a) => `app:${a.id}`)
+    ]
+    const seen = new Set<string>()
+    const fullOrder: string[] = []
+    for (const key of itemOrder) {
+      if ((pluginMap.has(key) || appMap.has(key)) && !seen.has(key)) {
+        seen.add(key)
+        fullOrder.push(key)
+      }
+    }
+    for (const key of defaultOrder) {
+      if (!seen.has(key)) {
+        seen.add(key)
+        fullOrder.push(key)
+      }
+    }
+    const orderedDynamic: GridItem[] = []
+    fullOrder.forEach((key, orderIndex) => {
+      const plugin = pluginMap.get(key)
+      if (plugin) {
+        if (
+          !trimmed ||
+          plugin.name.toLowerCase().includes(trimmed) ||
+          plugin.fullName.toLowerCase().includes(trimmed) ||
+          plugin.description.toLowerCase().includes(trimmed) ||
+          plugin.category.toLowerCase().includes(trimmed) ||
+          plugin.id.toLowerCase().includes(trimmed)
+        ) {
+          orderedDynamic.push({ kind: 'plugin', key, plugin, groupIndex: orderIndex })
+        }
+        return
+      }
+      const app = appMap.get(key)
+      if (app && (!trimmed || app.name.toLowerCase().includes(trimmed))) {
+        orderedDynamic.push({ kind: 'external', key, app, groupIndex: orderIndex })
       }
     })
-    const matchedApps: GridItem[] = []
-    externalApps.forEach((app, groupIndex) => {
-      if (!trimmed || app.name.toLowerCase().includes(trimmed)) {
-        matchedApps.push({ kind: 'external', key: `app:${app.id}`, app, groupIndex })
-      }
-    })
-    return [...matchedCores, ...matchedPlugins, ...matchedApps]
-  }, [coreEntries, externalApps, plugins, query])
+    return [...matchedCores, ...orderedDynamic]
+  }, [coreEntries, externalApps, itemOrder, plugins, query])
 
   const canDragReorder = view === 'grid' && query.trim().length === 0
 
@@ -385,14 +412,13 @@ export function OrbPluginMenuWindow() {
   const snapshotTileRects = useCallback(() => {
     const gridEl = gridRef.current
     if (!gridEl) return
-    const nodes = gridEl.querySelectorAll<HTMLButtonElement>('[data-drag-group]')
+    const nodes = gridEl.querySelectorAll<HTMLButtonElement>('[data-drag-key]')
     const list: CachedTileRect[] = []
     nodes.forEach((node) => {
-      const group = node.dataset.dragGroup as DragGroup | undefined
-      const id = node.dataset.dragId
+      const key = node.dataset.dragKey
       const idx = Number(node.dataset.dragIndex)
-      if (!group || !id || !Number.isFinite(idx)) return
-      list.push({ group, id, groupIndex: idx, rect: node.getBoundingClientRect() })
+      if (!key || !Number.isFinite(idx)) return
+      list.push({ key, orderIndex: idx, rect: node.getBoundingClientRect() })
     })
     cachedRectsRef.current = list
   }, [])
@@ -409,31 +435,15 @@ export function OrbPluginMenuWindow() {
       suppressClickRef.current = false
     }, 0)
 
-    if (!commit || !st.dropTargetId || !st.dropPosition) return
-    const move: PluginMove = {
-      id: st.id,
-      targetId: st.dropTargetId,
-      position: st.dropPosition
-    }
-    if (st.group === 'external') {
-      const prev = externalAppsRef.current
-      const optimistic = reorderByMove(prev, move)
-      if (optimistic === prev) return
-      setExternalApps(optimistic)
-      void window.api
-        .orbMoveExternalApp(move)
-        .then((fresh) => applySnapshot(fresh, false))
-        .catch(() => setExternalApps(prev))
-      return
-    }
-    const prev = pluginsRef.current
-    const optimistic = reorderByMove(prev, move)
-    if (optimistic === prev) return
-    setPlugins(optimistic)
+    if (!commit || !st.dropTargetKey || !st.dropPosition) return
+    const prevOrder = itemOrderRef.current
+    const nextOrder = moveOrderKey(prevOrder, st.key, st.dropTargetKey, st.dropPosition)
+    if (nextOrder === prevOrder) return
+    setItemOrder(nextOrder)
     void window.api
-      .orbMovePlugin(move)
+      .orbSetMenuOrder(nextOrder)
       .then((fresh) => applySnapshot(fresh, false))
-      .catch(() => setPlugins(prev))
+      .catch(() => setItemOrder(prevOrder))
   }, [applySnapshot])
 
   // Keyboard shortcuts
@@ -531,6 +541,7 @@ export function OrbPluginMenuWindow() {
         setContextMenu(null)
         snapshotTileRects()
         setDragUI({
+          key: st.key,
           name: st.name,
           plugin: st.plugin,
           app: st.app,
@@ -538,7 +549,7 @@ export function OrbPluginMenuWindow() {
           y: event.clientY - st.offsetY,
           width: st.width,
           height: st.height,
-          dropTargetId: null,
+          dropTargetKey: null,
           dropPosition: null
         })
       }
@@ -549,7 +560,7 @@ export function OrbPluginMenuWindow() {
 
       let hit: CachedTileRect | null = null
       for (const item of cachedRectsRef.current) {
-        if (item.group !== st.group || item.id === st.id) continue
+        if (item.key === st.key) continue
         const r = item.rect
         if (
           event.clientX >= r.left &&
@@ -562,18 +573,18 @@ export function OrbPluginMenuWindow() {
         }
       }
 
-      const nextTargetId = hit ? hit.id : null
+      const nextTargetKey = hit ? hit.key : null
       const nextPos: 'before' | 'after' | null = hit
         ? event.clientX >= hit.rect.left + hit.rect.width / 2
           ? 'after'
           : 'before'
         : null
 
-      let effectiveTarget = nextTargetId
+      let effectiveTarget = nextTargetKey
       let effectivePos = nextPos
       if (hit && nextPos) {
-        const from = st.groupIndex
-        const target = hit.groupIndex
+        const from = st.orderIndex
+        const target = hit.orderIndex
         const insertion = target + (nextPos === 'after' ? 1 : 0) - (from < target ? 1 : 0)
         if (insertion === from) {
           effectiveTarget = null
@@ -581,8 +592,8 @@ export function OrbPluginMenuWindow() {
         }
       }
 
-      if (effectiveTarget !== st.dropTargetId || effectivePos !== st.dropPosition) {
-        st.dropTargetId = effectiveTarget
+      if (effectiveTarget !== st.dropTargetKey || effectivePos !== st.dropPosition) {
+        st.dropTargetKey = effectiveTarget
         st.dropPosition = effectivePos
         setDragUI((prev) =>
           prev
@@ -590,7 +601,7 @@ export function OrbPluginMenuWindow() {
                 ...prev,
                 x: event.clientX - st.offsetX,
                 y: event.clientY - st.offsetY,
-                dropTargetId: effectiveTarget,
+                dropTargetKey: effectiveTarget,
                 dropPosition: effectivePos
               }
             : null
@@ -620,7 +631,14 @@ export function OrbPluginMenuWindow() {
     }
   }, [finishTileDrag, snapshotTileRects])
 
-  // Main-process driven window resize lifecycle
+  // Main-process driven window move & resize lifecycle
+  const stopWindowDrag = useCallback(() => {
+    if (!windowDraggingRef.current) return
+    windowDraggingRef.current = false
+    setWindowDragging(false)
+    void window.api.orbMenuDragEnd()
+  }, [])
+
   const stopResize = useCallback(() => {
     if (!resizingRef.current) return
     resizingRef.current = false
@@ -629,18 +647,31 @@ export function OrbPluginMenuWindow() {
   }, [])
 
   useEffect(() => {
-    const onResizeRelease = () => stopResize()
-    window.addEventListener('pointerup', onResizeRelease)
-    window.addEventListener('pointercancel', onResizeRelease)
-    window.addEventListener('mouseup', onResizeRelease)
-    window.addEventListener('blur', onResizeRelease)
-    return () => {
-      window.removeEventListener('pointerup', onResizeRelease)
-      window.removeEventListener('pointercancel', onResizeRelease)
-      window.removeEventListener('mouseup', onResizeRelease)
-      window.removeEventListener('blur', onResizeRelease)
+    const onRelease = () => {
+      stopResize()
+      stopWindowDrag()
     }
-  }, [stopResize])
+    window.addEventListener('pointerup', onRelease)
+    window.addEventListener('pointercancel', onRelease)
+    window.addEventListener('mouseup', onRelease)
+    window.addEventListener('blur', onRelease)
+    return () => {
+      window.removeEventListener('pointerup', onRelease)
+      window.removeEventListener('pointercancel', onRelease)
+      window.removeEventListener('mouseup', onRelease)
+      window.removeEventListener('blur', onRelease)
+    }
+  }, [stopResize, stopWindowDrag])
+
+  const beginWindowDrag = useCallback((event: React.PointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, input')) return
+    setContextMenu(null)
+    windowDraggingRef.current = true
+    setWindowDragging(true)
+    void window.api.orbMenuDragStart()
+  }, [])
 
   const beginResize = useCallback(
     (edge: OrbMenuResizeEdge) => (event: React.PointerEvent<HTMLDivElement>) => {
@@ -659,20 +690,12 @@ export function OrbPluginMenuWindow() {
     (entry: PluginGridItem | ExternalGridItem) =>
       (event: React.PointerEvent<HTMLButtonElement>) => {
         if (!canDragReorder || event.button !== 0) return
-        if (entry.kind === 'plugin' && plugins.length < 2) return
-        if (entry.kind === 'external' && externalApps.length < 2) return
+        if (plugins.length + externalApps.length < 2) return
         const rect = event.currentTarget.getBoundingClientRect()
-        const group: DragGroup =
-          entry.kind === 'external'
-            ? 'external'
-            : entry.plugin.pinned
-              ? 'plugin-pinned'
-              : 'plugin-unpinned'
         dragRef.current = {
-          group,
-          id: entry.kind === 'plugin' ? entry.plugin.id : entry.app.id,
+          key: entry.key,
           name: entry.kind === 'plugin' ? entry.plugin.name : entry.app.name,
-          groupIndex: entry.groupIndex,
+          orderIndex: entry.groupIndex,
           plugin: entry.kind === 'plugin' ? entry.plugin : undefined,
           app: entry.kind === 'external' ? entry.app : undefined,
           startX: event.clientX,
@@ -683,7 +706,7 @@ export function OrbPluginMenuWindow() {
           offsetY: event.clientY - rect.top,
           width: rect.width,
           height: rect.height,
-          dropTargetId: null,
+          dropTargetKey: null,
           dropPosition: null
         }
       },
@@ -734,11 +757,12 @@ export function OrbPluginMenuWindow() {
   }, [])
 
   const focusRunning = Boolean(status?.focusActive && !status?.focusPaused)
-  const isBusy = Boolean(dragUI || resizing)
-  const countLabel =
+  const isBusy = Boolean(dragUI || resizing || windowDragging)
+  const totalCount = plugins.length + externalApps.length
+  const countTooltip =
     externalApps.length > 0
-      ? `${plugins.length} 插件 · ${externalApps.length} 应用`
-      : `${plugins.length} 插件`
+      ? `${plugins.length} 个插件 · ${externalApps.length} 个系统应用\n拖动顶栏可移动窗口 · 拖动任意图标可自由排序 · 右键设置快捷键`
+      : `${plugins.length} 个插件\n拖动顶栏可移动窗口 · 拖动任意图标可自由排序 · 右键设置快捷键`
 
   return (
     <div
@@ -753,8 +777,12 @@ export function OrbPluginMenuWindow() {
         }}
         className="mv-orb-menu-card relative h-full w-full rounded-xl border border-separator-strong/90 bg-elevated/95 flex flex-col overflow-hidden"
       >
-        {/* Header */}
-        <header className="h-[34px] px-2.5 flex items-center justify-between gap-2 border-b border-separator/80 bg-chrome/70 shrink-0">
+        {/* Draggable Header */}
+        <header
+          onPointerDown={beginWindowDrag}
+          title="按住空白处可拖动窗口"
+          className="h-[34px] px-2.5 flex items-center justify-between gap-1.5 border-b border-separator/80 bg-chrome/70 shrink-0 cursor-grab active:cursor-grabbing"
+        >
           <div className="flex items-center gap-1.5 min-w-0">
             {view === 'settings' ? (
               <>
@@ -776,14 +804,16 @@ export function OrbPluginMenuWindow() {
                   src={owlOrbUrl}
                   alt=""
                   draggable={false}
-                  className="w-4 h-4 rounded-full object-cover border border-separator shrink-0"
+                  className="w-4 h-4 rounded-full object-cover border border-separator shrink-0 pointer-events-none"
                 />
-                <span className="text-footnote font-semibold text-primary truncate">快捷工作台</span>
+                <span className="text-footnote font-semibold text-primary whitespace-nowrap">
+                  快捷工作台
+                </span>
                 <span
-                  title="拖动图标可调整顺序 · 右键图标可设置快捷键 · 拖动边缘可调整窗口大小"
+                  title={countTooltip}
                   className="text-micro font-medium text-tertiary bg-subtle px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
                 >
-                  {countLabel}
+                  {totalCount} 项
                 </span>
               </>
             )}
@@ -925,17 +955,12 @@ export function OrbPluginMenuWindow() {
                     if (entry.kind === 'external') {
                       const item = entry.app
                       const icon = appIcons[item.path]
-                      const isDraggingThis =
-                        dragUI?.app?.id === item.id
+                      const isDraggingThis = dragUI?.key === entry.key
                       const isDropBefore =
-                        Boolean(dragUI?.app) &&
-                        dragUI?.dropTargetId === item.id &&
-                        dragUI.dropPosition === 'before'
+                        dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'before'
                       const isDropAfter =
-                        Boolean(dragUI?.app) &&
-                        dragUI?.dropTargetId === item.id &&
-                        dragUI.dropPosition === 'after'
-                      const tip = `${item.name}（系统应用）${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n右键可设置快捷键或移除`
+                        dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'after'
+                      const tip = `${item.name}（系统应用）${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n拖动可自由排序 · 右键可设置快捷键或移除`
                       return (
                         <button
                           key={entry.key}
@@ -944,8 +969,7 @@ export function OrbPluginMenuWindow() {
                           }}
                           type="button"
                           data-composite-row="true"
-                          data-drag-group="external"
-                          data-drag-id={item.id}
+                          data-drag-key={entry.key}
                           data-drag-index={entry.groupIndex}
                           role="option"
                           aria-selected={isActive}
@@ -992,12 +1016,12 @@ export function OrbPluginMenuWindow() {
                           )}
                           <span
                             aria-hidden="true"
-                            className="w-6 h-6 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105"
+                            className="w-6 h-6 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105"
                           >
                             {icon ? (
-                              <img src={icon} alt="" draggable={false} className="w-4 h-4 object-contain pointer-events-none" />
+                              <img src={icon} alt="" draggable={false} className="w-5 h-5 object-contain pointer-events-none" />
                             ) : (
-                              <AppWindow className="w-3 h-3 text-secondary" strokeWidth={1.75} />
+                              <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
                             )}
                           </span>
                           <span className="mv-orb-tile-label font-medium text-primary line-clamp-2 w-full">
@@ -1008,16 +1032,12 @@ export function OrbPluginMenuWindow() {
                     }
 
                     const item = entry.plugin
-                    const isDraggingThis = dragUI?.plugin?.id === item.id
+                    const isDraggingThis = dragUI?.key === entry.key
                     const isDropBefore =
-                      Boolean(dragUI?.plugin) &&
-                      dragUI?.dropTargetId === item.id &&
-                      dragUI.dropPosition === 'before'
+                      dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'before'
                     const isDropAfter =
-                      Boolean(dragUI?.plugin) &&
-                      dragUI?.dropTargetId === item.id &&
-                      dragUI.dropPosition === 'after'
-                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n右键可设置快捷键或置顶`
+                      dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'after'
+                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n拖动可自由排序 · 右键可设置快捷键或置顶`
 
                     return (
                       <button
@@ -1027,8 +1047,7 @@ export function OrbPluginMenuWindow() {
                         }}
                         type="button"
                         data-composite-row="true"
-                        data-drag-group={item.pinned ? 'plugin-pinned' : 'plugin-unpinned'}
-                        data-drag-id={item.id}
+                        data-drag-key={entry.key}
                         data-drag-index={entry.groupIndex}
                         role="option"
                         aria-selected={isActive}
@@ -1325,11 +1344,11 @@ export function OrbPluginMenuWindow() {
               <PluginIcon icon={dragUI.plugin.icon} className="w-3 h-3" colored={false} />
             </span>
           ) : (
-            <span className="w-6 h-6 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden">
+            <span className="w-6 h-6 flex items-center justify-center shrink-0 overflow-hidden">
               {dragUI.app && appIcons[dragUI.app.path] ? (
-                <img src={appIcons[dragUI.app.path]} alt="" className="w-4 h-4 object-contain" />
+                <img src={appIcons[dragUI.app.path]} alt="" className="w-5 h-5 object-contain" />
               ) : (
-                <AppWindow className="w-3 h-3 text-secondary" strokeWidth={1.75} />
+                <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
               )}
             </span>
           )}

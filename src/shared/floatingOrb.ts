@@ -49,6 +49,7 @@ export interface OrbMenuPluginItem {
 export interface OrbMenuData {
   plugins: OrbMenuPluginItem[]
   externalApps: OrbExternalApp[]
+  itemOrder: string[]
   coreShortcuts: {
     main?: string
     widget?: string

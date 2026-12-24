@@ -1,15 +1,19 @@
 /**
- * Cross-platform system application discovery, cached icon extraction, and safe launching
- * for the floating orb quick launcher. Never scans on popup open — scanning runs lazily
- * when the user opens the launcher's Settings view.
+ * Cross-platform system application discovery, true full-color icon extraction (with
+ * memory + disk cache), and safe launching for the floating orb quick launcher.
+ * Never scans on popup open — scanning runs lazily when the user opens Settings.
  */
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import type { OrbSystemAppCandidate } from '../../shared/floatingOrb'
 
-const ICON_CACHE_MAX = 120
+const execFileAsync = promisify(execFile)
+const ICON_CACHE_MAX = 160
 const appIconCache = new Map<string, string>()
 let cachedScanResult: { at: number; apps: OrbSystemAppCandidate[] } | null = null
 const SCAN_CACHE_TTL_MS = 60_000
@@ -40,6 +44,38 @@ export function isValidSystemAppPath(
   return false
 }
 
+function getIconCacheDir(): string | null {
+  try {
+    const dir = path.join(app.getPath('userData'), 'orb-app-icons')
+    fs.mkdirSync(dir, { recursive: true })
+    return dir
+  } catch {
+    return null
+  }
+}
+
+function rememberIcon(appPath: string, dataUrl: string): string {
+  if (appIconCache.size >= ICON_CACHE_MAX) {
+    const oldestKey = appIconCache.keys().next().value
+    if (oldestKey) appIconCache.delete(oldestKey)
+  }
+  appIconCache.set(appPath, dataUrl)
+  return dataUrl
+}
+
+function computeIconDiskPath(appPath: string): string | null {
+  const dir = getIconCacheDir()
+  if (!dir) return null
+  let mtimeMs = 0
+  try {
+    mtimeMs = fs.statSync(appPath).mtimeMs
+  } catch {
+    // ignore stat error
+  }
+  const hash = createHash('sha1').update(`v2:${appPath}:${mtimeMs}`).digest('hex').slice(0, 20)
+  return path.join(dir, `${hash}.png`)
+}
+
 function scanMacApplications(): OrbSystemAppCandidate[] {
   const roots = [
     '/Applications',
@@ -65,7 +101,6 @@ function scanMacApplications(): OrbSystemAppCandidate[] {
         seen.add(full)
         out.push({ name: cleanAppDisplayName(full, 'darwin'), path: full })
       } else if (depth === 0 && entry.isDirectory()) {
-        // Check one subdirectory level (e.g. /Applications/Utilities or vendor folders)
         visit(full, depth + 1)
       }
     }
@@ -137,25 +172,148 @@ export async function scanInstalledSystemApps(forceRefresh = false): Promise<Orb
 }
 
 export function getCachedAppIconDataUrl(appPath: string): string | undefined {
-  return appIconCache.get(appPath)
+  const mem = appIconCache.get(appPath)
+  if (mem) return mem
+  const disk = computeIconDiskPath(appPath)
+  if (disk && fs.existsSync(disk)) {
+    try {
+      const buf = fs.readFileSync(disk)
+      if (buf.length > 0) {
+        return rememberIcon(appPath, `data:image/png;base64,${buf.toString('base64')}`)
+      }
+    } catch {
+      // ignore disk cache read error
+    }
+  }
+  return undefined
+}
+
+async function resolveMacIcnsPath(appPath: string): Promise<string | null> {
+  const resourcesDir = path.join(appPath, 'Contents', 'Resources')
+  const plistPath = path.join(appPath, 'Contents', 'Info.plist')
+  const tryNames: string[] = []
+
+  if (fs.existsSync(plistPath)) {
+    for (const key of ['CFBundleIconFile', 'CFBundleIconName']) {
+      try {
+        const { stdout } = await execFileAsync(
+          'plutil',
+          ['-extract', key, 'raw', '-o', '-', plistPath],
+          { timeout: 1500 }
+        )
+        const val = stdout.trim()
+        if (val) {
+          tryNames.push(val.endsWith('.icns') ? val : `${val}.icns`)
+        }
+      } catch {
+        // key absent or plist unreadable
+      }
+    }
+  }
+
+  tryNames.push('AppIcon.icns', 'app.icns', 'icon.icns')
+  for (const name of tryNames) {
+    const candidate = path.join(resourcesDir, path.basename(name))
+    if (fs.existsSync(candidate)) return candidate
+  }
+
+  try {
+    const files = fs.readdirSync(resourcesDir)
+    const firstIcns = files.find((f) => /\.icns$/i.test(f))
+    if (firstIcns) return path.join(resourcesDir, firstIcns)
+  } catch {
+    // ignore missing Resources folder
+  }
+  return null
+}
+
+async function extractMacIconViaWorkspace(appPath: string, outPng: string): Promise<boolean> {
+  const script = `
+ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run(argv) {
+  var appPath = argv[0];
+  var outPath = argv[1];
+  var img = $.NSWorkspace.sharedWorkspace.iconForFile(appPath);
+  if (!img) return 'NO_IMG';
+  var rect = $.NSMakeRect(0, 0, 64, 64);
+  var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+    null, 64, 64, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0
+  );
+  $.NSGraphicsContext.saveGraphicsState;
+  var ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+  $.NSGraphicsContext.setCurrentContext(ctx);
+  img.drawInRectFromRectOperationFraction(rect, $.NSZeroRect, $.NSCompositingOperationSourceOver, 1.0);
+  ctx.flushGraphics;
+  $.NSGraphicsContext.restoreGraphicsState;
+  var data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
+  if (!data) return 'NO_PNG';
+  return data.writeToFileAtomically(outPath, true) ? 'OK' : 'WRITE_FAIL';
+}`
+  try {
+    const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script, appPath, outPng], {
+      timeout: 3000
+    })
+    return stdout.trim() === 'OK' && fs.existsSync(outPng) && fs.statSync(outPng).size > 0
+  } catch {
+    return false
+  }
+}
+
+async function extractMacAppIcon(appPath: string, diskPath: string): Promise<string | null> {
+  const icns = await resolveMacIcnsPath(appPath)
+  if (icns) {
+    try {
+      await execFileAsync(
+        'sips',
+        ['-s', 'format', 'png', '-z', '64', '64', icns, '--out', diskPath],
+        { timeout: 2500 }
+      )
+      if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 0) {
+        const buf = fs.readFileSync(diskPath)
+        return rememberIcon(appPath, `data:image/png;base64,${buf.toString('base64')}`)
+      }
+    } catch {
+      // fall through to NSWorkspace
+    }
+  }
+
+  if (await extractMacIconViaWorkspace(appPath, diskPath)) {
+    try {
+      const buf = fs.readFileSync(diskPath)
+      return rememberIcon(appPath, `data:image/png;base64,${buf.toString('base64')}`)
+    } catch {
+      // fall through
+    }
+  }
+  return null
 }
 
 export async function getAppIconDataUrl(appPath: string): Promise<string | null> {
   if (!isValidSystemAppPath(appPath)) return null
-  const cached = appIconCache.get(appPath)
+  const cached = getCachedAppIconDataUrl(appPath)
   if (cached) return cached
+  if (!fs.existsSync(appPath)) return null
+
+  const diskPath = computeIconDiskPath(appPath)
+  if (process.platform === 'darwin' && diskPath) {
+    const macIcon = await extractMacAppIcon(appPath, diskPath)
+    if (macIcon) return macIcon
+  }
+
   try {
-    if (!fs.existsSync(appPath)) return null
-    const image = await app.getFileIcon(appPath, { size: 'normal' })
+    const image = await app.getFileIcon(appPath, { size: 'large' })
     if (image.isEmpty()) return null
-    const resized = image.resize({ width: 32, height: 32, quality: 'good' })
-    const dataUrl = resized.toDataURL()
-    if (appIconCache.size >= ICON_CACHE_MAX) {
-      const oldestKey = appIconCache.keys().next().value
-      if (oldestKey) appIconCache.delete(oldestKey)
+    const resized = image.resize({ width: 64, height: 64, quality: 'good' })
+    const png = resized.toPNG()
+    if (diskPath && png.length > 0) {
+      try {
+        fs.writeFileSync(diskPath, png)
+      } catch {
+        // ignore write failure
+      }
     }
-    appIconCache.set(appPath, dataUrl)
-    return dataUrl
+    return rememberIcon(appPath, `data:image/png;base64,${png.toString('base64')}`)
   } catch {
     return null
   }

@@ -718,6 +718,10 @@ export const api = {
     ipcRenderer.invoke('orb:remove-external-app', id),
   orbMoveExternalApp: (move: PluginMove): Promise<OrbMenuData> =>
     ipcRenderer.invoke('orb:move-external-app', move),
+  orbSetMenuOrder: (keys: string[]): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:set-menu-order', keys),
+  orbMenuDragStart: (): Promise<void> => ipcRenderer.invoke('orb:menu-drag-start'),
+  orbMenuDragEnd: (): Promise<void> => ipcRenderer.invoke('orb:menu-drag-end'),
   orbLaunchExternalApp: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('orb:launch-external-app', id),
   orbSetTargetShortcut: (payload: OrbShortcutTarget): Promise<OrbMenuData> =>

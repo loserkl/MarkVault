@@ -220,6 +220,7 @@ interface PersistedAppConfig {
   notificationPrefs?: NotificationPreferences
   floatingOrb?: FloatingOrbPrefs
   floatingOrbExternalApps?: OrbExternalApp[]
+  floatingOrbItemOrder?: string[]
   webhookChannels?: PersistedWebhookChannel[]
   autoLaunch?: {
     openAtLogin: boolean
@@ -1924,6 +1925,38 @@ export class ConfigStore {
     this.data.floatingOrbExternalApps = next
     this.save()
     return next
+  }
+
+  public getOrbMenuOrder(): string[] {
+    const raw = this.data.floatingOrbItemOrder
+    if (!Array.isArray(raw)) return []
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const key of raw) {
+      if (typeof key !== 'string') continue
+      const trimmed = key.trim()
+      if (!trimmed || seen.has(trimmed)) continue
+      if (!trimmed.startsWith('plugin:') && !trimmed.startsWith('app:')) continue
+      seen.add(trimmed)
+      out.push(trimmed)
+    }
+    return out
+  }
+
+  public setOrbMenuOrder(keys: string[]): string[] {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const key of keys) {
+      if (typeof key !== 'string') continue
+      const trimmed = key.trim()
+      if (!trimmed || seen.has(trimmed)) continue
+      if (!trimmed.startsWith('plugin:') && !trimmed.startsWith('app:')) continue
+      seen.add(trimmed)
+      out.push(trimmed)
+    }
+    this.data.floatingOrbItemOrder = out
+    this.save()
+    return out
   }
 
   public getReminderWebhookTargets(): Array<{

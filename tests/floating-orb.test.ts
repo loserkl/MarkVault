@@ -206,5 +206,12 @@ describe('ConfigStore floating orb persistence', () => {
 
     reloadedWithMenu.removeOrbExternalApp('app2')
     expect(new ConfigStore(dir).getOrbExternalApps().map((a) => a.id)).toEqual(['app1'])
+
+    // Unified plugin + system app menu order persistence
+    reloadedWithMenu.setOrbMenuOrder(['app:app1', 'plugin:builtin.json-workbench', 'invalid:key', 'app:app1'])
+    expect(new ConfigStore(dir).getOrbMenuOrder()).toEqual([
+      'app:app1',
+      'plugin:builtin.json-workbench'
+    ])
   })
 })
