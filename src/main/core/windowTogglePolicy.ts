@@ -150,6 +150,46 @@ export function decideIndependentWindowCloseAction(
   }
 }
 
+export interface StandalonePluginPairContext {
+  pluginId: string
+  openedFromBackground: boolean
+  mainWindowVisible: boolean
+  mainWindowMinimized: boolean
+  appHidden: boolean
+  warmStandbyPluginId?: string
+}
+
+/**
+ * Only non-transient standalone plugins opened while the main note workspace is
+ * visibly active stay paired with the main window across app switches.
+ */
+export function shouldPairStandalonePluginWithMainWindow(
+  ctx: StandalonePluginPairContext
+): boolean {
+  if (ctx.openedFromBackground) return false
+  if (!ctx.mainWindowVisible || ctx.mainWindowMinimized || ctx.appHidden) return false
+  if (ctx.pluginId === 'builtin.clipboard-history') return false
+  if (ctx.warmStandbyPluginId && ctx.pluginId === ctx.warmStandbyPluginId) return false
+  return true
+}
+
+/**
+ * Returns true when a workspace-paired plugin should survive returning to the
+ * main note app instead of being tucked as a stale background-invoked popup.
+ */
+export function shouldPreservePluginOnMainActivate(ctx: {
+  pairedWithMainWindow: boolean
+  pluginId: string
+  mainWindowVisible: boolean
+  mainWindowMinimized: boolean
+  hidden: boolean
+  minimized: boolean
+}): boolean {
+  if (!ctx.pairedWithMainWindow || ctx.hidden || ctx.minimized) return false
+  if (ctx.pluginId === 'builtin.clipboard-history') return false
+  return ctx.mainWindowVisible && !ctx.mainWindowMinimized
+}
+
 export interface AuxWindowCloseContext {
   platform: NodeJS.Platform
   isQuitting: boolean

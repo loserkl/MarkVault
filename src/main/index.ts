@@ -199,7 +199,9 @@ import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import {
   decideAuxWindowCloseAction,
-  decideRepeatShortcutWindowAction
+  decideRepeatShortcutWindowAction,
+  shouldPairStandalonePluginWithMainWindow,
+  shouldPreservePluginOnMainActivate
 } from './core/windowTogglePolicy'
 import { WriteGate } from './sync/writeGate'
 import {
@@ -580,9 +582,21 @@ function scheduleExternalAppSwitchCheck(): void {
     if (isQuitting || BrowserWindow.getFocusedWindow()) {
       return
     }
+    const mainVisible = isMainWindowVisibleUnminimized()
+    const mainMinimized = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized())
     for (const entry of Array.from(standalonePluginWindows.values())) {
       if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
-      entry.openedFromBackground = true
+      const keepPaired = shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: entry.pairedWithMainWindow,
+        pluginId: entry.pluginId,
+        mainWindowVisible: mainVisible,
+        mainWindowMinimized: mainMinimized,
+        hidden: entry.hidden,
+        minimized: entry.win.isMinimized()
+      })
+      if (!keepPaired) {
+        entry.openedFromBackground = true
+      }
       if (!entry.pinned) {
         if (entry.pluginId === 'builtin.clipboard-history' && !clipboardPasteInFlight) {
           tuckBuriedStandalonePluginWindow(entry)
@@ -632,6 +646,7 @@ interface StandalonePluginWindowEntry {
   prewarming: boolean
   standbyMounted: boolean
   openedFromBackground: boolean
+  pairedWithMainWindow: boolean
   buriedBehindExternalApp: boolean
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
@@ -990,10 +1005,28 @@ function isStandalonePluginWebContents(
   return false
 }
 
+function isMainWindowVisibleUnminimized(): boolean {
+  return Boolean(
+    mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isMinimized()
+  )
+}
+
+function clearPairedStandalonePlugins(): void {
+  for (const entry of standalonePluginWindows.values()) {
+    entry.pairedWithMainWindow = false
+  }
+}
+
 function clearStandalonePluginBackgroundFlags(): void {
   widgetOpenedFromBackground = false
   for (const entry of standalonePluginWindows.values()) {
     entry.openedFromBackground = false
+    if (entry.pairedWithMainWindow && !entry.hidden && !entry.win.isDestroyed()) {
+      entry.buriedBehindExternalApp = false
+    }
   }
 }
 
@@ -1032,6 +1065,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   }
   entry.hidden = true
   entry.revealed = false
+  entry.pairedWithMainWindow = false
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
@@ -1423,6 +1457,7 @@ function hideStandalonePluginWindow(
   cancelWorkbenchJob(win.webContents.id)
   entry.hidden = true
   entry.revealed = false
+  entry.pairedWithMainWindow = false
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
@@ -1758,7 +1793,8 @@ function createStandalonePluginEntry(
   prewarming = false,
   initialText: string | null = null,
   invocationContext: PluginInvocationContext | null = null,
-  handoff: PluginHandoffPayload | null = null
+  handoff: PluginHandoffPayload | null = null,
+  pairedWithMainWindow = false
 ): StandalonePluginWindowEntry {
   const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
@@ -1801,6 +1837,7 @@ function createStandalonePluginEntry(
     prewarming,
     standbyMounted: false,
     openedFromBackground,
+    pairedWithMainWindow,
     buriedBehindExternalApp: false,
     lastFocusedAt: Date.now(),
     pendingEditPayload: editPayload,
@@ -1826,6 +1863,10 @@ function createStandalonePluginEntry(
     }
     entry.buriedBehindExternalApp = false
     entry.lastFocusedAt = Date.now()
+    if (entry.pairedWithMainWindow && isMainWindowVisibleUnminimized()) {
+      entry.openedFromBackground = false
+      return
+    }
     if (
       process.platform === 'darwin' &&
       entry.openedFromBackground &&
@@ -2299,6 +2340,14 @@ function openStandalonePluginWindow(
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
+  const pairedWithMainWindow = shouldPairStandalonePluginWithMainWindow({
+    pluginId,
+    openedFromBackground,
+    mainWindowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+    mainWindowMinimized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()),
+    appHidden: Boolean(process.platform === 'darwin' && app.isHidden()),
+    warmStandbyPluginId: WARM_STANDBY_PLUGIN_ID
+  })
   // A warm window can steal foreground before the helper has read it.
   if (pluginId === wmId && !options?.targetCaptured && openedFromBackground && !BrowserWindow.getFocusedWindow()) {
     const wm = getOrCreateWM()
@@ -2352,6 +2401,7 @@ function openStandalonePluginWindow(
   if (existing && !existing.win.isDestroyed()) {
     if (existing.hidden) reserveStandalonePluginSlot(existing)
     existing.openedFromBackground = openedFromBackground
+    existing.pairedWithMainWindow = pairedWithMainWindow
     if (options?.editPayload) existing.pendingEditPayload = options.editPayload
     if (nextInitialText !== null) existing.pendingInitialText = nextInitialText
     if (invocationContext !== null) existing.pendingInvocationContext = invocationContext
@@ -2371,6 +2421,7 @@ function openStandalonePluginWindow(
     standby.pluginId = pluginId
     standby.label = resolveStandalonePluginLabel(pluginId)
     standby.openedFromBackground = openedFromBackground
+    standby.pairedWithMainWindow = pairedWithMainWindow
     standby.hidden = false
     if (standby.standbyMounted) standby.revealRevision++
     standby.contentPainted = false
@@ -2409,7 +2460,8 @@ function openStandalonePluginWindow(
     false,
     nextInitialText,
     invocationContext,
-    nextHandoff
+    nextHandoff,
+    pairedWithMainWindow
   )
   setImmediate(() => recordPluginOpen(pluginId))
   return true
@@ -2528,7 +2580,13 @@ function hasOtherVisibleStandalonePlugin(excludeWin?: BrowserWindow): boolean {
   return false
 }
 
-function tuckUnpinnedStandalonePlugins(onlyBuried = false, excludeWin?: BrowserWindow): void {
+function tuckUnpinnedStandalonePlugins(
+  onlyBuried = false,
+  excludeWin?: BrowserWindow,
+  preserveWorkspacePaired = false
+): void {
+  const mainVisible = isMainWindowVisibleUnminimized()
+  const mainMinimized = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized())
   for (const entry of Array.from(standalonePluginWindows.values())) {
     if (
       entry.win === excludeWin ||
@@ -2540,19 +2598,55 @@ function tuckUnpinnedStandalonePlugins(onlyBuried = false, excludeWin?: BrowserW
     ) {
       continue
     }
+    if (
+      preserveWorkspacePaired &&
+      shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: entry.pairedWithMainWindow,
+        pluginId: entry.pluginId,
+        mainWindowVisible: mainVisible,
+        mainWindowMinimized: mainMinimized,
+        hidden: entry.hidden,
+        minimized: entry.win.isMinimized()
+      })
+    ) {
+      continue
+    }
     if (onlyBuried && !entry.buriedBehindExternalApp) continue
     tuckBuriedStandalonePluginWindow(entry)
   }
 }
 
-function ensureMainWindow(focus = true): BrowserWindow {
+function ensureMainWindow(
+  focus = true,
+  options?: { restorePairedPlugins?: boolean }
+): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow()
   }
   if (focus && mainWindow && !mainWindow.isDestroyed()) {
+    const restorePaired = Boolean(options?.restorePairedPlugins)
+    const mainVisible = isMainWindowVisibleUnminimized()
+    const mainMinimized = mainWindow.isMinimized()
+    const pairedToRestore = restorePaired
+      ? Array.from(standalonePluginWindows.values())
+          .filter(
+            (entry) =>
+              !entry.win.isDestroyed() &&
+              entry.win.isVisible() &&
+              shouldPreservePluginOnMainActivate({
+                pairedWithMainWindow: entry.pairedWithMainWindow,
+                pluginId: entry.pluginId,
+                mainWindowVisible: mainVisible,
+                mainWindowMinimized: mainMinimized,
+                hidden: entry.hidden,
+                minimized: entry.win.isMinimized()
+              })
+          )
+          .sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
+      : []
     // Tuck any unpinned standalone plugins buried behind external apps BEFORE activating NSApp
-    // so waking the note app never photobombs stale plugins onto the screen.
-    tuckUnpinnedStandalonePlugins(true)
+    // so waking the note app never photobombs stale background-invoked plugins onto the screen.
+    tuckUnpinnedStandalonePlugins(true, undefined, restorePaired)
     clearStandalonePluginBackgroundFlags()
     const alreadyFront =
       mainWindow.isVisible() &&
@@ -2572,6 +2666,18 @@ function ensureMainWindow(focus = true): BrowserWindow {
       mainWindow.focus()
       if (process.platform === 'darwin') {
         app.focus({ steal: true })
+      }
+    }
+    if (pairedToRestore.length > 0) {
+      for (const entry of pairedToRestore) {
+        if (entry.win.isDestroyed() || entry.hidden) continue
+        entry.buriedBehindExternalApp = false
+        entry.openedFromBackground = false
+        entry.win.moveTop()
+      }
+      const topEntry = pairedToRestore[pairedToRestore.length - 1]
+      if (topEntry && !topEntry.win.isDestroyed() && !topEntry.hidden) {
+        topEntry.win.focus()
       }
     }
   }
@@ -5383,10 +5489,12 @@ function createWindow(): void {
     memoryManager?.cancelBackgroundTrim()
   })
   mainWindow.on('hide', () => {
+    clearPairedStandalonePlugins()
     if (widgetRequestedVisible) widgetOpenedFromBackground = true
     memoryManager?.notifyWindowBackgrounded()
   })
   mainWindow.on('minimize', () => {
+    clearPairedStandalonePlugins()
     if (widgetRequestedVisible) widgetOpenedFromBackground = true
     memoryManager?.notifyWindowBackgrounded()
   })
@@ -10159,8 +10267,8 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
 
 if (gotSingleInstanceLock) {
   app.on('second-instance', () => {
-    tuckUnpinnedStandalonePlugins(false)
-    ensureMainWindow(true)
+    tuckUnpinnedStandalonePlugins(false, undefined, true)
+    ensureMainWindow(true, { restorePairedPlugins: true })
   })
 }
 
@@ -11021,15 +11129,16 @@ app.whenReady().then(async () => {
   })
 
   app.on('activate', () => {
-    // Guard against internal programmatic transitions (e.g. opening/closing a plugin or widget),
-    // but clicking the MarkVault Dock/app icon MUST ALWAYS open the note app — never a standalone plugin.
+    // Guard against internal programmatic transitions (e.g. opening/closing a plugin or widget).
+    // Clicking the MarkVault Dock/app icon always brings up the note app, tucking background-invoked
+    // unpinned plugins while keeping non-transient plugins that were opened on top of mainWindow.
     if (widgetTransitioning || standalonePluginTransitioning) return
-    tuckUnpinnedStandalonePlugins(false)
+    tuckUnpinnedStandalonePlugins(false, undefined, true)
     if (widgetRequestedVisible && isTransientTrayWidget() && widgetWindow && !widgetWindow.isDestroyed()) {
       parkWidgetWindow(widgetWindow)
       broadcastWidgetState()
     }
-    ensureMainWindow(true)
+    ensureMainWindow(true, { restorePairedPlugins: true })
   })
 })
 

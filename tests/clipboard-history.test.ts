@@ -397,8 +397,8 @@ describe('Standalone plugin independence invariants', () => {
 
     const activateMatch = mainSrc.match(/app\.on\('activate',[\s\S]*?\n  \}\)/)
     expect(activateMatch).toBeTruthy()
-    expect(activateMatch![0]).toContain('tuckUnpinnedStandalonePlugins(false)')
-    expect(activateMatch![0]).toContain('ensureMainWindow(true)')
+    expect(activateMatch![0]).toContain('tuckUnpinnedStandalonePlugins(false, undefined, true)')
+    expect(activateMatch![0]).toContain('ensureMainWindow(true, { restorePairedPlugins: true })')
     expect(activateMatch![0]).not.toContain('entry.win.isFocused()')
 
     const openMatch = mainSrc.match(/function openStandalonePluginWindow\([\s\S]*?\n\}/)

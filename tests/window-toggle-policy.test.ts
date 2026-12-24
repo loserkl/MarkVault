@@ -6,6 +6,8 @@ import {
   decideIndependentWindowCloseAction,
   decideRepeatShortcutWindowAction,
   isPointInsideRect,
+  shouldPairStandalonePluginWithMainWindow,
+  shouldPreservePluginOnMainActivate,
   type RectLike
 } from '../src/main/core/windowTogglePolicy'
 
@@ -386,5 +388,130 @@ describe('Aux/Plugin/Reminder close policy (never pop up another plugin)', () =>
     // Floating reminder alert must use non-activating panel on macOS & tuck buried plugins on close
     expect(mainSrc).toContain("type: 'panel' as const")
     expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(true, win)')
+  })
+})
+
+describe('Workspace-paired plugin preservation across app switches', () => {
+  it('pairs only non-transient plugins opened from a visible unminimized main workspace', () => {
+    expect(
+      shouldPairStandalonePluginWithMainWindow({
+        pluginId: 'builtin.json-workbench',
+        openedFromBackground: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        appHidden: false,
+        warmStandbyPluginId: '__warm-standby__'
+      })
+    ).toBe(true)
+
+    // Background-invoked plugin must NOT pair with mainWindow
+    expect(
+      shouldPairStandalonePluginWithMainWindow({
+        pluginId: 'builtin.json-workbench',
+        openedFromBackground: true,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        appHidden: false,
+        warmStandbyPluginId: '__warm-standby__'
+      })
+    ).toBe(false)
+
+    // Transient Clipboard History popover must NOT pair
+    expect(
+      shouldPairStandalonePluginWithMainWindow({
+        pluginId: 'builtin.clipboard-history',
+        openedFromBackground: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        appHidden: false,
+        warmStandbyPluginId: '__warm-standby__'
+      })
+    ).toBe(false)
+
+    // Hidden / minimized / appHidden mainWindow must NOT pair
+    expect(
+      shouldPairStandalonePluginWithMainWindow({
+        pluginId: 'builtin.sql-workbench',
+        openedFromBackground: false,
+        mainWindowVisible: false,
+        mainWindowMinimized: false,
+        appHidden: false
+      })
+    ).toBe(false)
+    expect(
+      shouldPairStandalonePluginWithMainWindow({
+        pluginId: 'builtin.sql-workbench',
+        openedFromBackground: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: true,
+        appHidden: false
+      })
+    ).toBe(false)
+  })
+
+  it('preserves paired visible plugins only while mainWindow stays visible and unminimized', () => {
+    expect(
+      shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false
+      })
+    ).toBe(true)
+
+    // Closed or minimized plugin stays gone
+    expect(
+      shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: true,
+        minimized: false
+      })
+    ).toBe(false)
+    expect(
+      shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: true
+      })
+    ).toBe(false)
+
+    // Unpaired background plugin or minimized/hidden mainWindow -> tuck as before
+    expect(
+      shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: false,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false
+      })
+    ).toBe(false)
+    expect(
+      shouldPreservePluginOnMainActivate({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: true,
+        hidden: false,
+        minimized: false
+      })
+    ).toBe(false)
+  })
+
+  it('wires workspace-paired restore on activate without breaking background tuck or mainWindow hide rules', () => {
+    const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main/index.ts'), 'utf8')
+    expect(mainSrc).toContain('shouldPairStandalonePluginWithMainWindow')
+    expect(mainSrc).toContain('shouldPreservePluginOnMainActivate')
+    expect(mainSrc).toContain('ensureMainWindow(true, { restorePairedPlugins: true })')
+    expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(false, undefined, true)')
+    expect(mainSrc).toContain('clearPairedStandalonePlugins()')
   })
 })
