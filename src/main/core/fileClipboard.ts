@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,10 +7,14 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 const stagingRoot = path.join(os.tmpdir(), 'markvault-file-clipboard')
 const stagingMaxAgeMs = 24 * 60 * 60 * 1000
+const macReadyMarker = 'READY'
+const macWriteMaxAttempts = 2
+const macWriteTimeoutMs = 5000
 let pendingWrite = Promise.resolve()
 
 const macCopyScript = `
 ObjC.import('AppKit')
+ObjC.import('Foundation')
 function run(args) {
   const board = $.NSPasteboard.generalPasteboard
   if (board.isNil()) throw new Error('System pasteboard is unavailable')
@@ -18,6 +22,12 @@ function run(args) {
   for (const p of args) files.addObject($.NSURL.fileURLWithPath(p))
   board.clearContents
   if (!board.writeObjects(files)) throw new Error('Could not write file to pasteboard')
+  const out = $.NSFileHandle.fileHandleWithStandardOutput
+  out.writeData($('${macReadyMarker}\\n').dataUsingEncoding($.NSUTF8StringEncoding))
+  // Keep this process alive until the parent verifies pboard committed public.file-url;
+  // exiting immediately lets pboard's async SecTaskLoadEntitlements/sandbox check hit ESRCH
+  // and silently reject the newly written file reference after clearing the pasteboard.
+  $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
 }
 `
 
@@ -85,6 +95,129 @@ export async function readFilePathsFromClipboard(signal?: AbortSignal): Promise<
   }
 }
 
+function normalizeClipboardPath(filePath: string): string {
+  let resolved = path.resolve(filePath)
+  try {
+    resolved = fs.realpathSync(resolved)
+  } catch {
+    // Keep lexical resolution when path cannot be realpath'd
+  }
+  return process.platform === 'darwin' ? resolved.normalize('NFC') : resolved
+}
+
+function matchesExpectedFilePaths(actual: readonly string[], expected: readonly string[]): boolean {
+  const target = expected.slice(0, 50)
+  if (actual.length !== target.length) return false
+  return target.every((p, i) => normalizeClipboardPath(actual[i]) === normalizeClipboardPath(p))
+}
+
+async function writeMacFileReferencesOnce(paths: readonly string[]): Promise<boolean> {
+  const child = spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macCopyScript, ...paths], {
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  let stdout = ''
+  let stderr = ''
+  let settled = false
+  let readyTimer: NodeJS.Timeout | null = null
+  let exitTimer: NodeJS.Timeout | null = null
+
+  let closedDone = false
+  const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>((resolve) => {
+    const finish = (result: { code: number | null; signal: NodeJS.Signals | null; error?: Error }) => {
+      if (closedDone) return
+      closedDone = true
+      if (exitTimer) {
+        clearTimeout(exitTimer)
+        exitTimer = null
+      }
+      resolve(result)
+    }
+    child.once('error', (error) => finish({ code: null, signal: null, error }))
+    child.once('close', (code, signal) => finish({ code, signal }))
+  })
+
+  child.stdin?.on('error', () => undefined)
+  child.stderr?.on('data', (chunk: Buffer | string) => {
+    if (stderr.length < 4096) stderr += String(chunk)
+  })
+
+  const releaseWriter = async () => {
+    if (readyTimer) {
+      clearTimeout(readyTimer)
+      readyTimer = null
+    }
+    try {
+      child.stdin?.end()
+    } catch {
+      // ignore closed pipe
+    }
+    if (closedDone) return closed
+    if (!exitTimer) {
+      exitTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // ignore already exited child
+        }
+      }, 1000)
+      exitTimer.unref?.()
+    }
+    return closed
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const done = (err?: Error) => {
+        if (settled) return
+        settled = true
+        if (readyTimer) {
+          clearTimeout(readyTimer)
+          readyTimer = null
+        }
+        if (err) reject(err)
+        else resolve()
+      }
+      readyTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // ignore
+        }
+        done(new Error('osascript timed out waiting for pasteboard commit'))
+      }, macWriteTimeoutMs)
+      readyTimer.unref?.()
+
+      child.stdout?.on('data', (chunk: Buffer | string) => {
+        stdout += String(chunk)
+        if (stdout.split(/\r?\n/).includes(macReadyMarker)) {
+          done()
+        }
+      })
+      void closed.then((result) => {
+        if (result.error) {
+          done(result.error)
+        } else {
+          done(new Error(stderr.trim() || `osascript exited early with code ${result.code}`))
+        }
+      })
+    })
+
+    // Cross-process readback forces pboard to validate the writer PID while it is still alive
+    // and materialize public.file-url before we allow the writer to exit.
+    const committed = await readFilePathsFromClipboard()
+    const verified = matchesExpectedFilePaths(committed, paths)
+    const exitResult = await releaseWriter()
+    if (exitResult.error) throw exitResult.error
+    if (exitResult.code !== 0) {
+      throw new Error(stderr.trim() || `osascript exited with code ${exitResult.code}`)
+    }
+    return verified
+  } catch (err) {
+    await releaseWriter()
+    throw err
+  }
+}
+
 async function writeFileReferences(paths: readonly string[]): Promise<void> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') {
     throw new Error('当前系统不支持复制文件')
@@ -94,7 +227,10 @@ async function writeFileReferences(paths: readonly string[]): Promise<void> {
   }
   try {
     if (process.platform === 'darwin') {
-      await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macCopyScript, ...paths], { timeout: 5000 })
+      for (let attempt = 0; attempt < macWriteMaxAttempts; attempt++) {
+        if (await writeMacFileReferencesOnce(paths)) return
+      }
+      throw new Error('Pasteboard did not commit file references')
     } else {
       await run('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand',
@@ -174,7 +310,14 @@ export function buildUniqueMarkdownFileNames(
   return names
 }
 
-export async function copyFilesToClipboard(entries: readonly StagedClipboardFile[]): Promise<void> {
+export interface CopyFilesOptions {
+  runWrite?: <T>(fn: () => Promise<T>) => Promise<T>
+}
+
+export async function copyFilesToClipboard(
+  entries: readonly StagedClipboardFile[],
+  options?: CopyFilesOptions
+): Promise<void> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') {
     throw new Error('当前系统不支持复制文件')
   }
@@ -195,7 +338,8 @@ export async function copyFilesToClipboard(entries: readonly StagedClipboardFile
       entry.writeFile(filePath)
       filePaths.push(filePath)
     }
-    await copyFilePathsToClipboard(filePaths)
+    const write = () => copyFilePathsToClipboard(filePaths)
+    await (options?.runWrite ? options.runWrite(write) : write())
   } catch (error) {
     await fs.promises.rm(directory, { recursive: true, force: true }).catch(() => undefined)
     throw error

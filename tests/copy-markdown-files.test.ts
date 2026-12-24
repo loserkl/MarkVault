@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,15 +12,59 @@ import { VaultDatabase } from '../src/main/core/database'
 import { sanitizeFileName } from '../src/main/core/pathUtils'
 
 const launch = vi.hoisted(() => vi.fn())
+const spawnMock = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', () => ({
-  execFile: Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: launch })
+  execFile: Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: launch }),
+  spawn: spawnMock
 }))
+
+function createMockWriterProcess(events: string[], opts?: { ready?: boolean; exitCode?: number; error?: Error }) {
+  const proc = new EventEmitter() as EventEmitter & {
+    stdin: EventEmitter & { end: () => void }
+    stdout: EventEmitter
+    stderr: EventEmitter
+    kill: () => boolean
+  }
+  let ended = false
+  proc.stdin = Object.assign(new EventEmitter(), {
+    end: () => {
+      if (ended) return
+      ended = true
+      events.push('writer:release')
+      queueMicrotask(() => {
+        proc.emit('close', opts?.exitCode ?? 0, null)
+      })
+    }
+  })
+  proc.stdout = new EventEmitter()
+  proc.stderr = new EventEmitter()
+  proc.kill = vi.fn(() => {
+    events.push('writer:kill')
+    queueMicrotask(() => proc.emit('close', null, 'SIGKILL'))
+    return true
+  })
+  queueMicrotask(() => {
+    if (opts?.error) {
+      proc.emit('error', opts.error)
+      return
+    }
+    if (opts?.ready === false) {
+      proc.stderr.emit('data', 'pasteboard failed')
+      proc.emit('close', opts.exitCode ?? 1, null)
+      return
+    }
+    events.push('writer:ready')
+    proc.stdout.emit('data', 'READY\n')
+  })
+  return proc
+}
 
 const tempDirs: string[] = []
 
 afterEach(() => {
   vi.restoreAllMocks()
   launch.mockReset()
+  spawnMock.mockReset()
   for (const dir of tempDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true })
   }
@@ -89,8 +134,27 @@ describe('multi-file Markdown clipboard export', () => {
           '退货包裹单排查报告-业务版.md'
         ])
 
-        launch.mockResolvedValueOnce({ stdout: '' })
+        const events: string[] = []
         const writtenPaths: string[] = []
+        if (process.platform === 'darwin') {
+          spawnMock.mockImplementationOnce(() => createMockWriterProcess(events))
+          launch.mockImplementationOnce(async () => {
+            events.push('pboard:verify')
+            return { stdout: JSON.stringify(writtenPaths) }
+          })
+        } else {
+          launch.mockResolvedValueOnce({ stdout: '' })
+        }
+        const lockSpy = vi.fn()
+        const runWrite = async <T,>(fn: () => Promise<T>): Promise<T> => {
+          lockSpy()
+          events.push('lock:enter')
+          try {
+            return await fn()
+          } finally {
+            events.push('lock:exit')
+          }
+        }
         await copyFilesToClipboard(
           selected.map((note, idx) => ({
             fileName: fileNames[idx],
@@ -101,7 +165,8 @@ describe('multi-file Markdown clipboard export', () => {
                 inlineAssets: true
               })
             }
-          }))
+          })),
+          { runWrite }
         )
 
         expect(writtenPaths).toHaveLength(3)
@@ -110,14 +175,25 @@ describe('multi-file Markdown clipboard export', () => {
         expect(fs.readFileSync(writtenPaths[0], 'utf8')).toContain('详细排查结论。')
         expect(fs.readFileSync(writtenPaths[1], 'utf8')).toContain('复现步骤。')
         expect(fs.readFileSync(writtenPaths[2], 'utf8')).toContain('影响范围。')
+        expect(lockSpy).toHaveBeenCalledTimes(1)
 
-        expect(launch).toHaveBeenCalledTimes(1)
-        const [, args, opts] = launch.mock.calls[0]
-        const copied =
-          process.platform === 'darwin'
-            ? args.slice(-3)
-            : JSON.parse(opts.env.MARKVAULT_CLIPBOARD_FILES)
-        expect(copied).toEqual(writtenPaths)
+        if (process.platform === 'darwin') {
+          expect(spawnMock).toHaveBeenCalledTimes(1)
+          expect(launch).toHaveBeenCalledTimes(1)
+          expect(spawnMock.mock.calls[0][1].slice(-3)).toEqual(writtenPaths)
+          // Writer must stay alive while pboard readback verifies public.file-url
+          expect(events).toEqual([
+            'lock:enter',
+            'writer:ready',
+            'pboard:verify',
+            'writer:release',
+            'lock:exit'
+          ])
+        } else {
+          expect(launch).toHaveBeenCalledTimes(1)
+          const [, , opts] = launch.mock.calls[0]
+          expect(JSON.parse(opts.env.MARKVAULT_CLIPBOARD_FILES)).toEqual(writtenPaths)
+        }
       } finally {
         db.close()
       }
@@ -133,7 +209,13 @@ describe('multi-file Markdown clipboard export', () => {
       ).rejects.toThrow('文件名无效')
 
       let stagedDir = ''
-      launch.mockRejectedValueOnce(new Error('pasteboard failed'))
+      if (process.platform === 'darwin') {
+        spawnMock.mockImplementationOnce(() =>
+          createMockWriterProcess([], { ready: false, exitCode: 1 })
+        )
+      } else {
+        launch.mockRejectedValueOnce(new Error('pasteboard failed'))
+      }
       await expect(
         copyFilesToClipboard([
           {
@@ -150,6 +232,67 @@ describe('multi-file Markdown clipboard export', () => {
     }
   )
 
+  it.skipIf(process.platform !== 'darwin')(
+    'retries macOS pasteboard write if first readback misses committed entries, and cleans up if verification still fails',
+    async () => {
+      const events: string[] = []
+      let stagedPath = ''
+      spawnMock
+        .mockImplementationOnce(() => createMockWriterProcess(events))
+        .mockImplementationOnce(() => createMockWriterProcess(events))
+      launch
+        .mockImplementationOnce(async () => {
+          events.push('pboard:verify-miss')
+          return { stdout: '[]' }
+        })
+        .mockImplementationOnce(async () => {
+          events.push('pboard:verify-hit')
+          return { stdout: JSON.stringify([stagedPath]) }
+        })
+
+      await copyFilesToClipboard([
+        {
+          fileName: 'retry.md',
+          writeFile: (fp) => {
+            stagedPath = fp
+            fs.writeFileSync(fp, '# retry', 'utf8')
+          }
+        }
+      ])
+      tempDirs.push(path.dirname(stagedPath))
+      expect(spawnMock).toHaveBeenCalledTimes(2)
+      expect(events).toEqual([
+        'writer:ready',
+        'pboard:verify-miss',
+        'writer:release',
+        'writer:ready',
+        'pboard:verify-hit',
+        'writer:release'
+      ])
+
+      let failedDir = ''
+      spawnMock
+        .mockImplementationOnce(() => createMockWriterProcess([]))
+        .mockImplementationOnce(() => createMockWriterProcess([]))
+      launch
+        .mockResolvedValueOnce({ stdout: '[]' })
+        .mockResolvedValueOnce({ stdout: '[]' })
+      await expect(
+        copyFilesToClipboard([
+          {
+            fileName: 'fail.md',
+            writeFile: (fp) => {
+              failedDir = path.dirname(fp)
+              fs.writeFileSync(fp, '# fail', 'utf8')
+            }
+          }
+        ])
+      ).rejects.toThrow('无法写入系统剪贴板')
+      expect(failedDir).not.toBe('')
+      expect(fs.existsSync(failedDir)).toBe(false)
+    }
+  )
+
   it('wires Cmd/Ctrl+C in sidebar (including row/folder buttons) and tabs to self-contained MD copy with embedded image counts', () => {
     const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
     const main = read('src/main/index.ts')
@@ -163,6 +306,7 @@ describe('multi-file Markdown clipboard export', () => {
     expect(main).toContain('assetCount += stats.assetCount')
     expect(main).toContain('missingAssets += stats.missingAssets.length')
     expect(main).toContain('return copyNotesAsMarkdownFiles([noteId])')
+    expect(main).toContain('clipboardHistoryService!.runWithClipboardWriteLock(fn)')
 
     expect(listPanel).toContain('allowBtnCopy')
     expect(listPanel).toContain("btn?.closest('[data-note-id], [data-folder-id]')")

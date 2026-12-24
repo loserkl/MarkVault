@@ -5943,7 +5943,12 @@ function registerIpcHandlers(): void {
           assetCount += stats.assetCount
           missingAssets += stats.missingAssets.length
         }
-      }))
+      })),
+      {
+        runWrite: clipboardHistoryService
+          ? (fn) => clipboardHistoryService!.runWithClipboardWriteLock(fn)
+          : undefined
+      }
     )
     return { count: notes.length, fileNames, assetCount, missingAssets }
   }

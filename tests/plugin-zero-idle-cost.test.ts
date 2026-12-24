@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,8 +10,10 @@ import { ClipboardHistoryService } from '../src/main/plugins/clipboardHistorySer
 import { copyFilePathsToClipboard, readFilePathsFromClipboard } from '../src/main/core/fileClipboard'
 
 const launch = vi.hoisted(() => vi.fn())
+const spawnMock = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', () => ({
-  execFile: Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: launch })
+  execFile: Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: launch }),
+  spawn: spawnMock
 }))
 vi.mock('electron', () => ({ clipboard: {}, nativeImage: {}, ClipboardItem: class {} }))
 
@@ -24,6 +27,7 @@ function temporaryProfile(): string {
 afterEach(() => {
   vi.restoreAllMocks()
   launch.mockReset()
+  spawnMock.mockReset()
   for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
@@ -167,14 +171,36 @@ describe('disk-backed plugin data', () => {
     const dir = temporaryProfile()
     const file = path.join(dir, '测试 & $() .txt')
     fs.writeFileSync(file, 'fixture')
-    launch.mockResolvedValueOnce({ stdout: '' })
+    if (process.platform === 'darwin') {
+      spawnMock.mockImplementationOnce(() => {
+        const proc = new EventEmitter() as EventEmitter & {
+          stdin: EventEmitter & { end: () => void }
+          stdout: EventEmitter
+          stderr: EventEmitter
+          kill: () => boolean
+        }
+        proc.stdin = Object.assign(new EventEmitter(), {
+          end: () => queueMicrotask(() => proc.emit('close', 0, null))
+        })
+        proc.stdout = new EventEmitter()
+        proc.stderr = new EventEmitter()
+        proc.kill = vi.fn(() => true)
+        queueMicrotask(() => proc.stdout.emit('data', 'READY\n'))
+        return proc
+      })
+      launch.mockResolvedValueOnce({ stdout: JSON.stringify([file, dir]) })
+    } else {
+      launch.mockResolvedValueOnce({ stdout: '' })
+    }
     await copyFilePathsToClipboard([file, dir, file])
-    const [, args, opts] = launch.mock.calls[0]
-    const copied = process.platform === 'darwin' ? args.slice(-2) : JSON.parse(opts.env.MARKVAULT_CLIPBOARD_FILES)
-    expect(copied).toEqual([file, dir])
+    if (process.platform === 'darwin') {
+      expect(spawnMock.mock.calls[0][1].slice(-2)).toEqual([file, dir])
+    } else {
+      expect(JSON.parse(launch.mock.calls[0][2].env.MARKVAULT_CLIPBOARD_FILES)).toEqual([file, dir])
+    }
     launch.mockResolvedValueOnce({ stdout: JSON.stringify([dir, file, file, 'relative', null]) })
     expect(await readFilePathsFromClipboard()).toEqual([dir, file])
-    expect(launch.mock.calls[1][2].timeout).toBe(2000)
+    expect(launch.mock.calls.at(-1)?.[2].timeout).toBe(2000)
     launch.mockRejectedValueOnce(new Error('timed out'))
     expect(await readFilePathsFromClipboard()).toEqual([])
     await expect(copyFilePathsToClipboard([path.join(dir, 'absent')])).rejects.toThrow()
