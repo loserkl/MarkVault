@@ -10,7 +10,6 @@ import {
   AppWindow,
   ArrowLeft,
   Bell,
-  BookOpen,
   Camera,
   EyeOff,
   Keyboard,
@@ -35,7 +34,7 @@ import type {
   OrbMenuResizeEdge
 } from '@shared/floatingOrb'
 import { PluginIcon } from '../PluginIcon'
-import { CloseButton, IconButton, Kbd, SearchField } from '../../ui'
+import { CloseButton, formatShortcut, IconButton, Kbd, SearchField } from '../../ui'
 import { OrbMenuSettingsView } from './OrbMenuSettingsView'
 import { OrbShortcutModal, type OrbShortcutModalTarget } from './OrbShortcutModal'
 
@@ -156,9 +155,8 @@ export function OrbPluginMenuWindow() {
   const resizingRef = useRef(false)
   const windowDraggingRef = useRef(false)
   const requestedIconsRef = useRef<Set<string>>(new Set())
-  const itemOrderRef = useRef<string[]>([])
+  const fullOrderRef = useRef<string[]>([])
   const shortcutTargetRef = useRef<OrbShortcutModalTarget | null>(null)
-  itemOrderRef.current = itemOrder
   shortcutTargetRef.current = shortcutTarget
 
   const isMac = platform === 'darwin'
@@ -290,10 +288,10 @@ export function OrbPluginMenuWindow() {
         kind: 'core',
         key: 'core:main',
         id: 'main',
-        name: '笔记软件',
+        name: 'MarkVault',
         description: '打开 MarkVault 主窗口',
         action: 'main',
-        keywords: ['笔记', '主软件', '主窗口', 'note', 'main', 'markvault'],
+        keywords: ['markvault', '笔记', '主软件', '主窗口', 'note', 'main'],
         shortcut: coreShortcuts.main
       },
       {
@@ -340,6 +338,7 @@ export function OrbPluginMenuWindow() {
         fullOrder.push(key)
       }
     }
+    fullOrderRef.current = fullOrder
     const orderedDynamic: GridItem[] = []
     fullOrder.forEach((key, orderIndex) => {
       const plugin = pluginMap.get(key)
@@ -436,9 +435,10 @@ export function OrbPluginMenuWindow() {
     }, 0)
 
     if (!commit || !st.dropTargetKey || !st.dropPosition) return
-    const prevOrder = itemOrderRef.current
+    const prevOrder = fullOrderRef.current
     const nextOrder = moveOrderKey(prevOrder, st.key, st.dropTargetKey, st.dropPosition)
     if (nextOrder === prevOrder) return
+    fullOrderRef.current = nextOrder
     setItemOrder(nextOrder)
     void window.api
       .orbSetMenuOrder(nextOrder)
@@ -667,6 +667,7 @@ export function OrbPluginMenuWindow() {
     if (event.button !== 0) return
     const target = event.target as HTMLElement | null
     if (target?.closest('button, input')) return
+    event.preventDefault()
     setContextMenu(null)
     windowDraggingRef.current = true
     setWindowDragging(true)
@@ -691,6 +692,11 @@ export function OrbPluginMenuWindow() {
       (event: React.PointerEvent<HTMLButtonElement>) => {
         if (!canDragReorder || event.button !== 0) return
         if (plugins.length + externalApps.length < 2) return
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId)
+        } catch {
+          // non-key panel may reject capture; window listeners still finish drag cleanly
+        }
         const rect = event.currentTarget.getBoundingClientRect()
         dragRef.current = {
           key: entry.key,
@@ -719,7 +725,7 @@ export function OrbPluginMenuWindow() {
       event.stopPropagation()
       const cardRect = cardRef.current?.getBoundingClientRect()
       if (!cardRect) return
-      const menuWidth = 148
+      const menuWidth = 184
       const menuHeight = item.kind === 'core' ? 76 : 112
       const rawX = event.clientX - cardRect.left
       const rawY = event.clientY - cardRect.top
@@ -896,7 +902,7 @@ export function OrbPluginMenuWindow() {
                     if (entry.kind === 'core') {
                       const isReminders = entry.key === 'core:reminders'
                       const badgeCount = entry.badgeCount ?? 0
-                      const tip = `${entry.name}\n${entry.description}${entry.shortcut ? `\n快捷键：${entry.shortcut}` : ''}\n右键可设置快捷键`
+                      const tip = `${entry.name}\n${entry.description}${entry.shortcut ? `\n快捷键：${formatShortcut(entry.shortcut, isMac)}` : ''}\n右键可设置快捷键`
                       return (
                         <button
                           key={entry.key}
@@ -931,18 +937,23 @@ export function OrbPluginMenuWindow() {
                           )}
                           <span
                             aria-hidden="true"
-                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
+                            className={`w-6 h-6 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105 ${
                               isReminders
                                 ? badgeCount > 0
-                                  ? 'bg-danger-soft text-danger border border-danger/20'
-                                  : 'bg-warning-soft text-warning border border-warning/20'
-                                : 'bg-accent-soft text-accent border border-accent/20'
+                                  ? 'rounded-md bg-danger-soft text-danger border border-danger/20'
+                                  : 'rounded-md bg-warning-soft text-warning border border-warning/20'
+                                : 'rounded-full border border-separator bg-elevated'
                             }`}
                           >
                             {isReminders ? (
                               <Bell className="w-3 h-3" strokeWidth={1.75} />
                             ) : (
-                              <BookOpen className="w-3 h-3" strokeWidth={1.75} />
+                              <img
+                                src={owlOrbUrl}
+                                alt=""
+                                draggable={false}
+                                className="w-full h-full object-cover scale-125 pointer-events-none"
+                              />
                             )}
                           </span>
                           <span className="mv-orb-tile-label font-semibold text-primary line-clamp-2 w-full">
@@ -960,7 +971,7 @@ export function OrbPluginMenuWindow() {
                         dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'before'
                       const isDropAfter =
                         dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'after'
-                      const tip = `${item.name}（系统应用）${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n拖动可自由排序 · 右键可设置快捷键或移除`
+                      const tip = `${item.name}（系统应用）${item.shortcut ? `\n快捷键：${formatShortcut(item.shortcut, isMac)}` : ''}\n拖动可自由排序 · 右键可设置快捷键或移除`
                       return (
                         <button
                           key={entry.key}
@@ -1037,7 +1048,7 @@ export function OrbPluginMenuWindow() {
                       dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'before'
                     const isDropAfter =
                       dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'after'
-                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n拖动可自由排序 · 右键可设置快捷键或置顶`
+                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${formatShortcut(item.shortcut, isMac)}` : ''}\n拖动可自由排序 · 右键可设置快捷键或置顶`
 
                     return (
                       <button
@@ -1200,7 +1211,7 @@ export function OrbPluginMenuWindow() {
             role="menu"
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onClick={(event) => event.stopPropagation()}
-            className="absolute z-30 w-[148px] rounded-lg border border-separator-strong bg-elevated shadow-card p-1 flex flex-col gap-0.5"
+            className="absolute z-30 w-[184px] rounded-lg border border-separator-strong bg-elevated shadow-card p-1 flex flex-col gap-0.5"
           >
             <button
               type="button"

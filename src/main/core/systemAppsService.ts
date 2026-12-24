@@ -1,7 +1,7 @@
 /**
  * Cross-platform system application discovery, true full-color icon extraction (with
- * memory + disk cache), and safe launching for the floating orb quick launcher.
- * Never scans on popup open — scanning runs lazily when the user opens Settings.
+ * in-flight dedupe, concurrency throttling, negative cache, memory LRU + disk cache),
+ * and safe launching for the floating orb quick launcher.
  */
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -14,11 +14,37 @@ import type { OrbSystemAppCandidate } from '../../shared/floatingOrb'
 
 const execFileAsync = promisify(execFile)
 const ICON_CACHE_MAX = 160
+const MAX_CONCURRENT_ICON_JOBS = 3
 const appIconCache = new Map<string, string>()
+const failedIconPaths = new Map<string, number>()
+const FAILED_ICON_TTL_MS = 5 * 60_000
+const inFlightIcons = new Map<string, Promise<string | null>>()
+const iconWaitQueue: Array<() => void> = []
+let activeIconJobs = 0
 let cachedScanResult: { at: number; apps: OrbSystemAppCandidate[] } | null = null
 const SCAN_CACHE_TTL_MS = 60_000
 
 const WINDOWS_IGNORED_RE = /\b(uninstall|卸载|readme|help|帮助|website|官网|manual|手册|changelog)\b/i
+
+function runWithIconSlot<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeIconJobs += 1
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeIconJobs = Math.max(0, activeIconJobs - 1)
+          const next = iconWaitQueue.shift()
+          if (next) next()
+        })
+    }
+    if (activeIconJobs < MAX_CONCURRENT_ICON_JOBS) {
+      start()
+    } else {
+      iconWaitQueue.push(start)
+    }
+  })
+}
 
 export function cleanAppDisplayName(appPath: string, platform: NodeJS.Platform = process.platform): string {
   const base = path.basename(appPath)
@@ -55,6 +81,7 @@ function getIconCacheDir(): string | null {
 }
 
 function rememberIcon(appPath: string, dataUrl: string): string {
+  failedIconPaths.delete(appPath)
   if (appIconCache.size >= ICON_CACHE_MAX) {
     const oldestKey = appIconCache.keys().next().value
     if (oldestKey) appIconCache.delete(oldestKey)
@@ -74,6 +101,18 @@ function computeIconDiskPath(appPath: string): string | null {
   }
   const hash = createHash('sha1').update(`v2:${appPath}:${mtimeMs}`).digest('hex').slice(0, 20)
   return path.join(dir, `${hash}.png`)
+}
+
+function tempPathFor(diskPath: string): string {
+  return `${diskPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp.png`
+}
+
+function safeUnlink(filePath: string): void {
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+  } catch {
+    // ignore cleanup error
+  }
 }
 
 function scanMacApplications(): OrbSystemAppCandidate[] {
@@ -251,40 +290,59 @@ function run(argv) {
   return data.writeToFileAtomically(outPath, true) ? 'OK' : 'WRITE_FAIL';
 }`
   try {
-    const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script, appPath, outPng], {
-      timeout: 3000
-    })
+    const { stdout } = await execFileAsync(
+      'osascript',
+      ['-l', 'JavaScript', '-e', script, appPath, outPng],
+      { timeout: 3000 }
+    )
     return stdout.trim() === 'OK' && fs.existsSync(outPng) && fs.statSync(outPng).size > 0
   } catch {
     return false
   }
 }
 
+async function commitExtractedIcon(appPath: string, tmpPath: string, diskPath: string): Promise<string | null> {
+  try {
+    if (!fs.existsSync(tmpPath) || fs.statSync(tmpPath).size === 0) {
+      safeUnlink(tmpPath)
+      return null
+    }
+    const buf = fs.readFileSync(tmpPath)
+    try {
+      fs.renameSync(tmpPath, diskPath)
+    } catch {
+      safeUnlink(tmpPath)
+    }
+    return rememberIcon(appPath, `data:image/png;base64,${buf.toString('base64')}`)
+  } catch {
+    safeUnlink(tmpPath)
+    return null
+  }
+}
+
 async function extractMacAppIcon(appPath: string, diskPath: string): Promise<string | null> {
   const icns = await resolveMacIcnsPath(appPath)
   if (icns) {
+    const tmpPath = tempPathFor(diskPath)
     try {
       await execFileAsync(
         'sips',
-        ['-s', 'format', 'png', '-z', '64', '64', icns, '--out', diskPath],
+        ['-s', 'format', 'png', '-z', '64', '64', icns, '--out', tmpPath],
         { timeout: 2500 }
       )
-      if (fs.existsSync(diskPath) && fs.statSync(diskPath).size > 0) {
-        const buf = fs.readFileSync(diskPath)
-        return rememberIcon(appPath, `data:image/png;base64,${buf.toString('base64')}`)
-      }
+      const committed = await commitExtractedIcon(appPath, tmpPath, diskPath)
+      if (committed) return committed
     } catch {
-      // fall through to NSWorkspace
+      safeUnlink(tmpPath)
     }
   }
 
-  if (await extractMacIconViaWorkspace(appPath, diskPath)) {
-    try {
-      const buf = fs.readFileSync(diskPath)
-      return rememberIcon(appPath, `data:image/png;base64,${buf.toString('base64')}`)
-    } catch {
-      // fall through
-    }
+  const tmpPath = tempPathFor(diskPath)
+  if (await extractMacIconViaWorkspace(appPath, tmpPath)) {
+    const committed = await commitExtractedIcon(appPath, tmpPath, diskPath)
+    if (committed) return committed
+  } else {
+    safeUnlink(tmpPath)
   }
   return null
 }
@@ -293,30 +351,56 @@ export async function getAppIconDataUrl(appPath: string): Promise<string | null>
   if (!isValidSystemAppPath(appPath)) return null
   const cached = getCachedAppIconDataUrl(appPath)
   if (cached) return cached
-  if (!fs.existsSync(appPath)) return null
 
-  const diskPath = computeIconDiskPath(appPath)
-  if (process.platform === 'darwin' && diskPath) {
-    const macIcon = await extractMacAppIcon(appPath, diskPath)
-    if (macIcon) return macIcon
-  }
+  const failedAt = failedIconPaths.get(appPath)
+  if (failedAt && Date.now() - failedAt < FAILED_ICON_TTL_MS) return null
 
-  try {
-    const image = await app.getFileIcon(appPath, { size: 'large' })
-    if (image.isEmpty()) return null
-    const resized = image.resize({ width: 64, height: 64, quality: 'good' })
-    const png = resized.toPNG()
-    if (diskPath && png.length > 0) {
-      try {
-        fs.writeFileSync(diskPath, png)
-      } catch {
-        // ignore write failure
-      }
+  const existing = inFlightIcons.get(appPath)
+  if (existing) return existing
+
+  const job = runWithIconSlot(async () => {
+    const rechecked = getCachedAppIconDataUrl(appPath)
+    if (rechecked) return rechecked
+    if (!fs.existsSync(appPath)) return null
+
+    const diskPath = computeIconDiskPath(appPath)
+    if (process.platform === 'darwin' && diskPath) {
+      const macIcon = await extractMacAppIcon(appPath, diskPath)
+      if (macIcon) return macIcon
     }
-    return rememberIcon(appPath, `data:image/png;base64,${png.toString('base64')}`)
-  } catch {
-    return null
-  }
+
+    try {
+      const image = await app.getFileIcon(appPath, { size: 'large' })
+      if (image.isEmpty()) {
+        failedIconPaths.set(appPath, Date.now())
+        return null
+      }
+      const resized = image.resize({ width: 64, height: 64, quality: 'good' })
+      const png = resized.toPNG()
+      if (png.length === 0) {
+        failedIconPaths.set(appPath, Date.now())
+        return null
+      }
+      if (diskPath) {
+        const tmpPath = tempPathFor(diskPath)
+        try {
+          fs.writeFileSync(tmpPath, png)
+          fs.renameSync(tmpPath, diskPath)
+        } catch {
+          safeUnlink(tmpPath)
+        }
+      }
+      return rememberIcon(appPath, `data:image/png;base64,${png.toString('base64')}`)
+    } catch {
+      failedIconPaths.set(appPath, Date.now())
+      return null
+    }
+  }).finally(() => {
+    inFlightIcons.delete(appPath)
+  })
+
+  inFlightIcons.set(appPath, job)
+  return job
 }
 
 export async function launchSystemApp(appPath: string): Promise<boolean> {

@@ -42,6 +42,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
     if (!visible) {
       setInfo(null)
       setPasswordState(null)
+      setLoadingPassword(false)
       setShowPassword(false)
       setCopied(false)
       setChecking(true)
@@ -50,6 +51,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
     }
     let live = true
     setChecking(true)
+    setLoadingPassword(false)
     setFailed(false)
     setPasswordState(null)
     setShowPassword(false)

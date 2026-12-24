@@ -8502,7 +8502,14 @@ function registerIpcHandlers(): void {
     if (typeof pluginId !== 'string' || !pluginId.trim()) return getOrbMenuDataSnapshot()
     const current = pluginStore.listPlugins().find((item) => item.manifest.id === pluginId)
     if (current) {
-      pluginStore.setPluginState(pluginId, { pinned: !current.pinned })
+      const nextPinned = !current.pinned
+      pluginStore.setPluginState(pluginId, { pinned: nextPinned })
+      if (nextPinned) {
+        const snapshot = getOrbMenuDataSnapshot()
+        const key = `plugin:${pluginId}`
+        const reordered = [key, ...snapshot.itemOrder.filter((k) => k !== key)]
+        configStore.setOrbMenuOrder(reordered)
+      }
       publishPluginCatalogChange()
     }
     return getOrbMenuDataSnapshot()
@@ -8588,8 +8595,9 @@ function registerIpcHandlers(): void {
         return
       }
       const p = screen.getCursorScreenPoint()
+      const wa = (screen.getDisplayNearestPoint(p) || screen.getPrimaryDisplay()).workArea
       const nx = Math.round(p.x - orbMenuDragOffset.x)
-      const ny = Math.round(p.y - orbMenuDragOffset.y)
+      const ny = Math.round(Math.max(wa.y - ORB_MENU_PADDING, p.y - orbMenuDragOffset.y))
       const key = `${nx},${ny}`
       if (key === lastKey) return
       lastKey = key

@@ -41,6 +41,7 @@ export function OrbMenuSettingsView({
   const [search, setSearch] = useState('')
   const [busyPath, setBusyPath] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [visibleLimit, setVisibleLimit] = useState(24)
 
   const loadCandidates = useCallback((forceRefresh = false) => {
     setLoading(true)
@@ -86,11 +87,15 @@ export function OrbMenuSettingsView({
   }, [candidates, search])
 
   useEffect(() => {
-    // Only lazily fetch icons for the first visible batch to keep scrolling butter smooth.
-    for (const item of filteredCandidates.slice(0, 24)) {
-      if (!appIcons[item.path]) onRequestIcon(item.path)
+    setVisibleLimit(24)
+  }, [search])
+
+  useEffect(() => {
+    // Only request icons for visible candidates; main process deduplicates & throttles concurrency.
+    for (const item of filteredCandidates.slice(0, visibleLimit)) {
+      onRequestIcon(item.path)
     }
-  }, [appIcons, filteredCandidates, onRequestIcon])
+  }, [filteredCandidates, onRequestIcon, visibleLimit])
 
   const handleAdd = useCallback(
     async (item: OrbSystemAppCandidate) => {
@@ -133,7 +138,15 @@ export function OrbMenuSettingsView({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 py-2 flex flex-col gap-3">
+      <div
+        onScroll={(event) => {
+          const el = event.currentTarget
+          if (visibleLimit < filteredCandidates.length && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
+            setVisibleLimit((prev) => Math.min(filteredCandidates.length, prev + 24))
+          }
+        }}
+        className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 py-2 flex flex-col gap-3"
+      >
         {/* Added system apps */}
         <section className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between px-0.5">
@@ -156,7 +169,7 @@ export function OrbMenuSettingsView({
                     className="flex items-center justify-between gap-2 rounded-lg border border-separator/80 bg-window/90 px-2 py-1.5"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-6 h-6 rounded-md bg-subtle flex items-center justify-center shrink-0 overflow-hidden">
+                      <span className="w-6 h-6 flex items-center justify-center shrink-0 overflow-hidden">
                         {icon ? (
                           <img src={icon} alt="" className="w-5 h-5 object-contain" />
                         ) : (
@@ -250,7 +263,7 @@ export function OrbMenuSettingsView({
                     className="flex items-center justify-between gap-2 rounded-lg border border-separator/70 bg-window/75 hover:bg-subtle/60 px-2 py-1"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-6 h-6 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden">
+                      <span className="w-6 h-6 flex items-center justify-center shrink-0 overflow-hidden">
                         {icon ? (
                           <img src={icon} alt="" className="w-5 h-5 object-contain" />
                         ) : (
