@@ -201,7 +201,8 @@ import {
   decideAuxWindowCloseAction,
   decideRepeatShortcutWindowAction,
   shouldPairStandalonePluginWithMainWindow,
-  shouldPreservePluginOnMainActivate
+  shouldPreservePluginOnMainActivate,
+  shouldRestackPairedPluginOnMainFocus
 } from './core/windowTogglePolicy'
 import { WriteGate } from './sync/writeGate'
 import {
@@ -452,6 +453,10 @@ let suppressClipboardReopenUntil = 0
 let clipboardPrevExternalPid: number | null = null
 let lastExternalPidMac: number | null = null
 let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
+let windowFocusSeq = 0
+let lastMainWindowFocusSeq = 0
+let restoringPairedPlugins = false
+let suppressMainFocusBumpUntil = 0
 let macEventTapBridge: MacEventTapBridge | null = null
 
 function setClipboardHistorySubscribed(webContentsId: number, subscribed: boolean): void {
@@ -649,6 +654,7 @@ interface StandalonePluginWindowEntry {
   pairedWithMainWindow: boolean
   buriedBehindExternalApp: boolean
   lastFocusedAt: number
+  lastFocusSeq: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
   pendingInitialText: string | null
   pendingInvocationContext: PluginInvocationContext | null
@@ -1030,6 +1036,102 @@ function clearStandalonePluginBackgroundFlags(): void {
   }
 }
 
+function applyFullscreenSpacePlacementForPairedPlugin(entry: StandalonePluginWindowEntry): void {
+  if (
+    process.platform !== 'darwin' ||
+    entry.pinned ||
+    entry.win.isDestroyed() ||
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    !mainWindow.isFullScreen()
+  ) {
+    return
+  }
+  if (!entry.win.isAlwaysOnTop()) {
+    entry.win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
+    entry.win.setAlwaysOnTop(true, 'floating')
+  }
+}
+
+function collectPairedPluginsToRestack(options: {
+  onlyBuried: boolean
+}): StandalonePluginWindowEntry[] {
+  const mainVisible = isMainWindowVisibleUnminimized()
+  const mainMinimized = Boolean(
+    mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()
+  )
+  return Array.from(standalonePluginWindows.values())
+    .filter(
+      (entry) =>
+        !entry.win.isDestroyed() &&
+        entry.win.isVisible() &&
+        shouldRestackPairedPluginOnMainFocus({
+          pairedWithMainWindow: entry.pairedWithMainWindow,
+          pluginId: entry.pluginId,
+          mainWindowVisible: mainVisible,
+          mainWindowMinimized: mainMinimized,
+          hidden: entry.hidden,
+          minimized: entry.win.isMinimized(),
+          buriedBehindExternalApp: entry.buriedBehindExternalApp,
+          pluginLastFocusSeq: entry.lastFocusSeq,
+          mainWindowLastFocusSeq: lastMainWindowFocusSeq,
+          requireBuried: options.onlyBuried
+        })
+    )
+    .sort((a, b) => a.lastFocusSeq - b.lastFocusSeq)
+}
+
+function restackPairedStandalonePlugins(
+  entries: StandalonePluginWindowEntry[],
+  options?: { focusTop?: boolean }
+): void {
+  if (entries.length === 0) return
+  const focusTop = Boolean(options?.focusTop)
+  suppressMainFocusBumpUntil = Math.max(suppressMainFocusBumpUntil, Date.now() + 250)
+  const applyOrder = (allowFocus: boolean): void => {
+    if (isQuitting || !isMainWindowVisibleUnminimized()) return
+    for (const entry of entries) {
+      if (entry.win.isDestroyed() || entry.hidden || !entry.pairedWithMainWindow) continue
+      if (!entry.win.isVisible() || entry.win.isMinimized()) continue
+      entry.buriedBehindExternalApp = false
+      entry.openedFromBackground = false
+      applyFullscreenSpacePlacementForPairedPlugin(entry)
+      entry.win.moveTop()
+    }
+    if (allowFocus) {
+      const topEntry = entries[entries.length - 1]
+      if (
+        topEntry &&
+        !topEntry.win.isDestroyed() &&
+        !topEntry.hidden &&
+        topEntry.pairedWithMainWindow &&
+        topEntry.win.isVisible() &&
+        !topEntry.win.isMinimized()
+      ) {
+        topEntry.win.focus()
+      }
+    }
+  }
+  applyOrder(focusTop)
+  setImmediate(() => {
+    if (
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      !isMainWindowVisibleUnminimized() ||
+      (process.platform === 'darwin' && app.isHidden())
+    ) {
+      return
+    }
+    // Only re-assert stacking while focus remains inside MarkVault (never fight an external app).
+    const focused = BrowserWindow.getFocusedWindow()
+    if (!focused) return
+    applyOrder(focusTop && focused === mainWindow)
+  })
+}
+
 function isMainWorkspaceForeground(): boolean {
   if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized()) {
     return false
@@ -1192,6 +1294,7 @@ function showStandalonePluginWindowOnActiveSpace(
   }
 
   entry.lastFocusedAt = Date.now()
+  entry.lastFocusSeq = ++windowFocusSeq
 }
 
 function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry): void {
@@ -1840,6 +1943,7 @@ function createStandalonePluginEntry(
     pairedWithMainWindow,
     buriedBehindExternalApp: false,
     lastFocusedAt: Date.now(),
+    lastFocusSeq: isStandby || prewarming ? 0 : ++windowFocusSeq,
     pendingEditPayload: editPayload,
     pendingInitialText: initialText,
     pendingInvocationContext: invocationContext,
@@ -1863,6 +1967,7 @@ function createStandalonePluginEntry(
     }
     entry.buriedBehindExternalApp = false
     entry.lastFocusedAt = Date.now()
+    entry.lastFocusSeq = ++windowFocusSeq
     if (entry.pairedWithMainWindow && isMainWindowVisibleUnminimized()) {
       entry.openedFromBackground = false
       return
@@ -2625,60 +2730,45 @@ function ensureMainWindow(
   }
   if (focus && mainWindow && !mainWindow.isDestroyed()) {
     const restorePaired = Boolean(options?.restorePairedPlugins)
-    const mainVisible = isMainWindowVisibleUnminimized()
-    const mainMinimized = mainWindow.isMinimized()
     const pairedToRestore = restorePaired
-      ? Array.from(standalonePluginWindows.values())
-          .filter(
-            (entry) =>
-              !entry.win.isDestroyed() &&
-              entry.win.isVisible() &&
-              shouldPreservePluginOnMainActivate({
-                pairedWithMainWindow: entry.pairedWithMainWindow,
-                pluginId: entry.pluginId,
-                mainWindowVisible: mainVisible,
-                mainWindowMinimized: mainMinimized,
-                hidden: entry.hidden,
-                minimized: entry.win.isMinimized()
-              })
-          )
-          .sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
+      ? collectPairedPluginsToRestack({ onlyBuried: false })
       : []
-    // Tuck any unpinned standalone plugins buried behind external apps BEFORE activating NSApp
-    // so waking the note app never photobombs stale background-invoked plugins onto the screen.
-    tuckUnpinnedStandalonePlugins(true, undefined, restorePaired)
-    clearStandalonePluginBackgroundFlags()
-    const alreadyFront =
-      mainWindow.isVisible() &&
-      !mainWindow.isMinimized() &&
-      mainWindow.isFocused() &&
-      !(process.platform === 'darwin' && app.isHidden())
-    if (!alreadyFront) {
-      if (process.platform === 'darwin') {
-        if (app.isHidden()) app.show()
-        app.focus({ steal: true })
-      }
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore()
-      }
-      mainWindow.show()
-      mainWindow.moveTop()
-      mainWindow.focus()
-      if (process.platform === 'darwin') {
-        app.focus({ steal: true })
-      }
+    const prevRestoring = restoringPairedPlugins
+    if (restorePaired) {
+      restoringPairedPlugins = true
     }
-    if (pairedToRestore.length > 0) {
-      for (const entry of pairedToRestore) {
-        if (entry.win.isDestroyed() || entry.hidden) continue
-        entry.buriedBehindExternalApp = false
-        entry.openedFromBackground = false
-        entry.win.moveTop()
+    try {
+      // Tuck any unpinned standalone plugins buried behind external apps BEFORE activating NSApp
+      // so waking the note app never photobombs stale background-invoked plugins onto the screen.
+      tuckUnpinnedStandalonePlugins(true, undefined, restorePaired)
+      clearStandalonePluginBackgroundFlags()
+      const alreadyFront =
+        mainWindow.isVisible() &&
+        !mainWindow.isMinimized() &&
+        mainWindow.isFocused() &&
+        !(process.platform === 'darwin' && app.isHidden())
+      if (!alreadyFront) {
+        if (process.platform === 'darwin') {
+          if (app.isHidden()) app.show()
+          app.focus({ steal: true })
+        }
+        if (mainWindow.isMinimized()) {
+          mainWindow.restore()
+        }
+        mainWindow.show()
+        mainWindow.moveTop()
+        mainWindow.focus()
+        if (process.platform === 'darwin') {
+          app.focus({ steal: true })
+        }
       }
-      const topEntry = pairedToRestore[pairedToRestore.length - 1]
-      if (topEntry && !topEntry.win.isDestroyed() && !topEntry.hidden) {
-        topEntry.win.focus()
+      if (pairedToRestore.length > 0) {
+        restackPairedStandalonePlugins(pairedToRestore, { focusTop: true })
+      } else if (restorePaired) {
+        lastMainWindowFocusSeq = ++windowFocusSeq
       }
+    } finally {
+      restoringPairedPlugins = prevRestoring
     }
   }
   return mainWindow!
@@ -3748,7 +3838,7 @@ function buildTrayContextMenu(): Menu {
     },
     {
       label: '显示主窗口',
-      click: () => ensureMainWindow(true)
+      click: () => ensureMainWindow(true, { restorePairedPlugins: true })
     },
     ...(process.platform === 'darwin' || process.platform === 'win32'
       ? [
@@ -3831,7 +3921,7 @@ function setupAppTray(): void {
           clearTimeout(trayClickTimer)
           trayClickTimer = null
         }
-        ensureMainWindow(true)
+        ensureMainWindow(true, { restorePairedPlugins: true })
       })
     }
     // Right-click opens full quick-action menu without blocking instant left-click popover
@@ -5474,7 +5564,32 @@ function createWindow(): void {
   })
 
   mainWindow.on('focus', () => {
+    const pairedToRestack = restoringPairedPlugins
+      ? []
+      : collectPairedPluginsToRestack({ onlyBuried: true })
     clearStandalonePluginBackgroundFlags()
+    if (!restoringPairedPlugins && pairedToRestack.length > 0) {
+      restackPairedStandalonePlugins(pairedToRestack, { focusTop: false })
+    } else if (!restoringPairedPlugins && Date.now() >= suppressMainFocusBumpUntil) {
+      lastMainWindowFocusSeq = ++windowFocusSeq
+      if (
+        process.platform === 'darwin' &&
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.isFullScreen()
+      ) {
+        for (const entry of standalonePluginWindows.values()) {
+          if (
+            entry.pairedWithMainWindow &&
+            !entry.hidden &&
+            !entry.pinned &&
+            !entry.win.isDestroyed()
+          ) {
+            releaseStandalonePluginSpacePlacement(entry)
+          }
+        }
+      }
+    }
     lastExternalPidMac = null
     if (!startupSyncTimer) {
       activeSync?.notifyWindowFocus()
@@ -11148,6 +11263,45 @@ app.whenReady().then(async () => {
     globalShortcutManager?.reclaimAll()
     restoreFrequentPlugins()
   })
+
+  if (process.platform === 'darwin') {
+    app.on('did-resign-active', () => {
+      if (isQuitting || widgetTransitioning || standalonePluginTransitioning) return
+      const mainVisible = isMainWindowVisibleUnminimized()
+      const mainMinimized = Boolean(
+        mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()
+      )
+      for (const entry of Array.from(standalonePluginWindows.values())) {
+        if (entry.pinned || entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) {
+          continue
+        }
+        if (
+          shouldPreservePluginOnMainActivate({
+            pairedWithMainWindow: entry.pairedWithMainWindow,
+            pluginId: entry.pluginId,
+            mainWindowVisible: mainVisible,
+            mainWindowMinimized: mainMinimized,
+            hidden: entry.hidden,
+            minimized: entry.win.isMinimized()
+          })
+        ) {
+          entry.buriedBehindExternalApp = true
+        }
+      }
+    })
+
+    app.on('did-become-active', () => {
+      if (isQuitting || widgetTransitioning || standalonePluginTransitioning) return
+      if (app.isHidden() || !isMainWindowVisibleUnminimized()) return
+      const inFullscreen = Boolean(
+        mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()
+      )
+      const pairedToRestack = collectPairedPluginsToRestack({ onlyBuried: !inFullscreen })
+      if (pairedToRestack.length > 0) {
+        restackPairedStandalonePlugins(pairedToRestack, { focusTop: false })
+      }
+    })
+  }
 
   app.on('activate', () => {
     // Guard against internal programmatic transitions (e.g. opening/closing a plugin or widget).

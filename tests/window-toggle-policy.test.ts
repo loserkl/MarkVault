@@ -8,6 +8,7 @@ import {
   isPointInsideRect,
   shouldPairStandalonePluginWithMainWindow,
   shouldPreservePluginOnMainActivate,
+  shouldRestackPairedPluginOnMainFocus,
   type RectLike
 } from '../src/main/core/windowTogglePolicy'
 
@@ -506,12 +507,105 @@ describe('Workspace-paired plugin preservation across app switches', () => {
     ).toBe(false)
   })
 
-  it('wires workspace-paired restore on activate without breaking background tuck or mainWindow hide rules', () => {
+  it('restacks paired plugins only when returning from an external app and they sat above mainWindow', () => {
+    // Returning from external app (Cmd+Tab / clicking mainWindow) with plugin previously on top -> restack
+    expect(
+      shouldRestackPairedPluginOnMainFocus({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: true,
+        pluginLastFocusSeq: 2,
+        mainWindowLastFocusSeq: 1,
+        requireBuried: true
+      })
+    ).toBe(true)
+
+    // Clicking mainWindow while already inside MarkVault -> keep mainWindow on top
+    expect(
+      shouldRestackPairedPluginOnMainFocus({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: false,
+        pluginLastFocusSeq: 2,
+        mainWindowLastFocusSeq: 1,
+        requireBuried: true
+      })
+    ).toBe(false)
+
+    // Plugin deliberately placed behind mainWindow before leaving MarkVault -> do not pop over mainWindow
+    expect(
+      shouldRestackPairedPluginOnMainFocus({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: true,
+        pluginLastFocusSeq: 2,
+        mainWindowLastFocusSeq: 3,
+        requireBuried: false
+      })
+    ).toBe(false)
+
+    // Transient Clipboard History and unpaired background plugins are never restacked
+    expect(
+      shouldRestackPairedPluginOnMainFocus({
+        pairedWithMainWindow: true,
+        pluginId: 'builtin.clipboard-history',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: true,
+        pluginLastFocusSeq: 5,
+        mainWindowLastFocusSeq: 1,
+        requireBuried: false
+      })
+    ).toBe(false)
+    expect(
+      shouldRestackPairedPluginOnMainFocus({
+        pairedWithMainWindow: false,
+        pluginId: 'builtin.json-workbench',
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: true,
+        pluginLastFocusSeq: 5,
+        mainWindowLastFocusSeq: 1,
+        requireBuried: false
+      })
+    ).toBe(false)
+  })
+
+  it('wires workspace-paired restore on activate, did-become-active, mainWindow focus, and tray reopen without breaking tuck rules', () => {
     const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main/index.ts'), 'utf8')
     expect(mainSrc).toContain('shouldPairStandalonePluginWithMainWindow')
     expect(mainSrc).toContain('shouldPreservePluginOnMainActivate')
+    expect(mainSrc).toContain('shouldRestackPairedPluginOnMainFocus')
+    expect(mainSrc).toContain("app.on('did-resign-active'")
+    expect(mainSrc).toContain("app.on('did-become-active'")
+    expect(mainSrc).toContain('applyFullscreenSpacePlacementForPairedPlugin')
     expect(mainSrc).toContain('ensureMainWindow(true, { restorePairedPlugins: true })')
     expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(false, undefined, true)')
     expect(mainSrc).toContain('clearPairedStandalonePlugins()')
+    // mainWindow focus handler must capture buried paired plugins BEFORE clearing background flags
+    const focusBlock = mainSrc.match(/mainWindow\.on\('focus', \(\) => \{[\s\S]*?\n  \}\)/)
+    expect(focusBlock).toBeTruthy()
+    const collectIdx = focusBlock![0].indexOf('collectPairedPluginsToRestack({ onlyBuried: true })')
+    const clearIdx = focusBlock![0].indexOf('clearStandalonePluginBackgroundFlags()')
+    expect(collectIdx).toBeGreaterThan(-1)
+    expect(clearIdx).toBeGreaterThan(collectIdx)
+    // Tray "显示主窗口" must preserve paired plugins rather than tucking them
+    expect(mainSrc).toMatch(/label: '显示主窗口',\s*\n\s*click: \(\) => ensureMainWindow\(true, \{ restorePairedPlugins: true \}\)/)
   })
 })

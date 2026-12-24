@@ -190,6 +190,39 @@ export function shouldPreservePluginOnMainActivate(ctx: {
   return ctx.mainWindowVisible && !ctx.mainWindowMinimized
 }
 
+/**
+ * Returns true when a workspace-paired standalone plugin should be restacked
+ * above mainWindow upon returning from an external app, without popping up
+ * plugins that were deliberately placed behind mainWindow inside MarkVault.
+ */
+export function shouldRestackPairedPluginOnMainFocus(ctx: {
+  pairedWithMainWindow: boolean
+  pluginId: string
+  mainWindowVisible: boolean
+  mainWindowMinimized: boolean
+  hidden: boolean
+  minimized: boolean
+  buriedBehindExternalApp: boolean
+  pluginLastFocusSeq: number
+  mainWindowLastFocusSeq: number
+  requireBuried?: boolean
+}): boolean {
+  if (
+    !shouldPreservePluginOnMainActivate({
+      pairedWithMainWindow: ctx.pairedWithMainWindow,
+      pluginId: ctx.pluginId,
+      mainWindowVisible: ctx.mainWindowVisible,
+      mainWindowMinimized: ctx.mainWindowMinimized,
+      hidden: ctx.hidden,
+      minimized: ctx.minimized
+    })
+  ) {
+    return false
+  }
+  if (ctx.requireBuried && !ctx.buriedBehindExternalApp) return false
+  return ctx.pluginLastFocusSeq >= ctx.mainWindowLastFocusSeq
+}
+
 export interface AuxWindowCloseContext {
   platform: NodeJS.Platform
   isQuitting: boolean
