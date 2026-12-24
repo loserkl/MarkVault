@@ -198,15 +198,20 @@ import { dispatchWebhookBroadcast, sendWebhookToTarget } from './core/webhookSer
 import type { WebhookChannelUpsertInput, WebhookPushMessage } from '../shared/webhook'
 import {
   ORB_DEFAULT_SIZE,
+  ORB_MENU_HEIGHT,
+  ORB_MENU_WIDTH,
   ORB_SIZE_PRESETS,
   clampOrbSize,
   getOrbWindowSize,
+  placeOrbMenuBesideOrb,
   placeWidgetBesideOrb,
   resolveOrbWindowX,
   resolveOrbWindowY,
   snapOrbAfterDrag,
   type FloatingOrbPrefs,
-  type FloatingOrbStatus
+  type FloatingOrbStatus,
+  type OrbMenuAction,
+  type OrbMenuData
 } from '../shared/floatingOrb'
 import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
 import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
@@ -346,6 +351,9 @@ let widgetContentPainted = false
 let widgetRevealed = false
 let alertWindow: BrowserWindow | null = null
 let orbWindow: BrowserWindow | null = null
+let orbMenuWindow: BrowserWindow | null = null
+let orbMenuOpenedAt = 0
+let orbMenuClosedByBlurAt = 0
 let orbTucked = false
 let orbHovered = false
 let orbDragging = false
@@ -3972,6 +3980,9 @@ function broadcastOrbStatus(): FloatingOrbStatus {
   if (orbWindow && !orbWindow.isDestroyed()) {
     orbWindow.webContents.send('orb:status-changed', status)
   }
+  if (orbMenuWindow && !orbMenuWindow.isDestroyed()) {
+    orbMenuWindow.webContents.send('orb:status-changed', status)
+  }
   sendToRenderer('orb:status-changed', status)
   return status
 }
@@ -4158,6 +4169,7 @@ function applyOrbSizeLive(nextSize: number): FloatingOrbStatus {
 }
 
 function repositionFloatingOrb(): void {
+  closeOrbMenuWindow()
   if (!orbWindow || orbWindow.isDestroyed()) return
   const prefs = configStore.getFloatingOrbPrefs()
   const winSize = getOrbWindowSize(prefs.size)
@@ -4172,7 +4184,23 @@ function repositionFloatingOrb(): void {
   }
 }
 
+function closeOrbMenuWindow(options?: { fromBlur?: boolean; scheduleTuck?: boolean }): void {
+  if (options?.fromBlur) {
+    orbMenuClosedByBlurAt = Date.now()
+  }
+  const menuWin = orbMenuWindow
+  orbMenuWindow = null
+  orbMenuOpen = false
+  if (menuWin && !menuWin.isDestroyed()) {
+    menuWin.destroy()
+  }
+  if (options?.scheduleTuck !== false) {
+    scheduleOrbTuck(600)
+  }
+}
+
 function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
+  closeOrbMenuWindow({ scheduleTuck: false })
   clearOrbTimers()
   if (orbTickTimer) {
     clearInterval(orbTickTimer)
@@ -4323,7 +4351,8 @@ function restoreFloatingOrbIfEnabled(): void {
   openFloatingOrbWindow()
 }
 
-function handleOrbPrimaryClick(): void {
+function toggleDesktopWidgetBesideOrb(): void {
+  closeOrbMenuWindow({ scheduleTuck: false })
   untuckOrbNow()
   const widgetOpen = widgetRequestedVisible && Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible())
   const widgetPrefs = configStore.getWidgetBounds()
@@ -4351,7 +4380,12 @@ function handleOrbPrimaryClick(): void {
   }
 }
 
+function handleOrbPrimaryClick(): void {
+  toggleOrbPluginMenu()
+}
+
 function handleOrbDoubleClick(): void {
+  closeOrbMenuWindow({ scheduleTuck: false })
   untuckOrbNow()
   if (mainWindow && !mainWindow.isDestroyed() && isMainWindowVisibleUnminimized() && mainWindow.isFocused()) {
     if (process.platform === 'darwin' || Boolean(screenshotService?.getConfig().keepInTrayOnClose)) {
@@ -4364,9 +4398,200 @@ function handleOrbDoubleClick(): void {
   ensureMainWindow(true, { restorePairedPlugins: true })
 }
 
+function getOrbMenuDataSnapshot(): OrbMenuData {
+  const enabledPlugins = pluginStore ? pluginStore.listPlugins().filter((p) => p.enabled) : []
+  const orderedPlugins = [
+    ...enabledPlugins.filter((p) => p.pinned),
+    ...enabledPlugins.filter((p) => !p.pinned)
+  ]
+  return {
+    plugins: orderedPlugins.map((p) => ({
+      id: p.manifest.id,
+      name: p.manifest.shortName || p.manifest.name,
+      fullName: p.manifest.name,
+      description: p.manifest.description || '',
+      icon: p.manifest.icon,
+      category: p.manifest.category,
+      pinned: p.pinned
+    })),
+    status: getOrbStatusSnapshot()
+  }
+}
+
+function runOrbMenuAction(action: OrbMenuAction): void {
+  if (action === 'toggle-dock') {
+    const prefs = configStore.getFloatingOrbPrefs()
+    const next = configStore.updateFloatingOrbPrefs({ autoDockEdge: !prefs.autoDockEdge })
+    if (!next.autoDockEdge) {
+      untuckOrbNow()
+    }
+    broadcastOrbStatus()
+    return
+  }
+  if (action === 'toggle-pin') {
+    const prefs = configStore.getFloatingOrbPrefs()
+    const next = configStore.updateFloatingOrbPrefs({ alwaysOnTop: !prefs.alwaysOnTop })
+    if (orbWindow && !orbWindow.isDestroyed()) {
+      applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
+    }
+    broadcastOrbStatus()
+    return
+  }
+  if (action === 'cycle-size') {
+    const current = configStore.getFloatingOrbPrefs().size
+    const idx = ORB_SIZE_PRESETS.findIndex((preset) => Math.abs(preset.size - current) <= 2)
+    const nextPreset = ORB_SIZE_PRESETS[(idx + 1) % ORB_SIZE_PRESETS.length]
+    applyOrbSizeLive(nextPreset.size)
+    if (orbWindow && !orbWindow.isDestroyed() && orbMenuWindow && !orbMenuWindow.isDestroyed()) {
+      const ob = orbWindow.getBounds()
+      const display = getOrbDisplayForBounds(ob)
+      const pos = placeOrbMenuBesideOrb(
+        ob,
+        { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
+        display.workArea,
+        nextPreset.size
+      )
+      orbMenuWindow.setBounds({ x: pos.x, y: pos.y, width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT }, false)
+    }
+    return
+  }
+  if (action === 'hide-orb') {
+    closeFloatingOrbWindow(true)
+    return
+  }
+
+  closeOrbMenuWindow({ scheduleTuck: false })
+  if (action === 'main') {
+    ensureMainWindow(true, { restorePairedPlugins: true })
+  } else if (action === 'widget') {
+    toggleDesktopWidgetBesideOrb()
+  } else if (action === 'quick-add') {
+    openWidgetWindow({ forceCompact: false })
+    setTimeout(() => {
+      if (widgetWindow && !widgetWindow.isDestroyed()) {
+        widgetWindow.webContents.send('menu:action', 'widget-quick-add')
+      }
+    }, 120)
+  } else if (action === 'capture') {
+    void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
+  } else if (action === 'focus') {
+    const focus = getFocusTimerState()
+    const focusActive =
+      focus.running ||
+      (focus.remainingSeconds > 0 && focus.remainingSeconds < focus.presetMinutes * 60)
+    if (focus.running) {
+      pauseFocusTimer()
+    } else if (focusActive) {
+      startFocusTimer({ kind: focus.kind, presetMinutes: focus.presetMinutes, label: focus.label })
+    } else {
+      startFocusTimer({ kind: 'focus', presetMinutes: 25, label: '专注' })
+    }
+  } else if (action === 'plugin-center') {
+    openStandalonePluginWindow('__plugin-center__')
+  }
+}
+
+function toggleOrbPluginMenu(): void {
+  const win = orbWindow
+  if (!win || win.isDestroyed()) return
+  if (orbMenuWindow && !orbMenuWindow.isDestroyed()) {
+    closeOrbMenuWindow()
+    return
+  }
+  if (Date.now() - orbMenuClosedByBlurAt < 250) {
+    return
+  }
+  untuckOrbNow()
+  orbMenuOpen = true
+  orbMenuOpenedAt = Date.now()
+  const isMac = process.platform === 'darwin'
+  const prefs = configStore.getFloatingOrbPrefs()
+  const ob = win.getBounds()
+  const display = getOrbDisplayForBounds(ob)
+  const pos = placeOrbMenuBesideOrb(
+    ob,
+    { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
+    display.workArea,
+    prefs.size
+  )
+
+  const menuWin = new BrowserWindow({
+    x: pos.x,
+    y: pos.y,
+    width: ORB_MENU_WIDTH,
+    height: ORB_MENU_HEIGHT,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    focusable: true,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    title: 'MarkVault 插件工作台',
+    backgroundColor: '#00000000',
+    ...(isMac ? { type: 'panel' as const } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+
+  if (!isMac) {
+    menuWin.setMenu(null)
+    menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+  } else {
+    menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+    menuWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  }
+
+  orbMenuWindow = menuWin
+  menuWin.webContents.on('will-navigate', (event) => event.preventDefault())
+  menuWin.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+  menuWin.webContents.on('will-redirect', (event) => event.preventDefault())
+  menuWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  menuWin.webContents.on('render-process-gone', () => {
+    if (orbMenuWindow === menuWin) closeOrbMenuWindow()
+  })
+  menuWin.on('blur', () => {
+    if (orbMenuWindow !== menuWin) return
+    if (Date.now() - orbMenuOpenedAt < 200) return
+    closeOrbMenuWindow({ fromBlur: true })
+  })
+  menuWin.once('ready-to-show', () => {
+    if (orbMenuWindow !== menuWin || menuWin.isDestroyed()) return
+    menuWin.show()
+    menuWin.focus()
+  })
+  menuWin.on('closed', () => {
+    if (orbMenuWindow === menuWin) {
+      orbMenuWindow = null
+      orbMenuOpen = false
+      scheduleOrbTuck(600)
+    }
+  })
+
+  const entry = new URL(rendererEntryUrl.split('#', 1)[0])
+  const parameters = new URLSearchParams({ theme: configStore.getAppConfig().theme })
+  entry.hash = `orb-menu?${parameters}`
+  void menuWin.loadURL(entry.href).catch((error) => {
+    if (menuWin.isDestroyed()) return
+    console.error('[MarkVault orb-menu load]', error)
+    closeOrbMenuWindow()
+  })
+}
+
 function showOrbContextMenu(): void {
   const win = orbWindow
   if (!win || win.isDestroyed()) return
+  closeOrbMenuWindow({ scheduleTuck: false })
   untuckOrbNow()
   orbMenuOpen = true
   const prefs = configStore.getFloatingOrbPrefs()
@@ -4381,7 +4606,7 @@ function showOrbContextMenu(): void {
     },
     {
       label: widgetOpen && !widgetCompact ? '收起桌面小工具' : '展开桌面小工具',
-      click: () => handleOrbPrimaryClick()
+      click: () => toggleDesktopWidgetBesideOrb()
     },
     {
       label: '快速新建待办',
@@ -6392,6 +6617,14 @@ function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
   ) {
     return true
   }
+  if (
+    orbMenuWindow &&
+    !orbMenuWindow.isDestroyed() &&
+    event.sender === orbMenuWindow.webContents &&
+    frame === orbMenuWindow.webContents.mainFrame
+  ) {
+    return true
+  }
   if (frame === event.sender.mainFrame && ruler?.owner(event.sender)) return true
   if (frame === event.sender.mainFrame && shelfWindow && !shelfWindow.isDestroyed() && event.sender===shelfWindow.webContents) return true
   if (frame === event.sender.mainFrame && sticky?.owner(event.sender)) return true
@@ -6429,6 +6662,21 @@ function registerIpcHandlers(): void {
         ].includes(channel)
       ) {
         throw new Error('悬浮球不可执行此操作')
+      }
+      if (
+        orbMenuWindow &&
+        !orbMenuWindow.isDestroyed() &&
+        event.sender === orbMenuWindow.webContents &&
+        ![
+          'app:get-config',
+          'orb:get-status',
+          'orb:get-menu-data',
+          'orb:launch-plugin',
+          'orb:menu-action',
+          'orb:close-menu'
+        ].includes(channel)
+      ) {
+        throw new Error('悬浮球插件面板不可执行此操作')
       }
       return listener(event, ...args)
     })
@@ -7901,6 +8149,7 @@ function registerIpcHandlers(): void {
     return broadcastOrbStatus()
   })
   handle('orb:drag-start', () => {
+    closeOrbMenuWindow({ scheduleTuck: false })
     if (!orbWindow || orbWindow.isDestroyed()) return
     clearOrbTimers()
     orbDragging = true
@@ -7967,6 +8216,29 @@ function registerIpcHandlers(): void {
   handle('orb:primary-click', () => handleOrbPrimaryClick())
   handle('orb:double-click', () => handleOrbDoubleClick())
   handle('orb:context-menu', () => showOrbContextMenu())
+  handle('orb:get-menu-data', () => getOrbMenuDataSnapshot())
+  handle('orb:launch-plugin', (_e, pluginId: unknown) => {
+    closeOrbMenuWindow({ scheduleTuck: false })
+    if (typeof pluginId !== 'string' || !pluginId.trim()) return false
+    return openStandalonePluginWindow(pluginId)
+  })
+  handle('orb:menu-action', (_e, action: unknown) => {
+    const validActions: OrbMenuAction[] = [
+      'main',
+      'widget',
+      'quick-add',
+      'capture',
+      'focus',
+      'plugin-center',
+      'toggle-dock',
+      'toggle-pin',
+      'cycle-size',
+      'hide-orb'
+    ]
+    if (typeof action !== 'string' || !validActions.includes(action as OrbMenuAction)) return
+    runOrbMenuAction(action as OrbMenuAction)
+  })
+  handle('orb:close-menu', () => closeOrbMenuWindow())
 
   // Notification preferences, test alert, floating alert queue & OS settings
   handle('notifications:get-prefs', () => configStore.getNotificationPreferences())
@@ -9265,6 +9537,16 @@ function registerIpcHandlers(): void {
       const info = await getCurrentWifi(signal)
       requireWifiWindow(e.sender)
       return info
+    }, 4000)
+  )
+  handle('workbench:wifi-password', (e, ssid: unknown) =>
+    runWorkbenchJob(e.sender, [WIFI_PASSWORD_PLUGIN_ID], async (signal) => {
+      requireWifiWindow(e.sender)
+      if (typeof ssid !== 'string') return { status: 'error' as const }
+      const { getWindowsWifiPassword } = await import('./plugins/wifiService')
+      const result = await getWindowsWifiPassword(ssid, signal)
+      requireWifiWindow(e.sender)
+      return result
     }, 4000)
   )
   handle('workbench:wifi-open', async (e, page: unknown) => {

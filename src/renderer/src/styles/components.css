@@ -267,10 +267,20 @@
 html[data-widget='true'], html[data-widget='true'] body, html[data-widget='true'] #root,
 html[data-alert='true'], html[data-alert='true'] body, html[data-alert='true'] #root,
 html[data-orb='true'], html[data-orb='true'] body, html[data-orb='true'] #root,
+html[data-orb-menu='true'], html[data-orb-menu='true'] body, html[data-orb-menu='true'] #root,
 html[data-pin='true'], html[data-pin='true'] body, html[data-pin='true'] #root,
 html[data-capture='true'], html[data-capture='true'] body, html[data-capture='true'] #root { background: transparent; overflow: hidden; }
 .mv-floating-orb-core { box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22), 0 1px 4px rgba(15, 23, 42, 0.14); }
 .mv-floating-orb:hover .mv-floating-orb-core { box-shadow: 0 8px 22px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(15, 23, 42, 0.16); }
+.mv-orb-menu-card { box-shadow: 0 14px 36px rgba(15, 23, 42, 0.26), 0 2px 10px rgba(15, 23, 42, 0.14); }
+.mv-orb-plugin-icon { background: var(--mv-bg-subtle); color: var(--mv-text-primary); }
+.mv-orb-plugin-icon[data-category] { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--mv-bg-elevated) 55%, transparent), inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent); }
+:root.dark .mv-orb-plugin-icon[data-category] { box-shadow: inset 0 1px 0 color-mix(in srgb, var(--mv-text-primary) 10%, transparent), inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent); }
+.mv-orb-plugin-icon[data-category='developer'] { background: var(--mv-cat-developer-bg); color: var(--mv-cat-developer-fg); }
+.mv-orb-plugin-icon[data-category='data'] { background: var(--mv-cat-data-bg); color: var(--mv-cat-data-fg); }
+.mv-orb-plugin-icon[data-category='text'] { background: var(--mv-cat-text-bg); color: var(--mv-cat-text-fg); }
+.mv-orb-plugin-icon[data-category='format'] { background: var(--mv-cat-format-bg); color: var(--mv-cat-format-fg); }
+:root[data-theme='monochrome'] .mv-orb-plugin-icon[data-category] { background: var(--mv-bg-subtle); color: var(--mv-text-primary); box-shadow: inset 0 0 0 1px var(--mv-separator); }
 .mv-widget-tab {
   color: var(--mv-text-secondary);
   font-weight: 500;

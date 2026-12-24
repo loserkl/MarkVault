@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { getCurrentWifi, openWifiPage, parseWifiConnection, wifiViewer } from '../src/main/plugins/wifiService'
+import {
+  getCurrentWifi,
+  getWindowsWifiPassword,
+  openWifiPage,
+  parseNetshWifiPassword,
+  parseWifiConnection,
+  wifiViewer
+} from '../src/main/plugins/wifiService'
 import { wifiInstructions } from '../src/renderer/src/utils/wifiViewer'
 import type { WifiPage } from '../src/shared/workbenchTypes'
 
@@ -57,5 +64,19 @@ describe('Wi-Fi password viewer', () => {
     }
     expect(shell.openPath).not.toHaveBeenCalled()
     expect(shell.openExternal).not.toHaveBeenCalled()
+  })
+
+  it('parses netsh wlan key=clear output across English, Chinese, and Japanese locales', async () => {
+    expect(parseNetshWifiPassword('    Key Content            : MySecret:123 456\r\n')).toBe('MySecret:123 456')
+    expect(parseNetshWifiPassword('    关键内容            : 密码@2026\n')).toBe('密码@2026')
+    expect(parseNetshWifiPassword('    關鍵內容            ：Pass!word\n')).toBe('Pass!word')
+    expect(parseNetshWifiPassword('    キー コンテンツ      : NihongoPass\n')).toBe('NihongoPass')
+    expect(parseNetshWifiPassword('    Security key           : Absent\n')).toBeNull()
+    expect(parseNetshWifiPassword('    Key Content            : bad\u0007pass\n')).toBeNull()
+    if (process.platform !== 'win32') {
+      expect(await getWindowsWifiPassword('Office', new AbortController().signal)).toEqual({
+        status: 'unsupported'
+      })
+    }
   })
 })

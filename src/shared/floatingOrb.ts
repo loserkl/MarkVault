@@ -1,4 +1,33 @@
+import type { PluginCategory, PluginIconName } from './types'
+
 export type OrbDockEdge = 'none' | 'left' | 'right'
+
+export type OrbMenuAction =
+  | 'main'
+  | 'widget'
+  | 'quick-add'
+  | 'capture'
+  | 'focus'
+  | 'plugin-center'
+  | 'toggle-dock'
+  | 'toggle-pin'
+  | 'cycle-size'
+  | 'hide-orb'
+
+export interface OrbMenuPluginItem {
+  id: string
+  name: string
+  fullName: string
+  description: string
+  icon: PluginIconName
+  category: PluginCategory
+  pinned: boolean
+}
+
+export interface OrbMenuData {
+  plugins: OrbMenuPluginItem[]
+  status: FloatingOrbStatus
+}
 
 export interface FloatingOrbPrefs {
   enabled: boolean
@@ -170,6 +199,52 @@ export function snapOrbAfterDrag(
     y,
     dockEdge: 'none'
   }
+}
+
+/** Padding on each side of the square floating orb menu window for its drop shadow. */
+export const ORB_MENU_PADDING = 8
+/** Visible square card edge length for the right-click plugin launcher popup. */
+export const ORB_MENU_CARD_SIZE = 380
+export const ORB_MENU_WIDTH = ORB_MENU_CARD_SIZE + ORB_MENU_PADDING * 2
+export const ORB_MENU_HEIGHT = ORB_MENU_CARD_SIZE + ORB_MENU_PADDING * 2
+
+/**
+ * Positions the square right-click plugin launcher popup neatly beside the floating orb
+ * without overlapping it or clipping outside the active display's workArea.
+ */
+export function placeOrbMenuBesideOrb(
+  orbBounds: OrbRect,
+  menuSize: { width: number; height: number } = { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
+  workArea: OrbRect,
+  coreSize: number = ORB_DEFAULT_SIZE
+): { x: number; y: number } {
+  const safeCore = clampOrbSize(coreSize)
+  const gap = 8
+  const orbCenterX = orbBounds.x + orbBounds.width / 2
+  const workCenterX = workArea.x + workArea.width / 2
+  const preferLeft = orbCenterX >= workCenterX
+
+  // Account for transparent shadow margins on both windows so visible cards sit `gap` apart.
+  const leftX = orbBounds.x + ORB_PADDING - gap - (menuSize.width - ORB_MENU_PADDING)
+  const rightX = orbBounds.x + ORB_PADDING + safeCore + gap - ORB_MENU_PADDING
+
+  let x: number
+  if (preferLeft) {
+    x = leftX >= workArea.x - ORB_MENU_PADDING ? leftX : rightX
+  } else {
+    x = rightX + menuSize.width - ORB_MENU_PADDING <= workArea.x + workArea.width ? rightX : leftX
+  }
+  const minX = workArea.x + 6 - ORB_MENU_PADDING
+  const maxX = workArea.x + workArea.width - menuSize.width + ORB_MENU_PADDING - 6
+  x = clamp(x, minX, maxX)
+
+  const orbCenterY = orbBounds.y + orbBounds.height / 2
+  const idealY = orbCenterY - menuSize.height / 2
+  const minY = workArea.y + 6 - ORB_MENU_PADDING
+  const maxY = workArea.y + workArea.height - menuSize.height + ORB_MENU_PADDING - 6
+  const y = clamp(idealY, minY, maxY)
+
+  return { x: Math.round(x), y: Math.round(y) }
 }
 
 /**

@@ -2,7 +2,13 @@ import { execFile } from 'node:child_process'
 import { release } from 'node:os'
 import { win32 } from 'node:path'
 import { promisify } from 'node:util'
-import type { CurrentWifiInfo, WifiConnection, WifiPage, WifiViewer } from '../../shared/workbenchTypes'
+import type {
+  CurrentWifiInfo,
+  WifiConnection,
+  WifiPage,
+  WifiPasswordResult,
+  WifiViewer
+} from '../../shared/workbenchTypes'
 
 const run = promisify(execFile)
 const system32 = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32')
@@ -91,6 +97,70 @@ export async function getCurrentWifi(signal: AbortSignal): Promise<CurrentWifiIn
   } catch {
     // A privacy restriction or timeout must not block access to the system viewer.
     return unavailable
+  }
+}
+
+const WIFI_KEY_CONTENT_RE =
+  /^\s*(?:Key Content|关键内容|關鍵內容|キー\s*コンテンツ|Contenu de la clé|Schlüsselinhalt|Contenido de la clave)\s*[:：]\s*(.+?)\s*$/im
+
+export function parseNetshWifiPassword(output: string): string | null {
+  const normalized = output.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  const match = WIFI_KEY_CONTENT_RE.exec(normalized)
+  if (!match) return null
+  const value = match[1].trimEnd()
+  if (!value || value.length > 128 || /[\u0000-\u001f\u007f]/.test(value)) return null
+  return value
+}
+
+function decodeNetshOutput(buf: Buffer): string[] {
+  const candidates: string[] = []
+  try {
+    candidates.push(new TextDecoder('utf-8').decode(buf))
+  } catch {
+    // ignore
+  }
+  try {
+    candidates.push(new TextDecoder('gb18030').decode(buf))
+  } catch {
+    // ignore
+  }
+  return candidates
+}
+
+/**
+ * Reads the stored plaintext Wi-Fi password for the specified SSID on Windows via
+ * `netsh wlan show profile name=<ssid> key=clear` using execFile (no shell interpolation,
+ * no admin prompt required for standard user profiles). Never logs or persists the password.
+ */
+export async function getWindowsWifiPassword(
+  ssid: string,
+  signal: AbortSignal
+): Promise<WifiPasswordResult> {
+  if (process.platform !== 'win32') return { status: 'unsupported' }
+  if (
+    signal.aborted ||
+    typeof ssid !== 'string' ||
+    !ssid.trim() ||
+    ssid.length > 32 ||
+    /[\u0000-\u001f\u007f]/.test(ssid)
+  ) {
+    return { status: 'error' }
+  }
+  try {
+    const netsh = win32.join(system32, 'netsh.exe')
+    const { stdout } = await run(
+      netsh,
+      ['wlan', 'show', 'profile', `name=${ssid}`, 'key=clear'],
+      { signal, windowsHide: true, maxBuffer: 65536, encoding: 'buffer' as const }
+    )
+    const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout)
+    for (const text of decodeNetshOutput(buf)) {
+      const pw = parseNetshWifiPassword(text)
+      if (pw) return { status: 'found', password: pw }
+    }
+    return { status: 'missing' }
+  } catch {
+    return { status: 'error' }
   }
 }
 

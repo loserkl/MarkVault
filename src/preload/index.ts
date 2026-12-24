@@ -17,7 +17,9 @@ import type {
 } from '../shared/pluginInvoke'
 import type {
   FloatingOrbPrefs,
-  FloatingOrbStatus
+  FloatingOrbStatus,
+  OrbMenuAction,
+  OrbMenuData
 } from '../shared/floatingOrb'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -25,7 +27,7 @@ import type {
   WebhookChannelUpsertInput,
   WebhookSendResult
 } from '../shared/webhook'
-import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
+import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage, WifiPasswordResult } from '../shared/workbenchTypes'
 import type {
   DiskDeleteMode,
   DiskDeleteResponse,
@@ -212,6 +214,8 @@ export const api = {
   },
   windowLayout: (action?: LayoutAction): Promise<LayoutState> => ipcRenderer.invoke('workbench:window-layout', action),
   getCurrentWifi: (): Promise<CurrentWifiInfo> => ipcRenderer.invoke('workbench:wifi-current'),
+  getWifiPassword: (ssid: string): Promise<WifiPasswordResult> =>
+    ipcRenderer.invoke('workbench:wifi-password', ssid),
   openWifiPage: (page: WifiPage): Promise<boolean> => ipcRenderer.invoke('workbench:wifi-open', page),
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
@@ -692,6 +696,12 @@ export const api = {
   orbPrimaryClick: (): Promise<void> => ipcRenderer.invoke('orb:primary-click'),
   orbDoubleClick: (): Promise<void> => ipcRenderer.invoke('orb:double-click'),
   orbContextMenu: (): Promise<void> => ipcRenderer.invoke('orb:context-menu'),
+  getOrbMenuData: (): Promise<OrbMenuData> => ipcRenderer.invoke('orb:get-menu-data'),
+  orbLaunchPlugin: (pluginId: string): Promise<boolean> =>
+    ipcRenderer.invoke('orb:launch-plugin', pluginId),
+  orbMenuAction: (action: OrbMenuAction): Promise<void> =>
+    ipcRenderer.invoke('orb:menu-action', action),
+  closeOrbMenu: (): Promise<void> => ipcRenderer.invoke('orb:close-menu'),
   onOrbStatusChanged: (callback: (status: FloatingOrbStatus) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, status: FloatingOrbStatus) => callback(status)
     ipcRenderer.on('orb:status-changed', handler)

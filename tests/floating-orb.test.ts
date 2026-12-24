@@ -4,10 +4,15 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ORB_DEFAULT_SIZE,
+  ORB_MENU_CARD_SIZE,
+  ORB_MENU_HEIGHT,
+  ORB_MENU_PADDING,
+  ORB_MENU_WIDTH,
   ORB_PADDING,
   clampOrbSize,
   getOrbPeekWidth,
   getOrbWindowSize,
+  placeOrbMenuBesideOrb,
   placeWidgetBesideOrb,
   resolveOrbWindowX,
   resolveOrbWindowY,
@@ -97,6 +102,36 @@ describe('floating orb sizing & geometry', () => {
     const rightPlaced = placeWidgetBesideOrb(leftOrb, widgetSize, workArea, core)
     expect(rightPlaced.x).toBeGreaterThanOrEqual(leftOrb.x + ORB_PADDING + core)
     expect(rightPlaced.x + widgetSize.width).toBeLessThanOrEqual(workArea.x + workArea.width)
+  })
+
+  it('keeps the right-click plugin launcher square and positions it beside the orb inside workArea', () => {
+    expect(ORB_MENU_WIDTH).toBe(ORB_MENU_HEIGHT)
+    expect(ORB_MENU_WIDTH).toBe(ORB_MENU_CARD_SIZE + ORB_MENU_PADDING * 2)
+
+    const core = 40
+    const winSize = getOrbWindowSize(core)
+    const rightOrb = { x: workArea.width - winSize, y: 400, width: winSize, height: winSize }
+    const leftMenu = placeOrbMenuBesideOrb(
+      rightOrb,
+      { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
+      workArea,
+      core
+    )
+    expect(leftMenu.x + ORB_MENU_WIDTH - ORB_MENU_PADDING).toBeLessThanOrEqual(rightOrb.x + ORB_PADDING)
+    expect(leftMenu.x + ORB_MENU_PADDING).toBeGreaterThanOrEqual(workArea.x)
+    expect(leftMenu.y + ORB_MENU_PADDING).toBeGreaterThanOrEqual(workArea.y)
+    expect(leftMenu.y + ORB_MENU_HEIGHT - ORB_MENU_PADDING).toBeLessThanOrEqual(workArea.y + workArea.height)
+
+    const leftOrb = { x: -ORB_PADDING, y: 12, width: winSize, height: winSize }
+    const rightMenu = placeOrbMenuBesideOrb(
+      leftOrb,
+      { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
+      workArea,
+      core
+    )
+    expect(rightMenu.x + ORB_MENU_PADDING).toBeGreaterThanOrEqual(leftOrb.x + ORB_PADDING + core)
+    expect(rightMenu.x + ORB_MENU_WIDTH - ORB_MENU_PADDING).toBeLessThanOrEqual(workArea.x + workArea.width)
+    expect(rightMenu.y + ORB_MENU_PADDING).toBeGreaterThanOrEqual(workArea.y)
   })
 })
 

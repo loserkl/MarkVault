@@ -123,6 +123,9 @@ export interface CurrentWifiInfo {
   viewer: WifiViewer
   connection: WifiConnection
 }
+export type WifiPasswordResult =
+  | { status: 'found'; password: string }
+  | { status: 'missing' | 'unsupported' | 'error' }
 
 export interface ApiWorkbenchRequest {
   method: string

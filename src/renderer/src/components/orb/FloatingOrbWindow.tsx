@@ -76,7 +76,7 @@ export function FloatingOrbWindow() {
     } else {
       parts.push('待命')
     }
-    return `${parts.join(' · ')}\n单击展开小工具 · 双击打开主窗口 · 右键更多操作`
+    return `${parts.join(' · ')}\n单击展开快捷面板 · 双击打开主窗口 · 右键更多操作`
   }, [status])
 
   const finishDragIfActive = useCallback(() => {
