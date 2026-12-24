@@ -84,6 +84,7 @@ import {
   type FixedThemeMode
 } from '@shared/theme'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
+import { WebhookChannelsSection } from './WebhookChannelsSection'
 import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import type { NoteLockModalMode } from './NoteLockModals'
 import { usePref } from '../utils/prefs'
@@ -2252,6 +2253,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </SettingsGroup>
                     </>
                   )}
+                  <SettingsGroup title="飞书 / 钉钉 / 企业微信">
+                    <WebhookChannelsSection onToast={onToast} />
+                  </SettingsGroup>
                 </>
               )}
 

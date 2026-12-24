@@ -2,6 +2,7 @@ export type NetworkRequestSource =
   | 'updater'
   | 'ai'
   | 'git-sync'
+  | 'webhook'
   | 'api-tool'
   | 'plugin-store'
   | 'web-tool'
@@ -40,6 +41,7 @@ export const NETWORK_SOURCE_LABELS: Record<NetworkRequestSource, string> = {
   updater: '软件更新',
   ai: 'AI 写作',
   'git-sync': 'Git 同步',
+  webhook: '群机器人推送',
   'api-tool': 'API 调试',
   'plugin-store': '插件市场',
   'web-tool': '网页小工具',

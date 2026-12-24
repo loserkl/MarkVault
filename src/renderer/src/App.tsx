@@ -1199,6 +1199,9 @@ export default function App() {
   const handleOpenAiSettings = useCallback(() => {
     openSettings('ai', false)
   }, [openSettings])
+  const handleOpenNotificationSettings = useCallback(() => {
+    openSettings('notifications', false)
+  }, [openSettings])
 
   const handleImportResult = useCallback(
     async (res: ImportResult | null, targetFolderId?: string) => {
@@ -4235,6 +4238,7 @@ export default function App() {
           editorHandleRef={editorHandleRef}
           onOpenAiPanel={handleOpenAiPanel}
           onOpenAiSettings={handleOpenAiSettings}
+          onOpenNotificationSettings={handleOpenNotificationSettings}
           onCreateNoteFromAi={handleCreateNoteFromAi}
           requestedAiConversation={requestedAiConversation}
           onConsumeRequestedAiConversation={consumeRequestedAiConvCb}

@@ -27,6 +27,7 @@ import type {
   PublishTheme,
   Tag
 } from '@shared/types'
+import type { WebhookChannel } from '@shared/webhook'
 import { CONTENT_ZOOM, usePref } from '../utils/prefs'
 import { shortcut } from '../data/shortcuts'
 import { resolveTagColor } from '../utils/tagColor'
@@ -209,6 +210,7 @@ interface MarkdownEditorProps {
   onToggleAiPanel?: () => void
   onOpenAiPanel?: () => void
   onOpenAiSettings?: () => void
+  onOpenNotificationSettings?: () => void
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void | boolean>
   requestedAiConversation?: { id: string; seq: number } | null
   onConsumeRequestedAiConversation?: () => void
@@ -398,6 +400,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onToggleAiPanel,
   onOpenAiPanel,
   onOpenAiSettings,
+  onOpenNotificationSettings,
   onCreateNoteFromAi,
   requestedAiConversation,
   onConsumeRequestedAiConversation,
@@ -1447,6 +1450,30 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     onOpenAiSettings?.()
   }, [onOpenAiSettings])
 
+  const [webhookChannels, setWebhookChannels] = useState<WebhookChannel[]>([])
+  useEffect(() => {
+    let active = true
+    window.api
+      .listWebhookChannels()
+      .then((list) => {
+        if (active) setWebhookChannels(list)
+      })
+      .catch(() => {
+        if (active) setWebhookChannels([])
+      })
+    const unsub = window.api.onWebhookChannelsChanged((next) => {
+      if (active) setWebhookChannels(next)
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [])
+  const enabledWebhookChannels = useMemo(
+    () => webhookChannels.filter((c) => c.enabled && c.hasWebhookUrl),
+    [webhookChannels]
+  )
+
   const handleCreateNoteFromAiCb = useCallback(
     async (title: string, md: string) => onCreateNoteFromAi ? onCreateNoteFromAi(title, md) : false,
     [onCreateNoteFromAi]
@@ -1497,6 +1524,41 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         editorial: '已复制为富文本（纸墨杂志排版）'
       }
       onToast(labelMap[theme], 'success')
+    },
+    [getLiveMarkdown, onToast]
+  )
+
+  const handlePushToWebhookCb = useCallback(
+    async (channelId: string) => {
+      const cur = noteRef.current
+      if (!cur || cur.isDeleted) return
+      if (cur.isLocked) {
+        onToast('已加锁的笔记不能直接推送到外部群机器人', 'error')
+        return
+      }
+      const liveMd = getLiveMarkdown()
+      try {
+        const res = await window.api.pushNoteToWebhook(channelId, cur.id, {
+          title: cur.title,
+          markdown: liveMd
+        })
+        if (res.ok) {
+          onToast(
+            res.truncated
+              ? `已推送到「${res.channelName}」（内容较长，已自动截断）`
+              : `已推送到「${res.channelName}」`,
+            'success'
+          )
+        } else {
+          onToast(res.error || '推送失败，请检查机器人配置', 'error')
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        onToast(
+          msg.replace(/^Error invoking remote method '[^']+':\s*/i, '').trim() || '推送失败',
+          'error'
+        )
+      }
     },
     [getLiveMarkdown, onToast]
   )
@@ -2539,6 +2601,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onPolishTypography={handlePolishTypography}
         onCopyMarkdown={handleCopyMarkdownCb}
         onCopyRichText={handleCopyRichTextCb}
+        webhookChannels={enabledWebhookChannels}
+        onPushToWebhook={handlePushToWebhookCb}
+        onOpenWebhookSettings={onOpenNotificationSettings}
         onExportNote={onExportNote}
         onExportVaultZip={onExportVaultZip}
         onExportSqliteBackup={onExportSqliteBackup}

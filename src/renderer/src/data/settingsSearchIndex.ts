@@ -226,6 +226,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     aliases: ['间隔', '每隔', '45分钟', '稍后', '延迟', '工作日', '周一至周五', '时段', '提醒', '默认值'],
     controlSelector: '[aria-label="默认间隔"]'
   },
+  {
+    id: 'notifications-webhooks',
+    tab: 'notifications',
+    tabLabel: '提醒与通知',
+    sectionTitle: '飞书 / 钉钉 / 企业微信',
+    label: '群机器人推送（飞书 / 钉钉 / 企业微信 Webhook）',
+    aliases: ['飞书', 'lark', '钉钉', 'dingtalk', '企业微信', 'wecom', '微信', 'webhook', '机器人', '群机器人', '推送'],
+    controlSelector: '[data-webhook-add]'
+  },
 
   // 连接
   {

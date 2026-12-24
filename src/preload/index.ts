@@ -16,6 +16,11 @@ import type {
   PluginInvokeResult
 } from '../shared/pluginInvoke'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
+import type {
+  WebhookChannel,
+  WebhookChannelUpsertInput,
+  WebhookSendResult
+} from '../shared/webhook'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
 import type {
   DiskDeleteMode,
@@ -677,6 +682,20 @@ export const api = {
   testNotification: (): Promise<boolean> => ipcRenderer.invoke('notifications:test'),
   openOsNotificationSettings: (): Promise<boolean> =>
     ipcRenderer.invoke('notifications:open-os-settings'),
+  listWebhookChannels: (): Promise<WebhookChannel[]> =>
+    ipcRenderer.invoke('webhooks:list'),
+  upsertWebhookChannel: (input: WebhookChannelUpsertInput): Promise<WebhookChannel[]> =>
+    ipcRenderer.invoke('webhooks:upsert', input),
+  deleteWebhookChannel: (id: string): Promise<WebhookChannel[]> =>
+    ipcRenderer.invoke('webhooks:delete', id),
+  testWebhookChannel: (id: string): Promise<WebhookSendResult> =>
+    ipcRenderer.invoke('webhooks:test', id),
+  pushNoteToWebhook: (
+    channelId: string,
+    noteId: string,
+    snapshot?: { title?: string; markdown?: string }
+  ): Promise<WebhookSendResult> =>
+    ipcRenderer.invoke('webhooks:push-note', channelId, noteId, snapshot),
   listActiveAlerts: (): Promise<FloatingAlertPayload[]> => ipcRenderer.invoke('alerts:list'),
   dismissAlert: (alertId?: string): Promise<FloatingAlertPayload[]> =>
     ipcRenderer.invoke('alerts:dismiss', alertId),
@@ -927,6 +946,14 @@ export const api = {
       callback(prefs)
     ipcRenderer.on('notifications:prefs-changed', handler)
     return () => ipcRenderer.removeListener('notifications:prefs-changed', handler)
+  },
+  onWebhookChannelsChanged: (
+    callback: (channels: WebhookChannel[]) => void
+  ): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, channels: WebhookChannel[]) =>
+      callback(channels)
+    ipcRenderer.on('webhooks:changed', handler)
+    return () => ipcRenderer.removeListener('webhooks:changed', handler)
   },
   onAiStreamEvent: (callback: (event: AiStreamEvent) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, event: AiStreamEvent) => callback(event)

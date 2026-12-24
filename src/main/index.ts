@@ -194,6 +194,8 @@ import {
 } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
+import { dispatchWebhookBroadcast, sendWebhookToTarget } from './core/webhookService'
+import type { WebhookChannelUpsertInput, WebhookPushMessage } from '../shared/webhook'
 import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
 import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
@@ -3966,9 +3968,35 @@ function dismissQueuedReminderAlerts(reminderId?: string): void {
   }
 }
 
+function getGuardedWebhookFetch() {
+  const guarded = networkGuard.wrapFetch('webhook', (input, init) =>
+    net.fetch(typeof input === 'string' ? input : input.toString(), init)
+  )
+  return (input: string | URL, init?: RequestInit): Promise<Response> =>
+    guarded(input, init ? { ...init, redirect: 'error' } : { redirect: 'error' })
+}
+
+function forwardRemindersToWebhooks(items: Array<{ title: string; body: string; timeLabel: string }>): void {
+  const targets = configStore.getReminderWebhookTargets()
+  if (targets.length === 0 || items.length === 0) return
+  const fetchImpl = getGuardedWebhookFetch()
+  for (const item of items) {
+    const message: WebhookPushMessage = {
+      kind: 'reminder',
+      title: item.title,
+      markdown: item.body,
+      timeLabel: item.timeLabel
+    }
+    void dispatchWebhookBroadcast(targets, message, { fetchImpl }).catch(() => {
+      // Never disrupt OS / floating notifications if an external webhook fails.
+    })
+  }
+}
+
 function fireDueReminderNotifications(items: ReminderItem[]): void {
   const prefs = configStore.getNotificationPreferences()
   const currentVaultPath = activeDb?.paths.root ?? null
+  const webhookQueue: Array<{ title: string; body: string; timeLabel: string }> = []
   for (const item of items) {
     const persisted = activeDb && !activeDb.isClosed() ? activeDb.getReminder(item.id) : null
     const timeLabel = item.remindAt ? formatReminderClock(item.remindAt) : formatTimeNowHm()
@@ -3976,6 +4004,7 @@ function fireDueReminderNotifications(items: ReminderItem[]): void {
       item.mode === 'interval'
         ? item.detail || '本次完成后，后续提醒继续。'
         : item.detail || '定时提醒已到期'
+    webhookQueue.push({ title: item.title, body, timeLabel })
     deliverNotification(
       {
         id: `rem-${item.id}-${item.remindAt ?? Date.now()}`,
@@ -4004,6 +4033,7 @@ function fireDueReminderNotifications(items: ReminderItem[]): void {
   }
   refreshTrayMenu()
   sendToAllWindows('reminders:changed')
+  forwardRemindersToWebhooks(webhookQueue)
 }
 
 let lastGlobalShortcutMenuSignature = ''
@@ -7283,6 +7313,74 @@ function registerIpcHandlers(): void {
       return false
     }
   })
+
+  // IM Bot Webhooks (Feishu / DingTalk / WeCom)
+  handle('webhooks:list', () => configStore.listWebhookChannels())
+  handle('webhooks:upsert', (_e, input: WebhookChannelUpsertInput) => {
+    const next = configStore.upsertWebhookChannel(input)
+    sendToAllWindows('webhooks:changed', next)
+    return next
+  })
+  handle('webhooks:delete', (_e, id: string) => {
+    const next = configStore.deleteWebhookChannel(id)
+    sendToAllWindows('webhooks:changed', next)
+    return next
+  })
+  handle('webhooks:test', async (_e, id: string) => {
+    const target = configStore.getResolvedWebhookTarget(id)
+    if (!target) {
+      throw new Error('未找到对应的群机器人配置')
+    }
+    return sendWebhookToTarget(
+      target,
+      {
+        kind: 'test',
+        title: 'MarkVault 推送测试成功',
+        markdown: '机器人连接正常！\n- 到期提醒可自动推送到这里\n- 在笔记右上角分享菜单也可一键发送当前笔记',
+        timeLabel: formatTimeNowHm()
+      },
+      { fetchImpl: getGuardedWebhookFetch() }
+    )
+  })
+  handle(
+    'webhooks:push-note',
+    async (_e, channelId: string, noteId: string, snapshot?: { title?: string; markdown?: string }) => {
+      const db = activeDb
+      if (!db || db.isClosed()) {
+        throw new Error('请先打开笔记库')
+      }
+      const target = configStore.getResolvedWebhookTarget(channelId)
+      if (!target) {
+        throw new Error('未找到对应的群机器人配置')
+      }
+      if (!target.channel.enabled) {
+        throw new Error(`机器人「${target.channel.name}」已停用，请先在设置中启用`)
+      }
+      const note = db.getNote(noteId)
+      if (!note || note.isDeleted) {
+        throw new Error('未找到要推送的笔记')
+      }
+      if (note.isLocked) {
+        throw new Error('已加锁的笔记不能直接推送到外部群机器人')
+      }
+      const title =
+        typeof snapshot?.title === 'string' && snapshot.title.trim()
+          ? snapshot.title
+          : note.title || '无标题笔记'
+      const markdown =
+        typeof snapshot?.markdown === 'string' ? snapshot.markdown : note.contentMd || '（空笔记）'
+      return sendWebhookToTarget(
+        target,
+        {
+          kind: 'note',
+          title,
+          markdown,
+          timeLabel: formatTimeNowHm()
+        },
+        { fetchImpl: getGuardedWebhookFetch() }
+      )
+    }
+  )
 
   handle('alerts:list', () => floatingAlertQueue)
   handle('alerts:dismiss', (_e, alertId?: string) => dismissFloatingAlert(alertId))

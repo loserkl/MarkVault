@@ -32,6 +32,16 @@ import type {
 } from '../../shared/types'
 import type { UpdatePreferences } from '../../shared/updateTypes'
 import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
+import {
+  isWebhookProvider,
+  maskWebhookUrl,
+  MAX_WEBHOOK_CHANNELS,
+  validateWebhookUrl,
+  WEBHOOK_PROVIDERS,
+  type WebhookChannel,
+  type WebhookChannelUpsertInput,
+  type WebhookProvider
+} from '../../shared/webhook'
 import type {
   WebToolBookmarkItem,
   WebToolCredentialSummary,
@@ -169,6 +179,20 @@ interface PersistedWebToolCredential {
   updatedAt: number
 }
 
+interface PersistedWebhookChannel {
+  id: string
+  provider: WebhookProvider
+  name: string
+  enabled: boolean
+  forwardReminders: boolean
+  urlPreview: string
+  encryptedUrl: string
+  urlEncryptedWithOs: boolean
+  encryptedSecret?: string
+  secretEncryptedWithOs?: boolean
+  updatedAt: number
+}
+
 interface PersistedAppConfig {
   currentVaultPath: string | null
   recentVaults: string[]
@@ -187,6 +211,7 @@ interface PersistedAppConfig {
     autoHide?: boolean
   }
   notificationPrefs?: NotificationPreferences
+  webhookChannels?: PersistedWebhookChannel[]
   autoLaunch?: {
     openAtLogin: boolean
     openAsHidden: boolean
@@ -360,6 +385,42 @@ function sanitizePersistedWebToolCredentials(raw: unknown): PersistedWebToolCred
   return out
 }
 
+function sanitizePersistedWebhookChannels(raw: unknown): PersistedWebhookChannel[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: PersistedWebhookChannel[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Partial<PersistedWebhookChannel>
+    const id = typeof obj.id === 'string' ? obj.id.trim() : ''
+    const name = typeof obj.name === 'string' ? obj.name.trim() : ''
+    const encryptedUrl = typeof obj.encryptedUrl === 'string' ? obj.encryptedUrl : ''
+    if (!id || !name || !encryptedUrl || !isWebhookProvider(obj.provider) || seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      provider: obj.provider,
+      name: name.slice(0, 40),
+      enabled: obj.enabled !== false,
+      forwardReminders: obj.forwardReminders !== false,
+      urlPreview:
+        typeof obj.urlPreview === 'string' && obj.urlPreview.trim()
+          ? obj.urlPreview.trim().slice(0, 120)
+          : `${WEBHOOK_PROVIDERS[obj.provider].shortLabel} Webhook`,
+      encryptedUrl,
+      urlEncryptedWithOs: Boolean(obj.urlEncryptedWithOs),
+      encryptedSecret:
+        typeof obj.encryptedSecret === 'string' && obj.encryptedSecret
+          ? obj.encryptedSecret
+          : undefined,
+      secretEncryptedWithOs: Boolean(obj.secretEncryptedWithOs),
+      updatedAt: typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) ? obj.updatedAt : 0
+    })
+    if (out.length >= MAX_WEBHOOK_CHANNELS) break
+  }
+  return out
+}
+
 function sanitizeWebToolZoomFactors(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: Record<string, number> = {}
@@ -522,6 +583,7 @@ export class ConfigStore {
               )
             : [],
           webToolCredentials: sanitizePersistedWebToolCredentials(parsed.webToolCredentials),
+          webhookChannels: sanitizePersistedWebhookChannels(parsed.webhookChannels),
           webToolZoomFactors: sanitizeWebToolZoomFactors(parsed.webToolZoomFactors),
           webToolBookmarks: sanitizeWebToolBookmarks(parsed.webToolBookmarks),
           recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
@@ -1554,5 +1616,182 @@ export class ConfigStore {
     this.data.vaultGitConfigs[key] = updated
     this.save()
     return this.getGitConfig(key)
+  }
+
+  private toPublicWebhookChannel(entry: PersistedWebhookChannel): WebhookChannel {
+    return {
+      id: entry.id,
+      provider: entry.provider,
+      name: entry.name,
+      enabled: entry.enabled,
+      forwardReminders: entry.forwardReminders,
+      urlPreview: entry.urlPreview,
+      hasWebhookUrl: Boolean(entry.encryptedUrl && entry.urlEncryptedWithOs),
+      hasSecret: Boolean(entry.encryptedSecret && entry.secretEncryptedWithOs),
+      updatedAt: entry.updatedAt
+    }
+  }
+
+  private decryptWebhookTarget(entry: PersistedWebhookChannel): {
+    channel: WebhookChannel
+    webhookUrl: string
+    secret: string
+  } {
+    let webhookUrl = ''
+    let secret = ''
+    if (entry.encryptedUrl && entry.urlEncryptedWithOs && this.crypto.isAvailable()) {
+      try {
+        webhookUrl = this.crypto.decrypt(entry.encryptedUrl)
+      } catch {
+        webhookUrl = ''
+      }
+    }
+    if (entry.encryptedSecret && entry.secretEncryptedWithOs && this.crypto.isAvailable()) {
+      try {
+        secret = this.crypto.decrypt(entry.encryptedSecret)
+      } catch {
+        secret = ''
+      }
+    }
+    return {
+      channel: this.toPublicWebhookChannel(entry),
+      webhookUrl,
+      secret
+    }
+  }
+
+  public listWebhookChannels(): WebhookChannel[] {
+    return (this.data.webhookChannels ?? []).map((entry) => this.toPublicWebhookChannel(entry))
+  }
+
+  public upsertWebhookChannel(input: WebhookChannelUpsertInput): WebhookChannel[] {
+    if (!isWebhookProvider(input?.provider)) {
+      throw new Error('不支持的群机器人平台')
+    }
+    const provider = input.provider
+    const meta = WEBHOOK_PROVIDERS[provider]
+    const name = String(input.name ?? '').trim().slice(0, 40)
+    if (!name) {
+      throw new Error('请填写机器人名称（例如：工作群提醒）')
+    }
+    const list = [...(this.data.webhookChannels ?? [])]
+    const now = Date.now()
+    const targetId = typeof input.id === 'string' ? input.id.trim() : ''
+    const existingIndex = targetId ? list.findIndex((c) => c.id === targetId) : -1
+    const rawUrl = typeof input.webhookUrl === 'string' ? input.webhookUrl.trim() : ''
+
+    if (existingIndex >= 0) {
+      const prev = list[existingIndex]
+      const providerChanged = prev.provider !== provider
+      let encryptedUrl = prev.encryptedUrl
+      let urlEncryptedWithOs = prev.urlEncryptedWithOs
+      let urlPreview = prev.urlPreview
+      if (rawUrl) {
+        const validated = validateWebhookUrl(provider, rawUrl)
+        encryptedUrl = this.encryptSecret(validated, ` ${meta.shortLabel} Webhook`)
+        urlEncryptedWithOs = true
+        urlPreview = maskWebhookUrl(provider, validated)
+      } else if (providerChanged) {
+        throw new Error(`切换为${meta.shortLabel}后，请重新填写对应的 Webhook 地址`)
+      }
+
+      let encryptedSecret = providerChanged ? undefined : prev.encryptedSecret
+      let secretEncryptedWithOs = providerChanged ? false : prev.secretEncryptedWithOs
+      if (!meta.supportsSecret) {
+        encryptedSecret = undefined
+        secretEncryptedWithOs = false
+      } else if (input.secret !== undefined) {
+        const trimmedSecret = String(input.secret).trim()
+        if (!trimmedSecret) {
+          encryptedSecret = undefined
+          secretEncryptedWithOs = false
+        } else {
+          encryptedSecret = this.encryptSecret(trimmedSecret, ` ${meta.shortLabel}密钥`)
+          secretEncryptedWithOs = true
+        }
+      }
+
+      list[existingIndex] = {
+        ...prev,
+        provider,
+        name,
+        enabled: input.enabled !== undefined ? Boolean(input.enabled) : prev.enabled,
+        forwardReminders:
+          input.forwardReminders !== undefined
+            ? Boolean(input.forwardReminders)
+            : prev.forwardReminders,
+        urlPreview,
+        encryptedUrl,
+        urlEncryptedWithOs,
+        encryptedSecret,
+        secretEncryptedWithOs,
+        updatedAt: now
+      }
+    } else {
+      if (list.length >= MAX_WEBHOOK_CHANNELS) {
+        throw new Error(`最多支持配置 ${MAX_WEBHOOK_CHANNELS} 个群机器人`)
+      }
+      if (!rawUrl) {
+        throw new Error(`请填写${meta.shortLabel}机器人 Webhook 地址`)
+      }
+      const validated = validateWebhookUrl(provider, rawUrl)
+      const encryptedUrl = this.encryptSecret(validated, ` ${meta.shortLabel} Webhook`)
+      const urlPreview = maskWebhookUrl(provider, validated)
+      let encryptedSecret: string | undefined
+      let secretEncryptedWithOs = false
+      if (meta.supportsSecret && typeof input.secret === 'string' && input.secret.trim()) {
+        encryptedSecret = this.encryptSecret(input.secret.trim(), ` ${meta.shortLabel}密钥`)
+        secretEncryptedWithOs = true
+      }
+      list.push({
+        id: crypto.randomUUID(),
+        provider,
+        name,
+        enabled: input.enabled !== false,
+        forwardReminders: input.forwardReminders !== false,
+        urlPreview,
+        encryptedUrl,
+        urlEncryptedWithOs: true,
+        encryptedSecret,
+        secretEncryptedWithOs,
+        updatedAt: now
+      })
+    }
+
+    this.data.webhookChannels = list
+    this.save()
+    return this.listWebhookChannels()
+  }
+
+  public deleteWebhookChannel(id: string): WebhookChannel[] {
+    const targetId = String(id ?? '').trim()
+    const list = this.data.webhookChannels ?? []
+    const next = list.filter((c) => c.id !== targetId)
+    if (next.length !== list.length) {
+      this.data.webhookChannels = next
+      this.save()
+    }
+    return this.listWebhookChannels()
+  }
+
+  public getResolvedWebhookTarget(id: string): {
+    channel: WebhookChannel
+    webhookUrl: string
+    secret: string
+  } | null {
+    const targetId = String(id ?? '').trim()
+    const entry = (this.data.webhookChannels ?? []).find((c) => c.id === targetId)
+    if (!entry) return null
+    return this.decryptWebhookTarget(entry)
+  }
+
+  public getReminderWebhookTargets(): Array<{
+    channel: WebhookChannel
+    webhookUrl: string
+    secret: string
+  }> {
+    return (this.data.webhookChannels ?? [])
+      .filter((c) => c.enabled && c.forwardReminders)
+      .map((entry) => this.decryptWebhookTarget(entry))
   }
 }

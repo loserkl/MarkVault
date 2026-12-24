@@ -55,9 +55,13 @@ export function sanitizeUrlForAudit(rawUrl: string): { host: string; path: strin
 
   try {
     const parsed = new URL(trimmed)
+    const cleanPath = (parsed.pathname || '/').replace(
+      /^(\/open-apis\/bot\/v2\/hook\/)[^/]+/i,
+      '$1***'
+    )
     return {
       host: (parsed.host || parsed.hostname || '(unknown)').toLowerCase(),
-      path: parsed.pathname || '/',
+      path: cleanPath,
       protocol: parsed.protocol.toLowerCase()
     }
   } catch {

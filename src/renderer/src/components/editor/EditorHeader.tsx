@@ -31,9 +31,11 @@ import {
   BookOpen,
   MessageCircle,
   LockOpen,
+  Send,
   Type
 } from 'lucide-react'
 import type { InstalledPluginRecord, Note, PublishTheme } from '@shared/types'
+import { WEBHOOK_PROVIDERS, type WebhookChannel } from '@shared/webhook'
 import {
   IconButton,
   MenuItem,
@@ -220,6 +222,9 @@ interface EditorHeaderProps {
   onPolishTypography?: () => void
   onCopyMarkdown: () => void
   onCopyRichText: (theme?: PublishTheme) => void
+  webhookChannels?: WebhookChannel[]
+  onPushToWebhook?: (channelId: string) => void
+  onOpenWebhookSettings?: () => void
   onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
   onExportSqliteBackup: () => void
@@ -274,6 +279,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onPolishTypography,
   onCopyMarkdown,
   onCopyRichText,
+  webhookChannels = [],
+  onPushToWebhook,
+  onOpenWebhookSettings,
   onExportNote,
   onExportVaultZip,
   onExportSqliteBackup,
@@ -443,6 +451,31 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           label="复制为纸墨杂志风"
           onSelect={() => onCopyRichText('editorial')}
         />
+        {(onPushToWebhook || onOpenWebhookSettings) && !note.isDeleted && (
+          <>
+            <MenuSeparator />
+            <MenuSection title="推送到群机器人" />
+            {webhookChannels.length > 0 && onPushToWebhook ? (
+              webhookChannels.map((ch) => (
+                <MenuItem
+                  key={ch.id}
+                  disabled={Boolean(note.isLocked)}
+                  icon={<Send className="w-4 h-4" strokeWidth={1.75} />}
+                  label={`${WEBHOOK_PROVIDERS[ch.provider].shortLabel} · ${ch.name}`}
+                  onSelect={() => onPushToWebhook(ch.id)}
+                />
+              ))
+            ) : (
+              onOpenWebhookSettings && (
+                <MenuItem
+                  icon={<Send className="w-4 h-4" strokeWidth={1.75} />}
+                  label="配置飞书 / 钉钉 / 企业微信…"
+                  onSelect={onOpenWebhookSettings}
+                />
+              )
+            )}
+          </>
+        )}
         <MenuSeparator />
         <MenuSection title="导出当前笔记" />
         <MenuItem
