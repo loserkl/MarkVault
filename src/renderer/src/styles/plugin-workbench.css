@@ -323,11 +323,34 @@
   container: clip-list / inline-size;
 }
 
+.mv-clip-chips[data-fade-right='true'] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+}
+
+.mv-clip-chips[data-fade-left='true'] {
+  mask-image: linear-gradient(to right, transparent, #000 18px);
+}
+
+.mv-clip-chips[data-fade-left='true'][data-fade-right='true'] {
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 22px), transparent);
+}
+
+.mv-clip-footer {
+  container: clip-footer / inline-size;
+}
+
+@container clip-footer (max-width: 345px) {
+  .mv-clip-status-label {
+    display: none;
+  }
+}
+
 .mv-clip-card {
   position: relative;
   border-radius: var(--mv-radius-lg);
-  border: 1px solid var(--mv-separator);
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 80%, transparent);
   background: var(--mv-bg-elevated);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 3%, transparent);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
@@ -368,9 +391,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px 5px 12px;
+  padding: 4.5px 10px 4.5px 12px;
   border-top: 1px solid var(--mv-hairline);
-  background: color-mix(in srgb, var(--mv-bg-subtle) 55%, transparent);
+  background: color-mix(in srgb, var(--mv-bg-subtle) 48%, transparent);
   font-size: 11px;
   line-height: 1.25;
   color: var(--mv-text-tertiary);
@@ -405,8 +428,8 @@
   content: '';
   position: absolute;
   left: 0;
-  top: 8px;
-  bottom: 8px;
+  top: 10px;
+  height: 26px;
   width: 2.5px;
   border-radius: 0 2px 2px 0;
   background: transparent;

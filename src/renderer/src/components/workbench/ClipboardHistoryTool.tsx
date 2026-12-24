@@ -144,6 +144,11 @@ function formatRelativeTime(ts: number, now: number): string {
   return new Date(ts).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
 }
 
+function formatClipFileDir(filePath: string): string {
+  const dir = filePath.replace(/[\\/][^\\/]+$/, '')
+  return dir.replace(/^\/Users\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')
+}
+
 export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const { onContentReady } = tool
   const standaloneCtx = useContext(StandalonePluginContext)
@@ -986,13 +991,29 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
 
   const isCompactHeader = containerWidth < COMPACT_HEADER_BREAKPOINT_PX
   const isStackedSplit = containerWidth < 520
+  const chipsScrollRef = useRef<HTMLDivElement>(null)
+  const [chipsOverflow, setChipsOverflow] = useState({ left: false, right: false })
+
+  const updateChipsOverflow = useCallback(() => {
+    const el = chipsScrollRef.current
+    if (!el) return
+    const left = el.scrollLeft > 2
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+    setChipsOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+  }, [])
+
+  useEffect(() => {
+    updateChipsOverflow()
+  }, [containerWidth, filterChipDefs, updateChipsOverflow])
 
   useEffect(() => {
     if (!isCompactHeader) setViewMenuOpen(false)
   }, [isCompactHeader])
 
+  const useCompactWinvFooter = isStandalone && viewStyle === 'winv' && !queue
+
   const filterBar = (
-    <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-separator/70 bg-window space-y-1.5">
+    <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-hairline bg-window space-y-1.5">
       <div className="flex items-center gap-1.5">
         <SearchField
           ref={searchRef}
@@ -1045,18 +1066,30 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           </>
         )}
       </div>
-      <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        ref={chipsScrollRef}
+        onScroll={updateChipsOverflow}
+        data-fade-left={chipsOverflow.left ? 'true' : undefined}
+        data-fade-right={chipsOverflow.right ? 'true' : undefined}
+        className="mv-clip-chips flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {filterChipDefs.map(([mode, label, cnt]) => (
-            <FilterChip key={mode} active={filterMode === mode} count={cnt} onClick={() => setFilterMode(mode)}>
-              {label}
-            </FilterChip>
-          ))}
+          <FilterChip
+            key={mode}
+            active={filterMode === mode}
+            count={cnt}
+            className="h-[26px] px-2 text-[11.5px]"
+            onClick={() => setFilterMode(mode)}
+          >
+            {label}
+          </FilterChip>
+        ))}
       </div>
     </div>
   )
 
   const renderCardList = (clickCopiesImmediately: boolean) => (
-    <div ref={listContainerRef} className="mv-plugin-canvas mv-clip-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2.5 space-y-2">
+    <div ref={listContainerRef} className="mv-plugin-canvas mv-clip-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1.5">
       {visible.length === 0 ? (
         <div className="py-16 px-4 text-center text-caption text-tertiary space-y-2">
           <div className="w-11 h-11 mx-auto rounded-xl bg-subtle border border-separator/70 flex items-center justify-center">
@@ -1134,8 +1167,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
 
                 <div className="min-w-0 flex-1 space-y-1">
                   <div
-                    className={`text-footnote text-primary line-clamp-3 break-words leading-[1.45] whitespace-pre-wrap ${
-                      smartKind === 'code' || smartKind === 'json' || smartKind === 'color' ? 'font-mono break-all' : ''
+                    className={`text-primary line-clamp-3 whitespace-pre-wrap ${
+                      smartKind === 'code' || smartKind === 'json' || smartKind === 'color'
+                        ? 'text-[11.5px] font-mono leading-[1.5] break-all'
+                        : 'text-[12.5px] leading-[1.48] tracking-[-0.005em] break-words'
                     }`}
                   >
                     {item.kind === 'image'
@@ -1144,10 +1179,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   </div>
                   {item.kind === 'file' && item.filePaths && (
                     <p
-                      className="truncate text-caption text-tertiary"
+                      className="truncate text-[11px] leading-snug text-tertiary"
                       title={item.filePaths.join('\n')}
                     >
-                      {item.filePaths.length} 项 · {item.filePaths[0].replace(/[\\/][^\\/]+$/, '')}
+                      {item.filePaths.length} 项 · {formatClipFileDir(item.filePaths[0])}
                     </p>
                   )}
                   {(item.alias || (item.tags && item.tags.length > 0)) && (
@@ -1203,14 +1238,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                     </span>
                   )}
                   {!queue && index < 9 && (
-                    <span className="shrink-0 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
+                    <span className="shrink-0 opacity-85 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
                       <Kbd keys={`⌘${index + 1}`} />
                     </span>
                   )}
                 </div>
               </div>
 
-              {!queue && <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/95 p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
+              {!queue && <div className="pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md border border-separator/80 bg-elevated/92 backdrop-blur-sm p-0.5 shadow-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
                 <IconButton
                   size="xs"
                   label="仅复制（保持窗口打开）"
@@ -1614,30 +1649,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        queue ? null : isStandalone && viewStyle === 'winv' ? (
-          <div className="w-full flex items-center justify-between gap-2 text-caption text-tertiary">
-            <Button
-              variant="plain"
-              size="xs"
-              onClick={() => paused ? pause(0) : void toggleMonitoring()}
-              className="h-5 px-1.5 -ml-1.5 text-caption inline-flex items-center gap-1.5"
-              title="点击切换后台自动记录状态"
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${monitoring && !paused ? 'bg-success' : 'bg-tertiary/50'}`}
-                aria-hidden="true"
-              />
-              <span>{paused ? '隐私暂停' : monitoring ? '记录中' : '已暂停'}</span>
-            </Button>
-            <div className="hidden min-[500px]:flex items-center gap-1.5 truncate">
-              <span>Enter 粘贴</span>
-              <span aria-hidden="true">·</span>
-              <span>⌘1–9</span>
-              <span aria-hidden="true">·</span>
-              <span>Esc 关闭</span>
-            </div>
-          </div>
-        ) : (
+        queue || useCompactWinvFooter ? null : (
           <span>
             {viewStyle === 'winv'
               ? '单击卡片 / Enter / ⌘1–9 即刻复制'
@@ -1648,44 +1660,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         )
       }
       actions={
-        queue ? null : isStandalone && viewStyle === 'winv' ? (
-          selected ? (
-            <>
-              <Button
-                size="xs"
-                variant="secondary"
-                disabled={selected.kind === 'text' && !draft}
-                icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
-                onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, true)}
-              >
-                仅复制
-              </Button>
-              {tool.hasActiveNote && (
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  disabled={insertingImage || (selected.kind === 'text' && !draft)}
-                  icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
-                  onClick={() =>
-                    selected.kind === 'image'
-                      ? void handleInsertSelectedImageToNote(selected)
-                      : tool.onInsertToNote(selected.filePaths?.join('\n') || draft || selected.value)
-                  }
-                >
-                  <span className="max-w-[110px] truncate">{tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入笔记'}</span>
-                </Button>
-              )}
-              <Button
-                size="xs"
-                variant="primary"
-                disabled={selected.kind === 'text' && !draft}
-                onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)}
-              >
-                粘贴回原应用
-              </Button>
-            </>
-          ) : undefined
-        ) : (
+        queue || useCompactWinvFooter ? null : (
           <>
             {tool.hasActiveNote && (
               <Button
@@ -1767,6 +1742,63 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             {filterBar}
             {renderCardList(true)}
             {queue && <ClipboardMergeBar ids={queue} items={items} tool={tool} finish={finishQueue} />}
+            {useCompactWinvFooter && (
+              <div className="mv-plugin-statusbar mv-clip-footer shrink-0 h-10 px-2.5 flex items-center justify-between gap-2">
+                <Button
+                  variant="plain"
+                  size="xs"
+                  onClick={() => paused ? pause(0) : void toggleMonitoring()}
+                  className="h-6 px-1.5 -ml-1 shrink-0 whitespace-nowrap text-caption text-tertiary hover:text-primary inline-flex items-center gap-1.5"
+                  title="点击切换后台自动记录状态"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${monitoring && !paused ? 'bg-success' : 'bg-tertiary/50'}`}
+                    aria-hidden="true"
+                  />
+                  <span className="mv-clip-status-label">{paused ? '隐私暂停' : monitoring ? '记录中' : '已暂停'}</span>
+                </Button>
+                {selected && (
+                  <div
+                    data-guide-target="workbench-actions"
+                    className="ml-auto flex items-center gap-1.5 shrink-0"
+                  >
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      disabled={selected.kind === 'text' && !draft}
+                      icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                      onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, true)}
+                    >
+                      仅复制
+                    </Button>
+                    {tool.hasActiveNote && (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        disabled={insertingImage || (selected.kind === 'text' && !draft)}
+                        icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
+                        title={tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入当前笔记'}
+                        onClick={() =>
+                          selected.kind === 'image'
+                            ? void handleInsertSelectedImageToNote(selected)
+                            : tool.onInsertToNote(selected.filePaths?.join('\n') || draft || selected.value)
+                        }
+                      >
+                        插入笔记
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={selected.kind === 'text' && !draft}
+                      onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)}
+                    >
+                      粘贴回原应用
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <SplitPane
