@@ -276,8 +276,8 @@ html[data-capture='true'], html[data-capture='true'] body, html[data-capture='tr
 .mv-orb-menu-card[data-busy='true'] *,
 .mv-orb-menu-card[data-busy='true'] *::before,
 .mv-orb-menu-card[data-busy='true'] *::after { transition: none !important; }
-.mv-orb-menu-grid { grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); }
-.mv-orb-tile-label { font-size: 10px; line-height: 1.25; letter-spacing: -0.01em; }
+.mv-orb-menu-grid { grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); }
+.mv-orb-tile-label { font-size: 10px; line-height: 1.2; letter-spacing: -0.01em; }
 .mv-orb-drag-ghost { box-shadow: 0 12px 26px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(15, 23, 42, 0.16); will-change: transform; }
 .mv-orb-resize-grip::before {
   content: '';

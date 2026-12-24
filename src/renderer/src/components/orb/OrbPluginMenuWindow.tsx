@@ -857,7 +857,7 @@ export function OrbPluginMenuWindow() {
                   <span className="text-caption text-secondary">未找到匹配的入口、插件或应用</span>
                 </div>
               ) : (
-                <div ref={gridRef} className="mv-orb-menu-grid grid gap-1.5">
+                <div ref={gridRef} className="mv-orb-menu-grid grid gap-1">
                   {gridItems.map((entry, idx) => {
                     const isActive =
                       !dragUI &&
@@ -885,7 +885,7 @@ export function OrbPluginMenuWindow() {
                           onMouseLeave={() => setHoveredKey(null)}
                           onContextMenu={openTileContextMenu(entry)}
                           onClick={() => handleActivateItem(entry)}
-                          className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                          className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-md border flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
                             isActive
                               ? 'bg-accent-soft/60 border-accent/40'
                               : 'bg-window/90 border-separator-strong/80 hover:bg-subtle/90 hover:border-separator-strong'
@@ -894,14 +894,14 @@ export function OrbPluginMenuWindow() {
                           {isReminders && badgeCount > 0 && (
                             <span
                               aria-label={`${badgeCount} 项提醒已到期`}
-                              className="absolute top-0.5 right-0.5 min-w-[14px] h-3.5 px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums"
+                              className="absolute top-0.5 right-0.5 min-w-[13px] h-3 px-0.5 rounded-full bg-danger text-on-danger mv-orb-tile-label font-semibold leading-none flex items-center justify-center tabular-nums"
                             >
                               {badgeCount > 99 ? '99+' : badgeCount}
                             </span>
                           )}
                           <span
                             aria-hidden="true"
-                            className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
                               isReminders
                                 ? badgeCount > 0
                                   ? 'bg-danger-soft text-danger border border-danger/20'
@@ -910,9 +910,9 @@ export function OrbPluginMenuWindow() {
                             }`}
                           >
                             {isReminders ? (
-                              <Bell className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <Bell className="w-3 h-3" strokeWidth={1.75} />
                             ) : (
-                              <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <BookOpen className="w-3 h-3" strokeWidth={1.75} />
                             )}
                           </span>
                           <span className="mv-orb-tile-label font-semibold text-primary line-clamp-2 w-full">
@@ -963,7 +963,7 @@ export function OrbPluginMenuWindow() {
                             if (suppressClickRef.current) return
                             handleActivateItem(entry)
                           }}
-                          className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                          className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-md border flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
                             isDraggingThis
                               ? 'opacity-30 border-dashed border-accent/50 bg-subtle/60'
                               : isActive
@@ -974,30 +974,30 @@ export function OrbPluginMenuWindow() {
                           {isDropBefore && (
                             <span
                               aria-hidden="true"
-                              className="pointer-events-none absolute -left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                              className="pointer-events-none absolute -left-0.5 top-1 bottom-1 w-0.5 rounded-full bg-accent"
                             />
                           )}
                           {isDropAfter && (
                             <span
                               aria-hidden="true"
-                              className="pointer-events-none absolute -right-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                              className="pointer-events-none absolute -right-0.5 top-1 bottom-1 w-0.5 rounded-full bg-accent"
                             />
                           )}
                           {item.shortcut && (
                             <Keyboard
                               aria-hidden="true"
-                              className="absolute top-0.5 right-0.5 w-2.5 h-2.5 text-accent/80"
+                              className="absolute top-0.5 right-0.5 w-2 h-2 text-accent/80"
                               strokeWidth={1.75}
                             />
                           )}
                           <span
                             aria-hidden="true"
-                            className="w-7 h-7 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105"
+                            className="w-6 h-6 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105"
                           >
                             {icon ? (
-                              <img src={icon} alt="" draggable={false} className="w-5 h-5 object-contain pointer-events-none" />
+                              <img src={icon} alt="" draggable={false} className="w-4 h-4 object-contain pointer-events-none" />
                             ) : (
-                              <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                              <AppWindow className="w-3 h-3 text-secondary" strokeWidth={1.75} />
                             )}
                           </span>
                           <span className="mv-orb-tile-label font-medium text-primary line-clamp-2 w-full">
@@ -1046,7 +1046,7 @@ export function OrbPluginMenuWindow() {
                           if (suppressClickRef.current) return
                           handleActivateItem(entry)
                         }}
-                        className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                        className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-md border flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
                           isDraggingThis
                             ? 'opacity-30 border-dashed border-accent/50 bg-subtle/60'
                             : isActive
@@ -1057,13 +1057,13 @@ export function OrbPluginMenuWindow() {
                         {isDropBefore && (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute -left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                            className="pointer-events-none absolute -left-0.5 top-1 bottom-1 w-0.5 rounded-full bg-accent"
                           />
                         )}
                         {isDropAfter && (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute -right-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                            className="pointer-events-none absolute -right-0.5 top-1 bottom-1 w-0.5 rounded-full bg-accent"
                           />
                         )}
                         {item.pinned && (
@@ -1076,9 +1076,9 @@ export function OrbPluginMenuWindow() {
                         <span
                           aria-hidden="true"
                           data-category={item.category}
-                          className="mv-orb-plugin-icon w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105"
+                          className="mv-orb-plugin-icon w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105"
                         >
-                          <PluginIcon icon={item.icon} className="w-3.5 h-3.5" colored={false} />
+                          <PluginIcon icon={item.icon} className="w-3 h-3" colored={false} />
                         </span>
                         <span className="mv-orb-tile-label font-medium text-primary line-clamp-2 w-full">
                           {item.name}
@@ -1315,21 +1315,21 @@ export function OrbPluginMenuWindow() {
             height: dragUI.height,
             transform: `translate3d(${Math.round(dragUI.x)}px, ${Math.round(dragUI.y)}px, 0) scale(1.05)`
           }}
-          className="mv-orb-drag-ghost pointer-events-none fixed left-0 top-0 z-30 px-0.5 py-1 rounded-lg border border-accent/60 bg-elevated/95 flex flex-col items-center justify-center gap-1 text-center"
+          className="mv-orb-drag-ghost pointer-events-none fixed left-0 top-0 z-30 px-0.5 py-1 rounded-md border border-accent/60 bg-elevated/95 flex flex-col items-center justify-center gap-0.5 text-center"
         >
           {dragUI.plugin ? (
             <span
               data-category={dragUI.plugin.category}
-              className="mv-orb-plugin-icon w-7 h-7 rounded-md flex items-center justify-center shrink-0"
+              className="mv-orb-plugin-icon w-6 h-6 rounded-md flex items-center justify-center shrink-0"
             >
-              <PluginIcon icon={dragUI.plugin.icon} className="w-3.5 h-3.5" colored={false} />
+              <PluginIcon icon={dragUI.plugin.icon} className="w-3 h-3" colored={false} />
             </span>
           ) : (
-            <span className="w-7 h-7 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden">
+            <span className="w-6 h-6 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden">
               {dragUI.app && appIcons[dragUI.app.path] ? (
-                <img src={appIcons[dragUI.app.path]} alt="" className="w-5 h-5 object-contain" />
+                <img src={appIcons[dragUI.app.path]} alt="" className="w-4 h-4 object-contain" />
               ) : (
-                <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                <AppWindow className="w-3 h-3 text-secondary" strokeWidth={1.75} />
               )}
             </span>
           )}
