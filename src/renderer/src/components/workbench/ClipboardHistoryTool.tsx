@@ -1,5 +1,6 @@
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  AppWindow,
   Braces,
   Check,
   ChevronDown,
@@ -1070,14 +1071,6 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         visible.map(({ item, smartKind }, index) => {
           const active = effectiveChosenId === item.id
           const justCopied = copiedId === item.id
-          const badgeCategory =
-            smartKind === 'image'
-              ? 'format'
-              : smartKind === 'json' || smartKind === 'code'
-                ? 'data'
-                : smartKind === 'color'
-                  ? 'text'
-                  : 'developer'
           return (
             <div
               key={item.id}
@@ -1106,71 +1099,93 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               onDoubleClick={() => {
                 if (!queue && !clickCopiesImmediately) void copyEntry(item)
               }}
-              className={`mv-clip-card group pl-3 pr-2.5 py-2.5 cursor-pointer flex items-start gap-2.5 overflow-hidden ${queue && item.kind !== 'text' ? 'opacity-50' : ''}`}
+              className={`mv-clip-card group flex flex-col cursor-pointer overflow-hidden ${queue && item.kind !== 'text' ? 'opacity-50' : ''}`}
             >
-              {queue && item.kind === 'text' && <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-accent/40 bg-accent-soft text-caption font-semibold text-accent">
-                {queue.includes(item.id) && queue.indexOf(item.id) + 1}
-              </span>}
-              {item.kind === 'image' ? (
-                <div className="mv-clip-thumb mv-thumb-checker relative h-16 w-24 rounded-lg border border-separator/70 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
-                  <img
-                    src={item.value}
-                    alt="剪贴板图片"
-                    className="max-h-full max-w-full object-contain"
-                    loading="lazy"
+              <div className="mv-clip-body flex items-start gap-2.5 pl-3 pr-2.5 pt-2.5 pb-2">
+                {queue && item.kind === 'text' && (
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-accent/40 bg-accent-soft text-caption font-semibold text-accent">
+                    {queue.includes(item.id) && queue.indexOf(item.id) + 1}
+                  </span>
+                )}
+                {item.kind === 'image' ? (
+                  <div className="mv-clip-thumb mv-thumb-checker relative h-16 w-24 rounded-lg border border-separator/70 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+                    <img
+                      src={item.value}
+                      alt="剪贴板图片"
+                      className="max-h-full max-w-full object-contain"
+                      loading="lazy"
+                    />
+                    {item.width && item.height && (
+                      <span className="absolute bottom-1 right-1 px-1 py-[1px] rounded-xs bg-hud/80 text-hud-text text-micro font-mono tabular-nums leading-none">
+                        {item.width}×{item.height}
+                      </span>
+                    )}
+                  </div>
+                ) : smartKind === 'color' ? (
+                  <span
+                    className="w-7 h-7 rounded-md border border-separator-strong shrink-0 mt-0.5 shadow-card ring-1 ring-window"
+                    style={{ backgroundColor: item.value.trim() }}
                   />
-                  {item.width && item.height && (
-                    <span className="absolute bottom-1 right-1 px-1 py-[1px] rounded-xs bg-hud/80 text-hud-text text-micro font-mono tabular-nums leading-none">
-                      {item.width}×{item.height}
-                    </span>
+                ) : (
+                  <span className="mv-clip-kind-icon mt-0.5" aria-hidden="true">
+                    {smartKindIcon(smartKind)}
+                  </span>
+                )}
+
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div
+                    className={`text-footnote text-primary line-clamp-3 break-words leading-[1.45] whitespace-pre-wrap ${
+                      smartKind === 'code' || smartKind === 'json' || smartKind === 'color' ? 'font-mono break-all' : ''
+                    }`}
+                  >
+                    {item.kind === 'image'
+                      ? `图片截图${item.width && item.height ? ` · ${item.width} × ${item.height}` : ''}`
+                      : item.value.trim().slice(0, 260) || '(空白文本)'}
+                  </div>
+                  {item.kind === 'file' && item.filePaths && (
+                    <p
+                      className="truncate text-caption text-tertiary"
+                      title={item.filePaths.join('\n')}
+                    >
+                      {item.filePaths.length} 项 · {item.filePaths[0].replace(/[\\/][^\\/]+$/, '')}
+                    </p>
+                  )}
+                  {(item.alias || (item.tags && item.tags.length > 0)) && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      {item.alias && (
+                        <span className="inline-flex items-center px-1.5 py-[1px] rounded-sm bg-accent-soft text-accent text-micro font-medium max-w-full truncate">
+                          {item.alias}
+                        </span>
+                      )}
+                      {item.tags?.map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center px-1.5 py-[1px] rounded-sm bg-subtle text-tertiary text-micro max-w-full truncate"
+                        >
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
-              ) : smartKind === 'color' ? (
-                <span
-                  className="w-9 h-9 rounded-lg border border-separator-strong shrink-0 mt-0.5 shadow-card ring-2 ring-window"
-                  style={{ backgroundColor: item.value.trim() }}
-                />
-              ) : (
-                <span
-                  data-plugin-category={badgeCategory}
-                  className="mv-plugin-badge w-8 h-8 mt-0.5"
-                >
-                  {smartKindIcon(smartKind)}
-                </span>
-              )}
+              </div>
 
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div
-                  className={`text-footnote text-primary line-clamp-3 break-words leading-snug whitespace-pre-wrap ${
-                    smartKind === 'code' || smartKind === 'json' || smartKind === 'color' ? 'font-mono break-all' : ''
-                  }`}
-                >
-                  {item.kind === 'image'
-                    ? `图片截图${item.width && item.height ? ` · ${item.width} × ${item.height}` : ''}`
-                    : item.value.trim().slice(0, 260) || '(空白文本)'}
-                </div>
-                {item.kind === 'file' && item.filePaths && <p className="truncate text-caption text-secondary" title={item.filePaths.join('\n')}>
-                  {item.filePaths.length} 项 · {item.filePaths[0].replace(/[\\/][^\\/]+$/, '')}
-                </p>}
-                {(item.alias || item.tags?.length || item.sourceApp) && <p className="truncate text-caption text-secondary">
-                  {item.alias && <b className="mr-1 text-accent">{item.alias}</b>}
-                  {item.tags?.map(t => '#' + t).join(' ')} {item.sourceApp}
-                </p>}
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-tertiary">
+              <div className="mv-clip-meta">
+                <div className="min-w-0 flex items-center gap-1.5">
                   {item.pinned && (
                     <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-accent-soft text-accent font-medium">
                       <Pin className="w-2.5 h-2.5 shrink-0 fill-current" strokeWidth={2} />
                       置顶
                     </span>
                   )}
-                  <span className="shrink-0 whitespace-nowrap font-medium text-secondary">{smartKindLabel(smartKind)}</span>
-                  <span aria-hidden="true" className="shrink-0">·</span>
+                  <span className="shrink-0 whitespace-nowrap">{smartKindLabel(smartKind)}</span>
+                  <span aria-hidden="true" className="shrink-0 opacity-60">·</span>
                   <span className="shrink-0 whitespace-nowrap tabular-nums">{formatRelativeTime(item.savedAt, nowTick)}</span>
                   {item.kind === 'text' && (
-                    <>
-                      <span aria-hidden="true" className="shrink-0">·</span>
-                      <span className="shrink-0 whitespace-nowrap tabular-nums">{item.value.length} 字</span>
-                    </>
+                    <span className="mv-clip-char-count shrink-0 whitespace-nowrap tabular-nums">
+                      <span aria-hidden="true" className="mr-1.5 opacity-60">·</span>
+                      {item.value.length} 字
+                    </span>
                   )}
                   {justCopied && (
                     <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-success text-on-ink font-medium">
@@ -1178,8 +1193,17 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                       已复制
                     </span>
                   )}
+                </div>
+
+                <div className="ml-auto min-w-0 flex items-center gap-1.5 pl-1">
+                  {item.sourceApp && (
+                    <span className="mv-clip-source" title={`来源应用：${item.sourceApp}`}>
+                      <AppWindow className="w-2.5 h-2.5 shrink-0 opacity-75" strokeWidth={1.75} />
+                      <span className="truncate">{item.sourceApp}</span>
+                    </span>
+                  )}
                   {!queue && index < 9 && (
-                    <span className="ml-auto shrink-0 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
+                    <span className="shrink-0 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
                       <Kbd keys={`⌘${index + 1}`} />
                     </span>
                   )}
