@@ -350,6 +350,7 @@ let orbMenuOpen = false
 let orbDragOffset = { x: 0, y: 0 }
 let orbTuckTimer: ReturnType<typeof setTimeout> | null = null
 let orbAnimTimer: ReturnType<typeof setInterval> | null = null
+let orbDragTimer: ReturnType<typeof setInterval> | null = null
 let orbTickTimer: ReturnType<typeof setInterval> | null = null
 let alertContentPainted = false
 let alertRevealed = false
@@ -3980,6 +3981,10 @@ function clearOrbTimers(): void {
     clearInterval(orbAnimTimer)
     orbAnimTimer = null
   }
+  if (orbDragTimer) {
+    clearInterval(orbDragTimer)
+    orbDragTimer = null
+  }
 }
 
 function syncOrbFocusTickTimer(): void {
@@ -4208,7 +4213,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     transparent: true,
     hasShadow: false,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -4229,7 +4234,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
-      backgroundThrottling: true
+      backgroundThrottling: false
     }
   })
 
@@ -4330,7 +4335,7 @@ function showOrbContextMenu(): void {
 
   const menu = Menu.buildFromTemplate([
     {
-      label: '打开主窗口',
+      label: '打开笔记软件（MarkVault）',
       click: () => ensureMainWindow(true, { restorePairedPlugins: true })
     },
     {
@@ -6026,7 +6031,22 @@ function buildAppMenu(): void {
       label: '窗口',
       submenu: [
         { role: 'minimize', label: '最小化' },
-        { role: 'close', label: '关闭窗口', accelerator: 'CmdOrCtrl+Shift+W' }
+        { role: 'close', label: '关闭窗口', accelerator: 'CmdOrCtrl+Shift+W' },
+        { type: 'separator' },
+        {
+          label: '打开 / 隐藏桌面悬浮球',
+          click: () => {
+            if (orbWindow && !orbWindow.isDestroyed() && orbWindow.isVisible()) {
+              closeFloatingOrbWindow(true)
+            } else {
+              openFloatingOrbWindow()
+            }
+          }
+        },
+        {
+          label: '呼出 / 收起桌面小工具',
+          click: () => toggleWidgetWindow({ fromWorkspace: true })
+        }
       ]
     },
     {
@@ -6312,6 +6332,14 @@ function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
   ) {
     return true
   }
+  if (
+    orbWindow &&
+    !orbWindow.isDestroyed() &&
+    event.sender === orbWindow.webContents &&
+    frame === orbWindow.webContents.mainFrame
+  ) {
+    return true
+  }
   if (frame === event.sender.mainFrame && ruler?.owner(event.sender)) return true
   if (frame === event.sender.mainFrame && shelfWindow && !shelfWindow.isDestroyed() && event.sender===shelfWindow.webContents) return true
   if (frame === event.sender.mainFrame && sticky?.owner(event.sender)) return true
@@ -6332,6 +6360,24 @@ function registerIpcHandlers(): void {
       if(shelfWindow&&!shelfWindow.isDestroyed()&&event.sender===shelfWindow.webContents&&
         !['shelf:action','workbench:file-shelf-add-paths','app:get-config'].includes(channel))throw new Error('中转托盘不可执行此操作')
       if (sticky?.owner(event.sender) && !['sticky:state','sticky:action','app:get-config'].includes(channel)) throw new Error('便签不可执行此操作')
+      if (
+        orbWindow &&
+        !orbWindow.isDestroyed() &&
+        event.sender === orbWindow.webContents &&
+        ![
+          'app:get-config',
+          'orb:get-status',
+          'orb:drag-start',
+          'orb:drag-move',
+          'orb:drag-end',
+          'orb:hover-change',
+          'orb:primary-click',
+          'orb:double-click',
+          'orb:context-menu'
+        ].includes(channel)
+      ) {
+        throw new Error('悬浮球不可执行此操作')
+      }
       return listener(event, ...args)
     })
   }
@@ -7807,21 +7853,36 @@ function registerIpcHandlers(): void {
     const cursor = screen.getCursorScreenPoint()
     const b = orbWindow.getBounds()
     orbDragOffset = { x: cursor.x - b.x, y: cursor.y - b.y }
+    orbDragTimer = setInterval(() => {
+      if (!orbDragging || !orbWindow || orbWindow.isDestroyed()) {
+        if (orbDragTimer) {
+          clearInterval(orbDragTimer)
+          orbDragTimer = null
+        }
+        return
+      }
+      const p = screen.getCursorScreenPoint()
+      orbWindow.setPosition(
+        Math.round(p.x - orbDragOffset.x),
+        Math.round(p.y - orbDragOffset.y),
+        false
+      )
+    }, 12)
   })
   handle('orb:drag-move', () => {
     if (!orbDragging || !orbWindow || orbWindow.isDestroyed()) return
     const cursor = screen.getCursorScreenPoint()
-    orbWindow.setBounds(
-      {
-        x: Math.round(cursor.x - orbDragOffset.x),
-        y: Math.round(cursor.y - orbDragOffset.y),
-        width: ORB_WINDOW_SIZE,
-        height: ORB_WINDOW_SIZE
-      },
+    orbWindow.setPosition(
+      Math.round(cursor.x - orbDragOffset.x),
+      Math.round(cursor.y - orbDragOffset.y),
       false
     )
   })
   handle('orb:drag-end', () => {
+    if (orbDragTimer) {
+      clearInterval(orbDragTimer)
+      orbDragTimer = null
+    }
     if (!orbWindow || orbWindow.isDestroyed()) return getOrbStatusSnapshot()
     orbDragging = false
     const b = orbWindow.getBounds()
@@ -7840,6 +7901,7 @@ function registerIpcHandlers(): void {
     return broadcastOrbStatus()
   })
   handle('orb:hover-change', (_e, hovered: boolean) => {
+    if (orbDragging) return
     orbHovered = Boolean(hovered)
     if (orbHovered) {
       untuckOrbNow()

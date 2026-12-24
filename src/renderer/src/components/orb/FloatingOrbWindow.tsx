@@ -76,9 +76,68 @@ export function FloatingOrbWindow() {
     return `${parts.join(' · ')}\n单击展开小工具 · 双击打开主窗口 · 右键更多操作`
   }, [status])
 
+  const finishDragIfActive = useCallback(() => {
+    const state = pointerDownRef.current
+    if (!state) return
+    pointerDownRef.current = null
+    if (state.moved) {
+      setDragging(false)
+      void window.api.orbDragEnd()
+    }
+  }, [])
+
+  useEffect(() => {
+    const onWindowPointerMove = (event: PointerEvent) => {
+      const state = pointerDownRef.current
+      if (!state || state.id !== event.pointerId) return
+      if (event.buttons === 0) {
+        finishDragIfActive()
+        return
+      }
+      const dist = Math.hypot(event.screenX - state.startX, event.screenY - state.startY)
+      if (!state.moved && dist >= DRAG_THRESHOLD_PX) {
+        state.moved = true
+        suppressClickRef.current = true
+        if (clickTimerRef.current !== null) {
+          window.clearTimeout(clickTimerRef.current)
+          clickTimerRef.current = null
+        }
+        setDragging(true)
+        void window.api.orbDragStart()
+      }
+      if (state.moved) {
+        void window.api.orbDragMove()
+      }
+    }
+    const onWindowPointerUp = (event: PointerEvent) => {
+      const state = pointerDownRef.current
+      if (!state || state.id !== event.pointerId) return
+      finishDragIfActive()
+    }
+    const onWindowMouseUp = () => {
+      finishDragIfActive()
+    }
+    window.addEventListener('pointermove', onWindowPointerMove)
+    window.addEventListener('pointerup', onWindowPointerUp)
+    window.addEventListener('pointercancel', onWindowPointerUp)
+    window.addEventListener('mouseup', onWindowMouseUp)
+    window.addEventListener('blur', onWindowMouseUp)
+    return () => {
+      window.removeEventListener('pointermove', onWindowPointerMove)
+      window.removeEventListener('pointerup', onWindowPointerUp)
+      window.removeEventListener('pointercancel', onWindowPointerUp)
+      window.removeEventListener('mouseup', onWindowMouseUp)
+      window.removeEventListener('blur', onWindowMouseUp)
+    }
+  }, [finishDragIfActive])
+
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
-    event.currentTarget.setPointerCapture(event.pointerId)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // macOS non-key panels can throw if capture is unavailable; window listeners still finish drag
+    }
     pointerDownRef.current = {
       id: event.pointerId,
       startX: event.screenX,
@@ -88,37 +147,21 @@ export function FloatingOrbWindow() {
     suppressClickRef.current = false
   }, [])
 
-  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const state = pointerDownRef.current
-    if (!state || state.id !== event.pointerId) return
-    const dist = Math.hypot(event.screenX - state.startX, event.screenY - state.startY)
-    if (!state.moved && dist >= DRAG_THRESHOLD_PX) {
-      state.moved = true
-      suppressClickRef.current = true
-      if (clickTimerRef.current !== null) {
-        window.clearTimeout(clickTimerRef.current)
-        clickTimerRef.current = null
+  const handlePointerEnd = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const state = pointerDownRef.current
+      if (!state || state.id !== event.pointerId) return
+      try {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId)
+        }
+      } catch {
+        // ignore capture release error
       }
-      setDragging(true)
-      void window.api.orbDragStart()
-    }
-    if (state.moved) {
-      void window.api.orbDragMove()
-    }
-  }, [])
-
-  const handlePointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const state = pointerDownRef.current
-    if (!state || state.id !== event.pointerId) return
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    }
-    pointerDownRef.current = null
-    if (state.moved) {
-      setDragging(false)
-      void window.api.orbDragEnd()
-    }
-  }, [])
+      finishDragIfActive()
+    },
+    [finishDragIfActive]
+  )
 
   const handleClick = useCallback(() => {
     if (suppressClickRef.current) {
@@ -175,7 +218,6 @@ export function FloatingOrbWindow() {
         aria-label="MarkVault 桌面悬浮球"
         title={tooltip}
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
         onClick={handleClick}

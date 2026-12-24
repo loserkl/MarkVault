@@ -2708,6 +2708,20 @@ export default function App() {
         run: handleToggleWidget
       },
       {
+        id: 'desktop-floating-orb',
+        category: '工具与插件',
+        label: '打开 / 隐藏桌面悬浮球',
+        description: '圆形置顶小图标，可自由拖动与贴边隐藏',
+        keywords: 'orb ball floating 360 悬浮球 小图标 加速球 置顶',
+        icon: <PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: () => {
+          void window.api.getOrbStatus().then((st) => {
+            if (st.open) void window.api.closeOrb()
+            else void window.api.openOrb()
+          })
+        }
+      },
+      {
         id: 'screenshot-capture-pin',
         category: '工具与插件',
         label: '区域截图与贴图',
