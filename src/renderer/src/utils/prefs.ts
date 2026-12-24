@@ -207,7 +207,7 @@ export function useStoredChoice<T extends string>(storageKey: string, allowed: r
 
 /**
  * Resolves the initial workspace view on window boot:
- * - Cold app launch (no `resume=1`): defaults to homepage (`startupView`, default `'home'`).
+ * - Cold app launch (no `resume=1`): `'home'` opens homepage; `'editor'` ("上次的页面") restores `mainView`.
  * - Window recreated while background process stayed alive (`resume=1`): keeps last active view (`mainView`).
  */
 export function resolveInitialWorkspaceView(hash: string): 'home' | 'editor' {
@@ -215,7 +215,7 @@ export function resolveInitialWorkspaceView(hash: string): 'home' | 'editor' {
   if (new URLSearchParams(query).get('resume') === '1') {
     return getPref('mainView')
   }
-  return getPref('startupView')
+  return getPref('startupView') === 'editor' ? getPref('mainView') : 'home'
 }
 
 export function bindAppearancePreferences() {

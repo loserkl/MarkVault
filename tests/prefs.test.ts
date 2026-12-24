@@ -63,7 +63,7 @@ it('remembers that the welcome guide has been dismissed across launches', () => 
   expect(getPref('welcomeGuideSeen')).toBe(true)
 })
 
-it('opens homepage on cold launch and preserves last view when resuming with background process alive', () => {
+it('opens homepage on cold launch and restores the last page when startupView is set to last page', () => {
   installStorage({ 'mv:mainView': 'editor' })
   expect(resolveInitialWorkspaceView('#workspace?theme=light')).toBe('home')
   expect(resolveInitialWorkspaceView('#workspace?theme=light&resume=1')).toBe('editor')
@@ -72,5 +72,8 @@ it('opens homepage on cold launch and preserves last view when resuming with bac
   expect(resolveInitialWorkspaceView('#workspace?theme=light&resume=1')).toBe('home')
 
   setPref('startupView', 'editor')
+  expect(resolveInitialWorkspaceView('#workspace?theme=light')).toBe('home')
+
+  setPref('mainView', 'editor')
   expect(resolveInitialWorkspaceView('#workspace?theme=light')).toBe('editor')
 })

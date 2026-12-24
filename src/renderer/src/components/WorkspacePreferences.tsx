@@ -59,7 +59,7 @@ export function GeneralPreferences() {
         <input className="mv-pref-input" aria-label="称呼" placeholder="如：小唐" value={nickname} maxLength={40} onChange={(event) => setNickname(event.target.value)} />
       </PreferenceRow>
       <PreferenceRow label="启动时打开" description="冷启动生效，后台常驻时保持上次页面">
-        <SegmentedControl label="启动时打开" value={startup} onChange={setStartup} options={[{ value: 'home', label: '首页' }, { value: 'editor', label: '上次的笔记' }]} />
+        <SegmentedControl label="启动时打开" value={startup} onChange={setStartup} options={[{ value: 'home', label: '首页' }, { value: 'editor', label: '上次的页面' }]} />
       </PreferenceRow>
       <PreferenceRow label="默认新建位置">
         <SegmentedControl label="默认新建位置" value={newNoteLocation} onChange={setNewNoteLocation} options={[{ value: 'current', label: '当前文件夹' }, { value: 'root', label: '根目录' }]} />

@@ -648,7 +648,7 @@ export default function App() {
   useEffect(() => {
     if (!vaultPath) {
       if (autoSelectedVault.current) {
-        startupView.current = getPref('startupView')
+        startupView.current = resolveInitialWorkspaceView('')
       }
       autoSelectedVault.current = null
       userNavigatedWorkspace.current = false
