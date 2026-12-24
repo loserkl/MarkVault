@@ -359,16 +359,22 @@ describe('Hot Bundle State & Crash-Loop Rollback Watchdog', () => {
       publicKeyPem: keys.publicKeyPem
     })
 
-    // Attempt 1 & Attempt 2 crash before healthy confirmation
+    // Attempts 1, 2 & 3 crash before healthy confirmation
+    expect(resolveBootTarget({ updatesDir, builtinVersion: '0.2.0', runtimeAbi: ABI }).version).toBe('0.2.2')
     expect(resolveBootTarget({ updatesDir, builtinVersion: '0.2.0', runtimeAbi: ABI }).version).toBe('0.2.2')
     expect(resolveBootTarget({ updatesDir, builtinVersion: '0.2.0', runtimeAbi: ABI }).version).toBe('0.2.2')
 
-    // Attempt 3: Watchdog triggers auto-rollback to lastGood v0.2.1 & blacklists v0.2.2!
+    // Attempt 4: Watchdog triggers auto-rollback to lastGood v0.2.1, blacklists v0.2.2, and logs diagnostic!
     const recovered = resolveBootTarget({ updatesDir, builtinVersion: '0.2.0', runtimeAbi: ABI })
     expect(recovered.mode).toBe('hot-bundle')
     expect(recovered.version).toBe('0.2.1')
     expect(recovered.rolledBackFrom).toBe('0.2.2')
     expect(readHotUpdateState(updatesDir).failedVersions).toContain('0.2.2')
+    const diagPath = path.join(updatesDir, 'last-boot-error.log')
+    expect(fs.existsSync(diagPath)).toBe(true)
+    expect(fs.readFileSync(diagPath, 'utf8')).toContain('pendingAttempts=3')
+    markHotBundleHealthy(updatesDir, '0.2.1')
+    expect(fs.existsSync(diagPath)).toBe(false)
   })
 
   it('reverts immediately on synchronous boot failure, manual rollback, or full installer upgrade', () => {

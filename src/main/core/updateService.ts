@@ -73,7 +73,9 @@ function defaultFetchBuffer(
         {
           headers: {
             'User-Agent': 'MarkVault-Updater/1.0',
-            Accept: 'application/json, application/octet-stream, */*'
+            Accept: 'application/json, application/octet-stream, */*',
+            'Cache-Control': 'no-cache, no-store',
+            Pragma: 'no-cache'
           },
           timeout: timeoutMs
         },

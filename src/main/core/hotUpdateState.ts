@@ -51,7 +51,19 @@ export const REQUIRED_BUNDLE_FILES = [
 const STATE_FILE_NAME = 'state.json'
 const BUNDLES_DIR_NAME = 'bundles'
 const BUNDLE_META_NAME = 'bundle-meta.json'
-const DEFAULT_MAX_PENDING_ATTEMPTS = 2
+const BOOT_ERROR_LOG_NAME = 'last-boot-error.log'
+const DEFAULT_MAX_PENDING_ATTEMPTS = 3
+
+export function recordHotBootDiagnostic(updatesDir: string, message: string): void {
+  try {
+    fs.mkdirSync(updatesDir, { recursive: true })
+    const logPath = path.join(updatesDir, BOOT_ERROR_LOG_NAME)
+    const entry = `[${new Date().toISOString()}] ${String(message).slice(0, 4000)}\n`
+    fs.writeFileSync(logPath, entry, 'utf8')
+  } catch {
+    // best-effort diagnostics; never interrupt startup
+  }
+}
 
 function defaultState(): HotUpdateStateFile {
   return {
@@ -261,12 +273,20 @@ export function resolveBootTarget(params: {
   // Watchdog: repeated startup crashes before markHotBundleHealthy() triggers auto-rollback!
   if (state.pendingVersion === state.activeVersion) {
     if (state.pendingAttempts >= maxAttempts) {
+      recordHotBootDiagnostic(
+        updatesDir,
+        `Auto-rollback from ${state.activeVersion}: pendingAttempts=${state.pendingAttempts} >= maxAttempts=${maxAttempts}`
+      )
       return pickFallbackTarget(state.activeVersion)
     }
   }
 
   const validation = validateInstalledHotBundle(updatesDir, state.activeVersion, runtimeAbi)
   if (!validation.valid) {
+    recordHotBootDiagnostic(
+      updatesDir,
+      `Auto-rollback from ${state.activeVersion}: validation failed (${validation.reason})`
+    )
     return pickFallbackTarget(state.activeVersion)
   }
 
@@ -290,8 +310,12 @@ export function recordHotBootFailure(
   updatesDir: string,
   failedVersion: string,
   builtinVersion: string,
-  runtimeAbi: string
+  runtimeAbi: string,
+  reason?: string
 ): void {
+  if (reason) {
+    recordHotBootDiagnostic(updatesDir, `Boot failure for ${failedVersion}: ${reason}`)
+  }
   const state = readHotUpdateState(updatesDir)
   const nextFailed = Array.from(new Set([...state.failedVersions, failedVersion]))
   const canRevertToLastGood =
@@ -314,10 +338,7 @@ export function recordHotBootFailure(
 export function markHotBundleHealthy(updatesDir: string, runningVersion: string): void {
   const state = readHotUpdateState(updatesDir)
   const normRunning = normalizeSemver(runningVersion)
-  const prevGood =
-    state.lastGoodVersion && state.lastGoodVersion !== normRunning
-      ? state.lastGoodVersion
-      : state.lastGoodVersion
+  const prevGood = state.lastGoodVersion
 
   if (state.activeVersion && compareSemver(state.activeVersion, normRunning) === 0) {
     writeHotUpdateState(updatesDir, {
@@ -327,6 +348,12 @@ export function markHotBundleHealthy(updatesDir: string, runningVersion: string)
       lastGoodVersion: normRunning,
       lastUpdatedAt: Date.now()
     })
+  }
+  try {
+    const logPath = path.join(updatesDir, BOOT_ERROR_LOG_NAME)
+    if (fs.existsSync(logPath)) fs.unlinkSync(logPath)
+  } catch {
+    // ignore cleanup errors
   }
 
   // Prune old superseded bundles, keeping current + previous good bundle for instant rollback

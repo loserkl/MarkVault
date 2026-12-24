@@ -80,8 +80,9 @@ function boot(): void {
       dynamicRequire(target.mainEntryPath)
       return
     } catch (err) {
+      const detail = err instanceof Error ? err.stack || err.message : String(err)
       console.error(`[MarkVault Bootstrap] Hot bundle ${target.version} failed to boot; rolling back:`, err)
-      recordHotBootFailure(updatesDir, target.version, builtinVersion, CURRENT_RUNTIME_ABI)
+      recordHotBootFailure(updatesDir, target.version, builtinVersion, CURRENT_RUNTIME_ABI, detail)
     }
   }
 

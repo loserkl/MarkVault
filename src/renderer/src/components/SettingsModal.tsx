@@ -69,6 +69,7 @@ import {
   NETWORK_SOURCE_LABELS,
   type NetworkAuditSnapshot
 } from '@shared/networkAuditTypes'
+import { compareSemver } from '@shared/updateTypes'
 import {
   AI_MODEL_CAPABILITY_LABELS,
   AI_PROVIDER_PRESETS,
@@ -4003,6 +4004,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </Button>
                         }
                       />
+                    )}
+                    {updateStatus && compareSemver(updateStatus.builtinVersion, '0.2.5') < 0 && (
+                      <div className="px-4 py-3 bg-warning-soft flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-start gap-2 text-footnote text-secondary min-w-0 flex-1">
+                          <AlertCircle className="w-4 h-4 text-warning shrink-0 mt-0.5" strokeWidth={1.75} />
+                          <span>
+                            检测到当前安装的底座版本较老（v{updateStatus.builtinVersion}），老版启动器在重启时可能偶发误回退热更新。建议覆盖安装一次最新版安装包（笔记、设置与快捷键均保留）。
+                          </span>
+                        </div>
+                      </div>
                     )}
                   </SettingsGroup>
 
