@@ -1543,7 +1543,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       hideSwitcher
       hideHeaderPageGuide={isCompactHeader}
       preventEscInEditable={viewStyle === 'split'}
-      title={isStandalone && viewStyle === 'winv' ? '剪贴板' : '剪贴板历史'}
+      title="剪贴板"
       icon={<Clipboard size={16} strokeWidth={1.75} />}
       subtitle={isStandalone && (viewStyle === 'winv' || isCompactHeader) ? undefined : '后台自动记录 · 快捷键随时呼出'}
       onPrimary={() => !queue && !hasOpenPortalMenu() && selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}

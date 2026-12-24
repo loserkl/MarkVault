@@ -8,6 +8,13 @@ import type { GitDigest, GitDigestPeriod } from '../shared/ai/gitDigest'
 import type { OrganizationReport } from '../shared/ai/organize'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderDirectoryListOptions, FolderPathResolveResult, FolderSearchOpenMode, FolderSearchOptions, FolderSearchPreviewResult, FolderSearchQuickScope, OcrWorkbenchResponse, PathExistenceCheck, PathSearchResult, PluginHandoffPayload, PluginInsertWithAttachmentsPayload, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, PluginToAiHandoffPayload, WebToolBookmarkItem, WebToolClipResult, WebToolContextAction, WebToolCredentialPrompt, WebToolCredentialSummary, WebToolCredentialUpsertInput, WebToolFindCommand, WebToolFindOptions, WebToolFindResult, WebToolPageState } from '../shared/workbenchTypes'
 import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
+import type {
+  PluginInvokeAction,
+  PluginInvokePluginId,
+  PluginInvokeRequest,
+  PluginInvokeResponse,
+  PluginInvokeResult
+} from '../shared/pluginInvoke'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage } from '../shared/workbenchTypes'
 import type {
@@ -1088,6 +1095,10 @@ export const api = {
       handoff?: PluginHandoffPayload | null
     }
   ): Promise<boolean> => ipcRenderer.invoke('plugin-window:open', pluginId, options),
+  invokePlugin: <P extends PluginInvokePluginId, A extends PluginInvokeAction<P>>(
+    request: PluginInvokeRequest<P, A>
+  ): Promise<PluginInvokeResponse<PluginInvokeResult<P, A>>> =>
+    ipcRenderer.invoke('plugin:invoke', request),
   getPluginUsage: (): Promise<PluginUsageSnapshot> => ipcRenderer.invoke('plugins:get-usage'),
   onPluginUsageChanged: (callback: (usage: PluginUsageSnapshot) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, usage: PluginUsageSnapshot) => callback(usage)

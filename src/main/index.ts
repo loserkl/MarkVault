@@ -198,6 +198,11 @@ import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
 import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import {
+  isPluginInvokeCapability,
+  resolvePluginInvokeClipboardText,
+  type PluginInvokeResponse
+} from '../shared/pluginInvoke'
+import {
   decideAuxWindowCloseAction,
   decideRepeatShortcutWindowAction,
   shouldPairStandalonePluginWithMainWindow,
@@ -9600,6 +9605,152 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         return toggleStandalonePluginWindow(pluginId, { fromWorkspace, initialText })
       }
       return openStandalonePluginWindow(pluginId, { fromWorkspace, initialText, handoff })
+    }
+  )
+  // Implicit headless plugin-to-plugin invocation: executes supported capabilities directly
+  // in main process and returns typed results without opening/flashing the target plugin window.
+  handle(
+    'plugin:invoke',
+    async (
+      e,
+      rawRequest: {
+        pluginId?: string
+        action?: string
+        input?: Record<string, unknown>
+        copyToClipboard?: boolean
+        recordInClipboardHistory?: boolean
+      }
+    ): Promise<PluginInvokeResponse> => {
+      const pluginId = typeof rawRequest?.pluginId === 'string' ? rawRequest.pluginId.trim() : ''
+      const action = typeof rawRequest?.action === 'string' ? rawRequest.action.trim() : ''
+      const input = rawRequest?.input && typeof rawRequest.input === 'object' ? rawRequest.input : null
+      if (!pluginId || !action || !input || !isPluginInvokeCapability(pluginId, action)) {
+        return { ok: false, code: 'unsupported', error: '目标插件暂不支持后台隐式调用' }
+      }
+      if (!pluginStore?.isPluginEnabled(pluginId)) {
+        return { ok: false, code: 'disabled', error: '请先在插件中心安装并启用目标插件' }
+      }
+
+      const safePath = (val: unknown): val is string =>
+        typeof val === 'string' && val.length > 0 && val.length <= 4096 && !val.includes('\0') && path.isAbsolute(val)
+      const safeImage = (val: unknown): val is string =>
+        typeof val === 'string' &&
+        val.length < 28 * 1024 * 1024 &&
+        /^data:image\/(png|jpeg|webp);base64,/.test(val)
+
+      try {
+        let result: unknown
+        if (pluginId === 'builtin.ocr-tool' && action === 'recognize') {
+          if (!safeImage(input.dataUrl)) {
+            return { ok: false, code: 'invalid-input', error: 'OCR 仅支持 PNG / JPEG / WebP 图片' }
+          }
+          const language: 'auto' | 'zh' | 'en' =
+            input.language === 'zh' || input.language === 'en' ? input.language : 'auto'
+          const ocr = await runWindowJob(e.sender, recognizeImage(input.dataUrl, language))
+          const text = typeof ocr?.text === 'string' ? ocr.text : ''
+          const table = typeof ocr?.table === 'string' ? ocr.table : ''
+          const lineCount = Array.isArray(ocr?.regions)
+            ? ocr.regions.length
+            : text.trim()
+              ? text.split(/\r?\n/).filter((line) => line.trim().length > 0).length
+              : 0
+          result = { text, table, charCount: text.length, lineCount }
+        } else if (pluginId === 'builtin.universal-box' && action === 'stash') {
+          const itemKind = String(input.itemKind || '')
+          if (!['text', 'url', 'image', 'file', 'code', 'color'].includes(itemKind)) {
+            return { ok: false, code: 'invalid-input', error: '不支持的收纳类型' }
+          }
+          const boxId = typeof input.boxId === 'string' ? input.boxId : null
+          const title = typeof input.title === 'string' ? input.title.slice(0, 200) : undefined
+          const tags = Array.isArray(input.tags)
+            ? input.tags.filter((t): t is string => typeof t === 'string').slice(0, 10)
+            : undefined
+          const items: Array<{
+            value: string
+            kind?: 'text' | 'url' | 'image' | 'file' | 'code' | 'color'
+            boxId?: string | null
+            title?: string
+            tags?: string[]
+          }> = []
+          if (itemKind === 'image') {
+            if (!safeImage(input.dataUrl)) {
+              return { ok: false, code: 'invalid-input', error: '图片数据无效或过大' }
+            }
+            items.push({ kind: 'image', value: input.dataUrl, boxId, title, tags })
+          } else if (itemKind === 'file') {
+            if (
+              !Array.isArray(input.filePaths) ||
+              input.filePaths.length === 0 ||
+              input.filePaths.length > 256 ||
+              !input.filePaths.every(safePath)
+            ) {
+              return { ok: false, code: 'invalid-input', error: '文件路径无效，每次最多收纳 256 个文件' }
+            }
+            for (const fp of input.filePaths) {
+              items.push({
+                kind: 'file',
+                value: fp,
+                boxId,
+                title: input.filePaths.length === 1 ? title : undefined,
+                tags
+              })
+            }
+          } else {
+            if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 1_000_000) {
+              return { ok: false, code: 'invalid-input', error: '收纳文本为空或过长' }
+            }
+            items.push({
+              kind: itemKind === 'text' ? undefined : (itemKind as 'url' | 'code' | 'color'),
+              value: input.text,
+              boxId,
+              title,
+              tags
+            })
+          }
+          const state = getOrCreateBoxService().apply({ type: 'add', items })
+          result = { count: items.length, totalItems: state.items.length, boxId }
+        } else if (pluginId === 'builtin.file-shelf' && action === 'add-paths') {
+          if (
+            !Array.isArray(input.filePaths) ||
+            input.filePaths.length === 0 ||
+            input.filePaths.length > 256 ||
+            !input.filePaths.every(safePath)
+          ) {
+            return { ok: false, code: 'invalid-input', error: '文件路径无效，每次最多添加 256 个文件' }
+          }
+          const state = getOrCreateShelf().addPaths(input.filePaths)
+          broadcastShelf(shelfView())
+          result = { addedCount: input.filePaths.length, totalItems: state.items.length }
+        } else {
+          return { ok: false, code: 'unsupported', error: '目标插件暂不支持后台隐式调用' }
+        }
+
+        let copied = false
+        if (rawRequest.copyToClipboard) {
+          const textToCopy = resolvePluginInvokeClipboardText(pluginId, action, result)
+          if (textToCopy) {
+            if (rawRequest.recordInClipboardHistory === false && clipboardHistoryService) {
+              copied = await clipboardHistoryService.copySelection(textToCopy)
+            } else if (clipboardHistoryService) {
+              await clipboardHistoryService.runWithClipboardWriteLock(async () => {
+                clipboard.writeText(textToCopy)
+              })
+              copied = true
+              await clipboardHistoryService.syncNow().catch(() => null)
+            } else {
+              clipboard.writeText(textToCopy)
+              copied = true
+            }
+          }
+        }
+        return { ok: true, result, copied }
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'failed',
+          error: err instanceof Error ? err.message : '调用目标插件失败'
+        }
+      }
     }
   )
   handle(

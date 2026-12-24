@@ -106,9 +106,58 @@ export function ClipboardItemActions({ item, point, tool, close, startQueue }: {
     if (!await window.api.copyClipboardSelection(text)) throw new Error('复制失败')
     tool.onToast('已复制', 'success')
   }
+  async function readImageDataUrl() {
+    if (item.kind !== 'image') return undefined
+    const dataUrl = await window.api.getClipboardHistoryImage(item.id)
+    if (!dataUrl) throw new Error('无法读取原图')
+    return dataUrl
+  }
+  async function runOcrAndCopy() {
+    const dataUrl = await readImageDataUrl()
+    if (!dataUrl) return
+    tool.onToast('正在识别文字…', 'info')
+    const res = await window.api.invokePlugin({
+      pluginId: 'builtin.ocr-tool',
+      action: 'recognize',
+      input: { dataUrl, language: 'auto' },
+      copyToClipboard: true,
+      recordInClipboardHistory: true
+    })
+    if (!res.ok) throw new Error(res.error)
+    if (!res.result.text.trim()) {
+      tool.onToast('未识别到文字', 'info')
+      return
+    }
+    tool.onToast(`已识别并复制 ${res.result.charCount} 字`, 'success')
+  }
+  async function stashSilently() {
+    const dataUrl = await readImageDataUrl()
+    const res = await window.api.invokePlugin({
+      pluginId: 'builtin.universal-box',
+      action: 'stash',
+      input: {
+        itemKind: item.kind,
+        title: item.alias,
+        text: item.kind === 'text' ? item.value : undefined,
+        dataUrl,
+        filePaths: item.filePaths
+      }
+    })
+    if (!res.ok) throw new Error(res.error)
+    tool.onToast(res.result.count > 1 ? `已收入万能收纳盒（${res.result.count} 项）` : '已收入万能收纳盒', 'success')
+  }
+  async function sendFilesSilently() {
+    if (!item.filePaths?.length) return
+    const res = await window.api.invokePlugin({
+      pluginId: 'builtin.file-shelf',
+      action: 'add-paths',
+      input: { filePaths: item.filePaths }
+    })
+    if (!res.ok) throw new Error(res.error)
+    tool.onToast(`已送往文件中转站（${res.result.addedCount} 项）`, 'success')
+  }
   async function send(id: string) {
-    const dataUrl = item.kind === 'image' ? await window.api.getClipboardHistoryImage(item.id) : undefined
-    if (item.kind === 'image' && !dataUrl) throw new Error('无法读取原图')
+    const dataUrl = await readImageDataUrl()
     if (id === 'pin' && dataUrl) {
       if (!await window.api.pinScreenshotImage({ dataUrl })) throw new Error('未能贴屏')
       return
@@ -158,14 +207,15 @@ export function ClipboardItemActions({ item, point, tool, close, startQueue }: {
         {item.kind === 'file' && item.filePaths && <>
           <MenuItem label="复制路径" onSelect={() => void copy(item.filePaths!.join('\n')).catch(report)} />
           <MenuItem label="打开所在文件夹" onSelect={() => void window.api.showItemInFolder(item.filePaths![0]).catch(report)} />
-          {target('送往文件中转站', 'builtin.file-shelf')}
+          <MenuItem label="送往文件中转站" onSelect={() => void sendFilesSilently().catch(report)} />
         </>}
         {item.kind === 'image' && <>
           {target('去美化', 'builtin.screenshot-beautifier')}
-          {target('识别文字 · OCR', 'builtin.ocr-tool')}
+          <MenuItem label="识别文字 · OCR" onSelect={() => void runOcrAndCopy().catch(report)} />
+          {target('在 OCR 中打开', 'builtin.ocr-tool')}
           {target('贴屏', 'pin')}
         </>}
-        {target('收入万能收纳盒', 'builtin.universal-box')}
+        <MenuItem label="收入万能收纳盒" onSelect={() => void stashSilently().catch(report)} />
       </>}
   </Popover>
 }
