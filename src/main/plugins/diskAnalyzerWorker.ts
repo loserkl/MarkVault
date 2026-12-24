@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import {
@@ -33,7 +34,38 @@ const MAC_SKIP_ABS = new Set([
 
 const LINUX_SKIP_ABS = new Set(['/proc', '/sys', '/dev', '/run'])
 
-const WIN_SKIP_NAMES = new Set(['$recycle.bin', 'system volume information'])
+const WIN_SKIP_NAMES = new Set([
+  '$recycle.bin',
+  'system volume information',
+  '$windows.~bt',
+  '$windows.~ws',
+  '$winreagent',
+  'config.msi',
+  'recovery',
+  'msocache',
+  'perflogs',
+  'documents and settings',
+  'onedrivetemp'
+])
+
+const WIN_LEGACY_JUNCTION_NAMES = new Set([
+  'application data',
+  'cookies',
+  'local settings',
+  'my documents',
+  'nethood',
+  'printhood',
+  'recent',
+  'sendto',
+  'start menu',
+  'templates'
+])
+
+function normalizeWinRootPath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  if (/^[a-zA-Z]:$/.test(trimmed)) return `${trimmed}\\`
+  return trimmed
+}
 
 interface MutableNode {
   id: string
@@ -72,7 +104,8 @@ function shouldSkipDirectory(
   name: string,
   rootPath: string,
   canonicalRoot: string,
-  platform: NodeJS.Platform
+  platform: NodeJS.Platform,
+  winHomeNorm = ''
 ): boolean {
   if (fullPath === rootPath) return false
   const canonicalPath = toCanonicalForSkip(fullPath, rootPath, canonicalRoot)
@@ -83,7 +116,17 @@ function shouldSkipDirectory(
     return LINUX_SKIP_ABS.has(canonicalPath)
   }
   if (platform === 'win32') {
-    return WIN_SKIP_NAMES.has(name.toLowerCase())
+    const lowerName = name.toLowerCase()
+    if (WIN_SKIP_NAMES.has(lowerName)) return true
+    const norm = canonicalPath.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
+    if (winHomeNorm && norm.startsWith(`${winHomeNorm}\\`)) {
+      const relHome = norm.slice(winHomeNorm.length + 1)
+      if (!relHome.includes('\\') && WIN_LEGACY_JUNCTION_NAMES.has(relHome)) return true
+    }
+    if (/^[a-z]:\\programdata\\(application data|desktop|documents|start menu|templates)$/.test(norm)) {
+      return true
+    }
+    return false
   }
   return false
 }
@@ -270,8 +313,9 @@ export async function scanDirectoryTree(
   const topFilesLimit = options.topFilesLimit ?? DEFAULT_TOP_FILES_LIMIT
 
   const startedAt = Date.now()
-  const rootPath = path.resolve(rawRootPath)
+  const rootPath = path.resolve(platform === 'win32' ? normalizeWinRootPath(rawRootPath) : rawRootPath)
   const canonicalRoot = await fs.promises.realpath(rootPath).catch(() => rootPath)
+  const winHomeNorm = platform === 'win32' ? os.homedir().replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase() : ''
   const rootStat = await fs.promises.stat(rootPath, { bigint: true })
   if (!rootStat.isDirectory()) {
     throw new Error('目标路径不是有效目录')
@@ -438,7 +482,7 @@ export async function scanDirectoryTree(
         }
 
         if (dirent.isDirectory()) {
-          if (shouldSkipDirectory(fullPath, name, rootPath, canonicalRoot, platform)) {
+          if (shouldSkipDirectory(fullPath, name, rootPath, canonicalRoot, platform, winHomeNorm)) {
             skippedCount++
             continue
           }

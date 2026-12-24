@@ -120,40 +120,55 @@ function saveRecentScan(entry: RecentDiskScan): RecentDiskScan[] {
   return next
 }
 
+function normalizeDiskComparePath(rawPath: string): string {
+  if (!rawPath) return ''
+  const isWin = /^[a-zA-Z]:/.test(rawPath) || rawPath.startsWith('\\\\')
+  const unified = (isWin ? rawPath.replaceAll('\\', '/') : rawPath).replace(/\/{2,}/g, '/')
+  if (/^[a-zA-Z]:\/?$/.test(unified)) return `${unified[0].toLowerCase()}:/`
+  const stripped = unified.length > 1 ? unified.replace(/\/+$/, '') : unified
+  return isWin ? stripped.toLowerCase() : stripped
+}
+
+function isSameDiskPath(a: string, b: string): boolean {
+  return normalizeDiskComparePath(a) === normalizeDiskComparePath(b)
+}
+
+function isStrictDescendantDiskPath(candidatePath: string, dirPath: string): boolean {
+  const c = normalizeDiskComparePath(candidatePath)
+  const d = normalizeDiskComparePath(dirPath)
+  if (!c || !d || c === d) return false
+  const prefix = d.endsWith('/') ? d : `${d}/`
+  return c.startsWith(prefix)
+}
+
 function findNodeByPath(root: DiskTreeNode | null, targetPath: string): DiskTreeNode | null {
   if (!root) return null
-  if (root.path === targetPath) return root
+  if (isSameDiskPath(root.path, targetPath)) return root
   if (!root.children) return null
   for (const child of root.children) {
     if (child.kind === 'other-bucket') continue
-    if (child.path === targetPath) return child
-    if (child.kind === 'dir' && child.children) {
-      const sep = child.path.includes('\\') && !child.path.startsWith('/') ? '\\' : '/'
-      const prefix = child.path.endsWith(sep) ? child.path : `${child.path}${sep}`
-      if (targetPath.startsWith(prefix)) {
-        const hit = findNodeByPath(child, targetPath)
-        if (hit) return hit
-      }
+    if (isSameDiskPath(child.path, targetPath)) return child
+    if (child.kind === 'dir' && child.children && isStrictDescendantDiskPath(targetPath, child.path)) {
+      const hit = findNodeByPath(child, targetPath)
+      if (hit) return hit
     }
   }
   return null
 }
 
 function buildBreadcrumbs(root: DiskTreeNode, targetPath: string): DiskTreeNode[] {
-  if (root.path === targetPath) return [root]
+  if (isSameDiskPath(root.path, targetPath)) return [root]
   const trail: DiskTreeNode[] = [root]
   let current: DiskTreeNode = root
   while (current.children) {
-    const next = current.children.find((c) => {
-      if (c.kind !== 'dir') return false
-      if (c.path === targetPath) return true
-      const sep = c.path.includes('\\') && !c.path.startsWith('/') ? '\\' : '/'
-      const prefix = c.path.endsWith(sep) ? c.path : `${c.path}${sep}`
-      return targetPath.startsWith(prefix)
-    })
+    const next = current.children.find(
+      (c) =>
+        c.kind === 'dir' &&
+        (isSameDiskPath(c.path, targetPath) || isStrictDescendantDiskPath(targetPath, c.path))
+    )
     if (!next) break
     trail.push(next)
-    if (next.path === targetPath) break
+    if (isSameDiskPath(next.path, targetPath)) break
     current = next
   }
   return trail
@@ -169,7 +184,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const confirm = useConfirm()
   const visible = useContext(StandalonePluginContext)?.visible ?? true
   const { onToast } = tool
-  const isMac = tool.isMac ?? true
+  const isMac = tool.isMac ?? (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform))
 
   const [isDark, setIsDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false
@@ -233,6 +248,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const scanResultRef = useRef<DiskScanResult | null>(null)
   scanResultRef.current = scanResult
   const scanSeqRef = useRef(0)
+  const activeScanIdRef = useRef<string | null>(null)
 
   const homeDir = useMemo(
     () => quickLocations.find((l) => l.kind === 'home')?.path ?? '',
@@ -246,8 +262,8 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
   const inferPlatform = useCallback(
     (samplePath: string): NodeJS.Platform => {
       if (isMac) return 'darwin'
-      if (/^[A-Za-z]:\\/.test(samplePath)) return 'win32'
-      return 'linux'
+      if (/^[A-Za-z]:[\\/]/.test(samplePath) || samplePath.startsWith('\\\\')) return 'win32'
+      return typeof navigator !== 'undefined' && /win/i.test(navigator.platform) ? 'win32' : 'linux'
     },
     [isMac]
   )
@@ -281,48 +297,60 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     const off = window.api.onDiskScanProgress((next) => {
+      if (!activeScanIdRef.current || next.scanId !== activeScanIdRef.current) return
       setProgress(next)
     })
     return () => {
       off()
       if (scanningRef.current) {
-        void window.api.diskCancelScan()
+        void window.api.diskCancelScan(activeScanIdRef.current ?? undefined)
       }
     }
   }, [])
 
   const startScan = useCallback(
     async (targetPath: string) => {
-      if (!targetPath.trim()) return
+      const normalizedTarget = targetPath.trim()
+      if (!normalizedTarget) return
       const seq = ++scanSeqRef.current
-      const prevResult = scanResultRef.current
-      const isSameRoot = prevResult !== null && prevResult.rootPath === targetPath
+      const scanId = `scan-${Date.now()}-${seq}`
+      const prevScanId = activeScanIdRef.current
+      activeScanIdRef.current = scanId
+      if (prevScanId && scanningRef.current) {
+        void window.api.diskCancelScan(prevScanId).catch(() => undefined)
+      }
+      // Every scan starts completely fresh and clears previous workspace/navigation/filter/basket history.
       setScreen('workspace')
       setScanning(true)
-      setScanningPath(targetPath)
+      setScanningPath(normalizedTarget)
       setProgress(null)
       setScanError(null)
+      setScanResult(null)
+      setNavHistory([])
+      setNavIndex(-1)
+      setRemovedSize({ size: 0, diskSize: 0 })
+      setStagedItems([])
       setSkippedBannerDismissed(false)
       setHoveredPath(null)
       setSelectedPath(null)
       setCheckedItems(new Map())
+      setSearchQuery('')
+      setTypeFilter('all')
+      setSortKey('size')
       setCategoryFilter(null)
       setListLimit(LIST_PAGE_STEP)
-      if (!isSameRoot) {
-        setScanResult(null)
-        setNavHistory([])
-        setNavIndex(-1)
-        setRemovedSize({ size: 0, diskSize: 0 })
-      }
+      setContextMenu(null)
+      setReportMenuOpen(false)
 
       try {
-        const result = await window.api.diskScanDirectory(targetPath)
+        const result = await window.api.diskScanDirectory(normalizedTarget, scanId)
         if (scanSeqRef.current !== seq) return
+        activeScanIdRef.current = null
         setScanning(false)
         setProgress(null)
         if (result.cancelled) {
           onToast('已取消磁盘扫描', 'info')
-          if (!scanResultRef.current) setScreen('overview')
+          setScreen('overview')
           return
         }
         setScanResult(result)
@@ -339,6 +367,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         )
       } catch (err) {
         if (scanSeqRef.current !== seq) return
+        activeScanIdRef.current = null
         setScanning(false)
         setProgress(null)
         const msg = err instanceof Error ? err.message : '磁盘扫描失败'
@@ -351,7 +380,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
 
   const handleCancelScan = useCallback(async () => {
     try {
-      await window.api.diskCancelScan(progress?.scanId)
+      await window.api.diskCancelScan(activeScanIdRef.current ?? progress?.scanId)
     } catch {
       // ignore
     }
@@ -1106,6 +1135,7 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
           quickLocations={quickLocations}
           recentScans={recentScans}
           metric={metric}
+          isMac={isMac}
           loading={loadingMeta}
           activeWorkspace={
             scanning || scanResult

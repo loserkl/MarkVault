@@ -400,6 +400,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const pendingHighlightPathRef = useRef<string | null>(null)
   const resultRef = useRef(result)
   resultRef.current = result
+  const lastSearchScopeRef = useRef<string | null | undefined>(undefined)
   const composingRef = useRef(composing)
   composingRef.current = composing
   const queryRef = useRef(query)
@@ -757,7 +758,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     let current = true
     let running = false
     const forceRefresh = refreshSeq > 0
-    const delayMs = forceRefresh || dirBrowse ? 0 : searchMode === 'content' ? 220 : 80
+    const scopeChanged = lastSearchScopeRef.current !== directory
+    lastSearchScopeRef.current = directory
+    const delayMs = forceRefresh || dirBrowse || scopeChanged ? 0 : searchMode === 'content' ? 220 : 80
     const reqKey =
       directPath || dirBrowse
         ? `list::${directPath ? text : (directory ?? '')}::${listRecursive ? 1 : 0}::${showHidden ? 1 : 0}::${category}::${sortBy}`

@@ -111,6 +111,29 @@ async function measureEntrySizeQuick(
   return { size, diskSize }
 }
 
+function normalizeWinDriveArg(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  if (/^[a-zA-Z]:$/.test(trimmed)) return `${trimmed}\\`
+  return trimmed
+}
+
+function isSystemRootPath(resolved: string): boolean {
+  if (resolved === '/') return true
+  if (process.platform === 'win32' && /^[a-zA-Z]:[\\/]?$/.test(resolved)) {
+    const sysDrive = (process.env.SystemDrive || 'C:').toUpperCase()
+    return resolved.slice(0, 2).toUpperCase() === sysDrive
+  }
+  return false
+}
+
+function normalizeRevealPath(targetPath: string): string {
+  const normalized = path.normalize(targetPath)
+  if (normalized === '/' || /^[a-zA-Z]:[\\/]?$/.test(normalized)) {
+    return /^[a-zA-Z]:/.test(normalized) ? `${normalized.slice(0, 2)}\\` : '/'
+  }
+  return normalized.replace(/[\\/]+$/, '') || normalized
+}
+
 export class DiskAnalyzerService {
   private readonly activeScans = new Map<string, ActiveScanEntry>()
   private scanSeq = 0
@@ -266,13 +289,15 @@ export class DiskAnalyzerService {
   async startScan(
     targetPath: string,
     onProgress: (progress: DiskScanProgress) => void,
-    ownerId?: number
+    ownerId?: number,
+    clientScanId?: string
   ): Promise<DiskScanResult> {
     if (typeof targetPath !== 'string' || !targetPath.trim()) {
       throw new Error('请选择有效的磁盘或文件夹路径')
     }
 
-    const resolved = path.resolve(targetPath)
+    const normalizedInput = process.platform === 'win32' ? normalizeWinDriveArg(targetPath) : targetPath
+    const resolved = path.resolve(normalizedInput)
     let st: fs.Stats
     try {
       st = await fs.promises.stat(resolved)
@@ -287,7 +312,8 @@ export class DiskAnalyzerService {
       this.cancelByOwner(ownerId)
     }
 
-    const scanId = `scan-${Date.now()}-${++this.scanSeq}`
+    const trimmedClientId = typeof clientScanId === 'string' && clientScanId.trim() ? clientScanId.trim() : ''
+    const scanId = trimmedClientId || `scan-${Date.now()}-${++this.scanSeq}`
     const entry: ActiveScanEntry = {
       scanId,
       ownerId,
@@ -295,7 +321,17 @@ export class DiskAnalyzerService {
     }
     this.activeScans.set(scanId, entry)
 
-    const volumePromise = statFsVolume('target', path.basename(resolved) || resolved, resolved, resolved === '/')
+    const guardedProgress = (progress: DiskScanProgress) => {
+      if (entry.cancelled) return
+      onProgress(progress)
+    }
+
+    const volumePromise = statFsVolume(
+      'target',
+      path.basename(resolved) || resolved,
+      resolved,
+      isSystemRootPath(resolved)
+    )
 
     try {
       const workerScript = [
@@ -305,96 +341,110 @@ export class DiskAnalyzerService {
 
       let result: DiskScanResult
       if (workerScript) {
-        result = await new Promise<DiskScanResult>((resolve, reject) => {
-          const worker = new Worker(workerScript, {
-            workerData: {
-              kind: 'disk-analyzer-scan',
-              scanId,
-              rootPath: resolved
-            }
-          })
-          entry.worker = worker
+        let sawProgress = false
+        try {
+          result = await new Promise<DiskScanResult>((resolve, reject) => {
+            const worker = new Worker(workerScript, {
+              workerData: {
+                kind: 'disk-analyzer-scan',
+                scanId,
+                rootPath: resolved
+              }
+            })
+            entry.worker = worker
 
-          let settled = false
-          const cleanup = () => {
-            if (entry.forceTimer) {
-              clearTimeout(entry.forceTimer)
-              entry.forceTimer = undefined
+            let settled = false
+            const cleanup = () => {
+              if (entry.forceTimer) {
+                clearTimeout(entry.forceTimer)
+                entry.forceTimer = undefined
+              }
             }
-          }
 
-          worker.on('message', (msg: unknown) => {
-            if (!msg || typeof msg !== 'object') return
-            const typed = msg as { type?: string; progress?: DiskScanProgress; result?: DiskScanResult; message?: string }
-            if (typed.type === 'progress' && typed.progress) {
-              onProgress(typed.progress)
-            } else if (typed.type === 'result' && typed.result) {
+            worker.on('message', (msg: unknown) => {
+              if (!msg || typeof msg !== 'object') return
+              const typed = msg as { type?: string; progress?: DiskScanProgress; result?: DiskScanResult; message?: string }
+              if (typed.type === 'progress' && typed.progress) {
+                sawProgress = true
+                guardedProgress(typed.progress)
+              } else if (typed.type === 'result' && typed.result) {
+                if (!settled) {
+                  settled = true
+                  cleanup()
+                  resolve(typed.result)
+                }
+              } else if (typed.type === 'error') {
+                if (!settled) {
+                  settled = true
+                  cleanup()
+                  reject(new Error(typed.message || '磁盘扫描失败'))
+                }
+              }
+            })
+
+            worker.on('error', (err) => {
               if (!settled) {
                 settled = true
                 cleanup()
-                resolve(typed.result)
+                reject(err instanceof Error ? err : new Error(String(err)))
               }
-            } else if (typed.type === 'error') {
+            })
+
+            worker.on('exit', (code) => {
               if (!settled) {
                 settled = true
                 cleanup()
-                reject(new Error(typed.message || '磁盘扫描失败'))
+                if (entry.cancelled) {
+                  resolve({
+                    scanId,
+                    rootPath: resolved,
+                    root: {
+                      id: resolved,
+                      name: path.basename(resolved) || resolved,
+                      path: resolved,
+                      kind: 'dir',
+                      size: 0,
+                      diskSize: 0,
+                      fileCount: 0,
+                      dirCount: 0,
+                      mtimeMs: st.mtimeMs,
+                      children: []
+                    },
+                    topFiles: [],
+                    categories: [],
+                    totalFiles: 0,
+                    totalDirs: 0,
+                    skippedCount: 0,
+                    elapsedMs: 0,
+                    cancelled: true,
+                    truncated: false
+                  })
+                } else {
+                  reject(new Error(`扫描工作线程意外退出（code ${code}）`))
+                }
               }
+            })
+
+            if (entry.cancelled) {
+              worker.postMessage({ type: 'cancel' })
             }
           })
-
-          worker.on('error', (err) => {
-            if (!settled) {
-              settled = true
-              cleanup()
-              reject(err instanceof Error ? err : new Error(String(err)))
-            }
-          })
-
-          worker.on('exit', (code) => {
-            if (!settled) {
-              settled = true
-              cleanup()
-              if (entry.cancelled) {
-                resolve({
-                  scanId,
-                  rootPath: resolved,
-                  root: {
-                    id: resolved,
-                    name: path.basename(resolved) || resolved,
-                    path: resolved,
-                    kind: 'dir',
-                    size: 0,
-                    diskSize: 0,
-                    fileCount: 0,
-                    dirCount: 0,
-                    mtimeMs: st.mtimeMs,
-                    children: []
-                  },
-                  topFiles: [],
-                  categories: [],
-                  totalFiles: 0,
-                  totalDirs: 0,
-                  skippedCount: 0,
-                  elapsedMs: 0,
-                  cancelled: true,
-                  truncated: false
-                })
-              } else {
-                reject(new Error(`扫描工作线程意外退出（code ${code}）`))
-              }
-            }
-          })
-
-          if (entry.cancelled) {
-            worker.postMessage({ type: 'cancel' })
-          }
-        })
+        } catch (workerErr) {
+          if (sawProgress || entry.cancelled) throw workerErr
+          // Fallback in-process if Windows/ASAR blocks worker thread bootstrap before scanning begins
+          entry.worker = undefined
+          result = await scanDirectoryTree(
+            resolved,
+            { scanId },
+            guardedProgress,
+            () => entry.cancelled
+          )
+        }
       } else {
         result = await scanDirectoryTree(
           resolved,
           { scanId },
-          onProgress,
+          guardedProgress,
           () => entry.cancelled
         )
       }
@@ -584,7 +634,7 @@ export class DiskAnalyzerService {
     }
 
     if (mode === 'reveal') {
-      shell.showItemInFolder(normalized.replace(/[\\/]+$/, '') || normalized)
+      shell.showItemInFolder(normalizeRevealPath(normalized))
       return true
     }
 
@@ -598,10 +648,12 @@ export class DiskAnalyzerService {
       }
       if (process.platform === 'win32') {
         const child = spawn('cmd.exe', ['/c', 'start', '', '/D', targetDir, 'cmd.exe'], {
+          cwd: targetDir,
           detached: true,
           stdio: 'ignore',
           windowsHide: false
         })
+        child.on('error', () => undefined)
         child.unref()
         return true
       }

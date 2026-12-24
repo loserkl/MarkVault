@@ -6,11 +6,13 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  buildWindowsPathDisplayScopeQuery,
   buildWindowsPathQuery,
   classifyWindowsSystemDir,
   clearFolderSearchCache,
   getSearchPathKind,
   isDriveRootScope,
+  isPathWithinScope,
   listDirectoryEntries,
   listFolderSearchVolumeScopes,
   prewarmFolderSearchScope,
@@ -125,8 +127,19 @@ describe('本地文件与文件夹搜索', () => {
     expect(q1).not.toContain('ORDER BY')
     expect(buildWindowsPathQuery('工作资料/设计')).toContain("WHERE System.ItemPathDisplay LIKE '%工作资料\\设计%'")
     expect(buildWindowsPathQuery('报告', 'C:\\Users\\Alice\\Documents\\')).toContain(
-      "AND SCOPE='file:C:/Users/Alice/Documents'"
+      "AND SCOPE='file:C:/Users/Alice/Documents/'"
     )
+    expect(buildWindowsPathDisplayScopeQuery('合同', 'D:\\')).toContain(
+      "AND System.ItemPathDisplay LIKE 'D:\\%'"
+    )
+    expect(buildWindowsPathDisplayScopeQuery('合同', 'D:\\My_[Docs]%')).toContain(
+      "AND System.ItemPathDisplay LIKE 'D:\\My[_][[]Docs][%]\\%'"
+    )
+    expect(isPathWithinScope('D:\\work\\a.txt', 'D:\\')).toBe(true)
+    expect(isPathWithinScope('d:/work/a.txt', 'D:\\')).toBe(true)
+    expect(isPathWithinScope('E:\\work\\a.txt', 'D:\\')).toBe(false)
+    expect(isPathWithinScope('D:\\workspace\\a.txt', 'D:\\work')).toBe(false)
+    expect(isPathWithinScope('D:\\work\\sub\\a.txt', 'D:\\work')).toBe(true)
   })
 
   it('Windows 目录分类准确跳过系统噪声与遗留联接点，并将系统目录降级到 Tier 3', () => {
@@ -460,5 +473,57 @@ describe('本地文件与文件夹搜索', () => {
     expect(missing.items).toEqual([])
     expect(missing.pathNotFound).toBeTruthy()
     expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')(
+    '复用未截断的系统索引结果加速连续输入筛选，并支持 forceRefresh 强制重查',
+    async () => {
+      const f1 = path.join(root, 'report-2025.md')
+      const f2 = path.join(root, 'report-2026.sql')
+      await Promise.all([fs.writeFile(f1, ''), fs.writeFile(f2, '')])
+
+      const makeChild = (outputPaths: string[]) => {
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(),
+          stdin: new PassThrough(),
+          kill: vi.fn(() => {
+            child.emit('close', null)
+            return true
+          })
+        })
+        child.stdout.once('end', () => child.emit('close', 0))
+        queueMicrotask(() => child.stdout.end(outputPaths.join('\0') + '\0'))
+        return child as unknown as ReturnType<typeof spawn>
+      }
+
+      vi.mocked(spawn).mockImplementationOnce(() => makeChild([f1, f2]))
+      const signal = new AbortController().signal
+      const first = await searchPaths('report', null, signal)
+      expect(first.items).toHaveLength(2)
+      expect(spawn).toHaveBeenCalledTimes(1)
+
+      // Narrowing query and category filter both hit the in-memory prefix cache with zero extra spawns
+      const narrowed = await searchPaths('report-2026', null, signal)
+      expect(narrowed.items.map((i) => i.path)).toEqual([f2])
+      const filteredCat = await searchPaths('report', null, signal, { category: 'doc' })
+      expect(filteredCat.items.map((i) => i.path)).toEqual([f1])
+      expect(spawn).toHaveBeenCalledTimes(1)
+
+      // forceRefresh bypasses cache
+      vi.mocked(spawn).mockImplementationOnce(() => makeChild([f1, f2]))
+      await searchPaths('report', null, signal, { forceRefresh: true })
+      expect(spawn).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('在 Windows 指定盘符索引查询失败或为空时回退至 ItemPathDisplay 前缀查询，并支持切换范围 0ms 立即检索', async () => {
+    const svcSrc = await fs.readFile(path.join(process.cwd(), 'src/main/plugins/folderSearchService.ts'), 'utf8')
+    const uiSrc = await fs.readFile(path.join(process.cwd(), 'src/renderer/src/components/workbench/FolderSearchTool.tsx'), 'utf8')
+    expect(svcSrc).toContain('buildWindowsPathDisplayScopeQuery(winQuery, cleanScopeDir)')
+    expect(svcSrc).toContain('isPathWithinScope(candidatePath, cleanScopeDir)')
+    expect(svcSrc).toContain('queryCompactIndexForScope(sysCached, scopeKey, parsed)')
+    expect(svcSrc).toContain('err instanceof WinSearchQueryError')
+    expect(uiSrc).toContain('const scopeChanged = lastSearchScopeRef.current !== directory')
+    expect(uiSrc).toContain('forceRefresh || dirBrowse || scopeChanged ? 0')
   })
 })

@@ -8545,8 +8545,15 @@ function registerIpcHandlers(): void {
     if (!kind) throw new Error('文件或文件夹已移动或无法访问')
     const isMac = process.platform === 'darwin'
     const isPackage = isMacPackagePath(entryPath, isMac)
+    const normalized = path.normalize(entryPath)
+    const revealPath =
+      normalized === '/' || /^[a-zA-Z]:[\\/]?$/.test(normalized)
+        ? /^[a-zA-Z]:/.test(normalized)
+          ? `${normalized.slice(0, 2)}\\`
+          : '/'
+        : normalized.replace(/[\\/]+$/, '') || normalized
     if (mode === 'reveal') {
-      shell.showItemInFolder(path.normalize(entryPath).replace(/\/$/, ''))
+      shell.showItemInFolder(revealPath)
       return
     }
     if (kind === 'folder' && !isPackage) {
@@ -8558,7 +8565,7 @@ function registerIpcHandlers(): void {
       if (openErr) throw new Error(`无法使用默认应用打开文件：${openErr}`)
       return
     }
-    shell.showItemInFolder(path.normalize(entryPath).replace(/\/$/, ''))
+    shell.showItemInFolder(revealPath)
   })
   handle('workbench:folder-search-check-paths', async (e, paths: string[]): Promise<PathExistenceCheck[]> => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
@@ -8593,7 +8600,7 @@ function registerIpcHandlers(): void {
     })
     return result.canceled ? null : result.filePaths[0] ?? null
   })
-  handle('workbench:disk-scan', async (e, targetPath: string) => {
+  handle('workbench:disk-scan', async (e, targetPath: string, clientScanId?: string) => {
     requireWorkbench(e.sender, [DISK_ANALYZER_PLUGIN_ID])
     const svc = await getOrCreateDiskAnalyzerService()
     const sender = e.sender
@@ -8610,7 +8617,8 @@ function registerIpcHandlers(): void {
             sender.send('workbench:disk-scan-progress', progress)
           }
         },
-        ownerId
+        ownerId,
+        typeof clientScanId === 'string' ? clientScanId : undefined
       )
     } finally {
       if (!sender.isDestroyed()) {

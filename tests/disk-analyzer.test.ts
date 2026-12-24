@@ -455,4 +455,43 @@ describe('Disk Analyzer Engine, Geometry, Safety & Service', () => {
     expect(shouldUseLightTextOnHex('#fbbf24')).toBe(false)
     expect(shouldUseLightTextOnHex('#2563eb')).toBe(true)
   })
+
+  it('supports clientScanId, skips Windows legacy junctions/system dirs, and resets full workspace history on every scan', async () => {
+    const root = makeTempDir()
+    fs.mkdirSync(path.join(root, '$Recycle.Bin'), { recursive: true })
+    fs.writeFileSync(path.join(root, '$Recycle.Bin', 'trashed.bin'), Buffer.alloc(1024, 1))
+    fs.mkdirSync(path.join(root, 'Documents and Settings'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'Documents and Settings', 'dup.bin'), Buffer.alloc(2048, 2))
+    fs.writeFileSync(path.join(root, 'keep.txt'), 'hello')
+
+    const winScan = await scanDirectoryTree(root, { scanId: 'win-skip', platform: 'win32' })
+    expect(winScan.root.children?.map((c) => c.name)).toEqual(['keep.txt'])
+    expect(winScan.skippedCount).toBeGreaterThanOrEqual(2)
+
+    const svc = new DiskAnalyzerService()
+    const echoed = await svc.startScan(root, () => {}, 99, 'client-scan-42')
+    expect(echoed.scanId).toBe('client-scan-42')
+
+    const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    const uiSrc = read('src/renderer/src/components/workbench/DiskAnalyzerTool.tsx')
+    const overviewSrc = read('src/renderer/src/components/workbench/disk/DiskHomeOverview.tsx')
+    const serviceSrc = read('src/main/plugins/diskAnalyzerService.ts')
+
+    // Every scan must start fresh and clear previous workspace/navigation/basket/filter state
+    expect(uiSrc).not.toContain('if (!isSameRoot)')
+    expect(uiSrc).toContain('activeScanIdRef.current')
+    expect(uiSrc).toContain('if (!activeScanIdRef.current || next.scanId !== activeScanIdRef.current) return')
+    expect(uiSrc).toContain('setStagedItems([])')
+    expect(uiSrc).toContain("setSearchQuery('')")
+    expect(uiSrc).toContain("setTypeFilter('all')")
+    expect(uiSrc).toContain('setScanResult(null)')
+    expect(uiSrc).toContain('setNavHistory([])')
+    expect(uiSrc).toContain('setRemovedSize({ size: 0, diskSize: 0 })')
+    expect(uiSrc).toContain('normalizeDiskComparePath')
+    expect(uiSrc).toContain("navigator.platform")
+    expect(overviewSrc).toContain("isMac ? '废纸篓' : '回收站'")
+    expect(serviceSrc).toContain('normalizeRevealPath(normalized)')
+    expect(serviceSrc).toContain("child.on('error', () => undefined)")
+    expect(serviceSrc).toContain('if (entry.cancelled) return')
+  })
 })

@@ -32,23 +32,24 @@ const DEFAULT_DIRECT_LIST_LIMIT = 5_000
 const DEFAULT_RECURSIVE_LIST_LIMIT = 2_000
 const MAX_DIRECTORY_LIST_LIMIT = 5_000
 const RECURSIVE_LIST_BUDGET_MS = 5_000
-const LIST_STAT_BATCH = 32
+const LIST_STAT_BATCH = 64
 const OS_HIDDEN_JUNK_LOWER = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
 const CONTENT_SCAN_CONCURRENCY = 16
 const CONTENT_SCAN_BUDGET_MS = 7_500
 const MAX_CONTENT_SCAN_FILES = 4_000
 const MAX_CONTENT_FILE_BYTES = 2 * 1024 * 1024
 const MAX_INDEX_OUTPUT = 4 * 1024 * 1024
-const INDEX_STAT_BATCH = process.platform === 'win32' ? 32 : 16
-const SCAN_CONCURRENCY = process.platform === 'win32' ? 64 : 32
+const INDEX_STAT_BATCH = 64
+const SCAN_CONCURRENCY = process.platform === 'win32' ? 64 : 48
 const FOLDER_SCAN_BUDGET_MS = 6_000
 const SYSTEM_SCAN_BUDGET_MS = 8_500
 const MAX_CACHE_ENTRIES = 800_000
 const MIN_CACHE_ENTRIES = 1_000
 const MAX_CACHED_SCOPES = 4
 const CACHE_TTL_MS = 180_000
-const WINDOWS_QUERY_CACHE_TTL_MS = 15_000
-const WINDOWS_QUERY_CACHE_MAX = 24
+const INDEX_QUERY_CACHE_TTL_MS = 15_000
+const INDEX_QUERY_CACHE_MAX = 32
+const PREFIX_INDEX_CACHE_MAX = 16
 const WINDOWS_WORKER_IDLE_MS = 45_000
 const WINDOWS_DRIVE_CACHE_TTL_MS = 60_000
 const LARGE_FOLDER_TIER1_ELAPSED_MS = 350
@@ -282,11 +283,20 @@ interface InFlightBuild {
   cancel: () => void
 }
 
+interface PrefixIndexCacheEntry {
+  platform: NodeJS.Platform
+  scopeNorm: string
+  token: string
+  paths: SearchCandidate[]
+  cachedAt: number
+}
+
 const SYSTEM_SCOPE_KEY = '__MARKVAULT_SYSTEM__'
 const scopeCache = new Map<string, CompactScopeIndex>()
 const inFlightBuilds = new Map<string, InFlightBuild>()
 const scopeGenerations = new Map<string, number>()
-const windowsQueryCache = new Map<string, { res: PathResults; cachedAt: number }>()
+const indexQueryCache = new Map<string, { res: PathResults; cachedAt: number }>()
+const prefixIndexCache: PrefixIndexCacheEntry[] = []
 let cachedWindowsRoots: { roots: string[]; cachedAt: number } | null = null
 let systemIndexEmptyAt = 0
 let cacheSweepTimer: ReturnType<typeof setTimeout> | null = null
@@ -301,12 +311,17 @@ function scheduleCacheSweep(): void {
         scopeCache.delete(key)
       }
     }
-    for (const [key, entry] of windowsQueryCache) {
-      if (now - entry.cachedAt >= WINDOWS_QUERY_CACHE_TTL_MS) {
-        windowsQueryCache.delete(key)
+    for (const [key, entry] of indexQueryCache) {
+      if (now - entry.cachedAt >= INDEX_QUERY_CACHE_TTL_MS) {
+        indexQueryCache.delete(key)
       }
     }
-    if (scopeCache.size > 0 || windowsQueryCache.size > 0) scheduleCacheSweep()
+    for (let i = prefixIndexCache.length - 1; i >= 0; i--) {
+      if (now - prefixIndexCache[i].cachedAt >= INDEX_QUERY_CACHE_TTL_MS) {
+        prefixIndexCache.splice(i, 1)
+      }
+    }
+    if (scopeCache.size > 0 || indexQueryCache.size > 0 || prefixIndexCache.length > 0) scheduleCacheSweep()
   }, CACHE_TTL_MS)
   cacheSweepTimer.unref()
 }
@@ -319,7 +334,8 @@ export function clearFolderSearchCache(): number {
   scopeCache.clear()
   inFlightBuilds.clear()
   scopeGenerations.clear()
-  windowsQueryCache.clear()
+  indexQueryCache.clear()
+  prefixIndexCache.length = 0
   cachedWindowsRoots = null
   systemIndexEmptyAt = 0
   disposeWindowsSearchWorker()
@@ -403,6 +419,13 @@ try {
   $connection.Dispose()
 }
 `
+
+class WinSearchQueryError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'WinSearchQueryError'
+  }
+}
 
 interface PendingWinQuery {
   id: string
@@ -560,7 +583,7 @@ function ensureWindowsSearchWorker(): WinWorkerProcess | null {
             const msg = token.slice(`__MV_ERR__:${active.id}:`.length) || 'Windows Search 查询失败'
             winWorkerActive = null
             active.cleanupAbort()
-            active.reject(active.signal.aborted ? active.signal.reason : new Error(msg))
+            active.reject(active.signal.aborted ? active.signal.reason : new WinSearchQueryError(msg))
             pumpWinWorkerQueue()
           } else if (active.started && token.length > 0 && !active.signal.aborted) {
             if (active.paths.length < MAX_INDEX_PATHS) {
@@ -646,6 +669,29 @@ function queryWindowsSearchViaWorker(
   })
 }
 
+function normalizeDirScopeArg(dirPath: string): string {
+  const trimmed = dirPath.trim()
+  if (/^[a-zA-Z]:$/.test(trimmed)) return `${trimmed}\\`
+  return trimmed
+}
+
+function normalizeScopeCompare(scopeDir: string): string {
+  const trimmed = scopeDir.trim().replaceAll('\\', '/')
+  if (/^[a-zA-Z]:\/?$/.test(trimmed)) return `${trimmed[0].toLowerCase()}:/`
+  const stripped = trimmed.length > 1 ? trimmed.replace(/\/+$/, '') : trimmed
+  return /^[a-zA-Z]:/.test(stripped) ? stripped.toLowerCase() : stripped
+}
+
+export function isPathWithinScope(candidatePath: string, scopeDir: string): boolean {
+  const scope = normalizeScopeCompare(scopeDir)
+  if (!scope) return true
+  const raw = candidatePath.trim().replaceAll('\\', '/')
+  const cmp = /^[a-zA-Z]:/.test(raw) ? raw.toLowerCase() : raw
+  if (scope === '/') return cmp.startsWith('/')
+  if (scope.endsWith('/')) return cmp.startsWith(scope)
+  return cmp === scope || cmp.startsWith(`${scope}/`)
+}
+
 export function isDriveRootScope(dirPath: string): boolean {
   const trimmed = dirPath.trim()
   if (!trimmed) return false
@@ -658,14 +704,21 @@ export function buildWindowsPathQuery(query: string, scopeDir?: string | null): 
   let scopeClause = ''
   if (scopeDir && scopeDir.trim()) {
     const normalizedScope = scopeDir.trim().replaceAll('\\', '/').replace(/\/+$/, '')
-    const cleanScope = (/^[a-zA-Z]:$/.test(normalizedScope) ? `${normalizedScope}/` : normalizedScope).replaceAll(
-      "'",
-      "''"
-    )
+    const cleanScope = `${normalizedScope}/`.replaceAll("'", "''")
     scopeClause = ` AND SCOPE='file:${cleanScope}'`
   }
   return `SELECT TOP ${MAX_INDEX_PATHS + 1} System.ItemPathDisplay FROM SYSTEMINDEX ` +
     `WHERE ${field} LIKE '%${literal}%'${scopeClause}`
+}
+
+export function buildWindowsPathDisplayScopeQuery(query: string, scopeDir: string): string {
+  const field = /[/\\]/.test(query) ? 'System.ItemPathDisplay' : 'System.FileName'
+  const literal = query.replaceAll('/', '\\').replace(/[%_\[]/g, (char) => `[${char}]`).replaceAll("'", "''")
+  const normalizedScope = scopeDir.trim().replaceAll('/', '\\').replace(/\\+$/, '')
+  const withSep = `${normalizedScope}\\`
+  const escapedScope = withSep.replace(/[%_\[]/g, (char) => `[${char}]`).replaceAll("'", "''")
+  return `SELECT TOP ${MAX_INDEX_PATHS + 1} System.ItemPathDisplay FROM SYSTEMINDEX ` +
+    `WHERE ${field} LIKE '%${literal}%' AND System.ItemPathDisplay LIKE '${escapedScope}%'`
 }
 
 function isAbsoluteSearchPath(value: unknown): value is string {
@@ -851,13 +904,94 @@ function readIndexPaths(
   })
 }
 
+function lookupPrefixIndexCache(
+  scopeNorm: string,
+  parsed: ParsedQuery,
+  accept: (candidatePath: string) => boolean
+): PathResults | null {
+  if (parsed.hasFilterOnly || parsed.matchPath || parsed.tokens.length !== 1) return null
+  const token = parsed.tokens[0]
+  if (!token) return null
+  const now = Date.now()
+  for (let i = prefixIndexCache.length - 1; i >= 0; i--) {
+    const entry = prefixIndexCache[i]
+    if (now - entry.cachedAt >= INDEX_QUERY_CACHE_TTL_MS) {
+      prefixIndexCache.splice(i, 1)
+      continue
+    }
+    if (entry.platform !== process.platform || entry.scopeNorm !== scopeNorm) continue
+    if (token.includes(entry.token)) {
+      const matched = entry.paths.filter((item) => accept(item.path))
+      return { paths: matched, limited: false }
+    }
+  }
+  return null
+}
+
+function storePrefixIndexCache(scopeNorm: string, parsed: ParsedQuery, res: PathResults): void {
+  if (
+    res.limited ||
+    res.paths.length === 0 ||
+    parsed.hasFilterOnly ||
+    parsed.matchPath ||
+    parsed.tokens.length !== 1 ||
+    parsed.kindFilter !== null ||
+    parsed.extensions.length > 0 ||
+    parsed.excludes.length > 0 ||
+    parsed.category !== 'all'
+  ) {
+    return
+  }
+  const token = parsed.tokens[0]
+  if (!token) return
+  const existingIdx = prefixIndexCache.findIndex(
+    (entry) => entry.platform === process.platform && entry.scopeNorm === scopeNorm && entry.token === token
+  )
+  if (existingIdx >= 0) prefixIndexCache.splice(existingIdx, 1)
+  prefixIndexCache.push({
+    platform: process.platform,
+    scopeNorm,
+    token,
+    paths: res.paths.slice(),
+    cachedAt: Date.now()
+  })
+  while (prefixIndexCache.length > PREFIX_INDEX_CACHE_MAX) {
+    prefixIndexCache.shift()
+  }
+  scheduleCacheSweep()
+}
+
 function searchIndex(
   parsed: ParsedQuery,
   signal: AbortSignal,
   forceRefresh = false,
   scopeDir?: string | null
 ): Promise<PathResults> {
-  const accept = (candidatePath: string) => scoreCandidate(candidatePath, parsed) >= 0
+  const cleanScopeDir = scopeDir && scopeDir.trim() ? normalizeDirScopeArg(scopeDir) : null
+  const scopeNorm = cleanScopeDir ? normalizeScopeCompare(cleanScopeDir) : ''
+  const accept = (candidatePath: string) =>
+    (!cleanScopeDir || isPathWithinScope(candidatePath, cleanScopeDir)) && scoreCandidate(candidatePath, parsed) >= 0
+
+  if (!forceRefresh) {
+    const prefixHit = lookupPrefixIndexCache(scopeNorm, parsed, accept)
+    if (prefixHit) return Promise.resolve(prefixHit)
+  }
+
+  const rememberIndexResult = (cacheKey: string, res: PathResults): PathResults => {
+    if (res.paths.length > 0) {
+      indexQueryCache.delete(cacheKey)
+      indexQueryCache.set(cacheKey, { res: { paths: res.paths.slice(), limited: res.limited }, cachedAt: Date.now() })
+      while (indexQueryCache.size > INDEX_QUERY_CACHE_MAX) {
+        const oldest = indexQueryCache.keys().next().value
+        if (oldest !== undefined) indexQueryCache.delete(oldest)
+        else break
+      }
+      storePrefixIndexCache(scopeNorm, parsed, res)
+      scheduleCacheSweep()
+    }
+    return res
+  }
+
   if (process.platform === 'darwin') {
     const args = ['-0', '-literal']
     // 查路径或多词时先用末段/最长词查索引，再按完整路径或全部关键词筛选。
@@ -873,13 +1007,24 @@ function searchIndex(
       return Promise.resolve({ paths: [], limited: false })
     }
     const pattern = (leaf || query).replace(/["*?\\\[\]]/g, '*')
-    if (query && path.posix.isAbsolute(query)) {
-      args.push('-onlyin', path.posix.dirname(query.replace(/\/+$/, '')))
-    } else if (scopeDir && scopeDir.trim()) {
-      args.push('-onlyin', scopeDir.trim())
+    const onlyIn =
+      query && path.posix.isAbsolute(query)
+        ? path.posix.dirname(query.replace(/\/+$/, ''))
+        : cleanScopeDir
+    if (onlyIn) {
+      args.push('-onlyin', onlyIn)
     }
     args.push(`kMDItemFSName == "*${pattern}*"c`)
-    return readIndexPaths('/usr/bin/mdfind', args, signal, 'Spotlight 查询失败，可以选择目录搜索', undefined, accept)
+    const cacheKey = `darwin\0${scopeNorm}\0${onlyIn ?? ''}\0${pattern}\0${parsed.folded}\0${parsed.category}\0${parsed.kindFilter ?? ''}\0${parsed.extensions.join(',')}\0${parsed.excludes.join(',')}`
+    if (!forceRefresh) {
+      const hit = indexQueryCache.get(cacheKey)
+      if (hit && Date.now() - hit.cachedAt < INDEX_QUERY_CACHE_TTL_MS) {
+        return Promise.resolve({ paths: hit.res.paths.slice(), limited: hit.res.limited })
+      }
+    }
+    return readIndexPaths('/usr/bin/mdfind', args, signal, 'Spotlight 查询失败，可以选择目录搜索', undefined, accept).then(
+      (res) => rememberIndexResult(cacheKey, res)
+    )
   }
   if (process.platform === 'win32') {
     const winQuery = parsed.hasFilterOnly
@@ -890,55 +1035,76 @@ function searchIndex(
         ? parsed.raw
         : parsed.tokens.reduce((a, b) => (b.length > a.length ? b : a), parsed.raw)
     if (!winQuery) return Promise.resolve({ paths: [], limited: false })
-    const sql = buildWindowsPathQuery(winQuery, scopeDir)
-    const cacheKey = `${sql}\0${parsed.folded}\0${parsed.category}\0${parsed.kindFilter ?? ''}\0${parsed.extensions.join(',')}\0${parsed.excludes.join(',')}`
+    const sql = buildWindowsPathQuery(winQuery, cleanScopeDir)
+    const fallbackSql = cleanScopeDir ? buildWindowsPathDisplayScopeQuery(winQuery, cleanScopeDir) : null
+    const cacheKey = `win32\0${sql}\0${parsed.folded}\0${parsed.category}\0${parsed.kindFilter ?? ''}\0${parsed.extensions.join(',')}\0${parsed.excludes.join(',')}`
     if (!forceRefresh) {
-      const hit = windowsQueryCache.get(cacheKey)
-      if (hit && Date.now() - hit.cachedAt < WINDOWS_QUERY_CACHE_TTL_MS) {
+      const hit = indexQueryCache.get(cacheKey)
+      if (hit && Date.now() - hit.cachedAt < INDEX_QUERY_CACHE_TTL_MS) {
         return Promise.resolve({ paths: hit.res.paths.slice(), limited: hit.res.limited })
       }
     }
 
-    const rememberWinResult = (res: PathResults): PathResults => {
-      if (res.paths.length > 0) {
-        windowsQueryCache.delete(cacheKey)
-        windowsQueryCache.set(cacheKey, { res: { paths: res.paths.slice(), limited: res.limited }, cachedAt: Date.now() })
-        while (windowsQueryCache.size > WINDOWS_QUERY_CACHE_MAX) {
-          const oldest = windowsQueryCache.keys().next().value
-          if (oldest !== undefined) windowsQueryCache.delete(oldest)
-          else break
-        }
-        scheduleCacheSweep()
+    const runDirectSql = (querySql: string): Promise<PathResults> => {
+      const powershell = path.join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe'
+      )
+      const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
+      return readIndexPaths(
+        powershell,
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script],
+        signal,
+        'Windows Search 暂不可用，可以选择目录搜索',
+        querySql,
+        accept
+      )
+    }
+
+    const executeSqlWithScopeFallback = async (
+      execSql: (querySql: string) => Promise<PathResults>
+    ): Promise<PathResults> => {
+      let primary: PathResults | null = null
+      let primaryErr: unknown = null
+      try {
+        primary = await execSql(sql)
+      } catch (err) {
+        if (signal.aborted) throw err
+        primaryErr = err
       }
-      return res
+      if (primary && (primary.paths.length > 0 || primary.limited)) {
+        return primary
+      }
+      // On Windows, SCOPE='file:D:/' can return 0 or fail on certain drive/URI formats even when
+      // SYSTEMINDEX has matching items under D:\; retry once via System.ItemPathDisplay LIKE 'D:\%'.
+      if (fallbackSql) {
+        if (primaryErr && !(primaryErr instanceof WinSearchQueryError)) {
+          throw primaryErr
+        }
+        return execSql(fallbackSql)
+      }
+      if (primaryErr) throw primaryErr
+      return primary ?? { paths: [], limited: false }
     }
 
     // Use persistent OLEDB PowerShell worker in production Windows (eliminating 500-900ms CLR cold starts);
     // keep direct spawn path in unit tests so mocked spawn assertions stay deterministic.
     if (!process.env.VITEST && Date.now() >= winWorkerUnavailableUntil) {
-      return queryWindowsSearchViaWorker(sql, signal, accept)
-        .then(rememberWinResult)
+      return executeSqlWithScopeFallback((querySql) => queryWindowsSearchViaWorker(querySql, signal, accept))
+        .then((res) => rememberIndexResult(cacheKey, res))
         .catch((err) => {
           if (signal.aborted) throw err
-          const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-          const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
-          return readIndexPaths(
-            powershell,
-            ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script],
-            signal,
-            'Windows Search 暂不可用，可以选择目录搜索',
-            sql,
-            accept
-          ).then(rememberWinResult)
+          // Only cold-spawn PowerShell when the persistent worker process itself failed/crashed;
+          // avoid paying a ~700ms cold start just to re-run a failing SQL clause.
+          if (err instanceof WinSearchQueryError) throw err
+          return executeSqlWithScopeFallback(runDirectSql).then((res) => rememberIndexResult(cacheKey, res))
         })
     }
 
-    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
-    return readIndexPaths(
-      powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script], signal,
-      'Windows Search 暂不可用，可以选择目录搜索', sql, accept
-    ).then(rememberWinResult)
+    return executeSqlWithScopeFallback(runDirectSql).then((res) => rememberIndexResult(cacheKey, res))
   }
   throw new Error('当前系统可以通过选择目录搜索')
 }
@@ -1720,15 +1886,68 @@ function getOrStartScopeBuild(
   return { inFlight: build }
 }
 
+function queryCompactIndexForScope(
+  index: CompactScopeIndex,
+  scopeDir: string,
+  parsed: ParsedQuery
+): PathResults {
+  const scopeNorm = normalizeScopeCompare(scopeDir)
+  const rootMatchIndices = new Set<number>()
+  for (let i = 0; i < index.names.length; i++) {
+    if (index.parents[i] < 0) {
+      if (isPathWithinScope(index.names[i], scopeDir)) {
+        rootMatchIndices.add(i)
+      }
+      continue
+    }
+    const parent = index.parents[i]
+    if (rootMatchIndices.has(parent)) {
+      rootMatchIndices.add(i)
+    }
+  }
+  // If no whole-root matched (e.g. searching a subdirectory inside a cached root), fall back to prefix test
+  const useSubtreeSet = rootMatchIndices.size > 0
+  const state = createCompactQueryState(index, parsed)
+  const { names, foldedNames, parents, kinds, depths } = index
+  for (let i = 0; i < names.length; i++) {
+    if (parents[i] < 0) continue
+    if (useSubtreeSet && !rootMatchIndices.has(i)) continue
+    const kind: PathKind = kinds[i] === 1 ? 'folder' : 'file'
+    if (parsed.kindFilter && kind !== parsed.kindFilter) continue
+    const fn = foldedNames[i]
+    if (parsed.extensions.length > 0 && (kind === 'folder' || !parsed.extensions.some((e) => fn.endsWith(`.${e}`)))) {
+      continue
+    }
+    if (parsed.category !== 'all' && !matchesSearchCategory({ path: names[i], kind }, parsed.category)) {
+      continue
+    }
+    if (!parsed.hasFilterOnly && !parsed.matchPath && parsed.tokens.length <= 1 && !fn.includes(parsed.folded)) {
+      continue
+    }
+    if (parsed.matchPath && parsed.leafToken && !fn.includes(parsed.leafToken)) {
+      continue
+    }
+    const fullPath = materializePath(index, i)
+    if (!useSubtreeSet && normalizeScopeCompare(fullPath) !== scopeNorm && !isPathWithinScope(fullPath, scopeDir)) {
+      continue
+    }
+    const rank = scoreCandidate(fullPath, parsed, fn, kind)
+    if (rank < 0) continue
+    considerCompactMatch(state, i, names[i], kind, rank, depths[i], fullPath)
+  }
+  return finalizeCompactQueryState(state)
+}
+
 async function scanFolderScope(
   directory: string,
   parsed: ParsedQuery,
   signal: AbortSignal,
   forceRefresh: boolean
 ): Promise<PathResults> {
-  if (await getSearchPathKind(directory) !== 'folder') throw new Error('所选目录无法读取')
+  const normalizedDir = process.platform === 'win32' ? normalizeDirScopeArg(directory) : directory
+  if (await getSearchPathKind(normalizedDir) !== 'folder') throw new Error('所选目录无法读取')
   signal.throwIfAborted()
-  const scopeKey = path.resolve(directory)
+  const scopeKey = path.resolve(normalizedDir)
   const isDriveRoot = isDriveRootScope(scopeKey)
   if (process.platform === 'win32' && isDriveRoot) {
     let indexResult: PathResults | null = null
@@ -1741,6 +1960,16 @@ async function scanFolderScope(
     signal.throwIfAborted()
     if (indexResult && (indexResult.paths.length > 0 || indexResult.limited)) {
       return indexResult
+    }
+    // Reuse already-warm whole-system fallback cache before re-walking the drive from scratch
+    if (!forceRefresh) {
+      const sysCached = scopeCache.get(SYSTEM_SCOPE_KEY)
+      if (sysCached && Date.now() - sysCached.builtAt < CACHE_TTL_MS) {
+        const fromSys = queryCompactIndexForScope(sysCached, scopeKey, parsed)
+        if (fromSys.paths.length > 0 || sysCached.complete) {
+          return fromSys
+        }
+      }
     }
   }
   const { cached, inFlight } = getOrStartScopeBuild(scopeKey, [scopeKey], isDriveRoot, forceRefresh)
@@ -1770,8 +1999,9 @@ export async function prewarmFolderSearchScope(directory: string | null): Promis
     }
     return false
   }
-  if ((await getSearchPathKind(directory)) !== 'folder') return false
-  const scopeKey = path.resolve(directory)
+  const normalizedDir = process.platform === 'win32' ? normalizeDirScopeArg(directory) : directory
+  if ((await getSearchPathKind(normalizedDir)) !== 'folder') return false
+  const scopeKey = path.resolve(normalizedDir)
   const isDriveRoot = isDriveRootScope(scopeKey)
   if (process.platform === 'win32' && isDriveRoot && !process.env.VITEST) {
     ensureWindowsSearchWorker()
@@ -1906,7 +2136,7 @@ async function searchDirectoryContents(
   if (terms.length === 0) {
     throw new Error('搜内容模式请输入要查找的关键词')
   }
-  const rootDir = path.resolve(directory)
+  const rootDir = path.resolve(process.platform === 'win32' ? normalizeDirScopeArg(directory) : directory)
   const isDriveRoot = isDriveRootScope(rootDir)
   const homeDir = homedir()
   const queue: string[] = [rootDir]

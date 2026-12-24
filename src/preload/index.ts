@@ -239,8 +239,8 @@ export const api = {
     ipcRenderer.invoke('workbench:disk-quick-locations'),
   diskChooseDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke('workbench:disk-choose-directory'),
-  diskScanDirectory: (targetPath: string): Promise<DiskScanResult> =>
-    ipcRenderer.invoke('workbench:disk-scan', targetPath),
+  diskScanDirectory: (targetPath: string, scanId?: string): Promise<DiskScanResult> =>
+    ipcRenderer.invoke('workbench:disk-scan', targetPath, scanId),
   diskCancelScan: (scanId?: string): Promise<boolean> =>
     ipcRenderer.invoke('workbench:disk-scan-cancel', scanId),
   diskDeleteItems: (paths: string[], mode: DiskDeleteMode): Promise<DiskDeleteResponse> =>

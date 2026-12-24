@@ -37,6 +37,7 @@ interface DiskHomeOverviewProps {
   quickLocations: DiskQuickLocation[]
   recentScans: RecentDiskScan[]
   metric: DiskSizeMetric
+  isMac?: boolean
   loading: boolean
   activeWorkspace?: {
     path: string
@@ -73,6 +74,7 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
   quickLocations,
   recentScans,
   metric,
+  isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform),
   loading,
   activeWorkspace,
   onReturnToWorkspace,
@@ -168,7 +170,7 @@ export const DiskHomeOverview: React.FC<DiskHomeOverviewProps> = ({
           <div className="min-w-0">
             <div className="text-headline text-primary">选择磁盘卷或文件夹开始空间分析</div>
             <div className="text-caption text-secondary mt-0.5">
-              支持旭日图、矩形树图、大文件排行与清理篮暂存，安全移至废纸篓或彻底释放空间
+              支持旭日图、矩形树图、大文件排行与清理篮暂存，安全移至{isMac ? '废纸篓' : '回收站'}或彻底释放空间
             </div>
           </div>
         </div>
