@@ -3,10 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  ORB_CORE_SIZE,
+  ORB_DEFAULT_SIZE,
   ORB_PADDING,
-  ORB_PEEK_WIDTH,
-  ORB_WINDOW_SIZE,
+  clampOrbSize,
+  getOrbPeekWidth,
+  getOrbWindowSize,
   placeWidgetBesideOrb,
   resolveOrbWindowX,
   resolveOrbWindowY,
@@ -29,67 +30,86 @@ afterEach(() => {
   }
 })
 
-describe('floating orb geometry & edge snapping', () => {
+describe('floating orb sizing & geometry', () => {
+  it('clamps orb sizes to even values within [32, 72] and scales window & peek width proportionally', () => {
+    expect(ORB_DEFAULT_SIZE).toBe(40)
+    expect(clampOrbSize(undefined)).toBe(40)
+    expect(clampOrbSize(10)).toBe(32)
+    expect(clampOrbSize(120)).toBe(72)
+    expect(clampOrbSize(45)).toBe(46)
+    expect(getOrbWindowSize(32)).toBe(32 + ORB_PADDING * 2)
+    expect(getOrbWindowSize(68)).toBe(68 + ORB_PADDING * 2)
+    expect(getOrbPeekWidth(32)).toBeGreaterThanOrEqual(16)
+    expect(getOrbPeekWidth(68)).toBeGreaterThan(getOrbPeekWidth(32))
+  })
+
   it('snaps to left and right edges when released within threshold and autoDockEdge is true', () => {
-    const leftSnap = snapOrbAfterDrag(4, 200, workArea, true)
+    const core = 36
+    const winSize = getOrbWindowSize(core)
+    const leftSnap = snapOrbAfterDrag(4, 200, workArea, true, core)
     expect(leftSnap.dockEdge).toBe('left')
-    expect(leftSnap.x).toBe(resolveOrbWindowX('left', false, workArea))
+    expect(leftSnap.x).toBe(resolveOrbWindowX('left', false, workArea, undefined, core))
 
-    const rightSnap = snapOrbAfterDrag(workArea.width - ORB_WINDOW_SIZE, 200, workArea, true)
+    const rightSnap = snapOrbAfterDrag(workArea.width - winSize, 200, workArea, true, core)
     expect(rightSnap.dockEdge).toBe('right')
-    expect(rightSnap.x).toBe(resolveOrbWindowX('right', false, workArea))
+    expect(rightSnap.x).toBe(resolveOrbWindowX('right', false, workArea, undefined, core))
 
-    const middle = snapOrbAfterDrag(600, 200, workArea, true)
+    const middle = snapOrbAfterDrag(600, 200, workArea, true, core)
     expect(middle.dockEdge).toBe('none')
     expect(middle.x).toBe(600)
 
-    const disabledDock = snapOrbAfterDrag(4, 200, workArea, false)
+    const disabledDock = snapOrbAfterDrag(4, 200, workArea, false, core)
     expect(disabledDock.dockEdge).toBe('none')
   })
 
-  it('keeps ORB_PEEK_WIDTH visible when tucked against either screen edge', () => {
-    const leftTuckedX = resolveOrbWindowX('left', true, workArea)
-    const leftCoreRight = leftTuckedX + ORB_PADDING + ORB_CORE_SIZE
-    expect(leftCoreRight - workArea.x).toBe(ORB_PEEK_WIDTH)
+  it('keeps proportional peek width visible when tucked against either screen edge', () => {
+    for (const core of [32, 40, 56, 68]) {
+      const peek = getOrbPeekWidth(core)
+      const leftTuckedX = resolveOrbWindowX('left', true, workArea, undefined, core)
+      expect(leftTuckedX + ORB_PADDING + core - workArea.x).toBe(peek)
 
-    const rightTuckedX = resolveOrbWindowX('right', true, workArea)
-    const rightCoreLeft = rightTuckedX + ORB_PADDING
-    expect(workArea.x + workArea.width - rightCoreLeft).toBe(ORB_PEEK_WIDTH)
+      const rightTuckedX = resolveOrbWindowX('right', true, workArea, undefined, core)
+      expect(workArea.x + workArea.width - (rightTuckedX + ORB_PADDING)).toBe(peek)
+    }
   })
 
   it('clamps Y coordinate within workArea even on secondary displays with offsets', () => {
     const secondary = { x: 1440, y: 100, width: 1920, height: 980 }
-    const tooHigh = resolveOrbWindowY(secondary, -500)
+    const core = 52
+    const tooHigh = resolveOrbWindowY(secondary, -500, core)
     expect(tooHigh + ORB_PADDING).toBeGreaterThanOrEqual(secondary.y)
-    const tooLow = resolveOrbWindowY(secondary, 5000)
-    expect(tooLow + ORB_PADDING + ORB_CORE_SIZE).toBeLessThanOrEqual(secondary.y + secondary.height)
+    const tooLow = resolveOrbWindowY(secondary, 5000, core)
+    expect(tooLow + ORB_PADDING + core).toBeLessThanOrEqual(secondary.y + secondary.height)
   })
 
   it('places expanded widget beside the orb without overlapping or escaping the screen', () => {
+    const core = 36
+    const winSize = getOrbWindowSize(core)
     const widgetSize = { width: 400, height: 600 }
-    const rightOrb = { x: workArea.width - ORB_WINDOW_SIZE, y: 300, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }
-    const leftPlaced = placeWidgetBesideOrb(rightOrb, widgetSize, workArea)
+    const rightOrb = { x: workArea.width - winSize, y: 300, width: winSize, height: winSize }
+    const leftPlaced = placeWidgetBesideOrb(rightOrb, widgetSize, workArea, core)
     expect(leftPlaced.x + widgetSize.width).toBeLessThanOrEqual(rightOrb.x + ORB_PADDING)
     expect(leftPlaced.x).toBeGreaterThanOrEqual(workArea.x)
     expect(leftPlaced.y).toBeGreaterThanOrEqual(workArea.y)
     expect(leftPlaced.y + widgetSize.height).toBeLessThanOrEqual(workArea.y + workArea.height)
 
-    const leftOrb = { x: -ORB_PADDING, y: 50, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }
-    const rightPlaced = placeWidgetBesideOrb(leftOrb, widgetSize, workArea)
-    expect(rightPlaced.x).toBeGreaterThanOrEqual(leftOrb.x + ORB_PADDING + ORB_CORE_SIZE)
+    const leftOrb = { x: -ORB_PADDING, y: 50, width: winSize, height: winSize }
+    const rightPlaced = placeWidgetBesideOrb(leftOrb, widgetSize, workArea, core)
+    expect(rightPlaced.x).toBeGreaterThanOrEqual(leftOrb.x + ORB_PADDING + core)
     expect(rightPlaced.x + widgetSize.width).toBeLessThanOrEqual(workArea.x + workArea.width)
   })
 })
 
 describe('ConfigStore floating orb persistence', () => {
-  it('defaults safely and persists orb preferences across reloads', () => {
+  it('defaults safely to 40px and persists clamped orb size across reloads', () => {
     const dir = makeTempDir()
     const store = new ConfigStore(dir)
     expect(store.getFloatingOrbPrefs()).toEqual({
       enabled: false,
       alwaysOnTop: true,
       autoDockEdge: true,
-      dockEdge: 'none'
+      dockEdge: 'none',
+      size: 40
     })
 
     store.updateFloatingOrbPrefs({
@@ -97,6 +117,7 @@ describe('ConfigStore floating orb persistence', () => {
       alwaysOnTop: true,
       autoDockEdge: false,
       dockEdge: 'right',
+      size: 34,
       x: 1380,
       y: 420
     })
@@ -107,6 +128,7 @@ describe('ConfigStore floating orb persistence', () => {
       alwaysOnTop: true,
       autoDockEdge: false,
       dockEdge: 'right',
+      size: 34,
       x: 1380,
       y: 420
     })

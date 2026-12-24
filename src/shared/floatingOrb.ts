@@ -5,6 +5,7 @@ export interface FloatingOrbPrefs {
   alwaysOnTop: boolean
   autoDockEdge: boolean
   dockEdge: OrbDockEdge
+  size: number
   x?: number
   y?: number
 }
@@ -14,6 +15,7 @@ export interface FloatingOrbStatus {
   alwaysOnTop: boolean
   autoDockEdge: boolean
   dockEdge: OrbDockEdge
+  size: number
   tucked: boolean
   dueCount: number
   pendingCount: number
@@ -33,14 +35,23 @@ export interface OrbRect {
   height: number
 }
 
-/** Transparent outer window size; leaves space for circular shadow, progress ring, and due badge. */
-export const ORB_WINDOW_SIZE = 72
-/** Visual diameter of the circular floating ball inside the transparent window. */
-export const ORB_CORE_SIZE = 48
-/** Distance between outer window edge and core circle edge on each side. */
-export const ORB_PADDING = (ORB_WINDOW_SIZE - ORB_CORE_SIZE) / 2 // 12px
-/** Visible slice of the core circle remaining on-screen when tucked against left/right edge. */
-export const ORB_PEEK_WIDTH = 22
+export const ORB_MIN_SIZE = 32
+export const ORB_MAX_SIZE = 72
+export const ORB_DEFAULT_SIZE = 40
+export const ORB_SIZE_PRESETS = [
+  { size: 32, label: '小 (32px)' },
+  { size: 40, label: '标准 (40px)' },
+  { size: 48, label: '中 (48px)' },
+  { size: 56, label: '大 (56px)' },
+  { size: 68, label: '特大 (68px)' }
+] as const
+
+/** Distance between outer transparent window edge and core circle edge on each side. */
+export const ORB_PADDING = 12
+/** Backward-compatible default constants. */
+export const ORB_CORE_SIZE = ORB_DEFAULT_SIZE
+export const ORB_WINDOW_SIZE = ORB_DEFAULT_SIZE + ORB_PADDING * 2
+export const ORB_PEEK_WIDTH = 18
 /** Horizontal margin from display workArea edge that triggers magnetic snapping. */
 export const ORB_SNAP_THRESHOLD = 28
 /** Extra vertical breathing room from top/bottom workArea edge. */
@@ -51,12 +62,26 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val))
 }
 
+export function clampOrbSize(raw?: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return ORB_DEFAULT_SIZE
+  return Math.round(clamp(raw, ORB_MIN_SIZE, ORB_MAX_SIZE) / 2) * 2
+}
+
+export function getOrbWindowSize(coreSize: number = ORB_DEFAULT_SIZE): number {
+  return clampOrbSize(coreSize) + ORB_PADDING * 2
+}
+
+export function getOrbPeekWidth(coreSize: number = ORB_DEFAULT_SIZE): number {
+  return Math.max(16, Math.round(clampOrbSize(coreSize) * 0.45))
+}
+
 export function defaultFloatingOrbPrefs(): FloatingOrbPrefs {
   return {
     enabled: false,
     alwaysOnTop: true,
     autoDockEdge: true,
-    dockEdge: 'none'
+    dockEdge: 'none',
+    size: ORB_DEFAULT_SIZE
   }
 }
 
@@ -64,21 +89,25 @@ export function resolveOrbWindowX(
   dockEdge: OrbDockEdge,
   tucked: boolean,
   workArea: OrbRect,
-  freeX?: number
+  freeX?: number,
+  coreSize: number = ORB_DEFAULT_SIZE
 ): number {
+  const safeCore = clampOrbSize(coreSize)
+  const winSize = getOrbWindowSize(safeCore)
+  const peekWidth = getOrbPeekWidth(safeCore)
   const minVisibleX = workArea.x - ORB_PADDING + 2
-  const maxVisibleX = workArea.x + workArea.width - ORB_WINDOW_SIZE + ORB_PADDING - 2
+  const maxVisibleX = workArea.x + workArea.width - winSize + ORB_PADDING - 2
 
   if (dockEdge === 'left') {
     if (tucked) {
-      return Math.round(workArea.x - ORB_PADDING - (ORB_CORE_SIZE - ORB_PEEK_WIDTH))
+      return Math.round(workArea.x - ORB_PADDING - (safeCore - peekWidth))
     }
     return Math.round(minVisibleX)
   }
 
   if (dockEdge === 'right') {
     if (tucked) {
-      return Math.round(workArea.x + workArea.width - ORB_PADDING - ORB_PEEK_WIDTH)
+      return Math.round(workArea.x + workArea.width - ORB_PADDING - peekWidth)
     }
     return Math.round(maxVisibleX)
   }
@@ -89,13 +118,17 @@ export function resolveOrbWindowX(
   return Math.round(maxVisibleX)
 }
 
-export function resolveOrbWindowY(workArea: OrbRect, rawY?: number): number {
+export function resolveOrbWindowY(
+  workArea: OrbRect,
+  rawY?: number,
+  coreSize: number = ORB_DEFAULT_SIZE
+): number {
+  const winSize = getOrbWindowSize(coreSize)
   const minY = workArea.y - ORB_PADDING + ORB_VERTICAL_MARGIN
-  const maxY = workArea.y + workArea.height - ORB_WINDOW_SIZE + ORB_PADDING - ORB_VERTICAL_MARGIN
+  const maxY = workArea.y + workArea.height - winSize + ORB_PADDING - ORB_VERTICAL_MARGIN
   if (typeof rawY === 'number' && Number.isFinite(rawY)) {
     return Math.round(clamp(rawY, minY, maxY))
   }
-  // Default to lower-middle right side like classic 360 floating ball
   return Math.round(clamp(workArea.y + workArea.height * 0.62, minY, maxY))
 }
 
@@ -107,23 +140,25 @@ export function snapOrbAfterDrag(
   rawX: number,
   rawY: number,
   workArea: OrbRect,
-  autoDockEdge: boolean
+  autoDockEdge: boolean,
+  coreSize: number = ORB_DEFAULT_SIZE
 ): { x: number; y: number; dockEdge: OrbDockEdge } {
-  const y = resolveOrbWindowY(workArea, rawY)
+  const safeCore = clampOrbSize(coreSize)
+  const y = resolveOrbWindowY(workArea, rawY, safeCore)
   const coreLeft = rawX + ORB_PADDING
-  const coreRight = coreLeft + ORB_CORE_SIZE
+  const coreRight = coreLeft + safeCore
 
   if (autoDockEdge) {
     if (coreLeft - workArea.x <= ORB_SNAP_THRESHOLD) {
       return {
-        x: resolveOrbWindowX('left', false, workArea),
+        x: resolveOrbWindowX('left', false, workArea, undefined, safeCore),
         y,
         dockEdge: 'left'
       }
     }
     if (workArea.x + workArea.width - coreRight <= ORB_SNAP_THRESHOLD) {
       return {
-        x: resolveOrbWindowX('right', false, workArea),
+        x: resolveOrbWindowX('right', false, workArea, undefined, safeCore),
         y,
         dockEdge: 'right'
       }
@@ -131,7 +166,7 @@ export function snapOrbAfterDrag(
   }
 
   return {
-    x: resolveOrbWindowX('none', false, workArea, rawX),
+    x: resolveOrbWindowX('none', false, workArea, rawX, safeCore),
     y,
     dockEdge: 'none'
   }
@@ -144,15 +179,17 @@ export function snapOrbAfterDrag(
 export function placeWidgetBesideOrb(
   orbBounds: OrbRect,
   widgetSize: { width: number; height: number },
-  workArea: OrbRect
+  workArea: OrbRect,
+  coreSize: number = ORB_DEFAULT_SIZE
 ): { x: number; y: number } {
+  const safeCore = clampOrbSize(coreSize)
   const gap = 10
   const orbCenterX = orbBounds.x + orbBounds.width / 2
   const workCenterX = workArea.x + workArea.width / 2
   const preferLeft = orbCenterX >= workCenterX
 
   const leftX = orbBounds.x + ORB_PADDING - gap - widgetSize.width
-  const rightX = orbBounds.x + ORB_PADDING + ORB_CORE_SIZE + gap
+  const rightX = orbBounds.x + ORB_PADDING + safeCore + gap
 
   let x: number
   if (preferLeft) {

@@ -5,10 +5,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import owlOrbUrl from '../../assets/owl-orb.png'
-import { ORB_CORE_SIZE, ORB_WINDOW_SIZE, type FloatingOrbStatus } from '@shared/floatingOrb'
+import {
+  ORB_DEFAULT_SIZE,
+  clampOrbSize,
+  getOrbWindowSize,
+  type FloatingOrbStatus
+} from '@shared/floatingOrb'
 
-const RING_RADIUS = 25.5
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
 const DRAG_THRESHOLD_PX = 4
 const DOUBLE_CLICK_DELAY_MS = 220
 
@@ -189,6 +192,14 @@ export function FloatingOrbWindow() {
     void window.api.orbContextMenu()
   }, [])
 
+  const coreSize = clampOrbSize(status?.size ?? ORB_DEFAULT_SIZE)
+  const windowSize = getOrbWindowSize(coreSize)
+  const ringSvgSize = coreSize + 8
+  const ringCenter = ringSvgSize / 2
+  const ringRadius = ringSvgSize / 2 - 2
+  const ringCircumference = 2 * Math.PI * ringRadius
+  const badgeMinW = coreSize <= 34 ? 15 : 17
+
   const dueCount = status?.dueCount ?? 0
   const badgeText = dueCount > 99 ? '99+' : String(dueCount)
   const tucked = Boolean(status?.tucked) && !hovered && !dragging
@@ -202,7 +213,7 @@ export function FloatingOrbWindow() {
   return (
     <div
       className="h-full w-full flex items-center justify-center bg-transparent select-none overflow-hidden"
-      style={{ width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }}
+      style={{ width: windowSize, height: windowSize }}
       onMouseEnter={() => {
         setHovered(true)
         void window.api.orbHoverChange(true)
@@ -231,34 +242,34 @@ export function FloatingOrbWindow() {
         className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-150 ${
           dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-105' : ''
         } ${tucked ? 'opacity-80' : 'opacity-100'}`}
-        style={{ width: ORB_CORE_SIZE, height: ORB_CORE_SIZE }}
+        style={{ width: coreSize, height: coreSize }}
       >
         {/* Focus countdown ring */}
         {status?.focusActive && (
           <svg
             aria-hidden="true"
-            width={ORB_CORE_SIZE + 8}
-            height={ORB_CORE_SIZE + 8}
-            viewBox="0 0 56 56"
+            width={ringSvgSize}
+            height={ringSvgSize}
+            viewBox={`0 0 ${ringSvgSize} ${ringSvgSize}`}
             className="pointer-events-none absolute -inset-1 -rotate-90"
           >
             <circle
-              cx="28"
-              cy="28"
-              r={RING_RADIUS}
+              cx={ringCenter}
+              cy={ringCenter}
+              r={ringRadius}
               fill="none"
               strokeWidth="2.5"
               className="stroke-separator/70"
             />
             <circle
-              cx="28"
-              cy="28"
-              r={RING_RADIUS}
+              cx={ringCenter}
+              cy={ringCenter}
+              r={ringRadius}
               fill="none"
               strokeWidth="2.5"
               strokeLinecap="round"
-              strokeDasharray={RING_CIRCUMFERENCE}
-              strokeDashoffset={RING_CIRCUMFERENCE * (1 - progressRatio)}
+              strokeDasharray={ringCircumference}
+              strokeDashoffset={ringCircumference * (1 - progressRatio)}
               className={ringStrokeClass}
             />
           </svg>
@@ -278,7 +289,7 @@ export function FloatingOrbWindow() {
         {tucked && dockEdge === 'left' && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute right-0.5 flex items-center justify-center w-3.5 h-3.5 rounded-full bg-elevated/95 border border-separator text-secondary"
+            className="pointer-events-none absolute right-0.5 flex items-center justify-center w-3 h-3 rounded-full bg-elevated/95 border border-separator text-secondary"
           >
             <ChevronRight className="w-2.5 h-2.5" strokeWidth={2} />
           </span>
@@ -286,7 +297,7 @@ export function FloatingOrbWindow() {
         {tucked && dockEdge === 'right' && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute left-0.5 flex items-center justify-center w-3.5 h-3.5 rounded-full bg-elevated/95 border border-separator text-secondary"
+            className="pointer-events-none absolute left-0.5 flex items-center justify-center w-3 h-3 rounded-full bg-elevated/95 border border-separator text-secondary"
           >
             <ChevronLeft className="w-2.5 h-2.5" strokeWidth={2} />
           </span>
@@ -296,7 +307,8 @@ export function FloatingOrbWindow() {
         {dueCount > 0 && !tucked && (
           <span
             aria-label={`${dueCount} 项提醒已到期`}
-            className="pointer-events-none absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums border border-elevated shadow-xs"
+            style={{ minWidth: badgeMinW, height: badgeMinW }}
+            className="pointer-events-none absolute -top-1 -right-1 px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums border border-elevated shadow-xs"
           >
             {badgeText}
           </span>

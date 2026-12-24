@@ -197,7 +197,10 @@ import { ReminderScheduler } from './core/reminderScheduler'
 import { dispatchWebhookBroadcast, sendWebhookToTarget } from './core/webhookService'
 import type { WebhookChannelUpsertInput, WebhookPushMessage } from '../shared/webhook'
 import {
-  ORB_WINDOW_SIZE,
+  ORB_DEFAULT_SIZE,
+  ORB_SIZE_PRESETS,
+  clampOrbSize,
+  getOrbWindowSize,
   placeWidgetBesideOrb,
   resolveOrbWindowX,
   resolveOrbWindowY,
@@ -3950,6 +3953,7 @@ function getOrbStatusSnapshot(): FloatingOrbStatus {
     alwaysOnTop: prefs.alwaysOnTop,
     autoDockEdge: prefs.autoDockEdge,
     dockEdge: prefs.dockEdge,
+    size: prefs.size,
     tucked: orbTucked,
     dueCount: counts.dueCount,
     pendingCount: counts.pendingCount,
@@ -4030,11 +4034,12 @@ function animateOrbToX(targetX: number, targetY?: number): void {
     clearInterval(orbAnimTimer)
     orbAnimTimer = null
   }
+  const winSize = getOrbWindowSize(configStore.getFloatingOrbPrefs().size)
   const start = win.getBounds()
   const destY = targetY !== undefined ? Math.round(targetY) : start.y
   const destX = Math.round(targetX)
   if (Math.abs(destX - start.x) <= 1 && Math.abs(destY - start.y) <= 1) {
-    win.setBounds({ x: destX, y: destY, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }, false)
+    win.setBounds({ x: destX, y: destY, width: winSize, height: winSize }, false)
     return
   }
   const startedAt = Date.now()
@@ -4047,11 +4052,12 @@ function animateOrbToX(targetX: number, targetY?: number): void {
       }
       return
     }
+    const curSize = getOrbWindowSize(configStore.getFloatingOrbPrefs().size)
     const t = Math.min(1, (Date.now() - startedAt) / durationMs)
     const eased = 1 - Math.pow(1 - t, 3)
     const x = Math.round(start.x + (destX - start.x) * eased)
     const y = Math.round(start.y + (destY - start.y) * eased)
-    orbWindow.setBounds({ x, y, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }, false)
+    orbWindow.setBounds({ x, y, width: curSize, height: curSize }, false)
     if (t >= 1 && orbAnimTimer) {
       clearInterval(orbAnimTimer)
       orbAnimTimer = null
@@ -4092,7 +4098,7 @@ function scheduleOrbTuck(delayMs = 520): void {
     }
     orbTucked = true
     const display = getOrbDisplayForBounds(orbWindow.getBounds())
-    const tuckedX = resolveOrbWindowX(latest.dockEdge, true, display.workArea)
+    const tuckedX = resolveOrbWindowX(latest.dockEdge, true, display.workArea, undefined, latest.size)
     animateOrbToX(tuckedX)
     broadcastOrbStatus()
   }, delayMs)
@@ -4109,7 +4115,7 @@ function untuckOrbNow(): void {
   if (orbTucked) {
     orbTucked = false
     const display = getOrbDisplayForBounds(orbWindow.getBounds())
-    const openX = resolveOrbWindowX(prefs.dockEdge, false, display.workArea, prefs.x)
+    const openX = resolveOrbWindowX(prefs.dockEdge, false, display.workArea, prefs.x, prefs.size)
     animateOrbToX(openX)
     broadcastOrbStatus()
   }
@@ -4124,15 +4130,43 @@ function applyOrbWindowPolicy(win: BrowserWindow, alwaysOnTop: boolean): void {
   }
 }
 
+function applyOrbSizeLive(nextSize: number): FloatingOrbStatus {
+  const safeCore = clampOrbSize(nextSize)
+  const next = configStore.updateFloatingOrbPrefs({ size: safeCore })
+  if (orbWindow && !orbWindow.isDestroyed()) {
+    clearOrbTimers()
+    const b = orbWindow.getBounds()
+    const winSize = getOrbWindowSize(safeCore)
+    const display = getOrbDisplayForBounds(b)
+    const centerY = b.y + b.height / 2
+    const centerX = b.x + b.width / 2
+    const effectiveTuck = orbTucked && next.autoDockEdge && next.dockEdge !== 'none'
+    const x = resolveOrbWindowX(
+      next.dockEdge,
+      effectiveTuck,
+      display.workArea,
+      centerX - winSize / 2,
+      safeCore
+    )
+    const y = resolveOrbWindowY(display.workArea, centerY - winSize / 2, safeCore)
+    orbWindow.setBounds({ x, y, width: winSize, height: winSize }, false)
+    if (!effectiveTuck) {
+      configStore.updateFloatingOrbPrefs({ x, y })
+    }
+  }
+  return broadcastOrbStatus()
+}
+
 function repositionFloatingOrb(): void {
   if (!orbWindow || orbWindow.isDestroyed()) return
   const prefs = configStore.getFloatingOrbPrefs()
+  const winSize = getOrbWindowSize(prefs.size)
   const bounds = orbWindow.getBounds()
   const display = getOrbDisplayForBounds(bounds)
   const effectiveTuck = orbTucked && prefs.autoDockEdge && prefs.dockEdge !== 'none'
-  const x = resolveOrbWindowX(prefs.dockEdge, effectiveTuck, display.workArea, bounds.x)
-  const y = resolveOrbWindowY(display.workArea, bounds.y)
-  orbWindow.setBounds({ x, y, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }, false)
+  const x = resolveOrbWindowX(prefs.dockEdge, effectiveTuck, display.workArea, bounds.x, prefs.size)
+  const y = resolveOrbWindowY(display.workArea, bounds.y, prefs.size)
+  orbWindow.setBounds({ x, y, width: winSize, height: winSize }, false)
   if (!effectiveTuck) {
     configStore.updateFloatingOrbPrefs({ x, y })
   }
@@ -4170,8 +4204,8 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     const wa = display.workArea
     const preferRight = wb.x + wb.width / 2 >= wa.x + wa.width / 2
     const dockEdge = nextPrefs.autoDockEdge ? (preferRight ? 'right' : 'left') : 'none'
-    const anchorX = resolveOrbWindowX(dockEdge, false, wa)
-    const anchorY = resolveOrbWindowY(wa, wb.y + Math.min(80, Math.round(wb.height * 0.2)))
+    const anchorX = resolveOrbWindowX(dockEdge, false, wa, undefined, nextPrefs.size)
+    const anchorY = resolveOrbWindowY(wa, wb.y + Math.min(80, Math.round(wb.height * 0.2)), nextPrefs.size)
     nextPrefs = configStore.updateFloatingOrbPrefs({ x: anchorX, y: anchorY, dockEdge })
   }
 
@@ -4196,8 +4230,10 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
       : screen.getPrimaryDisplay()
   const wa = display.workArea
   const startDock = nextPrefs.dockEdge
-  const startX = resolveOrbWindowX(startDock, false, wa, prevPrefs.x ?? nextPrefs.x)
-  const startY = resolveOrbWindowY(wa, prevPrefs.y ?? nextPrefs.y)
+  const coreSize = nextPrefs.size || ORB_DEFAULT_SIZE
+  const winSize = getOrbWindowSize(coreSize)
+  const startX = resolveOrbWindowX(startDock, false, wa, prevPrefs.x ?? nextPrefs.x, coreSize)
+  const startY = resolveOrbWindowY(wa, prevPrefs.y ?? nextPrefs.y, coreSize)
 
   orbTucked = false
   orbHovered = false
@@ -4206,8 +4242,8 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   orbWindow = new BrowserWindow({
     x: startX,
     y: startY,
-    width: ORB_WINDOW_SIZE,
-    height: ORB_WINDOW_SIZE,
+    width: winSize,
+    height: winSize,
     show: false,
     frame: false,
     transparent: true,
@@ -4303,7 +4339,12 @@ function handleOrbPrimaryClick(): void {
     const ob = orbWindow.getBounds()
     const wb = widgetWindow.getBounds()
     const display = getOrbDisplayForBounds(ob)
-    const pos = placeWidgetBesideOrb(ob, { width: wb.width, height: wb.height }, display.workArea)
+    const pos = placeWidgetBesideOrb(
+      ob,
+      { width: wb.width, height: wb.height },
+      display.workArea,
+      configStore.getFloatingOrbPrefs().size
+    )
     beginWidgetTransitionGuard()
     widgetWindow.setBounds({ x: pos.x, y: pos.y, width: wb.width, height: wb.height }, true)
     saveWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: false })
@@ -4370,6 +4411,17 @@ function showOrbContextMenu(): void {
       }
     },
     { type: 'separator' },
+    {
+      label: '悬浮球大小',
+      submenu: ORB_SIZE_PRESETS.map((preset) => ({
+        label: preset.label,
+        type: 'radio' as const,
+        checked: Math.abs(prefs.size - preset.size) <= 2,
+        click: () => {
+          applyOrbSizeLive(preset.size)
+        }
+      }))
+    },
     {
       label: '贴边自动隐藏',
       type: 'checkbox',
@@ -7833,6 +7885,9 @@ function registerIpcHandlers(): void {
     if (patch.enabled === true && (!orbWindow || orbWindow.isDestroyed())) {
       return openFloatingOrbWindow()
     }
+    if (patch.size !== undefined) {
+      applyOrbSizeLive(patch.size)
+    }
     if (orbWindow && !orbWindow.isDestroyed()) {
       if (next.alwaysOnTop !== prev.alwaysOnTop) {
         applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
@@ -7888,7 +7943,7 @@ function registerIpcHandlers(): void {
     const b = orbWindow.getBounds()
     const display = getOrbDisplayForBounds(b)
     const prefs = configStore.getFloatingOrbPrefs()
-    const snapped = snapOrbAfterDrag(b.x, b.y, display.workArea, prefs.autoDockEdge)
+    const snapped = snapOrbAfterDrag(b.x, b.y, display.workArea, prefs.autoDockEdge, prefs.size)
     configStore.updateFloatingOrbPrefs({
       x: snapped.x,
       y: snapped.y,

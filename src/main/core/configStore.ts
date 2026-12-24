@@ -31,6 +31,7 @@ import type {
   WidgetState
 } from '../../shared/types'
 import {
+  clampOrbSize,
   defaultFloatingOrbPrefs,
   type FloatingOrbPrefs
 } from '../../shared/floatingOrb'
@@ -1800,6 +1801,7 @@ export class ConfigStore {
       alwaysOnTop: raw.alwaysOnTop !== false,
       autoDockEdge: raw.autoDockEdge !== false,
       dockEdge,
+      size: clampOrbSize(raw.size),
       x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? Math.round(raw.x) : undefined,
       y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined
     }
@@ -1816,6 +1818,7 @@ export class ConfigStore {
       alwaysOnTop: patch.alwaysOnTop !== undefined ? Boolean(patch.alwaysOnTop) : prev.alwaysOnTop,
       autoDockEdge: patch.autoDockEdge !== undefined ? Boolean(patch.autoDockEdge) : prev.autoDockEdge,
       dockEdge: nextDock,
+      size: patch.size !== undefined ? clampOrbSize(patch.size) : prev.size,
       x: patch.x !== undefined && Number.isFinite(patch.x) ? Math.round(patch.x) : prev.x,
       y: patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : prev.y
     }

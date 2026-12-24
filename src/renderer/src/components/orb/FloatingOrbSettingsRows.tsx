@@ -1,10 +1,22 @@
 import React, { useCallback, useEffect, useId, useState } from 'react'
-import type { FloatingOrbPrefs, FloatingOrbStatus } from '@shared/floatingOrb'
-import { Switch } from '../../ui'
+import {
+  ORB_DEFAULT_SIZE,
+  ORB_MAX_SIZE,
+  ORB_MIN_SIZE,
+  type FloatingOrbPrefs,
+  type FloatingOrbStatus
+} from '@shared/floatingOrb'
+import { Button, Slider, Switch } from '../../ui'
 
 interface FloatingOrbSettingsRowsProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
+
+const QUICK_SIZE_PRESETS = [
+  { size: 32, label: '小' },
+  { size: 40, label: '标准' },
+  { size: 52, label: '大' }
+] as const
 
 function OrbSwitchRow({
   label,
@@ -67,6 +79,8 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
     [onToast]
   )
 
+  const currentSize = status?.size ?? ORB_DEFAULT_SIZE
+
   return (
     <>
       <OrbSwitchRow
@@ -78,12 +92,49 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
         }
       />
       {status?.open && (
-        <OrbSwitchRow
-          label="悬浮球贴边自动隐藏"
-          description="拖到屏幕左右边缘时自动半贴边收起，鼠标移近再滑出"
-          checked={Boolean(status.autoDockEdge)}
-          onChange={(checked) => void update({ autoDockEdge: checked })}
-        />
+        <>
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-body font-medium text-primary">悬浮球大小</div>
+              <p className="text-footnote text-tertiary mt-0.5">
+                拖动滑块自由调节（{ORB_MIN_SIZE}px – {ORB_MAX_SIZE}px），右键悬浮球也可快速切换
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <Slider
+                aria-label="悬浮球大小"
+                className="w-28"
+                min={ORB_MIN_SIZE}
+                max={ORB_MAX_SIZE}
+                step={2}
+                value={currentSize}
+                onChange={(e) => void update({ size: Number(e.target.value) })}
+              />
+              <span className="w-10 text-right text-caption font-medium text-secondary tabular-nums">
+                {currentSize}px
+              </span>
+              <div className="flex items-center gap-1">
+                {QUICK_SIZE_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.size}
+                    variant={currentSize === preset.size ? 'secondary' : 'plain'}
+                    size="xs"
+                    pressed={currentSize === preset.size}
+                    onClick={() => void update({ size: preset.size })}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <OrbSwitchRow
+            label="悬浮球贴边自动隐藏"
+            description="拖到屏幕左右边缘时自动半贴边收起，鼠标移近再滑出"
+            checked={Boolean(status.autoDockEdge)}
+            onChange={(checked) => void update({ autoDockEdge: checked })}
+          />
+        </>
       )}
     </>
   )
