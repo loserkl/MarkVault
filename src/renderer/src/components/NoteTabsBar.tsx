@@ -1,10 +1,11 @@
 import { TabCloseButton } from '../ui'
 import type { NoteSummary } from '@shared/types'
 import { NoteMenuItems, type NoteMenuContext } from './NoteMenu'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, Pin, FileText, Lock, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
+import { computeTabScrollLeft } from '../utils/scrollItemIntoView'
 import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu, SearchField } from '../ui'
 
 export interface OpenNoteTab {
@@ -77,6 +78,8 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null)
     const dragIdRef = useRef<string | null>(null)
     const activeTabRef = useRef<HTMLDivElement | null>(null)
+    const pendingRevealTabIdRef = useRef<string | null>(null)
+    const lastScrolledTabIdRef = useRef<string | null>(null)
     const pendingFocusTabRef = useRef<{ closedId: string; targetId: string | null } | null>(null)
     const [ctxMenu, setCtxMenu] = useState<{
       tab: OpenNoteTab
@@ -108,22 +111,66 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
       targetEl?.focus()
     }, [tabs, activeNoteId])
 
-    useEffect(() => {
+    const activeTabIndex = activeNoteId ? tabs.findIndex((tab) => tab.id === activeNoteId) : -1
+    const activeTabTitle = activeTabIndex >= 0 ? tabs[activeTabIndex].title : ''
+
+    const scrollActiveTabIntoView = useCallback((): boolean => {
       const strip = stripRef.current
       const tabEl = activeTabRef.current
-      if (!strip || !tabEl) {
-        return
+      if (!strip || !tabEl || strip.clientWidth === 0) {
+        return false
       }
       const stripRect = strip.getBoundingClientRect()
       const tabRect = tabEl.getBoundingClientRect()
-      const leftOverflow = tabRect.left - stripRect.left
-      const rightOverflow = tabRect.right - stripRect.right
-      if (leftOverflow < 12) {
-        strip.scrollLeft = Math.max(0, strip.scrollLeft + leftOverflow - 22)
-      } else if (rightOverflow > -12) {
-        strip.scrollLeft += rightOverflow + 22
+      const nextScrollLeft = computeTabScrollLeft({
+        scrollLeft: strip.scrollLeft,
+        scrollWidth: strip.scrollWidth,
+        clientWidth: strip.clientWidth,
+        stripLeft: stripRect.left,
+        stripRight: stripRect.right,
+        tabLeft: tabRect.left,
+        tabRight: tabRect.right
+      })
+      if (nextScrollLeft !== null && Math.abs(nextScrollLeft - strip.scrollLeft) > 0.5) {
+        strip.scrollLeft = nextScrollLeft
       }
-    }, [activeNoteId])
+      const leftFade = strip.scrollLeft > 2
+      const rightFade = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2
+      strip.dataset.fadeLeft = leftFade ? 'true' : 'false'
+      strip.dataset.fadeRight = rightFade ? 'true' : 'false'
+      return true
+    }, [])
+
+    const scrollActiveTabRef = useRef(scrollActiveTabIntoView)
+    scrollActiveTabRef.current = scrollActiveTabIntoView
+
+    // Reveal newly created, opened, renamed, or overflow-clipped active tabs.
+    // App.tsx appends a newly created note to `openTabs` in an effect after `activeNoteId`
+    // changes, so this must also re-run once the new tab enters `tabs` (and after the
+    // overflow chevron mounts and shrinks the strip width).
+    useLayoutEffect(() => {
+      if (!activeNoteId) {
+        pendingRevealTabIdRef.current = null
+        lastScrolledTabIdRef.current = null
+        return
+      }
+      if (activeNoteId !== lastScrolledTabIdRef.current) {
+        pendingRevealTabIdRef.current = activeNoteId
+      }
+      if (activeTabIndex < 0) return
+      if (scrollActiveTabIntoView()) {
+        lastScrolledTabIdRef.current = activeNoteId
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        if (scrollActiveTabIntoView()) {
+          pendingRevealTabIdRef.current = null
+        }
+      })
+      return () => {
+        window.cancelAnimationFrame(rafId)
+      }
+    }, [activeNoteId, activeTabIndex, activeTabTitle, overflow, scrollActiveTabIntoView])
+
     useEffect(() => {
       const strip = stripRef.current
       if (!strip) {
@@ -143,6 +190,10 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         }
         const nextOverflow = strip.scrollWidth > strip.clientWidth + 1
         setOverflow((prev) => (prev === nextOverflow ? prev : nextOverflow))
+        if (pendingRevealTabIdRef.current && scrollActiveTabRef.current()) {
+          lastScrolledTabIdRef.current = pendingRevealTabIdRef.current
+          pendingRevealTabIdRef.current = null
+        }
         updateFade()
       }
       const scheduleMeasure = () => {
