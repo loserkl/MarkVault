@@ -196,7 +196,7 @@ export const FloatingAlertBanner: React.FC = () => {
 
       <div className="min-w-0 my-1">
         <div className="text-body font-semibold text-primary truncate">{current.title}</div>
-        <div className="text-caption text-secondary line-clamp-2 leading-snug mt-0.5">
+        <div className="text-caption text-secondary whitespace-pre-line break-words line-clamp-3 leading-snug mt-0.5">
           {current.body}
         </div>
       </div>

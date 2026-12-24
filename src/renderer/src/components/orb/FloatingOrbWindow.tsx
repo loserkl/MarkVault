@@ -1,0 +1,267 @@
+/**
+ * 360 风格轻量桌面悬浮球：支持自由拖动、贴边半隐藏、焦点进度环、到期红点与右键菜单。
+ * 不使用 -webkit-app-region: drag，以保证单击/双击/右键在 macOS 与 Windows 上均可靠响应。
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import owlOrbUrl from '../../assets/owl-orb.png'
+import { ORB_CORE_SIZE, ORB_WINDOW_SIZE, type FloatingOrbStatus } from '@shared/floatingOrb'
+
+const RING_RADIUS = 25.5
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS
+const DRAG_THRESHOLD_PX = 4
+const DOUBLE_CLICK_DELAY_MS = 220
+
+function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds))
+  const m = String(Math.floor(clamped / 60)).padStart(2, '0')
+  const s = String(clamped % 60).padStart(2, '0')
+  return `${m}:${s}`
+}
+
+export function FloatingOrbWindow() {
+  const [status, setStatus] = useState<FloatingOrbStatus | null>(null)
+  const [hovered, setHovered] = useState(false)
+  const [dragging, setDragging] = useState(false)
+
+  const pointerDownRef = useRef<{ id: number; startX: number; startY: number; moved: boolean } | null>(null)
+  const clickTimerRef = useRef<number | null>(null)
+  const suppressClickRef = useRef(false)
+
+  useEffect(() => {
+    let active = true
+    window.api
+      .getOrbStatus()
+      .then((snap) => {
+        if (active) setStatus(snap)
+      })
+      .catch(() => undefined)
+    const unsub = window.api.onOrbStatusChanged((next) => {
+      if (active) setStatus(next)
+    })
+    return () => {
+      active = false
+      unsub()
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current)
+        clickTimerRef.current = null
+      }
+    }
+  }, [])
+
+  const progressRatio = useMemo(() => {
+    if (!status?.focusActive || status.focusTotalSeconds <= 0) return 0
+    return Math.max(0, Math.min(1, status.focusRemainingSeconds / status.focusTotalSeconds))
+  }, [status?.focusActive, status?.focusRemainingSeconds, status?.focusTotalSeconds])
+
+  const tooltip = useMemo(() => {
+    if (!status) return 'MarkVault 悬浮球'
+    const parts: string[] = ['MarkVault']
+    if (status.focusActive) {
+      const stateText = status.focusPaused
+        ? '已暂停'
+        : status.focusKind === 'break'
+          ? '休息中'
+          : '专注中'
+      parts.push(`${stateText} ${formatCountdown(status.focusRemainingSeconds)}`)
+    } else if (status.dueCount > 0) {
+      parts.push(`${status.dueCount} 项提醒已到期`)
+    } else if (status.pendingCount > 0) {
+      parts.push(`${status.pendingCount} 项待办`)
+    } else if (!status.hasVault) {
+      parts.push('尚未打开仓库')
+    } else {
+      parts.push('待命')
+    }
+    return `${parts.join(' · ')}\n单击展开小工具 · 双击打开主窗口 · 右键更多操作`
+  }, [status])
+
+  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    pointerDownRef.current = {
+      id: event.pointerId,
+      startX: event.screenX,
+      startY: event.screenY,
+      moved: false
+    }
+    suppressClickRef.current = false
+  }, [])
+
+  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const state = pointerDownRef.current
+    if (!state || state.id !== event.pointerId) return
+    const dist = Math.hypot(event.screenX - state.startX, event.screenY - state.startY)
+    if (!state.moved && dist >= DRAG_THRESHOLD_PX) {
+      state.moved = true
+      suppressClickRef.current = true
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current)
+        clickTimerRef.current = null
+      }
+      setDragging(true)
+      void window.api.orbDragStart()
+    }
+    if (state.moved) {
+      void window.api.orbDragMove()
+    }
+  }, [])
+
+  const handlePointerEnd = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const state = pointerDownRef.current
+    if (!state || state.id !== event.pointerId) return
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+    pointerDownRef.current = null
+    if (state.moved) {
+      setDragging(false)
+      void window.api.orbDragEnd()
+    }
+  }, [])
+
+  const handleClick = useCallback(() => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      return
+    }
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current)
+      clickTimerRef.current = null
+      void window.api.orbDoubleClick()
+      return
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null
+      void window.api.orbPrimaryClick()
+    }, DOUBLE_CLICK_DELAY_MS)
+  }, [])
+
+  const handleContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    if (clickTimerRef.current !== null) {
+      window.clearTimeout(clickTimerRef.current)
+      clickTimerRef.current = null
+    }
+    void window.api.orbContextMenu()
+  }, [])
+
+  const dueCount = status?.dueCount ?? 0
+  const badgeText = dueCount > 99 ? '99+' : String(dueCount)
+  const tucked = Boolean(status?.tucked) && !hovered && !dragging
+  const dockEdge = status?.dockEdge ?? 'none'
+  const ringStrokeClass = status?.focusPaused
+    ? 'stroke-warning'
+    : status?.focusKind === 'break'
+      ? 'stroke-success'
+      : 'stroke-accent'
+
+  return (
+    <div
+      className="h-full w-full flex items-center justify-center bg-transparent select-none overflow-hidden"
+      style={{ width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }}
+      onMouseEnter={() => {
+        setHovered(true)
+        void window.api.orbHoverChange(true)
+      }}
+      onMouseLeave={() => {
+        setHovered(false)
+        void window.api.orbHoverChange(false)
+      }}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label="MarkVault 桌面悬浮球"
+        title={tooltip}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onClick={handleClick}
+        onContextMenu={handleContextMenu}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            void window.api.orbPrimaryClick()
+          }
+        }}
+        className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-150 ${
+          dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-105' : ''
+        } ${tucked ? 'opacity-80' : 'opacity-100'}`}
+        style={{ width: ORB_CORE_SIZE, height: ORB_CORE_SIZE }}
+      >
+        {/* Focus countdown ring */}
+        {status?.focusActive && (
+          <svg
+            aria-hidden="true"
+            width={ORB_CORE_SIZE + 8}
+            height={ORB_CORE_SIZE + 8}
+            viewBox="0 0 56 56"
+            className="pointer-events-none absolute -inset-1 -rotate-90"
+          >
+            <circle
+              cx="28"
+              cy="28"
+              r={RING_RADIUS}
+              fill="none"
+              strokeWidth="2.5"
+              className="stroke-separator/70"
+            />
+            <circle
+              cx="28"
+              cy="28"
+              r={RING_RADIUS}
+              fill="none"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray={RING_CIRCUMFERENCE}
+              strokeDashoffset={RING_CIRCUMFERENCE * (1 - progressRatio)}
+              className={ringStrokeClass}
+            />
+          </svg>
+        )}
+
+        {/* Core circular icon */}
+        <div className="mv-floating-orb-core h-full w-full rounded-full overflow-hidden border border-separator-strong/90 bg-elevated flex items-center justify-center pointer-events-none">
+          <img
+            src={owlOrbUrl}
+            alt="MarkVault"
+            draggable={false}
+            className="h-full w-full object-cover scale-125 pointer-events-none"
+          />
+        </div>
+
+        {/* Subtle tuck chevron hint when peeking from screen edge */}
+        {tucked && dockEdge === 'left' && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0.5 flex items-center justify-center w-3.5 h-3.5 rounded-full bg-elevated/95 border border-separator text-secondary"
+          >
+            <ChevronRight className="w-2.5 h-2.5" strokeWidth={2} />
+          </span>
+        )}
+        {tucked && dockEdge === 'right' && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0.5 flex items-center justify-center w-3.5 h-3.5 rounded-full bg-elevated/95 border border-separator text-secondary"
+          >
+            <ChevronLeft className="w-2.5 h-2.5" strokeWidth={2} />
+          </span>
+        )}
+
+        {/* Due reminder badge */}
+        {dueCount > 0 && !tucked && (
+          <span
+            aria-label={`${dueCount} 项提醒已到期`}
+            className="pointer-events-none absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums border border-elevated shadow-xs"
+          >
+            {badgeText}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default FloatingOrbWindow

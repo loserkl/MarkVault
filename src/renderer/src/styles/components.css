@@ -266,8 +266,11 @@
 .mv-drag-count { position: fixed; top: -100px; left: 0; padding: 8px 12px; background: var(--mv-bg-elevated); border: 1px solid var(--mv-separator-strong); border-radius: var(--mv-radius-lg); color: var(--mv-text-primary); box-shadow: var(--mv-shadow-card); }
 html[data-widget='true'], html[data-widget='true'] body, html[data-widget='true'] #root,
 html[data-alert='true'], html[data-alert='true'] body, html[data-alert='true'] #root,
+html[data-orb='true'], html[data-orb='true'] body, html[data-orb='true'] #root,
 html[data-pin='true'], html[data-pin='true'] body, html[data-pin='true'] #root,
-html[data-capture='true'], html[data-capture='true'] body, html[data-capture='true'] #root { background: transparent; }
+html[data-capture='true'], html[data-capture='true'] body, html[data-capture='true'] #root { background: transparent; overflow: hidden; }
+.mv-floating-orb-core { box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22), 0 1px 4px rgba(15, 23, 42, 0.14); }
+.mv-floating-orb:hover .mv-floating-orb-core { box-shadow: 0 8px 22px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(15, 23, 42, 0.16); }
 .mv-widget-tab {
   color: var(--mv-text-secondary);
   font-weight: 500;

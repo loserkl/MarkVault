@@ -15,6 +15,7 @@ bindAppearancePreferences()
 const [routeHash, routeParameters = ''] = window.location.hash.split('?', 2)
 const isWidgetMode = routeHash === '#widget'
 const isAlertMode = routeHash === '#alert'
+const isOrbMode = routeHash === '#orb'
 const isPinMode = routeHash === '#pin'
 const isCaptureMode = routeHash === '#capture'
 const isStickyMode = routeHash === '#sticky'
@@ -39,7 +40,7 @@ const unsubscribeTheme = window.api.onThemeChanged((next) => {
 })
 // Unified multi-window memory trim listener: every auxiliary renderer window (Standalone Plugin,
 // Desktop Widget, Alert, Screen Pin, Capture Overlay) reclaims registered JS LRU caches + Blink decoded images!
-const isAuxiliaryRenderer = isRulerMode || isShelfMode || isStickyMode || isWidgetMode || isAlertMode || isPinMode || isCaptureMode || isPluginMode
+const isAuxiliaryRenderer = isRulerMode || isShelfMode || isStickyMode || isWidgetMode || isAlertMode || isOrbMode || isPinMode || isCaptureMode || isPluginMode
 const unsubscribeAuxMemoryTrim =
   isAuxiliaryRenderer && window.api.onMemoryTrim
     ? (() => {
@@ -99,6 +100,8 @@ if (isWidgetMode) {
   root.dataset.widgetCompact = routeOptions.get('compact') ?? 'false'
 } else if (isAlertMode) {
   root.dataset.alert = 'true'
+} else if (isOrbMode) {
+  root.dataset.orb = 'true'
 } else if (isPinMode) {
   root.dataset.pin = 'true'
 } else if (isCaptureMode || isRulerMode) {
@@ -114,6 +117,7 @@ const ScreenRulerOverlay = React.lazy(() => import('./components/ruler/ScreenRul
 const MainApp = React.lazy(() => import('./App'))
 const DesktopWidget = React.lazy(() => import('./components/widget/WidgetShell'))
 const FloatingAlertBanner = React.lazy(() => import('./components/FloatingAlertBanner'))
+const FloatingOrbWindow = React.lazy(() => import('./components/orb/FloatingOrbWindow'))
 const PinnedScreenshotWindow = React.lazy(() => import('./components/PinnedScreenshotWindow'))
 const ScreenCaptureOverlay = React.lazy(() => import('./components/ScreenCaptureOverlay'))
 
@@ -171,6 +175,10 @@ if (isPluginMode) {
     ) : isAlertMode ? (
       <FeatureBoundary fallback={<div className="h-full w-full" />}>
         <FloatingAlertBanner />
+      </FeatureBoundary>
+    ) : isOrbMode ? (
+      <FeatureBoundary fallback={<div className="h-full w-full" />}>
+        <FloatingOrbWindow />
       </FeatureBoundary>
     ) : isCaptureMode ? (
       <FeatureBoundary fallback={<div className="h-full w-full" />}>

@@ -1,7 +1,7 @@
 // 收起后展示最近待办和计时状态，快捷操作复用完整小工具。
 import { useMemo } from 'react'
 import { shortcut } from '../../data/shortcuts'
-import { Camera, ExternalLink, Maximize2, Pause, Play, Plus, X } from 'lucide-react'
+import { Camera, CircleDot, ExternalLink, Maximize2, Pause, Play, Plus, X } from 'lucide-react'
 import { Icon, IconButton } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { formatFocusCountdown, useFocusCountdown, type WidgetController } from './useWidget'
@@ -85,6 +85,14 @@ export function WidgetMiniBar({
           onClick={() => void startPause()}
         >
           <Icon as={focus.running ? Pause : Play} size="sm" />
+        </IconButton>
+        <IconButton
+          nativeTooltip
+          size="xs"
+          label="收成悬浮球"
+          onClick={() => void window.api.openOrb({ hideWidget: true })}
+        >
+          <Icon as={CircleDot} size="sm" />
         </IconButton>
         <IconButton
           nativeTooltip

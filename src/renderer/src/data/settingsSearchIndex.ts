@@ -63,6 +63,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     controlSelector: '[aria-label="开机自动启动"]'
   },
   {
+    id: 'general-floating-orb',
+    tab: 'general',
+    tabLabel: '通用',
+    sectionTitle: '启动与托盘',
+    label: '桌面悬浮球（圆形置顶小图标 / 贴边自动隐藏）',
+    aliases: ['悬浮球', '360', '小图标', '加速球', '浮球', '球', '置顶', '贴边', 'orb'],
+    controlSelector: 'button[aria-label="桌面悬浮球"]'
+  },
+  {
     id: 'general-device',
     tab: 'general',
     tabLabel: '通用',

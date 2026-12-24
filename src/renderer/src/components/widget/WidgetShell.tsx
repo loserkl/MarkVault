@@ -10,6 +10,7 @@ import {
   Pin,
   Settings2,
   Minimize2,
+  CircleDot,
   Bell,
   ListTodo,
   NotebookPen,
@@ -279,6 +280,15 @@ export function WidgetShell() {
                   onClick={() => setSettingsOpen((value) => !value)}
                 >
                   <Icon as={Settings2} />
+                </IconButton>
+                <IconButton
+                  label="收成悬浮球"
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    void window.api.openOrb({ hideWidget: true })
+                  }}
+                >
+                  <Icon as={CircleDot} />
                 </IconButton>
                 <IconButton
                   label="缩成迷你条"

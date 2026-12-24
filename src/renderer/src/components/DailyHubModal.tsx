@@ -575,7 +575,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                       }}
                       className={`min-w-0 flex-1 space-y-1 ${selectMode || !item.isDone ? 'cursor-pointer' : ''}`}
                     >
-                      <div className="flex items-start gap-1.5 pr-6">
+                      <div className={`flex items-start gap-1.5 ${selectMode ? '' : 'pr-8'}`}>
                         {item.priority === 1 && !item.isDone && (
                           <Flag
                             className="w-3.5 h-3.5 mt-0.5 text-warning fill-current shrink-0"
@@ -583,7 +583,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                           />
                         )}
                         <span
-                          className={`text-body leading-snug break-words ${
+                          className={`text-body leading-snug break-words line-clamp-2 ${
                             item.isDone ? 'line-through text-tertiary' : 'text-primary font-medium'
                           }`}
                         >
@@ -591,7 +591,11 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         </span>
                       </div>
                       {item.detail && (
-                        <div className="text-caption text-secondary leading-snug break-words line-clamp-2">
+                        <div
+                          className={`text-caption text-secondary leading-snug whitespace-pre-line break-words line-clamp-3 ${
+                            selectMode ? '' : 'pr-8'
+                          }`}
+                        >
                           {item.detail}
                         </div>
                       )}

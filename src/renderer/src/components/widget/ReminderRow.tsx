@@ -204,7 +204,7 @@ export const ReminderRow = React.memo(function ReminderRow({
           </Button>
         )}
         {item.detail && (
-          <p className="text-caption text-tertiary line-clamp-2 mt-0.5 break-words">{item.detail}</p>
+          <p className="text-caption text-tertiary whitespace-pre-line line-clamp-3 mt-0.5 break-words">{item.detail}</p>
         )}
         {hasMetaRow && (
           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-caption text-tertiary">

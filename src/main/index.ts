@@ -196,6 +196,15 @@ import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './co
 import { ReminderScheduler } from './core/reminderScheduler'
 import { dispatchWebhookBroadcast, sendWebhookToTarget } from './core/webhookService'
 import type { WebhookChannelUpsertInput, WebhookPushMessage } from '../shared/webhook'
+import {
+  ORB_WINDOW_SIZE,
+  placeWidgetBesideOrb,
+  resolveOrbWindowX,
+  resolveOrbWindowY,
+  snapOrbAfterDrag,
+  type FloatingOrbPrefs,
+  type FloatingOrbStatus
+} from '../shared/floatingOrb'
 import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
 import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
@@ -333,6 +342,15 @@ let widgetWindow: BrowserWindow | null = null
 let widgetContentPainted = false
 let widgetRevealed = false
 let alertWindow: BrowserWindow | null = null
+let orbWindow: BrowserWindow | null = null
+let orbTucked = false
+let orbHovered = false
+let orbDragging = false
+let orbMenuOpen = false
+let orbDragOffset = { x: 0, y: 0 }
+let orbTuckTimer: ReturnType<typeof setTimeout> | null = null
+let orbAnimTimer: ReturnType<typeof setInterval> | null = null
+let orbTickTimer: ReturnType<typeof setInterval> | null = null
 let alertContentPainted = false
 let alertRevealed = false
 let appTray: Tray | null = null
@@ -769,6 +787,9 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
   }
   if (alertWindow && !alertWindow.isDestroyed()) {
     alertWindow.webContents.send(channel, payload)
+  }
+  if (orbWindow && !orbWindow.isDestroyed()) {
+    orbWindow.webContents.send(channel, payload)
   }
   for (const entry of standalonePluginWindows.values()) {
     if (!entry.win.isDestroyed()) {
@@ -2899,7 +2920,7 @@ function openOrUpdateFloatingAlertWindow(): void {
 
   const isMac = process.platform === 'darwin'
   const width = 376
-  const height = 172
+  const height = 190
   const cursorDisplay =
     screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) || screen.getPrimaryDisplay()
   const wa = cursorDisplay.workArea
@@ -3035,6 +3056,8 @@ function getFocusTimerState(): FocusTimerState {
 function broadcastFocusState(): FocusTimerState {
   const snapshot = getFocusTimerState()
   sendToAllWindows('focus:state-changed', snapshot)
+  syncOrbFocusTickTimer()
+  broadcastOrbStatus()
   return snapshot
 }
 
@@ -3723,6 +3746,16 @@ function buildTrayContextMenu(): Menu {
       label: widgetOpen ? '隐藏桌面小工具' : '打开桌面小工具',
       click: () => toggleWidgetWindow()
     },
+    {
+      label: orbWindow && !orbWindow.isDestroyed() && orbWindow.isVisible() ? '隐藏桌面悬浮球' : '显示桌面悬浮球',
+      click: () => {
+        if (orbWindow && !orbWindow.isDestroyed() && orbWindow.isVisible()) {
+          closeFloatingOrbWindow(true)
+        } else {
+          openFloatingOrbWindow()
+        }
+      }
+    },
     ...(widgetOpen
       ? [
           {
@@ -3900,6 +3933,477 @@ function refreshTrayMenu(): void {
   if (!appTray || appTray.isDestroyed()) return
   trayReminderCounts = activeDb ? activeDb.getReminderBadgeCounts() : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
   updateTrayPresentation()
+  broadcastOrbStatus()
+}
+
+function getOrbStatusSnapshot(): FloatingOrbStatus {
+  const prefs = configStore.getFloatingOrbPrefs()
+  const focus = getFocusTimerState()
+  const counts = activeDb
+    ? activeDb.getReminderBadgeCounts()
+    : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
+  const open = Boolean(orbWindow && !orbWindow.isDestroyed() && orbWindow.isVisible())
+  const focusActive = focus.running || (focus.remainingSeconds > 0 && focus.remainingSeconds < focus.presetMinutes * 60)
+  return {
+    open,
+    alwaysOnTop: prefs.alwaysOnTop,
+    autoDockEdge: prefs.autoDockEdge,
+    dockEdge: prefs.dockEdge,
+    tucked: orbTucked,
+    dueCount: counts.dueCount,
+    pendingCount: counts.pendingCount,
+    focusActive,
+    focusPaused: !focus.running && focusActive,
+    focusKind: focus.kind,
+    focusRemainingSeconds: focus.remainingSeconds,
+    focusTotalSeconds: Math.max(1, focus.presetMinutes * 60),
+    focusLabel: focus.label || '',
+    hasVault: Boolean(activeDb && !activeDb.isClosed())
+  }
+}
+
+function broadcastOrbStatus(): FloatingOrbStatus {
+  const status = getOrbStatusSnapshot()
+  if (orbWindow && !orbWindow.isDestroyed()) {
+    orbWindow.webContents.send('orb:status-changed', status)
+  }
+  sendToRenderer('orb:status-changed', status)
+  return status
+}
+
+function clearOrbTimers(): void {
+  if (orbTuckTimer) {
+    clearTimeout(orbTuckTimer)
+    orbTuckTimer = null
+  }
+  if (orbAnimTimer) {
+    clearInterval(orbAnimTimer)
+    orbAnimTimer = null
+  }
+}
+
+function syncOrbFocusTickTimer(): void {
+  const shouldTick = Boolean(
+    orbWindow && !orbWindow.isDestroyed() && orbWindow.isVisible() && focusState.running
+  )
+  if (!shouldTick) {
+    if (orbTickTimer) {
+      clearInterval(orbTickTimer)
+      orbTickTimer = null
+    }
+    return
+  }
+  if (orbTickTimer) return
+  orbTickTimer = setInterval(() => {
+    if (!orbWindow || orbWindow.isDestroyed() || !orbWindow.isVisible() || !focusState.running) {
+      if (orbTickTimer) {
+        clearInterval(orbTickTimer)
+        orbTickTimer = null
+      }
+      return
+    }
+    broadcastOrbStatus()
+  }, 1_000)
+  orbTickTimer.unref()
+}
+
+function getOrbDisplayForBounds(bounds?: Electron.Rectangle): Electron.Display {
+  if (bounds) {
+    return screen.getDisplayMatching(bounds) || screen.getPrimaryDisplay()
+  }
+  const cursor = getCursorScreenPointSafe()
+  if (cursor) {
+    return screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
+  }
+  return screen.getPrimaryDisplay()
+}
+
+function animateOrbToX(targetX: number, targetY?: number): void {
+  const win = orbWindow
+  if (!win || win.isDestroyed()) return
+  if (orbAnimTimer) {
+    clearInterval(orbAnimTimer)
+    orbAnimTimer = null
+  }
+  const start = win.getBounds()
+  const destY = targetY !== undefined ? Math.round(targetY) : start.y
+  const destX = Math.round(targetX)
+  if (Math.abs(destX - start.x) <= 1 && Math.abs(destY - start.y) <= 1) {
+    win.setBounds({ x: destX, y: destY, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }, false)
+    return
+  }
+  const startedAt = Date.now()
+  const durationMs = 150
+  orbAnimTimer = setInterval(() => {
+    if (!orbWindow || orbWindow.isDestroyed() || orbDragging) {
+      if (orbAnimTimer) {
+        clearInterval(orbAnimTimer)
+        orbAnimTimer = null
+      }
+      return
+    }
+    const t = Math.min(1, (Date.now() - startedAt) / durationMs)
+    const eased = 1 - Math.pow(1 - t, 3)
+    const x = Math.round(start.x + (destX - start.x) * eased)
+    const y = Math.round(start.y + (destY - start.y) * eased)
+    orbWindow.setBounds({ x, y, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }, false)
+    if (t >= 1 && orbAnimTimer) {
+      clearInterval(orbAnimTimer)
+      orbAnimTimer = null
+    }
+  }, 16)
+}
+
+function scheduleOrbTuck(delayMs = 520): void {
+  if (orbTuckTimer) {
+    clearTimeout(orbTuckTimer)
+    orbTuckTimer = null
+  }
+  const prefs = configStore.getFloatingOrbPrefs()
+  if (
+    !orbWindow ||
+    orbWindow.isDestroyed() ||
+    !prefs.autoDockEdge ||
+    prefs.dockEdge === 'none' ||
+    orbDragging ||
+    orbHovered ||
+    orbMenuOpen
+  ) {
+    return
+  }
+  orbTuckTimer = setTimeout(() => {
+    orbTuckTimer = null
+    const latest = configStore.getFloatingOrbPrefs()
+    if (
+      !orbWindow ||
+      orbWindow.isDestroyed() ||
+      !latest.autoDockEdge ||
+      latest.dockEdge === 'none' ||
+      orbDragging ||
+      orbHovered ||
+      orbMenuOpen
+    ) {
+      return
+    }
+    orbTucked = true
+    const display = getOrbDisplayForBounds(orbWindow.getBounds())
+    const tuckedX = resolveOrbWindowX(latest.dockEdge, true, display.workArea)
+    animateOrbToX(tuckedX)
+    broadcastOrbStatus()
+  }, delayMs)
+}
+
+function untuckOrbNow(): void {
+  if (orbTuckTimer) {
+    clearTimeout(orbTuckTimer)
+    orbTuckTimer = null
+  }
+  if (!orbWindow || orbWindow.isDestroyed()) return
+  const prefs = configStore.getFloatingOrbPrefs()
+  if (!orbTucked && prefs.dockEdge === 'none') return
+  if (orbTucked) {
+    orbTucked = false
+    const display = getOrbDisplayForBounds(orbWindow.getBounds())
+    const openX = resolveOrbWindowX(prefs.dockEdge, false, display.workArea, prefs.x)
+    animateOrbToX(openX)
+    broadcastOrbStatus()
+  }
+}
+
+function applyOrbWindowPolicy(win: BrowserWindow, alwaysOnTop: boolean): void {
+  if (process.platform === 'darwin') {
+    win.setAlwaysOnTop(alwaysOnTop, 'floating')
+    win.setVisibleOnAllWorkspaces(alwaysOnTop, { visibleOnFullScreen: alwaysOnTop })
+  } else {
+    win.setAlwaysOnTop(alwaysOnTop, 'normal')
+  }
+}
+
+function repositionFloatingOrb(): void {
+  if (!orbWindow || orbWindow.isDestroyed()) return
+  const prefs = configStore.getFloatingOrbPrefs()
+  const bounds = orbWindow.getBounds()
+  const display = getOrbDisplayForBounds(bounds)
+  const effectiveTuck = orbTucked && prefs.autoDockEdge && prefs.dockEdge !== 'none'
+  const x = resolveOrbWindowX(prefs.dockEdge, effectiveTuck, display.workArea, bounds.x)
+  const y = resolveOrbWindowY(display.workArea, bounds.y)
+  orbWindow.setBounds({ x, y, width: ORB_WINDOW_SIZE, height: ORB_WINDOW_SIZE }, false)
+  if (!effectiveTuck) {
+    configStore.updateFloatingOrbPrefs({ x, y })
+  }
+}
+
+function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
+  clearOrbTimers()
+  if (orbTickTimer) {
+    clearInterval(orbTickTimer)
+    orbTickTimer = null
+  }
+  orbTucked = false
+  orbHovered = false
+  orbDragging = false
+  orbMenuOpen = false
+  if (persistDisabled) {
+    configStore.updateFloatingOrbPrefs({ enabled: false })
+  }
+  const win = orbWindow
+  orbWindow = null
+  if (win && !win.isDestroyed()) {
+    win.destroy()
+  }
+  return broadcastOrbStatus()
+}
+
+function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbStatus {
+  const isMac = process.platform === 'darwin'
+  const prevPrefs = configStore.getFloatingOrbPrefs()
+  let nextPrefs = configStore.updateFloatingOrbPrefs({ enabled: true })
+
+  if (options?.hideWidget && widgetWindow && !widgetWindow.isDestroyed() && widgetRequestedVisible) {
+    const wb = widgetWindow.getBounds()
+    const display = screen.getDisplayMatching(wb) || screen.getPrimaryDisplay()
+    const wa = display.workArea
+    const preferRight = wb.x + wb.width / 2 >= wa.x + wa.width / 2
+    const dockEdge = nextPrefs.autoDockEdge ? (preferRight ? 'right' : 'left') : 'none'
+    const anchorX = resolveOrbWindowX(dockEdge, false, wa)
+    const anchorY = resolveOrbWindowY(wa, wb.y + Math.min(80, Math.round(wb.height * 0.2)))
+    nextPrefs = configStore.updateFloatingOrbPrefs({ x: anchorX, y: anchorY, dockEdge })
+  }
+
+  if (options?.hideWidget && widgetWindow && !widgetWindow.isDestroyed() && widgetRequestedVisible) {
+    parkWidgetWindow(widgetWindow)
+    broadcastWidgetState()
+  }
+
+  if (orbWindow && !orbWindow.isDestroyed()) {
+    applyOrbWindowPolicy(orbWindow, nextPrefs.alwaysOnTop)
+    if (!orbWindow.isVisible()) {
+      orbWindow.showInactive()
+    }
+    untuckOrbNow()
+    syncOrbFocusTickTimer()
+    return broadcastOrbStatus()
+  }
+
+  const display =
+    typeof nextPrefs.x === 'number' && typeof nextPrefs.y === 'number'
+      ? screen.getDisplayNearestPoint({ x: nextPrefs.x, y: nextPrefs.y }) || screen.getPrimaryDisplay()
+      : screen.getPrimaryDisplay()
+  const wa = display.workArea
+  const startDock = nextPrefs.dockEdge
+  const startX = resolveOrbWindowX(startDock, false, wa, prevPrefs.x ?? nextPrefs.x)
+  const startY = resolveOrbWindowY(wa, prevPrefs.y ?? nextPrefs.y)
+
+  orbTucked = false
+  orbHovered = false
+  orbDragging = false
+
+  orbWindow = new BrowserWindow({
+    x: startX,
+    y: startY,
+    width: ORB_WINDOW_SIZE,
+    height: ORB_WINDOW_SIZE,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    focusable: false,
+    skipTaskbar: true,
+    acceptFirstMouse: true,
+    alwaysOnTop: nextPrefs.alwaysOnTop,
+    title: 'MarkVault 悬浮球',
+    backgroundColor: '#00000000',
+    ...(isMac
+      ? {
+          type: 'panel' as const
+        }
+      : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: true
+    }
+  })
+
+  if (!isMac) {
+    orbWindow.setMenu(null)
+  }
+  applyOrbWindowPolicy(orbWindow, nextPrefs.alwaysOnTop)
+
+  const win = orbWindow
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+  win.webContents.on('will-redirect', (event) => event.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('render-process-gone', () => {
+    if (!win.isDestroyed()) win.destroy()
+  })
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return
+    win.showInactive()
+    syncOrbFocusTickTimer()
+    broadcastOrbStatus()
+    if (nextPrefs.autoDockEdge && nextPrefs.dockEdge !== 'none') {
+      scheduleOrbTuck(1_400)
+    }
+  })
+  win.on('closed', () => {
+    if (orbWindow === win) {
+      clearOrbTimers()
+      if (orbTickTimer) {
+        clearInterval(orbTickTimer)
+        orbTickTimer = null
+      }
+      orbWindow = null
+    }
+  })
+
+  const entry = new URL(rendererEntryUrl.split('#', 1)[0])
+  const parameters = new URLSearchParams({ theme: configStore.getAppConfig().theme })
+  entry.hash = `orb?${parameters}`
+  void win.loadURL(entry.href).catch((error) => {
+    if (win.isDestroyed()) return
+    console.error('[MarkVault orb load]', error)
+    win.destroy()
+  })
+  return broadcastOrbStatus()
+}
+
+function restoreFloatingOrbIfEnabled(): void {
+  if (!configStore.getFloatingOrbPrefs().enabled) return
+  openFloatingOrbWindow()
+}
+
+function handleOrbPrimaryClick(): void {
+  untuckOrbNow()
+  const widgetOpen = widgetRequestedVisible && Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible())
+  const widgetPrefs = configStore.getWidgetBounds()
+  if (widgetOpen && !widgetCompact && widgetWindow) {
+    if (widgetWindow.isFocused() || (widgetPrefs.alwaysOnTop && !widgetBuriedBehindExternalApp)) {
+      parkWidgetWindow(widgetWindow)
+      broadcastWidgetState()
+      return
+    }
+  }
+  openWidgetWindow({ forceCompact: false })
+  if (orbWindow && !orbWindow.isDestroyed() && widgetWindow && !widgetWindow.isDestroyed()) {
+    const ob = orbWindow.getBounds()
+    const wb = widgetWindow.getBounds()
+    const display = getOrbDisplayForBounds(ob)
+    const pos = placeWidgetBesideOrb(ob, { width: wb.width, height: wb.height }, display.workArea)
+    beginWidgetTransitionGuard()
+    widgetWindow.setBounds({ x: pos.x, y: pos.y, width: wb.width, height: wb.height }, true)
+    saveWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: false })
+  }
+}
+
+function handleOrbDoubleClick(): void {
+  untuckOrbNow()
+  if (mainWindow && !mainWindow.isDestroyed() && isMainWindowVisibleUnminimized() && mainWindow.isFocused()) {
+    if (process.platform === 'darwin' || Boolean(screenshotService?.getConfig().keepInTrayOnClose)) {
+      mainWindow.hide()
+    } else {
+      mainWindow.minimize()
+    }
+    return
+  }
+  ensureMainWindow(true, { restorePairedPlugins: true })
+}
+
+function showOrbContextMenu(): void {
+  const win = orbWindow
+  if (!win || win.isDestroyed()) return
+  untuckOrbNow()
+  orbMenuOpen = true
+  const prefs = configStore.getFloatingOrbPrefs()
+  const focus = getFocusTimerState()
+  const widgetOpen = widgetRequestedVisible && Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible())
+  const focusActive = focus.running || (focus.remainingSeconds > 0 && focus.remainingSeconds < focus.presetMinutes * 60)
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '打开主窗口',
+      click: () => ensureMainWindow(true, { restorePairedPlugins: true })
+    },
+    {
+      label: widgetOpen && !widgetCompact ? '收起桌面小工具' : '展开桌面小工具',
+      click: () => handleOrbPrimaryClick()
+    },
+    {
+      label: '快速新建待办',
+      click: () => {
+        openWidgetWindow({ forceCompact: false })
+        setTimeout(() => {
+          if (widgetWindow && !widgetWindow.isDestroyed()) {
+            widgetWindow.webContents.send('menu:action', 'widget-quick-add')
+          }
+        }, 120)
+      }
+    },
+    {
+      label: '立即截图',
+      click: () => void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
+    },
+    {
+      label: focus.running ? '暂停专注计时' : focusActive ? '继续专注计时' : '开始 25 分钟专注',
+      click: () => {
+        if (focus.running) {
+          pauseFocusTimer()
+        } else if (focusActive) {
+          startFocusTimer({ kind: focus.kind, presetMinutes: focus.presetMinutes, label: focus.label })
+        } else {
+          startFocusTimer({ kind: 'focus', presetMinutes: 25, label: '专注' })
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '贴边自动隐藏',
+      type: 'checkbox',
+      checked: prefs.autoDockEdge,
+      click: (item) => {
+        const next = configStore.updateFloatingOrbPrefs({ autoDockEdge: item.checked })
+        if (!next.autoDockEdge) {
+          untuckOrbNow()
+        } else if (next.dockEdge !== 'none') {
+          scheduleOrbTuck(600)
+        }
+        broadcastOrbStatus()
+      }
+    },
+    {
+      label: '始终置顶',
+      type: 'checkbox',
+      checked: prefs.alwaysOnTop,
+      click: (item) => {
+        const next = configStore.updateFloatingOrbPrefs({ alwaysOnTop: item.checked })
+        if (orbWindow && !orbWindow.isDestroyed()) {
+          applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
+        }
+        broadcastOrbStatus()
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '隐藏悬浮球',
+      click: () => closeFloatingOrbWindow(true)
+    }
+  ])
+  menu.popup({
+    window: win,
+    callback: () => {
+      orbMenuOpen = false
+      scheduleOrbTuck(600)
+    }
+  })
 }
 
 function setupAppTray(): void {
@@ -7269,6 +7773,83 @@ function registerIpcHandlers(): void {
     }
     return true
   })
+
+  // 360-style Desktop Floating Orb IPC
+  handle('orb:get-status', () => getOrbStatusSnapshot())
+  handle('orb:open', (_e, options?: { hideWidget?: boolean }) => openFloatingOrbWindow(options))
+  handle('orb:close', () => closeFloatingOrbWindow(true))
+  handle('orb:update-prefs', (_e, patch: Partial<FloatingOrbPrefs>) => {
+    const prev = configStore.getFloatingOrbPrefs()
+    const next = configStore.updateFloatingOrbPrefs(patch)
+    if (patch.enabled === false) {
+      return closeFloatingOrbWindow(true)
+    }
+    if (patch.enabled === true && (!orbWindow || orbWindow.isDestroyed())) {
+      return openFloatingOrbWindow()
+    }
+    if (orbWindow && !orbWindow.isDestroyed()) {
+      if (next.alwaysOnTop !== prev.alwaysOnTop) {
+        applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
+      }
+      if (!next.autoDockEdge) {
+        untuckOrbNow()
+      } else if (next.dockEdge !== 'none') {
+        scheduleOrbTuck(600)
+      }
+    }
+    return broadcastOrbStatus()
+  })
+  handle('orb:drag-start', () => {
+    if (!orbWindow || orbWindow.isDestroyed()) return
+    clearOrbTimers()
+    orbDragging = true
+    orbTucked = false
+    const cursor = screen.getCursorScreenPoint()
+    const b = orbWindow.getBounds()
+    orbDragOffset = { x: cursor.x - b.x, y: cursor.y - b.y }
+  })
+  handle('orb:drag-move', () => {
+    if (!orbDragging || !orbWindow || orbWindow.isDestroyed()) return
+    const cursor = screen.getCursorScreenPoint()
+    orbWindow.setBounds(
+      {
+        x: Math.round(cursor.x - orbDragOffset.x),
+        y: Math.round(cursor.y - orbDragOffset.y),
+        width: ORB_WINDOW_SIZE,
+        height: ORB_WINDOW_SIZE
+      },
+      false
+    )
+  })
+  handle('orb:drag-end', () => {
+    if (!orbWindow || orbWindow.isDestroyed()) return getOrbStatusSnapshot()
+    orbDragging = false
+    const b = orbWindow.getBounds()
+    const display = getOrbDisplayForBounds(b)
+    const prefs = configStore.getFloatingOrbPrefs()
+    const snapped = snapOrbAfterDrag(b.x, b.y, display.workArea, prefs.autoDockEdge)
+    configStore.updateFloatingOrbPrefs({
+      x: snapped.x,
+      y: snapped.y,
+      dockEdge: snapped.dockEdge
+    })
+    animateOrbToX(snapped.x, snapped.y)
+    if (prefs.autoDockEdge && snapped.dockEdge !== 'none') {
+      scheduleOrbTuck(900)
+    }
+    return broadcastOrbStatus()
+  })
+  handle('orb:hover-change', (_e, hovered: boolean) => {
+    orbHovered = Boolean(hovered)
+    if (orbHovered) {
+      untuckOrbNow()
+    } else {
+      scheduleOrbTuck(450)
+    }
+  })
+  handle('orb:primary-click', () => handleOrbPrimaryClick())
+  handle('orb:double-click', () => handleOrbDoubleClick())
+  handle('orb:context-menu', () => showOrbContextMenu())
 
   // Notification preferences, test alert, floating alert queue & OS settings
   handle('notifications:get-prefs', () => configStore.getNotificationPreferences())
@@ -11410,6 +11991,7 @@ app.whenReady().then(async () => {
   createWindow()
   setupAppTray()
   restoreStickyWindows()
+  restoreFloatingOrbIfEnabled()
 
   globalShortcutManager.refreshPluginBindings(pluginStore.listPlugins())
   restoreWindowShortcuts()
@@ -11450,6 +12032,7 @@ app.whenReady().then(async () => {
     placeShelf(shelfCompact)
     ruler?.reposition()
     sticky?.reposition()
+    repositionFloatingOrb()
     screenshotService?.repositionAllPinsOnDisplayChange()
     clampWindowToDisplay(mainWindow, { width: 960, height: 620 }, 16)
     for (const entry of standalonePluginWindows.values()) {
@@ -11660,6 +12243,7 @@ app.on('before-quit', (event) => {
         trayClickTimer = null
       }
       closeFloatingAlertWindow()
+      closeFloatingOrbWindow(false)
       closeAllStandalonePluginWindows()
       aiRuntime?.onVaultChanged()
       closeAllAiHistoryDbs()

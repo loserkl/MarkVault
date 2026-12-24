@@ -30,6 +30,10 @@ import type {
   ThemeMode,
   WidgetState
 } from '../../shared/types'
+import {
+  defaultFloatingOrbPrefs,
+  type FloatingOrbPrefs
+} from '../../shared/floatingOrb'
 import type { UpdatePreferences } from '../../shared/updateTypes'
 import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
 import {
@@ -211,6 +215,7 @@ interface PersistedAppConfig {
     autoHide?: boolean
   }
   notificationPrefs?: NotificationPreferences
+  floatingOrb?: FloatingOrbPrefs
   webhookChannels?: PersistedWebhookChannel[]
   autoLaunch?: {
     openAtLogin: boolean
@@ -1783,6 +1788,40 @@ export class ConfigStore {
     const entry = (this.data.webhookChannels ?? []).find((c) => c.id === targetId)
     if (!entry) return null
     return this.decryptWebhookTarget(entry)
+  }
+
+  public getFloatingOrbPrefs(): FloatingOrbPrefs {
+    const raw = this.data.floatingOrb
+    const defaults = defaultFloatingOrbPrefs()
+    if (!raw || typeof raw !== 'object') return defaults
+    const dockEdge = raw.dockEdge === 'left' || raw.dockEdge === 'right' ? raw.dockEdge : 'none'
+    return {
+      enabled: Boolean(raw.enabled),
+      alwaysOnTop: raw.alwaysOnTop !== false,
+      autoDockEdge: raw.autoDockEdge !== false,
+      dockEdge,
+      x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? Math.round(raw.x) : undefined,
+      y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined
+    }
+  }
+
+  public updateFloatingOrbPrefs(patch: Partial<FloatingOrbPrefs>): FloatingOrbPrefs {
+    const prev = this.getFloatingOrbPrefs()
+    const nextDock =
+      patch.dockEdge === 'left' || patch.dockEdge === 'right' || patch.dockEdge === 'none'
+        ? patch.dockEdge
+        : prev.dockEdge
+    const next: FloatingOrbPrefs = {
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
+      alwaysOnTop: patch.alwaysOnTop !== undefined ? Boolean(patch.alwaysOnTop) : prev.alwaysOnTop,
+      autoDockEdge: patch.autoDockEdge !== undefined ? Boolean(patch.autoDockEdge) : prev.autoDockEdge,
+      dockEdge: nextDock,
+      x: patch.x !== undefined && Number.isFinite(patch.x) ? Math.round(patch.x) : prev.x,
+      y: patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : prev.y
+    }
+    this.data.floatingOrb = next
+    this.save()
+    return next
   }
 
   public getReminderWebhookTargets(): Array<{

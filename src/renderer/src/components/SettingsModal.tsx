@@ -85,6 +85,7 @@ import {
 } from '@shared/theme'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { WebhookChannelsSection } from './WebhookChannelsSection'
+import { FloatingOrbSettingsRows } from './orb/FloatingOrbSettingsRows'
 import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import type { NoteLockModalMode } from './NoteLockModals'
 import { usePref } from '../utils/prefs'
@@ -2001,6 +2002,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(checked) => void handleToggleKeepInTray(checked)}
                       />
                     )}
+                    <FloatingOrbSettingsRows onToast={onToast} />
                   </SettingsGroup>
                   <SettingsGroup title="本机标识">
                     <SettingsRow

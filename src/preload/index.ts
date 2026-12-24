@@ -15,6 +15,10 @@ import type {
   PluginInvokeResponse,
   PluginInvokeResult
 } from '../shared/pluginInvoke'
+import type {
+  FloatingOrbPrefs,
+  FloatingOrbStatus
+} from '../shared/floatingOrb'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
   WebhookChannel,
@@ -672,6 +676,27 @@ export const api = {
   dockWidgetToTray: (): Promise<WidgetState> => ipcRenderer.invoke('widget:dock-to-tray'),
   showMainWindow: (noteId?: string | null): Promise<boolean> =>
     ipcRenderer.invoke('widget:show-main', noteId),
+
+  // 360-style Desktop Floating Orb
+  getOrbStatus: (): Promise<FloatingOrbStatus> => ipcRenderer.invoke('orb:get-status'),
+  openOrb: (options?: { hideWidget?: boolean }): Promise<FloatingOrbStatus> =>
+    ipcRenderer.invoke('orb:open', options),
+  closeOrb: (): Promise<FloatingOrbStatus> => ipcRenderer.invoke('orb:close'),
+  updateOrbPrefs: (patch: Partial<FloatingOrbPrefs>): Promise<FloatingOrbStatus> =>
+    ipcRenderer.invoke('orb:update-prefs', patch),
+  orbDragStart: (): Promise<void> => ipcRenderer.invoke('orb:drag-start'),
+  orbDragMove: (): Promise<void> => ipcRenderer.invoke('orb:drag-move'),
+  orbDragEnd: (): Promise<FloatingOrbStatus> => ipcRenderer.invoke('orb:drag-end'),
+  orbHoverChange: (hovered: boolean): Promise<void> =>
+    ipcRenderer.invoke('orb:hover-change', hovered),
+  orbPrimaryClick: (): Promise<void> => ipcRenderer.invoke('orb:primary-click'),
+  orbDoubleClick: (): Promise<void> => ipcRenderer.invoke('orb:double-click'),
+  orbContextMenu: (): Promise<void> => ipcRenderer.invoke('orb:context-menu'),
+  onOrbStatusChanged: (callback: (status: FloatingOrbStatus) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: FloatingOrbStatus) => callback(status)
+    ipcRenderer.on('orb:status-changed', handler)
+    return () => ipcRenderer.removeListener('orb:status-changed', handler)
+  },
 
   // Notification Preferences, Floating Alert Banner & Main-Process Focus Timer
   getNotificationPrefs: (): Promise<NotificationPreferences> =>
