@@ -149,4 +149,28 @@ describe('multi-file Markdown clipboard export', () => {
       expect(fs.existsSync(stagedDir)).toBe(false)
     }
   )
+
+  it('wires Cmd/Ctrl+C in sidebar (including row/folder buttons) and tabs to self-contained MD copy with embedded image counts', () => {
+    const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+    const main = read('src/main/index.ts')
+    const listPanel = read('src/renderer/src/components/NoteListPanel.tsx')
+    const tabsBar = read('src/renderer/src/components/NoteTabsBar.tsx')
+    const app = read('src/renderer/src/App.tsx')
+    const noteMenu = read('src/renderer/src/components/NoteMenu.tsx')
+
+    expect(main).toContain('includeAssets: false,')
+    expect(main).toContain('inlineAssets: true')
+    expect(main).toContain('assetCount += stats.assetCount')
+    expect(main).toContain('missingAssets += stats.missingAssets.length')
+    expect(main).toContain('return copyNotesAsMarkdownFiles([noteId])')
+
+    expect(listPanel).toContain('allowBtnCopy')
+    expect(listPanel).toContain("btn?.closest('[data-note-id], [data-folder-id]')")
+    expect(listPanel).toContain("copyFileShortcut: 'Mod+C'")
+    expect(tabsBar).toContain("e.key.toLowerCase() === 'c'")
+    expect(tabsBar).toContain('onCopyNoteFile(t.id)')
+    expect(noteMenu).toContain('shortcut: context.copyFileShortcut')
+    expect(app).toContain('已内嵌 ${assetCount} 张图片')
+    expect(app).toContain('${missingAssets} 张缺失')
+  })
 })

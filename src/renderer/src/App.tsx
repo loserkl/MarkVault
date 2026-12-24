@@ -1640,11 +1640,36 @@ export default function App() {
       /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,
       ''
     )
+  const formatCopyFilesToast = (
+    res?: { count: number; assetCount?: number; missingAssets?: number }
+  ): { kind: 'success' | 'warning'; message: string } => {
+    const count = res?.count ?? 1
+    const assetCount = res?.assetCount ?? 0
+    const missingAssets = res?.missingAssets ?? 0
+    const prefix =
+      count === 1 ? 'MD 文件已复制到剪贴板' : `已复制 ${count} 个 MD 文件`
+    if (missingAssets > 0) {
+      return {
+        kind: 'warning',
+        message:
+          assetCount > 0
+            ? `${prefix}（已内嵌 ${assetCount} 张图片，${missingAssets} 张缺失）`
+            : `${prefix}（${missingAssets} 张图片缺失）`
+      }
+    }
+    if (assetCount > 0) {
+      return {
+        kind: 'success',
+        message: `${prefix}（已内嵌 ${assetCount} 张图片），可直接粘贴发送`
+      }
+    }
+    return { kind: 'success', message: `${prefix}，可直接粘贴发送` }
+  }
   const handleCopyNoteFile = useCallback(async (id: string) => {
     if (!(await flushPendingSave())) return
     try {
-      await window.api.copyNoteFile(id)
-      toast({ kind: 'success', message: 'MD 文件已复制到剪贴板，可直接粘贴发送' })
+      const res = await window.api.copyNoteFile(id)
+      toast(formatCopyFilesToast(res))
     } catch (error) {
       toast({ kind: 'error', message: `复制文件失败：${formatCopyFileError(error)}` })
     }
@@ -1654,13 +1679,7 @@ export default function App() {
     if (!(await flushPendingSave())) return
     try {
       const res = await window.api.copyNoteFiles(ids)
-      toast({
-        kind: 'success',
-        message:
-          res.count === 1
-            ? 'MD 文件已复制到剪贴板，可直接粘贴发送'
-            : `已复制 ${res.count} 个 MD 文件，可直接粘贴发送`
-      })
+      toast(formatCopyFilesToast(res))
     } catch (error) {
       toast({ kind: 'error', message: `复制文件失败：${formatCopyFileError(error)}` })
     }
@@ -1669,13 +1688,7 @@ export default function App() {
     if (!(await flushPendingSave())) return
     try {
       const res = await window.api.copyFolderFiles(folderId)
-      toast({
-        kind: 'success',
-        message:
-          res.count === 1
-            ? 'MD 文件已复制到剪贴板，可直接粘贴发送'
-            : `已复制 ${res.count} 个 MD 文件，可直接粘贴发送`
-      })
+      toast(formatCopyFilesToast(res))
     } catch (error) {
       toast({ kind: 'error', message: `复制文件失败：${formatCopyFileError(error)}` })
     }
@@ -3547,6 +3560,7 @@ export default function App() {
           relock: note.isLocked && lockStatusRef.current.sessionUnlocked ? handleRelockSessionCb : undefined,
           copyLink: () => void handleCopyWikiLink(note.title),
           copyFile: () => void handleCopyNoteFile(id),
+          copyFileShortcut: 'Mod+C',
           locateInTree: () => handleLocateNoteInTree(id),
           duplicate: () => void handleDuplicateNote(id),
           saveTemplate: () => void handleSaveAsTemplate(id),

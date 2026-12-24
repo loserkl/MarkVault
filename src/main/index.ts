@@ -5906,7 +5906,7 @@ function registerIpcHandlers(): void {
   const copyNotesAsMarkdownFiles = async (
     rawNoteIds: readonly string[],
     emptyError = '没有可复制的笔记'
-  ): Promise<{ count: number; fileNames: string[] }> => {
+  ): Promise<{ count: number; fileNames: string[]; assetCount: number; missingAssets: number }> => {
     const uniqueIds = [...new Set(rawNoteIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))]
     if (uniqueIds.length === 0) throw new Error(emptyError)
 
@@ -5930,14 +5930,22 @@ function registerIpcHandlers(): void {
       notes.map((n) => n.title),
       sanitizeFileName
     )
+    let assetCount = 0
+    let missingAssets = 0
     await copyFilesToClipboard(
       notes.map((note, index) => ({
         fileName: fileNames[index],
-        writeFile: (filePath) =>
-          exportNoteToMarkdownFile(db, note.id, filePath, { includeAssets: false, inlineAssets: true })
+        writeFile: (filePath) => {
+          const stats = exportNoteToMarkdownFile(db, note.id, filePath, {
+            includeAssets: false,
+            inlineAssets: true
+          })
+          assetCount += stats.assetCount
+          missingAssets += stats.missingAssets.length
+        }
       }))
     )
-    return { count: notes.length, fileNames }
+    return { count: notes.length, fileNames, assetCount, missingAssets }
   }
 
   handle('folders:copy-files', async (_e, folderId: string) => {
@@ -5973,7 +5981,7 @@ function registerIpcHandlers(): void {
   handle('notes:get', (_e, id: string) => redactNoteIfLocked(requireDb().getNote(id)))
 
   handle('notes:copy-file', async (_e, noteId: string) => {
-    await copyNotesAsMarkdownFiles([noteId])
+    return copyNotesAsMarkdownFiles([noteId])
   })
 
   handle('notes:copy-files', async (_e, noteIds: string[]) => {

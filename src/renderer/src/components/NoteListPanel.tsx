@@ -691,13 +691,16 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         event.key === 'ArrowRight'
           ? event.key
           : null
-      if (event.target instanceof Element) {
-        if (event.target.closest('input, textarea')) return
-        const btn = event.target.closest('button, [role=button]')
-        if (btn && !(arrowKey && btn.hasAttribute('data-folder-toggle'))) return
-      }
       const mod = event.metaKey || event.ctrlKey
       const key = event.key.toLowerCase()
+      const isCopyShortcut = !isTrashView && mod && !event.shiftKey && !event.altKey && key === 'c'
+      const targetEl = event.target instanceof Element ? event.target : null
+      if (targetEl) {
+        if (targetEl.closest('input, textarea')) return
+        const btn = targetEl.closest('button, [role=button]')
+        const allowBtnCopy = Boolean(isCopyShortcut && btn?.closest('[data-note-id], [data-folder-id]'))
+        if (btn && !allowBtnCopy && !(arrowKey && btn.hasAttribute('data-folder-toggle'))) return
+      }
       if (!isTrashView && mod && key === 'a') {
         event.preventDefault()
         setKeyboardFolderId(null)
@@ -716,20 +719,23 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         }
         return
       }
-      if (!isTrashView && mod && !event.shiftKey && !event.altKey && key === 'c') {
+      if (isCopyShortcut) {
         if (window.getSelection()?.toString()) return
-        if (selectedRows.length > 1 && onCopyNoteFiles) {
+        const focusedNoteId = targetEl?.closest('[data-note-id]')?.getAttribute('data-note-id') ?? null
+        const focusedFolderId = targetEl?.closest('[data-folder-id]')?.getAttribute('data-folder-id') ?? null
+        if (selectedRows.length > 1 && onCopyNoteFiles && (!focusedNoteId || multiSelection.ids.has(focusedNoteId))) {
           event.preventDefault()
           void runCopyFiles(selectedRows.map((note) => note.id))
           return
         }
-        if (keyboardFolderId && onCopyFolderFiles) {
+        const copyFolderId = focusedFolderId ?? (focusedNoteId ? null : keyboardFolderId)
+        if (copyFolderId && onCopyFolderFiles) {
           event.preventDefault()
-          void onCopyFolderFiles(keyboardFolderId)
+          void onCopyFolderFiles(copyFolderId)
           return
         }
-        const activeId = keyboardNoteId ?? selectedNoteId
-        if (activeId && !keyboardFolderId && visibleIds.includes(activeId)) {
+        const activeId = focusedNoteId ?? keyboardNoteId ?? selectedNoteId
+        if (activeId && visibleIds.includes(activeId)) {
           event.preventDefault()
           void onCopyNoteFile(activeId)
           return
@@ -1780,6 +1786,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 toggleLock: onToggleLock ? () => onToggleLock(targetNote) : undefined,
                 copyLink: onCopyWikiLink ? () => onCopyWikiLink(targetNote) : undefined,
                 copyFile: () => void onCopyNoteFile(targetNote.id),
+                copyFileShortcut: 'Mod+C',
                 duplicate: () => onDuplicateNote(targetNote.id),
                 saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(targetNote.id) : undefined,
                 moveUp: siblings && bounds && onReorderNotes ? () => {

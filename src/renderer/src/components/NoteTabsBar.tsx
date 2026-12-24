@@ -329,6 +329,10 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   } else if (e.key === 'Delete') {
                     e.preventDefault()
                     closeTabWithKeyboardFocus(t.id, idx)
+                  } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+                    if (window.getSelection()?.toString()) return
+                    e.preventDefault()
+                    void onCopyNoteFile(t.id)
                   }
                   else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
                     e.preventDefault(); const bounds = e.currentTarget.getBoundingClientRect()
