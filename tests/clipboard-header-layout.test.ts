@@ -27,6 +27,7 @@ describe('Batch 1B: Plugin header container queries & Clipboard 340px narrow lay
 
     expect(clipSrc).toContain('COMPACT_HEADER_BREAKPOINT_PX = 380')
     expect(clipSrc).toContain('ResizeObserver')
+    expect(clipSrc).toMatch(/<WorkbenchLayout[\s\S]*?\n\s+hideSwitcher\s*\n/)
     expect(clipSrc).toContain('hideHeaderPageGuide={isCompactHeader}')
     expect(clipSrc).toContain('data-clipboard-view-menu')
     expect(clipSrc).toContain('label="速贴视图"')
@@ -43,7 +44,8 @@ describe('Batch 1B: Plugin header container queries & Clipboard 340px narrow lay
     expect(uiIndex).toContain('isPageGuideTourOpen')
     expect(clipSrc).toContain('pendingRevealFocusRef')
     expect(clipSrc).toContain('focusSearchInput')
-    expect(clipSrc).toContain('[isWindowVisible, revealSeq, viewStyle, focusSearchInput]')
+    expect(clipSrc).toContain('[isWindowVisible, revealSeq, viewStyle, filterMode, focusSearchInput]')
+    expect(clipSrc).toContain('if (e.button === 0) e.preventDefault()')
     expect(clipSrc).toContain("window.addEventListener('focus', handleWindowFocus)")
     expect(mainSrc).toContain('entry.win.webContents.focus()')
     expect(mainSrc).toContain("entry.pluginId === 'builtin.clipboard-history' &&")

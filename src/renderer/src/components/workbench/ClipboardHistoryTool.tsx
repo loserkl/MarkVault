@@ -362,14 +362,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [revealSeq]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep cursor in the search input on open, warm reveal, view toggle, and OS focus arrival.
+  // Keep cursor in the search input on open, warm reveal, view/filter switch, and OS focus arrival.
   useLayoutEffect(() => {
     if (!isWindowVisible) {
       pendingRevealFocusRef.current = true
       return
     }
     focusSearchInput()
-  }, [isWindowVisible, revealSeq, viewStyle, focusSearchInput])
+  }, [isWindowVisible, revealSeq, viewStyle, filterMode, focusSearchInput])
 
   useEffect(() => {
     if (!isWindowVisible) return
@@ -379,6 +379,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         if (document.hasFocus()) {
           pendingRevealFocusRef.current = false
         }
+        return
+      }
+      const active = document.activeElement
+      const hasFocusedField =
+        active instanceof HTMLElement &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)
+      if (!hasFocusedField) {
+        focusSearchInput()
       }
     })
     const handleWindowFocus = () => {
@@ -400,7 +408,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       window.cancelAnimationFrame(raf)
       window.removeEventListener('focus', handleWindowFocus)
     }
-  }, [isWindowVisible, revealSeq, viewStyle, focusSearchInput])
+  }, [isWindowVisible, revealSeq, viewStyle, filterMode, focusSearchInput])
 
   useEffect(() => {
     try {
@@ -1079,7 +1087,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             active={filterMode === mode}
             count={cnt}
             className="h-[26px] px-2 text-[11.5px]"
-            onClick={() => setFilterMode(mode)}
+            onMouseDown={(e) => {
+              if (e.button === 0) e.preventDefault()
+            }}
+            onClick={() => {
+              setFilterMode(mode)
+              focusSearchInput()
+            }}
           >
             {label}
           </FilterChip>
@@ -1526,7 +1540,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
-      hideSwitcher={isStandalone && (viewStyle === 'winv' || isCompactHeader)}
+      hideSwitcher
       hideHeaderPageGuide={isCompactHeader}
       preventEscInEditable={viewStyle === 'split'}
       title={isStandalone && viewStyle === 'winv' ? '剪贴板' : '剪贴板历史'}
