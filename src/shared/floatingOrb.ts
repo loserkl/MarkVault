@@ -2,6 +2,8 @@ import type { PluginCategory, PluginIconName } from './types'
 
 export type OrbDockEdge = 'none' | 'left' | 'right'
 
+export type OrbMenuResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+
 export type OrbMenuAction =
   | 'main'
   | 'widget'
@@ -14,6 +16,25 @@ export type OrbMenuAction =
   | 'cycle-size'
   | 'hide-orb'
 
+export interface OrbExternalApp {
+  id: string
+  name: string
+  path: string
+  shortcut?: string
+  iconDataUrl?: string
+}
+
+export interface OrbSystemAppCandidate {
+  name: string
+  path: string
+}
+
+export interface OrbShortcutTarget {
+  kind: 'plugin' | 'external' | 'core'
+  id: string
+  accelerator: string
+}
+
 export interface OrbMenuPluginItem {
   id: string
   name: string
@@ -22,10 +43,17 @@ export interface OrbMenuPluginItem {
   icon: PluginIconName
   category: PluginCategory
   pinned: boolean
+  shortcut?: string
 }
 
 export interface OrbMenuData {
   plugins: OrbMenuPluginItem[]
+  externalApps: OrbExternalApp[]
+  coreShortcuts: {
+    main?: string
+    widget?: string
+  }
+  platform: NodeJS.Platform
   status: FloatingOrbStatus
 }
 
@@ -37,6 +65,8 @@ export interface FloatingOrbPrefs {
   size: number
   x?: number
   y?: number
+  menuWidth?: number
+  menuHeight?: number
 }
 
 export interface FloatingOrbStatus {
@@ -205,8 +235,38 @@ export function snapOrbAfterDrag(
 export const ORB_MENU_PADDING = 8
 /** Visible square card edge length for the right-click plugin launcher popup. */
 export const ORB_MENU_CARD_SIZE = 380
+export const ORB_MENU_MIN_CARD_WIDTH = 280
+export const ORB_MENU_MIN_CARD_HEIGHT = 260
+export const ORB_MENU_MAX_CARD_WIDTH = 720
+export const ORB_MENU_MAX_CARD_HEIGHT = 680
 export const ORB_MENU_WIDTH = ORB_MENU_CARD_SIZE + ORB_MENU_PADDING * 2
 export const ORB_MENU_HEIGHT = ORB_MENU_CARD_SIZE + ORB_MENU_PADDING * 2
+
+export function clampOrbMenuCardSize(
+  rawWidth?: number,
+  rawHeight?: number
+): { width: number; height: number } {
+  const w =
+    typeof rawWidth === 'number' && Number.isFinite(rawWidth)
+      ? Math.round(clamp(rawWidth, ORB_MENU_MIN_CARD_WIDTH, ORB_MENU_MAX_CARD_WIDTH))
+      : ORB_MENU_CARD_SIZE
+  const h =
+    typeof rawHeight === 'number' && Number.isFinite(rawHeight)
+      ? Math.round(clamp(rawHeight, ORB_MENU_MIN_CARD_HEIGHT, ORB_MENU_MAX_CARD_HEIGHT))
+      : ORB_MENU_CARD_SIZE
+  return { width: w, height: h }
+}
+
+export function getOrbMenuWindowSize(
+  cardWidth?: number,
+  cardHeight?: number
+): { width: number; height: number } {
+  const card = clampOrbMenuCardSize(cardWidth, cardHeight)
+  return {
+    width: card.width + ORB_MENU_PADDING * 2,
+    height: card.height + ORB_MENU_PADDING * 2
+  }
+}
 
 /**
  * Positions the square right-click plugin launcher popup neatly beside the floating orb

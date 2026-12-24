@@ -262,6 +262,7 @@ export class GlobalShortcutManager {
   >()
   private readonly lastTriggerAt = new Map<GlobalShortcutId, number>()
   private layoutDefinitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+  private externalAppDefinitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
   private pluginDefinitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
   private disabledBuiltinShortcuts = new Set<GlobalShortcutId>()
   private pluginCatalogKey = ''
@@ -388,13 +389,81 @@ export class GlobalShortcutManager {
     }
   }
 
+  // External system apps launched from the floating orb share conflict checks,
+  // pause-for-recording, and native macOS CGEventTap priority without polluting global-shortcuts.json.
+  setExternalAppBindings(
+    apps: ReadonlyArray<{ id: string; name: string; shortcut?: string }>,
+    options?: { strict?: boolean }
+  ): void {
+    const prepared = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+    const keys = new Set<string>()
+    for (const def of this.configuredDefinitions()) {
+      if (this.externalAppDefinitions.has(def.id)) continue
+      const item = this.items.get(def.id)
+      if (item?.enabled) keys.add(acceleratorKeyForPlatform(item.accelerator, this.platform))
+    }
+    for (const appItem of apps) {
+      const raw = appItem.shortcut?.trim()
+      if (!raw) continue
+      const id = `plugin:sysapp.${appItem.id}` as GlobalShortcutId
+      let accelerator: string
+      try {
+        accelerator = normalizeGlobalAccelerator(raw)
+      } catch (err) {
+        if (options?.strict) throw err
+        continue
+      }
+      const key = acceleratorKeyForPlatform(accelerator, this.platform)
+      if (keys.has(key)) {
+        if (options?.strict) throw new Error(`快捷键冲突：${accelerator}`)
+        continue
+      }
+      keys.add(key)
+      prepared.set(id, {
+        id,
+        label: `应用 · ${appItem.name}`,
+        description: '快捷工作台系统应用',
+        defaultKey: '',
+        defaultAccelerator: accelerator
+      })
+    }
+    if (!prepared.size && !this.externalAppDefinitions.size) return
+    const previous = this.externalAppDefinitions
+    const replace = (next: Map<GlobalShortcutId, GlobalShortcutDefinition>) => {
+      for (const id of this.externalAppDefinitions.keys()) {
+        this.items.delete(id)
+        this.lastTriggerAt.delete(id)
+      }
+      this.externalAppDefinitions = next
+      for (const [id, def] of next) {
+        this.items.set(id, { enabled: true, accelerator: def.defaultAccelerator })
+      }
+      this.syncRegistrations()
+    }
+    replace(prepared)
+    if (options?.strict && !this.isPaused()) {
+      const blocked = [...prepared.keys()].find((id) => !this.statusMap.get(id)?.registered)
+      if (blocked) {
+        const failed = prepared.get(blocked)
+        replace(previous)
+        throw new Error(`系统无法注册 ${failed?.defaultAccelerator ?? ''}，可能已被其他软件占用`)
+      }
+    }
+  }
+
   private getDefinition(id: GlobalShortcutId): GlobalShortcutDefinition | undefined {
-    return DEFINITION_MAP.get(id) ?? this.pluginDefinitions.get(id) ?? this.layoutDefinitions.get(id)
+    return (
+      DEFINITION_MAP.get(id) ??
+      this.pluginDefinitions.get(id) ??
+      this.layoutDefinitions.get(id) ??
+      this.externalAppDefinitions.get(id)
+    )
   }
 
   private *configuredDefinitions(): IterableIterator<GlobalShortcutDefinition> {
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) if (!this.disabledBuiltinShortcuts.has(def.id)) yield def
     yield* this.layoutDefinitions.values()
+    yield* this.externalAppDefinitions.values()
     for (const def of this.pluginDefinitions.values()) {
       if (this.items.has(def.id)) yield def
     }
@@ -409,7 +478,7 @@ export class GlobalShortcutManager {
         items: {}
       }
       for (const [id, item] of this.items.entries()) {
-        if (this.layoutDefinitions.has(id)) continue
+        if (this.layoutDefinitions.has(id) || this.externalAppDefinitions.has(id)) continue
         payload.items[id] = { accelerator: item.accelerator, enabled: item.enabled }
       }
       const tmp = `${this.filePath}.tmp`
@@ -694,7 +763,8 @@ export class GlobalShortcutManager {
   }
 
   updateItem(id: GlobalShortcutId, patch: GlobalShortcutUpdatePatch): GlobalShortcutsState {
-    if(this.layoutDefinitions.has(id))throw new Error('请在窗口管理面板修改分屏快捷键')
+    if (this.layoutDefinitions.has(id)) throw new Error('请在窗口管理面板修改分屏快捷键')
+    if (this.externalAppDefinitions.has(id)) throw new Error('请在快捷工作台设置中修改应用快捷键')
     if (!this.getDefinition(id)) {
       throw new Error(`未知全局快捷键项：${id}`)
     }

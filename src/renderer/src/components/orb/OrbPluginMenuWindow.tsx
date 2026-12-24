@@ -1,66 +1,213 @@
 /**
- * 悬浮球左键正方形快捷面板：
- * 列表最前放置「笔记主软件」与「待办提醒」两个核心入口（带到期角标），
- * 紧随其后展示全部已启用插件（置顶优先），支持快速搜索、方向键选择与滚轮浏览；
- * 底部保留新建待办、截图、专注与悬浮球常用开关，右键仍保留完整原生菜单。
+ * 悬浮球左键快捷工作台面板：
+ * - 列表最前固定「笔记软件」与「待办提醒」（带到期角标），其后为已启用插件（置顶优先）与已添加的系统应用
+ * - 拖动与鼠标移动绝不触发自动滚动，保持丝滑稳定；支持插件与系统应用各自组内拖动排序
+ * - 顶部设置入口可加载/管理本机系统应用并为任意应用绑定全局快捷键；右键任意图标可快捷打开、置顶、移除或设置快捷键
+ * - 8 方向自由缩放并记忆尺寸（双击右下角恢复默认正方形 380×380）
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AppWindow,
+  ArrowLeft,
   Bell,
   BookOpen,
   Camera,
   EyeOff,
+  Keyboard,
   ListPlus,
   Magnet,
   Pause,
   Pin,
+  PinOff,
+  Play,
   Puzzle,
-  Timer
+  Settings,
+  Timer,
+  Trash2
 } from 'lucide-react'
 import owlOrbUrl from '../../assets/owl-orb.png'
-import type { FloatingOrbStatus, OrbMenuAction, OrbMenuPluginItem } from '@shared/floatingOrb'
+import type {
+  FloatingOrbStatus,
+  OrbExternalApp,
+  OrbMenuAction,
+  OrbMenuData,
+  OrbMenuPluginItem,
+  OrbMenuResizeEdge
+} from '@shared/floatingOrb'
+import type { PluginMove } from '@shared/types'
 import { PluginIcon } from '../PluginIcon'
-import { CloseButton, IconButton, SearchField } from '../../ui'
+import { CloseButton, IconButton, Kbd, SearchField } from '../../ui'
+import { OrbMenuSettingsView } from './OrbMenuSettingsView'
+import { OrbShortcutModal, type OrbShortcutModalTarget } from './OrbShortcutModal'
 
-const GRID_COLUMNS = 5
+const DRAG_THRESHOLD_PX = 6
 
 type CoreGridItem = {
   kind: 'core'
   key: 'core:main' | 'core:reminders'
+  id: 'main' | 'widget'
   name: string
   description: string
   action: 'main' | 'widget'
   keywords: string[]
   badgeCount?: number
+  shortcut?: string
 }
 
 type PluginGridItem = {
   kind: 'plugin'
   key: string
   plugin: OrbMenuPluginItem
+  groupIndex: number
 }
 
-type GridItem = CoreGridItem | PluginGridItem
+type ExternalGridItem = {
+  kind: 'external'
+  key: string
+  app: OrbExternalApp
+  groupIndex: number
+}
+
+type GridItem = CoreGridItem | PluginGridItem | ExternalGridItem
+
+type DragGroup = 'plugin-pinned' | 'plugin-unpinned' | 'external'
+
+type DragState = {
+  group: DragGroup
+  id: string
+  name: string
+  groupIndex: number
+  plugin?: OrbMenuPluginItem
+  app?: OrbExternalApp
+  startX: number
+  startY: number
+  pointerId: number
+  active: boolean
+  offsetX: number
+  offsetY: number
+  width: number
+  height: number
+  dropTargetId: string | null
+  dropPosition: 'before' | 'after' | null
+}
+
+type CachedTileRect = {
+  group: DragGroup
+  id: string
+  groupIndex: number
+  rect: DOMRect
+}
+
+type ContextMenuState = {
+  x: number
+  y: number
+  item: GridItem
+}
+
+function reorderByMove<T extends { id: string }>(list: T[], move: PluginMove): T[] {
+  const from = list.findIndex((item) => item.id === move.id)
+  const target = list.findIndex((item) => item.id === move.targetId)
+  if (from < 0 || target < 0 || from === target) return list
+  const insertion = target + (move.position === 'after' ? 1 : 0) - (from < target ? 1 : 0)
+  if (insertion === from) return list
+  const next = list.slice()
+  const [moved] = next.splice(from, 1)
+  next.splice(insertion, 0, moved)
+  return next
+}
 
 export function OrbPluginMenuWindow() {
   const [plugins, setPlugins] = useState<OrbMenuPluginItem[]>([])
+  const [externalApps, setExternalApps] = useState<OrbExternalApp[]>([])
+  const [coreShortcuts, setCoreShortcuts] = useState<{ main?: string; widget?: string }>({})
+  const [platform, setPlatform] = useState<string>('darwin')
   const [status, setStatus] = useState<FloatingOrbStatus | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [view, setView] = useState<'grid' | 'settings'>('grid')
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [kbNavActive, setKbNavActive] = useState(false)
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
+  const [columnCount, setColumnCount] = useState(5)
+  const [resizing, setResizing] = useState(false)
+  const [appIcons, setAppIcons] = useState<Record<string, string>>({})
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  const [shortcutTarget, setShortcutTarget] = useState<OrbShortcutModalTarget | null>(null)
+  const [dragUI, setDragUI] = useState<{
+    name: string
+    plugin?: OrbMenuPluginItem
+    app?: OrbExternalApp
+    x: number
+    y: number
+    width: number
+    height: number
+    dropTargetId: string | null
+    dropPosition: 'before' | 'after' | null
+  } | null>(null)
 
+  const cardRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const gridRef = useRef<HTMLDivElement>(null)
   const tileRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const dragRef = useRef<DragState | null>(null)
+  const cachedRectsRef = useRef<CachedTileRect[]>([])
+  const ghostRef = useRef<HTMLDivElement | null>(null)
+  const suppressClickRef = useRef(false)
+  const scrollOnActiveRef = useRef(false)
+  const resizingRef = useRef(false)
+  const requestedIconsRef = useRef<Set<string>>(new Set())
+  const pluginsRef = useRef<OrbMenuPluginItem[]>([])
+  const externalAppsRef = useRef<OrbExternalApp[]>([])
+  const shortcutTargetRef = useRef<OrbShortcutModalTarget | null>(null)
+  pluginsRef.current = plugins
+  externalAppsRef.current = externalApps
+  shortcutTargetRef.current = shortcutTarget
+
+  const isMac = platform === 'darwin'
+
+  const requestAppIcon = useCallback((appPath: string) => {
+    if (!appPath || requestedIconsRef.current.has(appPath)) return
+    requestedIconsRef.current.add(appPath)
+    void window.api
+      .orbGetAppIcon(appPath)
+      .then((dataUrl) => {
+        if (!dataUrl) return
+        setAppIcons((prev) => (prev[appPath] === dataUrl ? prev : { ...prev, [appPath]: dataUrl }))
+      })
+      .catch(() => {
+        requestedIconsRef.current.delete(appPath)
+      })
+  }, [])
 
   const applySnapshot = useCallback(
-    (data: { plugins: OrbMenuPluginItem[]; status: FloatingOrbStatus }, resetView: boolean) => {
+    (data: OrbMenuData, resetView: boolean) => {
       setPlugins(data.plugins)
+      setExternalApps(data.externalApps ?? [])
+      setCoreShortcuts(data.coreShortcuts ?? {})
+      if (data.platform) setPlatform(data.platform)
       setStatus(data.status)
       setLoaded(true)
+      const iconUpdates: Record<string, string> = {}
+      let hasIconUpdate = false
+      for (const app of data.externalApps ?? []) {
+        if (app.iconDataUrl) {
+          iconUpdates[app.path] = app.iconDataUrl
+          requestedIconsRef.current.add(app.path)
+          hasIconUpdate = true
+        }
+      }
+      if (hasIconUpdate) {
+        setAppIcons((prev) => ({ ...prev, ...iconUpdates }))
+      }
       if (resetView) {
+        setView('grid')
         setQuery('')
         setActiveIndex(0)
+        setKbNavActive(false)
+        setHoveredKey(null)
+        setContextMenu(null)
+        setShortcutTarget(null)
         if (listRef.current) listRef.current.scrollTop = 0
         window.requestAnimationFrame(() => searchRef.current?.focus())
       }
@@ -86,7 +233,9 @@ export function OrbPluginMenuWindow() {
       applySnapshot(data, true)
     })
     const onFocus = () => {
-      searchRef.current?.focus()
+      if (!shortcutTargetRef.current) {
+        searchRef.current?.focus()
+      }
     }
     window.addEventListener('focus', onFocus)
     const raf = window.requestAnimationFrame(() => searchRef.current?.focus())
@@ -97,6 +246,29 @@ export function OrbPluginMenuWindow() {
       unsubData()
     }
   }, [applySnapshot, refreshData])
+
+  // Lazily populate missing icons for added system apps without blocking popup reveal.
+  useEffect(() => {
+    for (const app of externalApps) {
+      if (!appIcons[app.path]) requestAppIcon(app.path)
+    }
+  }, [appIcons, externalApps, requestAppIcon])
+
+  // Track visual column count for accurate ArrowUp / ArrowDown navigation across window resizes.
+  useEffect(() => {
+    const gridEl = gridRef.current
+    if (!gridEl || view !== 'grid') return
+    const measureColumns = () => {
+      const cols = window.getComputedStyle(gridEl).gridTemplateColumns
+      if (!cols || cols === 'none') return
+      const count = cols.trim().split(/\s+/).length
+      if (count > 0) setColumnCount(count)
+    }
+    measureColumns()
+    const observer = new ResizeObserver(measureColumns)
+    observer.observe(gridEl)
+    return () => observer.disconnect()
+  }, [loaded, view])
 
   const dueCount = status?.dueCount ?? 0
   const pendingCount = status?.pendingCount ?? 0
@@ -112,57 +284,64 @@ export function OrbPluginMenuWindow() {
       {
         kind: 'core',
         key: 'core:main',
-        name: '笔记主软件',
+        id: 'main',
+        name: '笔记软件',
         description: '打开 MarkVault 主窗口',
         action: 'main',
-        keywords: ['笔记', '主软件', '主窗口', 'note', 'main', 'markvault']
+        keywords: ['笔记', '主软件', '主窗口', 'note', 'main', 'markvault'],
+        shortcut: coreShortcuts.main
       },
       {
         kind: 'core',
         key: 'core:reminders',
+        id: 'widget',
         name: '待办提醒',
         description: reminderDesc,
         action: 'widget',
         keywords: ['提醒', '待办', '闹钟', '小工具', 'todo', 'reminder', 'widget'],
-        badgeCount: dueCount
+        badgeCount: dueCount,
+        shortcut: coreShortcuts.widget
       }
     ]
-  }, [dueCount, pendingCount])
+  }, [coreShortcuts.main, coreShortcuts.widget, dueCount, pendingCount])
 
   const gridItems = useMemo<GridItem[]>(() => {
     const trimmed = query.trim().toLowerCase()
-    const matchedCores: GridItem[] = coreEntries
-      .filter((entry) => {
-        if (!trimmed) return true
-        return (
-          entry.name.toLowerCase().includes(trimmed) ||
-          entry.description.toLowerCase().includes(trimmed) ||
-          entry.keywords.some((kw) => kw.includes(trimmed))
-        )
-      })
-      .map((entry) => entry)
-    const matchedPlugins: GridItem[] = plugins
-      .filter((item) => {
-        if (!trimmed) return true
-        return (
-          item.name.toLowerCase().includes(trimmed) ||
-          item.fullName.toLowerCase().includes(trimmed) ||
-          item.description.toLowerCase().includes(trimmed) ||
-          item.category.toLowerCase().includes(trimmed) ||
-          item.id.toLowerCase().includes(trimmed)
-        )
-      })
-      .map((plugin) => ({ kind: 'plugin', key: plugin.id, plugin }))
-    return [...matchedCores, ...matchedPlugins]
-  }, [coreEntries, plugins, query])
+    const matchedCores: GridItem[] = coreEntries.filter((entry) => {
+      if (!trimmed) return true
+      return (
+        entry.name.toLowerCase().includes(trimmed) ||
+        entry.description.toLowerCase().includes(trimmed) ||
+        entry.keywords.some((kw) => kw.includes(trimmed))
+      )
+    })
+    const matchedPlugins: GridItem[] = []
+    plugins.forEach((plugin, groupIndex) => {
+      if (
+        !trimmed ||
+        plugin.name.toLowerCase().includes(trimmed) ||
+        plugin.fullName.toLowerCase().includes(trimmed) ||
+        plugin.description.toLowerCase().includes(trimmed) ||
+        plugin.category.toLowerCase().includes(trimmed) ||
+        plugin.id.toLowerCase().includes(trimmed)
+      ) {
+        matchedPlugins.push({ kind: 'plugin', key: `plugin:${plugin.id}`, plugin, groupIndex })
+      }
+    })
+    const matchedApps: GridItem[] = []
+    externalApps.forEach((app, groupIndex) => {
+      if (!trimmed || app.name.toLowerCase().includes(trimmed)) {
+        matchedApps.push({ kind: 'external', key: `app:${app.id}`, app, groupIndex })
+      }
+    })
+    return [...matchedCores, ...matchedPlugins, ...matchedApps]
+  }, [coreEntries, externalApps, plugins, query])
 
-  const matchedPluginCount = useMemo(
-    () => gridItems.filter((item) => item.kind === 'plugin').length,
-    [gridItems]
-  )
+  const canDragReorder = view === 'grid' && query.trim().length === 0
 
   useEffect(() => {
     setActiveIndex(0)
+    if (query.trim().length > 0) setKbNavActive(true)
   }, [query])
 
   useEffect(() => {
@@ -171,16 +350,15 @@ export function OrbPluginMenuWindow() {
     }
   }, [activeIndex, gridItems.length])
 
+  // Only scroll tile into view on explicit keyboard navigation — NEVER on mouse hover or drag.
   useEffect(() => {
+    if (!scrollOnActiveRef.current) return
+    scrollOnActiveRef.current = false
     const el = tileRefs.current[activeIndex]
     if (el) {
       el.scrollIntoView({ block: 'nearest' })
     }
   }, [activeIndex])
-
-  const handleLaunch = useCallback((pluginId: string) => {
-    void window.api.orbLaunchPlugin(pluginId)
-  }, [])
 
   const handleAction = useCallback((action: OrbMenuAction) => {
     void window.api.orbMenuAction(action)
@@ -188,22 +366,101 @@ export function OrbPluginMenuWindow() {
 
   const handleActivateItem = useCallback(
     (item: GridItem) => {
+      setContextMenu(null)
       if (item.kind === 'core') {
         handleAction(item.action)
+      } else if (item.kind === 'plugin') {
+        void window.api.orbLaunchPlugin(item.plugin.id)
       } else {
-        handleLaunch(item.plugin.id)
+        void window.api.orbLaunchExternalApp(item.app.id)
       }
     },
-    [handleAction, handleLaunch]
+    [handleAction]
   )
 
   const handleClose = useCallback(() => {
     void window.api.closeOrbMenu()
   }, [])
 
+  const snapshotTileRects = useCallback(() => {
+    const gridEl = gridRef.current
+    if (!gridEl) return
+    const nodes = gridEl.querySelectorAll<HTMLButtonElement>('[data-drag-group]')
+    const list: CachedTileRect[] = []
+    nodes.forEach((node) => {
+      const group = node.dataset.dragGroup as DragGroup | undefined
+      const id = node.dataset.dragId
+      const idx = Number(node.dataset.dragIndex)
+      if (!group || !id || !Number.isFinite(idx)) return
+      list.push({ group, id, groupIndex: idx, rect: node.getBoundingClientRect() })
+    })
+    cachedRectsRef.current = list
+  }, [])
+
+  const finishTileDrag = useCallback((commit: boolean) => {
+    const st = dragRef.current
+    dragRef.current = null
+    cachedRectsRef.current = []
+    setDragUI(null)
+    if (!st || !st.active) return
+
+    suppressClickRef.current = true
+    window.setTimeout(() => {
+      suppressClickRef.current = false
+    }, 0)
+
+    if (!commit || !st.dropTargetId || !st.dropPosition) return
+    const move: PluginMove = {
+      id: st.id,
+      targetId: st.dropTargetId,
+      position: st.dropPosition
+    }
+    if (st.group === 'external') {
+      const prev = externalAppsRef.current
+      const optimistic = reorderByMove(prev, move)
+      if (optimistic === prev) return
+      setExternalApps(optimistic)
+      void window.api
+        .orbMoveExternalApp(move)
+        .then((fresh) => applySnapshot(fresh, false))
+        .catch(() => setExternalApps(prev))
+      return
+    }
+    const prev = pluginsRef.current
+    const optimistic = reorderByMove(prev, move)
+    if (optimistic === prev) return
+    setPlugins(optimistic)
+    void window.api
+      .orbMovePlugin(move)
+      .then((fresh) => applySnapshot(fresh, false))
+      .catch(() => setPlugins(prev))
+  }, [applySnapshot])
+
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return
+      if (event.isComposing || shortcutTarget) return
+      if (dragRef.current?.active) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          finishTileDrag(false)
+        }
+        return
+      }
+      if (contextMenu) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          setContextMenu(null)
+        }
+        return
+      }
+      if (view === 'settings') {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault()
+          setView('grid')
+        }
+        return
+      }
       if (event.key === 'Escape') {
         if (event.defaultPrevented || query.length > 0) return
         event.preventDefault()
@@ -223,50 +480,330 @@ export function OrbPluginMenuWindow() {
       }
       if (event.key === 'ArrowRight') {
         event.preventDefault()
+        setKbNavActive(true)
+        scrollOnActiveRef.current = true
         setActiveIndex((prev) => Math.min(gridItems.length - 1, prev + 1))
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault()
+        setKbNavActive(true)
+        scrollOnActiveRef.current = true
         setActiveIndex((prev) => Math.max(0, prev - 1))
       } else if (event.key === 'ArrowDown') {
         event.preventDefault()
-        setActiveIndex((prev) => Math.min(gridItems.length - 1, prev + GRID_COLUMNS))
+        setKbNavActive(true)
+        scrollOnActiveRef.current = true
+        setActiveIndex((prev) => Math.min(gridItems.length - 1, prev + columnCount))
       } else if (event.key === 'ArrowUp') {
         event.preventDefault()
-        setActiveIndex((prev) => Math.max(0, prev - GRID_COLUMNS))
+        setKbNavActive(true)
+        scrollOnActiveRef.current = true
+        setActiveIndex((prev) => Math.max(0, prev - columnCount))
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeIndex, gridItems, handleActivateItem, handleClose, query.length])
+  }, [
+    activeIndex,
+    columnCount,
+    contextMenu,
+    finishTileDrag,
+    gridItems,
+    handleActivateItem,
+    handleClose,
+    query.length,
+    shortcutTarget,
+    view
+  ])
+
+  // Pointer-based drag-and-drop without auto-scrolling (silky 60/120fps GPU ghost).
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      const st = dragRef.current
+      if (!st || st.pointerId !== event.pointerId) return
+      if (event.buttons === 0) {
+        finishTileDrag(false)
+        return
+      }
+      const dist = Math.hypot(event.clientX - st.startX, event.clientY - st.startY)
+      if (!st.active) {
+        if (dist < DRAG_THRESHOLD_PX) return
+        st.active = true
+        setContextMenu(null)
+        snapshotTileRects()
+        setDragUI({
+          name: st.name,
+          plugin: st.plugin,
+          app: st.app,
+          x: event.clientX - st.offsetX,
+          y: event.clientY - st.offsetY,
+          width: st.width,
+          height: st.height,
+          dropTargetId: null,
+          dropPosition: null
+        })
+      }
+
+      if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${Math.round(event.clientX - st.offsetX)}px, ${Math.round(event.clientY - st.offsetY)}px, 0) scale(1.05)`
+      }
+
+      let hit: CachedTileRect | null = null
+      for (const item of cachedRectsRef.current) {
+        if (item.group !== st.group || item.id === st.id) continue
+        const r = item.rect
+        if (
+          event.clientX >= r.left &&
+          event.clientX <= r.right &&
+          event.clientY >= r.top &&
+          event.clientY <= r.bottom
+        ) {
+          hit = item
+          break
+        }
+      }
+
+      const nextTargetId = hit ? hit.id : null
+      const nextPos: 'before' | 'after' | null = hit
+        ? event.clientX >= hit.rect.left + hit.rect.width / 2
+          ? 'after'
+          : 'before'
+        : null
+
+      let effectiveTarget = nextTargetId
+      let effectivePos = nextPos
+      if (hit && nextPos) {
+        const from = st.groupIndex
+        const target = hit.groupIndex
+        const insertion = target + (nextPos === 'after' ? 1 : 0) - (from < target ? 1 : 0)
+        if (insertion === from) {
+          effectiveTarget = null
+          effectivePos = null
+        }
+      }
+
+      if (effectiveTarget !== st.dropTargetId || effectivePos !== st.dropPosition) {
+        st.dropTargetId = effectiveTarget
+        st.dropPosition = effectivePos
+        setDragUI((prev) =>
+          prev
+            ? {
+                ...prev,
+                x: event.clientX - st.offsetX,
+                y: event.clientY - st.offsetY,
+                dropTargetId: effectiveTarget,
+                dropPosition: effectivePos
+              }
+            : null
+        )
+      }
+    }
+
+    const onPointerUp = (event: PointerEvent) => {
+      const st = dragRef.current
+      if (!st || st.pointerId !== event.pointerId) return
+      finishTileDrag(true)
+    }
+
+    const onCancelOrBlur = () => {
+      if (dragRef.current) finishTileDrag(false)
+    }
+
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onCancelOrBlur)
+    window.addEventListener('blur', onCancelOrBlur)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onCancelOrBlur)
+      window.removeEventListener('blur', onCancelOrBlur)
+    }
+  }, [finishTileDrag, snapshotTileRects])
+
+  // Main-process driven window resize lifecycle
+  const stopResize = useCallback(() => {
+    if (!resizingRef.current) return
+    resizingRef.current = false
+    setResizing(false)
+    void window.api.orbMenuResizeEnd()
+  }, [])
+
+  useEffect(() => {
+    const onResizeRelease = () => stopResize()
+    window.addEventListener('pointerup', onResizeRelease)
+    window.addEventListener('pointercancel', onResizeRelease)
+    window.addEventListener('mouseup', onResizeRelease)
+    window.addEventListener('blur', onResizeRelease)
+    return () => {
+      window.removeEventListener('pointerup', onResizeRelease)
+      window.removeEventListener('pointercancel', onResizeRelease)
+      window.removeEventListener('mouseup', onResizeRelease)
+      window.removeEventListener('blur', onResizeRelease)
+    }
+  }, [stopResize])
+
+  const beginResize = useCallback(
+    (edge: OrbMenuResizeEdge) => (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      setContextMenu(null)
+      resizingRef.current = true
+      setResizing(true)
+      void window.api.orbMenuResizeStart(edge)
+    },
+    []
+  )
+
+  const handleTilePointerDown = useCallback(
+    (entry: PluginGridItem | ExternalGridItem) =>
+      (event: React.PointerEvent<HTMLButtonElement>) => {
+        if (!canDragReorder || event.button !== 0) return
+        if (entry.kind === 'plugin' && plugins.length < 2) return
+        if (entry.kind === 'external' && externalApps.length < 2) return
+        const rect = event.currentTarget.getBoundingClientRect()
+        const group: DragGroup =
+          entry.kind === 'external'
+            ? 'external'
+            : entry.plugin.pinned
+              ? 'plugin-pinned'
+              : 'plugin-unpinned'
+        dragRef.current = {
+          group,
+          id: entry.kind === 'plugin' ? entry.plugin.id : entry.app.id,
+          name: entry.kind === 'plugin' ? entry.plugin.name : entry.app.name,
+          groupIndex: entry.groupIndex,
+          plugin: entry.kind === 'plugin' ? entry.plugin : undefined,
+          app: entry.kind === 'external' ? entry.app : undefined,
+          startX: event.clientX,
+          startY: event.clientY,
+          pointerId: event.pointerId,
+          active: false,
+          offsetX: event.clientX - rect.left,
+          offsetY: event.clientY - rect.top,
+          width: rect.width,
+          height: rect.height,
+          dropTargetId: null,
+          dropPosition: null
+        }
+      },
+    [canDragReorder, externalApps.length, plugins.length]
+  )
+
+  const openTileContextMenu = useCallback(
+    (item: GridItem) => (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const cardRect = cardRef.current?.getBoundingClientRect()
+      if (!cardRect) return
+      const menuWidth = 148
+      const menuHeight = item.kind === 'core' ? 76 : 112
+      const rawX = event.clientX - cardRect.left
+      const rawY = event.clientY - cardRect.top
+      const x = Math.max(6, Math.min(rawX, cardRect.width - menuWidth - 6))
+      const y = Math.max(6, Math.min(rawY, cardRect.height - menuHeight - 6))
+      setContextMenu({ x, y, item })
+    },
+    []
+  )
+
+  const openShortcutForItem = useCallback((item: GridItem) => {
+    setContextMenu(null)
+    if (item.kind === 'core') {
+      setShortcutTarget({
+        kind: 'core',
+        id: item.id,
+        label: item.name,
+        currentShortcut: item.shortcut
+      })
+    } else if (item.kind === 'plugin') {
+      setShortcutTarget({
+        kind: 'plugin',
+        id: item.plugin.id,
+        label: item.plugin.name,
+        currentShortcut: item.plugin.shortcut
+      })
+    } else {
+      setShortcutTarget({
+        kind: 'external',
+        id: item.app.id,
+        label: item.app.name,
+        currentShortcut: item.app.shortcut
+      })
+    }
+  }, [])
 
   const focusRunning = Boolean(status?.focusActive && !status?.focusPaused)
+  const isBusy = Boolean(dragUI || resizing)
+  const countLabel =
+    externalApps.length > 0
+      ? `${plugins.length} 插件 · ${externalApps.length} 应用`
+      : `${plugins.length} 插件`
 
   return (
     <div
-      className="h-full w-full p-2 bg-transparent select-none overflow-hidden"
+      className="relative h-full w-full p-2 bg-transparent select-none overflow-hidden"
       onContextMenu={(event) => event.preventDefault()}
     >
-      <div className="mv-orb-menu-card h-full w-full rounded-xl border border-separator-strong/90 bg-elevated/95 flex flex-col overflow-hidden">
+      <div
+        ref={cardRef}
+        data-busy={isBusy ? 'true' : undefined}
+        onClick={() => {
+          if (contextMenu) setContextMenu(null)
+        }}
+        className="mv-orb-menu-card relative h-full w-full rounded-xl border border-separator-strong/90 bg-elevated/95 flex flex-col overflow-hidden"
+      >
         {/* Header */}
         <header className="h-[34px] px-2.5 flex items-center justify-between gap-2 border-b border-separator/80 bg-chrome/70 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <img
-              src={owlOrbUrl}
-              alt=""
-              draggable={false}
-              className="w-4 h-4 rounded-full object-cover border border-separator shrink-0"
-            />
-            <span className="text-footnote font-semibold text-primary truncate">快捷工作台</span>
-            <span
-              title={`已启用 ${matchedPluginCount} 个插件`}
-              className="text-micro font-medium text-tertiary bg-subtle px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
-            >
-              {matchedPluginCount} 插件
-            </span>
+            {view === 'settings' ? (
+              <>
+                <IconButton
+                  size="xs"
+                  nativeTooltip
+                  label="返回快捷工作台"
+                  onClick={() => setView('grid')}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <span className="text-footnote font-semibold text-primary truncate">
+                  快捷面板设置
+                </span>
+              </>
+            ) : (
+              <>
+                <img
+                  src={owlOrbUrl}
+                  alt=""
+                  draggable={false}
+                  className="w-4 h-4 rounded-full object-cover border border-separator shrink-0"
+                />
+                <span className="text-footnote font-semibold text-primary truncate">快捷工作台</span>
+                <span
+                  title="拖动图标可调整顺序 · 右键图标可设置快捷键 · 拖动边缘可调整窗口大小"
+                  className="text-micro font-medium text-tertiary bg-subtle px-1.5 py-0.5 rounded-full tabular-nums shrink-0"
+                >
+                  {countLabel}
+                </span>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-0.5 shrink-0">
             <IconButton
               size="xs"
+              nativeTooltip
+              active={view === 'settings'}
+              label={view === 'settings' ? '返回工作台' : '设置与系统应用'}
+              onClick={() => {
+                setContextMenu(null)
+                setView((prev) => (prev === 'settings' ? 'grid' : 'settings'))
+              }}
+            >
+              <Settings className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton
+              size="xs"
+              nativeTooltip
               label="插件中心"
               onClick={() => handleAction('plugin-center')}
             >
@@ -276,223 +813,531 @@ export function OrbPluginMenuWindow() {
           </div>
         </header>
 
-        {/* Search */}
-        <div className="px-2.5 pt-1.5 pb-1 shrink-0">
-          <SearchField
-            ref={searchRef}
-            controlSize="sm"
-            value={query}
-            onValueChange={setQuery}
-            placeholder="搜索笔记、提醒或插件，回车打开…"
-            aria-label="搜索快捷入口或插件"
-            className="h-7 text-caption"
+        {view === 'settings' ? (
+          <OrbMenuSettingsView
+            externalApps={externalApps}
+            appIcons={appIcons}
+            isMac={isMac}
+            onRequestIcon={requestAppIcon}
+            onDataUpdated={(fresh) => applySnapshot(fresh, false)}
+            onOpenShortcut={setShortcutTarget}
           />
-        </div>
+        ) : (
+          <>
+            {/* Search */}
+            <div className="px-2.5 pt-1.5 pb-1 shrink-0">
+              <SearchField
+                ref={searchRef}
+                controlSize="sm"
+                value={query}
+                onValueChange={setQuery}
+                placeholder="搜索笔记、提醒、插件或应用…"
+                aria-label="搜索快捷入口、插件或系统应用"
+                className="h-7 text-caption"
+              />
+            </div>
 
-        {/* Scrollable Square Tile Grid */}
-        <div
-          ref={listRef}
-          className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 pt-1 pb-2"
-          role="listbox"
-          aria-label="快捷入口与已启用插件列表"
-        >
-          {!loaded ? (
-            <div className="h-full flex items-center justify-center text-caption text-tertiary">
-              正在加载…
-            </div>
-          ) : gridItems.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center gap-1.5 text-center px-4">
-              <Puzzle className="w-5 h-5 text-tertiary" strokeWidth={1.75} />
-              <span className="text-caption text-secondary">未找到匹配的入口或插件</span>
-            </div>
-          ) : (
-            <div className="grid grid-cols-5 gap-1.5">
-              {gridItems.map((entry, idx) => {
-                const isActive = idx === activeIndex
-                if (entry.kind === 'core') {
-                  const isReminders = entry.key === 'core:reminders'
-                  const badgeCount = entry.badgeCount ?? 0
-                  return (
-                    <button
-                      key={entry.key}
-                      ref={(node) => {
-                        tileRefs.current[idx] = node
-                      }}
-                      type="button"
-                      data-composite-row="true"
-                      role="option"
-                      aria-selected={isActive}
-                      title={`${entry.name}\n${entry.description}`}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => handleActivateItem(entry)}
-                      className={`group relative aspect-square w-full min-w-0 p-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
-                        isActive
-                          ? 'bg-accent-soft/60 border-accent/40'
-                          : 'bg-window/90 border-separator-strong/80 hover:bg-subtle/90 hover:border-separator-strong'
-                      }`}
-                    >
-                      {isReminders && badgeCount > 0 && (
-                        <span
-                          aria-label={`${badgeCount} 项提醒已到期`}
-                          className="absolute top-0.5 right-0.5 min-w-[14px] h-3.5 px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums"
+            {/* Scrollable Responsive Tile Grid */}
+            <div
+              ref={listRef}
+              onScroll={() => {
+                if (contextMenu) setContextMenu(null)
+              }}
+              className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 pt-1 pb-2"
+              role="listbox"
+              aria-label="快捷入口、插件与系统应用列表"
+            >
+              {!loaded ? (
+                <div className="h-full flex items-center justify-center text-caption text-tertiary">
+                  正在加载…
+                </div>
+              ) : gridItems.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center gap-1.5 text-center px-4">
+                  <Puzzle className="w-5 h-5 text-tertiary" strokeWidth={1.75} />
+                  <span className="text-caption text-secondary">未找到匹配的入口、插件或应用</span>
+                </div>
+              ) : (
+                <div ref={gridRef} className="mv-orb-menu-grid grid gap-1.5">
+                  {gridItems.map((entry, idx) => {
+                    const isActive =
+                      !dragUI &&
+                      ((kbNavActive && idx === activeIndex) || hoveredKey === entry.key)
+
+                    if (entry.kind === 'core') {
+                      const isReminders = entry.key === 'core:reminders'
+                      const badgeCount = entry.badgeCount ?? 0
+                      const tip = `${entry.name}\n${entry.description}${entry.shortcut ? `\n快捷键：${entry.shortcut}` : ''}\n右键可设置快捷键`
+                      return (
+                        <button
+                          key={entry.key}
+                          ref={(node) => {
+                            tileRefs.current[idx] = node
+                          }}
+                          type="button"
+                          data-composite-row="true"
+                          role="option"
+                          aria-selected={isActive}
+                          title={tip}
+                          onMouseEnter={() => {
+                            setHoveredKey(entry.key)
+                            setActiveIndex(idx)
+                          }}
+                          onMouseLeave={() => setHoveredKey(null)}
+                          onContextMenu={openTileContextMenu(entry)}
+                          onClick={() => handleActivateItem(entry)}
+                          className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                            isActive
+                              ? 'bg-accent-soft/60 border-accent/40'
+                              : 'bg-window/90 border-separator-strong/80 hover:bg-subtle/90 hover:border-separator-strong'
+                          }`}
                         >
-                          {badgeCount > 99 ? '99+' : badgeCount}
-                        </span>
-                      )}
-                      <span
-                        aria-hidden="true"
-                        className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
-                          isReminders
-                            ? badgeCount > 0
-                              ? 'bg-danger-soft text-danger border border-danger/20'
-                              : 'bg-warning-soft text-warning border border-warning/20'
-                            : 'bg-accent-soft text-accent border border-accent/20'
+                          {isReminders && badgeCount > 0 && (
+                            <span
+                              aria-label={`${badgeCount} 项提醒已到期`}
+                              className="absolute top-0.5 right-0.5 min-w-[14px] h-3.5 px-1 rounded-full bg-danger text-on-danger text-micro font-semibold leading-none flex items-center justify-center tabular-nums"
+                            >
+                              {badgeCount > 99 ? '99+' : badgeCount}
+                            </span>
+                          )}
+                          <span
+                            aria-hidden="true"
+                            className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105 ${
+                              isReminders
+                                ? badgeCount > 0
+                                  ? 'bg-danger-soft text-danger border border-danger/20'
+                                  : 'bg-warning-soft text-warning border border-warning/20'
+                                : 'bg-accent-soft text-accent border border-accent/20'
+                            }`}
+                          >
+                            {isReminders ? (
+                              <Bell className="w-3.5 h-3.5" strokeWidth={1.75} />
+                            ) : (
+                              <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                            )}
+                          </span>
+                          <span className="mv-orb-tile-label font-semibold text-primary line-clamp-2 w-full">
+                            {entry.name}
+                          </span>
+                        </button>
+                      )
+                    }
+
+                    if (entry.kind === 'external') {
+                      const item = entry.app
+                      const icon = appIcons[item.path]
+                      const isDraggingThis =
+                        dragUI?.app?.id === item.id
+                      const isDropBefore =
+                        Boolean(dragUI?.app) &&
+                        dragUI?.dropTargetId === item.id &&
+                        dragUI.dropPosition === 'before'
+                      const isDropAfter =
+                        Boolean(dragUI?.app) &&
+                        dragUI?.dropTargetId === item.id &&
+                        dragUI.dropPosition === 'after'
+                      const tip = `${item.name}（系统应用）${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n右键可设置快捷键或移除`
+                      return (
+                        <button
+                          key={entry.key}
+                          ref={(node) => {
+                            tileRefs.current[idx] = node
+                          }}
+                          type="button"
+                          data-composite-row="true"
+                          data-drag-group="external"
+                          data-drag-id={item.id}
+                          data-drag-index={entry.groupIndex}
+                          role="option"
+                          aria-selected={isActive}
+                          title={tip}
+                          onMouseEnter={() => {
+                            if (!dragUI) {
+                              setHoveredKey(entry.key)
+                              setActiveIndex(idx)
+                            }
+                          }}
+                          onMouseLeave={() => setHoveredKey(null)}
+                          onPointerDown={handleTilePointerDown(entry)}
+                          onContextMenu={openTileContextMenu(entry)}
+                          onClick={() => {
+                            if (suppressClickRef.current) return
+                            handleActivateItem(entry)
+                          }}
+                          className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                            isDraggingThis
+                              ? 'opacity-30 border-dashed border-accent/50 bg-subtle/60'
+                              : isActive
+                                ? 'bg-accent-soft/60 border-accent/40'
+                                : 'bg-window/80 border-separator/80 hover:bg-subtle/90 hover:border-separator-strong'
+                          }`}
+                        >
+                          {isDropBefore && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                            />
+                          )}
+                          {isDropAfter && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -right-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                            />
+                          )}
+                          {item.shortcut && (
+                            <Keyboard
+                              aria-hidden="true"
+                              className="absolute top-0.5 right-0.5 w-2.5 h-2.5 text-accent/80"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          <span
+                            aria-hidden="true"
+                            className="w-7 h-7 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105"
+                          >
+                            {icon ? (
+                              <img src={icon} alt="" draggable={false} className="w-5 h-5 object-contain pointer-events-none" />
+                            ) : (
+                              <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                            )}
+                          </span>
+                          <span className="mv-orb-tile-label font-medium text-primary line-clamp-2 w-full">
+                            {item.name}
+                          </span>
+                        </button>
+                      )
+                    }
+
+                    const item = entry.plugin
+                    const isDraggingThis = dragUI?.plugin?.id === item.id
+                    const isDropBefore =
+                      Boolean(dragUI?.plugin) &&
+                      dragUI?.dropTargetId === item.id &&
+                      dragUI.dropPosition === 'before'
+                    const isDropAfter =
+                      Boolean(dragUI?.plugin) &&
+                      dragUI?.dropTargetId === item.id &&
+                      dragUI.dropPosition === 'after'
+                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${item.shortcut}` : ''}\n右键可设置快捷键或置顶`
+
+                    return (
+                      <button
+                        key={entry.key}
+                        ref={(node) => {
+                          tileRefs.current[idx] = node
+                        }}
+                        type="button"
+                        data-composite-row="true"
+                        data-drag-group={item.pinned ? 'plugin-pinned' : 'plugin-unpinned'}
+                        data-drag-id={item.id}
+                        data-drag-index={entry.groupIndex}
+                        role="option"
+                        aria-selected={isActive}
+                        title={tip}
+                        onMouseEnter={() => {
+                          if (!dragUI) {
+                            setHoveredKey(entry.key)
+                            setActiveIndex(idx)
+                          }
+                        }}
+                        onMouseLeave={() => setHoveredKey(null)}
+                        onPointerDown={handleTilePointerDown(entry)}
+                        onContextMenu={openTileContextMenu(entry)}
+                        onClick={() => {
+                          if (suppressClickRef.current) return
+                          handleActivateItem(entry)
+                        }}
+                        className={`group relative aspect-square w-full min-w-0 px-0.5 py-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
+                          isDraggingThis
+                            ? 'opacity-30 border-dashed border-accent/50 bg-subtle/60'
+                            : isActive
+                              ? 'bg-accent-soft/60 border-accent/40'
+                              : 'bg-window/80 border-separator/80 hover:bg-subtle/90 hover:border-separator-strong'
                         }`}
                       >
-                        {isReminders ? (
-                          <Bell className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        ) : (
-                          <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        {isDropBefore && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -left-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                          />
                         )}
-                      </span>
-                      <span className="text-micro font-semibold text-primary leading-tight line-clamp-2 w-full break-words">
-                        {entry.name}
-                      </span>
-                    </button>
-                  )
-                }
-
-                const item = entry.plugin
-                return (
-                  <button
-                    key={entry.key}
-                    ref={(node) => {
-                      tileRefs.current[idx] = node
-                    }}
-                    type="button"
-                    data-composite-row="true"
-                    role="option"
-                    aria-selected={isActive}
-                    title={
-                      item.description
-                        ? `${item.fullName}\n${item.description}`
-                        : item.fullName
-                    }
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => handleActivateItem(entry)}
-                    className={`group relative aspect-square w-full min-w-0 p-1 rounded-lg border flex flex-col items-center justify-center gap-1 text-center cursor-pointer outline-none transition-[background-color,border-color,transform] duration-100 active:scale-95 ${
-                      isActive
-                        ? 'bg-accent-soft/60 border-accent/40'
-                        : 'bg-window/80 border-separator/80 hover:bg-subtle/90 hover:border-separator-strong'
-                    }`}
-                  >
-                    {item.pinned && (
-                      <Pin
-                        aria-hidden="true"
-                        className="absolute top-0.5 right-0.5 w-2 h-2 text-tertiary/80"
-                        strokeWidth={1.75}
-                      />
-                    )}
-                    <span
-                      aria-hidden="true"
-                      data-category={item.category}
-                      className="mv-orb-plugin-icon w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105"
-                    >
-                      <PluginIcon icon={item.icon} className="w-3.5 h-3.5" colored={false} />
-                    </span>
-                    <span className="text-micro font-medium text-primary leading-tight line-clamp-2 w-full break-words">
-                      {item.name}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Compact Utility Bar */}
-        <footer className="h-[36px] px-2 flex items-center justify-between gap-1 border-t border-separator/80 bg-chrome/70 shrink-0">
-          <div className="flex items-center gap-0.5">
-            <IconButton
-              size="sm"
-              tooltipSide="top"
-              label="快速新建待办"
-              onClick={() => handleAction('quick-add')}
-            >
-              <ListPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              size="sm"
-              tooltipSide="top"
-              label="立即截图"
-              onClick={() => handleAction('capture')}
-            >
-              <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              size="sm"
-              tooltipSide="top"
-              active={focusRunning}
-              label={
-                focusRunning
-                  ? '暂停专注计时'
-                  : status?.focusActive
-                    ? '继续专注计时'
-                    : '开始 25 分钟专注'
-              }
-              onClick={() => handleAction('focus')}
-            >
-              {focusRunning ? (
-                <Pause className="w-3.5 h-3.5" strokeWidth={1.75} />
-              ) : (
-                <Timer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        {isDropAfter && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -right-1 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent"
+                          />
+                        )}
+                        {item.pinned && (
+                          <Pin
+                            aria-hidden="true"
+                            className="absolute top-0.5 right-0.5 w-2 h-2 text-tertiary/80"
+                            strokeWidth={1.75}
+                          />
+                        )}
+                        <span
+                          aria-hidden="true"
+                          data-category={item.category}
+                          className="mv-orb-plugin-icon w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-[transform] duration-100 group-hover:scale-105"
+                        >
+                          <PluginIcon icon={item.icon} className="w-3.5 h-3.5" colored={false} />
+                        </span>
+                        <span className="mv-orb-tile-label font-medium text-primary line-clamp-2 w-full">
+                          {item.name}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
               )}
-            </IconButton>
-          </div>
+            </div>
 
-          <div className="flex items-center gap-0.5">
+            {/* Compact Utility Bar */}
+            <footer className="h-[36px] px-2 flex items-center justify-between gap-1 border-t border-separator/80 bg-chrome/70 shrink-0">
+              <div className="flex items-center gap-0.5">
+                <IconButton
+                  size="sm"
+                  tooltipSide="top"
+                  label="快速新建待办"
+                  onClick={() => handleAction('quick-add')}
+                >
+                  <ListPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  tooltipSide="top"
+                  label="立即截图"
+                  onClick={() => handleAction('capture')}
+                >
+                  <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  tooltipSide="top"
+                  active={focusRunning}
+                  label={
+                    focusRunning
+                      ? '暂停专注计时'
+                      : status?.focusActive
+                        ? '继续专注计时'
+                        : '开始 25 分钟专注'
+                  }
+                  onClick={() => handleAction('focus')}
+                >
+                  {focusRunning ? (
+                    <Pause className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Timer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
+              </div>
+
+              <div className="flex items-center gap-0.5 pr-2">
+                <button
+                  type="button"
+                  data-composite-row="true"
+                  title="点击切换悬浮球大小"
+                  aria-label={`悬浮球大小 ${status?.size ?? 40} 像素，点击切换`}
+                  onClick={() => handleAction('cycle-size')}
+                  className="h-6 px-1.5 rounded-md text-micro font-medium text-secondary hover:text-primary hover:bg-subtle tabular-nums cursor-pointer transition-[background-color,color] duration-100"
+                >
+                  {status?.size ?? 40}px
+                </button>
+                <IconButton
+                  size="sm"
+                  tooltipSide="top"
+                  active={Boolean(status?.autoDockEdge)}
+                  aria-pressed={Boolean(status?.autoDockEdge)}
+                  label={status?.autoDockEdge ? '关闭贴边自动隐藏' : '开启贴边自动隐藏'}
+                  onClick={() => handleAction('toggle-dock')}
+                >
+                  <Magnet className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  tooltipSide="top"
+                  active={Boolean(status?.alwaysOnTop)}
+                  aria-pressed={Boolean(status?.alwaysOnTop)}
+                  label={status?.alwaysOnTop ? '取消始终置顶' : '开启始终置顶'}
+                  onClick={() => handleAction('toggle-pin')}
+                >
+                  <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  tooltipSide="top"
+                  danger
+                  label="隐藏悬浮球"
+                  onClick={() => handleAction('hide-orb')}
+                >
+                  <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+            </footer>
+          </>
+        )}
+
+        {/* Right-click tile context menu */}
+        {contextMenu && (
+          <div
+            role="menu"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(event) => event.stopPropagation()}
+            className="absolute z-30 w-[148px] rounded-lg border border-separator-strong bg-elevated shadow-card p-1 flex flex-col gap-0.5"
+          >
             <button
               type="button"
               data-composite-row="true"
-              title="点击切换悬浮球大小"
-              aria-label={`悬浮球大小 ${status?.size ?? 40} 像素，点击切换`}
-              onClick={() => handleAction('cycle-size')}
-              className="h-6 px-1.5 rounded-md text-micro font-medium text-secondary hover:text-primary hover:bg-subtle tabular-nums cursor-pointer transition-[background-color,color] duration-100"
+              role="menuitem"
+              onClick={() => handleActivateItem(contextMenu.item)}
+              className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
             >
-              {status?.size ?? 40}px
+              <Play className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+              <span>打开</span>
             </button>
-            <IconButton
-              size="sm"
-              tooltipSide="top"
-              active={Boolean(status?.autoDockEdge)}
-              aria-pressed={Boolean(status?.autoDockEdge)}
-              label={status?.autoDockEdge ? '关闭贴边自动隐藏' : '开启贴边自动隐藏'}
-              onClick={() => handleAction('toggle-dock')}
+            <button
+              type="button"
+              data-composite-row="true"
+              role="menuitem"
+              onClick={() => openShortcutForItem(contextMenu.item)}
+              className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center justify-between gap-2 text-left cursor-pointer"
             >
-              <Magnet className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              size="sm"
-              tooltipSide="top"
-              active={Boolean(status?.alwaysOnTop)}
-              aria-pressed={Boolean(status?.alwaysOnTop)}
-              label={status?.alwaysOnTop ? '取消始终置顶' : '开启始终置顶'}
-              onClick={() => handleAction('toggle-pin')}
-            >
-              <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              size="sm"
-              tooltipSide="top"
-              danger
-              label="隐藏悬浮球"
-              onClick={() => handleAction('hide-orb')}
-            >
-              <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
+              <span className="flex items-center gap-2 min-w-0">
+                <Keyboard className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                <span className="truncate">设置快捷键…</span>
+              </span>
+              {((contextMenu.item.kind === 'core' && contextMenu.item.shortcut) ||
+                (contextMenu.item.kind === 'plugin' && contextMenu.item.plugin.shortcut) ||
+                (contextMenu.item.kind === 'external' && contextMenu.item.app.shortcut)) && (
+                <Kbd
+                  keys={
+                    contextMenu.item.kind === 'core'
+                      ? contextMenu.item.shortcut!
+                      : contextMenu.item.kind === 'plugin'
+                        ? contextMenu.item.plugin.shortcut!
+                        : contextMenu.item.app.shortcut!
+                  }
+                  isMac={isMac}
+                />
+              )}
+            </button>
+            {contextMenu.item.kind === 'plugin' && (
+              <button
+                type="button"
+                data-composite-row="true"
+                role="menuitem"
+                onClick={() => {
+                  const id = contextMenu.item.kind === 'plugin' ? contextMenu.item.plugin.id : ''
+                  setContextMenu(null)
+                  if (!id) return
+                  void window.api
+                    .orbTogglePluginPin(id)
+                    .then((fresh) => applySnapshot(fresh, false))
+                }}
+                className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+              >
+                {contextMenu.item.plugin.pinned ? (
+                  <>
+                    <PinOff className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                    <span>取消置顶</span>
+                  </>
+                ) : (
+                  <>
+                    <Pin className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                    <span>置顶到前面</span>
+                  </>
+                )}
+              </button>
+            )}
+            {contextMenu.item.kind === 'external' && (
+              <button
+                type="button"
+                data-composite-row="true"
+                role="menuitem"
+                onClick={() => {
+                  const id = contextMenu.item.kind === 'external' ? contextMenu.item.app.id : ''
+                  setContextMenu(null)
+                  if (!id) return
+                  void window.api
+                    .orbRemoveExternalApp(id)
+                    .then((fresh) => applySnapshot(fresh, false))
+                }}
+                className="h-7 px-2 rounded-md text-caption text-danger hover:bg-danger-soft flex items-center gap-2 text-left cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                <span>从面板移除</span>
+              </button>
+            )}
           </div>
-        </footer>
+        )}
+
+        {/* Inline shortcut recorder modal */}
+        {shortcutTarget && (
+          <OrbShortcutModal
+            target={shortcutTarget}
+            isMac={isMac}
+            onSaved={(fresh) => applySnapshot(fresh, false)}
+            onClose={() => setShortcutTarget(null)}
+          />
+        )}
+
+        {/* Subtle bottom-right resize grip indicator (double-click to reset to 380×380) */}
+        <div
+          aria-hidden="true"
+          title="拖动调整窗口大小（双击恢复默认）"
+          onPointerDown={beginResize('se')}
+          onDoubleClick={() => void window.api.orbMenuResetSize()}
+          className="mv-orb-resize-grip absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize z-20"
+        />
       </div>
+
+      {/* 8-direction invisible edge & corner resize hit zones hugging the visible card edge */}
+      <div aria-hidden="true" onPointerDown={beginResize('n')} className="absolute top-1 left-4 right-4 h-2 cursor-ns-resize z-10" />
+      <div aria-hidden="true" onPointerDown={beginResize('s')} className="absolute bottom-1 left-4 right-4 h-2 cursor-ns-resize z-10" />
+      <div aria-hidden="true" onPointerDown={beginResize('w')} className="absolute left-1 top-4 bottom-4 w-2 cursor-ew-resize z-10" />
+      <div aria-hidden="true" onPointerDown={beginResize('e')} className="absolute right-1 top-4 bottom-4 w-2 cursor-ew-resize z-10" />
+      <div aria-hidden="true" onPointerDown={beginResize('nw')} className="absolute top-1 left-1 w-3.5 h-3.5 cursor-nwse-resize z-20" />
+      <div aria-hidden="true" onPointerDown={beginResize('ne')} className="absolute top-1 right-1 w-3.5 h-3.5 cursor-nesw-resize z-20" />
+      <div aria-hidden="true" onPointerDown={beginResize('sw')} className="absolute bottom-1 left-1 w-3.5 h-3.5 cursor-nesw-resize z-20" />
+      <div
+        aria-hidden="true"
+        title="拖动调整窗口大小（双击恢复默认）"
+        onPointerDown={beginResize('se')}
+        onDoubleClick={() => void window.api.orbMenuResetSize()}
+        className="absolute bottom-1 right-1 w-4 h-4 cursor-nwse-resize z-20"
+      />
+
+      {/* GPU-accelerated floating drag ghost */}
+      {dragUI && (
+        <div
+          ref={ghostRef}
+          aria-hidden="true"
+          style={{
+            width: dragUI.width,
+            height: dragUI.height,
+            transform: `translate3d(${Math.round(dragUI.x)}px, ${Math.round(dragUI.y)}px, 0) scale(1.05)`
+          }}
+          className="mv-orb-drag-ghost pointer-events-none fixed left-0 top-0 z-30 px-0.5 py-1 rounded-lg border border-accent/60 bg-elevated/95 flex flex-col items-center justify-center gap-1 text-center"
+        >
+          {dragUI.plugin ? (
+            <span
+              data-category={dragUI.plugin.category}
+              className="mv-orb-plugin-icon w-7 h-7 rounded-md flex items-center justify-center shrink-0"
+            >
+              <PluginIcon icon={dragUI.plugin.icon} className="w-3.5 h-3.5" colored={false} />
+            </span>
+          ) : (
+            <span className="w-7 h-7 rounded-md bg-subtle/80 flex items-center justify-center shrink-0 overflow-hidden">
+              {dragUI.app && appIcons[dragUI.app.path] ? (
+                <img src={appIcons[dragUI.app.path]} alt="" className="w-5 h-5 object-contain" />
+              ) : (
+                <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+              )}
+            </span>
+          )}
+          <span className="mv-orb-tile-label font-medium text-primary line-clamp-2 w-full">
+            {dragUI.name}
+          </span>
+        </div>
+      )}
     </div>
   )
 }

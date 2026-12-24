@@ -19,7 +19,10 @@ import type {
   FloatingOrbPrefs,
   FloatingOrbStatus,
   OrbMenuAction,
-  OrbMenuData
+  OrbMenuData,
+  OrbMenuResizeEdge,
+  OrbShortcutTarget,
+  OrbSystemAppCandidate
 } from '../shared/floatingOrb'
 import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
@@ -699,6 +702,32 @@ export const api = {
   getOrbMenuData: (): Promise<OrbMenuData> => ipcRenderer.invoke('orb:get-menu-data'),
   orbLaunchPlugin: (pluginId: string): Promise<boolean> =>
     ipcRenderer.invoke('orb:launch-plugin', pluginId),
+  orbMovePlugin: (move: PluginMove): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:move-plugin', move),
+  orbTogglePluginPin: (pluginId: string): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:toggle-plugin-pin', pluginId),
+  orbListSystemApps: (forceRefresh?: boolean): Promise<OrbSystemAppCandidate[]> =>
+    ipcRenderer.invoke('orb:list-system-apps', forceRefresh),
+  orbGetAppIcon: (appPath: string): Promise<string | null> =>
+    ipcRenderer.invoke('orb:get-app-icon', appPath),
+  orbAddExternalApp: (input: { name: string; path: string }): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:add-external-app', input),
+  orbPickExternalApp: (): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:pick-external-app'),
+  orbRemoveExternalApp: (id: string): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:remove-external-app', id),
+  orbMoveExternalApp: (move: PluginMove): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:move-external-app', move),
+  orbLaunchExternalApp: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('orb:launch-external-app', id),
+  orbSetTargetShortcut: (payload: OrbShortcutTarget): Promise<OrbMenuData> =>
+    ipcRenderer.invoke('orb:set-target-shortcut', payload),
+  orbSetShortcutsPaused: (paused: boolean): Promise<void> =>
+    ipcRenderer.invoke('orb:set-shortcuts-paused', paused),
+  orbMenuResizeStart: (edge: OrbMenuResizeEdge): Promise<void> =>
+    ipcRenderer.invoke('orb:menu-resize-start', edge),
+  orbMenuResizeEnd: (): Promise<void> => ipcRenderer.invoke('orb:menu-resize-end'),
+  orbMenuResetSize: (): Promise<void> => ipcRenderer.invoke('orb:menu-reset-size'),
   orbMenuAction: (action: OrbMenuAction): Promise<void> =>
     ipcRenderer.invoke('orb:menu-action', action),
   closeOrbMenu: (): Promise<void> => ipcRenderer.invoke('orb:close-menu'),

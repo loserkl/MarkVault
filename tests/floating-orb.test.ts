@@ -6,10 +6,16 @@ import {
   ORB_DEFAULT_SIZE,
   ORB_MENU_CARD_SIZE,
   ORB_MENU_HEIGHT,
+  ORB_MENU_MAX_CARD_HEIGHT,
+  ORB_MENU_MAX_CARD_WIDTH,
+  ORB_MENU_MIN_CARD_HEIGHT,
+  ORB_MENU_MIN_CARD_WIDTH,
   ORB_MENU_PADDING,
   ORB_MENU_WIDTH,
   ORB_PADDING,
+  clampOrbMenuCardSize,
   clampOrbSize,
+  getOrbMenuWindowSize,
   getOrbPeekWidth,
   getOrbWindowSize,
   placeOrbMenuBesideOrb,
@@ -167,5 +173,38 @@ describe('ConfigStore floating orb persistence', () => {
       x: 1380,
       y: 420
     })
+
+    // Clamps and persists remembered launcher popup size across reloads.
+    expect(clampOrbMenuCardSize(100, 9999)).toEqual({
+      width: ORB_MENU_MIN_CARD_WIDTH,
+      height: ORB_MENU_MAX_CARD_HEIGHT
+    })
+    expect(getOrbMenuWindowSize(440, 390)).toEqual({
+      width: 440 + ORB_MENU_PADDING * 2,
+      height: 390 + ORB_MENU_PADDING * 2
+    })
+    reloaded.updateFloatingOrbPrefs({ menuWidth: 460, menuHeight: 420 })
+    const reloadedWithMenu = new ConfigStore(dir)
+    expect(reloadedWithMenu.getFloatingOrbPrefs().menuWidth).toBe(460)
+    expect(reloadedWithMenu.getFloatingOrbPrefs().menuHeight).toBe(420)
+    reloadedWithMenu.updateFloatingOrbPrefs({ menuWidth: 9999, menuHeight: 50 })
+    expect(reloadedWithMenu.getFloatingOrbPrefs().menuWidth).toBe(ORB_MENU_MAX_CARD_WIDTH)
+    expect(reloadedWithMenu.getFloatingOrbPrefs().menuHeight).toBe(ORB_MENU_MIN_CARD_HEIGHT)
+
+    // External system apps CRUD & reorder persistence
+    reloadedWithMenu.addOrbExternalApp({ id: 'app1', name: 'Finder', path: '/System/Library/CoreServices/Finder.app' })
+    reloadedWithMenu.addOrbExternalApp({ id: 'app2', name: 'Safari', path: '/Applications/Safari.app', shortcut: 'Alt+Shift+S' })
+    // Duplicate path should be ignored safely
+    reloadedWithMenu.addOrbExternalApp({ id: 'app3', name: 'Safari Dup', path: '/Applications/Safari.app' })
+    expect(reloadedWithMenu.getOrbExternalApps()).toHaveLength(2)
+
+    reloadedWithMenu.moveOrbExternalApp({ id: 'app2', targetId: 'app1', position: 'before' })
+    reloadedWithMenu.updateOrbExternalApp('app1', { shortcut: 'Alt+Shift+F' })
+    const reloadedApps = new ConfigStore(dir).getOrbExternalApps()
+    expect(reloadedApps.map((a) => a.id)).toEqual(['app2', 'app1'])
+    expect(reloadedApps[1].shortcut).toBe('Alt+Shift+F')
+
+    reloadedWithMenu.removeOrbExternalApp('app2')
+    expect(new ConfigStore(dir).getOrbExternalApps().map((a) => a.id)).toEqual(['app1'])
   })
 })

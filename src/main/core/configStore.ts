@@ -31,9 +31,11 @@ import type {
   WidgetState
 } from '../../shared/types'
 import {
+  clampOrbMenuCardSize,
   clampOrbSize,
   defaultFloatingOrbPrefs,
-  type FloatingOrbPrefs
+  type FloatingOrbPrefs,
+  type OrbExternalApp
 } from '../../shared/floatingOrb'
 import type { UpdatePreferences } from '../../shared/updateTypes'
 import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
@@ -217,6 +219,7 @@ interface PersistedAppConfig {
   }
   notificationPrefs?: NotificationPreferences
   floatingOrb?: FloatingOrbPrefs
+  floatingOrbExternalApps?: OrbExternalApp[]
   webhookChannels?: PersistedWebhookChannel[]
   autoLaunch?: {
     openAtLogin: boolean
@@ -1796,6 +1799,10 @@ export class ConfigStore {
     const defaults = defaultFloatingOrbPrefs()
     if (!raw || typeof raw !== 'object') return defaults
     const dockEdge = raw.dockEdge === 'left' || raw.dockEdge === 'right' ? raw.dockEdge : 'none'
+    const menuSize =
+      typeof raw.menuWidth === 'number' || typeof raw.menuHeight === 'number'
+        ? clampOrbMenuCardSize(raw.menuWidth, raw.menuHeight)
+        : undefined
     return {
       enabled: Boolean(raw.enabled),
       alwaysOnTop: raw.alwaysOnTop !== false,
@@ -1803,7 +1810,8 @@ export class ConfigStore {
       dockEdge,
       size: clampOrbSize(raw.size),
       x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? Math.round(raw.x) : undefined,
-      y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined
+      y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined,
+      ...(menuSize ? { menuWidth: menuSize.width, menuHeight: menuSize.height } : {})
     }
   }
 
@@ -1813,6 +1821,12 @@ export class ConfigStore {
       patch.dockEdge === 'left' || patch.dockEdge === 'right' || patch.dockEdge === 'none'
         ? patch.dockEdge
         : prev.dockEdge
+    const hasMenuPatch = patch.menuWidth !== undefined || patch.menuHeight !== undefined
+    const nextMenu = hasMenuPatch
+      ? clampOrbMenuCardSize(patch.menuWidth ?? prev.menuWidth, patch.menuHeight ?? prev.menuHeight)
+      : prev.menuWidth !== undefined || prev.menuHeight !== undefined
+        ? clampOrbMenuCardSize(prev.menuWidth, prev.menuHeight)
+        : undefined
     const next: FloatingOrbPrefs = {
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
       alwaysOnTop: patch.alwaysOnTop !== undefined ? Boolean(patch.alwaysOnTop) : prev.alwaysOnTop,
@@ -1820,9 +1834,94 @@ export class ConfigStore {
       dockEdge: nextDock,
       size: patch.size !== undefined ? clampOrbSize(patch.size) : prev.size,
       x: patch.x !== undefined && Number.isFinite(patch.x) ? Math.round(patch.x) : prev.x,
-      y: patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : prev.y
+      y: patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : prev.y,
+      ...(nextMenu ? { menuWidth: nextMenu.width, menuHeight: nextMenu.height } : {})
     }
     this.data.floatingOrb = next
+    this.save()
+    return next
+  }
+
+  public getOrbExternalApps(): OrbExternalApp[] {
+    const raw = this.data.floatingOrbExternalApps
+    if (!Array.isArray(raw)) return []
+    const out: OrbExternalApp[] = []
+    const seen = new Set<string>()
+    for (const item of raw) {
+      if (!item || typeof item.id !== 'string' || typeof item.path !== 'string' || typeof item.name !== 'string') {
+        continue
+      }
+      const id = item.id.trim()
+      const name = item.name.trim()
+      const appPath = item.path.trim()
+      if (!id || !name || !appPath || seen.has(id)) continue
+      seen.add(id)
+      const shortcut = typeof item.shortcut === 'string' && item.shortcut.trim() ? item.shortcut.trim() : undefined
+      out.push({ id, name, path: appPath, ...(shortcut ? { shortcut } : {}) })
+    }
+    return out
+  }
+
+  public addOrbExternalApp(input: { id: string; name: string; path: string; shortcut?: string }): OrbExternalApp[] {
+    const list = this.getOrbExternalApps()
+    const normalizedPath = input.path.trim()
+    if (list.some((item) => item.path === normalizedPath)) return list
+    const shortcut = typeof input.shortcut === 'string' && input.shortcut.trim() ? input.shortcut.trim() : undefined
+    const next: OrbExternalApp[] = [
+      ...list,
+      { id: input.id.trim(), name: input.name.trim(), path: normalizedPath, ...(shortcut ? { shortcut } : {}) }
+    ]
+    this.data.floatingOrbExternalApps = next
+    this.save()
+    return next
+  }
+
+  public updateOrbExternalApp(
+    id: string,
+    patch: { name?: string; shortcut?: string | null }
+  ): OrbExternalApp[] {
+    const list = this.getOrbExternalApps()
+    let changed = false
+    const next = list.map((item) => {
+      if (item.id !== id) return item
+      changed = true
+      const name = patch.name !== undefined && patch.name.trim() ? patch.name.trim() : item.name
+      const shortcut =
+        patch.shortcut === null || patch.shortcut === ''
+          ? undefined
+          : patch.shortcut !== undefined
+            ? patch.shortcut.trim()
+            : item.shortcut
+      return { id: item.id, name, path: item.path, ...(shortcut ? { shortcut } : {}) }
+    })
+    if (changed) {
+      this.data.floatingOrbExternalApps = next
+      this.save()
+    }
+    return next
+  }
+
+  public removeOrbExternalApp(id: string): OrbExternalApp[] {
+    const list = this.getOrbExternalApps()
+    const next = list.filter((item) => item.id !== id)
+    if (next.length !== list.length) {
+      this.data.floatingOrbExternalApps = next
+      this.save()
+    }
+    return next
+  }
+
+  public moveOrbExternalApp(move: { id: string; targetId: string; position: 'before' | 'after' }): OrbExternalApp[] {
+    const list = this.getOrbExternalApps()
+    const from = list.findIndex((item) => item.id === move.id)
+    const target = list.findIndex((item) => item.id === move.targetId)
+    if (from < 0 || target < 0 || from === target) return list
+    const insertion = target + (move.position === 'after' ? 1 : 0) - (from < target ? 1 : 0)
+    if (insertion === from) return list
+    const next = list.slice()
+    const [moved] = next.splice(from, 1)
+    next.splice(insertion, 0, moved)
+    this.data.floatingOrbExternalApps = next
     this.save()
     return next
   }

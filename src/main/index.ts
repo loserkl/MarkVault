@@ -156,6 +156,15 @@ import {
 import { markHotBundleHealthy } from './core/hotUpdateState'
 import { networkGuard } from './core/networkGuard'
 import { HotUpdateService } from './core/updateService'
+import {
+  cleanAppDisplayName,
+  getAppIconDataUrl,
+  getCachedAppIconDataUrl,
+  isValidSystemAppPath,
+  launchSystemApp,
+  pickSystemAppWithDialog,
+  scanInstalledSystemApps
+} from './core/systemAppsService'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
 import { MemoryManager, type MemoryPolicyProfile } from './core/memoryManager'
@@ -198,10 +207,16 @@ import { dispatchWebhookBroadcast, sendWebhookToTarget } from './core/webhookSer
 import type { WebhookChannelUpsertInput, WebhookPushMessage } from '../shared/webhook'
 import {
   ORB_DEFAULT_SIZE,
-  ORB_MENU_HEIGHT,
-  ORB_MENU_WIDTH,
+  ORB_MENU_CARD_SIZE,
+  ORB_MENU_MAX_CARD_HEIGHT,
+  ORB_MENU_MAX_CARD_WIDTH,
+  ORB_MENU_MIN_CARD_HEIGHT,
+  ORB_MENU_MIN_CARD_WIDTH,
+  ORB_MENU_PADDING,
   ORB_SIZE_PRESETS,
+  clampOrbMenuCardSize,
   clampOrbSize,
+  getOrbMenuWindowSize,
   getOrbWindowSize,
   placeOrbMenuBesideOrb,
   placeWidgetBesideOrb,
@@ -211,7 +226,9 @@ import {
   type FloatingOrbPrefs,
   type FloatingOrbStatus,
   type OrbMenuAction,
-  type OrbMenuData
+  type OrbMenuData,
+  type OrbMenuResizeEdge,
+  type OrbShortcutTarget
 } from '../shared/floatingOrb'
 import { registerAiIpcHandlers, type AiRuntimeController } from './ai/aiIpc'
 import { closeAllAiHistoryDbs } from './ai/aiHistoryDb'
@@ -355,6 +372,16 @@ let orbMenuWindow: BrowserWindow | null = null
 let orbMenuReady = false
 let orbMenuPendingShow = false
 let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
+let orbMenuResizing = false
+let orbMenuPickingApp = false
+let orbMenuResizeTimer: ReturnType<typeof setInterval> | null = null
+let orbMenuResizeState: {
+  edge: OrbMenuResizeEdge
+  startCursor: { x: number; y: number }
+  startBounds: Electron.Rectangle
+  workArea: Electron.Rectangle
+  lastBoundsKey: string
+} | null = null
 let orbMenuOpenedAt = 0
 let orbMenuClosedByBlurAt = 0
 let orbTucked = false
@@ -4187,17 +4214,143 @@ function repositionFloatingOrb(): void {
   }
 }
 
+function stopOrbMenuResizeLoop(): void {
+  if (orbMenuResizeTimer) {
+    clearInterval(orbMenuResizeTimer)
+    orbMenuResizeTimer = null
+  }
+  orbMenuResizing = false
+  orbMenuResizeState = null
+}
+
+function resolveRememberedOrbMenuWindowSize(workArea: Electron.Rectangle): {
+  width: number
+  height: number
+} {
+  const prefs = configStore.getFloatingOrbPrefs()
+  const raw = getOrbMenuWindowSize(prefs.menuWidth, prefs.menuHeight)
+  const maxW = Math.max(ORB_MENU_MIN_CARD_WIDTH + ORB_MENU_PADDING * 2, workArea.width + ORB_MENU_PADDING * 2 - 12)
+  const maxH = Math.max(ORB_MENU_MIN_CARD_HEIGHT + ORB_MENU_PADDING * 2, workArea.height + ORB_MENU_PADDING * 2 - 12)
+  return {
+    width: Math.round(Math.min(raw.width, maxW)),
+    height: Math.round(Math.min(raw.height, maxH))
+  }
+}
+
+function applyOrbMenuResizeStep(): void {
+  const st = orbMenuResizeState
+  const menuWin = orbMenuWindow
+  if (!orbMenuResizing || !st || !menuWin || menuWin.isDestroyed()) {
+    stopOrbMenuResizeLoop()
+    return
+  }
+  const cur = screen.getCursorScreenPoint()
+  const dx = cur.x - st.startCursor.x
+  const dy = cur.y - st.startCursor.y
+  const wa = st.workArea
+  const p = ORB_MENU_PADDING
+  const minW = ORB_MENU_MIN_CARD_WIDTH + p * 2
+  const minH = ORB_MENU_MIN_CARD_HEIGHT + p * 2
+  const maxW = Math.max(minW, Math.min(ORB_MENU_MAX_CARD_WIDTH + p * 2, wa.width + p * 2 - 12))
+  const maxH = Math.max(minH, Math.min(ORB_MENU_MAX_CARD_HEIGHT + p * 2, wa.height + p * 2 - 12))
+
+  let left = st.startBounds.x
+  let top = st.startBounds.y
+  let right = st.startBounds.x + st.startBounds.width
+  let bottom = st.startBounds.y + st.startBounds.height
+
+  const minScreenX = wa.x - p + 4
+  const maxScreenX = wa.x + wa.width + p - 4
+  const minScreenY = wa.y - p + 4
+  const maxScreenY = wa.y + wa.height + p - 4
+
+  if (st.edge.includes('w')) {
+    left = Math.max(minScreenX, Math.min(right - minW, left + dx))
+    left = Math.max(right - maxW, left)
+  } else if (st.edge.includes('e')) {
+    right = Math.min(maxScreenX, Math.max(left + minW, right + dx))
+    right = Math.min(left + maxW, right)
+  }
+
+  if (st.edge.includes('n')) {
+    top = Math.max(minScreenY, Math.min(bottom - minH, top + dy))
+    top = Math.max(bottom - maxH, top)
+  } else if (st.edge.includes('s')) {
+    bottom = Math.min(maxScreenY, Math.max(top + minH, bottom + dy))
+    bottom = Math.min(top + maxH, bottom)
+  }
+
+  const x = Math.round(left)
+  const y = Math.round(top)
+  const width = Math.round(right - left)
+  const height = Math.round(bottom - top)
+  const key = `${x},${y},${width},${height}`
+  if (key === st.lastBoundsKey) return
+  st.lastBoundsKey = key
+  menuWin.setBounds({ x, y, width, height }, false)
+}
+
+function startOrbMenuResize(edge: OrbMenuResizeEdge): void {
+  const menuWin = orbMenuWindow
+  if (!menuWin || menuWin.isDestroyed()) return
+  stopOrbMenuResizeLoop()
+  const startBounds = menuWin.getBounds()
+  const display = getOrbDisplayForBounds(startBounds)
+  orbMenuResizing = true
+  orbMenuResizeState = {
+    edge,
+    startCursor: screen.getCursorScreenPoint(),
+    startBounds,
+    workArea: display.workArea,
+    lastBoundsKey: `${startBounds.x},${startBounds.y},${startBounds.width},${startBounds.height}`
+  }
+  orbMenuResizeTimer = setInterval(applyOrbMenuResizeStep, 12)
+}
+
+function finishOrbMenuResize(): void {
+  const menuWin = orbMenuWindow
+  const wasResizing = orbMenuResizing
+  stopOrbMenuResizeLoop()
+  if (!wasResizing || !menuWin || menuWin.isDestroyed()) return
+  const b = menuWin.getBounds()
+  const clamped = clampOrbMenuCardSize(b.width - ORB_MENU_PADDING * 2, b.height - ORB_MENU_PADDING * 2)
+  configStore.updateFloatingOrbPrefs({
+    menuWidth: clamped.width,
+    menuHeight: clamped.height
+  })
+}
+
+function resetOrbMenuSize(): void {
+  stopOrbMenuResizeLoop()
+  configStore.updateFloatingOrbPrefs({
+    menuWidth: ORB_MENU_CARD_SIZE,
+    menuHeight: ORB_MENU_CARD_SIZE
+  })
+  const orbWin = orbWindow
+  const menuWin = orbMenuWindow
+  if (!orbWin || orbWin.isDestroyed() || !menuWin || menuWin.isDestroyed()) return
+  const ob = orbWin.getBounds()
+  const display = getOrbDisplayForBounds(ob)
+  const menuSize = getOrbMenuWindowSize(ORB_MENU_CARD_SIZE, ORB_MENU_CARD_SIZE)
+  const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, configStore.getFloatingOrbPrefs().size)
+  menuWin.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
+}
+
 function closeOrbMenuWindow(options?: {
   fromBlur?: boolean
   scheduleTuck?: boolean
   destroy?: boolean
 }): void {
+  stopOrbMenuResizeLoop()
   if (options?.fromBlur) {
     orbMenuClosedByBlurAt = Date.now()
   }
   orbMenuOpen = false
   orbMenuPendingShow = false
   const menuWin = orbMenuWindow
+  if (menuWin && !menuWin.isDestroyed()) {
+    endShortcutRecording(menuWin.webContents)
+  }
   if (options?.destroy) {
     if (orbMenuPrewarmTimer) {
       clearTimeout(orbMenuPrewarmTimer)
@@ -4428,6 +4581,14 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
     ...enabledPlugins.filter((p) => p.pinned),
     ...enabledPlugins.filter((p) => !p.pinned)
   ]
+  const shortcutEntry = (id: GlobalShortcutId): string | undefined => {
+    const entry = globalShortcutManager?.getEntry(id)
+    return entry?.enabled && entry.accelerator ? entry.accelerator : undefined
+  }
+  const externalApps = configStore.getOrbExternalApps().map((item) => ({
+    ...item,
+    iconDataUrl: getCachedAppIconDataUrl(item.path)
+  }))
   return {
     plugins: orderedPlugins.map((p) => ({
       id: p.manifest.id,
@@ -4436,8 +4597,15 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
       description: p.manifest.description || '',
       icon: p.manifest.icon,
       category: p.manifest.category,
-      pinned: p.pinned
+      pinned: p.pinned,
+      shortcut: shortcutEntry(pluginShortcutId(p.manifest.id))
     })),
+    externalApps,
+    coreShortcuts: {
+      main: shortcutEntry('quickSearch'),
+      widget: shortcutEntry('toggleWidget')
+    },
+    platform: process.platform,
     status: getOrbStatusSnapshot()
   }
 }
@@ -4469,13 +4637,9 @@ function runOrbMenuAction(action: OrbMenuAction): void {
     if (orbWindow && !orbWindow.isDestroyed() && orbMenuWindow && !orbMenuWindow.isDestroyed()) {
       const ob = orbWindow.getBounds()
       const display = getOrbDisplayForBounds(ob)
-      const pos = placeOrbMenuBesideOrb(
-        ob,
-        { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
-        display.workArea,
-        nextPreset.size
-      )
-      orbMenuWindow.setBounds({ x: pos.x, y: pos.y, width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT }, false)
+      const menuSize = resolveRememberedOrbMenuWindowSize(display.workArea)
+      const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, nextPreset.size)
+      orbMenuWindow.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
     }
     return
   }
@@ -4522,13 +4686,9 @@ function revealOrbMenuWindow(): void {
   const prefs = configStore.getFloatingOrbPrefs()
   const ob = win.getBounds()
   const display = getOrbDisplayForBounds(ob)
-  const pos = placeOrbMenuBesideOrb(
-    ob,
-    { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
-    display.workArea,
-    prefs.size
-  )
-  menuWin.setBounds({ x: pos.x, y: pos.y, width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT }, false)
+  const menuSize = resolveRememberedOrbMenuWindowSize(display.workArea)
+  const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, prefs.size)
+  menuWin.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
   orbMenuOpen = true
   orbMenuPendingShow = false
   orbMenuOpenedAt = Date.now()
@@ -4544,19 +4704,15 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
   const prefs = configStore.getFloatingOrbPrefs()
   const ob = orbWin && !orbWin.isDestroyed() ? orbWin.getBounds() : { x: 0, y: 0, width: 64, height: 64 }
   const display = getOrbDisplayForBounds(ob)
-  const pos = placeOrbMenuBesideOrb(
-    ob,
-    { width: ORB_MENU_WIDTH, height: ORB_MENU_HEIGHT },
-    display.workArea,
-    prefs.size
-  )
+  const menuSize = resolveRememberedOrbMenuWindowSize(display.workArea)
+  const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, prefs.size)
 
   orbMenuReady = false
   const menuWin = new BrowserWindow({
     x: pos.x,
     y: pos.y,
-    width: ORB_MENU_WIDTH,
-    height: ORB_MENU_HEIGHT,
+    width: menuSize.width,
+    height: menuSize.height,
     show: false,
     frame: false,
     transparent: true,
@@ -4599,7 +4755,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     if (orbMenuWindow === menuWin) closeOrbMenuWindow({ destroy: true })
   })
   menuWin.on('blur', () => {
-    if (orbMenuWindow !== menuWin || !menuWin.isVisible()) return
+    if (orbMenuWindow !== menuWin || !menuWin.isVisible() || orbMenuResizing || orbMenuPickingApp) return
     if (Date.now() - orbMenuOpenedAt < 200) return
     closeOrbMenuWindow({ fromBlur: true })
   })
@@ -4943,6 +5099,12 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
     toggleStandalonePluginWindow('builtin.clipboard-history')
   } else if (isPluginShortcutId(id)) {
     const pluginId = id.slice('plugin:'.length)
+    if (id.startsWith('plugin:sysapp.')) {
+      const appId = id.slice('plugin:sysapp.'.length)
+      const target = configStore.getOrbExternalApps().find((item) => item.id === appId)
+      if (target) void launchSystemApp(target.path)
+      return
+    }
     if (id.startsWith('plugin:layout.')) {
       const key = id.slice('plugin:layout.'.length)
       if (Object.hasOwn(layoutLabels, key)) void applyForegroundLayout(key as LayoutKey)
@@ -6735,6 +6897,20 @@ function registerIpcHandlers(): void {
           'orb:get-status',
           'orb:get-menu-data',
           'orb:launch-plugin',
+          'orb:move-plugin',
+          'orb:toggle-plugin-pin',
+          'orb:list-system-apps',
+          'orb:get-app-icon',
+          'orb:add-external-app',
+          'orb:pick-external-app',
+          'orb:remove-external-app',
+          'orb:move-external-app',
+          'orb:launch-external-app',
+          'orb:set-target-shortcut',
+          'orb:set-shortcuts-paused',
+          'orb:menu-resize-start',
+          'orb:menu-resize-end',
+          'orb:menu-reset-size',
           'orb:menu-action',
           'orb:close-menu'
         ].includes(channel)
@@ -8285,6 +8461,167 @@ function registerIpcHandlers(): void {
     if (typeof pluginId !== 'string' || !pluginId.trim()) return false
     return openStandalonePluginWindow(pluginId)
   })
+  handle('orb:move-plugin', (_e, move: PluginMove) => {
+    pluginStore.movePlugin(move)
+    publishPluginCatalogChange()
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:toggle-plugin-pin', (_e, pluginId: unknown) => {
+    if (typeof pluginId !== 'string' || !pluginId.trim()) return getOrbMenuDataSnapshot()
+    const current = pluginStore.listPlugins().find((item) => item.manifest.id === pluginId)
+    if (current) {
+      pluginStore.setPluginState(pluginId, { pinned: !current.pinned })
+      publishPluginCatalogChange()
+    }
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:list-system-apps', (_e, forceRefresh?: unknown) =>
+    scanInstalledSystemApps(Boolean(forceRefresh))
+  )
+  handle('orb:get-app-icon', (_e, appPath: unknown) =>
+    typeof appPath === 'string' ? getAppIconDataUrl(appPath) : null
+  )
+  handle('orb:add-external-app', (_e, input: unknown) => {
+    if (!input || typeof input !== 'object') return getOrbMenuDataSnapshot()
+    const raw = input as { name?: unknown; path?: unknown }
+    if (typeof raw.path !== 'string' || !isValidSystemAppPath(raw.path) || !fs.existsSync(raw.path)) {
+      throw new Error('无效的系统应用路径')
+    }
+    const name =
+      typeof raw.name === 'string' && raw.name.trim()
+        ? raw.name.trim().slice(0, 48)
+        : cleanAppDisplayName(raw.path)
+    configStore.addOrbExternalApp({
+      id: randomUUID().replace(/-/g, '').slice(0, 12),
+      name,
+      path: raw.path.trim()
+    })
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:pick-external-app', async () => {
+    orbMenuPickingApp = true
+    try {
+      const picked = await pickSystemAppWithDialog(orbMenuWindow)
+      if (picked) {
+        configStore.addOrbExternalApp({
+          id: randomUUID().replace(/-/g, '').slice(0, 12),
+          name: picked.name,
+          path: picked.path
+        })
+      }
+    } finally {
+      orbMenuPickingApp = false
+      if (orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible()) {
+        orbMenuWindow.focus()
+      }
+    }
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:remove-external-app', (_e, id: unknown) => {
+    if (typeof id !== 'string' || !id.trim()) return getOrbMenuDataSnapshot()
+    const next = configStore.removeOrbExternalApp(id)
+    globalShortcutManager?.setExternalAppBindings(next, { strict: false })
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:move-external-app', (_e, move: PluginMove) => {
+    if (
+      !move ||
+      typeof move.id !== 'string' ||
+      typeof move.targetId !== 'string' ||
+      (move.position !== 'before' && move.position !== 'after')
+    ) {
+      return getOrbMenuDataSnapshot()
+    }
+    configStore.moveOrbExternalApp(move)
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:launch-external-app', async (_e, id: unknown) => {
+    closeOrbMenuWindow({ scheduleTuck: false })
+    if (typeof id !== 'string' || !id.trim()) return false
+    const found = configStore.getOrbExternalApps().find((item) => item.id === id)
+    if (!found) return false
+    return launchSystemApp(found.path)
+  })
+  const setShortcutsPausedForSender = (sender: Electron.WebContents, paused: boolean) => {
+    const manager = requireGlobalShortcuts()
+    if (!paused) {
+      endShortcutRecording(sender)
+      return manager.getState()
+    }
+    const id = sender.id
+    if (!shortcutRecordingCleanup.has(sender)) {
+      const finish = () => endShortcutRecording(sender)
+      const onNavigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
+        if (event.isMainFrame && !event.isSameDocument) finish()
+      }
+      shortcutRecordingCleanup.set(sender, () => {
+        shortcutRecordingCleanup.delete(sender)
+        sender.removeListener('destroyed', finish)
+        sender.removeListener('did-start-navigation', onNavigation)
+        if (!sender.isDestroyed()) sender.setIgnoreMenuShortcuts(false)
+        if (!isQuitting) manager.setPaused(false, id)
+      })
+      sender.once('destroyed', finish)
+      sender.on('did-start-navigation', onNavigation)
+      sender.setIgnoreMenuShortcuts(true)
+    }
+    return manager.setPaused(true, id)
+  }
+  handle('orb:set-shortcuts-paused', (e, paused: unknown) => {
+    setShortcutsPausedForSender(e.sender, Boolean(paused))
+  })
+  handle('orb:set-target-shortcut', (e, payload: OrbShortcutTarget) => {
+    endShortcutRecording(e.sender)
+    if (!payload || typeof payload.id !== 'string' || typeof payload.accelerator !== 'string') {
+      throw new Error('无效的快捷键参数')
+    }
+    const manager = requireGlobalShortcuts()
+    const accel = payload.accelerator.trim()
+    if (payload.kind === 'external') {
+      const list = configStore.getOrbExternalApps()
+      if (!list.some((item) => item.id === payload.id)) {
+        throw new Error('未找到对应的系统应用')
+      }
+      const nextList = list.map((item) =>
+        item.id === payload.id ? { ...item, shortcut: accel || undefined } : item
+      )
+      manager.setExternalAppBindings(nextList, { strict: true })
+      configStore.updateOrbExternalApp(payload.id, { shortcut: accel || null })
+    } else if (payload.kind === 'plugin') {
+      if (!pluginStore.isPluginEnabled(payload.id)) {
+        throw new Error('插件未启用')
+      }
+      const shortcutId = pluginShortcutId(payload.id)
+      const patch = accel
+        ? { accelerator: accel, enabled: true }
+        : isPluginShortcutId(shortcutId)
+          ? { accelerator: '', enabled: false }
+          : { enabled: false }
+      const next = manager.updateItem(shortcutId, patch)
+      const entry = next.items.find((item) => item.id === shortcutId)
+      if (accel && !entry?.registered) {
+        throw new Error(entry?.error ?? '快捷键暂未生效，请换一个组合键')
+      }
+    } else if (payload.kind === 'core') {
+      const shortcutId: GlobalShortcutId | null =
+        payload.id === 'main' ? 'quickSearch' : payload.id === 'widget' ? 'toggleWidget' : null
+      if (!shortcutId) throw new Error('无效的快捷入口')
+      const patch = accel ? { accelerator: accel, enabled: true } : { enabled: false }
+      const next = manager.updateItem(shortcutId, patch)
+      const entry = next.items.find((item) => item.id === shortcutId)
+      if (accel && !entry?.registered) {
+        throw new Error(entry?.error ?? '快捷键暂未生效，请换一个组合键')
+      }
+    }
+    return getOrbMenuDataSnapshot()
+  })
+  handle('orb:menu-resize-start', (_e, edge: unknown) => {
+    const validEdges: OrbMenuResizeEdge[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+    if (typeof edge !== 'string' || !validEdges.includes(edge as OrbMenuResizeEdge)) return
+    startOrbMenuResize(edge as OrbMenuResizeEdge)
+  })
+  handle('orb:menu-resize-end', () => finishOrbMenuResize())
+  handle('orb:menu-reset-size', () => resetOrbMenuSize())
   handle('orb:menu-action', (_e, action: unknown) => {
     const validActions: OrbMenuAction[] = [
       'main',
@@ -11595,32 +11932,9 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     requireGlobalShortcuts().applyPrefixPreset(prefix)
   )
   handle('shortcuts:reset-global', () => requireGlobalShortcuts().resetDefaults())
-  handle('shortcuts:set-paused', (e, paused: boolean) => {
-    const manager = requireGlobalShortcuts()
-    if (!paused) {
-      endShortcutRecording(e.sender)
-      return manager.getState()
-    }
-    const sender = e.sender
-    const id = sender.id
-    if (!shortcutRecordingCleanup.has(sender)) {
-      const finish = () => endShortcutRecording(sender)
-      const onNavigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
-        if (event.isMainFrame && !event.isSameDocument) finish()
-      }
-      shortcutRecordingCleanup.set(sender, () => {
-        shortcutRecordingCleanup.delete(sender)
-        sender.removeListener('destroyed', finish)
-        sender.removeListener('did-start-navigation', onNavigation)
-        if (!sender.isDestroyed()) sender.setIgnoreMenuShortcuts(false)
-        if (!isQuitting) manager.setPaused(false, id)
-      })
-      sender.once('destroyed', finish)
-      sender.on('did-start-navigation', onNavigation)
-      sender.setIgnoreMenuShortcuts(true)
-    }
-    return manager.setPaused(true, id)
-  })
+  handle('shortcuts:set-paused', (e, paused: boolean) =>
+    setShortcutsPausedForSender(e.sender, paused)
+  )
   handle('shortcuts:trigger-global', (_e, id: GlobalShortcutId) =>
     requireGlobalShortcuts().trigger(id)
   )
@@ -11867,6 +12181,7 @@ app.whenReady().then(async () => {
         : false,
     highPriorityTap: macEventTap
   })
+  globalShortcutManager.setExternalAppBindings(configStore.getOrbExternalApps(), { strict: false })
 
   const initialHistoryRetention = configStore.getHistoryRetentionConfig()
   screenshotService?.setHistoryCapacity(
