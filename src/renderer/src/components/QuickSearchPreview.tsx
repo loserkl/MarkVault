@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Folder as FolderIcon, Lock } from 'lucide-react'
+import { Folder as FolderIcon, Lock, ShieldCheck } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { TagPill } from '../ui'
 import { formatRelativeTime } from '../utils/format'
@@ -82,6 +82,12 @@ export default function QuickSearchPreview({ note, pattern, folderName }: {
           <div className="py-10 flex flex-col items-center justify-center gap-2 text-center text-secondary">
             <Lock size={20} strokeWidth={1.75} className="text-accent" />
             <p className="text-footnote">此笔记已加锁，打开后输入密码查看</p>
+          </div>
+        ) : note.noteKind === 'secret' ? (
+          <div className="py-10 flex flex-col items-center justify-center gap-2 text-center text-secondary">
+            <ShieldCheck size={22} strokeWidth={1.75} className="text-success" />
+            <p className="text-footnote font-medium text-primary">专用密码文档 · 不会被 AI 识别</p>
+            <p className="text-caption text-tertiary">内容默认掩码且不进入检索预览，打开后查看条目</p>
           </div>
         ) : (
           <div ref={ref} className="markdown-preview mv-palette-preview-markdown" onClick={(event) => event.preventDefault()}/>

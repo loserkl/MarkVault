@@ -52,6 +52,7 @@ export interface UnifiedSidebarProps {
   onSelectNote: (id: string, reuseTab?: boolean) => void
   onFocusEditor: () => void
   onCreateNote: (folderId?: string | null) => void
+  onCreateSecretNote?: (folderId?: string | null) => void
   onOpenTemplates: () => void
   onImportFiles: (folderId?: string | null) => void
   onImportFolder: (folderId?: string | null) => void
@@ -70,6 +71,7 @@ export interface UnifiedSidebarProps {
   onTogglePin: (note: NoteSummary) => void
   onToggleFavorite: (note: NoteSummary) => void
   onToggleLock?: (note: NoteSummary) => void
+  onToggleSecret?: (note: NoteSummary) => void
   onDuplicateNote: (id: string) => void
   onCopyNoteFile: (id: string) => Promise<void>
   onCopyNoteFiles?: (ids: string[]) => Promise<void>

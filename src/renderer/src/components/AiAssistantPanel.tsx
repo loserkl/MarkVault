@@ -678,7 +678,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [appliedTagMsgIds, setAppliedTagMsgIds] = useState<Set<string>>(() => new Set())
   const [creatingRemindersForId, setCreatingRemindersForId] = useState<string | null>(null)
 
-  const isIncognitoNote = Boolean(isNoteLocked || note?.isLocked)
+  const isIncognitoNote = Boolean(isNoteLocked || note?.isLocked || note?.noteKind === 'secret')
   const isPanelVisible = open || wideModalOpen
   const historyOpen = Boolean(historyAnchor)
 
@@ -716,13 +716,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           setRefCandidates(
             hits
               .map((h) => h.note)
-              .filter((n) => !n.isLocked && !n.isDeleted && n.id !== note?.id)
+              .filter((n) => !n.isLocked && n.noteKind !== 'secret' && !n.isDeleted && n.id !== note?.id)
               .slice(0, 12)
           )
         } else if (window.api?.listNotes) {
           const list = await window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', limit: 20 })
           if (!active) return
-          setRefCandidates(list.filter((n) => !n.isLocked && !n.isDeleted && n.id !== note?.id).slice(0, 12))
+          setRefCandidates(list.filter((n) => !n.isLocked && n.noteKind !== 'secret' && !n.isDeleted && n.id !== note?.id).slice(0, 12))
         }
       } catch {
         if (active) setRefCandidates([])
@@ -747,8 +747,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }
       try {
         const full = await window.api.getNote(summary.id)
-        if (!full || full.isLocked || full.isDeleted) {
-          onToast('受保护或已删除笔记不可引用', 'info')
+        if (!full || full.isLocked || full.noteKind === 'secret' || full.isDeleted) {
+          onToast(
+            full?.noteKind === 'secret'
+              ? '此为专用密码文档，不会被 AI 识别或引用'
+              : '受保护或已删除笔记不可引用',
+            'info'
+          )
           return
         }
         setReferencedNotes((prev) =>
@@ -772,7 +777,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
       for (const id of uniqueIds) {
         if (note && id === note.id) {
-          if (note.isLocked) skippedLocked++
+          if (note.isLocked || note.noteKind === 'secret') skippedLocked++
           else setIncludeNoteContext(true)
           continue
         }
@@ -781,7 +786,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         try {
           const full = await window.api.getNote(id)
           if (!full || full.isDeleted) continue
-          if (full.isLocked) {
+          if (full.isLocked || full.noteKind === 'secret') {
             skippedLocked++
             continue
           }
@@ -1568,9 +1573,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
       if (
         !options?.materialOverride &&
-        isNoteLocked &&
+        (isNoteLocked || note?.noteKind === 'secret') &&
         (includeNoteContext || options?.selectionOverride || activeSelection)
       ) {
+        if (note?.noteKind === 'secret') {
+          onToast('当前笔记为专用密码文档，不会被 AI 识别或发送', 'info')
+        }
         return
       }
 
@@ -1707,12 +1715,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               const hits = await window.api.searchNotes(keywords)
               const topHits = hits
                 .map((h) => h.note)
-                .filter((n) => !n.isLocked && !n.isDeleted && !seenIds.has(n.id))
+                .filter((n) => !n.isLocked && n.noteKind !== 'secret' && !n.isDeleted && !seenIds.has(n.id))
                 .slice(0, 3)
               for (const hit of topHits) {
                 try {
                   const full = await window.api.getNote(hit.id)
-                  if (full && !full.isLocked && !full.isDeleted && full.contentMd.trim()) {
+                  if (full && !full.isLocked && full.noteKind !== 'secret' && !full.isDeleted && full.contentMd.trim()) {
                     seenIds.add(full.id)
                     collectedVaultRefs.push({
                       id: full.id,
@@ -3227,7 +3235,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   fallbackModelName={sessionModel || aiConfig?.model || 'AI 助手'}
                   canInsert={canInsert}
                   isNoteLocked={isNoteLocked}
-                  noteIsLocked={Boolean(note?.isLocked)}
+                  noteIsLocked={Boolean(note?.isLocked || note?.noteKind === 'secret')}
                   hasMultiNotes={referencedNotes.length >= 1}
                   copied={copiedId === msg.id}
                   materialOpen={expandedMaterialIds.has(msg.id)}

@@ -144,6 +144,9 @@ const AiRelatedNotesPanel = lazy(() =>
 const TableBuilderModal = lazy(() =>
   import('./TableBuilderModal').then((m) => ({ default: m.TableBuilderModal }))
 )
+const SecretDocumentEditor = lazy(() =>
+  import('./SecretDocumentEditor').then((m) => ({ default: m.SecretDocumentEditor }))
+)
 
 export type { EditorViewMode }
 
@@ -183,6 +186,7 @@ interface MarkdownEditorProps {
   lockStatus?: NoteLockStatus
   onUnlockNotes?: (password: string) => Promise<boolean>
   onToggleLock?: (note: Note) => void
+  onToggleSecret?: (note: Note) => void
   onRelockSession?: () => void
   onDuplicateNote: (noteId: string) => Promise<void>
   onSaveAsTemplate?: (noteId: string) => Promise<void>
@@ -373,6 +377,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   lockStatus,
   onUnlockNotes,
   onToggleLock,
+  onToggleSecret,
   onRelockSession,
   onDuplicateNote,
   onSaveAsTemplate,
@@ -1697,7 +1702,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const appliedAiMsgIdsRef = useRef<Set<string>>(new Set())
   const isAiNoteLocked = Boolean(
-    note?.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked)
+    note?.noteKind === 'secret' ||
+    (note?.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked))
   )
 
   useEffect(() => {
@@ -2544,6 +2550,27 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           hint={lockStatus?.hint}
           onUnlock={onUnlockNotes ?? (async () => false)}
         />
+      </main>
+    )
+  }
+
+  if (note.noteKind === 'secret') {
+    return (
+      <main className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
+        <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
+        {tabsBar}
+        <React.Suspense fallback={null}>
+          <SecretDocumentEditor
+            note={note}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={onToggleSidebar}
+            onChangeTitle={(t, id) => onChangeTitle(t, id)}
+            onChangeContent={(c, id) => onChangeContent(c, id)}
+            onToggleLock={onToggleLock ? () => onToggleLock(note) : undefined}
+            onConvertToStandard={onToggleSecret ? () => onToggleSecret(note) : undefined}
+            onToast={onToast}
+          />
+        </React.Suspense>
       </main>
     )
   }

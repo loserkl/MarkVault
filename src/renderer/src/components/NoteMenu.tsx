@@ -1,5 +1,5 @@
 // 侧栏、标签页和首页共用笔记菜单，各入口按可用操作传入回调。
-import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, Copy, Crosshair, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, Copy, Crosshair, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, ShieldCheck, ShieldOff, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -13,6 +13,7 @@ export interface NoteMenuContext {
   pin: () => void
   favorite: () => void
   toggleLock?: () => void
+  toggleSecret?: () => void
   relock?: () => void
   copyLink?: () => void
   copyFile?: () => void
@@ -29,7 +30,7 @@ export interface NoteMenuContext {
 }
 
 export function buildNoteMenu(
-  note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean },
+  note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean; noteKind?: 'standard' | 'secret' },
   context: NoteMenuContext
 ) {
   const groups: Array<Array<{ label: string; glyph: LucideIcon; run?: () => void; shortcut?: string; danger?: boolean; disabled?: boolean }>> = [
@@ -43,7 +44,8 @@ export function buildNoteMenu(
       { label: note.isPinned ? '取消固定' : '固定笔记', glyph: Pin, shortcut: shortcut('listPin'), run: context.pin },
       { label: note.isFavorite ? '取消收藏' : '收藏笔记', glyph: Star, shortcut: shortcut('listFavorite'), run: context.favorite },
       { label: '重新上锁', glyph: Lock, run: context.relock },
-      { label: note.isLocked ? '取消加锁' : '锁定笔记', glyph: note.isLocked ? LockOpen : Lock, run: context.toggleLock }
+      { label: note.isLocked ? '取消加锁' : '锁定笔记', glyph: note.isLocked ? LockOpen : Lock, run: context.toggleLock },
+      { label: note.noteKind === 'secret' ? '转为普通笔记' : '转为密码文档（AI 不可见）', glyph: note.noteKind === 'secret' ? ShieldOff : ShieldCheck, run: context.toggleSecret }
     ],
     [
       { label: '复制双链', glyph: Link2, run: context.copyLink },
@@ -66,7 +68,7 @@ export function NoteMenuItems({
   note,
   context
 }: {
-  note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean }
+  note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean; noteKind?: 'standard' | 'secret' }
   context: NoteMenuContext
 }) {
   return buildNoteMenu(note, context).map((group, index) => (

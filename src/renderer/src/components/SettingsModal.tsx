@@ -87,6 +87,7 @@ import {
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { WebhookChannelsSection } from './WebhookChannelsSection'
 import { FloatingOrbSettingsRows } from './orb/FloatingOrbSettingsRows'
+import { SensitiveScanRow } from './SensitiveScanRow'
 import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import type { NoteLockModalMode } from './NoteLockModals'
 import { usePref } from '../utils/prefs'
@@ -2089,6 +2090,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </div>
                         }
                       />
+                      <SensitiveScanRow onToast={onToast} />
                     </SettingsGroup>
                   )}
                 </>

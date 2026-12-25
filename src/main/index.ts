@@ -7281,7 +7281,7 @@ function registerIpcHandlers(): void {
 
   handle(
     'notes:create',
-    (e, input: { folderId?: string | null; title?: string; contentMd?: string }) =>
+    (e, input: { folderId?: string | null; title?: string; contentMd?: string; noteKind?: 'standard' | 'secret' }) =>
       runDbWrite(() => {
         const note = requireDb().createNote(input)
         activeSync?.notifyLocalChange()
@@ -7290,17 +7290,23 @@ function registerIpcHandlers(): void {
       })
   )
 
+  handle('notes:scan-sensitive', () => requireDb().scanSensitiveStandardNotes())
+
   handle('notes:update', (e, id: string, patch: NoteUpdatePatch) =>
     runDbWrite(() => {
       const t0 = performance.now()
       const db = requireDb()
-      if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined) {
+      if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined || patch.noteKind !== undefined) {
         assertNoteUnlocked(db, id)
       }
       const note = db.updateNote(id, patch)
       memoryManager?.recordPostTrimDbLatency('save', performance.now() - t0)
       activeSync?.notifyLocalChange()
-      if (!note.isLocked) aiRuntime?.indexManager.scheduleNoteUpdate(note.id)
+      if (!note.isLocked && note.noteKind !== 'secret') {
+        aiRuntime?.indexManager.scheduleNoteUpdate(note.id)
+      } else {
+        aiRuntime?.indexManager.purgeNote(note.id)
+      }
       notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
       return redactNoteIfLocked(note)!
     })
@@ -7312,7 +7318,7 @@ function registerIpcHandlers(): void {
       runDbWrite(() => {
         const t0 = performance.now()
         const db = requireDb()
-        if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined) {
+        if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined || patch.noteKind !== undefined) {
           assertNoteUnlocked(db, id)
         }
         const res = db.updateNoteChecked(id, patch, baseRevision)
@@ -7326,7 +7332,11 @@ function registerIpcHandlers(): void {
             })
           }
           notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [res.note.id] })
-          if (!res.note.isLocked) aiRuntime?.indexManager.scheduleNoteUpdate(res.note.id)
+          if (!res.note.isLocked && res.note.noteKind !== 'secret') {
+            aiRuntime?.indexManager.scheduleNoteUpdate(res.note.id)
+          } else {
+            aiRuntime?.indexManager.purgeNote(res.note.id)
+          }
           return { ...res, note: redactNoteIfLocked(res.note)! }
         }
         return {
@@ -8816,8 +8826,8 @@ function registerIpcHandlers(): void {
       if (!note || note.isDeleted) {
         throw new Error('未找到要推送的笔记')
       }
-      if (note.isLocked) {
-        throw new Error('已加锁的笔记不能直接推送到外部群机器人')
+      if (note.isLocked || note.noteKind === 'secret') {
+        throw new Error('密码文档与已加锁笔记不能直接推送到外部群机器人')
       }
       const title =
         typeof snapshot?.title === 'string' && snapshot.title.trim()
@@ -8935,7 +8945,7 @@ function registerIpcHandlers(): void {
     const { organizeKnowledge } = await import('../shared/ai/organize')
     const { createHash } = await import('node:crypto')
     if (activeDb !== db || db.isClosed()) throw new Error('笔记库已切换')
-    const notes = db.listNotes({}).filter((n) => !n.isLocked && !n.isDeleted)
+    const notes = db.listNotes({}).filter((n) => !n.isLocked && n.noteKind !== 'secret' && !n.isDeleted)
     // Only notes of the same word count can have identical bodies. Never send bodies to the renderer.
     const counts = new Map<number, number>()
     for (const note of notes) counts.set(note.wordCount, (counts.get(note.wordCount) ?? 0) + 1)
@@ -8993,8 +9003,9 @@ function registerIpcHandlers(): void {
         if (!activeDb || activeDb.isClosed()) return []
         return activeDb
           .searchNotes(query, {})
+          .filter((r) => !r.note.isLocked && r.note.noteKind !== 'secret')
           .slice(0, limit)
-          .map((r) => ({ id: r.note.id, title: r.note.title, isLocked: r.note.isLocked }))
+          .map((r) => ({ id: r.note.id, title: r.note.title, isLocked: r.note.isLocked, noteKind: r.note.noteKind }))
       },
       getNote: (noteId) => {
         if (!activeDb || activeDb.isClosed()) return null
@@ -9022,6 +9033,7 @@ function registerIpcHandlers(): void {
           if (!activeDb || activeDb.isClosed()) return []
           return activeDb
             .searchNotes(query, {})
+            .filter((r) => !r.note.isLocked && r.note.noteKind !== 'secret')
             .slice(0, limit)
             .map((r) => ({
               id: r.note.id,
@@ -9037,6 +9049,7 @@ function registerIpcHandlers(): void {
           if (!activeDb || activeDb.isClosed()) return []
           return activeDb
             .listNotes({})
+            .filter((n) => !n.isLocked && n.noteKind !== 'secret')
             .slice(0, limit)
             .map((n) => ({
               id: n.id,
@@ -9051,7 +9064,7 @@ function registerIpcHandlers(): void {
         getNote: (noteId) => {
           if (!activeDb || activeDb.isClosed()) return null
           const n = activeDb.getNote(noteId)
-          if (!n || n.isLocked || n.isDeleted) return null
+          if (!n || n.isLocked || n.noteKind === 'secret' || n.isDeleted) return null
           return {
             id: n.id,
             title: n.title,
@@ -9100,7 +9113,7 @@ function registerIpcHandlers(): void {
         appendToNote: ({ noteId, appendMd }) => {
           const db = requireDb()
           const prev = db.getNote(noteId)
-          if (!prev || prev.isLocked || prev.isDeleted) return null
+          if (!prev || prev.isLocked || prev.noteKind === 'secret' || prev.isDeleted) return null
           const nextContent = prev.contentMd.trimEnd()
             ? `${prev.contentMd.trimEnd()}\n\n${appendMd}`
             : appendMd
@@ -9112,7 +9125,7 @@ function registerIpcHandlers(): void {
         updateNoteContent: ({ noteId, findText, replaceText }) => {
           const db = requireDb()
           const prev = db.getNote(noteId)
-          if (!prev || prev.isLocked || prev.isDeleted || !findText || !prev.contentMd.includes(findText)) {
+          if (!prev || prev.isLocked || prev.noteKind === 'secret' || prev.isDeleted || !findText || !prev.contentMd.includes(findText)) {
             return null
           }
           const nextContent = prev.contentMd.replace(findText, replaceText)
@@ -9124,7 +9137,7 @@ function registerIpcHandlers(): void {
         restoreNoteContent: (noteId, contentMd) => {
           if (!activeDb || activeDb.isClosed()) return false
           const prev = activeDb.getNote(noteId)
-          if (!prev || prev.isLocked) return false
+          if (!prev || prev.isLocked || prev.noteKind === 'secret') return false
           activeDb.updateNote(noteId, { contentMd })
           activeSync?.notifyLocalChange()
           sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
@@ -9133,7 +9146,7 @@ function registerIpcHandlers(): void {
         deleteNotePermanentlyOrTrash: (noteId) => {
           if (!activeDb || activeDb.isClosed()) return false
           const prev = activeDb.getNote(noteId)
-          if (!prev || prev.isLocked) return false
+          if (!prev || prev.isLocked || prev.noteKind === 'secret') return false
           activeDb.softDeleteNote(noteId)
           activeSync?.notifyLocalChange()
           sendToAllWindows('vault:reloaded', { changedNoteIds: [noteId], localSource: true })
@@ -9142,7 +9155,7 @@ function registerIpcHandlers(): void {
         addTagsToNote: (noteId, tags) => {
           const db = requireDb()
           const prev = db.getNote(noteId)
-          if (!prev || prev.isLocked || prev.isDeleted) return null
+          if (!prev || prev.isLocked || prev.noteKind === 'secret' || prev.isDeleted) return null
           const prevTagNames = prev.tags.map((t) => t.name)
           for (const rawName of tags) {
             const clean = rawName.trim()
@@ -9157,7 +9170,7 @@ function registerIpcHandlers(): void {
         setNoteTags: (noteId, tags) => {
           if (!activeDb || activeDb.isClosed()) return false
           const prev = activeDb.getNote(noteId)
-          if (!prev || prev.isLocked) return false
+          if (!prev || prev.isLocked || prev.noteKind === 'secret') return false
           const wanted = new Set(tags.map((t) => t.trim().toLowerCase()).filter(Boolean))
           for (const existing of prev.tags) {
             if (!wanted.has(existing.name.toLowerCase())) {
@@ -9372,7 +9385,7 @@ function registerIpcHandlers(): void {
       return null
     }
     const note = activeDb.getNote(avail.activeNoteId)
-    if (!note || note.isDeleted || note.isLocked) {
+    if (!note || note.isDeleted || note.isLocked || note.noteKind === 'secret') {
       return null
     }
     return {
@@ -10835,6 +10848,14 @@ function registerIpcHandlers(): void {
   handle('clipboard-history:copy-selection', (e, text: string) => {
     requireWorkbench(e.sender, ['builtin.clipboard-history'])
     return clipboardHistoryService?.copySelection(text) ?? false
+  })
+  handle('clipboard:copy-secret', async (_e, text: string, clearAfterMs?: number) => {
+    if (typeof text !== 'string' || !text || text.length > 65_536) return false
+    if (clipboardHistoryService) {
+      return clipboardHistoryService.copySecretText(text, clearAfterMs)
+    }
+    clipboard.writeText(text)
+    return true
   })
   handle('clipboard-history:get-state', async (e) => {
     if (!isClipboardRenderer(e.sender)) return { monitoring: false, items: [] }

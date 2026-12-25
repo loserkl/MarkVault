@@ -38,6 +38,7 @@ import {
   Puzzle,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Sparkles,
   Upload,
   Wand2
@@ -831,7 +832,7 @@ export default function App() {
     return false
   }, [])
 
-  const tryCreateAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string; inheritLocked?: boolean }) => {
+  const tryCreateAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string; inheritLocked?: boolean; noteKind?: 'standard' | 'secret' }) => {
     preloadEditor(viewModeRef.current === 'preview' ? 'edit' : viewModeRef.current)
     if (!(await flushPendingSave())) return false
     const current = selectionRef.current
@@ -853,7 +854,12 @@ export default function App() {
       }
       const created = wiki?.note ?? (options.copyId
         ? await window.api.duplicateNote(options.copyId)
-        : await window.api.createNote({ folderId, title: options.title?.trim() || '无标题笔记', contentMd: options.contentMd ?? '' }))
+        : await window.api.createNote({
+            folderId,
+            title: options.title?.trim() || (options.noteKind === 'secret' ? '新建密码文档' : '无标题笔记'),
+            contentMd: options.contentMd ?? '',
+            noteKind: options.noteKind
+          }))
       createdNote = true
       const tagNames = new Set(options.tags ?? [])
       if (current.type === 'tag') {
@@ -899,6 +905,16 @@ export default function App() {
       }),
     [createAndOpen]
   )
+  const handleCreateSecretNote = useCallback(
+    (folderId?: string | null) =>
+      createAndOpen({
+        folderId: typeof folderId === 'string' || folderId === null ? folderId : undefined,
+        title: '新建密码文档',
+        noteKind: 'secret',
+        message: '已创建专用密码文档，不会被 AI 识别'
+      }),
+    [createAndOpen]
+  )
   const handleCreateNoteWithTitle = useCallback((title: string) => createAndOpen({ title }), [createAndOpen])
   const handleCreateFromTemplate = useCallback((tpl: NoteTemplate) => createAndOpen({ title: tpl.defaultTitle, contentMd: tpl.contentMd, tags: tpl.tags, message: `已从「${tpl.name}」创建笔记` }), [createAndOpen])
 
@@ -909,6 +925,10 @@ export default function App() {
       if (!curr || curr.isDeleted) return
       if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
         toast({ kind: 'info', message: '请先解锁当前笔记' })
+        return
+      }
+      if (curr.noteKind === 'secret') {
+        toast({ kind: 'info', message: '当前为专用密码文档，请直接在条目卡片中编辑' })
         return
       }
       const sep = curr.contentMd.trim().length > 0 ? '\n\n' : ''
@@ -1413,6 +1433,10 @@ export default function App() {
     (folderId?: string | null) => void handleCreateNote(folderId),
     [handleCreateNote]
   )
+  const handleCreateSecretNoteCb = useCallback(
+    (folderId?: string | null) => void handleCreateSecretNote(folderId),
+    [handleCreateSecretNote]
+  )
   const handleOpenTemplates = useCallback(() => setTemplatesOpen(true), [])
   const handleImportAnyCb = useCallback((folderId?: string | null) => void handleImportAny(folderId), [handleImportAny])
   const handleImportFolderCb = useCallback((folderId?: string | null) => void handleImportFolder(folderId), [handleImportFolder])
@@ -1845,6 +1869,36 @@ export default function App() {
   const handleToggleLockCb = useCallback(
     (note: NoteSummary) => void handleToggleLock(note),
     [handleToggleLock]
+  )
+  const handleToggleSecret = useCallback(
+    async (note: NoteSummary) => {
+      const nextKind = note.noteKind === 'secret' ? 'standard' : 'secret'
+      if (!(await flushPendingSave())) return
+      try {
+        const updated = await window.api.updateNote(note.id, { noteKind: nextKind })
+        if (activeNoteRef.current?.id === note.id) {
+          setActiveNote(updated)
+        }
+        await refreshVaultLists()
+        toast({
+          kind: 'success',
+          message:
+            nextKind === 'secret'
+              ? '已转为专用密码文档，不会被 AI 识别'
+              : '已转为普通笔记'
+        })
+      } catch (err) {
+        toast({
+          kind: 'error',
+          message: err instanceof Error ? err.message : '切换文档类型失败'
+        })
+      }
+    },
+    [flushPendingSave, refreshVaultLists, setActiveNote, toast]
+  )
+  const handleToggleSecretCb = useCallback(
+    (note: NoteSummary) => void handleToggleSecret(note),
+    [handleToggleSecret]
   )
   const handleRelockSessionCb = useCallback(() => void handleRelockSession(), [handleRelockSession])
   const handleOpenLockModalCb = useCallback((mode: NoteLockModalMode) => {
@@ -2562,6 +2616,15 @@ export default function App() {
         shortcut: formatShortcut(shortcut('newNote'), mac),
         icon: <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => void handleCreateNote()
+      },
+      {
+        id: 'new-secret-note',
+        category: '笔记与编辑',
+        label: '新建密码文档',
+        description: '专用密码文档 · 不会被 AI 识别，复制不入剪贴板历史',
+        keywords: 'password secret vault 密码 账号 隐私 脱敏',
+        icon: <ShieldCheck className="w-3.5 h-3.5 text-success" strokeWidth={1.75} />,
+        run: () => void handleCreateSecretNote()
       },
       {
         id: 'ai-assistant',
@@ -3417,6 +3480,10 @@ export default function App() {
         toast({ kind: 'info', message: '请先解锁当前笔记' })
         return false
       }
+      if (active.noteKind === 'secret') {
+        toast({ kind: 'info', message: '当前为专用密码文档，不能直接写入插件文本' })
+        return false
+      }
       if (editorHandleRef.current?.insertMarkdown(mdBlock)) {
         toast({ kind: 'success', message: successMsg })
         return true
@@ -3433,6 +3500,7 @@ export default function App() {
   )
 
   const pluginNoteId = activeNote && !activeNote.isDeleted && !activeNote.lockedContentRedacted &&
+    activeNote.noteKind !== 'secret' &&
     (!activeNote.isLocked || lockStatus.sessionUnlocked) ? activeNote.id : null
   const pluginNoteTitle = pluginNoteId ? activeNote?.title : undefined
   const pluginNoteRevision = pluginNoteId ? activeNote?.revision : undefined
@@ -3574,6 +3642,7 @@ export default function App() {
           pin: () => handleTogglePin(note),
           favorite: () => handleToggleFavorite(note),
           toggleLock: () => handleToggleLockCb(note),
+          toggleSecret: () => handleToggleSecretCb(note),
           relock: note.isLocked && lockStatusRef.current.sessionUnlocked ? handleRelockSessionCb : undefined,
           copyLink: () => void handleCopyWikiLink(note.title),
           copyFile: () => void handleCopyNoteFile(id),
@@ -3592,6 +3661,7 @@ export default function App() {
       handleTogglePin,
       handleToggleFavorite,
       handleToggleLockCb,
+      handleToggleSecretCb,
       handleRelockSessionCb,
       handleCopyWikiLink,
       handleCopyNoteFile,
@@ -4061,6 +4131,7 @@ export default function App() {
           onSelectNote={handleSelectListNote}
           onFocusEditor={handleFocusEditor}
           onCreateNote={handleCreateNoteCb}
+          onCreateSecretNote={handleCreateSecretNoteCb}
           onOpenTemplates={handleOpenTemplates}
           onImportFiles={handleImportAnyCb}
           onImportFolder={handleImportFolderCb}
@@ -4077,6 +4148,7 @@ export default function App() {
           onTogglePin={handleTogglePin}
           onToggleFavorite={handleToggleFavorite}
           onToggleLock={handleToggleLockCb}
+          onToggleSecret={handleToggleSecretCb}
           onDuplicateNote={handleDuplicateNote}
           onCopyNoteFile={handleCopyNoteFile}
           onCopyNoteFiles={handleCopyNoteFiles}
@@ -4218,6 +4290,7 @@ export default function App() {
           lockStatus={lockStatus}
           onUnlockNotes={handleUnlockNotes}
           onToggleLock={handleToggleLockCb}
+          onToggleSecret={handleToggleSecretCb}
           onRelockSession={handleRelockSessionCb}
           onDuplicateNote={handleDuplicateNote}
           onSaveAsTemplate={handleSaveAsTemplate}

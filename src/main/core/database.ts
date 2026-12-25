@@ -3,6 +3,13 @@ import path from 'path'
 import os from 'os'
 import crypto from 'crypto'
 import Database from 'better-sqlite3'
+import {
+  isSerializedSecretDocument,
+  parseSecretDocument,
+  serializeSecretDocument,
+  summarizeSecretDocument
+} from '../../shared/secretDocument'
+import { scanTextForSensitiveRisks } from '../../shared/sensitiveRedaction'
 import { ulid } from 'ulid'
 import type {
   Attachment,
@@ -18,6 +25,7 @@ import type {
   LocalBackupInfo,
   Note,
   NoteHeadingsResponse,
+  NoteKind,
   NoteLockStatus,
   NoteQueryFilter,
   NoteSummary,
@@ -180,6 +188,7 @@ interface NoteSummaryRow {
   is_pinned: number
   is_favorite: number
   is_locked: number
+  note_kind?: string
   sort_order: number | null
   is_conflict_copy: number
   conflict_source_id: string | null
@@ -198,7 +207,7 @@ interface NoteRow extends NoteSummaryRow {
 
 const NOTE_SUMMARY_COLUMNS = `
   n.id, n.folder_id, n.title, n.summary, n.word_count,
-  n.is_pinned, n.is_favorite, n.is_locked, n.sort_order, n.is_conflict_copy, n.conflict_source_id,
+  n.is_pinned, n.is_favorite, n.is_locked, COALESCE(n.note_kind, 'standard') AS note_kind, n.sort_order, n.is_conflict_copy, n.conflict_source_id,
   n.is_deleted, n.deleted_at, n.created_at, n.updated_at, n.updated_by
 `
 
@@ -866,7 +875,7 @@ flowchart LR
   public getNoteFingerprints(): Map<string, string> {
     const rows = this.db
       .prepare(
-        `SELECT id, content_hash, is_deleted, updated_at, revision, folder_id, title, is_pinned, is_favorite, is_locked FROM notes`
+        `SELECT id, content_hash, is_deleted, updated_at, revision, folder_id, title, is_pinned, is_favorite, is_locked, COALESCE(note_kind, 'standard') AS note_kind FROM notes`
       )
       .all() as Array<{
       id: string
@@ -879,12 +888,13 @@ flowchart LR
       is_pinned: number
       is_favorite: number
       is_locked: number
+      note_kind: string
     }>
     const map = new Map<string, string>()
     for (const r of rows) {
       map.set(
         r.id,
-        `${r.content_hash}|${r.is_deleted}|${r.revision}|${r.updated_at}|${r.folder_id ?? ''}|${r.title}|${r.is_pinned}|${r.is_favorite}|${r.is_locked}`
+        `${r.content_hash}|${r.is_deleted}|${r.revision}|${r.updated_at}|${r.folder_id ?? ''}|${r.title}|${r.is_pinned}|${r.is_favorite}|${r.is_locked}|${r.note_kind}`
       )
     }
     return map
@@ -1357,7 +1367,7 @@ flowchart LR
       return this.oversizedFtsIdsCache.ids
     }
     const rows = this.prep(
-      `SELECT id FROM notes WHERE is_deleted = 0 AND is_locked = 0 AND LENGTH(content_md) > ?`
+      `SELECT id FROM notes WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard' AND LENGTH(content_md) > ?`
     ).all(VaultDatabase.MAX_FTS_INDEX_CHARS) as Array<{ id: string }>
     const ids = rows.map((r) => r.id)
     this.oversizedFtsIdsCache = { version: ver, ids }
@@ -1485,7 +1495,7 @@ flowchart LR
     }
 
     const rows = this.db
-      .prepare(`SELECT * FROM notes WHERE is_deleted = 0 AND is_locked = 0 ORDER BY created_at ASC`)
+      .prepare(`SELECT * FROM notes WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard' ORDER BY created_at ASC`)
       .all() as NoteRow[]
     const tagsByNote = this.getTagsMapForNotes(rows.map((row) => row.id))
 
@@ -1832,15 +1842,24 @@ flowchart LR
 
   private mapNoteSummary(row: NoteSummaryRow, tags: Tag[]): NoteSummary {
     const isLocked = Boolean(row.is_locked)
+    const noteKind: NoteKind = row.note_kind === 'secret' ? 'secret' : 'standard'
+    const safeSummary = isLocked
+      ? ''
+      : noteKind === 'secret'
+        ? (row.summary.startsWith('密码文档') || row.summary.startsWith('专用密码文档')
+            ? row.summary
+            : '专用密码文档 · 不会被 AI 识别')
+        : row.summary.replace(/<! markvault:table \{[^}]*(?:\} *|$)/g, '').trim()
     return {
       id: row.id,
       folderId: row.folder_id,
       title: row.title,
-      summary: isLocked ? '' : row.summary.replace(/<! markvault:table \{[^}]*(?:\} *|$)/g, '').trim(),
+      summary: safeSummary,
       wordCount: row.word_count,
       isPinned: Boolean(row.is_pinned),
       isFavorite: Boolean(row.is_favorite),
       isLocked,
+      noteKind,
       sortOrder:
         typeof row.sort_order === 'number' && Number.isFinite(row.sort_order)
           ? row.sort_order
@@ -1956,7 +1975,7 @@ flowchart LR
     for (const tok of tokens) {
       if (includeTags) {
         conditions.push(
-          `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0) OR EXISTS (
+          `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND COALESCE(n.note_kind, 'standard') = 'standard' AND instr(lower(n.content_md), lower(?)) > 0) OR EXISTS (
             SELECT 1 FROM note_tags nt
             INNER JOIN tags t ON t.id = nt.tag_id
             WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.is_deleted = 0
@@ -1966,7 +1985,7 @@ flowchart LR
         params.push(tok, tok, tok)
       } else {
         conditions.push(
-          `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0))`
+          `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND COALESCE(n.note_kind, 'standard') = 'standard' AND instr(lower(n.content_md), lower(?)) > 0))`
         )
         params.push(tok, tok)
       }
@@ -2057,25 +2076,53 @@ flowchart LR
   /** Keep AI index enumeration in listNotes() order without loading summaries, tags or bodies. */
   public listUnlockedNoteIds(): string[] {
     return this.prep(
-      `SELECT id FROM notes WHERE is_deleted = 0 AND is_locked = 0
+      `SELECT id FROM notes WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard'
        ORDER BY is_pinned DESC, updated_at DESC`
     ).pluck().all() as string[]
   }
 
   public countUnlockedNotes(): number {
     const row = this.prep(
-      `SELECT COUNT(*) AS cnt FROM notes WHERE is_deleted = 0 AND is_locked = 0`
+      `SELECT COUNT(*) AS cnt FROM notes WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard'`
     ).get() as { cnt: number }
     return row.cnt
   }
 
-  /** Recheck access at read time in case a queued note was locked or deleted after enumeration. */
+  /** Recheck access at read time in case a queued note was locked, marked secret, or deleted after enumeration. */
   public getUnlockedNoteContent(id: string): Pick<Note, 'id' | 'title' | 'contentMd'> | null {
     const row = this.prep(
       `SELECT id, title, content_md AS contentMd FROM notes
-       WHERE id = ? AND is_deleted = 0 AND is_locked = 0`
+       WHERE id = ? AND is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard'`
     ).get(id) as Pick<Note, 'id' | 'title' | 'contentMd'> | undefined
     return row ?? null
+  }
+
+  /** Pure local scan for ordinary notes that appear to contain plaintext credentials (returns masked snippets only). */
+  public scanSensitiveStandardNotes(): Array<{
+    id: string
+    title: string
+    totalCount: number
+    labels: string[]
+    preview: string
+  }> {
+    const rows = this.prep(
+      `SELECT id, title, content_md FROM notes
+       WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard'
+       ORDER BY updated_at DESC`
+    ).all() as Array<{ id: string; title: string; content_md: string }>
+    const findings: Array<{ id: string; title: string; totalCount: number; labels: string[]; preview: string }> = []
+    for (const row of rows) {
+      const hit = scanTextForSensitiveRisks(row.content_md)
+      if (!hit) continue
+      findings.push({
+        id: row.id,
+        title: row.title || '无标题笔记',
+        totalCount: hit.totalCount,
+        labels: hit.labels,
+        preview: hit.preview
+      })
+    }
+    return findings
   }
 
   /** Lightweight metadata-only lookup for plugin writeback tracking (zero content_md or tag join). */
@@ -2224,6 +2271,7 @@ flowchart LR
       isPinned: input.isPinned,
       isFavorite: input.isFavorite,
       isLocked: input.isLocked,
+      noteKind: input.noteKind,
       createdAt: input.createdAt
     })
     if (input.sourceFormat) {
@@ -2239,14 +2287,26 @@ flowchart LR
     isPinned?: boolean
     isFavorite?: boolean
     isLocked?: boolean
+    noteKind?: NoteKind
     createdAt?: number
   }): Note {
     const id = ulid()
     const now = Date.now()
     const createdAt = input.createdAt ?? now
     const title = (input.title ?? '无标题笔记').trim() || '无标题笔记'
-    const contentMd = input.contentMd ?? ''
-    const { summary, wordCount } = extractSummaryAndWordCount(contentMd)
+    const noteKind: NoteKind = input.noteKind === 'secret' ? 'secret' : 'standard'
+    const rawContentMd = input.contentMd ?? ''
+    const contentMd =
+      noteKind === 'secret'
+        ? isSerializedSecretDocument(rawContentMd)
+          ? rawContentMd
+          : serializeSecretDocument(parseSecretDocument(rawContentMd))
+        : rawContentMd
+    const computed =
+      noteKind === 'secret'
+        ? { summary: summarizeSecretDocument(contentMd), wordCount: 0 }
+        : extractSummaryAndWordCount(contentMd)
+    const { summary, wordCount } = computed
     const contentHash = sha256String(`${title}\n${contentMd}`)
 
     const writeTx = this.db.transaction(() => {
@@ -2254,9 +2314,9 @@ flowchart LR
         .prepare(
           `INSERT INTO notes (
             id, folder_id, title, content_md, summary, content_hash, revision,
-            word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
+            word_count, is_pinned, is_favorite, is_locked, note_kind, is_conflict_copy, conflict_source_id,
             is_deleted, deleted_at, created_at, updated_at, updated_by
-          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
         )
         .run(
           id,
@@ -2269,6 +2329,7 @@ flowchart LR
           input.isPinned ? 1 : 0,
           input.isFavorite ? 1 : 0,
           input.isLocked ? 1 : 0,
+          noteKind,
           createdAt,
           now,
           this.deviceName
@@ -2302,7 +2363,15 @@ flowchart LR
 
     const now = Date.now()
     const title = patch.title !== undefined ? patch.title : existing.title
-    const contentMd = patch.contentMd !== undefined ? patch.contentMd : existing.content_md
+    const existingKind: NoteKind = existing.note_kind === 'secret' ? 'secret' : 'standard'
+    const noteKind: NoteKind =
+      patch.noteKind === 'secret' || patch.noteKind === 'standard' ? patch.noteKind : existingKind
+    const kindChanged = noteKind !== existingKind
+    const rawContentMd = patch.contentMd !== undefined ? patch.contentMd : existing.content_md
+    const contentMd =
+      noteKind === 'secret' && !isSerializedSecretDocument(rawContentMd)
+        ? serializeSecretDocument(parseSecretDocument(rawContentMd))
+        : rawContentMd
     const folderId = patch.folderId !== undefined ? patch.folderId : existing.folder_id
     const isPinned = patch.isPinned !== undefined ? (patch.isPinned ? 1 : 0) : existing.is_pinned
     const isFavorite =
@@ -2310,13 +2379,16 @@ flowchart LR
     const isLocked =
       patch.isLocked !== undefined ? (patch.isLocked ? 1 : 0) : existing.is_locked
 
-    const textPatched = patch.title !== undefined || patch.contentMd !== undefined
+    const textPatched = patch.title !== undefined || patch.contentMd !== undefined || kindChanged
     let summary = existing.summary
     let wordCount = existing.word_count
     let contentHash = existing.content_hash
     let contentChanged = false
     if (textPatched) {
-      if (patch.contentMd !== undefined) {
+      if (noteKind === 'secret') {
+        summary = summarizeSecretDocument(contentMd)
+        wordCount = 0
+      } else if (patch.contentMd !== undefined || kindChanged) {
         const computed = extractSummaryAndWordCount(contentMd)
         summary = computed.summary
         wordCount = computed.wordCount
@@ -2329,7 +2401,8 @@ flowchart LR
       folderId !== existing.folder_id ||
       isPinned !== existing.is_pinned ||
       isFavorite !== existing.is_favorite ||
-      lockChanged
+      lockChanged ||
+      kindChanged
 
     // Optimistic concurrency guard (B5):
     // When baseRevision is supplied and stale with differing content, NEVER overwrite the newer note;
@@ -2347,9 +2420,9 @@ flowchart LR
           .prepare(
             `INSERT INTO notes (
               id, folder_id, title, content_md, summary, content_hash, revision,
-              word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
+              word_count, is_pinned, is_favorite, is_locked, note_kind, is_conflict_copy, conflict_source_id,
               is_deleted, deleted_at, created_at, updated_at, updated_by
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 1, ?, 0, NULL, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, ?, 1, ?, 0, NULL, ?, ?, ?)`
           )
           .run(
             conflictId,
@@ -2361,6 +2434,7 @@ flowchart LR
             wordCount,
             isFavorite,
             isLocked,
+            noteKind,
             existing.id,
             now,
             now,
@@ -2407,7 +2481,7 @@ flowchart LR
       this.prep(
         `UPDATE notes
          SET folder_id = ?, title = ?, content_md = ?, summary = ?, content_hash = ?,
-             revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?, is_locked = ?,
+             revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?, is_locked = ?, note_kind = ?,
              updated_at = ?, updated_by = ?
          WHERE id = ?`
       ).run(
@@ -2421,6 +2495,7 @@ flowchart LR
         isPinned,
         isFavorite,
         isLocked,
+        noteKind,
         now,
         this.deviceName,
         id
@@ -2434,7 +2509,7 @@ flowchart LR
         updatedWikiLinkNoteIds = this.propagateWikiLinkRenameInTx(id, existing.title, title, now)
       }
 
-      if (contentChanged || lockChanged) {
+      if (contentChanged || lockChanged || kindChanged) {
         this.enqueuePendingFtsInTx(id, now)
       }
       if (updatedWikiLinkNoteIds.length > 0) {
@@ -2460,7 +2535,7 @@ flowchart LR
         tagsText: string
       }
     }> = []
-    if (contentChanged || lockChanged) {
+    if (contentChanged || lockChanged || kindChanged) {
       ftsEntries.push({
         noteId: id,
         updatedAt: now,
@@ -2468,7 +2543,7 @@ flowchart LR
           title,
           contentMd,
           isDeleted: Boolean(existing.is_deleted),
-          isLocked: Boolean(isLocked),
+          isLocked: Boolean(isLocked) || noteKind === 'secret',
           tagsText: tags.map((t) => t.name).join(' ')
         }
       })
@@ -2482,6 +2557,7 @@ flowchart LR
       if (
         contentMd.length > 12_000 &&
         !lockChanged &&
+        !kindChanged &&
         updatedWikiLinkNoteIds.length === 0
       ) {
         this.scheduleDebouncedFtsFlush(1200)
@@ -2499,6 +2575,7 @@ flowchart LR
       isPinned: Boolean(isPinned),
       isFavorite: Boolean(isFavorite),
       isLocked: Boolean(isLocked),
+      noteKind,
       sortOrder:
         typeof existing.sort_order === 'number' && Number.isFinite(existing.sort_order)
           ? existing.sort_order
@@ -2751,7 +2828,8 @@ flowchart LR
       title: `${src.title} (副本)`,
       contentMd: src.contentMd,
       isFavorite: src.isFavorite,
-      isLocked: src.isLocked
+      isLocked: src.isLocked,
+      noteKind: src.noteKind
     })
     for (const tag of src.tags) {
       this.addTagToNote(copy.id, tag.id)
@@ -3599,7 +3677,7 @@ flowchart LR
   public rebuildFtsIndex(): void {
     const idRows = this.prep(`SELECT id FROM notes WHERE is_deleted = 0`).all() as Array<{ id: string }>
     const tagsMap = this.getTagsMapForNotes(idRows.map((n) => n.id))
-    const noteStream = this.prep(`SELECT id, title, content_md, is_locked FROM notes WHERE is_deleted = 0`)
+    const noteStream = this.prep(`SELECT id, title, content_md, is_locked, COALESCE(note_kind, 'standard') AS note_kind FROM notes WHERE is_deleted = 0`)
     const tx = this.searchDb.transaction(() => {
       this.searchDb.prepare(`DELETE FROM notes_fts`).run()
       this.searchDb.prepare(`DELETE FROM note_fts_map`).run()
@@ -3614,10 +3692,11 @@ flowchart LR
         title: string
         content_md: string
         is_locked: number
+        note_kind: string
       }>) {
         const tagsText = (tagsMap.get(n.id) || []).map((t) => t.name).join(' ')
-        // Locked notes index only title & tags so secret content never leaks in search
-        const indexedBody = n.is_locked ? '' : this.clipFtsBody(n.content_md)
+        // Locked & secret notes index only title & tags so secret content never leaks in search
+        const indexedBody = n.is_locked || n.note_kind === 'secret' ? '' : this.clipFtsBody(n.content_md)
         const info = ins.run(n.id, n.title, indexedBody, tagsText)
         insMap.run(n.id, Number(info.lastInsertRowid))
       }
@@ -3645,9 +3724,9 @@ flowchart LR
       tagsText = preloaded.tagsText
     } else {
       const row = this.prep(
-        `SELECT id, title, content_md, is_deleted, is_locked FROM notes WHERE id = ?`
+        `SELECT id, title, content_md, is_deleted, is_locked, COALESCE(note_kind, 'standard') AS note_kind FROM notes WHERE id = ?`
       ).get(noteId) as
-        | { id: string; title: string; content_md: string; is_deleted: number; is_locked: number }
+        | { id: string; title: string; content_md: string; is_deleted: number; is_locked: number; note_kind: string }
         | undefined
       if (!row || row.is_deleted) {
         this.deleteNoteFromFts(noteId)
@@ -3656,7 +3735,7 @@ flowchart LR
       title = row.title
       contentMd = row.content_md
       isDeleted = false
-      isLocked = Boolean(row.is_locked)
+      isLocked = Boolean(row.is_locked) || row.note_kind === 'secret'
       tagsText = this.getTagsForNote(noteId)
         .map((t) => t.name)
         .join(' ')
@@ -3821,11 +3900,11 @@ flowchart LR
            FROM notes n
            WHERE n.id IN (${placeholders}) AND n.is_deleted = 0
          )
-         SELECT id, title, folder_id, summary, word_count, is_pinned, is_favorite, is_locked,
+         SELECT id, title, folder_id, summary, word_count, is_pinned, is_favorite, is_locked, note_kind,
                 is_conflict_copy, is_deleted, deleted_at, conflict_source_id, created_at, updated_at,
                 updated_by, match_pos, content_len,
                 CASE
-                  WHEN is_locked = 0 AND match_pos > 0 THEN substr(_content_md, max(1, match_pos - 40), 180)
+                  WHEN is_locked = 0 AND note_kind = 'standard' AND match_pos > 0 THEN substr(_content_md, max(1, match_pos - 40), 180)
                   ELSE ''
                 END AS raw_snippet
          FROM matched`
@@ -5806,7 +5885,7 @@ flowchart LR
        LEFT JOIN note_tags nt ON nt.note_id = n.id AND nt.is_deleted = 0
        LEFT JOIN tags t ON t.id = nt.tag_id AND t.is_deleted = 0
        LEFT JOIN folders f ON f.id = n.folder_id AND f.is_deleted = 0
-       WHERE n.is_deleted = 0 AND n.is_locked = 0
+       WHERE n.is_deleted = 0 AND n.is_locked = 0 AND COALESCE(n.note_kind, 'standard') = 'standard'
          AND (t.name = '模板' OR f.name = '我的模板')
        ORDER BY n.updated_at DESC
        LIMIT 30`
@@ -5822,8 +5901,8 @@ flowchart LR
     if (!source) {
       throw new Error('源笔记不存在，无法保存为模板')
     }
-    if (source.isLocked) {
-      throw new Error('已加锁笔记的正文受隐私保护，不能存为普通模板')
+    if (source.isLocked || source.noteKind === 'secret') {
+      throw new Error('密码文档与已加锁笔记的正文受隐私保护，不能存为普通模板')
     }
     return this.saveSnippetAsTemplate(
       source.title.replace(/^\[模板\]\s*/, '').trim() || '自定义模板',
@@ -5832,8 +5911,13 @@ flowchart LR
   }
 
   public saveSnippetAsTemplate(name: string, contentMd: string, sourceNoteId?: string): Note {
-    if (sourceNoteId && this.getNoteLockFlag(sourceNoteId)) {
-      throw new Error('已加锁笔记的正文受隐私保护，不能存为普通片段')
+    if (sourceNoteId) {
+      const row = this.prep(`SELECT is_locked, COALESCE(note_kind, 'standard') AS note_kind FROM notes WHERE id = ?`).get(sourceNoteId) as
+        | { is_locked: number; note_kind: string }
+        | undefined
+      if (row && (row.is_locked || row.note_kind === 'secret')) {
+        throw new Error('密码文档与已加锁笔记的正文受隐私保护，不能存为普通片段')
+      }
     }
     const cleanBody = contentMd.trim()
     if (!cleanBody) {

@@ -40,6 +40,7 @@ interface RawNote {
   is_pinned: number
   is_favorite: number
   is_locked?: number
+  note_kind?: string
   sort_order?: number | null
   is_conflict_copy: number
   conflict_source_id: string | null
@@ -226,10 +227,13 @@ export async function recoverLegacyReminderOrder(
 
 function buildNoteMetaSql(db: Database.Database): string {
   const hasLocked = hasColumn(db, 'notes', 'is_locked')
+  const hasNoteKind = hasColumn(db, 'notes', 'note_kind')
   const hasSortOrder = hasColumn(db, 'notes', 'sort_order')
   return `SELECT id, folder_id, title, content_hash, revision, is_pinned, is_favorite, ${
     hasLocked ? 'is_locked' : '0 AS is_locked'
-  }, ${hasSortOrder ? 'sort_order' : 'NULL AS sort_order'}, is_deleted, deleted_at, updated_at, updated_by FROM notes`
+  }, ${hasNoteKind ? `COALESCE(note_kind, 'standard') AS note_kind` : `'standard' AS note_kind`}, ${
+    hasSortOrder ? 'sort_order' : 'NULL AS sort_order'
+  }, is_deleted, deleted_at, updated_at, updated_by FROM notes`
 }
 
 function mergeField3Way<T>(
@@ -515,6 +519,7 @@ export function mergeSqliteDatabases(params: {
       is_pinned: number
       is_favorite: number
       is_locked: number
+      note_kind: string
       sort_order: number | null
       is_deleted: number
       deleted_at: number | null
@@ -528,6 +533,7 @@ export function mergeSqliteDatabases(params: {
       isPinned?: number
       isFavorite?: number
       isLocked?: number
+      noteKind?: string
       sortOrder?: number | null
       revision?: number
       updatedAt?: number
@@ -549,7 +555,29 @@ export function mergeSqliteDatabases(params: {
           overrideFolderId?: string | null
           overrideIsFavorite?: number
           overrideIsLocked?: number
+          overrideNoteKind?: string
         }
+
+    const mergeNoteKind3Way = (
+      l: NoteMergeMeta,
+      r: NoteMergeMeta,
+      b: NoteMergeMeta | undefined
+    ): 'standard' | 'secret' => {
+      const lSecret = l.note_kind === 'secret'
+      const rSecret = r.note_kind === 'secret'
+      if (lSecret === rSecret) return lSecret ? 'secret' : 'standard'
+      if (b) {
+        const bSecret = b.note_kind === 'secret'
+        // Conservative security merge: once marked secret on either side, preserve secret.
+        if (!bSecret) return 'secret'
+        const secretSide = lSecret ? l : r
+        if (secretSide.content_hash !== b.content_hash || secretSide.title !== b.title) {
+          return 'secret'
+        }
+        return 'standard'
+      }
+      return 'secret'
+    }
 
     const mergeLocked3Way = (
       l: NoteMergeMeta,
@@ -665,6 +693,7 @@ export function mergeSqliteDatabases(params: {
         preferRemote
       )
       const mergedIsLocked = mergeLocked3Way(l, r, b)
+      const mergedNoteKind = mergeNoteKind3Way(l, r, b)
       const localRank = l.sort_order ?? null
       const remoteRank = r.sort_order ?? null
       const noteOrderWinner = noteOrderWinnerByFolder.get(mergedFolderId ?? '\u0000root')
@@ -683,6 +712,7 @@ export function mergeSqliteDatabases(params: {
         isPinned: mergedIsPinned,
         isFavorite: mergedIsFavorite,
         isLocked: mergedIsLocked,
+        noteKind: mergedNoteKind,
         sortOrder: mergedSortOrder
       }
 
@@ -690,7 +720,8 @@ export function mergeSqliteDatabases(params: {
         row.folder_id !== mergedFolderId ||
         row.is_pinned !== mergedIsPinned ||
         row.is_favorite !== mergedIsFavorite ||
-        (row.is_locked ? 1 : 0) !== mergedIsLocked
+        (row.is_locked ? 1 : 0) !== mergedIsLocked ||
+        (row.note_kind === 'secret' ? 'secret' : 'standard') !== mergedNoteKind
       const sortOrderDiffersFrom = (row: NoteMergeMeta): boolean =>
         (row.sort_order ?? null) !== (mergedSortOrder ?? null)
 
@@ -885,7 +916,8 @@ export function mergeSqliteDatabases(params: {
         winnerId: winner.id,
         overrideFolderId: mergedFolderId,
         overrideIsFavorite: mergedIsFavorite,
-        overrideIsLocked: mergedIsLocked
+        overrideIsLocked: mergedIsLocked,
+        overrideNoteKind: mergedNoteKind
       })
       conflictCopySourceMap.set(conflictId, winner.id)
       report.conflictCopiesCreated++
@@ -1018,9 +1050,9 @@ export function mergeSqliteDatabases(params: {
       const insNote = outDb.prepare(
         `INSERT INTO notes (
           id, folder_id, title, content_md, summary, content_hash, revision,
-          word_count, is_pinned, is_favorite, is_locked, sort_order, is_conflict_copy, conflict_source_id,
+          word_count, is_pinned, is_favorite, is_locked, note_kind, sort_order, is_conflict_copy, conflict_source_id,
           is_deleted, deleted_at, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       for (const plan of noteWritePlans) {
         const stmt = plan.source === 'local' ? selLocalNote : selRemoteNote
@@ -1042,6 +1074,7 @@ export function mergeSqliteDatabases(params: {
             ov?.isPinned !== undefined ? ov.isPinned : n.is_pinned,
             ov?.isFavorite !== undefined ? ov.isFavorite : n.is_favorite,
             ov?.isLocked !== undefined ? ov.isLocked : (n.is_locked ?? 0),
+            ov?.noteKind ?? (n.note_kind === 'secret' ? 'secret' : 'standard'),
             ov?.sortOrder !== undefined ? ov.sortOrder : (n.sort_order ?? null),
             n.is_conflict_copy,
             n.conflict_source_id,
@@ -1068,6 +1101,7 @@ export function mergeSqliteDatabases(params: {
             0,
             plan.overrideIsFavorite !== undefined ? plan.overrideIsFavorite : loser.is_favorite,
             plan.overrideIsLocked !== undefined ? plan.overrideIsLocked : (loser.is_locked ?? 0),
+            plan.overrideNoteKind ?? (loser.note_kind === 'secret' ? 'secret' : 'standard'),
             null,
             1,
             plan.winnerId,

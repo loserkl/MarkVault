@@ -21,6 +21,8 @@ export interface Tag {
   noteCount?: number
 }
 
+export type NoteKind = 'standard' | 'secret'
+
 export interface NoteSummary {
   id: string
   folderId: string | null
@@ -30,6 +32,7 @@ export interface NoteSummary {
   isPinned: boolean
   isFavorite: boolean
   isLocked: boolean
+  noteKind?: NoteKind
   sortOrder?: number | null
   isConflictCopy: boolean
   conflictSourceId: string | null
@@ -151,6 +154,7 @@ export interface NoteUpdatePatch {
   isPinned?: boolean
   isFavorite?: boolean
   isLocked?: boolean
+  noteKind?: NoteKind
 }
 
 export interface NoteLockStatus {

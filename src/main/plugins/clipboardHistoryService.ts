@@ -95,6 +95,7 @@ export class ClipboardHistoryService {
   private lastConvertedPng: { fingerprint: string; pngBuf: Buffer; pngFp: string } | null = null
   private suppressFingerprints = new Set<string>()
   private suppressUntil = 0
+  private secretClearTimer: ReturnType<typeof setTimeout> | null = null
   private saveTimer: NodeJS.Timeout | null = null
   private pendingSyncPromise: Promise<BackgroundClipboardEntry | null> | null = null
   private pollInFlightPromise: Promise<unknown> | null = null
@@ -171,6 +172,10 @@ export class ClipboardHistoryService {
     this.blobMeta.clear()
     this.retentionCharsByFingerprint.clear()
     this.lastPersistedImageFingerprints.clear()
+    if (this.secretClearTimer) {
+      clearTimeout(this.secretClearTimer)
+      this.secretClearTimer = null
+    }
     this.suppressFingerprints.clear()
     this.lastTextSnapshot = this.lastOversizedTextSignature = this.lastFingerprint = this.lastQuickImageSignature = ''
     this.lastConvertedPng = null
@@ -501,6 +506,52 @@ export class ClipboardHistoryService {
         this.lastClipboardEmpty = false
       }
       return ok
+    })
+  }
+
+  /**
+   * Copies a secret value while suppressing clipboard-history capture, and optionally clears
+   * the OS clipboard after `clearAfterMs` only if it still holds the exact same secret.
+   */
+  async copySecretText(text: string, clearAfterMs = 30_000): Promise<boolean> {
+    if (typeof text !== 'string' || !text || text.length > 65_536) return false
+    const safeClearMs = Number.isFinite(clearAfterMs) ? Math.max(0, Math.min(300_000, clearAfterMs)) : 0
+    return this.runWithClipboardWriteLock(async () => {
+      const ok = await writeSystemClipboardText(text, { platform: this.platform })
+      if (!ok) return false
+      const fp = this.hashText(text)
+      const crlfFp = this.hashText(text.replace(/\r?\n/g, '\r\n'))
+      this.suppressFingerprints = new Set([fp, crlfFp])
+      this.suppressUntil = Date.now() + Math.max(8_000, safeClearMs + 3_000)
+      this.lastTextSnapshot = ''
+      this.lastFingerprint = fp
+      this.lastQuickImageSignature = this.lastFilesSignature = ''
+      this.lastClipboardEmpty = false
+      if (this.secretClearTimer) {
+        clearTimeout(this.secretClearTimer)
+        this.secretClearTimer = null
+      }
+      if (safeClearMs > 0) {
+        this.secretClearTimer = setTimeout(() => {
+          this.secretClearTimer = null
+          if (this.stopped) return
+          void this.runWithClipboardWriteLock(async () => {
+            try {
+              const current = await clipboard.readText()
+              if (current && (this.hashText(current) === fp || this.hashText(current.replace(/\r?\n/g, '\r\n')) === crlfFp)) {
+                await clipboard.writeText('')
+                this.lastTextSnapshot = ''
+                this.lastFingerprint = ''
+                this.lastClipboardEmpty = true
+              }
+            } catch {
+              // ignore OS clipboard busy errors
+            }
+          })
+        }, safeClearMs)
+        this.secretClearTimer.unref?.()
+      }
+      return true
     })
   }
 

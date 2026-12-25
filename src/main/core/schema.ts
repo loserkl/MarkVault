@@ -65,6 +65,9 @@ function ensureV1BaselineColumns(db: Database.Database): void {
     if (!noteCols.some((c) => c.name === 'is_locked')) {
       db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
     }
+    if (!noteCols.some((c) => c.name === 'note_kind')) {
+      db.exec(`ALTER TABLE notes ADD COLUMN note_kind TEXT NOT NULL DEFAULT 'standard'`)
+    }
     if (!noteCols.some((c) => c.name === 'sort_order')) {
       db.exec(`ALTER TABLE notes ADD COLUMN sort_order INTEGER NULL`)
     }
@@ -168,6 +171,7 @@ CREATE TABLE IF NOT EXISTS notes (
   is_pinned INTEGER NOT NULL DEFAULT 0,
   is_favorite INTEGER NOT NULL DEFAULT 0,
   is_locked INTEGER NOT NULL DEFAULT 0,
+  note_kind TEXT NOT NULL DEFAULT 'standard',
   sort_order INTEGER NULL,
   is_conflict_copy INTEGER NOT NULL DEFAULT 0,
   conflict_source_id TEXT NULL,

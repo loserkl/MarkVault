@@ -70,56 +70,10 @@ export function getAiContentText(content: string | AiContentPart[] | undefined):
     .join('\n')
 }
 
-interface RedactionRule {
-  name: string
-  pattern: RegExp
-  replace: string
-}
-
-const SENSITIVE_REDACTION_RULES: readonly RedactionRule[] = [
-  {
-    name: 'private-key',
-    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replace: '[已脱敏:私钥]'
-  },
-  {
-    name: 'api-key',
-    pattern: /\b(?:sk-[a-zA-Z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,}|gho_[0-9A-Za-z]{20,}|glpat-[0-9A-Za-z_-]{16,}|xox[baprs]-[0-9A-Za-z-]{12,}|AKIA[0-9A-Z]{16}|LTAI[0-9A-Za-z]{16,})\b/g,
-    replace: '[已脱敏:API密钥]'
-  },
-  {
-    name: 'bearer-jwt',
-    pattern: /\bBearer\s+[A-Za-z0-9._-]{20,}\b/gi,
-    replace: 'Bearer [已脱敏:令牌]'
-  },
-  {
-    name: 'password-kv',
-    pattern: /((?:password|passwd|pwd|secret|token|access_key|api_key)\s*[:=]\s*["']?)([^\s"',;}\n]{6,})(["']?)/gi,
-    replace: '$1[已脱敏:口令]$3'
-  },
-  {
-    name: 'cn-id-card',
-    pattern: /(?<![0-9A-Za-z])[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?![0-9A-Za-z])/g,
-    replace: '[已脱敏:证件号]'
-  }
-]
-
-/**
- * Redacts common secrets (private keys, API keys, bearer tokens, password fields, CN ID numbers)
- * before sending note/plugin text to a remote AI endpoint when redaction is enabled.
- */
-export function redactSensitiveForAi(text: string): { text: string; redactedCount: number } {
-  if (!text) return { text, redactedCount: 0 }
-  let out = text
-  let redactedCount = 0
-  for (const rule of SENSITIVE_REDACTION_RULES) {
-    out = out.replace(rule.pattern, (...args) => {
-      redactedCount++
-      if (rule.name === 'password-kv') {
-        return `${args[1]}[已脱敏:口令]${args[3]}`
-      }
-      return rule.replace
-    })
-  }
-  return { text: out, redactedCount }
-}
+export {
+  hasInlineSecretMarkers,
+  redactForcedSecrets,
+  redactSensitiveForAi,
+  redactSensitiveForAiDetailed,
+  scanTextForSensitiveRisks
+} from '../sensitiveRedaction'

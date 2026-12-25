@@ -12,7 +12,7 @@ import type {
   AiTokenUsage,
   AiToolCall
 } from '../../shared/types'
-import { redactSensitiveForAi } from '../../shared/ai/hosts'
+import { redactForcedSecrets, redactSensitiveForAi } from '../../shared/ai/hosts'
 import { resolveAiRoute } from '../../shared/ai/routing'
 import { estimateMessagesTokens, estimateTokens } from '../../shared/ai/tokens'
 import {
@@ -212,20 +212,20 @@ export function applyOutboundRedaction(
   enabled: boolean,
   isLocalEndpoint: boolean
 ): { messages: AiChatMessage[]; redactedCount: number } {
-  if (!enabled || isLocalEndpoint) {
-    return { messages: [...messages], redactedCount: 0 }
-  }
+  const fullMask = enabled && !isLocalEndpoint
   let redactedCount = 0
   const next: AiChatMessage[] = messages.map((m) => {
     if (m.role !== 'user' && m.role !== 'tool') return m
+    const applyMask = (raw: string) =>
+      fullMask ? redactSensitiveForAi(raw) : redactForcedSecrets(raw)
     if (typeof m.content === 'string') {
-      const r = redactSensitiveForAi(m.content)
+      const r = applyMask(m.content)
       redactedCount += r.redactedCount
       return r.redactedCount > 0 ? { ...m, content: r.text } : m
     }
     const parts = m.content.map((part) => {
       if (part.type !== 'text') return part
-      const r = redactSensitiveForAi(part.text)
+      const r = applyMask(part.text)
       redactedCount += r.redactedCount
       return r.redactedCount > 0 ? { ...part, text: r.text } : part
     })
@@ -908,7 +908,7 @@ export async function embedAiTexts(params: {
   try {
     const texts = params.redactSensitive && !params.target.isLocal
       ? params.texts.map((text) => redactSensitiveForAi(text).text)
-      : params.texts
+      : params.texts.map((text) => redactForcedSecrets(text).text)
     const vectors = isOllamaEndpoint(params.target.baseUrl, params.target.provider)
       ? await embedOllamaNative({
           baseUrl: params.target.baseUrl,
@@ -1123,7 +1123,7 @@ export async function runGatewayImageGeneration(params: {
   const safePrompt =
     params.redactSensitive && !params.target.isLocal
       ? redactSensitiveForAi(params.prompt).text
-      : params.prompt
+      : redactForcedSecrets(params.prompt).text
   try {
     const raw = await generateAiImagesRaw({
       baseUrl: params.target.baseUrl,

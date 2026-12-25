@@ -32,6 +32,7 @@ import {
   PanelLeftClose,
   Hash,
   Lock,
+  ShieldCheck,
   Upload,
   ClipboardCopy,
   FileArchive
@@ -111,6 +112,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onSelectNote,
     onFocusEditor,
     onCreateNote,
+    onCreateSecretNote,
     onOpenTemplates,
     onImportFiles,
     onImportFolder,
@@ -125,6 +127,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onTogglePin,
     onToggleFavorite,
     onToggleLock,
+    onToggleSecret,
     onDuplicateNote,
     onCopyNoteFile,
     onCopyNoteFiles,
@@ -951,6 +954,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             {note.title || '无标题笔记'}
           </span>
 
+          {note.noteKind === 'secret' && (
+            <span title="密码文档 · 不会被 AI 识别" className="inline-flex shrink-0">
+              <ShieldCheck className="w-3 h-3 text-success" strokeWidth={2} />
+            </span>
+          )}
           {note.isLocked && (
             <Lock
               className="w-3 h-3 text-accent shrink-0"
@@ -1593,6 +1601,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                 <h3 className="mv-note-card-title truncate min-w-0 flex-1">
                                   {note.title || '无标题笔记'}
                                 </h3>
+                                {note.noteKind === 'secret' && (
+                                  <span title="密码文档 · 不会被 AI 识别" className="inline-flex shrink-0">
+                                    <ShieldCheck className="w-3 h-3 text-success" strokeWidth={2} />
+                                  </span>
+                                )}
                                 {note.isLocked && (
                                   <Lock
                                     className="w-3 h-3 text-accent shrink-0"
@@ -1786,6 +1799,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 pin: () => onTogglePin(targetNote),
                 favorite: () => onToggleFavorite(targetNote),
                 toggleLock: onToggleLock ? () => onToggleLock(targetNote) : undefined,
+                toggleSecret: onToggleSecret ? () => onToggleSecret(targetNote) : undefined,
                 copyLink: onCopyWikiLink ? () => onCopyWikiLink(targetNote) : undefined,
                 copyFile: () => void onCopyNoteFile(targetNote.id),
                 copyFileShortcut: 'Mod+C',
@@ -1836,6 +1850,16 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   onCreateNote(targetFolder.id)
                 }}
               />
+              {onCreateSecretNote && (
+                <MenuItem
+                  icon={<ShieldCheck className="w-4 h-4 text-success" strokeWidth={1.75} />}
+                  label="新建密码文档（AI 不可见）"
+                  onSelect={() => {
+                    expandFolder(targetFolder.id)
+                    onCreateSecretNote(targetFolder.id)
+                  }}
+                />
+              )}
               <MenuItem
                 icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
                 label="新建子文件夹"
@@ -1953,6 +1977,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 label="新建根目录笔记"
                 onSelect={() => onCreateNote(null)}
               />
+              {onCreateSecretNote && (
+                <MenuItem
+                  icon={<ShieldCheck className="w-4 h-4 text-success" strokeWidth={1.75} />}
+                  label="新建密码文档（AI 不可见）"
+                  onSelect={() => onCreateSecretNote(null)}
+                />
+              )}
               <MenuItem
                 icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
                 label="新建文件夹"

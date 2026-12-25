@@ -438,7 +438,12 @@ export const api = {
     folderId?: string | null
     title?: string
     contentMd?: string
+    noteKind?: 'standard' | 'secret'
   }): Promise<Note> => ipcRenderer.invoke('notes:create', input),
+  scanSensitiveNotes: (): Promise<Array<{ id: string; title: string; totalCount: number; labels: string[]; preview: string }>> =>
+    ipcRenderer.invoke('notes:scan-sensitive'),
+  copySecretText: (text: string, clearAfterMs?: number): Promise<boolean> =>
+    ipcRenderer.invoke('clipboard:copy-secret', text, clearAfterMs),
   updateNote: (id: string, patch: NoteUpdatePatch): Promise<Note> =>
     ipcRenderer.invoke('notes:update', id, patch),
   updateNoteChecked: (

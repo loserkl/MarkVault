@@ -23,7 +23,7 @@ import { extractVaultRagKeywords } from '../../shared/aiOutputActions'
 import { getAiCapability } from '../../shared/ai/capabilities'
 import { computeMaterialCharBudget } from '../../shared/ai/tokens'
 import { resolveAiRoute } from '../../shared/ai/routing'
-import { getAiContentText, redactSensitiveForAi } from '../../shared/ai/hosts'
+import { getAiContentText, redactForcedSecrets, redactSensitiveForAi } from '../../shared/ai/hosts'
 import { isDedicatedImageGenModel } from '../../shared/aiPresets'
 import { RESEARCH_SNIPPET_LIMIT } from '../../shared/ai/research'
 import type { ConfigStore } from '../core/configStore'
@@ -70,7 +70,7 @@ import {
 export interface AiIpcVaultBridge {
   getLocalDir: () => string
   isNoteLocked: (noteId: string) => boolean
-  searchNotesFts: (query: string, limit?: number) => Array<{ id: string; title: string; isLocked?: boolean }>
+  searchNotesFts: (query: string, limit?: number) => Array<{ id: string; title: string; isLocked?: boolean; noteKind?: 'standard' | 'secret' }>
   getNote: (noteId: string) => IndexableNote | null
   listUnlockedNoteIds: () => string[]
   countUnlockedNotes: () => number
@@ -235,12 +235,15 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
   // Rebuild passages from the current vault, masking complete secrets before chunking or truncation.
   // Cache per operation only. A lock, edit or deletion between preview and generation must take effect.
   function citationReader(cfg: AiConfig) {
-    const mask = (text: string) => cfg.features?.redactSensitive === false ? text : redactSensitiveForAi(text).text
+    const mask = (text: string) =>
+      cfg.features?.redactSensitive === false
+        ? redactForcedSecrets(text).text
+        : redactSensitiveForAi(text).text
     const cache = new Map<string, { title: string; chunks: ReturnType<typeof chunkMarkdownNote> } | null>()
     return (id: string) => {
       if (!cache.has(id)) {
         const note = vault.getNote(id)
-        if (!note || note.isLocked || note.isDeleted) cache.set(id, null)
+        if (!note || note.isLocked || note.noteKind === 'secret' || note.isDeleted) cache.set(id, null)
         else {
           const title = mask(note.title)
           cache.set(id, {
@@ -707,7 +710,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
       const keywords = extractVaultRagKeywords(query)
       const ftsHits = vault
         .searchNotesFts(keywords || query, 30)
-        .filter((h) => !h.isLocked && !excluded.has(h.id))
+        .filter((h) => !h.isLocked && h.noteKind !== 'secret' && !excluded.has(h.id))
 
       const readStore = cfg.features?.semanticIndex ? indexManager.getReadStore() : null
       const read = citationReader(cfg)
@@ -841,7 +844,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     const out: Array<{ noteId: string; title: string; score: number }> = []
     for (const r of raw) {
       const note = vault.getNote(r.noteId)
-      if (!note || note.isLocked || note.isDeleted) continue
+      if (!note || note.isLocked || note.noteKind === 'secret' || note.isDeleted) continue
       out.push({ noteId: note.id, title: note.title || '无标题笔记', score: r.score })
     }
     return out

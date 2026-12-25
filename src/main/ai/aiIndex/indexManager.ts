@@ -1,6 +1,6 @@
 import type { AiConfig, AiIndexStatus } from '../../../shared/types'
 import { estimateCostUsd, estimateTokens } from '../../../shared/ai/tokens'
-import { redactSensitiveForAi } from '../../../shared/ai/hosts'
+import { redactForcedSecrets, redactSensitiveForAi } from '../../../shared/ai/hosts'
 import { resolveAiRoute } from '../../../shared/ai/routing'
 import { embedAiTexts, resolveAiTarget, type ResolvedAiTarget } from '../aiGateway'
 import type { AiFetchFn } from '../providers/types'
@@ -11,6 +11,7 @@ export interface IndexableNote {
   title: string
   contentMd: string
   isLocked?: boolean
+  noteKind?: 'standard' | 'secret'
   isDeleted?: boolean
 }
 
@@ -141,7 +142,7 @@ export class AiIndexManager {
     let tokens = 0
     for (const id of noteIds) {
       const note = this.deps.getNoteById(id)
-      if (note && !note.isLocked && !note.isDeleted) tokens += estimateTokens(note.contentMd)
+      if (note && !note.isLocked && note.noteKind !== 'secret' && !note.isDeleted) tokens += estimateTokens(note.contentMd)
     }
     const { profile, model, isLocal } = resolveAiRoute(cfg, { tier: 'embedding' })
     const cost = estimateCostUsd(model, tokens, 0, cfg.features?.modelPricing)
@@ -211,14 +212,14 @@ export class AiIndexManager {
     buildSignal?: AbortSignal
   ): Promise<boolean> {
     const note = this.deps.getNoteById(noteId)
-    if (!note || note.isLocked || note.isDeleted) {
+    if (!note || note.isLocked || note.noteKind === 'secret' || note.isDeleted) {
       this.purgeNote(noteId)
       return true
     }
     const redact = !target.isLocal && (cfg.features?.redactSensitive ?? true)
     // Mask before splitting too: overlap can otherwise expose the tail of a credential in the next chunk.
-    const title = redact ? redactSensitiveForAi(note.title).text : note.title
-    const body = redact ? redactSensitiveForAi(note.contentMd).text : note.contentMd
+    const title = redact ? redactSensitiveForAi(note.title).text : redactForcedSecrets(note.title).text
+    const body = redact ? redactSensitiveForAi(note.contentMd).text : redactForcedSecrets(note.contentMd).text
     const { allChunks, toEmbed, needsCommit } = store.diffNoteChunks(noteId, title, body, target.model)
     if (!needsCommit) return false
     if (!allChunks.length) {
