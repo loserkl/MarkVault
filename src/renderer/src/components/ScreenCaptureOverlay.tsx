@@ -127,22 +127,6 @@ function clampRectToViewport(
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
 }
 
-function positionMaskQuad(
-  el: HTMLDivElement | null,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
-  if (!el) return
-  if (w <= 0 || h <= 0) {
-    if (el.style.display !== 'none') el.style.display = 'none'
-    return
-  }
-  if (el.style.display !== 'block') el.style.display = 'block'
-  el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${w}, ${h})`
-}
-
 function readSessionIdFromHash(): string {
   const [, query = ''] = window.location.hash.split('?', 2)
   return new URLSearchParams(query).get('id') ?? ''
@@ -222,17 +206,15 @@ export default function ScreenCaptureOverlay() {
   // 1. bgCanvasRef        — Static frozen desktop (alpha: false, painted ONCE per session)
   // 2. committedCanvasRef — Committed annotations (allocated ONLY when annotations exist)
   // 3. draftCanvasRef     — Live annotation stroke (allocated ONLY while actively drawing a tool)
-  // 4. GPU DOM quads      — 4 dim-mask divs + selection/snap frame + 2 1px crosshairs + tiny 121x121 loupe
+  // 4. Unified single-layer dim mask (clip-path evenodd — zero 1x1 scale seams or trailing shadow!)
+  //    + selection/snap frame + 2 1px crosshairs + tiny 121x121 loupe
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const draftCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const draftCtxRef = useRef<CanvasRenderingContext2D | null>(null)
   const interactionLayerRef = useRef<HTMLDivElement | null>(null)
 
-  const maskTopRef = useRef<HTMLDivElement | null>(null)
-  const maskBottomRef = useRef<HTMLDivElement | null>(null)
-  const maskLeftRef = useRef<HTMLDivElement | null>(null)
-  const maskRightRef = useRef<HTMLDivElement | null>(null)
+  const dimMaskRef = useRef<HTMLDivElement | null>(null)
   const frameBoxRef = useRef<HTMLDivElement | null>(null)
   const frameHandlesRef = useRef<HTMLDivElement | null>(null)
   const frameBadgeRef = useRef<HTMLDivElement | null>(null)
@@ -271,6 +253,8 @@ export default function ScreenCaptureOverlay() {
   const lastColorStrRef = useRef<string>('')
   const lastSnapBucketRef = useRef<string>('')
   const lastMaskKeyRef = useRef<string>('')
+  const lastFrameModeRef = useRef<string>('')
+  const lastLoupeKeyRef = useRef<string>('')
   const lastElementScanAtRef = useRef<number>(0)
   const elementScanTimerRef = useRef<number | null>(null)
   const hudTimerRef = useRef<number | null>(null)
@@ -306,10 +290,7 @@ export default function ScreenCaptureOverlay() {
 
   const hideLiveVisuals = useCallback(() => {
     for (const el of [
-      maskTopRef.current,
-      maskBottomRef.current,
-      maskLeftRef.current,
-      maskRightRef.current,
+      dimMaskRef.current,
       frameBoxRef.current,
       frameBadgeRef.current,
       crossVRef.current,
@@ -319,6 +300,8 @@ export default function ScreenCaptureOverlay() {
       if (el && el.style.display !== 'none') el.style.display = 'none'
     }
     lastMaskKeyRef.current = ''
+    lastFrameModeRef.current = ''
+    lastLoupeKeyRef.current = ''
   }, [])
 
   /**
@@ -374,35 +357,32 @@ export default function ScreenCaptureOverlay() {
       }
     }
 
-    // 2. GPU-composited dim mask + selection/snap frame + badge (skipped completely if unchanged!)
+    // 2. Single-layer clip-path dim mask + crisp zero-shadow selection/snap frame + unified badge
+    //    (all updated synchronously in one paint pass — zero 1x1 scale seams or trailing ghost shadows!)
     const cutout = sel ?? hoveredSnap?.rect ?? null
     const cutoutMode = sel
-      ? isDraggingNow
-        ? 'sel-drag'
-        : 'sel'
+      ? 'sel'
       : hoveredSnap
-        ? `snap-${hoveredSnap.kind}-${hoveredSnap.label}`
+        ? `snap-${hoveredSnap.kind}`
         : 'none'
     const maskKey = cutout
-      ? `${cutoutMode}|${Math.round(cutout.x)},${Math.round(cutout.y)},${Math.round(cutout.width)},${Math.round(cutout.height)}|${vw}x${vh}`
+      ? `${cutoutMode}|${hoveredSnap?.label ?? ''}|${Math.round(cutout.x)},${Math.round(cutout.y)},${Math.round(cutout.width)},${Math.round(cutout.height)}|${vw}x${vh}`
       : `none|${vw}x${vh}`
 
     if (maskKey !== lastMaskKeyRef.current) {
       lastMaskKeyRef.current = maskKey
-      if (!cutout) {
-        positionMaskQuad(maskTopRef.current, 0, 0, vw, vh)
-        positionMaskQuad(maskBottomRef.current, 0, 0, 0, 0)
-        positionMaskQuad(maskLeftRef.current, 0, 0, 0, 0)
-        positionMaskQuad(maskRightRef.current, 0, 0, 0, 0)
-      } else {
-        const cx = Math.max(0, Math.min(vw, Math.round(cutout.x)))
-        const cy = Math.max(0, Math.min(vh, Math.round(cutout.y)))
-        const cw = Math.max(0, Math.min(vw - cx, Math.round(cutout.width)))
-        const ch = Math.max(0, Math.min(vh - cy, Math.round(cutout.height)))
-        positionMaskQuad(maskTopRef.current, 0, 0, vw, cy)
-        positionMaskQuad(maskBottomRef.current, 0, cy + ch, vw, Math.max(0, vh - (cy + ch)))
-        positionMaskQuad(maskLeftRef.current, 0, cy, cx, ch)
-        positionMaskQuad(maskRightRef.current, cx + cw, cy, Math.max(0, vw - (cx + cw)), ch)
+      const dimEl = dimMaskRef.current
+      if (dimEl) {
+        if (dimEl.style.display !== 'block') dimEl.style.display = 'block'
+        if (!cutout) {
+          dimEl.style.clipPath = 'none'
+        } else {
+          const cx = Math.max(0, Math.min(vw, Math.round(cutout.x)))
+          const cy = Math.max(0, Math.min(vh, Math.round(cutout.y)))
+          const cw = Math.max(0, Math.min(vw - cx, Math.round(cutout.width)))
+          const ch = Math.max(0, Math.min(vh - cy, Math.round(cutout.height)))
+          dimEl.style.clipPath = `polygon(evenodd, 0px 0px, ${vw}px 0px, ${vw}px ${vh}px, 0px ${vh}px, 0px 0px, ${cx}px ${cy}px, ${cx}px ${cy + ch}px, ${cx + cw}px ${cy + ch}px, ${cx + cw}px ${cy}px, ${cx}px ${cy}px)`
+        }
       }
 
       const frameEl = frameBoxRef.current
@@ -419,26 +399,27 @@ export default function ScreenCaptureOverlay() {
           frameEl.style.transform = `translate3d(${cx}px, ${cy}px, 0)`
           frameEl.style.width = `${cw}px`
           frameEl.style.height = `${ch}px`
-          if (sel) {
-            frameEl.style.borderWidth = '1.5px'
-            frameEl.style.borderColor = OVERLAY_CANVAS_COLORS.selectionBorder
-            frameEl.style.boxShadow = `0 0 0 1px ${OVERLAY_CANVAS_COLORS.selectionBorderGlow}`
-            if (handlesEl && handlesEl.style.display !== 'block') handlesEl.style.display = 'block'
-          } else if (hoveredSnap) {
-            frameEl.style.borderWidth = '2px'
-            frameEl.style.borderColor =
-              hoveredSnap.kind === 'element'
-                ? OVERLAY_CANVAS_COLORS.snapElementBorder
-                : OVERLAY_CANVAS_COLORS.snapWindowBorder
-            frameEl.style.boxShadow = `0 0 0 1.5px ${OVERLAY_CANVAS_COLORS.selectionBorderGlow}`
-            if (handlesEl && handlesEl.style.display !== 'none') handlesEl.style.display = 'none'
+          if (lastFrameModeRef.current !== cutoutMode) {
+            lastFrameModeRef.current = cutoutMode
+            if (sel) {
+              frameEl.style.borderWidth = '1.5px'
+              frameEl.style.borderColor = OVERLAY_CANVAS_COLORS.selectionBorder
+              if (handlesEl && handlesEl.style.display !== 'block') handlesEl.style.display = 'block'
+            } else if (hoveredSnap) {
+              frameEl.style.borderWidth = '2px'
+              frameEl.style.borderColor =
+                hoveredSnap.kind === 'element'
+                  ? OVERLAY_CANVAS_COLORS.snapElementBorder
+                  : OVERLAY_CANVAS_COLORS.snapWindowBorder
+              if (handlesEl && handlesEl.style.display !== 'none') handlesEl.style.display = 'none'
+            }
           }
         }
       }
 
       const badgeEl = frameBadgeRef.current
       if (badgeEl) {
-        if (sel && isDraggingNow && sel.width >= 4 && sel.height >= 4) {
+        if (sel && sel.width >= 4 && sel.height >= 4) {
           const wb = curSession.windowBounds ?? curSession.displayBounds ?? { x: 0, y: 0 }
           const text = `${Math.round(wb.x + sel.x)}, ${Math.round(wb.y + sel.y)} · ${Math.round(sel.width)} × ${Math.round(sel.height)}`
           if (badgeEl.textContent !== text) badgeEl.textContent = text
@@ -519,33 +500,37 @@ export default function ScreenCaptureOverlay() {
     if (loupeBox.style.display !== 'block') loupeBox.style.display = 'block'
     loupeBox.style.transform = `translate3d(${lx}px, ${ly}px, 0)`
 
-    // Single 121x121 GPU-to-GPU blit (400x-1000x fewer pixels than full-screen Retina canvas!)
-    const lctx = (loupeCtxRef.current ??= loupeCanvas.getContext('2d', { alpha: false }))
-    if (lctx) {
-      const half = Math.floor(LOUPE_GRID_N / 2)
-      const px = Math.max(0, Math.min(vw - 1, mx))
-      const py = Math.max(0, Math.min(vh - 1, my))
-      lctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeBg
-      lctx.fillRect(0, 0, LOUPE_PREVIEW_PX, LOUPE_PREVIEW_PX)
-      lctx.imageSmoothingEnabled = false
-      const srcX0 = Math.max(0, px - half)
-      const srcY0 = Math.max(0, py - half)
-      const srcX1 = Math.min(vw, px - half + LOUPE_GRID_N)
-      const srcY1 = Math.min(vh, py - half + LOUPE_GRID_N)
-      if (srcX1 > srcX0 && srcY1 > srcY0) {
-        const scaleX = bg.width / Math.max(1, vw)
-        const scaleY = bg.height / Math.max(1, vh)
-        lctx.drawImage(
-          bg,
-          srcX0 * scaleX,
-          srcY0 * scaleY,
-          (srcX1 - srcX0) * scaleX,
-          (srcY1 - srcY0) * scaleY,
-          (srcX0 - (px - half)) * LOUPE_CELL_PX,
-          (srcY0 - (py - half)) * LOUPE_CELL_PX,
-          (srcX1 - srcX0) * LOUPE_CELL_PX,
-          (srcY1 - srcY0) * LOUPE_CELL_PX
-        )
+    // Single 121x121 blit, skipped completely when cursor integer coordinate hasn't changed
+    const loupeKey = `${mx},${my}|${vw}x${vh}|${bg.width}x${bg.height}`
+    if (loupeKey !== lastLoupeKeyRef.current) {
+      lastLoupeKeyRef.current = loupeKey
+      const lctx = (loupeCtxRef.current ??= loupeCanvas.getContext('2d', { alpha: false }))
+      if (lctx) {
+        const half = Math.floor(LOUPE_GRID_N / 2)
+        const px = Math.max(0, Math.min(vw - 1, mx))
+        const py = Math.max(0, Math.min(vh - 1, my))
+        lctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeBg
+        lctx.fillRect(0, 0, LOUPE_PREVIEW_PX, LOUPE_PREVIEW_PX)
+        lctx.imageSmoothingEnabled = false
+        const srcX0 = Math.max(0, px - half)
+        const srcY0 = Math.max(0, py - half)
+        const srcX1 = Math.min(vw, px - half + LOUPE_GRID_N)
+        const srcY1 = Math.min(vh, py - half + LOUPE_GRID_N)
+        if (srcX1 > srcX0 && srcY1 > srcY0) {
+          const scaleX = bg.width / Math.max(1, vw)
+          const scaleY = bg.height / Math.max(1, vh)
+          lctx.drawImage(
+            bg,
+            srcX0 * scaleX,
+            srcY0 * scaleY,
+            (srcX1 - srcX0) * scaleX,
+            (srcY1 - srcY0) * scaleY,
+            (srcX0 - (px - half)) * LOUPE_CELL_PX,
+            (srcY0 - (py - half)) * LOUPE_CELL_PX,
+            (srcX1 - srcX0) * LOUPE_CELL_PX,
+            (srcY1 - srcY0) * LOUPE_CELL_PX
+          )
+        }
       }
     }
 
@@ -842,6 +827,8 @@ export default function ScreenCaptureOverlay() {
     surfaceRef.current = null
     lastSnapBucketRef.current = ''
     lastMaskKeyRef.current = ''
+    lastFrameModeRef.current = ''
+    lastLoupeKeyRef.current = ''
     snapCandidatesRef.current = []
 
     // Paint initial dim overlay immediately
@@ -1694,19 +1681,9 @@ export default function ScreenCaptureOverlay() {
     return computeSelectionToolbarPos(selection, viewport, { width: estW, height: estH })
   }, [activeTool, selection, session?.hasActiveVault, viewport])
 
-  const sizeBadgePos = useMemo(() => {
-    if (!selection) return { x: 12, y: 12 }
-    const yAbove = selection.y - 28
-    return {
-      x: Math.max(8, Math.min(viewport.width - 210, selection.x)),
-      y: yAbove >= 8 ? yAbove : selection.y + 8
-    }
-  }, [selection, viewport.width])
-
   const modKeyLabel = IS_MAC ? '⌘' : 'Ctrl'
   const modPrefix = IS_MAC ? '⌘' : 'Ctrl+'
   const modShiftPrefix = IS_MAC ? '⌘⇧' : 'Ctrl+Shift+'
-  const wbOrigin = session?.windowBounds ?? session?.displayBounds ?? { x: 0, y: 0 }
 
   return (
     <div
@@ -1728,63 +1705,22 @@ export default function ScreenCaptureOverlay() {
         className="pointer-events-none absolute inset-0 block h-full w-full"
       />
 
-      {/* GPU-Composited 4-Quad Dim Mask (0 full-screen canvas repaints per pointer frame!) */}
+      {/* Single-Layer Dim Mask (clip-path evenodd — zero scale seams, zero trailing shadow during drag!) */}
       <div
-        ref={maskTopRef}
+        ref={dimMaskRef}
         style={{
           display: 'none',
-          width: 1,
-          height: 1,
-          transformOrigin: '0 0',
-          willChange: 'transform',
           backgroundColor: OVERLAY_CANVAS_COLORS.mask
         }}
-        className="pointer-events-none fixed left-0 top-0"
-      />
-      <div
-        ref={maskBottomRef}
-        style={{
-          display: 'none',
-          width: 1,
-          height: 1,
-          transformOrigin: '0 0',
-          willChange: 'transform',
-          backgroundColor: OVERLAY_CANVAS_COLORS.mask
-        }}
-        className="pointer-events-none fixed left-0 top-0"
-      />
-      <div
-        ref={maskLeftRef}
-        style={{
-          display: 'none',
-          width: 1,
-          height: 1,
-          transformOrigin: '0 0',
-          willChange: 'transform',
-          backgroundColor: OVERLAY_CANVAS_COLORS.mask
-        }}
-        className="pointer-events-none fixed left-0 top-0"
-      />
-      <div
-        ref={maskRightRef}
-        style={{
-          display: 'none',
-          width: 1,
-          height: 1,
-          transformOrigin: '0 0',
-          willChange: 'transform',
-          backgroundColor: OVERLAY_CANVAS_COLORS.mask
-        }}
-        className="pointer-events-none fixed left-0 top-0"
+        className="pointer-events-none fixed inset-0"
       />
 
-      {/* GPU-Composited Selection / Snap Frame + 8 Resize Handles */}
+      {/* Crisp Zero-Shadow Selection / Snap Frame + 8 Resize Handles */}
       <div
         ref={frameBoxRef}
         style={{
           display: 'none',
-          borderStyle: 'solid',
-          willChange: 'transform'
+          borderStyle: 'solid'
         }}
         className="pointer-events-none fixed left-0 top-0 box-border"
       >
@@ -1802,16 +1738,16 @@ export default function ScreenCaptureOverlay() {
         </div>
       </div>
 
-      {/* GPU-Composited Live Coordinate / Snap Label Badge */}
+      {/* Unified Live Coordinate / Snap Label Badge (zero React unmount flicker on drag end) */}
       <div
         ref={frameBadgeRef}
         style={{
           display: 'none',
           backgroundColor: OVERLAY_CANVAS_COLORS.snapLabelBg,
           color: OVERLAY_CANVAS_COLORS.loupeText,
-          willChange: 'transform'
+          border: `1px solid ${OVERLAY_CANVAS_COLORS.loupeBorder}`
         }}
-        className="pointer-events-none fixed left-0 top-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-caption font-medium tabular-nums shadow-card"
+        className="pointer-events-none fixed left-0 top-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-caption font-medium tabular-nums"
       />
 
       {/* GPU-Composited 1px Crosshair Lines */}
@@ -1834,7 +1770,7 @@ export default function ScreenCaptureOverlay() {
         className="pointer-events-none fixed left-0 top-0 h-px w-screen"
       />
 
-      {/* GPU-Composited Magnifying Loupe (121x121 dedicated canvas — 1 drawImage/frame!) */}
+      {/* GPU-Composited Magnifying Loupe (121x121 dedicated canvas — zero blurred drop-shadow lag while moving!) */}
       <div
         ref={loupeBoxRef}
         style={{
@@ -1844,7 +1780,7 @@ export default function ScreenCaptureOverlay() {
           border: `1px solid ${OVERLAY_CANVAS_COLORS.loupeBorder}`,
           willChange: 'transform'
         }}
-        className="pointer-events-none fixed left-0 top-0 rounded-lg p-1.5 shadow-floating-bar"
+        className="pointer-events-none fixed left-0 top-0 rounded-lg p-1.5"
       >
         <div
           style={{ width: LOUPE_PREVIEW_PX, height: LOUPE_PREVIEW_PX }}
@@ -1913,10 +1849,10 @@ export default function ScreenCaptureOverlay() {
         className="absolute inset-0 h-full w-full touch-none"
       />
 
-      {/* Top-center compact status pill: snap mode + color format + fullscreen + settings + Exit */}
+      {/* Top-center compact status pill: flat opaque surface avoids 5K backdrop-filter GPU blur cost */}
       {imageEl && (!selection || selection.y >= 56) && (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-panel flex justify-center">
-          <div className="pointer-events-auto mv-floating-dock inline-flex items-center gap-1.5 rounded-xl border border-separator-strong/80 px-2.5 py-1 text-caption text-primary shadow-floating-bar">
+          <div className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border border-separator-strong bg-elevated/95 px-2.5 py-1 text-caption text-primary">
             {!selection ? (
               <>
                 <Button
@@ -1984,17 +1920,6 @@ export default function ScreenCaptureOverlay() {
         </div>
       )}
 
-      {/* Live coordinate + W x H selection pill (drawn on GPU canvas while dragging for 0 DOM churn) */}
-      {!dragging && selection && selection.width >= 4 && selection.height >= 4 && (
-        <div
-          style={{ left: sizeBadgePos.x, top: sizeBadgePos.y }}
-          className="pointer-events-none fixed z-panel rounded-md bg-hud/90 px-2 py-0.5 font-mono text-caption font-medium tabular-nums text-hud-text shadow-card"
-        >
-          {Math.round(wbOrigin.x + selection.x)}, {Math.round(wbOrigin.y + selection.y)} ·{' '}
-          {Math.round(selection.width)} × {Math.round(selection.height)}
-        </div>
-      )}
-
       {/* Inline text annotation input on frozen screen */}
       {pendingText && (
         <div
@@ -2028,15 +1953,19 @@ export default function ScreenCaptureOverlay() {
         </div>
       )}
 
-      {/* Snipaste / WeChat-style floating selection toolbar */}
-      {showFloatingToolbar && (
+      {/* Snipaste / WeChat-style floating selection toolbar (kept mounted to prevent flicker on drag release) */}
+      {selection && selection.width >= 10 && selection.height >= 10 && (
         <div
           ref={toolbarRef}
           data-guide-target="capture-selection-tools"
-          style={{ left: toolbarPos.x, top: toolbarPos.y }}
-          className="fixed z-popover flex flex-col items-end gap-1.5"
+          style={{
+            left: toolbarPos.x,
+            top: toolbarPos.y,
+            visibility: showFloatingToolbar ? 'visible' : 'hidden'
+          }}
+          className={`fixed z-popover flex flex-col items-end gap-1.5 ${showFloatingToolbar ? 'pointer-events-auto' : 'pointer-events-none'}`}
         >
-          <div className="mv-floating-dock flex items-center gap-1 rounded-lg border border-separator-strong/90 px-1.5 py-1 shadow-floating-bar">
+          <div className="flex items-center gap-1 rounded-lg border border-separator-strong bg-elevated/95 px-1.5 py-1">
             {/* On-screen annotation & redaction tools */}
             <div className="flex items-center gap-0.5">
               {TOOL_ITEMS.map((item) => {
@@ -2129,7 +2058,7 @@ export default function ScreenCaptureOverlay() {
 
           {/* Context-aware sub-bar: mosaic granularity / blur intensity / step counter / color & stroke */}
           {activeTool && (
-            <div className="mv-floating-dock flex items-center gap-2 rounded-lg border border-separator-strong/80 px-2.5 py-1 shadow-popover">
+            <div className="flex items-center gap-2 rounded-lg border border-separator-strong bg-elevated/95 px-2.5 py-1">
               {activeTool === 'mosaic' ? (
                 <>
                   <span className="text-caption text-secondary">马赛克粒度</span>

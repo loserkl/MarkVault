@@ -55,6 +55,8 @@ export default function PinnedScreenshotWindow() {
     rafId: number | null
     pendingX: number
     pendingY: number
+    lastSentX: number
+    lastSentY: number
   } | null>(null)
 
   const showHud = useCallback((text: string) => {
@@ -228,7 +230,9 @@ export default function PinnedScreenshotWindow() {
         startWinY: window.screenY,
         rafId: null,
         pendingX: window.screenX,
-        pendingY: window.screenY
+        pendingY: window.screenY,
+        lastSentX: window.screenX,
+        lastSentY: window.screenY
       }
       setDragging(true)
     },
@@ -246,7 +250,12 @@ export default function PinnedScreenshotWindow() {
           const cur = dragRef.current
           if (!cur) return
           cur.rafId = null
-          window.api.movePinWindow(pinId, cur.pendingX, cur.pendingY)
+          const rx = Math.round(cur.pendingX)
+          const ry = Math.round(cur.pendingY)
+          if (rx === cur.lastSentX && ry === cur.lastSentY) return
+          cur.lastSentX = rx
+          cur.lastSentY = ry
+          window.api.movePinWindow(pinId, rx, ry)
         })
       }
     },
@@ -258,11 +267,11 @@ export default function PinnedScreenshotWindow() {
     if (!drag || drag.pointerId !== e.pointerId) return
     if (drag.rafId !== null) window.cancelAnimationFrame(drag.rafId)
     if (pinId && e.type === 'pointerup') {
-      window.api.movePinWindow(
-        pinId,
-        drag.startWinX + (e.screenX - drag.startMouseX),
-        drag.startWinY + (e.screenY - drag.startMouseY)
-      )
+      const fx = Math.round(drag.startWinX + (e.screenX - drag.startMouseX))
+      const fy = Math.round(drag.startWinY + (e.screenY - drag.startMouseY))
+      if (fx !== drag.lastSentX || fy !== drag.lastSentY) {
+        window.api.movePinWindow(pinId, fx, fy)
+      }
     }
     dragRef.current = null
     setDragging(false)
@@ -363,7 +372,7 @@ export default function PinnedScreenshotWindow() {
       onWheel={handleWheel}
       onDoubleClick={handleDoubleClick}
       onContextMenu={handleContextMenu}
-      className={`group relative flex h-full w-full select-none items-center justify-center overflow-hidden rounded-lg border bg-window shadow-floating-bar ${
+      className={`group relative flex h-full w-full select-none items-center justify-center overflow-hidden rounded-lg border bg-window ${
         detail.clickThrough
           ? 'border-dashed border-warning/80'
           : 'border-separator-strong/90 hover:border-accent/80'
@@ -416,10 +425,10 @@ export default function PinnedScreenshotWindow() {
           </button>
 
           {/* Compact bottom-center hover action dock (never collides with close button) */}
-          <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 z-panel flex justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+          <div className={`pointer-events-none absolute inset-x-1.5 bottom-1.5 z-panel flex justify-center opacity-0 transition-opacity duration-150 ${dragging ? '' : 'group-hover:opacity-100 group-focus-within:opacity-100'}`}>
             <div
               data-pin-control="true"
-              className="pointer-events-auto mv-floating-dock max-w-full overflow-x-auto mv-thin-scroll flex items-center gap-0.5 rounded-lg border border-separator-strong/80 px-1 py-0.5 shadow-floating-bar"
+              className="pointer-events-auto max-w-full overflow-x-auto mv-thin-scroll flex items-center gap-0.5 rounded-lg border border-separator-strong bg-elevated/95 px-1 py-0.5"
             >
               <button
                 type="button"

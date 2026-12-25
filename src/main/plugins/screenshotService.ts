@@ -466,7 +466,7 @@ function detectOnScreenWindowsWin(
           return
         }
         try {
-          const items = normalizeWinDetectedWindows(JSON.parse(stdout.trim()))
+          const items = normalizeWinDetectedWindows(JSON.parse(stdout.replace(/^\uFEFF/, '').trim()))
           if (items.length === 0) {
             resolve([])
             return
@@ -1268,7 +1268,7 @@ export class ScreenshotService {
       backgroundColor: '#000000',
       ...(isMac
         ? { type: 'panel', roundedCorners: false, hiddenInMissionControl: true }
-        : {}),
+        : { thickFrame: false }),
       title: 'MarkVault 截图',
       webPreferences: {
         preload: this.deps.preloadPath,
@@ -2304,7 +2304,9 @@ export class ScreenshotService {
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
-      hasShadow: true,
+      // Keep transparent: true on resizable frameless pins (avoids Windows DWM thickFrame white border)
+      // while disabling hasShadow to eliminate per-frame NSWindow/DWM shadow ghosting & drag stutter.
+      hasShadow: false,
       alwaysOnTop: true,
       acceptFirstMouse: true,
       transparent: true,
@@ -2436,8 +2438,9 @@ export class ScreenshotService {
     const b = entry.win.getBounds()
     const display = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) })
     const pos = clampPinPositionToArea(x, y, b.width, b.height, display.workArea)
-    // Use setBounds with explicit width/height to prevent 1px size drift on Windows 125%/150% DPI
-    entry.win.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height })
+    if (pos.x === b.x && pos.y === b.y) return
+    // Explicit width/height + animate=false prevents 1px DPI drift and AppKit drag lag
+    entry.win.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, false)
   }
 
   zoomPin(id: string, targetZoom: number): PinnedScreenshotSummary | null {
