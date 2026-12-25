@@ -151,6 +151,7 @@ export function OrbPluginMenuWindow() {
   const cachedRectsRef = useRef<CachedTileRect[]>([])
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const suppressClickRef = useRef(false)
+  const suppressClickTimerRef = useRef<number | null>(null)
   const scrollOnActiveRef = useRef(false)
   const resizingRef = useRef(false)
   const windowDraggingRef = useRef(false)
@@ -245,6 +246,10 @@ export function OrbPluginMenuWindow() {
     return () => {
       window.cancelAnimationFrame(raf)
       window.removeEventListener('focus', onFocus)
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current)
+        suppressClickTimerRef.current = null
+      }
       unsubStatus()
       unsubData()
     }
@@ -430,7 +435,11 @@ export function OrbPluginMenuWindow() {
     if (!st || !st.active) return
 
     suppressClickRef.current = true
-    window.setTimeout(() => {
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current)
+    }
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      suppressClickTimerRef.current = null
       suppressClickRef.current = false
     }, 0)
 
@@ -443,7 +452,10 @@ export function OrbPluginMenuWindow() {
     void window.api
       .orbSetMenuOrder(nextOrder)
       .then((fresh) => applySnapshot(fresh, false))
-      .catch(() => setItemOrder(prevOrder))
+      .catch(() => {
+        fullOrderRef.current = prevOrder
+        setItemOrder(prevOrder)
+      })
   }, [applySnapshot])
 
   // Keyboard shortcuts
@@ -460,6 +472,8 @@ export function OrbPluginMenuWindow() {
       if (contextMenu) {
         if (event.key === 'Escape') {
           event.preventDefault()
+          setContextMenu(null)
+        } else if (event.key === 'Tab') {
           setContextMenu(null)
         }
         return
@@ -668,6 +682,11 @@ export function OrbPluginMenuWindow() {
     const target = event.target as HTMLElement | null
     if (target?.closest('button, input')) return
     event.preventDefault()
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // non-key panel may reject capture; window listeners still release drag cleanly
+    }
     setContextMenu(null)
     windowDraggingRef.current = true
     setWindowDragging(true)
@@ -679,6 +698,11 @@ export function OrbPluginMenuWindow() {
       if (event.button !== 0) return
       event.preventDefault()
       event.stopPropagation()
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch {
+        // non-key panel may reject capture; window listeners still release resize cleanly
+      }
       setContextMenu(null)
       resizingRef.current = true
       setResizing(true)
@@ -1125,7 +1149,7 @@ export function OrbPluginMenuWindow() {
               <div className="flex items-center gap-0.5">
                 <IconButton
                   size="sm"
-                  tooltipSide="top"
+                  nativeTooltip
                   label="快速新建待办"
                   onClick={() => handleAction('quick-add')}
                 >
@@ -1133,7 +1157,7 @@ export function OrbPluginMenuWindow() {
                 </IconButton>
                 <IconButton
                   size="sm"
-                  tooltipSide="top"
+                  nativeTooltip
                   label="立即截图"
                   onClick={() => handleAction('capture')}
                 >
@@ -1141,7 +1165,7 @@ export function OrbPluginMenuWindow() {
                 </IconButton>
                 <IconButton
                   size="sm"
-                  tooltipSide="top"
+                  nativeTooltip
                   active={focusRunning}
                   label={
                     focusRunning
@@ -1173,7 +1197,7 @@ export function OrbPluginMenuWindow() {
                 </button>
                 <IconButton
                   size="sm"
-                  tooltipSide="top"
+                  nativeTooltip
                   active={Boolean(status?.autoDockEdge)}
                   aria-pressed={Boolean(status?.autoDockEdge)}
                   label={status?.autoDockEdge ? '关闭贴边自动隐藏' : '开启贴边自动隐藏'}
@@ -1183,7 +1207,7 @@ export function OrbPluginMenuWindow() {
                 </IconButton>
                 <IconButton
                   size="sm"
-                  tooltipSide="top"
+                  nativeTooltip
                   active={Boolean(status?.alwaysOnTop)}
                   aria-pressed={Boolean(status?.alwaysOnTop)}
                   label={status?.alwaysOnTop ? '取消始终置顶' : '开启始终置顶'}
@@ -1193,7 +1217,7 @@ export function OrbPluginMenuWindow() {
                 </IconButton>
                 <IconButton
                   size="sm"
-                  tooltipSide="top"
+                  nativeTooltip
                   danger
                   label="隐藏悬浮球"
                   onClick={() => handleAction('hide-orb')}

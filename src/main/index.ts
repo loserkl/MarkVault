@@ -4631,6 +4631,22 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
   }
 }
 
+function openWidgetAndQuickAdd(): void {
+  openWidgetWindow({ forceCompact: false })
+  const win = widgetWindow
+  if (!win || win.isDestroyed()) return
+  const sendQuickAdd = () => {
+    if (widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.webContents.send('menu:action', 'widget-quick-add')
+    }
+  }
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', sendQuickAdd)
+  } else {
+    setImmediate(sendQuickAdd)
+  }
+}
+
 function runOrbMenuAction(action: OrbMenuAction): void {
   if (action === 'toggle-dock') {
     const prefs = configStore.getFloatingOrbPrefs()
@@ -4675,12 +4691,7 @@ function runOrbMenuAction(action: OrbMenuAction): void {
   } else if (action === 'widget') {
     toggleDesktopWidgetBesideOrb()
   } else if (action === 'quick-add') {
-    openWidgetWindow({ forceCompact: false })
-    setTimeout(() => {
-      if (widgetWindow && !widgetWindow.isDestroyed()) {
-        widgetWindow.webContents.send('menu:action', 'widget-quick-add')
-      }
-    }, 120)
+    openWidgetAndQuickAdd()
   } else if (action === 'capture') {
     void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
   } else if (action === 'focus') {
@@ -4714,6 +4725,9 @@ function revealOrbMenuWindow(): void {
   orbMenuPendingShow = false
   orbMenuOpenedAt = Date.now()
   menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
+  if (process.platform === 'win32') {
+    menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+  }
   menuWin.show()
   menuWin.focus()
 }
@@ -4858,14 +4872,7 @@ function showOrbContextMenu(): void {
     },
     {
       label: '快速新建待办',
-      click: () => {
-        openWidgetWindow({ forceCompact: false })
-        setTimeout(() => {
-          if (widgetWindow && !widgetWindow.isDestroyed()) {
-            widgetWindow.webContents.send('menu:action', 'widget-quick-add')
-          }
-        }, 120)
-      }
+      click: () => openWidgetAndQuickAdd()
     },
     {
       label: '立即截图',

@@ -410,11 +410,22 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [isWindowVisible, revealSeq, viewStyle, filterMode, focusSearchInput])
 
+  const persistedPrefsRef = useRef({ viewStyle, autoCloseOnCopy, autoPasteOnCopy })
   useEffect(() => {
+    const prev = persistedPrefsRef.current
     try {
-      localStorage.setItem(VIEW_STYLE_KEY, viewStyle)
-      localStorage.setItem(AUTO_CLOSE_KEY, autoCloseOnCopy ? '1' : '0')
-      localStorage.setItem(AUTO_PASTE_KEY, autoPasteOnCopy ? '1' : '0')
+      if (prev.viewStyle !== viewStyle) {
+        localStorage.setItem(VIEW_STYLE_KEY, viewStyle)
+        prev.viewStyle = viewStyle
+      }
+      if (prev.autoCloseOnCopy !== autoCloseOnCopy) {
+        localStorage.setItem(AUTO_CLOSE_KEY, autoCloseOnCopy ? '1' : '0')
+        prev.autoCloseOnCopy = autoCloseOnCopy
+      }
+      if (prev.autoPasteOnCopy !== autoPasteOnCopy) {
+        localStorage.setItem(AUTO_PASTE_KEY, autoPasteOnCopy ? '1' : '0')
+        prev.autoPasteOnCopy = autoPasteOnCopy
+      }
     } catch {
       // ignore
     }

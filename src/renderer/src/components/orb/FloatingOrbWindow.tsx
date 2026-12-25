@@ -240,7 +240,7 @@ export function FloatingOrbWindow() {
           }
         }}
         className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-150 ${
-          dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-105' : ''
+          dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-105 active:scale-95' : 'active:scale-95'
         } ${tucked ? 'opacity-80' : 'opacity-100'}`}
         style={{ width: coreSize, height: coreSize }}
       >
@@ -289,17 +289,21 @@ export function FloatingOrbWindow() {
         {tucked && dockEdge === 'left' && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute right-0.5 flex items-center justify-center w-3 h-3 rounded-full bg-elevated/95 border border-separator text-secondary"
+            className={`pointer-events-none absolute right-0.5 flex items-center justify-center rounded-full bg-elevated/95 border border-separator text-secondary ${
+              coreSize <= 34 ? 'w-2.5 h-2.5' : 'w-3 h-3'
+            }`}
           >
-            <ChevronRight className="w-2.5 h-2.5" strokeWidth={2} />
+            <ChevronRight className={coreSize <= 34 ? 'w-2 h-2' : 'w-2.5 h-2.5'} strokeWidth={2} />
           </span>
         )}
         {tucked && dockEdge === 'right' && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute left-0.5 flex items-center justify-center w-3 h-3 rounded-full bg-elevated/95 border border-separator text-secondary"
+            className={`pointer-events-none absolute left-0.5 flex items-center justify-center rounded-full bg-elevated/95 border border-separator text-secondary ${
+              coreSize <= 34 ? 'w-2.5 h-2.5' : 'w-3 h-3'
+            }`}
           >
-            <ChevronLeft className="w-2.5 h-2.5" strokeWidth={2} />
+            <ChevronLeft className={coreSize <= 34 ? 'w-2 h-2' : 'w-2.5 h-2.5'} strokeWidth={2} />
           </span>
         )}
 
