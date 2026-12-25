@@ -21,6 +21,8 @@ import type {
 import { Button, IconButton, Kbd, SearchField } from '../../ui'
 import type { OrbShortcutModalTarget } from './OrbShortcutModal'
 
+let cachedSystemAppCandidates: OrbSystemAppCandidate[] | null = null
+
 export function OrbMenuSettingsView({
   externalApps,
   appIcons,
@@ -36,7 +38,9 @@ export function OrbMenuSettingsView({
   onDataUpdated: (fresh: OrbMenuData) => void
   onOpenShortcut: (target: OrbShortcutModalTarget) => void
 }) {
-  const [candidates, setCandidates] = useState<OrbSystemAppCandidate[]>([])
+  const [candidates, setCandidates] = useState<OrbSystemAppCandidate[]>(
+    () => cachedSystemAppCandidates ?? []
+  )
   const [loading, setLoading] = useState(false)
   const [search, setSearch] = useState('')
   const [busyPath, setBusyPath] = useState<string | null>(null)
@@ -44,11 +48,16 @@ export function OrbMenuSettingsView({
   const [visibleLimit, setVisibleLimit] = useState(24)
 
   const loadCandidates = useCallback((forceRefresh = false) => {
+    if (!forceRefresh && cachedSystemAppCandidates) {
+      setCandidates(cachedSystemAppCandidates)
+      return
+    }
     setLoading(true)
     setError('')
     window.api
       .orbListSystemApps(forceRefresh)
       .then((list) => {
+        cachedSystemAppCandidates = list
         setCandidates(list)
       })
       .catch(() => {

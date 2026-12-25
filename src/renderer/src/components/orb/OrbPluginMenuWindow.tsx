@@ -119,6 +119,7 @@ export function OrbPluginMenuWindow() {
   const [status, setStatus] = useState<FloatingOrbStatus | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [view, setView] = useState<'grid' | 'settings'>('grid')
+  const [settingsMounted, setSettingsMounted] = useState(false)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [kbNavActive, setKbNavActive] = useState(false)
@@ -856,7 +857,11 @@ export function OrbPluginMenuWindow() {
               label={view === 'settings' ? '返回工作台' : '设置与系统应用'}
               onClick={() => {
                 setContextMenu(null)
-                setView((prev) => (prev === 'settings' ? 'grid' : 'settings'))
+                setView((prev) => {
+                  const next = prev === 'settings' ? 'grid' : 'settings'
+                  if (next === 'settings') setSettingsMounted(true)
+                  return next
+                })
               }}
             >
               <Settings className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -873,17 +878,19 @@ export function OrbPluginMenuWindow() {
           </div>
         </header>
 
-        {view === 'settings' ? (
-          <OrbMenuSettingsView
-            externalApps={externalApps}
-            appIcons={appIcons}
-            isMac={isMac}
-            onRequestIcon={requestAppIcon}
-            onDataUpdated={(fresh) => applySnapshot(fresh, false)}
-            onOpenShortcut={setShortcutTarget}
-          />
-        ) : (
-          <>
+        {settingsMounted && (
+          <div className={view === 'settings' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
+            <OrbMenuSettingsView
+              externalApps={externalApps}
+              appIcons={appIcons}
+              isMac={isMac}
+              onRequestIcon={requestAppIcon}
+              onDataUpdated={(fresh) => applySnapshot(fresh, false)}
+              onOpenShortcut={setShortcutTarget}
+            />
+          </div>
+        )}
+        <div className={view === 'grid' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
             {/* Search */}
             <div className="px-2.5 pt-1.5 pb-1 shrink-0">
               <SearchField
@@ -1226,8 +1233,7 @@ export function OrbPluginMenuWindow() {
                 </IconButton>
               </div>
             </footer>
-          </>
-        )}
+        </div>
 
         {/* Right-click tile context menu */}
         {contextMenu && (

@@ -1762,85 +1762,83 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
 
         {context && <ClipboardItemActions item={context.item} point={context} tool={tool} close={() => setContext(null)}
           startQueue={() => setQueue([context.item.id])} />}
-        {viewStyle === 'winv' || queue ? (
-          <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-            {filterBar}
-            {renderCardList(true)}
-            {queue && <ClipboardMergeBar ids={queue} items={items} tool={tool} finish={finishQueue} />}
-            {useCompactWinvFooter && (
-              <div className="mv-plugin-statusbar mv-clip-footer shrink-0 h-10 px-2.5 flex items-center justify-between gap-2">
-                <Button
-                  variant="plain"
-                  size="xs"
-                  onClick={() => paused ? pause(0) : void toggleMonitoring()}
-                  className="h-6 px-1.5 -ml-1 shrink-0 whitespace-nowrap text-caption text-tertiary hover:text-primary inline-flex items-center gap-1.5"
-                  title="点击切换后台自动记录状态"
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${monitoring && !paused ? 'bg-success' : 'bg-tertiary/50'}`}
-                    aria-hidden="true"
-                  />
-                  <span className="mv-clip-status-label">{paused ? '隐私暂停' : monitoring ? '记录中' : '已暂停'}</span>
-                </Button>
-                {selected && (
-                  <div
-                    data-guide-target="workbench-actions"
-                    className="ml-auto flex items-center gap-1.5 shrink-0"
+        <SplitPane
+          storageKey="mv:split:clipboard"
+          mode={viewStyle === 'winv' || queue ? 'first' : 'split'}
+          defaultRatio={isStackedSplit ? 54 : 45}
+          minFirstPx={220}
+          minSecondPx={220}
+          stackBelowPx={520}
+          first={
+            <div
+              className={`flex-1 min-h-0 flex flex-col overflow-hidden transition-colors duration-[var(--mv-dur-fast)] ${
+                viewStyle === 'winv' || queue ? 'bg-window' : 'bg-sidebar/50'
+              }`}
+            >
+              {filterBar}
+              {renderCardList(Boolean(viewStyle === 'winv' || queue))}
+              {queue && <ClipboardMergeBar ids={queue} items={items} tool={tool} finish={finishQueue} />}
+              {useCompactWinvFooter && (
+                <div className="mv-plugin-statusbar mv-clip-footer shrink-0 h-10 px-2.5 flex items-center justify-between gap-2">
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    onClick={() => paused ? pause(0) : void toggleMonitoring()}
+                    className="h-6 px-1.5 -ml-1 shrink-0 whitespace-nowrap text-caption text-tertiary hover:text-primary inline-flex items-center gap-1.5"
+                    title="点击切换后台自动记录状态"
                   >
-                    <Button
-                      size="xs"
-                      variant="secondary"
-                      disabled={selected.kind === 'text' && !draft}
-                      icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
-                      onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, true)}
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${monitoring && !paused ? 'bg-success' : 'bg-tertiary/50'}`}
+                      aria-hidden="true"
+                    />
+                    <span className="mv-clip-status-label">{paused ? '隐私暂停' : monitoring ? '记录中' : '已暂停'}</span>
+                  </Button>
+                  {selected && (
+                    <div
+                      data-guide-target="workbench-actions"
+                      className="ml-auto flex items-center gap-1.5 shrink-0"
                     >
-                      仅复制
-                    </Button>
-                    {tool.hasActiveNote && (
                       <Button
                         size="xs"
                         variant="secondary"
-                        disabled={insertingImage || (selected.kind === 'text' && !draft)}
-                        icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
-                        title={tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入当前笔记'}
-                        onClick={() =>
-                          selected.kind === 'image'
-                            ? void handleInsertSelectedImageToNote(selected)
-                            : tool.onInsertToNote(selected.filePaths?.join('\n') || draft || selected.value)
-                        }
+                        disabled={selected.kind === 'text' && !draft}
+                        icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, true)}
                       >
-                        插入笔记
+                        仅复制
                       </Button>
-                    )}
-                    <Button
-                      size="xs"
-                      variant="primary"
-                      disabled={selected.kind === 'text' && !draft}
-                      onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)}
-                    >
-                      粘贴回原应用
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        ) : (
-          <SplitPane
-            storageKey="mv:split:clipboard"
-            defaultRatio={isStackedSplit ? 54 : 45}
-            minFirstPx={220}
-            minSecondPx={220}
-            stackBelowPx={520}
-            first={
-              <div className="flex-1 min-h-0 flex flex-col bg-sidebar/50 overflow-hidden">
-                {filterBar}
-                {renderCardList(false)}
-              </div>
-            }
-            second={rightInspectorPane}
-          />
-        )}
+                      {tool.hasActiveNote && (
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          disabled={insertingImage || (selected.kind === 'text' && !draft)}
+                          icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
+                          title={tool.activeNoteTitle ? `插入《${tool.activeNoteTitle}》` : '插入当前笔记'}
+                          onClick={() =>
+                            selected.kind === 'image'
+                              ? void handleInsertSelectedImageToNote(selected)
+                              : tool.onInsertToNote(selected.filePaths?.join('\n') || draft || selected.value)
+                          }
+                        >
+                          插入笔记
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        disabled={selected.kind === 'text' && !draft}
+                        onClick={() => void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)}
+                      >
+                        粘贴回原应用
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          }
+          second={rightInspectorPane}
+        />
       </div>
     </WorkbenchLayout>
   )
