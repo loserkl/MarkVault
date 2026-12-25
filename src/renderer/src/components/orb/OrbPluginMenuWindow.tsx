@@ -157,6 +157,8 @@ export function OrbPluginMenuWindow() {
   const fullOrderRef = useRef<string[]>([])
   const shortcutTargetRef = useRef<OrbShortcutModalTarget | null>(null)
   shortcutTargetRef.current = shortcutTarget
+  const viewRef = useRef<'grid' | 'settings'>(view)
+  viewRef.current = view
 
   const isMac = platform === 'darwin'
 
@@ -236,7 +238,7 @@ export function OrbPluginMenuWindow() {
       applySnapshot(data, true)
     })
     const onFocus = () => {
-      if (!shortcutTargetRef.current) {
+      if (viewRef.current === 'grid' && !shortcutTargetRef.current) {
         searchRef.current?.focus()
       }
     }
@@ -260,22 +262,6 @@ export function OrbPluginMenuWindow() {
       if (!appIcons[app.path]) requestAppIcon(app.path)
     }
   }, [appIcons, externalApps, requestAppIcon])
-
-  // Track visual column count for accurate ArrowUp / ArrowDown navigation across window resizes.
-  useEffect(() => {
-    const gridEl = gridRef.current
-    if (!gridEl || view !== 'grid') return
-    const measureColumns = () => {
-      const cols = window.getComputedStyle(gridEl).gridTemplateColumns
-      if (!cols || cols === 'none') return
-      const count = cols.trim().split(/\s+/).length
-      if (count > 0) setColumnCount(count)
-    }
-    measureColumns()
-    const observer = new ResizeObserver(measureColumns)
-    observer.observe(gridEl)
-    return () => observer.disconnect()
-  }, [loaded, view])
 
   const dueCount = status?.dueCount ?? 0
   const pendingCount = status?.pendingCount ?? 0
@@ -359,6 +345,25 @@ export function OrbPluginMenuWindow() {
     })
     return ordered
   }, [coreEntries, externalApps, itemOrder, plugins, query])
+
+  const hasGrid = gridItems.length > 0
+
+  // Track visual column count for accurate ArrowUp / ArrowDown navigation across window resizes
+  // and whenever the grid remounts after an empty search result.
+  useEffect(() => {
+    const gridEl = gridRef.current
+    if (!gridEl || view !== 'grid' || !hasGrid) return
+    const measureColumns = () => {
+      const cols = window.getComputedStyle(gridEl).gridTemplateColumns
+      if (!cols || cols === 'none') return
+      const count = cols.trim().split(/\s+/).length
+      if (count > 0) setColumnCount(count)
+    }
+    measureColumns()
+    const observer = new ResizeObserver(measureColumns)
+    observer.observe(gridEl)
+    return () => observer.disconnect()
+  }, [loaded, view, hasGrid])
 
   const canDragReorder = view === 'grid' && query.trim().length === 0
 
@@ -561,18 +566,28 @@ export function OrbPluginMenuWindow() {
         ghostRef.current.style.transform = `translate3d(${Math.round(event.clientX - st.offsetX)}px, ${Math.round(event.clientY - st.offsetY)}px, 0) scale(1.05)`
       }
 
+      const viewport = listRef.current?.getBoundingClientRect()
+      const inListViewport =
+        !viewport ||
+        (event.clientX >= viewport.left &&
+          event.clientX <= viewport.right &&
+          event.clientY >= viewport.top &&
+          event.clientY <= viewport.bottom)
+
       let hit: CachedTileRect | null = null
-      for (const item of cachedRectsRef.current) {
-        if (item.key === st.item.key) continue
-        const r = item.rect
-        if (
-          event.clientX >= r.left &&
-          event.clientX <= r.right &&
-          event.clientY >= r.top &&
-          event.clientY <= r.bottom
-        ) {
-          hit = item
-          break
+      if (inListViewport) {
+        for (const item of cachedRectsRef.current) {
+          if (item.key === st.item.key) continue
+          const r = item.rect
+          if (
+            event.clientX >= r.left &&
+            event.clientX <= r.right &&
+            event.clientY >= r.top &&
+            event.clientY <= r.bottom
+          ) {
+            hit = item
+            break
+          }
         }
       }
 
@@ -1302,6 +1317,7 @@ export function OrbPluginMenuWindow() {
                   void window.api
                     .orbTogglePluginPin(id)
                     .then((fresh) => applySnapshot(fresh, false))
+                    .catch(() => refreshData())
                 }}
                 className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
               >
@@ -1330,6 +1346,7 @@ export function OrbPluginMenuWindow() {
                   void window.api
                     .orbRemoveExternalApp(id)
                     .then((fresh) => applySnapshot(fresh, false))
+                    .catch(() => refreshData())
                 }}
                 className="h-7 px-2 rounded-md text-caption text-danger hover:bg-danger-soft flex items-center gap-2 text-left cursor-pointer"
               >

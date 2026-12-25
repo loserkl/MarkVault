@@ -3,7 +3,7 @@
  * 管理已添加的系统应用（支持快捷键设置、排序后移除）、懒加载搜索本机应用并一键添加，
  * 以及手动选择任意应用与恢复默认窗口大小。
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppWindow,
   FolderOpen,
@@ -46,6 +46,7 @@ export function OrbMenuSettingsView({
   const [busyPath, setBusyPath] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [visibleLimit, setVisibleLimit] = useState(24)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
 
   const loadCandidates = useCallback((forceRefresh = false) => {
     if (!forceRefresh && cachedSystemAppCandidates) {
@@ -106,6 +107,18 @@ export function OrbMenuSettingsView({
     }
   }, [filteredCandidates, onRequestIcon, visibleLimit])
 
+  // If the resized window fits all items without scrolling, expand visibleLimit so icons still load.
+  useEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el || visibleLimit >= filteredCandidates.length) return
+    const raf = window.requestAnimationFrame(() => {
+      if (el.scrollHeight <= el.clientHeight + 80) {
+        setVisibleLimit((prev) => Math.min(filteredCandidates.length, prev + 24))
+      }
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [filteredCandidates.length, visibleLimit])
+
   const handleAdd = useCallback(
     async (item: OrbSystemAppCandidate) => {
       setBusyPath(item.path)
@@ -139,8 +152,12 @@ export function OrbMenuSettingsView({
   const handleRemove = useCallback(
     async (id: string) => {
       setError('')
-      const fresh = await window.api.orbRemoveExternalApp(id)
-      onDataUpdated(fresh)
+      try {
+        const fresh = await window.api.orbRemoveExternalApp(id)
+        onDataUpdated(fresh)
+      } catch {
+        setError('移除系统应用失败，请重试')
+      }
     },
     [onDataUpdated]
   )
@@ -148,6 +165,7 @@ export function OrbMenuSettingsView({
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       <div
+        ref={scrollContainerRef}
         onScroll={(event) => {
           const el = event.currentTarget
           if (visibleLimit < filteredCandidates.length && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
