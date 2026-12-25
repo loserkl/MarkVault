@@ -85,7 +85,7 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
     <>
       <OrbSwitchRow
         label="桌面悬浮球"
-        description="缩小为可拖动的圆形小图标固定在桌面：单击展开小工具，双击打开主窗口，右键更多操作"
+        description="缩小为可拖动的圆形小图标固定在桌面：单击展开快捷面板，双击打开主窗口，右键更多操作"
         checked={Boolean(status?.open)}
         onChange={(checked) =>
           void update({ enabled: checked }, checked ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球')

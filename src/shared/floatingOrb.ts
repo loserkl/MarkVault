@@ -135,6 +135,50 @@ export function getOrbPeekWidth(coreSize: number = ORB_DEFAULT_SIZE): number {
   return Math.max(16, Math.round(clampOrbSize(coreSize) * 0.45))
 }
 
+export const ORB_CORE_ORDER_KEYS = ['core:main', 'core:reminders'] as const
+export type OrbCoreOrderKey = (typeof ORB_CORE_ORDER_KEYS)[number]
+
+export function isValidOrbMenuOrderKey(key: string): boolean {
+  return (
+    key.startsWith('plugin:') ||
+    key.startsWith('app:') ||
+    (ORB_CORE_ORDER_KEYS as readonly string[]).includes(key)
+  )
+}
+
+export function normalizeOrbMenuOrder(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const key of raw) {
+    if (typeof key !== 'string') continue
+    const trimmed = key.trim()
+    if (!trimmed || seen.has(trimmed) || !isValidOrbMenuOrderKey(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+  }
+  return out
+}
+
+/**
+ * Merges a persisted order with currently available dynamic items (`plugin:*` / `app:*`).
+ * Core entries (`core:main`, `core:reminders`) stay at their saved slots once moved,
+ * and stay at the front for existing configs saved before core reordering was introduced.
+ */
+export function mergeOrbMenuOrder(savedOrder: readonly string[], dynamicDefaultKeys: readonly string[]): string[] {
+  const validSet = new Set<string>([...ORB_CORE_ORDER_KEYS, ...dynamicDefaultKeys])
+  const seen = new Set<string>()
+  const persisted: string[] = []
+  for (const key of savedOrder) {
+    if (!validSet.has(key) || seen.has(key)) continue
+    seen.add(key)
+    persisted.push(key)
+  }
+  const missingCore = ORB_CORE_ORDER_KEYS.filter((k) => !seen.has(k))
+  const missingDynamic = dynamicDefaultKeys.filter((k) => !seen.has(k))
+  return [...missingCore, ...persisted, ...missingDynamic]
+}
+
 export function defaultFloatingOrbPrefs(): FloatingOrbPrefs {
   return {
     enabled: false,

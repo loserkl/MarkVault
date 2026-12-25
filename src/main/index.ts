@@ -218,6 +218,7 @@ import {
   clampOrbSize,
   getOrbMenuWindowSize,
   getOrbWindowSize,
+  mergeOrbMenuOrder,
   placeOrbMenuBesideOrb,
   placeWidgetBesideOrb,
   resolveOrbWindowX,
@@ -3014,10 +3015,13 @@ function openOrUpdateFloatingAlertWindow(): void {
   if (!isMac) {
     alertWindow.setMenu(null)
   }
-  alertWindow.setAlwaysOnTop(true, 'floating')
   if (isMac) {
-    alertWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    alertWindow.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
   }
+  alertWindow.setAlwaysOnTop(true, 'floating')
 
   alertWindow.on('closed', () => {
     alertContentPainted = false
@@ -4167,14 +4171,17 @@ function untuckOrbNow(): void {
 
 function applyOrbWindowPolicy(win: BrowserWindow, alwaysOnTop: boolean): void {
   if (process.platform === 'darwin') {
-    win.setAlwaysOnTop(alwaysOnTop, 'floating')
-    win.setVisibleOnAllWorkspaces(alwaysOnTop, { visibleOnFullScreen: alwaysOnTop })
+    win.setVisibleOnAllWorkspaces(alwaysOnTop, {
+      visibleOnFullScreen: alwaysOnTop,
+      skipTransformProcessType: true
+    })
+    win.setAlwaysOnTop(alwaysOnTop, alwaysOnTop ? 'floating' : 'normal')
   } else {
     win.setAlwaysOnTop(alwaysOnTop, 'normal')
   }
 }
 
-function applyOrbSizeLive(nextSize: number): FloatingOrbStatus {
+function applyOrbSizeLive(nextSize: number, broadcast = true): FloatingOrbStatus {
   const safeCore = clampOrbSize(nextSize)
   const next = configStore.updateFloatingOrbPrefs({ size: safeCore })
   if (orbWindow && !orbWindow.isDestroyed()) {
@@ -4198,7 +4205,7 @@ function applyOrbSizeLive(nextSize: number): FloatingOrbStatus {
       configStore.updateFloatingOrbPrefs({ x, y })
     }
   }
-  return broadcastOrbStatus()
+  return broadcast ? broadcastOrbStatus() : getOrbStatusSnapshot()
 }
 
 function repositionFloatingOrb(): void {
@@ -4605,10 +4612,7 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
     ...orderedPlugins.map((p) => `plugin:${p.manifest.id}`),
     ...externalApps.map((a) => `app:${a.id}`)
   ]
-  const validSet = new Set(defaultKeys)
-  const savedOrder = configStore.getOrbMenuOrder().filter((k) => validSet.has(k))
-  const seenKeys = new Set(savedOrder)
-  const itemOrder = [...savedOrder, ...defaultKeys.filter((k) => !seenKeys.has(k))]
+  const itemOrder = mergeOrbMenuOrder(configStore.getOrbMenuOrder(), defaultKeys)
   return {
     plugins: orderedPlugins.map((p) => ({
       id: p.manifest.id,
@@ -4776,10 +4780,13 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
   if (!isMac) {
     menuWin.setMenu(null)
   }
-  menuWin.setAlwaysOnTop(true, 'pop-up-menu')
   if (isMac) {
-    menuWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    menuWin.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
   }
+  menuWin.setAlwaysOnTop(true, 'pop-up-menu')
 
   orbMenuWindow = menuWin
   menuWin.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -8412,7 +8419,7 @@ function registerIpcHandlers(): void {
       return openFloatingOrbWindow()
     }
     if (patch.size !== undefined) {
-      applyOrbSizeLive(patch.size)
+      applyOrbSizeLive(patch.size, false)
     }
     if (orbWindow && !orbWindow.isDestroyed()) {
       if (next.alwaysOnTop !== prev.alwaysOnTop) {
@@ -11395,7 +11402,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (process.platform === 'darwin') {
       entry.win.setAlwaysOnTop(entry.pinned, entry.pinned ? 'floating' : 'normal')
       entry.win.setVisibleOnAllWorkspaces(entry.pinned, {
-        visibleOnFullScreen: true,
+        visibleOnFullScreen: entry.pinned,
         skipTransformProcessType: true
       })
     } else {
