@@ -2,16 +2,16 @@
 
 # MarkVault
 
-**本地 Markdown 笔记 · 桌面悬浮球 · 100+ 效率工具**
+**本地 Markdown 笔记 · 桌面悬浮球 · Git 同步 · 100+ 效率工具箱**
 
-macOS / Windows · 数据存本地 · Git 多端同步 · 零账号开箱即用
+macOS / Windows 原生体验 · 笔记存在自己电脑 · 零账号纯本地可用 · 4.7 MB 签名热更新
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](https://github.com/loserkl/MarkVault/releases)
 [![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkVault?style=flat&logo=github)](https://github.com/loserkl/MarkVault/stargazers)
 [![Gitee Stars](https://gitee.com/losertangxuesong/mark-vault/badge/star.svg?theme=dark)](https://gitee.com/losertangxuesong/mark-vault/stargazers)
 
-[下载安装](#下载安装) · [功能一览](#功能一览) · [常见问题](#常见问题) · [技术文档](./README_TECH.md)
+[下载安装](#下载安装) · [核心能力](#核心能力总览) · [桌面悬浮球](#桌面悬浮球--快捷工作台) · [密码文档](#密码文档ai-硬隔离--安全脱敏) · [工具清单](#100-效率工具箱) · [常见问题](#常见问题) · [技术文档](./README_TECH.md)
 
 <br>
 
@@ -21,50 +21,90 @@ macOS / Windows · 数据存本地 · Git 多端同步 · 零账号开箱即用
 
 ---
 
-## 功能一览
+## 核心能力总览
 
-### 桌面悬浮球 & 快捷工作台
-常驻桌面边缘，`32–72px` / `20%–100%` 透明 / 贴边半隐藏；外圈专注进度环 + 到期红点。单击展开 **MarkVault、待办提醒、常用插件与系统应用**（真实图标），支持跨组拖动排序、8 向缩放记忆尺寸、右键绑定全局快捷键。
+| 模块 | 核心功能 |
+| --- | --- |
+| **本地笔记与写作** | 本地文件夹即仓库；写作 / 源码 / 阅读三视图；**Word / Excel / WPS / 飞书无损粘贴**；批量导入 Word / PDF / Excel；目录树拖拽排序、双链、多标签、Mermaid 流程图、KaTeX 公式、SQLite FTS5 毫秒级全文检索、整篇加锁 |
+| **Git 多端同步** | 绑定私有 Gitee / GitHub 自动同步；三路合并，双端同改**保留冲突副本不丢稿**；支持离线写作、断网秒开；内置 **Ed25519 签名热更新**（约 4.7 MB 秒级升级） |
+| **桌面悬浮球** | `32–72px` 尺寸 / `20%–100%` 透明 / 贴边半隐藏；外圈专注进度环 + 到期红点；单击展开快捷工作台，整合笔记、提醒、插件与**本机系统应用真实图标** |
+| **密码文档与安全** | 主从分栏管理服务器 / 数据库 / Wi-Fi / API Key；**底层硬隔离不被 AI 读取**；默认掩码 15s 隐藏、复制跳过剪贴板历史 30s 清空、强密码生成、一键脱敏副本 |
+| **快捷键与工具箱** | 支持键盘 + **鼠标中键 / 侧键 1 / 侧键 2** 全局呼出（Windows 按需加载零占用）；内置 **100+ 离线效率工具**，支持自定义网页与本地 HTML 独立窗口 |
+| **提醒推送与 AI** | 自然语言设提醒（「明早 9 点开会」「每 45 分钟喝水」）、桌面悬浮待办条、**飞书 / 钉钉 / 企业微信**机器人推送；可选接入 DeepSeek / OpenAI / Claude / Ollama，支持查笔记问答、费用统计与**对话生成离线小工具** |
+
+---
+
+## 桌面悬浮球 & 快捷工作台
+
+常驻桌面边缘不遮挡工作，`32–72px` / `20%–100%` 透明 / 贴边自动半隐藏；单击展开 **MarkVault、待办提醒、常用插件与系统应用**（真实图标），支持搜索直达、**跨组自由拖动排序**、**8 向缩放记忆尺寸**、右键置顶或绑定全局快捷键，双击呼出主窗口。
 
 <div align="center">
   <img src="./docs/screenshots/11-floating-orb.png" alt="桌面悬浮球与快捷工作台" width="900" />
 </div>
 
-### 密码文档（AI 隔离 · 安全脱敏）
-主从分栏管理服务器、数据库、Wi-Fi 与 API Key，**从底层隔离不被 AI 读取**。默认掩码（查看 15s 自动隐藏），复制自动跳过剪贴板历史并在 30s 后清空，支持整篇加锁与一键导出脱敏副本。
+---
+
+## 密码文档（AI 硬隔离 · 安全脱敏）
+
+Apple 密码风格主从分栏，集中管理网址、账号、密码、2FA 密钥、自定义字段与私密备注；从底层**隔离 AI 问答与检索**，默认掩码（查看 15s 自动隐藏），复制时**自动跳过剪贴板历史并在 30s 后清空**，支持整篇加锁与导出脱敏副本。
 
 <div align="center">
   <img src="./docs/screenshots/12-secret-document.png" alt="密码文档与 AI 隔离" width="900" />
 </div>
 
-### 100+ 效率工具 & 全局鼠标快捷键
-支持 **鼠标中键 / 侧键 1 / 侧键 2** 全局触发（Windows 按需加载，平时零占用）。内置截图贴图、离线 OCR、剪贴板历史、Wi-Fi 密码查看、桌面便签、文件中转站、窗口分屏、防休眠、屏幕量尺、JSON、SQL IN、接口调试与数据对比。
+---
 
-| 工作台 | 工具市场（100+ 工具 · 网页/HTML） |
+## 100+ 效率工具箱
+
+支持工作台置顶、自定义分组、拖拽排序、右键设键盘/鼠标快捷键，全局随时呼出：
+
+| 分类 | 代表工具 |
+| --- | --- |
+| **截图与桌面** | 框选截图与标注（箭头/序号/马赛克/模糊/取色）、置顶贴图（缩放/旋转/穿透）、截图美化、长图拼接、离线 OCR 识字、屏幕量尺、桌面便签、窗口分屏、防休眠 |
+| **开发与接口** | JSON 格式化/对比/提取、SQL IN 转义与 SQL 工作台、HTTP 接口调试、正则实验室、JWT 解析、Cron 表达式、日志分析、UUID/Mock 生成、代码片段、命令库 |
+| **数据与办公** | 文档/表格 Diff 对比与回写、数据格式互转、表格粘贴清洗、清单核对、智能记账与图表、金额大小写/税额换算、全能暂存箱、文件中转站（拖拽打包） |
+| **文本与排版** | 剪贴板历史（置顶/速贴/敏感隔离）、中文排版规范化、字数统计、文本脱敏、Markdown 提取、文本卡片、二维码生成/识别、色彩工具、快捷键翻译 |
+| **系统与文件** | **本地文件搜索**（全盘秒搜/空格预览）、**磁盘空间分析**（可视化定位/安全清理）、**Wi-Fi 密码查看**（macOS / Windows 直取）、文件哈希校验、强密码生成 |
+
+| 首页工作台（常用工具 · 最近笔记 · 今日提醒） | 工具市场（100+ 内置工具 · 支持网页/HTML） |
 | :---: | :---: |
 | ![工作台](./docs/screenshots/02-home-workbench.png) | ![工具市场](./docs/screenshots/03-plugin-center.png) |
 
-| 本地文件搜索（全局呼出 · 空格预览） | 磁盘空间分析（定位大文件 · 安全清理） |
+---
+
+## 文件搜索 · 磁盘清理 · 网页独立窗口
+
+| 本地文件搜索（全局呼出 · 空格直接预览） | 磁盘空间分析（定位大文件 · 避开系统目录） |
 | :---: | :---: |
 | ![文件搜索](./docs/screenshots/08-folder-search.png) | ![磁盘空间分析](./docs/screenshots/07-disk-analyzer.png) |
 
-| 网页 / 本地 HTML 独立置顶窗口 | 日程提醒（支持飞书 / 钉钉 / 企业微信推送） |
-| :---: | :---: |
-| ![网页独立窗口](./docs/screenshots/10-web-html-tool.png) | ![日程与待办](./docs/screenshots/04-reminders-workbench.png) |
+将公司后台、ERP、在线文档或本地 HTML 小页面收成独立桌面窗口，自动记住登录状态；普通网页关闭即释放内存，高频网页可开启常驻秒开。
 
-| 深色模式 | 可选 AI 助手（问答 · 对话做工具） |
-| :---: | :---: |
-| ![深色模式](./docs/screenshots/05-dark-mode.png) | ![AI 做小工具](./docs/screenshots/09-ai-builder.png) |
+<div align="center">
+  <img src="./docs/screenshots/10-web-html-tool.png" alt="网页与本地 HTML 独立窗口" width="880" />
+</div>
 
-> **写作与同步**：本地文件夹即仓库，Word / Excel / WPS / 飞书无损粘贴；绑定私有 Gitee / GitHub 自动同步，冲突保留双方副本不丢稿；不配 AI 与 Git 默认纯本地离线使用。
+---
+
+## 日程提醒推送 · 主题 · 可选 AI 助手
+
+| 日程与待办（自然语言 · 飞书/钉钉/企业微信推送） | 浅色 / 深色 / 曜黑多主题 |
+| :---: | :---: |
+| ![日程与待办](./docs/screenshots/04-reminders-workbench.png) | ![深色模式](./docs/screenshots/05-dark-mode.png) |
+
+不填密钥默认**零联网纯本地运行**；接入 DeepSeek / OpenAI / Claude / 本地 Ollama 后，支持翻笔记问答（自动隔离密码与加锁笔记）、用量费用统计，以及用一句话生成可离线运行的自定义小工具并导出分享。
+
+| AI 助手（笔记问答 · 用量费用统计） | 对话生成小工具（实时预览 · 一键安装） |
+| :---: | :---: |
+| ![AI 页面](./docs/screenshots/06-ai-hub.png) | ![AI 做小工具](./docs/screenshots/09-ai-builder.png) |
 
 ---
 
 ## 下载安装
 
-当前最新完整安装包：**`v0.3.17`**（装好后应用内可一键热更新至最新 `v0.3.18`）：
+当前最新完整安装包：**`v0.3.17`**（装好后应用内可一键热更新至 **`v0.3.18`**）：
 
-| 系统 | GitHub 单文件下载 | 备注 |
+| 系统 | GitHub 单文件下载 | 适合谁 |
 | --- | --- | --- |
 | **Windows x64** | [安装版 setup-x64.exe](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-setup-x64.exe) · [免安装 zip](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-win-x64.zip) | 主流 Windows 电脑 |
 | **Windows arm64** | [安装版 setup-arm64.exe](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-setup-arm64.exe) · [免安装 zip](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-win-arm64.zip) | Surface Pro X 等 |
@@ -83,11 +123,11 @@ macOS / Windows · 数据存本地 · Git 多端同步 · 零账号开箱即用
 
 ---
 
-## 常用快捷键 & 常见问题
+## 常用入口 & 常见问题
 
-- **常用热键**：`Cmd/Ctrl + K` 全局搜索 · `Cmd/Ctrl + Shift + P` 工具市场 · `Alt + Shift + A` 截图贴图
-- **悬浮球开启**：`设置 → 通用 → 桌面悬浮球`
-- **覆盖升级会丢数据吗？** 不会，笔记、密码文档与设置均保留在本地目录。
+- **常用快捷键**：`Cmd/Ctrl + K` 全局搜索 · `Cmd/Ctrl + Shift + P` 工具市场 · `Alt + Shift + A` 截图贴图
+- **功能开关**：悬浮球 `设置 → 通用` · 多端同步 `设置 → 同步` · 飞书/钉钉/企微推送 `设置 → 提醒与通知` · AI `设置 → AI 模型`
+- **升级会丢数据吗？** 不会，笔记、密码文档与设置均保留在本地目录。
 - **Windows 选目录报 EPERM？** 避开 `C:\Program Files` 或安装目录，点击「一键使用默认目录」。
 
 ---
