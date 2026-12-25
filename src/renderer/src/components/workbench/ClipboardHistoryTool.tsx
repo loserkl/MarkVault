@@ -1114,7 +1114,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   )
 
   const renderCardList = (clickCopiesImmediately: boolean) => (
-    <div ref={listContainerRef} className="mv-plugin-canvas mv-clip-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1.5">
+    <div ref={listContainerRef} className="mv-plugin-canvas mv-clip-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll py-2 pl-2.5 pr-px space-y-1.5">
       {visible.length === 0 ? (
         <div className="py-16 px-4 text-center text-caption text-tertiary space-y-2">
           <div className="w-11 h-11 mx-auto rounded-xl bg-subtle border border-separator/70 flex items-center justify-center">

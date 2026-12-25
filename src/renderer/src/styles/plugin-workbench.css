@@ -329,6 +329,27 @@
 /* Apple / Craft Clipboard History card */
 .mv-clip-list {
   container: clip-list / inline-size;
+  scrollbar-gutter: stable;
+}
+
+/* Match filterBar's 10px side inset: 1px padding + 9px reserved scrollbar track (7px max thumb, zero horizontal jitter) */
+.mv-clip-list.mv-thin-scroll::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+.mv-clip-list.mv-thin-scroll::-webkit-scrollbar-thumb {
+  border-width: 3px;
+}
+
+.mv-clip-list.mv-thin-scroll:hover::-webkit-scrollbar-thumb {
+  border-width: 2px;
+}
+
+.mv-clip-list.mv-thin-scroll:hover::-webkit-scrollbar-thumb:hover,
+.mv-clip-list.mv-thin-scroll::-webkit-scrollbar-thumb:hover,
+.mv-clip-list.mv-thin-scroll::-webkit-scrollbar-thumb:active {
+  border-width: 1px;
 }
 
 .mv-clip-chips[data-fade-right='true'] {
