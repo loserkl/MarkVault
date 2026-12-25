@@ -324,6 +324,7 @@ using System.Text;
 public class MVWinEnum {
   public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
@@ -337,7 +338,13 @@ public class MVWinEnum {
     public int x, y, width, height;
   }
   public static List<WindowInfo> List() {
-    var previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+    var previousDpi = IntPtr.Zero;
+    try {
+      previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+      if (previousDpi == IntPtr.Zero) previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-3));
+    } catch (EntryPointNotFoundException) {
+      SetProcessDPIAware();
+    }
     var result = new List<WindowInfo>();
     try {
       EnumWindows((h, l) => {

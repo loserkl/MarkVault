@@ -1,6 +1,9 @@
 // 格式化、参数替换和批量生成共用 SQL 方言设置。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStoredBool } from '../../utils/prefs'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const MOD_ENTER_LABEL = IS_MAC ? '⌘↵' : 'Ctrl+Enter'
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -836,7 +839,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
             </>
           )}
           <span className="opacity-40">·</span>
-          <span>⌘↵ 执行</span>
+          <span>{MOD_ENTER_LABEL} 执行</span>
         </>
       }
       actions={

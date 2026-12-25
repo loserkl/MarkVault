@@ -1264,7 +1264,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   )}
                   {!queue && index < 9 && (
                     <span className="shrink-0 opacity-85 transition-opacity duration-[var(--mv-dur-fast)] group-hover:opacity-0 group-focus-within:opacity-0">
-                      <Kbd keys={`⌘${index + 1}`} />
+                      <Kbd keys={`${IS_MAC ? '⌘' : 'Ctrl+'}${index + 1}`} isMac={IS_MAC} />
                     </span>
                   )}
                 </div>
@@ -1677,10 +1677,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         queue || useCompactWinvFooter ? null : (
           <span>
             {viewStyle === 'winv'
-              ? '单击卡片 / Enter / ⌘1–9 即刻复制'
+              ? IS_MAC
+                ? '单击卡片 / Enter / ⌘1–9 即刻复制'
+                : '单击卡片 / Enter / Ctrl+1–9 即刻复制'
               : isStackedSplit
-                ? '双击上方条目秒复制 · ⇧Enter 插入笔记'
-                : '双击左侧条目秒复制 · ⇧Enter 插入笔记'}
+                ? IS_MAC
+                  ? '双击上方条目秒复制 · ⇧Enter 插入笔记'
+                  : '双击上方条目秒复制 · Shift+Enter 插入笔记'
+                : IS_MAC
+                  ? '双击左侧条目秒复制 · ⇧Enter 插入笔记'
+                  : '双击左侧条目秒复制 · Shift+Enter 插入笔记'}
           </span>
         )
       }

@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const MOD_WHEEL_LABEL = IS_MAC ? '⌘+' : 'Ctrl+'
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -712,7 +715,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       }
       statusBar={
         <>
-          <span>拖拽画布平移 · ⌘+滚轮缩放 · Tab 自动缩进</span>
+          <span>拖拽画布平移 · {MOD_WHEEL_LABEL}滚轮缩放 · Tab 自动缩进</span>
         </>
       }
       actions={

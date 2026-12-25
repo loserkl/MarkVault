@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const PASTE_LABEL = IS_MAC ? '⌘V' : 'Ctrl+V'
 import {
   ArrowLeft,
   Camera,
@@ -881,7 +884,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             className="w-full h-full min-h-[220px] px-4 text-center rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/60 hover:bg-accent-soft/20 flex flex-col items-center justify-center gap-2.5 text-secondary transition-colors duration-[var(--mv-dur-fast)]"
           >
             <Camera className="w-8 h-8 text-accent/70" strokeWidth={1.75} />
-            <div className="text-footnote font-medium text-primary">直接 ⌘V 粘贴截图、拖入图片或点击选择</div>
+            <div className="text-footnote font-medium text-primary">直接 {PASTE_LABEL} 粘贴截图、拖入图片或点击选择</div>
             <div className="text-caption text-tertiary">导入后自动本地 Vision 识别，支持表格提取与局部裁剪</div>
           </button>
         )}

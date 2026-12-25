@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const PASTE_LABEL = IS_MAC ? '⌘V' : 'Ctrl+V'
 import {
   Clipboard,
   Copy,
@@ -702,7 +705,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
             className="w-full h-full min-h-[220px] px-4 text-center rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/60 flex flex-col items-center justify-center gap-2 text-secondary"
           >
             <QrCode className="w-8 h-8 text-accent/70" strokeWidth={1.75} />
-            <span className="text-footnote font-medium text-primary">直接 ⌘V 粘贴、拖入或选择含二维码的图片</span>
+            <span className="text-footnote font-medium text-primary">直接 {PASTE_LABEL} 粘贴、拖入或选择含二维码的图片</span>
             <span className="text-caption text-tertiary">自动标出定位框并智能解析网址、Wi-Fi 与 JSON</span>
           </button>
         )}
@@ -820,7 +823,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
         <span className="truncate">
           {mode === 'generate'
             ? '输入即实时生成 · 嵌入 Logo/文字时自动切换 H 级高纠错'
-            : '支持 ⌘V 直接粘贴截图识别 · 自动高亮定位框'}
+            : `支持 ${PASTE_LABEL} 直接粘贴截图识别 · 自动高亮定位框`}
         </span>
       }
       actions={

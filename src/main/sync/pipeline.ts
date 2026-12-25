@@ -15,6 +15,7 @@ import type {
   VaultReloadPayload
 } from '../../shared/types'
 import { VaultDatabase, verifySqliteFile } from '../core/database'
+import { renameSyncWithRetry } from '../core/fsRetry'
 import { validateGitRemoteUrl } from '../core/configStore'
 import { isRemoteGitUrl, networkGuard } from '../core/networkGuard'
 import { mergeSqliteDatabases, recoverLegacyReminderOrder } from '../core/sqliteMerger'
@@ -38,7 +39,11 @@ const gitSafetyArgs = [
   '-c',
   'core.fsmonitor=false',
   '-c',
-  'protocol.ext.allow=never'
+  'protocol.ext.allow=never',
+  '-c',
+  'core.longpaths=true',
+  '-c',
+  'core.autocrlf=false'
 ]
 const gitAuthHeaderEnv = 'MARKVAULT_GIT_AUTH_HEADER'
 
@@ -724,8 +729,8 @@ export class SyncPipeline {
     try {
       await this.createVerifiedSnapshot(tmpPath)
       capturedVersion = readSqliteDataVersion(tmpPath) ?? dataVer
-      // Replace in place so a Windows sharing violation preserves the previous snapshot.
-      fs.renameSync(tmpPath, db.paths.snapshotDb)
+      // Replace in place with retry so transient Windows sharing locks preserve the previous snapshot.
+      renameSyncWithRetry(tmpPath, db.paths.snapshotDb)
       // Record exact snapshotted version so any concurrent edit (data_version > capturedVersion) stays pending
       db.setMeta('last_snapshot_version', String(capturedVersion))
     } catch (err) {

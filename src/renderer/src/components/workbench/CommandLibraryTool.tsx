@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
+const MOD_ENTER_LABEL = IS_MAC ? '⌘↵' : 'Ctrl+Enter'
 import {
   ChevronDown,
   Copy,
@@ -630,7 +634,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 </Button>
               )}
               <Button size="xs" variant="primary" onClick={saveDraft}>
-                保存命令 (⌘S)
+                保存命令 ({MOD_LABEL}S)
               </Button>
             </div>
           }
@@ -744,7 +748,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                   setPaneMode('edit')
                 }}
               >
-                编辑 (⌘E)
+                编辑 ({MOD_LABEL}E)
               </Button>
               <IconButton size="xs" label="删除命令" onClick={() => void deleteEntry(selectedEntry)}>
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -967,7 +971,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
         <>
           <span>共 {commands.length} 条命令</span>
           <span className="opacity-40">·</span>
-          <span>⌘↵ {paneMode === 'edit' ? '保存命令' : '复制完整命令'} · ⌘E 切换编辑 · 支持 {'{{参数:默认}}'}</span>
+          <span>{MOD_ENTER_LABEL} {paneMode === 'edit' ? '保存命令' : '复制完整命令'} · {MOD_LABEL}E 切换编辑 · 支持 {'{{参数:默认}}'}</span>
         </>
       }
       actions={

@@ -15,6 +15,7 @@ const MAX_ICONS = 64
 const MAX_TRANSFER = 20 * 1024 * 1024
 const windows = process.platform === 'win32'
 const key = (file: string) => windows ? file.toLowerCase() : file
+const sameDir = (a: string, b: string) => key(path.normalize(a)) === key(path.normalize(b))
 const local = (file: string) => typeof file === 'string' && path.isAbsolute(file) && !/^[\\/]{2}|\0/.test(file)
 const stageDir = (root: string) => path.join(root, 'plugin-data', 'file-shelf-staging')
 const stagePattern = /^shelf-(\d+)-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.(?:txt|jpg|png|webp|gif|zip)(?:\.tmp)?$/
@@ -40,13 +41,14 @@ function safeStage(dir: string) {
 }
 function clean(dir: string, before: number, only?: Set<string>) {
   let next = Infinity
+  const onlyKeys = only ? new Set([...only].map(key)) : undefined
   if (safeStage(dir)) {
     for (const name of fs.readdirSync(dir)) {
       const match = stagePattern.exec(name)
       if (!match) continue
       const file = path.join(dir, name)
       const created = Number(match[1])
-      if (created > before || (only && !only.has(file))) {
+      if (created > before || (onlyKeys && !onlyKeys.has(key(file)))) {
         next = Math.min(next, created + SHELF_STAGE_TTL)
       } else {
         try { if (stat(file)?.isFile()) fs.unlinkSync(file) } catch { /* locked by a drop target */ }
@@ -100,7 +102,7 @@ export class FileShelfService {
     const items: ShelfItem[] = []
     for (const item of data.items) {
       if (!local(item.path)) continue
-      const temporary = path.dirname(item.path) === this.dir && stagePattern.test(path.basename(item.path))
+      const temporary = sameDir(path.dirname(item.path), this.dir) && stagePattern.test(path.basename(item.path))
       const info = stat(item.path)
       if (temporary && !info) continue
       items.push({
@@ -162,7 +164,7 @@ export class FileShelfService {
       const info = stat(file)
       if (!info) continue
       const previous = known.get(key(file))
-      const temporary = path.dirname(file) === this.dir && stagePattern.test(path.basename(file))
+      const temporary = sameDir(path.dirname(file), this.dir) && stagePattern.test(path.basename(file))
       added.push({
         id: previous?.id ?? randomUUID(), path: file, name: path.basename(file), parentDir: path.dirname(file),
         group, isDirectory: info.isDirectory(), size: info.isFile() ? info.size : 0, exists: true, temporary,
@@ -234,8 +236,8 @@ export class FileShelfService {
     const { items: previous, purge } = this.cleared
     this.cleared = undefined
     if (discard && purge) {
-      const active = new Set(this.items().map(item => item.path))
-      clean(this.dir, Infinity, new Set(previous.filter(item => item.temporary && !active.has(item.path)).map(item => item.path)))
+      const active = new Set(this.items().map(item => key(item.path)))
+      clean(this.dir, Infinity, new Set(previous.filter(item => item.temporary && !active.has(key(item.path))).map(item => item.path)))
     }
   }
 
@@ -284,7 +286,14 @@ export class FileShelfService {
       if (total > MAX_TRANSFER) throw new Error('单次插入总量上限为 20 MiB')
       const ext = path.extname(file).toLowerCase()
       const data = fs.readFileSync(file)
-      if (['.md', '.markdown', '.txt'].includes(ext)) return new TextDecoder('utf-8', { fatal: true }).decode(data)
+      if (['.md', '.markdown', '.txt'].includes(ext)) {
+        try {
+          return new TextDecoder('utf-8', { fatal: true }).decode(data)
+        } catch {
+          // Windows Notepad/legacy tools may save plain text in GBK/CP936.
+          return new TextDecoder('gb18030').decode(data)
+        }
+      }
       if (attachments.length >= 4) throw new Error('单次最多插入 4 个附件')
       const fileName = path.basename(file)
       const placeholder = '__MV_SHELF_' + randomUUID() + '__'

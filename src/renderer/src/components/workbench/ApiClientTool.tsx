@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { useStoredBool, useStoredChoice } from '../../utils/prefs'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
+const MOD_ENTER_LABEL = IS_MAC ? '⌘↵' : 'Ctrl+Enter'
 import {
   Bookmark,
   Braces,
@@ -1402,7 +1406,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                     type="text"
                     value={resSearch}
                     onChange={(e) => setResSearch(e.target.value)}
-                    placeholder="筛选响应内容行…（⌘F）"
+                    placeholder={`筛选响应内容行…（${MOD_LABEL}F）`}
                     className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
                   />
                   {resSearch && (
@@ -1421,7 +1425,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                     ? '未找到匹配的响应行'
                     : activeTab.response
                       ? '该响应无正文内容'
-                      : '填写地址并按 ⌘↵ 发送请求（支持直接粘贴 cURL）'
+                      : `填写地址并按 ${MOD_ENTER_LABEL} 发送请求（支持直接粘贴 cURL）`
                 }
               />
             </>

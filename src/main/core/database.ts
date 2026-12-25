@@ -3,6 +3,7 @@ import path from 'path'
 import os from 'os'
 import crypto from 'crypto'
 import Database from 'better-sqlite3'
+import { renameSyncWithRetry } from './fsRetry'
 import {
   isSerializedSecretDocument,
   parseSecretDocument,
@@ -1156,7 +1157,7 @@ flowchart LR
           const target = this.paths.workingDb + suffix
           if (fs.existsSync(target)) fs.unlinkSync(target)
         }
-        fs.renameSync(stagedPath, this.paths.workingDb)
+        renameSyncWithRetry(stagedPath, this.paths.workingDb)
         renamed = true
         this.reopenWorkingConnection()
       } catch (err) {
@@ -1173,7 +1174,7 @@ flowchart LR
               const target = this.paths.workingDb + suffix
               if (fs.existsSync(target)) fs.unlinkSync(target)
             }
-            fs.renameSync(recoverTmp, this.paths.workingDb)
+            renameSyncWithRetry(recoverTmp, this.paths.workingDb)
           } finally {
             this.removeLocalBackupTempFile(recoverTmp)
           }
@@ -1443,7 +1444,7 @@ flowchart LR
         throw new Error(`快照完整性校验未通过，已中止覆盖以保护原数据: ${integrity.detail}`)
       }
       // Replace in place so a failed rename leaves the previous snapshot intact.
-      fs.renameSync(tmpPath, this.paths.snapshotDb)
+      renameSyncWithRetry(tmpPath, this.paths.snapshotDb)
     } catch (err) {
       try {
         if (!this.closed) {
@@ -4287,7 +4288,7 @@ flowchart LR
     targetPath: string,
     options?: { prune?: boolean }
   ): LocalBackupInfo {
-    fs.renameSync(tmpPath, targetPath)
+    renameSyncWithRetry(tmpPath, targetPath)
     if (options?.prune !== false) {
       // Retain the latest 12 rolling backups so disk stays clean & lightweight
       this.pruneLocalBackups(12)
@@ -4326,7 +4327,7 @@ flowchart LR
       if (!check.ok) {
         throw new Error(`导出的备份完整性校验未通过: ${check.detail}`)
       }
-      fs.renameSync(tmpPath, outputPath)
+      renameSyncWithRetry(tmpPath, outputPath)
       return { filePath: outputPath, sizeBytes: fs.statSync(outputPath).size }
     } catch (err) {
       if (fs.existsSync(tmpPath)) {

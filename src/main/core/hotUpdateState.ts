@@ -8,6 +8,7 @@ import {
 } from '../../shared/updateTypes'
 import { UPDATE_PUBLIC_KEY_PEM } from '../../shared/updateConfig'
 import { extractZipBufferSafely } from './zipArchive'
+import { renameSyncWithRetry, replaceDirectorySyncWithRollback } from './fsRetry'
 
 export interface HotUpdateStateFile {
   schemaVersion: 1
@@ -117,7 +118,7 @@ export function writeHotUpdateState(updatesDir: string, state: HotUpdateStateFil
   const tmp = `${target}.${crypto.randomUUID()}.tmp`
   try {
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8')
-    fs.renameSync(tmp, target)
+    renameSyncWithRetry(tmp, target)
   } finally {
     try {
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
@@ -455,10 +456,7 @@ export function installVerifiedHotBundle(params: {
     fs.writeFileSync(path.join(stageDir, BUNDLE_META_NAME), JSON.stringify(meta, null, 2), 'utf8')
 
     fs.mkdirSync(path.dirname(finalDir), { recursive: true })
-    if (fs.existsSync(finalDir)) {
-      fs.rmSync(finalDir, { recursive: true, force: true })
-    }
-    fs.renameSync(stageDir, finalDir)
+    replaceDirectorySyncWithRollback(stageDir, finalDir)
 
     const prevState = readHotUpdateState(params.updatesDir)
     const nextLastGood =

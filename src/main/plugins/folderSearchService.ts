@@ -610,9 +610,9 @@ function ensureWindowsSearchWorker(): WinWorkerProcess | null {
         cur.cleanupAbort()
         cur.reject(cur.signal.aborted ? cur.signal.reason : new Error('Windows Search 暂不可用，可以选择目录搜索'))
       }
-      if (winWorkerQueue.length > 0) {
+      if (winWorkerQueue.length > 0 || (child.exitCode !== null && child.exitCode !== 0)) {
         winWorkerUnavailableUntil = Date.now() + 30_000
-        pumpWinWorkerQueue()
+        if (winWorkerQueue.length > 0) pumpWinWorkerQueue()
       }
     }
     child.once('error', () => {

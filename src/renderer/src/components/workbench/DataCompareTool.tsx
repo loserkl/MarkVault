@@ -1,5 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useStoredBool, useStoredChoice } from '../../utils/prefs'
+
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const MOD_ENTER_LABEL = IS_MAC ? '⌘↵' : 'Ctrl+Enter'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1205,7 +1208,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
         {rows.length === 0 && duplicates.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-2">
             <GitCompareArrows className="w-7 h-7 opacity-40" strokeWidth={1.75} />
-            <p>配置主键后点击「开始比对」或按 ⌘↵ 查看字段级差异</p>
+            <p>配置主键后点击「开始比对」或按 {MOD_ENTER_LABEL} 查看字段级差异</p>
           </div>
         ) : filteredRows.length === 0 ? (
           <div className="py-12 text-center text-caption text-tertiary">当前筛选条件没有匹配记录</div>
