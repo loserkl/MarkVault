@@ -60,7 +60,7 @@ export class WindowManagerService {
     const win = process.platform === 'win32'
     const binary = win ? 'powershell.exe' : path.join(this.opts.bin, 'markvault-window-mgr')
     const argv = win
-      ? ['-NoProfile', '-NonInteractive', '-File', path.join(this.opts.bin, 'markvault-window-mgr.ps1'), ...args]
+      ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(this.opts.bin, 'markvault-window-mgr.ps1'), ...args]
       : args
     let stdout = ''
     try {

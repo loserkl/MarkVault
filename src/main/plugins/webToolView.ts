@@ -1,6 +1,5 @@
 // 网站与本地 HTML 在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头与目录隔离边界。
 import {
-  clipboard,
   Menu,
   session,
   shell,
@@ -28,6 +27,7 @@ import type {
   WebToolPageState
 } from '../../shared/workbenchTypes'
 import { networkGuard } from '../core/networkGuard'
+import { writeSystemClipboardText } from './clipboardWrite'
 import {
   fileUrlToLocalPathAndParts,
   LOCAL_WEB_PARTITION,
@@ -1091,7 +1091,9 @@ export class WebToolView {
         },
         {
           label: '复制链接地址',
-          click: () => clipboard.writeText(linkUrl)
+          click: () => {
+            void writeSystemClipboardText(linkUrl)
+          }
         }
       )
       if (!this.isLocalHtml) {
@@ -1126,7 +1128,9 @@ export class WebToolView {
         template.push(
           {
             label: '复制图片地址',
-            click: () => clipboard.writeText(imageSrc)
+            click: () => {
+              void writeSystemClipboardText(imageSrc)
+            }
           },
           {
             label: '用 OCR 识别图片文字',

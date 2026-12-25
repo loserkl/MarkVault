@@ -24,7 +24,7 @@ let activeIconJobs = 0
 let cachedScanResult: { at: number; apps: OrbSystemAppCandidate[] } | null = null
 const SCAN_CACHE_TTL_MS = 60_000
 
-const WINDOWS_IGNORED_RE = /\b(uninstall|卸载|readme|help|帮助|website|官网|manual|手册|changelog)\b/i
+const WINDOWS_IGNORED_RE = /\b(?:uninstall|readme|help|website|manual|changelog)\b|卸载|帮助|官网|手册/i
 
 function runWithIconSlot<T>(task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {

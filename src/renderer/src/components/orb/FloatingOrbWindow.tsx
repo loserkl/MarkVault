@@ -12,7 +12,7 @@ import {
   type FloatingOrbStatus
 } from '@shared/floatingOrb'
 
-const DRAG_THRESHOLD_PX = 4
+const DRAG_THRESHOLD_PX = 6
 const DOUBLE_CLICK_DELAY_MS = 160
 
 function formatCountdown(seconds: number): string {
@@ -107,9 +107,6 @@ export function FloatingOrbWindow() {
         }
         setDragging(true)
         void window.api.orbDragStart()
-      }
-      if (state.moved) {
-        void window.api.orbDragMove()
       }
     }
     const onWindowPointerUp = (event: PointerEvent) => {
@@ -239,8 +236,8 @@ export function FloatingOrbWindow() {
             void window.api.orbPrimaryClick()
           }
         }}
-        className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-150 ${
-          dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-105 active:scale-95' : 'active:scale-95'
+        className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-100 ${
+          dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-[1.03] active:scale-[0.98]' : 'active:scale-[0.98]'
         } ${tucked ? 'opacity-80' : 'opacity-100'}`}
         style={{ width: coreSize, height: coreSize }}
       >

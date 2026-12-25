@@ -3480,6 +3480,9 @@ function createToolWindow(hash: string, options: Electron.BrowserWindowConstruct
       spellcheck: false
     }
   })
+  if (process.platform !== 'darwin') {
+    win.setMenu(null)
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.on('hide', () => {
@@ -4086,12 +4089,13 @@ function animateOrbToX(targetX: number, targetY?: number): void {
   const start = win.getBounds()
   const destY = targetY !== undefined ? Math.round(targetY) : start.y
   const destX = Math.round(targetX)
-  if (Math.abs(destX - start.x) <= 1 && Math.abs(destY - start.y) <= 1) {
-    win.setBounds({ x: destX, y: destY, width: winSize, height: winSize }, false)
+  // Skip redundant sub-2px writes so Windows fractional DPI rounding never triggers a micro-jump.
+  if (Math.abs(destX - start.x) <= 2 && Math.abs(destY - start.y) <= 2) {
     return
   }
   const startedAt = Date.now()
   const durationMs = 150
+  let lastKey = `${start.x},${start.y}`
   orbAnimTimer = setInterval(() => {
     if (!orbWindow || orbWindow.isDestroyed() || orbDragging) {
       if (orbAnimTimer) {
@@ -4105,7 +4109,11 @@ function animateOrbToX(targetX: number, targetY?: number): void {
     const eased = 1 - Math.pow(1 - t, 3)
     const x = Math.round(start.x + (destX - start.x) * eased)
     const y = Math.round(start.y + (destY - start.y) * eased)
-    orbWindow.setBounds({ x, y, width: curSize, height: curSize }, false)
+    const key = `${x},${y}`
+    if (key !== lastKey) {
+      lastKey = key
+      orbWindow.setBounds({ x, y, width: curSize, height: curSize }, false)
+    }
     if (t >= 1 && orbAnimTimer) {
       clearInterval(orbAnimTimer)
       orbAnimTimer = null
@@ -4144,8 +4152,21 @@ function scheduleOrbTuck(delayMs = 520): void {
     ) {
       return
     }
+    const curBounds = orbWindow.getBounds()
+    const cursor = getCursorScreenPointSafe()
+    // Guard against spurious WM_MOUSELEAVE fired on Windows while the orb slides out under the pointer.
+    if (
+      cursor &&
+      cursor.x >= curBounds.x &&
+      cursor.x <= curBounds.x + curBounds.width &&
+      cursor.y >= curBounds.y &&
+      cursor.y <= curBounds.y + curBounds.height
+    ) {
+      orbHovered = true
+      return
+    }
     orbTucked = true
-    const display = getOrbDisplayForBounds(orbWindow.getBounds())
+    const display = getOrbDisplayForBounds(curBounds)
     const tuckedX = resolveOrbWindowX(latest.dockEdge, true, display.workArea, undefined, latest.size)
     animateOrbToX(tuckedX)
     broadcastOrbStatus()
@@ -4729,7 +4750,7 @@ function revealOrbMenuWindow(): void {
   orbMenuPendingShow = false
   orbMenuOpenedAt = Date.now()
   menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !menuWin.isAlwaysOnTop()) {
     menuWin.setAlwaysOnTop(true, 'pop-up-menu')
   }
   menuWin.show()
@@ -5851,13 +5872,16 @@ function setWidgetCompact(
   broadcastWidgetState()
 
   if (compact) {
-    widgetWindow.setResizable(false)
+    // Adjust bounds before locking WS_THICKFRAME/max size so Windows transitions never jump.
+    widgetWindow.setResizable(true)
+    widgetWindow.setMaximumSize(WIDGET_MAX_WIDTH, WIDGET_MAX_HEIGHT)
     widgetWindow.setMinimumSize(WIDGET_COMPACT_WIDTH, WIDGET_COMPACT_HEIGHT)
-    widgetWindow.setMaximumSize(WIDGET_COMPACT_WIDTH, WIDGET_COMPACT_HEIGHT)
     widgetWindow.setBounds(
       { x: targetPos.x, y: targetPos.y, width: WIDGET_COMPACT_WIDTH, height: WIDGET_COMPACT_HEIGHT },
       false
     )
+    widgetWindow.setMaximumSize(WIDGET_COMPACT_WIDTH, WIDGET_COMPACT_HEIGHT)
+    widgetWindow.setResizable(false)
   } else {
     widgetWindow.setMaximumSize(WIDGET_MAX_WIDTH, WIDGET_MAX_HEIGHT)
     widgetWindow.setMinimumSize(WIDGET_MIN_WIDTH, WIDGET_MIN_HEIGHT)
@@ -8447,11 +8471,15 @@ function registerIpcHandlers(): void {
     closeOrbMenuWindow({ scheduleTuck: false })
     if (!orbWindow || orbWindow.isDestroyed()) return
     clearOrbTimers()
+    const wasTucked = orbTucked
     orbDragging = true
     orbTucked = false
+    if (wasTucked) broadcastOrbStatus()
     const cursor = screen.getCursorScreenPoint()
     const b = orbWindow.getBounds()
+    const dragSize = getOrbWindowSize(configStore.getFloatingOrbPrefs().size)
     orbDragOffset = { x: cursor.x - b.x, y: cursor.y - b.y }
+    let lastKey = `${b.x},${b.y}`
     orbDragTimer = setInterval(() => {
       if (!orbDragging || !orbWindow || orbWindow.isDestroyed()) {
         if (orbDragTimer) {
@@ -8461,19 +8489,26 @@ function registerIpcHandlers(): void {
         return
       }
       const p = screen.getCursorScreenPoint()
-      orbWindow.setPosition(
-        Math.round(p.x - orbDragOffset.x),
-        Math.round(p.y - orbDragOffset.y),
-        false
-      )
+      const nx = Math.round(p.x - orbDragOffset.x)
+      const ny = Math.round(p.y - orbDragOffset.y)
+      const key = `${nx},${ny}`
+      if (key === lastKey) return
+      lastKey = key
+      // Explicit width/height prevents 1px size drift on Windows 125%/150% DPI scaling.
+      orbWindow.setBounds({ x: nx, y: ny, width: dragSize, height: dragSize }, false)
     }, 12)
   })
   handle('orb:drag-move', () => {
-    if (!orbDragging || !orbWindow || orbWindow.isDestroyed()) return
+    if (!orbDragging || orbDragTimer || !orbWindow || orbWindow.isDestroyed()) return
     const cursor = screen.getCursorScreenPoint()
-    orbWindow.setPosition(
-      Math.round(cursor.x - orbDragOffset.x),
-      Math.round(cursor.y - orbDragOffset.y),
+    const dragSize = getOrbWindowSize(configStore.getFloatingOrbPrefs().size)
+    orbWindow.setBounds(
+      {
+        x: Math.round(cursor.x - orbDragOffset.x),
+        y: Math.round(cursor.y - orbDragOffset.y),
+        width: dragSize,
+        height: dragSize
+      },
       false
     )
   })
@@ -8611,6 +8646,8 @@ function registerIpcHandlers(): void {
     orbMenuDragging = true
     const cursor = screen.getCursorScreenPoint()
     const b = menuWin.getBounds()
+    const dragW = b.width
+    const dragH = b.height
     orbMenuDragOffset = { x: cursor.x - b.x, y: cursor.y - b.y }
     let lastKey = `${b.x},${b.y}`
     orbMenuDragTimer = setInterval(() => {
@@ -8625,7 +8662,8 @@ function registerIpcHandlers(): void {
       const key = `${nx},${ny}`
       if (key === lastKey) return
       lastKey = key
-      orbMenuWindow.setPosition(nx, ny, false)
+      // Explicit width/height prevents 1px size drift on Windows 125%/150% DPI scaling.
+      orbMenuWindow.setBounds({ x: nx, y: ny, width: dragW, height: dragH }, false)
     }, 12)
   })
   handle('orb:menu-drag-end', () => {
@@ -10203,10 +10241,12 @@ function registerIpcHandlers(): void {
     }
     if (process.platform === 'win32') {
       const child = spawn('cmd.exe', ['/c', 'start', '', '/D', targetDir, 'cmd.exe'], {
+        cwd: targetDir,
         detached: true,
         stdio: 'ignore',
         windowsHide: false
       })
+      child.on('error', () => undefined)
       child.unref()
       return true
     }
@@ -10778,7 +10818,7 @@ function registerIpcHandlers(): void {
       'builtin.image-stitch'
     ])
     if (!imageOnly) {
-      const text = await clipboard.readText()
+      const text = await readSystemClipboardTextWithRetry().catch(() => '')
       if (text && text.length <= 250_000) {
         const fingerprint = createHash('sha256').update('text').update(text).digest('hex')
         return fingerprint === previousFingerprint ? null : { kind: 'text', value: text, fingerprint }
@@ -10854,8 +10894,7 @@ function registerIpcHandlers(): void {
     if (clipboardHistoryService) {
       return clipboardHistoryService.copySecretText(text, clearAfterMs)
     }
-    clipboard.writeText(text)
-    return true
+    return writeSystemClipboardText(text)
   })
   handle('clipboard-history:get-state', async (e) => {
     if (!isClipboardRenderer(e.sender)) return { monitoring: false, items: [] }
@@ -10923,7 +10962,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           '-Command',
           '$ws = New-Object -ComObject WScript.Shell; $ws.SendKeys("^v")'
         ],
-        { timeout: 1500, windowsHide: true },
+        { timeout: 3500, windowsHide: true },
         (err) => resolve(!err)
       )
     })
@@ -11318,13 +11357,11 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
               copied = await clipboardHistoryService.copySelection(textToCopy)
             } else if (clipboardHistoryService) {
               await clipboardHistoryService.runWithClipboardWriteLock(async () => {
-                clipboard.writeText(textToCopy)
+                copied = await writeSystemClipboardText(textToCopy)
               })
-              copied = true
-              await clipboardHistoryService.syncNow().catch(() => null)
+              if (copied) await clipboardHistoryService.syncNow().catch(() => null)
             } else {
-              clipboard.writeText(textToCopy)
-              copied = true
+              copied = await writeSystemClipboardText(textToCopy)
             }
           }
         }

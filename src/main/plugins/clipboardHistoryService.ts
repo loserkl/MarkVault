@@ -14,7 +14,7 @@ import {
   hashImageBuffer,
   readSystemClipboardImage
 } from './clipboardImageIO'
-import { writeSystemClipboardItems, writeSystemClipboardText } from './clipboardWrite'
+import { readSystemClipboardTextWithRetry, writeSystemClipboardItems, writeSystemClipboardText } from './clipboardWrite'
 
 export type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 
@@ -537,12 +537,14 @@ export class ClipboardHistoryService {
           if (this.stopped) return
           void this.runWithClipboardWriteLock(async () => {
             try {
-              const current = await clipboard.readText()
+              const current = await readSystemClipboardTextWithRetry({ platform: this.platform })
               if (current && (this.hashText(current) === fp || this.hashText(current.replace(/\r?\n/g, '\r\n')) === crlfFp)) {
-                await clipboard.writeText('')
-                this.lastTextSnapshot = ''
-                this.lastFingerprint = ''
-                this.lastClipboardEmpty = true
+                const cleared = await writeSystemClipboardText('', { platform: this.platform, verify: true })
+                if (cleared) {
+                  this.lastTextSnapshot = ''
+                  this.lastFingerprint = ''
+                  this.lastClipboardEmpty = true
+                }
               }
             } catch {
               // ignore OS clipboard busy errors

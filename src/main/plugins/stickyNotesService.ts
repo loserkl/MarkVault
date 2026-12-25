@@ -125,10 +125,19 @@ export class StickyNotesService {
   private size(note: StickyNote, win: BrowserWindow) {
     const area = this.opts.area(note.bounds)
     const compact = note.collapsed
-    win.setMinimumSize(compact ? 260 : 200, compact ? 34 : 140)
-    win.setResizable(!compact)
     note.bounds = clampSticky(note.bounds, area)
-    win.setBounds(compact ? clampSticky({ ...note.bounds, width: 260, height: 34 }, area) : note.bounds)
+    const targetBounds = compact ? clampSticky({ ...note.bounds, width: 260, height: 34 }, area) : note.bounds
+    if (compact) {
+      // Resize before locking WS_THICKFRAME on Windows so setResizable(false) never fights setBounds.
+      win.setResizable(true)
+      win.setMinimumSize(260, 34)
+      win.setBounds(targetBounds, false)
+      win.setResizable(false)
+    } else {
+      win.setMinimumSize(200, 140)
+      win.setResizable(true)
+      win.setBounds(targetBounds, false)
+    }
   }
   reposition() {
     for (const [id, w] of this.windows) {
