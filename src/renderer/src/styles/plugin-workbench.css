@@ -17,11 +17,19 @@
 }
 
 .mv-plugin-header-inner {
+  height: 44px;
   padding-inline: 16px;
   gap: 12px;
 }
 
+.mv-plugin-header-inner[data-has-subtitle='true'] {
+  height: 50px;
+}
+
 @container dialog-heading (max-width: 640px) {
+  .mv-plugin-header-inner[data-has-subtitle='true'] {
+    height: 44px;
+  }
   .mv-plugin-header .mv-plugin-subtitle {
     display: none;
   }

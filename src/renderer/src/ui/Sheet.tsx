@@ -409,9 +409,12 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[44px]'} shrink-0`}
+            className="titlebar-drag select-none mv-dialog-heading mv-plugin-header shrink-0"
           >
-            <div className="mv-plugin-header-inner flex h-full w-full min-w-0 items-center justify-between">
+            <div
+              data-has-subtitle={subtitle ? 'true' : undefined}
+              className="mv-plugin-header-inner flex w-full min-w-0 items-center justify-between"
+            >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 {icon && (
                   <span
@@ -570,14 +573,15 @@ export const Sheet: React.FC<SheetProps> = ({
             }}
             className={`mv-dialog-heading ${
               size === 'workbench'
-                ? `mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[44px]'}`
+                ? 'mv-plugin-header'
                 : `${subtitle ? 'h-[50px]' : 'h-[44px]'} border-b border-separator`
             } shrink-0`}
           >
             <div
+              data-has-subtitle={size === 'workbench' && subtitle ? 'true' : undefined}
               className={`${
-                size === 'workbench' ? 'mv-plugin-header-inner' : 'gap-3 px-5'
-              } flex h-full w-full min-w-0 items-center justify-between`}
+                size === 'workbench' ? 'mv-plugin-header-inner' : 'h-full gap-3 px-5'
+              } flex w-full min-w-0 items-center justify-between`}
             >
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 {icon && (

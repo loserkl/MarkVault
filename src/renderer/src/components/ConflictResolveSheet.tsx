@@ -83,7 +83,9 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
       open={open && Boolean(copyId)}
       title="冲突对比"
       pageGuide={PAGE_GUIDES.conflict}
-      subtitle={pair?.original ? pair.original.title : pair?.copy.title}
+      subtitle={
+        (pair?.original ? pair.original.title : pair?.copy.title) ?? '对比原文与冲突副本并选择保留方式'
+      }
       icon={<GitCompare className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
       heightClass="h-[min(660px,84vh)]"

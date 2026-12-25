@@ -378,7 +378,9 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       title="日常待办与定时提醒"
       pageGuide={PAGE_GUIDES.reminders}
       subtitle={
-        summary ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项` : undefined
+        summary
+          ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项`
+          : '管理今日待办、定时与重复提醒'
       }
       icon={<Bell className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
