@@ -357,7 +357,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
   const decodedAction = useMemo(() => (decoded ? parseDecodedAction(decoded) : null), [decoded])
 
   const copyQrPng = () => {
-    if (!preview) return
+    if (!preview || !qrFresh) return
     void window.api
       .writeWorkbenchImage(preview)
       .then((ok) => tool.onToast(ok ? '二维码图片已复制到剪贴板' : '复制失败', ok ? 'success' : 'error'))

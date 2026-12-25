@@ -43,6 +43,7 @@ import {
   Tooltip
 } from '../ui'
 import { isConfirmDialogOpen } from '../hooks/useHotkeys'
+import { mouseEventToAccelerator } from '../utils/hotkeyAccelerator'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   ANNOTATION_SWATCHES,
@@ -912,11 +913,31 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       if (!accel) return
       setRecordingShortcut(false)
       setCaptureShortcutInput(accel)
-      void applyCaptureShortcut(accel)
+      // Resume global shortcuts BEFORE saving so main process does not report a false conflict while paused.
+      void window.api
+        .setGlobalShortcutsPaused(false)
+        .catch(() => undefined)
+        .then(() => applyCaptureShortcut(accel))
+    }
+    const onMouseCapture = (e: MouseEvent) => {
+      const accel = mouseEventToAccelerator(e)
+      if (!accel) return
+      e.preventDefault()
+      e.stopPropagation()
+      setRecordingShortcut(false)
+      setCaptureShortcutInput(accel)
+      void window.api
+        .setGlobalShortcutsPaused(false)
+        .catch(() => undefined)
+        .then(() => applyCaptureShortcut(accel))
     }
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('mousedown', onMouseCapture, true)
+    window.addEventListener('auxclick', onMouseCapture, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('mousedown', onMouseCapture, true)
+      window.removeEventListener('auxclick', onMouseCapture, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [activeImage, applyCaptureShortcut, open, recordingShortcut, shortcutEditorOpen])

@@ -217,8 +217,9 @@ export const api = {
   },
   windowLayout: (action?: LayoutAction): Promise<LayoutState> => ipcRenderer.invoke('workbench:window-layout', action),
   getCurrentWifi: (): Promise<CurrentWifiInfo> => ipcRenderer.invoke('workbench:wifi-current'),
-  getWifiPassword: (ssid: string): Promise<WifiPasswordResult> =>
-    ipcRenderer.invoke('workbench:wifi-password', ssid),
+  listWifiProfiles: (): Promise<string[]> => ipcRenderer.invoke('workbench:wifi-profiles'),
+  getWifiPassword: (ssid: string, profileName?: string): Promise<WifiPasswordResult> =>
+    ipcRenderer.invoke('workbench:wifi-password', ssid, profileName),
   openWifiPage: (page: WifiPage): Promise<boolean> => ipcRenderer.invoke('workbench:wifi-open', page),
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
@@ -1279,7 +1280,9 @@ export const api = {
     origin?: string
   ): Promise<WebToolCredentialSummary[]> =>
     ipcRenderer.invoke('web-tool:delete-credential', credentialId, pluginId, origin),
-  fillWebToolCredential: (credentialId: string): Promise<boolean> =>
+  fillWebToolCredential: (
+    credentialId: string
+  ): Promise<{ ok: boolean; reason?: string; error?: string }> =>
     ipcRenderer.invoke('web-tool:fill-credential', credentialId),
   captureWebToolFormCredential: (): Promise<{
     origin: string

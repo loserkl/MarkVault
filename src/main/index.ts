@@ -167,6 +167,7 @@ import {
 } from './core/systemAppsService'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
+import { WinMouseHookBridge, resolveWinMouseHookScriptPath } from './core/winMouseHookBridge'
 import { MemoryManager, type MemoryPolicyProfile } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
 import { PluginScriptRunner } from './plugins/scriptRunner'
@@ -213,8 +214,10 @@ import {
   ORB_MENU_MIN_CARD_HEIGHT,
   ORB_MENU_MIN_CARD_WIDTH,
   ORB_MENU_PADDING,
+  ORB_OPACITY_PRESETS,
   ORB_SIZE_PRESETS,
   clampOrbMenuCardSize,
+  clampOrbOpacity,
   clampOrbSize,
   getOrbMenuWindowSize,
   getOrbWindowSize,
@@ -369,6 +372,7 @@ let widgetContentPainted = false
 let widgetRevealed = false
 let alertWindow: BrowserWindow | null = null
 let orbWindow: BrowserWindow | null = null
+let orbClosingIntentionally = false
 let orbMenuWindow: BrowserWindow | null = null
 let orbMenuReady = false
 let orbMenuPendingShow = false
@@ -751,13 +755,24 @@ let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let standalonePrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let startupPluginPrewarmPending = true
 let intentPrewarmEntry: StandalonePluginWindowEntry | null = null
-const workbenchJobs = new Map<number, AbortController>()
+const workbenchJobs = new Map<string, AbortController>()
 
-function cancelWorkbenchJob(senderId: number): void {
-  const controller = workbenchJobs.get(senderId)
-  if (controller) {
-    controller.abort(new Error('操作已取消'))
-    workbenchJobs.delete(senderId)
+function cancelWorkbenchJob(senderId: number, slot?: string): void {
+  if (slot) {
+    const key = `${senderId}:${slot}`
+    const controller = workbenchJobs.get(key)
+    if (controller) {
+      controller.abort(new Error('操作已取消'))
+      workbenchJobs.delete(key)
+    }
+    return
+  }
+  const prefix = `${senderId}:`
+  for (const [key, controller] of Array.from(workbenchJobs.entries())) {
+    if (key.startsWith(prefix)) {
+      controller.abort(new Error('操作已取消'))
+      workbenchJobs.delete(key)
+    }
   }
 }
 
@@ -1765,7 +1780,13 @@ function destroyStandalonePluginWindow(
   entry: StandalonePluginWindowEntry,
   options?: { silent?: boolean }
 ): void {
-  if(entry.pluginId===shelfId && standalonePluginWindows.get(shelfId)===entry)stopShelf(true)
+  if (
+    entry.pluginId === shelfId &&
+    standalonePluginWindows.get(shelfId) === entry &&
+    !(shelfWindow && !shelfWindow.isDestroyed() && shelfWindow.isVisible())
+  ) {
+    stopShelf(true)
+  }
   if(!entry.win.isDestroyed()){
     const timer=closingToolWindows.get(entry.win)
     if(timer){clearTimeout(timer);closingToolWindows.delete(entry.win)}
@@ -2118,7 +2139,13 @@ function createStandalonePluginEntry(
       clearTimeout(closeTimer)
       closingToolWindows.delete(win)
     }
-    if(entry.pluginId===shelfId && standalonePluginWindows.get(shelfId)===entry)stopShelf(true)
+    if (
+    entry.pluginId === shelfId &&
+    standalonePluginWindows.get(shelfId) === entry &&
+    !(shelfWindow && !shelfWindow.isDestroyed() && shelfWindow.isVisible())
+  ) {
+    stopShelf(true)
+  }
     destroyEntryWebToolView(entry)
     if (intentPrewarmEntry === entry) {
       intentPrewarmEntry = null
@@ -3505,7 +3532,14 @@ let stickyTimer: ReturnType<typeof setTimeout> | undefined
 function getOrCreateSticky() {
   return (sticky ??= new (loadPluginService('stickyNotesService').StickyNotesService)(app.getPath('userData'), {
     create: (id, bounds) =>
-      createToolWindow('sticky?id=' + id, { ...bounds, resizable: true, hasShadow: true, title: '桌面便签' }),
+      createToolWindow('sticky?id=' + id, {
+        ...bounds,
+        resizable: true,
+        maximizable: false,
+        fullscreenable: false,
+        hasShadow: true,
+        title: '桌面便签'
+      }),
     area: cursorArea,
     failure: () => showOsNotification('桌面便签', '保存失败，请检查磁盘空间'),
     changed: (s) => {
@@ -3582,7 +3616,15 @@ function placeShelf(compact: boolean, here = false) {
     area.y,
     Math.min(area.y + area.height - height, pref.y ?? Math.round(area.y + (area.height - height) / 2))
   )
-  win.setBounds({ x: pref.left ? area.x : area.x + area.width - width, y, width, height }, false)
+  const targetBounds = { x: pref.left ? area.x : area.x + area.width - width, y, width, height }
+  if (process.platform !== 'darwin') {
+    win.setResizable(true)
+    win.setMinimumSize(28, 180)
+    win.setBounds(targetBounds, false)
+    win.setResizable(false)
+  } else {
+    win.setBounds(targetBounds, false)
+  }
 }
 function releaseShelfWindow(delayed = false) {
   const win = shelfWindow
@@ -3998,10 +4040,11 @@ function getOrbStatusSnapshot(): FloatingOrbStatus {
   const focusActive = focus.running || (focus.remainingSeconds > 0 && focus.remainingSeconds < focus.presetMinutes * 60)
   return {
     open,
-    alwaysOnTop: prefs.alwaysOnTop,
+    alwaysOnTop: true,
     autoDockEdge: prefs.autoDockEdge,
     dockEdge: prefs.dockEdge,
     size: prefs.size,
+    opacity: prefs.opacity,
     tucked: orbTucked,
     dueCount: counts.dueCount,
     pendingCount: counts.pendingCount,
@@ -4190,16 +4233,35 @@ function untuckOrbNow(): void {
   }
 }
 
-function applyOrbWindowPolicy(win: BrowserWindow, alwaysOnTop: boolean): void {
+function applyOrbWindowPolicy(win: BrowserWindow): void {
   if (process.platform === 'darwin') {
-    win.setVisibleOnAllWorkspaces(alwaysOnTop, {
-      visibleOnFullScreen: alwaysOnTop,
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
       skipTransformProcessType: true
     })
-    win.setAlwaysOnTop(alwaysOnTop, alwaysOnTop ? 'floating' : 'normal')
+    win.setAlwaysOnTop(true, 'floating', 1)
   } else {
-    win.setAlwaysOnTop(alwaysOnTop, 'normal')
+    win.setAlwaysOnTop(true, 'floating')
   }
+}
+
+function ensureOrbAlwaysVisible(): void {
+  if (isQuitting || orbClosingIntentionally) return
+  if (!configStore.getFloatingOrbPrefs().enabled) return
+  if (!orbWindow || orbWindow.isDestroyed()) return
+  if (process.platform === 'darwin' && app.isHidden()) return
+  if (!orbWindow.isAlwaysOnTop()) {
+    applyOrbWindowPolicy(orbWindow)
+  }
+  if (!orbWindow.isVisible()) {
+    orbWindow.showInactive()
+  }
+}
+
+function applyOrbOpacityLive(nextOpacity: number, broadcast = true): FloatingOrbStatus {
+  const safeOpacity = clampOrbOpacity(nextOpacity)
+  configStore.updateFloatingOrbPrefs({ opacity: safeOpacity })
+  return broadcast ? broadcastOrbStatus() : getOrbStatusSnapshot()
 }
 
 function applyOrbSizeLive(nextSize: number, broadcast = true): FloatingOrbStatus {
@@ -4404,31 +4466,37 @@ function closeOrbMenuWindow(options?: {
   } else if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) {
     menuWin.hide()
   }
+  ensureOrbAlwaysVisible()
   if (options?.scheduleTuck !== false) {
     scheduleOrbTuck(600)
   }
 }
 
 function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
-  closeOrbMenuWindow({ scheduleTuck: false, destroy: true })
-  clearOrbTimers()
-  if (orbTickTimer) {
-    clearInterval(orbTickTimer)
-    orbTickTimer = null
+  orbClosingIntentionally = true
+  try {
+    closeOrbMenuWindow({ scheduleTuck: false, destroy: true })
+    clearOrbTimers()
+    if (orbTickTimer) {
+      clearInterval(orbTickTimer)
+      orbTickTimer = null
+    }
+    orbTucked = false
+    orbHovered = false
+    orbDragging = false
+    orbMenuOpen = false
+    if (persistDisabled) {
+      configStore.updateFloatingOrbPrefs({ enabled: false })
+    }
+    const win = orbWindow
+    orbWindow = null
+    if (win && !win.isDestroyed()) {
+      win.destroy()
+    }
+    return broadcastOrbStatus()
+  } finally {
+    orbClosingIntentionally = false
   }
-  orbTucked = false
-  orbHovered = false
-  orbDragging = false
-  orbMenuOpen = false
-  if (persistDisabled) {
-    configStore.updateFloatingOrbPrefs({ enabled: false })
-  }
-  const win = orbWindow
-  orbWindow = null
-  if (win && !win.isDestroyed()) {
-    win.destroy()
-  }
-  return broadcastOrbStatus()
 }
 
 function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbStatus {
@@ -4453,7 +4521,8 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   }
 
   if (orbWindow && !orbWindow.isDestroyed()) {
-    applyOrbWindowPolicy(orbWindow, nextPrefs.alwaysOnTop)
+    orbClosingIntentionally = false
+    applyOrbWindowPolicy(orbWindow)
     if (!orbWindow.isVisible()) {
       orbWindow.showInactive()
     }
@@ -4473,6 +4542,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   const startX = resolveOrbWindowX(startDock, false, wa, prevPrefs.x ?? nextPrefs.x, coreSize)
   const startY = resolveOrbWindowY(wa, prevPrefs.y ?? nextPrefs.y, coreSize)
 
+  orbClosingIntentionally = false
   orbTucked = false
   orbHovered = false
   orbDragging = false
@@ -4494,7 +4564,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     focusable: false,
     skipTaskbar: true,
     acceptFirstMouse: true,
-    alwaysOnTop: nextPrefs.alwaysOnTop,
+    alwaysOnTop: true,
     title: 'MarkVault 悬浮球',
     backgroundColor: '#00000000',
     ...(isMac
@@ -4515,7 +4585,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   if (!isMac) {
     orbWindow.setMenu(null)
   }
-  applyOrbWindowPolicy(orbWindow, nextPrefs.alwaysOnTop)
+  applyOrbWindowPolicy(orbWindow)
 
   const win = orbWindow
   win.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -4525,8 +4595,12 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   win.webContents.on('render-process-gone', () => {
     if (!win.isDestroyed()) win.destroy()
   })
+  win.on('hide', () => {
+    if (!orbClosingIntentionally && !isQuitting) setImmediate(ensureOrbAlwaysVisible)
+  })
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
+    applyOrbWindowPolicy(win)
     win.showInactive()
     syncOrbFocusTickTimer()
     broadcastOrbStatus()
@@ -4683,12 +4757,18 @@ function runOrbMenuAction(action: OrbMenuAction): void {
     return
   }
   if (action === 'toggle-pin') {
-    const prefs = configStore.getFloatingOrbPrefs()
-    const next = configStore.updateFloatingOrbPrefs({ alwaysOnTop: !prefs.alwaysOnTop })
+    configStore.updateFloatingOrbPrefs({ alwaysOnTop: true })
     if (orbWindow && !orbWindow.isDestroyed()) {
-      applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
+      applyOrbWindowPolicy(orbWindow)
     }
     broadcastOrbStatus()
+    return
+  }
+  if (action === 'cycle-opacity') {
+    const current = clampOrbOpacity(configStore.getFloatingOrbPrefs().opacity)
+    const idx = ORB_OPACITY_PRESETS.findIndex((preset) => Math.abs(preset.opacity - current) < 0.05)
+    const nextPreset = ORB_OPACITY_PRESETS[(idx + 1) % ORB_OPACITY_PRESETS.length]
+    applyOrbOpacityLive(nextPreset.opacity)
     return
   }
   if (action === 'cycle-size') {
@@ -4931,6 +5011,17 @@ function showOrbContextMenu(): void {
       }))
     },
     {
+      label: '悬浮球透明度',
+      submenu: ORB_OPACITY_PRESETS.map((preset) => ({
+        label: preset.label,
+        type: 'radio' as const,
+        checked: Math.abs(clampOrbOpacity(prefs.opacity) - preset.opacity) < 0.05,
+        click: () => {
+          applyOrbOpacityLive(preset.opacity)
+        }
+      }))
+    },
+    {
       label: '贴边自动隐藏',
       type: 'checkbox',
       checked: prefs.autoDockEdge,
@@ -4940,18 +5031,6 @@ function showOrbContextMenu(): void {
           untuckOrbNow()
         } else if (next.dockEdge !== 'none') {
           scheduleOrbTuck(600)
-        }
-        broadcastOrbStatus()
-      }
-    },
-    {
-      label: '始终置顶',
-      type: 'checkbox',
-      checked: prefs.alwaysOnTop,
-      click: (item) => {
-        const next = configStore.updateFloatingOrbPrefs({ alwaysOnTop: item.checked })
-        if (orbWindow && !orbWindow.isDestroyed()) {
-          applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
         }
         broadcastOrbStatus()
       }
@@ -6643,7 +6722,7 @@ function createWindow(): void {
   hasCreatedMainWindowOnce = true
   const isMac = process.platform === 'darwin'
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 960, height: 620 })
+  const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 720, height: 560 })
   mainWindow = new BrowserWindow({
     ...bounds,
     show: false,
@@ -6962,6 +7041,7 @@ function registerIpcHandlers(): void {
         ![
           'app:get-config',
           'orb:get-status',
+          'orb:update-prefs',
           'orb:get-menu-data',
           'orb:launch-plugin',
           'orb:move-plugin',
@@ -8444,7 +8524,6 @@ function registerIpcHandlers(): void {
   handle('orb:open', (_e, options?: { hideWidget?: boolean }) => openFloatingOrbWindow(options))
   handle('orb:close', () => closeFloatingOrbWindow(true))
   handle('orb:update-prefs', (_e, patch: Partial<FloatingOrbPrefs>) => {
-    const prev = configStore.getFloatingOrbPrefs()
     const next = configStore.updateFloatingOrbPrefs(patch)
     if (patch.enabled === false) {
       return closeFloatingOrbWindow(true)
@@ -8456,9 +8535,7 @@ function registerIpcHandlers(): void {
       applyOrbSizeLive(patch.size, false)
     }
     if (orbWindow && !orbWindow.isDestroyed()) {
-      if (next.alwaysOnTop !== prev.alwaysOnTop) {
-        applyOrbWindowPolicy(orbWindow, next.alwaysOnTop)
-      }
+      applyOrbWindowPolicy(orbWindow)
       if (!next.autoDockEdge) {
         untuckOrbNow()
       } else if (next.dockEdge !== 'none') {
@@ -8767,6 +8844,7 @@ function registerIpcHandlers(): void {
       'toggle-dock',
       'toggle-pin',
       'cycle-size',
+      'cycle-opacity',
       'hide-orb'
     ]
     if (typeof action !== 'string' || !validActions.includes(action as OrbMenuAction)) return
@@ -9715,27 +9793,30 @@ function registerIpcHandlers(): void {
   const runWindowJob = async <T>(
     sender: Electron.WebContents,
     work: (signal: AbortSignal) => Promise<T>,
-    timeoutMs = 60_000
+    timeoutMs = 60_000,
+    slot = 'default'
   ) => {
-    cancelWorkbenchJob(sender.id)
+    const key = `${sender.id}:${slot}`
+    cancelWorkbenchJob(sender.id, slot)
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(new Error('操作超时')), timeoutMs)
-    workbenchJobs.set(sender.id, controller)
+    workbenchJobs.set(key, controller)
     try {
       return await work(controller.signal)
     } finally {
       clearTimeout(timeout)
-      if (workbenchJobs.get(sender.id) === controller) workbenchJobs.delete(sender.id)
+      if (workbenchJobs.get(key) === controller) workbenchJobs.delete(key)
     }
   }
   const runWorkbenchJob = <T>(
     sender: Electron.WebContents,
     ids: string[],
     work: (signal: AbortSignal) => Promise<T>,
-    timeoutMs?: number
+    timeoutMs?: number,
+    slot = 'default'
   ) => {
     requireWorkbench(sender, ids)
-    return runWindowJob(sender, work, timeoutMs)
+    return runWindowJob(sender, work, timeoutMs, slot)
   }
   const requireWifiWindow = (sender: Electron.WebContents) => {
     const entry = findStandalonePluginEntryBySender(sender)
@@ -10074,17 +10155,27 @@ function registerIpcHandlers(): void {
       const info = await getCurrentWifi(signal)
       requireWifiWindow(e.sender)
       return info
-    }, 4000)
+    }, 6000, 'wifi-current')
   )
-  handle('workbench:wifi-password', (e, ssid: unknown) =>
+  handle('workbench:wifi-profiles', (e) =>
+    runWorkbenchJob(e.sender, [WIFI_PASSWORD_PLUGIN_ID], async (signal) => {
+      requireWifiWindow(e.sender)
+      const { listWindowsWifiProfiles } = await import('./plugins/wifiService')
+      const list = await listWindowsWifiProfiles(signal)
+      requireWifiWindow(e.sender)
+      return list
+    }, 5000, 'wifi-profiles')
+  )
+  handle('workbench:wifi-password', (e, ssid: unknown, profileName?: unknown) =>
     runWorkbenchJob(e.sender, [WIFI_PASSWORD_PLUGIN_ID], async (signal) => {
       requireWifiWindow(e.sender)
       if (typeof ssid !== 'string') return { status: 'error' as const }
       const { getWindowsWifiPassword } = await import('./plugins/wifiService')
-      const result = await getWindowsWifiPassword(ssid, signal)
+      const safeProfile = typeof profileName === 'string' && profileName.trim() ? profileName : undefined
+      const result = await getWindowsWifiPassword(ssid, signal, safeProfile)
       requireWifiWindow(e.sender)
       return result
-    }, 4000)
+    }, 5000, 'wifi-password')
   )
   handle('workbench:wifi-open', async (e, page: unknown) => {
     if (page !== 'viewer' && page !== 'settings') return false
@@ -10114,16 +10205,23 @@ function registerIpcHandlers(): void {
   handle('workbench:ocr', (e, dataUrl: string, language: 'auto' | 'zh' | 'en') =>
     runWorkbenchJob(e.sender, ['builtin.ocr-tool'], recognizeImage(dataUrl, language))
   )
+  const requireOcrOwnerAllowHidden = (sender: Electron.WebContents) => {
+    const entry = findStandalonePluginEntryBySender(sender)
+    if (!entry || entry.pluginId !== 'builtin.ocr-tool' || !pluginStore.isPluginEnabled('builtin.ocr-tool')) {
+      throw new Error('此工具当前不可用')
+    }
+    return entry.pluginId
+  }
   handle('workbench:ocr-cache-put', (e, key: string, dataUrl: string) => {
-    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    requireOcrOwnerAllowHidden(e.sender)
     return ocrSessionStore?.putImageDataUrl(key, dataUrl) ?? { ok: false, bytes: 0 }
   })
   handle('workbench:ocr-cache-get', async (e, key: string) => {
-    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    requireOcrOwnerAllowHidden(e.sender)
     return (await ocrSessionStore?.getImageDataUrl(key)) ?? null
   })
   handle('workbench:ocr-cache-verify', (e, key: string) => {
-    requireWorkbench(e.sender, ['builtin.ocr-tool'])
+    requireOcrOwnerAllowHidden(e.sender)
     return ocrSessionStore?.verifyReadable(key) ?? false
   })
   handle('workbench:ocr-cache-delete', (_e, keys: string[]) => {
@@ -10147,7 +10245,8 @@ function registerIpcHandlers(): void {
                 : {}
           return searchPaths(query, directory, signal, opts)
         },
-        15_000
+        15_000,
+        'search'
       )
   )
   handle(
@@ -10162,7 +10261,8 @@ function registerIpcHandlers(): void {
             options && typeof options === 'object' ? options : {}
           return listDirectoryEntries(targetPath, signal, opts)
         },
-        15_000
+        15_000,
+        'search'
       )
   )
   handle(
@@ -10240,12 +10340,23 @@ function registerIpcHandlers(): void {
       return true
     }
     if (process.platform === 'win32') {
-      const child = spawn('cmd.exe', ['/c', 'start', '', '/D', targetDir, 'cmd.exe'], {
-        cwd: targetDir,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: false
-      })
+      const powershell = path.win32.join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe'
+      )
+      const child = spawn(
+        powershell,
+        ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process cmd.exe -WorkingDirectory $env:MV_TERM_DIR'],
+        {
+          env: { ...process.env, MV_TERM_DIR: targetDir },
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true
+        }
+      )
       child.on('error', () => undefined)
       child.unref()
       return true
@@ -10527,7 +10638,8 @@ function registerIpcHandlers(): void {
             await fh.close().catch(() => undefined)
           }
         },
-        8_000
+        8_000,
+        'preview'
       )
   )
   handle(
@@ -10656,9 +10768,16 @@ function registerIpcHandlers(): void {
       })
     }
     const pngBuf = img.toPNG()
+    if (pngBuf.length <= 13 * 1024 * 1024) {
+      return {
+        name: path.basename(normalized),
+        dataUrl: `data:image/png;base64,${pngBuf.toString('base64')}`
+      }
+    }
+    const jpgBuf = img.toJPEG(92)
     return {
       name: path.basename(normalized),
-      dataUrl: `data:image/png;base64,${pngBuf.toString('base64')}`
+      dataUrl: `data:image/jpeg;base64,${jpgBuf.toString('base64')}`
     }
   })
   handle(
@@ -11441,13 +11560,18 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         findExistingBySha256: (sha256) =>
           activeDb && !activeDb.isClosed() ? activeDb.findAttachmentBySha256(sha256) : null,
         saveAttachment: async (buf, fileName, mimeType) => {
-          if (!activeDb || activeDb.isClosed()) return null
-          const att = await activeDb.saveAttachmentBuffer(buf, fileName, mimeType)
-          return { id: att.id, relPath: att.relPath }
+          return runDbWrite(async () => {
+            if (!activeDb || activeDb.isClosed()) return null
+            const att = await activeDb.saveAttachmentBuffer(buf, fileName, mimeType)
+            activeSync?.notifyLocalChange()
+            return { id: att.id, relPath: att.relPath }
+          })
         },
         rollbackUnreferencedAttachment: async (attachmentId) => {
-          if (!activeDb || activeDb.isClosed()) return
-          activeDb.deleteAttachmentIfUnreferenced(attachmentId)
+          return runDbWrite(() => {
+            if (!activeDb || activeDb.isClosed()) return
+            activeDb.deleteAttachmentIfUnreferenced(attachmentId)
+          })
         },
         sendToRenderer: sendConfirmedInsertToMainWindow
       })
@@ -11758,10 +11882,27 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('web-tool:fill-credential', async (e, credentialId: string) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     const view = entry?.webToolView
-    if (!entry || !view || view.isLocalHtml) return false
-    const cred = configStore.getDecryptedWebToolCredential(String(credentialId ?? ''))
-    if (!cred || cred.pluginId !== entry.pluginId) return false
-    return view.fillCredentials(cred.username, cred.password, cred.origin, false)
+    if (!entry || !view || view.isLocalHtml) {
+      return { ok: false, reason: 'no-password-field', error: '当前网页视图不可用' }
+    }
+    const dec = configStore.getDecryptedWebToolCredentialDetailed(String(credentialId ?? ''))
+    if (!dec.ok) {
+      return { ok: false, reason: dec.reason, error: dec.error || '无法解密已存密码' }
+    }
+    if (dec.cred.pluginId !== entry.pluginId) {
+      return { ok: false, reason: 'not-found', error: '此账号不属于当前插件' }
+    }
+    const filled = await view.fillCredentialsDetailed(
+      dec.cred.username,
+      dec.cred.password,
+      dec.cred.origin,
+      false
+    )
+    if (filled.ok) return { ok: true }
+    if (filled.reason === 'origin-mismatch') {
+      return { ok: false, reason: filled.reason, error: '当前页面域名与已存账号不一致，已拒绝自动填入' }
+    }
+    return { ok: false, reason: filled.reason, error: '当前页面未找到可填入的登录密码框' }
   })
   handle('web-tool:capture-form-credential', async (e) => {
     const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
@@ -12305,8 +12446,20 @@ app.whenReady().then(async () => {
             globalShortcutManager?.handleTapStatusChanged()
           }
         })
-      : undefined
-  macEventTapBridge = macEventTap ?? null
+      : process.platform === 'win32'
+        ? new WinMouseHookBridge({
+            scriptPath: resolveWinMouseHookScriptPath({
+              isPackaged: app.isPackaged,
+              resourcesPath: process.resourcesPath,
+              appPath: app.getAppPath()
+            }),
+            onTriggered: (id) => globalShortcutManager?.handleTapTriggered(id),
+            onStatusChanged: () => {
+              globalShortcutManager?.handleTapStatusChanged()
+            }
+          })
+        : undefined
+  macEventTapBridge = process.platform === 'darwin' ? (macEventTap as MacEventTapBridge) : null
 
   globalShortcutManager = new GlobalShortcutManager({
     userDataDir: app.getPath('userData'),
@@ -12955,7 +13108,7 @@ app.whenReady().then(async () => {
     sticky?.reposition()
     repositionFloatingOrb()
     screenshotService?.repositionAllPinsOnDisplayChange()
-    clampWindowToDisplay(mainWindow, { width: 960, height: 620 }, 16)
+    clampWindowToDisplay(mainWindow, { width: 720, height: 560 }, 16)
     for (const entry of standalonePluginWindows.values()) {
       if (!entry.hidden) {
         clampWindowToDisplay(entry.win, getStandalonePluginMinSize(entry.pluginId), 48)
@@ -13019,7 +13172,9 @@ app.whenReady().then(async () => {
 
   if (process.platform === 'darwin') {
     app.on('did-resign-active', () => {
-      if (isQuitting || widgetTransitioning || standalonePluginTransitioning) return
+      if (isQuitting) return
+      setImmediate(ensureOrbAlwaysVisible)
+      if (widgetTransitioning || standalonePluginTransitioning) return
       const mainVisible = isMainWindowVisibleUnminimized()
       const mainMinimized = Boolean(
         mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()

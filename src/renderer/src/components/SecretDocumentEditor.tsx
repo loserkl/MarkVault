@@ -43,6 +43,9 @@ import { copyTextToClipboard } from '../utils/clipboardWrite'
 const AUTO_HIDE_SECONDS = 15
 const SECRET_CLIPBOARD_CLEAR_MS = 30_000
 const NARROW_LAYOUT_PX = 620
+const SECRET_LIST_MIN_WIDTH = 160
+const SECRET_LIST_MAX_WIDTH = 360
+const SECRET_LIST_DEFAULT_WIDTH = 240
 
 const STRENGTH_COLOR_CLASS: Record<number, string> = {
   0: 'bg-separator',
@@ -169,12 +172,82 @@ export const SecretDocumentEditor: React.FC<SecretDocumentEditorProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [isNarrow, setIsNarrow] = useState(false)
   const [mobileDetailOpen, setMobileDetailOpen] = useState(true)
+  const [listWidth, setListWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('mv:secretListW'))
+      if (Number.isFinite(saved) && saved > 0) {
+        return Math.max(SECRET_LIST_MIN_WIDTH, Math.min(SECRET_LIST_MAX_WIDTH, Math.round(saved)))
+      }
+    } catch {
+      // ignore
+    }
+    return SECRET_LIST_DEFAULT_WIDTH
+  })
+  const [draggingList, setDraggingList] = useState(false)
+  const listWidthRef = useRef(listWidth)
+  listWidthRef.current = listWidth
 
   const bodyRef = useRef<HTMLDivElement>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const lastNoteIdRef = useRef(note.id)
   const lastSerializedRef = useRef(note.contentMd)
   const copiedTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!draggingList) return
+    let rafId: number | null = null
+    let pendingWidth = listWidthRef.current
+    const onMove = (e: MouseEvent) => {
+      const bodyRect = bodyRef.current?.getBoundingClientRect()
+      if (!bodyRect) return
+      const maxW = Math.min(SECRET_LIST_MAX_WIDTH, Math.max(SECRET_LIST_MIN_WIDTH, Math.round(bodyRect.width - 320)))
+      pendingWidth = Math.max(SECRET_LIST_MIN_WIDTH, Math.min(maxW, Math.round(e.clientX - bodyRect.left)))
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null
+          setListWidth(pendingWidth)
+        })
+      }
+    }
+    const onUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      setListWidth(pendingWidth)
+      try {
+        localStorage.setItem('mv:secretListW', String(pendingWidth))
+      } catch {
+        // ignore
+      }
+      setDraggingList(false)
+    }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('mousemove', onMove, { passive: true })
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [draggingList])
+
+  const stepListWidth = useCallback((delta: number) => {
+    const bodyWidth = bodyRef.current?.getBoundingClientRect().width ?? 0
+    const maxW = bodyWidth > 0
+      ? Math.min(SECRET_LIST_MAX_WIDTH, Math.max(SECRET_LIST_MIN_WIDTH, Math.round(bodyWidth - 320)))
+      : SECRET_LIST_MAX_WIDTH
+    const next = Math.max(SECRET_LIST_MIN_WIDTH, Math.min(maxW, listWidthRef.current + delta))
+    setListWidth(next)
+    try {
+      localStorage.setItem('mv:secretListW', String(next))
+    } catch {
+      // ignore
+    }
+  }, [])
 
   useEffect(() => {
     const el = bodyRef.current
@@ -919,8 +992,9 @@ export const SecretDocumentEditor: React.FC<SecretDocumentEditorProps> = ({
         {showListPane && (
           <aside
             className={`${
-              isNarrow ? 'flex-1' : 'w-[248px] shrink-0 border-r border-separator'
+              isNarrow ? 'flex-1' : 'shrink-0 border-r border-separator'
             } min-h-0 flex flex-col bg-sidebar/50`}
+            style={isNarrow ? undefined : { width: `${listWidth}px` }}
           >
             <div className="p-2.5 border-b border-hairline flex items-center gap-1.5 shrink-0">
               <SearchField
@@ -993,6 +1067,35 @@ export const SecretDocumentEditor: React.FC<SecretDocumentEditorProps> = ({
               <span className="text-success">AI 不可见</span>
             </div>
           </aside>
+        )}
+
+        {showListPane && !isNarrow && (
+          <div
+            role="separator"
+            aria-label="调整密码列表宽度"
+            aria-orientation="vertical"
+            aria-valuemin={SECRET_LIST_MIN_WIDTH}
+            aria-valuemax={SECRET_LIST_MAX_WIDTH}
+            aria-valuenow={listWidth}
+            tabIndex={0}
+            className={`pane-resizer ${draggingList ? 'dragging' : ''}`}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault()
+                stepListWidth(e.key === 'ArrowRight' ? 10 : -10)
+              } else if (e.key === 'Home') {
+                e.preventDefault()
+                stepListWidth(-1000)
+              } else if (e.key === 'End') {
+                e.preventDefault()
+                stepListWidth(1000)
+              }
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault()
+              setDraggingList(true)
+            }}
+          />
         )}
 
         {showDetailPane && (

@@ -401,6 +401,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const resultRef = useRef(result)
   resultRef.current = result
   const lastSearchScopeRef = useRef<string | null | undefined>(undefined)
+  const lastHandledRefreshSeqRef = useRef(0)
   const composingRef = useRef(composing)
   composingRef.current = composing
   const queryRef = useRef(query)
@@ -757,7 +758,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (!visible || composing || resultsEvicted || (!text && !dirBrowse)) return
     let current = true
     let running = false
-    const forceRefresh = refreshSeq > 0
+    const forceRefresh = refreshSeq > 0 && refreshSeq !== lastHandledRefreshSeqRef.current
+    if (forceRefresh) lastHandledRefreshSeqRef.current = refreshSeq
     const scopeChanged = lastSearchScopeRef.current !== directory
     lastSearchScopeRef.current = directory
     const delayMs = forceRefresh || dirBrowse || scopeChanged ? 0 : searchMode === 'content' ? 220 : 80
@@ -843,7 +845,6 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         })
         .finally(() => {
           running = false
-          if (current && forceRefresh) setRefreshSeq(0)
         })
     }, delayMs)
     return () => {

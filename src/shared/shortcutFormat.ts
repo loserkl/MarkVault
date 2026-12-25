@@ -9,4 +9,7 @@ export function formatShortcut(keys: string, isMac: boolean): string {
     .replace(/(?:Control|Ctrl)\+/gi, isMac ? '⌃' : 'Ctrl+')
     .replace(/Shift\+/gi, isMac ? '⇧' : 'Shift+')
     .replace(/(?:Alt|Option)\+/gi, isMac ? '⌥' : 'Alt+')
+    .replace(/\bMouseMiddle\b/gi, '鼠标中键')
+    .replace(/\bMouse4\b/gi, '鼠标侧键1')
+    .replace(/\bMouse5\b/gi, '鼠标侧键2')
 }

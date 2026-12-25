@@ -730,6 +730,9 @@ export class ScreenshotService {
     if (!entry || entry.win.isDestroyed()) return null
     return {
       ...this.summarizePin(entry),
+      // Return unrotated base dimensions so re-editing a zoomed/rotated pin never corrupts baseWidth/baseHeight
+      width: entry.baseWidth,
+      height: entry.baseHeight,
       dataUrl: entry.dataUrl
     }
   }
@@ -2258,7 +2261,8 @@ export class ScreenshotService {
         existing.rotation = 0
         if (existing.collapsed) {
           this.togglePinCollapsed(existing.id)
-        } else if (wasRotated) {
+        }
+        if (wasRotated && !existing.win.isDestroyed()) {
           const cur = existing.win.getBounds()
           const targetW = Math.max(MIN_PIN_EDGE, Math.round(logicalW * existing.zoom))
           const targetH = Math.max(MIN_PIN_EDGE, Math.round(logicalH * existing.zoom))

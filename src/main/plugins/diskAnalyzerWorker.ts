@@ -481,51 +481,66 @@ export async function scanDirectoryTree(
           continue
         }
 
-        if (dirent.isDirectory()) {
-          if (shouldSkipDirectory(fullPath, name, rootPath, canonicalRoot, platform, winHomeNorm)) {
-            skippedCount++
-            continue
-          }
-          let st: fs.BigIntStats
-          try {
-            st = await fs.promises.lstat(fullPath, { bigint: true })
-          } catch {
-            dirNode.hasPermissionErrors = true
-            skippedCount++
-            continue
-          }
-          if (!st.isDirectory() || st.isSymbolicLink()) continue
-          // Stay on the same mounted volume on POSIX so scanning / never crosses into
-          // external drives, mounted DMGs, network mounts, or virtual filesystems.
-          if (trackPosixVolume && st.dev !== rootDev) {
-            skippedCount++
-            continue
-          }
-          // Deduplicate directories by (dev, ino) to guarantee firmlinks/bind mounts are never double-counted.
-          if (trackPosixVolume && st.ino > 0n) {
-            const dirKey = `${st.dev}:${st.ino}`
-            if (seenDirs.has(dirKey)) {
+        const isUnknownType = !dirent.isDirectory() && !dirent.isFile() && !dirent.isSymbolicLink()
+        if (dirent.isDirectory() || isUnknownType) {
+          let st: fs.BigIntStats | null = null
+          if (isUnknownType) {
+            try {
+              st = await fs.promises.lstat(fullPath, { bigint: true })
+            } catch {
+              dirNode.hasPermissionErrors = true
               skippedCount++
               continue
             }
-            seenDirs.add(dirKey)
+            if (st.isSymbolicLink()) continue
           }
-          scannedDirs++
-          const childDir: MutableNode = {
-            id: fullPath,
-            name,
-            path: fullPath,
-            kind: 'dir',
-            size: 0,
-            diskSize: 0,
-            fileCount: 0,
-            dirCount: 0,
-            mtimeMs: Number(st.mtimeMs),
-            children: []
+          if (dirent.isDirectory() || st?.isDirectory()) {
+            if (shouldSkipDirectory(fullPath, name, rootPath, canonicalRoot, platform, winHomeNorm)) {
+              skippedCount++
+              continue
+            }
+            if (!st) {
+              try {
+                st = await fs.promises.lstat(fullPath, { bigint: true })
+              } catch {
+                dirNode.hasPermissionErrors = true
+                skippedCount++
+                continue
+              }
+            }
+            if (!st.isDirectory() || st.isSymbolicLink()) continue
+            // Stay on the same mounted volume on POSIX so scanning / never crosses into
+            // external drives, mounted DMGs, network mounts, or virtual filesystems.
+            if (trackPosixVolume && st.dev !== rootDev) {
+              skippedCount++
+              continue
+            }
+            // Deduplicate directories by (dev, ino) to guarantee firmlinks/bind mounts are never double-counted.
+            if (trackPosixVolume && st.ino > 0n) {
+              const dirKey = `${st.dev}:${st.ino}`
+              if (seenDirs.has(dirKey)) {
+                skippedCount++
+                continue
+              }
+              seenDirs.add(dirKey)
+            }
+            scannedDirs++
+            const childDir: MutableNode = {
+              id: fullPath,
+              name,
+              path: fullPath,
+              kind: 'dir',
+              size: 0,
+              diskSize: 0,
+              fileCount: 0,
+              dirCount: 0,
+              mtimeMs: Number(st.mtimeMs),
+              children: []
+            }
+            dirNode.children.push(childDir)
+            pendingDirs.push(childDir)
+            continue
           }
-          dirNode.children.push(childDir)
-          pendingDirs.push(childDir)
-          continue
         }
 
         if (dirent.isFile() || !dirent.isDirectory()) {

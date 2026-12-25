@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useId, useState } from 'react'
 import {
+  ORB_DEFAULT_OPACITY,
   ORB_DEFAULT_SIZE,
+  ORB_MAX_OPACITY,
   ORB_MAX_SIZE,
+  ORB_MIN_OPACITY,
   ORB_MIN_SIZE,
+  clampOrbOpacity,
   type FloatingOrbPrefs,
   type FloatingOrbStatus
 } from '@shared/floatingOrb'
@@ -16,6 +20,12 @@ const QUICK_SIZE_PRESETS = [
   { size: 32, label: '小' },
   { size: 40, label: '标准' },
   { size: 52, label: '大' }
+] as const
+
+const QUICK_OPACITY_PRESETS = [
+  { opacity: 1, label: '不透明' },
+  { opacity: 0.65, label: '半透' },
+  { opacity: 0.25, label: '极透' }
 ] as const
 
 function OrbSwitchRow({
@@ -80,12 +90,14 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
   )
 
   const currentSize = status?.size ?? ORB_DEFAULT_SIZE
+  const currentOpacity = clampOrbOpacity(status?.opacity ?? ORB_DEFAULT_OPACITY)
+  const opacityPct = Math.round(currentOpacity * 100)
 
   return (
     <>
       <OrbSwitchRow
         label="桌面悬浮球"
-        description="缩小为可拖动的圆形小图标固定在桌面：单击展开快捷面板，双击打开主窗口，右键更多操作"
+        description="始终置顶显示在桌面（跨窗口与全屏可见）；单击展开快捷面板，双击打开主窗口，右键可调节透明或隐藏悬浮球"
         checked={Boolean(status?.open)}
         onChange={(checked) =>
           void update({ enabled: checked }, checked ? '已显示桌面悬浮球' : '已隐藏桌面悬浮球')
@@ -121,6 +133,41 @@ export const FloatingOrbSettingsRows: React.FC<FloatingOrbSettingsRowsProps> = (
                     size="xs"
                     pressed={currentSize === preset.size}
                     onClick={() => void update({ size: preset.size })}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-body font-medium text-primary">悬浮球透明度</div>
+              <p className="text-footnote text-tertiary mt-0.5">
+                拖动滑块调节（{Math.round(ORB_MIN_OPACITY * 100)}% – {Math.round(ORB_MAX_OPACITY * 100)}%），悬停时自动轻微提亮便于操作
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <Slider
+                aria-label="悬浮球透明度"
+                className="w-28"
+                min={Math.round(ORB_MIN_OPACITY * 100)}
+                max={Math.round(ORB_MAX_OPACITY * 100)}
+                step={5}
+                value={opacityPct}
+                onChange={(e) => void update({ opacity: Number(e.target.value) / 100 })}
+              />
+              <span className="w-10 text-right text-caption font-medium text-secondary tabular-nums">
+                {opacityPct}%
+              </span>
+              <div className="flex items-center gap-1">
+                {QUICK_OPACITY_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.opacity}
+                    variant={Math.abs(currentOpacity - preset.opacity) < 0.03 ? 'secondary' : 'plain'}
+                    size="xs"
+                    pressed={Math.abs(currentOpacity - preset.opacity) < 0.03}
+                    onClick={() => void update({ opacity: preset.opacity })}
                   >
                     {preset.label}
                   </Button>

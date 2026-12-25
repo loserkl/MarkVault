@@ -149,9 +149,9 @@ export async function recognizeWorkbenchImage(
   if (typeof dataUrl !== 'string' || dataUrl.length > 15 * 1024 * 1024) {
     throw new Error('图片过大，请使用 10 MB 以内的图片')
   }
-  const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
   if (!match) {
-    throw new Error('请选择 PNG 或 JPEG 图片')
+    throw new Error('请选择 PNG、JPEG 或 WebP 图片')
   }
   if (!['auto', 'zh', 'en'].includes(language)) {
     throw new Error('请选择有效语言')
@@ -161,8 +161,23 @@ export async function recognizeWorkbenchImage(
   }
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'markvault-ocr-'))
   try {
-    const imagePath = path.join(dir, match[1] === 'png' ? 'source.png' : 'source.jpg')
-    await fs.writeFile(imagePath, Buffer.from(match[2], 'base64'))
+    let ext = match[1] === 'png' ? 'png' : 'jpg'
+    let outBuf: Buffer = Buffer.from(match[2], 'base64')
+    if (match[1] === 'webp') {
+      const { nativeImage } = await import('electron')
+      const img = nativeImage.createFromBuffer(outBuf)
+      if (img.isEmpty()) throw new Error('无法解码 WebP 图片')
+      const png = img.toPNG()
+      if (png.length > 0 && png.length <= 10 * 1024 * 1024) {
+        ext = 'png'
+        outBuf = png
+      } else {
+        ext = 'jpg'
+        outBuf = img.toJPEG(92)
+      }
+    }
+    const imagePath = path.join(dir, `source.${ext}`)
+    await fs.writeFile(imagePath, outBuf)
     const options = { signal, timeout: 60_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' as const }
     let stdout: string
     try {

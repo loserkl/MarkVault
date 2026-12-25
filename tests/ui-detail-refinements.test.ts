@@ -82,7 +82,7 @@ describe('UI detail refinements (6 priority controls)', () => {
     expect(sidebar).toContain('role="separator"')
     expect(sidebar).toContain('aria-label="调整侧边栏宽度"')
     expect(sidebar).toContain('tabIndex={0}')
-    expect(sidebar).toContain('aria-valuemin={260}')
+    expect(sidebar).toContain('aria-valuemin={160}')
     expect(sidebar).toContain('aria-valuemax={380}')
     expect(sidebar).toContain('data-boundary-hit=')
     expect(sidebar).toContain("event.key === 'ArrowRight' ? 10 : -10")

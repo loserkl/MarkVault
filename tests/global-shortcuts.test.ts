@@ -8,10 +8,11 @@ import {
   normalizeGlobalAccelerator,
   type HighPriorityTapAdapter
 } from '../src/main/core/globalShortcutManager'
-import { acceleratorToMacEventTapSpec } from '../src/main/core/macEventTapBridge'
+import { acceleratorToMacEventTapSpec, type MacEventTapBinding } from '../src/main/core/macEventTapBridge'
 import { matchesHotkey } from '../src/renderer/src/utils/hotkeyMatch'
 import { keyboardEventToAccelerator } from '../src/renderer/src/utils/screenshotAnnotation'
 import { pluginShortcutId } from '../src/shared/pluginShortcuts'
+import { formatShortcut } from '../src/shared/shortcutFormat'
 import type { GlobalShortcutId, InstalledPluginRecord } from '../src/shared/types'
 
 const tempDirs: string[] = []
@@ -289,6 +290,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
   it('maps accelerators to macOS CGEventTap physical virtual keyCodes accurately', () => {
     expect(acceleratorToMacEventTapSpec('screenshotCapture', 'Control+Alt+A')).toEqual({
       id: 'screenshotCapture',
+      kind: 'key',
       keyCode: 0,
       cmd: false,
       ctrl: true,
@@ -297,6 +299,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     })
     expect(acceleratorToMacEventTapSpec('toggleWidget', 'Command+Control+Space')).toEqual({
       id: 'toggleWidget',
+      kind: 'key',
       keyCode: 49,
       cmd: true,
       ctrl: true,
@@ -305,6 +308,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     })
     expect(acceleratorToMacEventTapSpec('quickSearch', 'F1')).toEqual({
       id: 'quickSearch',
+      kind: 'key',
       keyCode: 122,
       cmd: false,
       ctrl: false,
@@ -397,6 +401,126 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     const standardState = manager.setHighPriorityEnabled(false)
     expect(standardState.engine).toBe('electron')
     expect(electronRegistered.size).toBe(GLOBAL_SHORTCUT_DEFINITIONS.length)
+    manager.destroy()
+  })
+
+  it('normalizes, formats, maps, and registers mouse shortcuts without Electron globalShortcut', () => {
+    expect(normalizeGlobalAccelerator('MouseMiddle')).toBe('MouseMiddle')
+    expect(normalizeGlobalAccelerator('middleclick')).toBe('MouseMiddle')
+    expect(normalizeGlobalAccelerator('xbutton1')).toBe('Mouse4')
+    expect(normalizeGlobalAccelerator('xbutton2')).toBe('Mouse5')
+    expect(normalizeGlobalAccelerator('cmd+mouse4')).toBe('Command+Mouse4')
+    expect(normalizeGlobalAccelerator('ctrl+shift+mouse5')).toBe('Control+Shift+Mouse5')
+    expect(() => normalizeGlobalAccelerator('MouseLeft')).toThrow()
+    expect(() => normalizeGlobalAccelerator('MouseRight')).toThrow()
+
+    expect(acceleratorToMacEventTapSpec('quickSearch', 'MouseMiddle')).toEqual({
+      id: 'quickSearch',
+      kind: 'mouse',
+      keyCode: -1,
+      mouseButton: 2,
+      cmd: false,
+      ctrl: false,
+      alt: false,
+      shift: false
+    })
+    expect(acceleratorToMacEventTapSpec('quickSearch', 'Command+Mouse4')).toEqual({
+      id: 'quickSearch',
+      kind: 'mouse',
+      keyCode: -1,
+      mouseButton: 3,
+      cmd: true,
+      ctrl: false,
+      alt: false,
+      shift: false
+    })
+    expect(acceleratorToMacEventTapSpec('quickSearch', 'Control+Shift+Mouse5')).toEqual({
+      id: 'quickSearch',
+      kind: 'mouse',
+      keyCode: -1,
+      mouseButton: 4,
+      cmd: false,
+      ctrl: true,
+      alt: false,
+      shift: true
+    })
+    expect(acceleratorToMacEventTapSpec('quickSearch', 'CommandOrControl+Mouse4', 'win32')).toEqual({
+      id: 'quickSearch',
+      kind: 'mouse',
+      keyCode: -1,
+      mouseButton: 3,
+      cmd: false,
+      ctrl: true,
+      alt: false,
+      shift: false
+    })
+
+    expect(formatShortcut('MouseMiddle', true)).toBe('鼠标中键')
+    expect(formatShortcut('Command+Mouse4', true)).toBe('⌘鼠标侧键1')
+    expect(formatShortcut('Control+Shift+Mouse5', false)).toBe('Ctrl+Shift+鼠标侧键2')
+
+    const dir = makeTempDir('mouse')
+    const electronRegistered = new Set<string>()
+    let tapTrusted = false
+    let tapBindings: MacEventTapBinding[] = []
+    let tapActive = false
+    const mockTap: HighPriorityTapAdapter = {
+      getStatus: () => ({
+        available: true,
+        trusted: tapTrusted,
+        active: tapActive,
+        paused: false,
+        count: tapActive ? tapBindings.length : 0
+      }),
+      configure: (bindings) => {
+        tapBindings = bindings
+        tapActive = tapTrusted && bindings.length > 0
+      },
+      setPaused: () => undefined,
+      reclaim: () => {
+        tapActive = tapTrusted && tapBindings.length > 0
+      },
+      refreshStatus: () => undefined,
+      stop: () => {
+        tapActive = false
+      }
+    }
+
+    const manager = new GlobalShortcutManager({
+      userDataDir: dir,
+      platform: 'darwin',
+      registerAccelerator: (accel) => {
+        electronRegistered.add(accel)
+        return true
+      },
+      unregisterAccelerator: (accel) => {
+        electronRegistered.delete(accel)
+      },
+      onTrigger: () => undefined,
+      isAccessibilityTrusted: () => tapTrusted,
+      highPriorityTap: mockTap
+    })
+
+    manager.registerAll()
+    const unavailableState = manager.updateItem('quickSearch', { accelerator: 'Command+Mouse4' })
+    const unavailableItem = unavailableState.items.find((i) => i.id === 'quickSearch')
+    expect(unavailableItem?.registered).toBe(false)
+    expect(unavailableItem?.error).toBeTruthy()
+    expect(electronRegistered.has('Command+Mouse4')).toBe(false)
+
+    tapTrusted = true
+    manager.refreshHighPriorityStatus()
+    const activeState = manager.getState()
+    const activeItem = activeState.items.find((i) => i.id === 'quickSearch')
+    expect(activeItem?.registered).toBe(true)
+    expect(activeItem?.error).toBeNull()
+    expect(electronRegistered.has('Command+Mouse4')).toBe(false)
+    expect(
+      tapBindings.some(
+        (b) => b.id === 'quickSearch' && b.kind === 'mouse' && b.mouseButton === 3 && b.cmd
+      )
+    ).toBe(true)
+
     manager.destroy()
   })
 })

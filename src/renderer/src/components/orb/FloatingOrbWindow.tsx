@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import owlOrbUrl from '../../assets/owl-orb.png'
 import {
   ORB_DEFAULT_SIZE,
+  clampOrbOpacity,
   clampOrbSize,
   getOrbWindowSize,
   type FloatingOrbStatus
@@ -201,6 +202,13 @@ export function FloatingOrbWindow() {
   const badgeText = dueCount > 99 ? '99+' : String(dueCount)
   const tucked = Boolean(status?.tucked) && !hovered && !dragging
   const dockEdge = status?.dockEdge ?? 'none'
+  const baseOpacity = clampOrbOpacity(status?.opacity)
+  const effectiveOpacity =
+    dragging || hovered
+      ? Math.min(1, Number((baseOpacity + 0.18).toFixed(2)))
+      : tucked
+        ? Math.max(0.18, Number((baseOpacity * 0.85).toFixed(2)))
+        : baseOpacity
   const ringStrokeClass = status?.focusPaused
     ? 'stroke-warning'
     : status?.focusKind === 'break'
@@ -238,8 +246,8 @@ export function FloatingOrbWindow() {
         }}
         className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-100 ${
           dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-[1.03] active:scale-[0.98]' : 'active:scale-[0.98]'
-        } ${tucked ? 'opacity-80' : 'opacity-100'}`}
-        style={{ width: coreSize, height: coreSize }}
+        }`}
+        style={{ width: coreSize, height: coreSize, opacity: effectiveOpacity }}
       >
         {/* Focus countdown ring */}
         {status?.focusActive && (

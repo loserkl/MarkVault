@@ -28,13 +28,22 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   const [loadingPassword, setLoadingPassword] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [profiles, setProfiles] = useState<string[]>([])
+  const [profileQuery, setProfileQuery] = useState('')
+  const [selectedProfile, setSelectedProfile] = useState<string | null>(null)
+  const [selectedPw, setSelectedPw] = useState<WifiPasswordResult | null>(null)
+  const [loadingSelectedPw, setLoadingSelectedPw] = useState(false)
+  const [showSelectedPw, setShowSelectedPw] = useState(false)
+  const [copiedSelected, setCopiedSelected] = useState(false)
   const launching = useRef(false)
   const copiedTimer = useRef<number | null>(null)
+  const selectedCopiedTimer = useRef<number | null>(null)
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
 
   useEffect(() => {
     return () => {
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+      if (selectedCopiedTimer.current !== null) window.clearTimeout(selectedCopiedTimer.current)
     }
   }, [])
 
@@ -45,6 +54,13 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
       setLoadingPassword(false)
       setShowPassword(false)
       setCopied(false)
+      setProfiles([])
+      setProfileQuery('')
+      setSelectedProfile(null)
+      setSelectedPw(null)
+      setLoadingSelectedPw(false)
+      setShowSelectedPw(false)
+      setCopiedSelected(false)
       setChecking(true)
       setFailed(false)
       return
@@ -62,17 +78,25 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
         if (!live) return
         setInfo(result)
         const isWindows = result.viewer === 'windows-settings' || result.viewer === 'windows-control'
+        if (isWindows) {
+          void window.api
+            .listWifiProfiles?.()
+            .then((list) => {
+              if (live && Array.isArray(list)) setProfiles(list)
+            })
+            .catch(() => undefined)
+        }
         const conn = result.connection
         if (
           isWindows &&
           conn.status === 'connected' &&
-          conn.ssid &&
+          (conn.ssid || conn.profileName) &&
           conn.security !== 'open' &&
           conn.security !== 'enterprise'
         ) {
           setLoadingPassword(true)
           void window.api
-            .getWifiPassword(conn.ssid)
+            .getWifiPassword(conn.ssid ?? conn.profileName ?? '', conn.profileName ?? undefined)
             .then((pw) => {
               if (live) setPasswordState(pw)
             })
@@ -119,9 +143,47 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
   const canTryDirectPassword =
     isWindows &&
     info?.connection.status === 'connected' &&
-    Boolean(info.connection.ssid) &&
+    Boolean(info.connection.ssid || info.connection.profileName) &&
     info.connection.security !== 'open' &&
     info.connection.security !== 'enterprise'
+
+  const filteredProfiles = profiles.filter(
+    (name) => !profileQuery.trim() || name.toLowerCase().includes(profileQuery.trim().toLowerCase())
+  )
+
+  const handleSelectProfile = async (name: string) => {
+    setSelectedProfile(name)
+    setSelectedPw(null)
+    setShowSelectedPw(false)
+    setCopiedSelected(false)
+    setLoadingSelectedPw(true)
+    try {
+      const res = await window.api.getWifiPassword(name, name)
+      setSelectedPw(res)
+    } catch {
+      setSelectedPw({ status: 'error' })
+    } finally {
+      setLoadingSelectedPw(false)
+    }
+  }
+
+  const handleCopySelectedPassword = async () => {
+    if (selectedPw?.status !== 'found') return
+    const ok = await copyTextToClipboard(selectedPw.password)
+    if (!ok) return
+    setCopiedSelected(true)
+    if (selectedCopiedTimer.current !== null) window.clearTimeout(selectedCopiedTimer.current)
+    selectedCopiedTimer.current = window.setTimeout(() => setCopiedSelected(false), 1800)
+  }
+
+  const describeMissingReason = (res: WifiPasswordResult | null) => {
+    if (!res || res.status === 'found') return ''
+    if (res.reason === 'permission-denied') return '当前权限不足或系统策略限制了读取，可点击下方按钮在系统设置中查看（或以管理员身份运行）。'
+    if (res.reason === 'service-stopped') return 'Windows 无线自动配置服务 (WLAN AutoConfig) 未运行，请启动后刷新重试。'
+    if (res.reason === 'open-or-enterprise') return '此网络为免密开放网络或企业/校园 802.1X 认证网络，没有通用预共享密码。'
+    if (res.reason === 'not-found') return '未在系统中找到对应的配置文件，可尝试从下方「已保存的 Wi-Fi」列表手动选择。'
+    return '可能是企业/学校账号认证网络，或当前系统策略限制了读取。可点击下方按钮前往系统设置查看。'
+  }
 
   const open = async (page: WifiPage) => {
     if (!visible || launching.current || view?.supported === false) return
@@ -289,7 +351,7 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
                       : '读取本机 Wi-Fi 密码失败'}
                   </p>
                   <p className="text-caption text-secondary">
-                    可能是企业/学校账号认证网络，或当前系统策略限制了读取。可点击下方按钮前往系统设置查看。
+                    {describeMissingReason(passwordState)}
                   </p>
                 </div>
               )}
@@ -379,6 +441,81 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
             </div>
           </div>
         </div>
+
+        {isWindows && profiles.length > 0 && (
+          <div className="flex shrink-0 flex-col gap-2.5 rounded-xl border border-separator bg-elevated p-4 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-footnote font-semibold text-primary">
+                已保存的 Wi-Fi（{profiles.length}）
+              </span>
+              <input
+                type="text"
+                value={profileQuery}
+                onChange={(e) => setProfileQuery(e.target.value)}
+                placeholder="筛选网络名称…"
+                className="h-7 w-44 rounded-md border border-separator bg-window px-2 text-caption text-primary focus:border-accent focus:outline-none select-text"
+              />
+            </div>
+            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto mv-thin-scroll">
+              {filteredProfiles.map((name) => (
+                <Button
+                  key={name}
+                  size="xs"
+                  variant={selectedProfile === name ? 'secondary' : 'plain'}
+                  pressed={selectedProfile === name}
+                  onClick={() => void handleSelectProfile(name)}
+                  className={
+                    selectedProfile === name
+                      ? 'border-accent bg-accent-soft text-accent font-medium'
+                      : 'border border-separator bg-subtle/60 text-secondary hover:text-primary hover:bg-subtle'
+                  }
+                >
+                  {name}
+                </Button>
+              ))}
+              {filteredProfiles.length === 0 && (
+                <span className="text-caption text-tertiary">无匹配网络</span>
+              )}
+            </div>
+            {selectedProfile && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-subtle/50 px-3 py-2">
+                <span className="text-caption font-medium text-primary truncate max-w-[160px]">
+                  {selectedProfile}
+                </span>
+                {loadingSelectedPw ? (
+                  <span className="text-caption text-secondary">读取中…</span>
+                ) : selectedPw?.status === 'found' ? (
+                  <>
+                    <span className="min-w-0 flex-1 font-mono text-body font-semibold text-primary select-text break-all">
+                      {showSelectedPw
+                        ? selectedPw.password
+                        : '•'.repeat(Math.min(18, Math.max(8, selectedPw.password.length)))}
+                    </span>
+                    <IconButton
+                      size="xs"
+                      label={showSelectedPw ? '隐藏密码' : '显示密码'}
+                      onClick={() => setShowSelectedPw((v) => !v)}
+                    >
+                      {showSelectedPw ? <EyeOff size={14} strokeWidth={1.75} /> : <Eye size={14} strokeWidth={1.75} />}
+                    </IconButton>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      icon={copiedSelected ? <Check size={13} strokeWidth={1.75} /> : <Copy size={13} strokeWidth={1.75} />}
+                      onClick={() => void handleCopySelectedPassword()}
+                    >
+                      {copiedSelected ? '已复制' : '复制'}
+                    </Button>
+                  </>
+                ) : (
+                  <span className="text-caption text-secondary">
+                    {describeMissingReason(selectedPw)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </WorkbenchLayout>
   )

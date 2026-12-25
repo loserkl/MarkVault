@@ -141,7 +141,22 @@ const SPECIAL_KEY_CANONICAL: Record<string, string> = {
   slash: '/',
   backslash: '\\',
   bracketleft: '[',
-  bracketright: ']'
+  bracketright: ']',
+  mousemiddle: 'MouseMiddle',
+  middleclick: 'MouseMiddle',
+  mouse4: 'Mouse4',
+  xbutton1: 'Mouse4',
+  mouseback: 'Mouse4',
+  mouse5: 'Mouse5',
+  xbutton2: 'Mouse5',
+  mouseforward: 'Mouse5'
+}
+
+const MOUSE_MAIN_KEYS = new Set(['MouseMiddle', 'Mouse4', 'Mouse5'])
+
+export function isMouseShortcutAccelerator(accelerator: string): boolean {
+  const main = accelerator.trim().split('+').pop()?.trim() ?? ''
+  return MOUSE_MAIN_KEYS.has(main)
 }
 
 const VALID_PREFIXES = new Set<GlobalShortcutPrefix>([
@@ -203,9 +218,9 @@ export function normalizeGlobalAccelerator(raw: string): string {
     throw new Error('请按下完整快捷键组合，例如 Control+Alt+A')
   }
 
-  const isFunctionKey = /^F([1-9]|1[0-2])$/.test(mainKey)
-  if (mods.size === 0 && !isFunctionKey) {
-    throw new Error('全局快捷键必须包含修饰键（如 Control+Alt / Command+Control）或使用 F1-F12')
+  const isStandaloneAllowed = /^F([1-9]|1[0-2])$/.test(mainKey) || MOUSE_MAIN_KEYS.has(mainKey)
+  if (mods.size === 0 && !isStandaloneAllowed) {
+    throw new Error('全局快捷键必须包含修饰键（如 Control+Alt / Command+Control）或使用 F1-F12 / 鼠标中键与侧键')
   }
 
   const orderedMods = MODIFIER_ORDER.filter((m) => mods.has(m))
@@ -542,7 +557,7 @@ export class GlobalShortcutManager {
         continue
       }
       claimedKeys.set(cmpKey, def)
-      const spec = acceleratorToMacEventTapSpec(def.id, item.accelerator)
+      const spec = acceleratorToMacEventTapSpec(def.id, item.accelerator, this.platform)
       if (spec) {
         bindings.push(spec)
       } else {
@@ -567,9 +582,14 @@ export class GlobalShortcutManager {
 
     if (tap) {
       const trusted = this.deps.isAccessibilityTrusted ? this.deps.isAccessibilityTrusted() : true
-      if (this.highPriorityEnabled && trusted) {
+      const hasMouseBinding = bindings.some((b) => b.kind === 'mouse')
+      const shouldRunTap =
+        this.platform === 'win32'
+          ? hasMouseBinding
+          : this.highPriorityEnabled && trusted
+      if (shouldRunTap) {
         tap.setPaused(false)
-        tap.configure(bindings)
+        tap.configure(this.platform === 'win32' ? bindings.filter((b) => b.kind === 'mouse') : bindings)
         if (recreateTap) {
           tap.reclaim()
         }
@@ -584,6 +604,12 @@ export class GlobalShortcutManager {
     }
 
     const useTap = this.isTapActive()
+    const tapStatus = tap?.getStatus()
+    const mouseTapUsable = Boolean(
+      tap &&
+        tapStatus?.available &&
+        (this.platform === 'win32' ? true : this.highPriorityEnabled && tapStatus.trusted && tapStatus.active)
+    )
     const claimedKeys = new Map<string, GlobalShortcutDefinition>()
 
     for (const def of this.configuredDefinitions()) {
@@ -603,7 +629,27 @@ export class GlobalShortcutManager {
         continue
       }
 
-      if (useTap && !unmapped.has(def.id)) {
+      const isMouse = isMouseShortcutAccelerator(item.accelerator)
+      if (isMouse) {
+        if (mouseTapUsable && !unmapped.has(def.id)) {
+          this.statusMap.set(def.id, { registered: true, conflictWith: null, error: null })
+        } else {
+          const msg =
+            this.platform === 'darwin'
+              ? '鼠标快捷键需开启「最高优先级引擎」并授权辅助功能'
+              : this.platform === 'win32'
+                ? 'Windows 鼠标热键辅助进程未就绪'
+                : '当前系统暂不支持全局鼠标快捷键'
+          this.statusMap.set(def.id, {
+            registered: false,
+            conflictWith: null,
+            error: msg
+          })
+        }
+        continue
+      }
+
+      if (useTap && this.platform !== 'win32' && !unmapped.has(def.id)) {
         this.statusMap.set(def.id, { registered: true, conflictWith: null, error: null })
         continue
       }

@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react'
 import { Keyboard } from 'lucide-react'
 import type { OrbMenuData } from '@shared/floatingOrb'
 import { Button, CloseButton, Kbd } from '../../ui'
-import { keyboardEventToAccelerator } from '../../utils/hotkeyAccelerator'
+import { keyboardEventToAccelerator, mouseEventToAccelerator } from '../../utils/hotkeyAccelerator'
 
 export interface OrbShortcutModalTarget {
   kind: 'plugin' | 'external' | 'core'
@@ -53,8 +53,19 @@ export function OrbShortcutModal({
       setError('')
       setRecording(false)
     }
+    const onMouseCapture = (event: MouseEvent) => {
+      const accel = mouseEventToAccelerator(event, isMac)
+      if (!accel) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setCandidate(accel)
+      setError('')
+      setRecording(false)
+    }
     const onBlur = () => setRecording(false)
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('mousedown', onMouseCapture, true)
+    window.addEventListener('auxclick', onMouseCapture, true)
     window.addEventListener('blur', onBlur)
     void window.api.orbSetShortcutsPaused(true).catch(() => {
       if (!active) return
@@ -64,6 +75,8 @@ export function OrbShortcutModal({
     return () => {
       active = false
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('mousedown', onMouseCapture, true)
+      window.removeEventListener('auxclick', onMouseCapture, true)
       window.removeEventListener('blur', onBlur)
       void window.api.orbSetShortcutsPaused(false).catch(() => undefined)
     }
@@ -117,7 +130,7 @@ export function OrbShortcutModal({
           <div className="flex items-center justify-between gap-2 rounded-lg border border-separator bg-window px-2.5 py-2 min-h-[38px]">
             <span className="text-caption text-secondary" aria-live="polite">
               {recording ? (
-                '请按下组合键…'
+                '请按下组合键或鼠标中键/侧键…'
               ) : candidate ? (
                 <Kbd keys={candidate} isMac={isMac} />
               ) : (
@@ -135,7 +148,7 @@ export function OrbShortcutModal({
           </div>
           <p className="text-micro text-tertiary">
             {recording
-              ? '按 Esc 退出录制。建议搭配 ⌥⇧ / Ctrl+Shift 防止与常用键冲突。'
+              ? '按 Esc 退出录制。支持键盘组合键或鼠标中键/侧键（可搭配 ⌘/⌃/⌥/⇧）。'
               : '设置后可在任意软件界面全局直接呼出。'}
           </p>
           {error && (

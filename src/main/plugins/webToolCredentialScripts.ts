@@ -96,20 +96,28 @@ function __mvUserScore(el) {
   return 10;
 }
 function __mvCollectDocs() {
-  const docs = [document];
-  try {
-    const frames = document.querySelectorAll('iframe');
-    for (const frame of frames) {
-      try {
-        if (frame.contentDocument && frame.contentWindow) {
-          docs.push(frame.contentDocument);
+  const docs = [];
+  const seen = new Set();
+  const stack = [document];
+  while (stack.length > 0 && docs.length < 32) {
+    const doc = stack.pop();
+    if (!doc || seen.has(doc)) continue;
+    seen.add(doc);
+    docs.push(doc);
+    try {
+      const frames = doc.querySelectorAll('iframe');
+      for (const frame of frames) {
+        try {
+          if (frame.contentDocument && frame.contentWindow) {
+            stack.push(frame.contentDocument);
+          }
+        } catch {
+          // Cross-origin iframe: skip safely
         }
-      } catch {
-        // Cross-origin iframe: skip safely
       }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
   return docs;
 }
@@ -185,13 +193,12 @@ function __mvFindLoginInputs() {
 
 export function buildInstallCredentialWatcherScript(): string {
   return `(() => {
-    if (globalThis.__mvCredWatcherInstalled) return true;
-    globalThis.__mvCredWatcherInstalled = true;
     ${FIND_LOGIN_INPUTS_HELPER}
-    const state = (globalThis.__mvCredState = {
+    const state = globalThis.__mvCredState || (globalThis.__mvCredState = {
       username: '',
       password: '',
       submitted: false,
+      userTyped: false,
       updatedAt: 0
     });
     function isNonSubmitControl(target, userEl, pwdEl) {
@@ -215,20 +222,23 @@ export function buildInstallCredentialWatcherScript(): string {
       }
       if (target.tagName === 'A') {
         const txt = (target.textContent || '').trim();
-        if (!/^(登录|登入|登陆|提交|确认|sign in|log in|login|submit)$/i.test(txt)) return true;
+        if (!/^(登录|登入|登陆|立即登录|安全登录|解锁|解锁控制台|提交|确认|sign\\s*in|log\\s*in|login|unlock|submit)$/i.test(txt)) return true;
       }
       return false;
     }
-    function snapshot(markSubmitted) {
+    function snapshot(markSubmitted, isUserInput) {
       const { userEl, pwdEl } = __mvFindLoginInputs();
       if (!pwdEl) return;
       const pwd = typeof pwdEl.value === 'string' ? pwdEl.value : '';
       const user = userEl && typeof userEl.value === 'string' ? userEl.value.trim() : '';
+      if (isUserInput) {
+        state.userTyped = true;
+      }
       if (pwd) {
         state.password = pwd;
-        if (user) state.username = user;
+        state.username = user;
         state.updatedAt = Date.now();
-        if (markSubmitted && state.username && state.password) {
+        if (markSubmitted) {
           state.submitted = true;
         }
       }
@@ -236,9 +246,9 @@ export function buildInstallCredentialWatcherScript(): string {
     function bindDoc(doc) {
       if (!doc || doc.__mvCredBound) return;
       doc.__mvCredBound = true;
-      doc.addEventListener('input', () => snapshot(false), true);
-      doc.addEventListener('change', () => snapshot(false), true);
-      doc.addEventListener('submit', () => snapshot(true), true);
+      doc.addEventListener('input', (e) => snapshot(false, Boolean(e && e.isTrusted)), true);
+      doc.addEventListener('change', (e) => snapshot(false, Boolean(e && e.isTrusted)), true);
+      doc.addEventListener('submit', () => snapshot(true, false), true);
       doc.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter') return;
         const { userEl, pwdEl } = __mvFindLoginInputs();
@@ -246,18 +256,30 @@ export function buildInstallCredentialWatcherScript(): string {
         const scope = pwdEl.form || (pwdEl.closest && pwdEl.closest('[role="form"], form, .el-form, .ant-form, [class*="login"]'));
         const t = e.target;
         if (t === pwdEl || t === userEl || (scope && t && scope.contains(t))) {
-          snapshot(true);
+          snapshot(true, false);
         }
       }, true);
       doc.addEventListener('click', (e) => {
-        const target = e.target && e.target.closest ? e.target.closest('button, input[type="submit"], input[type="button"], [role="button"], a') : null;
+        const raw = e.target;
+        if (!raw || !raw.closest) return;
+        let target = raw.closest('button, input[type="submit"], input[type="button"], [role="button"], a');
+        if (!target) {
+          const customBtn = raw.closest('div, span, p, li, label');
+          if (customBtn) {
+            const txt = (customBtn.textContent || '').trim();
+            if (/^(登录|登入|登陆|立即登录|安全登录|解锁|解锁控制台|提交|sign\\s*in|log\\s*in|login|unlock|submit)$/i.test(txt)) {
+              target = customBtn;
+            }
+          }
+        }
         if (!target) return;
         const { userEl, pwdEl } = __mvFindLoginInputs();
         if (!pwdEl) return;
         if (isNonSubmitControl(target, userEl, pwdEl)) return;
-        snapshot(true);
+        snapshot(true, false);
       }, true);
     }
+    globalThis.__mvCredWatcherInstalled = true;
     for (const doc of __mvCollectDocs()) bindDoc(doc);
     return true;
   })();`
@@ -266,8 +288,8 @@ export function buildInstallCredentialWatcherScript(): string {
 export function buildConsumeSubmittedCredentialScript(): string {
   return `(() => {
     const state = globalThis.__mvCredState;
-    if (!state || !state.submitted || !state.username || !state.password) return null;
-    const res = { username: state.username, password: state.password };
+    if (!state || !state.submitted || !state.password) return null;
+    const res = { username: state.username || '', password: state.password };
     state.submitted = false;
     return res;
   })();`
@@ -305,8 +327,11 @@ export function buildFillCredentialScript(
     const onlyIfEmpty = ${onlyEmptyJson};
     const { userEl, pwdEl, doc } = __mvFindLoginInputs();
     if (!pwdEl) return { filled: false, reason: 'no-password-field' };
+    if (onlyIfEmpty && globalThis.__mvCredState && globalThis.__mvCredState.userTyped) {
+      return { filled: false, reason: 'user-typed' };
+    }
     if (onlyIfEmpty && pwdEl.value) return { filled: false, reason: 'already-filled' };
-    if (onlyIfEmpty && userEl && typeof userEl.value === 'string') {
+    if (onlyIfEmpty && userEl && username && typeof userEl.value === 'string') {
       const existingUser = userEl.value.trim();
       if (existingUser && existingUser !== username) {
         return { filled: false, reason: 'different-user-typed' };
@@ -314,7 +339,7 @@ export function buildFillCredentialScript(
     }
     const win = (doc && doc.defaultView) || window;
     const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')?.set;
-    function setVal(el, val) {
+    function setVal(el, val, fireBlur) {
       if (!el) return false;
       try {
         el.focus({ preventScroll: true });
@@ -326,6 +351,10 @@ export function buildFillCredentialScript(
       }
       let inserted = false;
       try {
+        if (el.value) {
+          if (setter) setter.call(el, '');
+          else el.value = '';
+        }
         if (typeof el.select === 'function') {
           el.select();
         } else if (typeof el.setSelectionRange === 'function') {
@@ -347,14 +376,16 @@ export function buildFillCredentialScript(
         }
       }
       el.dispatchEvent(new win.Event('change', { bubbles: true }));
-      el.dispatchEvent(new win.Event('blur', { bubbles: true }));
+      if (fireBlur) {
+        el.dispatchEvent(new win.Event('blur', { bubbles: true }));
+      }
       return el.value === val;
     }
     let filledUsername = false;
     if (userEl && username) {
-      filledUsername = setVal(userEl, username);
+      filledUsername = setVal(userEl, username, true);
     }
-    const filledPassword = setVal(pwdEl, password);
+    const filledPassword = setVal(pwdEl, password, !onlyIfEmpty);
     if (!filledPassword) return { filled: false, reason: 'write-failed' };
     if (globalThis.__mvCredState) {
       globalThis.__mvCredState.username = username;

@@ -5,7 +5,9 @@ import ApplicationServices
 
 struct KeyBinding: Codable {
     let id: String
+    let kind: String?
     let keyCode: Int64
+    let mouseButton: Int64?
     let cmd: Bool
     let ctrl: Bool
     let alt: Bool
@@ -40,6 +42,7 @@ final class HotkeyTapController {
     private var bindings: [KeyBinding] = []
     private var paused: Bool = false
     private var suppressTapUntil: CFAbsoluteTime = 0
+    private var suppressedMouseButtons = Set<Int64>()
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private let writeLock = NSLock()
@@ -69,6 +72,7 @@ final class HotkeyTapController {
     }
 
     func teardownTap() {
+        suppressedMouseButtons.removeAll()
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -93,7 +97,10 @@ final class HotkeyTapController {
             return
         }
 
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        let mask =
+            CGEventMask(1 << CGEventType.keyDown.rawValue) |
+            CGEventMask(1 << CGEventType.otherMouseDown.rawValue) |
+            CGEventMask(1 << CGEventType.otherMouseUp.rawValue)
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -133,18 +140,54 @@ final class HotkeyTapController {
             return Unmanaged.passUnretained(event)
         }
 
-        guard type == .keyDown, !paused, !bindings.isEmpty else {
+        if type == .otherMouseUp {
+            let button = event.getIntegerValueField(.mouseEventButtonNumber)
+            if suppressedMouseButtons.remove(button) != nil {
+                return nil
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard !paused, !bindings.isEmpty else {
             return Unmanaged.passUnretained(event)
         }
         if CFAbsoluteTimeGetCurrent() < suppressTapUntil {
             return Unmanaged.passUnretained(event)
         }
 
-        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         let flags = event.flags.intersection(relevantModifiers)
 
+        if type == .otherMouseDown {
+            let button = event.getIntegerValueField(.mouseEventButtonNumber)
+            // Never interfere with primary (0) or secondary (1) mouse clicks.
+            guard button >= 2 else {
+                return Unmanaged.passUnretained(event)
+            }
+            for binding in bindings {
+                if binding.kind == "mouse" && binding.mouseButton == button && binding.modifierMask == flags {
+                    suppressedMouseButtons.insert(button)
+                    let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+                    emit([
+                        "type": "triggered",
+                        "id": binding.id,
+                        "frontPid": Int(frontPid)
+                    ])
+                    return nil
+                }
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard type == .keyDown else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+
         for binding in bindings {
-            if binding.keyCode == keyCode && binding.modifierMask == flags {
+            if (binding.kind == nil || binding.kind == "key") &&
+                binding.keyCode == keyCode &&
+                binding.modifierMask == flags {
                 let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 if !isRepeat {
                     let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
@@ -253,6 +296,7 @@ final class HotkeyTapController {
             emitStatus()
         case "pause":
             paused = true
+            suppressedMouseButtons.removeAll()
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: false)
             }

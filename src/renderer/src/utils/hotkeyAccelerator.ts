@@ -60,3 +60,47 @@ export function keyboardEventToAccelerator(
 
   return [...mods, mainKey].join('+')
 }
+
+const MOUSE_BUTTON_TOKEN: Record<number, string> = {
+  1: 'MouseMiddle',
+  3: 'Mouse4',
+  4: 'Mouse5'
+}
+
+export function isMouseAccelerator(accel: string): boolean {
+  const main = accel.trim().split('+').pop()?.trim().toLowerCase() ?? ''
+  return (
+    main === 'mousemiddle' ||
+    main === 'mouse4' ||
+    main === 'mouse5' ||
+    main === 'middleclick' ||
+    main === 'xbutton1' ||
+    main === 'xbutton2' ||
+    main === 'mouseback' ||
+    main === 'mouseforward'
+  )
+}
+
+/**
+ * Convert a DOM MouseEvent (middle button 1, side buttons 3/4) into a canonical MarkVault
+ * global shortcut accelerator string. Bare left (0) / right (2) clicks are always rejected.
+ */
+export function mouseEventToAccelerator(
+  e: {
+    button: number
+    metaKey?: boolean
+    ctrlKey?: boolean
+    altKey?: boolean
+    shiftKey?: boolean
+  },
+  isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
+): string | null {
+  const token = MOUSE_BUTTON_TOKEN[e.button]
+  if (!token) return null
+  const mods: string[] = []
+  if (e.metaKey) mods.push(isMac ? 'Command' : 'Super')
+  if (e.ctrlKey) mods.push('Control')
+  if (e.altKey) mods.push('Alt')
+  if (e.shiftKey) mods.push('Shift')
+  return mods.length > 0 ? [...mods, token].join('+') : token
+}

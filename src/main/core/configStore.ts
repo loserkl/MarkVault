@@ -32,6 +32,7 @@ import type {
 } from '../../shared/types'
 import {
   clampOrbMenuCardSize,
+  clampOrbOpacity,
   clampOrbSize,
   defaultFloatingOrbPrefs,
   normalizeOrbMenuOrder,
@@ -372,7 +373,7 @@ function sanitizePersistedWebToolCredentials(raw: unknown): PersistedWebToolCred
     const pluginId = typeof obj.pluginId === 'string' ? obj.pluginId.trim() : ''
     const username = typeof obj.username === 'string' ? obj.username.trim() : ''
     const encryptedPassword = typeof obj.encryptedPassword === 'string' ? obj.encryptedPassword : ''
-    if (!id || !pluginId || !username || !encryptedPassword || seen.has(id)) continue
+    if (!id || !pluginId || !encryptedPassword || seen.has(id)) continue
     let origin = ''
     try {
       origin = normalizeWebCredentialOrigin(String(obj.origin ?? ''))
@@ -730,6 +731,62 @@ export class ConfigStore {
       .map((item) => this.toWebCredentialSummary(item))
   }
 
+  public getDecryptedWebToolCredentialDetailed(credentialId: string):
+    | {
+        ok: true
+        cred: {
+          id: string
+          pluginId: string
+          origin: string
+          username: string
+          password: string
+          autoFill: boolean
+        }
+      }
+    | { ok: false; reason: 'not-found' | 'crypto-unavailable' | 'decrypt-failed'; error?: string } {
+    const entry = (this.data.webToolCredentials ?? []).find((c) => c.id === credentialId)
+    if (!entry || !entry.encryptedPassword || !entry.passwordEncryptedWithOs) {
+      return { ok: false, reason: 'not-found', error: '未找到已保存的登录密码' }
+    }
+    if (!this.crypto.isAvailable()) {
+      const reason = this.crypto.getUnavailableReason?.()?.trim()
+      return {
+        ok: false,
+        reason: 'crypto-unavailable',
+        error: reason
+          ? `系统钥匙串不可用，无法解密（${reason}）`
+          : '系统钥匙串不可用，无法解密已存密码'
+      }
+    }
+    try {
+      const password = this.crypto.decrypt(entry.encryptedPassword)
+      if (!password) {
+        return {
+          ok: false,
+          reason: 'decrypt-failed',
+          error: '已存密码为空或损坏，请点击编辑重新输入密码保存'
+        }
+      }
+      return {
+        ok: true,
+        cred: {
+          id: entry.id,
+          pluginId: entry.pluginId,
+          origin: entry.origin,
+          username: entry.username,
+          password,
+          autoFill: entry.autoFill
+        }
+      }
+    } catch {
+      return {
+        ok: false,
+        reason: 'decrypt-failed',
+        error: '系统钥匙串解密失败（可能因应用重签或钥匙串锁定），请点击编辑重新输入密码保存'
+      }
+    }
+  }
+
   public getDecryptedWebToolCredential(credentialId: string): {
     id: string
     pluginId: string
@@ -738,23 +795,8 @@ export class ConfigStore {
     password: string
     autoFill: boolean
   } | null {
-    const entry = (this.data.webToolCredentials ?? []).find((c) => c.id === credentialId)
-    if (!entry || !entry.encryptedPassword || !entry.passwordEncryptedWithOs) return null
-    if (!this.crypto.isAvailable()) return null
-    try {
-      const password = this.crypto.decrypt(entry.encryptedPassword)
-      if (!password) return null
-      return {
-        id: entry.id,
-        pluginId: entry.pluginId,
-        origin: entry.origin,
-        username: entry.username,
-        password,
-        autoFill: entry.autoFill
-      }
-    } catch {
-      return null
-    }
+    const res = this.getDecryptedWebToolCredentialDetailed(credentialId)
+    return res.ok ? res.cred : null
   }
 
   public findAutoFillWebToolCredential(
@@ -809,7 +851,6 @@ export class ConfigStore {
     if (!pluginId) throw new Error('插件标识无效')
     const origin = normalizeWebCredentialOrigin(input.origin)
     const username = String(input.username ?? '').trim().slice(0, 200)
-    if (!username) throw new Error('请输入登录账号')
     const label =
       typeof input.label === 'string' && input.label.trim()
         ? input.label.trim().slice(0, 40)
@@ -914,6 +955,13 @@ export class ConfigStore {
     if (this.data.webToolZoomFactors && pluginId in this.data.webToolZoomFactors) {
       delete this.data.webToolZoomFactors[pluginId]
       changed = true
+    }
+    if (Array.isArray(this.data.webToolKeepAliveIds)) {
+      const nextKeep = this.data.webToolKeepAliveIds.filter((id) => id !== pluginId)
+      if (nextKeep.length !== this.data.webToolKeepAliveIds.length) {
+        this.data.webToolKeepAliveIds = nextKeep
+        changed = true
+      }
     }
     if (this.data.webToolBookmarks && pluginId in this.data.webToolBookmarks) {
       delete this.data.webToolBookmarks[pluginId]
@@ -1807,10 +1855,13 @@ export class ConfigStore {
         : undefined
     return {
       enabled: Boolean(raw.enabled),
-      alwaysOnTop: raw.alwaysOnTop !== false,
+      // Keep the floating orb permanently pinned above other windows and workspaces;
+      // users hide it explicitly via the right-click menu, tray, or settings.
+      alwaysOnTop: true,
       autoDockEdge: raw.autoDockEdge !== false,
       dockEdge,
       size: clampOrbSize(raw.size),
+      opacity: clampOrbOpacity(raw.opacity),
       x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? Math.round(raw.x) : undefined,
       y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined,
       ...(menuSize ? { menuWidth: menuSize.width, menuHeight: menuSize.height } : {})
@@ -1831,10 +1882,11 @@ export class ConfigStore {
         : undefined
     const next: FloatingOrbPrefs = {
       enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
-      alwaysOnTop: patch.alwaysOnTop !== undefined ? Boolean(patch.alwaysOnTop) : prev.alwaysOnTop,
+      alwaysOnTop: true,
       autoDockEdge: patch.autoDockEdge !== undefined ? Boolean(patch.autoDockEdge) : prev.autoDockEdge,
       dockEdge: nextDock,
       size: patch.size !== undefined ? clampOrbSize(patch.size) : prev.size,
+      opacity: patch.opacity !== undefined ? clampOrbOpacity(patch.opacity) : prev.opacity,
       x: patch.x !== undefined && Number.isFinite(patch.x) ? Math.round(patch.x) : prev.x,
       y: patch.y !== undefined && Number.isFinite(patch.y) ? Math.round(patch.y) : prev.y,
       ...(nextMenu ? { menuWidth: nextMenu.width, menuHeight: nextMenu.height } : {})

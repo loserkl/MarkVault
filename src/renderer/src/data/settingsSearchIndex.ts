@@ -67,8 +67,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'general',
     tabLabel: '通用',
     sectionTitle: '启动与托盘',
-    label: '桌面悬浮球（圆形置顶小图标 / 贴边自动隐藏）',
-    aliases: ['悬浮球', '360', '小图标', '加速球', '浮球', '球', '置顶', '贴边', 'orb'],
+    label: '桌面悬浮球（圆形置顶小图标 / 透明度 / 贴边自动隐藏）',
+    aliases: ['悬浮球', '360', '小图标', '加速球', '浮球', '球', '置顶', '贴边', '透明', '透明度', 'opacity', 'orb'],
     controlSelector: 'button[aria-label="桌面悬浮球"]'
   },
   {

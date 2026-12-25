@@ -207,11 +207,13 @@ export default function App() {
     editorHandleRef.current?.captureScrollRatio()
     setViewMode(mode)
   }, [setViewMode])
+  const SIDEBAR_MIN_WIDTH = 160
+  const SIDEBAR_MAX_WIDTH = 380
   const [sidebarWidth, setSidebarWidth] = useState<number>(
-    () => Math.max(260, Math.min(380, Number(localStorage.getItem('mv:noteListW')) || 280))
+    () => Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Number(localStorage.getItem('mv:noteListW')) || 280))
   )
   const [sidebarNarrowWidth, setSidebarNarrowWidth] = useState<number>(
-    () => Math.max(260, Math.min(380, Number(localStorage.getItem('mv:noteListNarrowW')) || 260))
+    () => Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Number(localStorage.getItem('mv:noteListNarrowW')) || 260))
   )
   const sidebarWidthsRef = useRef({ wide: sidebarWidth, narrow: sidebarNarrowWidth })
   sidebarWidthsRef.current = { wide: sidebarWidth, narrow: sidebarNarrowWidth }
@@ -220,8 +222,8 @@ export default function App() {
   const handleSidebarResizeStep = useCallback((delta: number): { width: number; boundary: 'min' | 'max' | null } => {
     const compact = window.innerWidth < 1100
     const railEdge = document.querySelector('.mv-nav-rail')?.getBoundingClientRect().right ?? 0
-    const minW = 260
-    const maxW = Math.max(minW, Math.min(380, Math.round(window.innerWidth - railEdge - 480)))
+    const minW = SIDEBAR_MIN_WIDTH
+    const maxW = Math.max(minW, Math.min(SIDEBAR_MAX_WIDTH, Math.round(window.innerWidth - railEdge - 480)))
     const current = sidebarWidthsRef.current[compact ? 'narrow' : 'wide']
     const raw = current + delta
     const next = Math.max(minW, Math.min(maxW, raw))
@@ -764,7 +766,8 @@ export default function App() {
     const railEdge = document.querySelector('.mv-nav-rail')?.getBoundingClientRect().right ?? 0
     let pendingWidth = sidebarWidthsRef.current[compact ? 'narrow' : 'wide']
     const onMove = (e: MouseEvent) => {
-      pendingWidth = Math.max(260, Math.min(380, window.innerWidth - railEdge - 480, Math.round(e.clientX - railEdge)))
+      const maxW = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(window.innerWidth - railEdge - 480)))
+      pendingWidth = Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxW, Math.round(e.clientX - railEdge)))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null

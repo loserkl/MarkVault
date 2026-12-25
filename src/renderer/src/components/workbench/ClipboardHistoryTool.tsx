@@ -346,6 +346,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     setContext(null)
     setQueue(null)
     setViewMenuOpen(false)
+    setError('')
     setQuery('')
     setFilterMode('all')
     setNowTick(Date.now())

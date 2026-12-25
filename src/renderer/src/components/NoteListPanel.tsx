@@ -80,6 +80,7 @@ type NoteListPanelProps = Omit<UnifiedSidebarProps, 'width' | 'narrowWidth' | 'd
   'onManageTags' | 'homeActive' | 'onOpenHome'>
 
 const NARROW_NOTE_LIST_BREAKPOINT = 280
+const COMPACT_NOTE_LIST_BREAKPOINT = 215
 
 export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   ({
@@ -194,6 +195,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const browserRef = useRef<HTMLElement | null>(null)
     const [isNarrowList, setIsNarrowList] = useState(true)
+    const [isCompactList, setIsCompactList] = useState(false)
     useLayoutEffect(() => {
       const el = browserRef.current
       if (!el) return
@@ -201,6 +203,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         if (width <= 0) return
         const next = width <= NARROW_NOTE_LIST_BREAKPOINT
         setIsNarrowList((prev) => (prev === next ? prev : next))
+        const nextCompact = width <= COMPACT_NOTE_LIST_BREAKPOINT
+        setIsCompactList((prev) => (prev === nextCompact ? prev : nextCompact))
       }
       update(el.clientWidth)
       if (typeof ResizeObserver === 'undefined') return
@@ -1228,6 +1232,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         <section
           ref={browserRef}
           data-narrow={isNarrowList ? 'true' : 'false'}
+          data-compact={isCompactList ? 'true' : 'false'}
           className="mv-library-browser min-w-0 flex-1 h-full flex flex-col"
           aria-label="笔记浏览器"
           data-page-guide-surface
@@ -1346,7 +1351,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   )}
                 </Button>
                 {isTreeView && (
-                  <div className="flex items-center gap-1">
+                  <div className={`flex items-center shrink-0 ${isCompactList ? 'gap-0.5' : 'gap-1'}`}>
                     <IconButton size="xs" label="定位当前笔记" disabled={!selectedNoteId} onClick={locateActiveNote}><Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
                     <IconButton size="xs" label="新建文件夹" onClick={beginCreateFolder}><FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
                     <IconButton size="xs" label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'} disabled={!folders.length} onClick={toggleAllFolders}>

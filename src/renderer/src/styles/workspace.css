@@ -221,7 +221,7 @@
 }
 
 .mv-note-list-shell {
-  --mv-list-effective-width: clamp(260px, var(--mv-list-width, var(--mv-list-width-default)), 380px);
+  --mv-list-effective-width: clamp(160px, var(--mv-list-width, var(--mv-list-width-default)), 380px);
   width: 0;
   opacity: 0;
   overflow: hidden;
@@ -261,7 +261,7 @@
 @media (min-width: 860px) and (max-width: 1099px) {
   .mv-note-list-shell {
     --mv-list-effective-width: clamp(
-      260px,
+      160px,
       var(--mv-list-narrow-width, 260px),
       min(380px, calc(100vw - var(--mv-rail-width) - 480px))
     );
@@ -362,10 +362,23 @@
   padding-inline: 2px;
 }
 
+.mv-library-browser[data-compact='true'] .mv-list-global-search {
+  display: none;
+}
+
+.mv-library-browser[data-compact='true'] .mv-list-search-input {
+  padding-inline-end: 10px;
+}
+
+.mv-library-browser[data-compact='true'] .mv-sidebar-search:has(.mv-list-search-actions > button:not(.mv-list-global-search)) .mv-list-search-input {
+  padding-inline-end: 30px;
+}
+
 .mv-list-tree-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
   padding: 0 10px 4px;
 }
 

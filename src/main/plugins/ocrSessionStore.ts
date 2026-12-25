@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const SAFE_OCR_KEY_RE = /^[A-Za-z0-9_-]{3,80}$/
-const DATA_URL_RE = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/
+const DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/
 const MAX_OCR_BLOB_DATAURL_CHARS = 15 * 1024 * 1024
 
 /**
@@ -13,7 +13,7 @@ const MAX_OCR_BLOB_DATAURL_CHARS = 15 * 1024 * 1024
  */
 export class OcrSessionStore {
   private readonly blobDir: string
-  private readonly files = new Map<string, { filePath: string; ext: 'png' | 'jpg'; byteLength: number }>()
+  private readonly files = new Map<string, { filePath: string; ext: 'png' | 'jpg' | 'webp'; byteLength: number }>()
   private seq = 0
 
   constructor(userDataDir: string) {
@@ -21,7 +21,7 @@ export class OcrSessionStore {
     this.clearAllSync()
   }
 
-  private resolvePath(key: string, ext: 'png' | 'jpg'): string | null {
+  private resolvePath(key: string, ext: 'png' | 'jpg' | 'webp'): string | null {
     if (!SAFE_OCR_KEY_RE.test(key)) return null
     return path.join(this.blobDir, `${key}.${ext}`)
   }
@@ -63,7 +63,8 @@ export class OcrSessionStore {
     if (!match) {
       return { ok: false, bytes: 0 }
     }
-    const ext: 'png' | 'jpg' = match[1] === 'jpeg' ? 'jpg' : 'png'
+    const ext: 'png' | 'jpg' | 'webp' =
+      match[1] === 'jpeg' ? 'jpg' : match[1] === 'webp' ? 'webp' : 'png'
     const filePath = this.resolvePath(key, ext)
     if (!filePath) return { ok: false, bytes: 0 }
 
@@ -124,7 +125,7 @@ export class OcrSessionStore {
     try {
       const buf = await fs.promises.readFile(meta.filePath)
       if (buf.length === 0) return null
-      const mime = meta.ext === 'jpg' ? 'image/jpeg' : 'image/png'
+      const mime = meta.ext === 'jpg' ? 'image/jpeg' : meta.ext === 'webp' ? 'image/webp' : 'image/png'
       return `data:${mime};base64,${buf.toString('base64')}`
     } catch {
       this.files.delete(key)

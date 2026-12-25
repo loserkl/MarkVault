@@ -117,7 +117,13 @@ export interface WebToolCredentialPrompt {
 export type WifiViewer = 'passwords' | 'keychain' | 'windows-settings' | 'windows-control' | 'unsupported'
 export type WifiPage = 'viewer' | 'settings'
 export type WifiConnection =
-  | { status: 'connected'; ssid: string | null; security: 'open' | 'personal' | 'enterprise' | 'unknown' }
+  | {
+      status: 'connected'
+      ssid: string | null
+      security: 'open' | 'personal' | 'enterprise' | 'unknown'
+      profileName?: string | null
+      signal?: number | null
+    }
   | { status: 'off' | 'disconnected' | 'unavailable' }
 export interface CurrentWifiInfo {
   viewer: WifiViewer
@@ -125,7 +131,10 @@ export interface CurrentWifiInfo {
 }
 export type WifiPasswordResult =
   | { status: 'found'; password: string }
-  | { status: 'missing' | 'unsupported' | 'error' }
+  | {
+      status: 'missing' | 'unsupported' | 'error'
+      reason?: 'not-found' | 'open-or-enterprise' | 'permission-denied' | 'service-stopped'
+    }
 
 export interface ApiWorkbenchRequest {
   method: string

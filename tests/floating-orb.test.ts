@@ -150,7 +150,8 @@ describe('ConfigStore floating orb persistence', () => {
       alwaysOnTop: true,
       autoDockEdge: true,
       dockEdge: 'none',
-      size: 40
+      size: 40,
+      opacity: 1
     })
 
     store.updateFloatingOrbPrefs({
@@ -159,6 +160,7 @@ describe('ConfigStore floating orb persistence', () => {
       autoDockEdge: false,
       dockEdge: 'right',
       size: 34,
+      opacity: 0.65,
       x: 1380,
       y: 420
     })
@@ -170,9 +172,20 @@ describe('ConfigStore floating orb persistence', () => {
       autoDockEdge: false,
       dockEdge: 'right',
       size: 34,
+      opacity: 0.65,
       x: 1380,
       y: 420
     })
+
+    // Legacy configs with alwaysOnTop=false or out-of-range opacity are normalized safely.
+    const configFile = path.join(dir, 'markvault-config.json')
+    const raw = JSON.parse(fs.readFileSync(configFile, 'utf8'))
+    raw.floatingOrb.alwaysOnTop = false
+    raw.floatingOrb.opacity = 0.01
+    fs.writeFileSync(configFile, JSON.stringify(raw), 'utf8')
+    const healed = new ConfigStore(dir).getFloatingOrbPrefs()
+    expect(healed.alwaysOnTop).toBe(true)
+    expect(healed.opacity).toBe(0.2)
 
     // Clamps and persists remembered launcher popup size across reloads.
     expect(clampOrbMenuCardSize(100, 9999)).toEqual({

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpToLine, BellRing, ExternalLink, Keyboard, Settings2 } from 'lucide-react'
 import { Button, Card, DropdownSelect, Icon, Kbd, SegmentedControl, Switch, TextField, formatShortcut } from '../../ui'
 import { usePref } from '../../utils/prefs'
-import { keyboardEventToAccelerator } from '../../utils/hotkeyAccelerator'
+import { keyboardEventToAccelerator, mouseEventToAccelerator } from '../../utils/hotkeyAccelerator'
 import type { WidgetNoteTaskScope } from '@shared/types'
 import type { WidgetController } from './useWidget'
 
@@ -36,11 +36,30 @@ export function WidgetSettings({
       if (!accel) return
       setRecording(false)
       setShortcut(accel)
-      void updateWidget({ shortcut: accel })
+      void window.api
+        .setGlobalShortcutsPaused(false)
+        .catch(() => undefined)
+        .then(() => updateWidget({ shortcut: accel }))
+    }
+    const onMouseCapture = (event: MouseEvent) => {
+      const accel = mouseEventToAccelerator(event, IS_MAC)
+      if (!accel) return
+      event.preventDefault()
+      event.stopPropagation()
+      setRecording(false)
+      setShortcut(accel)
+      void window.api
+        .setGlobalShortcutsPaused(false)
+        .catch(() => undefined)
+        .then(() => updateWidget({ shortcut: accel }))
     }
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('mousedown', onMouseCapture, true)
+    window.addEventListener('auxclick', onMouseCapture, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('mousedown', onMouseCapture, true)
+      window.removeEventListener('auxclick', onMouseCapture, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [recording, updateWidget])

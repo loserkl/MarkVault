@@ -14,6 +14,7 @@ export type OrbMenuAction =
   | 'toggle-dock'
   | 'toggle-pin'
   | 'cycle-size'
+  | 'cycle-opacity'
   | 'hide-orb'
 
 export interface OrbExternalApp {
@@ -64,6 +65,7 @@ export interface FloatingOrbPrefs {
   autoDockEdge: boolean
   dockEdge: OrbDockEdge
   size: number
+  opacity: number
   x?: number
   y?: number
   menuWidth?: number
@@ -76,6 +78,7 @@ export interface FloatingOrbStatus {
   autoDockEdge: boolean
   dockEdge: OrbDockEdge
   size: number
+  opacity: number
   tucked: boolean
   dueCount: number
   pendingCount: number
@@ -106,6 +109,18 @@ export const ORB_SIZE_PRESETS = [
   { size: 68, label: '特大 (68px)' }
 ] as const
 
+export const ORB_MIN_OPACITY = 0.2
+export const ORB_MAX_OPACITY = 1
+export const ORB_DEFAULT_OPACITY = 1
+export const ORB_OPACITY_STEP = 0.05
+export const ORB_OPACITY_PRESETS = [
+  { opacity: 1, label: '不透明 (100%)' },
+  { opacity: 0.85, label: '轻透 (85%)' },
+  { opacity: 0.65, label: '半透 (65%)' },
+  { opacity: 0.45, label: '柔和 (45%)' },
+  { opacity: 0.25, label: '极透 (25%)' }
+] as const
+
 /** Distance between outer transparent window edge and core circle edge on each side. */
 export const ORB_PADDING = 12
 /** Backward-compatible default constants. */
@@ -125,6 +140,12 @@ export function clamp(val: number, min: number, max: number): number {
 export function clampOrbSize(raw?: number): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return ORB_DEFAULT_SIZE
   return Math.round(clamp(raw, ORB_MIN_SIZE, ORB_MAX_SIZE) / 2) * 2
+}
+
+export function clampOrbOpacity(raw?: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return ORB_DEFAULT_OPACITY
+  const clamped = clamp(raw, ORB_MIN_OPACITY, ORB_MAX_OPACITY)
+  return Number((Math.round(clamped * 20) / 20).toFixed(2))
 }
 
 export function getOrbWindowSize(coreSize: number = ORB_DEFAULT_SIZE): number {
@@ -185,7 +206,8 @@ export function defaultFloatingOrbPrefs(): FloatingOrbPrefs {
     alwaysOnTop: true,
     autoDockEdge: true,
     dockEdge: 'none',
-    size: ORB_DEFAULT_SIZE
+    size: ORB_DEFAULT_SIZE,
+    opacity: ORB_DEFAULT_OPACITY
   }
 }
 

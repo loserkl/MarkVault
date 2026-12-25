@@ -1259,10 +1259,6 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     const targetOrigin = credCapturedOrigin || currentHttpOrigin
     if (!displayPlugin?.id || !targetOrigin || credSaving) return
     const username = credUsername.trim()
-    if (!username) {
-      setCredError('请输入登录账号')
-      return
-    }
     if (!credEditingId && !credPassword) {
       setCredError('请输入登录密码')
       return
@@ -1285,8 +1281,8 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       resetCredentialDraft()
       onToast?.(
         wasEditing
-          ? `已更新账号「${username}」${willAutoFill ? '（自动填充已开启）' : ''}`
-          : `已加密保存账号「${username}」${willAutoFill ? '（下次打开自动填充）' : ''}`,
+          ? `已更新${username ? `账号「${username}」` : '登录密码'}${willAutoFill ? '（自动填充已开启）' : ''}`
+          : `已加密保存${username ? `账号「${username}」` : '登录密码'}${willAutoFill ? '（下次打开自动填充）' : ''}`,
         'success'
       )
     } catch (err) {
@@ -1298,12 +1294,19 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
 
   const handleFillCredential = async (cred: WebToolCredentialSummary) => {
     try {
-      const filled = await window.api?.fillWebToolCredential?.(cred.id)
-      if (filled) {
-        onToast?.(`已自动填入账号「${cred.username}」`, 'success')
+      const res = await window.api?.fillWebToolCredential?.(cred.id)
+      const ok = typeof res === 'boolean' ? res : Boolean(res?.ok)
+      if (ok) {
+        onToast?.(
+          cred.username ? `已自动填入账号「${cred.username}」` : '已自动填入登录密码',
+          'success'
+        )
         closeCredentialPanel()
       } else {
-        onToast?.('当前页面未找到可填入的登录密码框', 'info')
+        const errMsg = typeof res === 'object' && res?.error ? res.error : '当前页面未找到可填入的登录密码框'
+        const isDecryptErr = typeof res === 'object' && (res?.reason === 'decrypt-failed' || res?.reason === 'crypto-unavailable')
+        if (isDecryptErr) setCredError(errMsg)
+        onToast?.(errMsg, isDecryptErr ? 'error' : 'info')
       }
     } catch {
       onToast?.('填入账号密码失败', 'error')
@@ -1352,8 +1355,19 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       const res = await window.api?.confirmPendingWebToolCredential?.()
       setCredentialPrompt(null)
       if (res?.ok) {
-        await refreshCredentials()
-        onToast?.(`已加密记住账号「${res.username ?? ''}」（仅当前站点自动填充）`, 'success')
+        const targetOrigin = res.origin || currentHttpOrigin
+        if (displayPlugin?.id && targetOrigin) {
+          const list = await window.api?.listWebToolCredentials?.(displayPlugin.id, targetOrigin).catch(() => null)
+          if (Array.isArray(list)) setSavedCredentials(list)
+        } else {
+          await refreshCredentials()
+        }
+        onToast?.(
+          res.username
+            ? `已加密记住账号「${res.username}」（仅当前站点自动填充）`
+            : '已加密记住此站点登录密码（下次打开自动填充）',
+          'success'
+        )
       } else if (res?.error) {
         onToast?.(res.error, 'error')
       }
@@ -1746,8 +1760,12 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               <KeyRound className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
               <span className="text-primary truncate">
                 {credentialPrompt.isUpdate
-                  ? `是否更新 ${credentialPrompt.origin} 账号「${credentialPrompt.username}」的已存密码？`
-                  : `是否记住 ${credentialPrompt.origin} 的账号「${credentialPrompt.username}」？`}
+                  ? credentialPrompt.username
+                    ? `是否更新 ${credentialPrompt.origin} 账号「${credentialPrompt.username}」的已存密码？`
+                    : `是否更新 ${credentialPrompt.origin} 的已存登录密码？`
+                  : credentialPrompt.username
+                    ? `是否记住 ${credentialPrompt.origin} 的账号「${credentialPrompt.username}」？`
+                    : `是否记住 ${credentialPrompt.origin} 的登录密码？`}
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
@@ -1793,7 +1811,9 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-medium text-primary truncate">{cred.username}</span>
+                        <span className="font-medium text-primary truncate">
+                          {cred.username || '仅密码登录'}
+                        </span>
                         {cred.label && (
                           <span className="px-1.5 py-[1px] rounded-sm bg-subtle text-tertiary shrink-0">
                             {cred.label}
@@ -1854,7 +1874,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             >
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <label className="flex flex-col gap-1 min-w-0">
-                  <span className="text-secondary">账号 / 用户名 *</span>
+                  <span className="text-secondary">账号 / 用户名（仅密码登录可留空）</span>
                   <input
                     type="text"
                     value={credUsername}
@@ -1862,7 +1882,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
                       setCredUsername(e.target.value)
                       setCredError('')
                     }}
-                    placeholder="输入登录账号"
+                    placeholder="输入账号，或留空仅记密码"
                     className="h-7 px-2 rounded-md border border-separator bg-window text-primary focus:outline-none focus:border-accent select-text"
                   />
                 </label>

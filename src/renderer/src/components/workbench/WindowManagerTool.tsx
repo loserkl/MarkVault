@@ -11,7 +11,7 @@ import {
   type LayoutState
 } from '@shared/windowManagerLayout'
 import { Button, IconButton, TextField, DropdownSelect } from '../../ui'
-import { keyboardEventToAccelerator } from '../../utils/hotkeyAccelerator'
+import { keyboardEventToAccelerator, mouseEventToAccelerator } from '../../utils/hotkeyAccelerator'
 import { WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
 function Preview({ ratio: r }: { ratio: number[] }) {
@@ -299,6 +299,18 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
                   onFocus={() => void window.api.setGlobalShortcutsPaused(true)}
                   onBlur={() => void window.api.setGlobalShortcutsPaused(false)}
                   onChange={(e) => record(e.target.value)}
+                  onMouseDown={(e) => {
+                    const accel = mouseEventToAccelerator(e.nativeEvent)
+                    if (!accel) return
+                    e.preventDefault()
+                    record(accel)
+                  }}
+                  onAuxClick={(e) => {
+                    const accel = mouseEventToAccelerator(e.nativeEvent)
+                    if (!accel) return
+                    e.preventDefault()
+                    record(accel)
+                  }}
                   onKeyDown={(e) => {
                     if (!e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d+$/.test(e.key)) return
                     const special = /^(Arrow(Left|Right|Up|Down)|Enter|Backspace)$/.test(e.key)

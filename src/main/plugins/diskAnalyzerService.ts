@@ -647,12 +647,23 @@ export class DiskAnalyzerService {
         return true
       }
       if (process.platform === 'win32') {
-        const child = spawn('cmd.exe', ['/c', 'start', '', '/D', targetDir, 'cmd.exe'], {
-          cwd: targetDir,
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false
-        })
+        const powershell = path.win32.join(
+          process.env.SystemRoot || 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        )
+        const child = spawn(
+          powershell,
+          ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process cmd.exe -WorkingDirectory $env:MV_TERM_DIR'],
+          {
+            env: { ...process.env, MV_TERM_DIR: targetDir },
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true
+          }
+        )
         child.on('error', () => undefined)
         child.unref()
         return true

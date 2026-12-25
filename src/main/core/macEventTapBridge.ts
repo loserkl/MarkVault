@@ -6,7 +6,9 @@ import type { GlobalShortcutId } from '../../shared/types'
 
 export interface MacEventTapBinding {
   id: GlobalShortcutId
+  kind?: 'key' | 'mouse'
   keyCode: number
+  mouseButton?: number
   cmd: boolean
   ctrl: boolean
   alt: boolean
@@ -100,13 +102,25 @@ const MAC_VIRTUAL_KEYCODES: Record<string, number> = {
   UP: 126
 }
 
+const MAC_MOUSE_BUTTONS: Record<string, number> = {
+  MOUSEMIDDLE: 2,
+  MIDDLECLICK: 2,
+  MOUSE4: 3,
+  XBUTTON1: 3,
+  MOUSEBACK: 3,
+  MOUSE5: 4,
+  XBUTTON2: 4,
+  MOUSEFORWARD: 4
+}
+
 /**
- * Converts a normalized Electron accelerator (e.g. "Control+Alt+K", "Command+Control+Space")
+ * Converts a normalized Electron accelerator (e.g. "Control+Alt+K", "Command+Mouse4")
  * into a physical macOS CGEventTap binding specification.
  */
 export function acceleratorToMacEventTapSpec(
   id: GlobalShortcutId,
-  accelerator: string
+  accelerator: string,
+  platform: NodeJS.Platform = 'darwin'
 ): MacEventTapBinding | null {
   const tokens = accelerator
     .split('+')
@@ -114,9 +128,10 @@ export function acceleratorToMacEventTapSpec(
     .filter(Boolean)
   if (tokens.length === 0) return null
 
-  const mainRaw = tokens[tokens.length - 1]
-  const keyCode = MAC_VIRTUAL_KEYCODES[mainRaw.toUpperCase()]
-  if (keyCode === undefined) return null
+  const mainRaw = tokens[tokens.length - 1].toUpperCase()
+  const mouseButton = MAC_MOUSE_BUTTONS[mainRaw]
+  const keyCode = mouseButton === undefined ? MAC_VIRTUAL_KEYCODES[mainRaw] : -1
+  if (mouseButton === undefined && keyCode === undefined) return null
 
   let cmd = false
   let ctrl = false
@@ -125,7 +140,10 @@ export function acceleratorToMacEventTapSpec(
 
   for (let i = 0; i < tokens.length - 1; i++) {
     const mod = tokens[i].toLowerCase()
-    if (mod === 'command' || mod === 'cmd' || mod === 'commandorcontrol' || mod === 'cmdorctrl' || mod === 'mod' || mod === 'super') {
+    if (mod === 'commandorcontrol' || mod === 'cmdorctrl' || mod === 'mod') {
+      if (platform === 'darwin') cmd = true
+      else ctrl = true
+    } else if (mod === 'command' || mod === 'cmd' || mod === 'super') {
       cmd = true
     } else if (mod === 'control' || mod === 'ctrl') {
       ctrl = true
@@ -138,7 +156,9 @@ export function acceleratorToMacEventTapSpec(
     }
   }
 
-  return { id, keyCode, cmd, ctrl, alt, shift }
+  return mouseButton !== undefined
+    ? { id, kind: 'mouse', keyCode: -1, mouseButton, cmd, ctrl, alt, shift }
+    : { id, kind: 'key', keyCode, cmd, ctrl, alt, shift }
 }
 
 export function resolveMacEventTapHelperPath(options: {

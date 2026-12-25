@@ -11,7 +11,6 @@ import {
   ArrowLeft,
   Bell,
   Camera,
-  EyeOff,
   Keyboard,
   ListPlus,
   Magnet,
@@ -26,6 +25,7 @@ import {
 } from 'lucide-react'
 import owlOrbUrl from '../../assets/owl-orb.png'
 import {
+  clampOrbOpacity,
   mergeOrbMenuOrder,
   ORB_CORE_ORDER_KEYS,
   type FloatingOrbStatus,
@@ -880,6 +880,7 @@ export function OrbPluginMenuWindow() {
         {settingsMounted && (
           <div className={view === 'settings' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}>
             <OrbMenuSettingsView
+              status={status}
               externalApps={externalApps}
               appIcons={appIcons}
               isMac={isMac}
@@ -1228,6 +1229,16 @@ export function OrbPluginMenuWindow() {
                 >
                   {status?.size ?? 40}px
                 </button>
+                <button
+                  type="button"
+                  data-composite-row="true"
+                  title="点击切换悬浮球透明度（右键悬浮球可调整或隐藏）"
+                  aria-label={`悬浮球透明度 ${Math.round(clampOrbOpacity(status?.opacity) * 100)}%，点击切换`}
+                  onClick={() => handleAction('cycle-opacity')}
+                  className="h-6 px-1.5 rounded-md text-micro font-medium text-secondary hover:text-primary hover:bg-subtle tabular-nums cursor-pointer transition-[background-color,color] duration-100"
+                >
+                  {Math.round(clampOrbOpacity(status?.opacity) * 100)}%
+                </button>
                 <IconButton
                   size="sm"
                   nativeTooltip
@@ -1237,25 +1248,6 @@ export function OrbPluginMenuWindow() {
                   onClick={() => handleAction('toggle-dock')}
                 >
                   <Magnet className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-                <IconButton
-                  size="sm"
-                  nativeTooltip
-                  active={Boolean(status?.alwaysOnTop)}
-                  aria-pressed={Boolean(status?.alwaysOnTop)}
-                  label={status?.alwaysOnTop ? '取消始终置顶' : '开启始终置顶'}
-                  onClick={() => handleAction('toggle-pin')}
-                >
-                  <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-                <IconButton
-                  size="sm"
-                  nativeTooltip
-                  danger
-                  label="隐藏悬浮球"
-                  onClick={() => handleAction('hide-orb')}
-                >
-                  <EyeOff className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               </div>
             </footer>

@@ -1186,6 +1186,12 @@ export default function OcrTool(tool: WorkbenchToolProps) {
                 setText('')
                 setTable('')
                 setRegions([])
+                setParagraphs([])
+                setSelectedParagraphIds(new Set())
+                setActiveHistoryId(null)
+                setCropMode(false)
+                setCropRect(null)
+                setElapsedMs(0)
                 setError('')
               }}
             >
@@ -1210,7 +1216,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
               } else if (mode === 'markdown') {
                 downloadLocalFile(new Blob([markdownTable], { type: 'text/markdown;charset=utf-8' }), 'OCR-Table.md')
               } else {
-                downloadLocalFile(new Blob([text], { type: 'text/plain;charset=utf-8' }), 'OCR.txt')
+                downloadLocalFile(new Blob([activeOutput], { type: 'text/plain;charset=utf-8' }), 'OCR.txt')
               }
             }}
           >

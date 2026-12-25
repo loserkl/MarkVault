@@ -1,6 +1,7 @@
 // 网站与本地 HTML 在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头与目录隔离边界。
 import {
   Menu,
+  nativeImage,
   session,
   shell,
   WebContentsView,
@@ -141,12 +142,15 @@ export class WebToolView {
   private currentInternalUrl: string | null = null
   private autoFillTimers: ReturnType<typeof setTimeout>[] = []
   private captureCheckTimer: ReturnType<typeof setTimeout> | null = null
+  private captureFollowUpTimers: ReturnType<typeof setTimeout>[] = []
   private pendingCredential: PendingCapturedCredential | null = null
+  private lastTypedCredential: { origin: string; username: string; password: string; updatedAt: number } | null = null
   private lastAutoFilledKey = ''
   private lastInPageUrl = ''
   private findCssKey: string | null = null
   private findActiveEngine: 'none' | 'dom' | 'native' = 'none'
   private findQueryActive = false
+  private findGeneration = 0
   private findRescanInFlight = false
   private findDomPollTimer: ReturnType<typeof setInterval> | null = null
   private lastFindOptions: WebToolFindOptions | null = null
@@ -209,7 +213,10 @@ export class WebToolView {
       }
       this.updateState({
         status: 'error',
-        message: this.isLocalHtml ? '本地页面跳转到了不支持的地址' : '网站跳转到了不支持的地址'
+        url: this.state.url,
+        message: this.isLocalHtml ? '本地页面跳转到了不支持的地址' : '网站跳转到了不支持的地址',
+        canGoBack: this.canGoBack(),
+        canGoForward: this.canGoForward()
       })
     })
     contents.setWindowOpenHandler(({ url: targetUrl, postBody }) => {
@@ -236,8 +243,12 @@ export class WebToolView {
       this.applyZoomFactor()
       const publicUrl = this.toPublicUrl(navUrl)
       if (publicUrl) {
-        if (this.isLocalHtml) this.currentInternalUrl = navUrl
-        else this.lastAutoFilledKey = ''
+        if (this.isLocalHtml) {
+          this.currentInternalUrl = navUrl
+        } else {
+          this.lastAutoFilledKey = ''
+          this.maybeEmitCredentialPromptAfterNavigation(publicUrl)
+        }
         this.updateState({
           ...this.state,
           url: publicUrl,
@@ -258,6 +269,7 @@ export class WebToolView {
           if (navUrl !== this.lastInPageUrl) {
             this.lastInPageUrl = navUrl
             this.lastAutoFilledKey = ''
+            this.maybeEmitCredentialPromptAfterNavigation(publicUrl)
           }
           this.scheduleCredentialHooks()
         }
@@ -289,7 +301,7 @@ export class WebToolView {
       this.applyZoomFactor()
       const liveUrl = contents.getURL()
       const publicUrl = this.toPublicUrl(liveUrl)
-      if (this.state.status === 'loading' && publicUrl) {
+      if ((this.state.status === 'loading' || this.state.status === 'error') && publicUrl) {
         if (this.isLocalHtml) this.currentInternalUrl = liveUrl
         this.updateState({
           status: 'ready',
@@ -309,6 +321,19 @@ export class WebToolView {
     })
     contents.on('did-finish-load', () => {
       this.applyZoomFactor()
+      const liveUrl = contents.getURL()
+      const publicUrl = this.toPublicUrl(liveUrl)
+      if (this.state.status !== 'ready' && publicUrl) {
+        if (this.isLocalHtml) this.currentInternalUrl = liveUrl
+        this.updateState({
+          status: 'ready',
+          url: publicUrl,
+          title: contents.getTitle() || this.state.title,
+          canGoBack: this.canGoBack(),
+          canGoForward: this.canGoForward(),
+          zoomFactor: this.zoomFactor
+        })
+      }
       if (!this.isLocalHtml) {
         this.scheduleCredentialHooks()
       }
@@ -396,13 +421,13 @@ export class WebToolView {
         }
       }
       if (!this.isLocalHtml && this.credentialBridge && (input.key === 'Enter' || input.code === 'NumpadEnter')) {
-        this.scheduleSubmittedCredentialCheck(140)
+        this.scheduleSubmittedCredentialCheck(30)
       }
     })
     if (!this.isLocalHtml && this.credentialBridge) {
       contents.on('input-event', (_event, inputEvent) => {
         if (inputEvent.type === 'mouseUp') {
-          this.scheduleSubmittedCredentialCheck(160)
+          this.scheduleSubmittedCredentialCheck(30)
         }
       })
     }
@@ -456,6 +481,12 @@ export class WebToolView {
     if (!this.canGoBack()) return false
     const wc = this.webContents!
     try {
+      this.updateState({
+        ...this.state,
+        status: 'loading',
+        canGoBack: this.canGoBack(),
+        canGoForward: this.canGoForward()
+      })
       wc.navigationHistory.goBack()
       return true
     } catch {
@@ -467,6 +498,12 @@ export class WebToolView {
     if (!this.canGoForward()) return false
     const wc = this.webContents!
     try {
+      this.updateState({
+        ...this.state,
+        status: 'loading',
+        canGoBack: this.canGoBack(),
+        canGoForward: this.canGoForward()
+      })
       wc.navigationHistory.goForward()
       return true
     } catch {
@@ -747,6 +784,8 @@ export class WebToolView {
   private clearCredentialTimers(): void {
     for (const timer of this.autoFillTimers) clearTimeout(timer)
     this.autoFillTimers = []
+    for (const timer of this.captureFollowUpTimers) clearTimeout(timer)
+    this.captureFollowUpTimers = []
     if (this.captureCheckTimer) {
       clearTimeout(this.captureCheckTimer)
       this.captureCheckTimer = null
@@ -756,6 +795,43 @@ export class WebToolView {
   private emitCredentialPrompt(prompt: WebToolCredentialPrompt | null): void {
     if (this.destroyed || this.owner.isDestroyed()) return
     this.owner.webContents.send('web-tool:credential-prompt', prompt)
+  }
+
+  private emitPendingCredentialIfUnmatched(origin: string, username: string, password: string): void {
+    if (!this.credentialBridge || !this.pluginId || !password) return
+    const cleanUser = username.trim()
+    const check = this.credentialBridge.hasMatching(this.pluginId, origin, cleanUser, password)
+    if (check.matched) return
+    this.pendingCredential = {
+      origin,
+      username: cleanUser,
+      password,
+      isUpdate: Boolean(check.existingId),
+      expiresAt: Date.now() + 90_000
+    }
+    this.emitCredentialPrompt({
+      pluginId: this.pluginId,
+      origin,
+      username: cleanUser,
+      isUpdate: Boolean(check.existingId)
+    })
+  }
+
+  private maybeEmitCredentialPromptAfterNavigation(newUrl: string): void {
+    const recent = this.lastTypedCredential
+    if (!recent || !this.credentialBridge || !this.pluginId) return
+    if (Date.now() - recent.updatedAt > 10_000) {
+      this.lastTypedCredential = null
+      return
+    }
+    if (this.pendingCredential) return
+    const nextOrigin = (() => {
+      try { return new URL(newUrl).origin.toLowerCase() } catch { return '' }
+    })()
+    if (nextOrigin && nextOrigin === recent.origin && !/login|signin|sign-in|auth|sso/i.test(newUrl)) {
+      this.lastTypedCredential = null
+      this.emitPendingCredentialIfUnmatched(recent.origin, recent.username, recent.password)
+    }
   }
 
   private scheduleCredentialHooks(): void {
@@ -769,13 +845,13 @@ export class WebToolView {
 
     for (const timer of this.autoFillTimers) clearTimeout(timer)
     this.autoFillTimers = []
-    const attemptFill = () => {
-      void this.tryAutoFillCurrentOrigin()
+    const attemptFill = (isRetry: boolean) => {
+      void this.tryAutoFillCurrentOrigin(isRetry)
     }
     // Try immediately and retry across SPA bundle load + async login route hydration
-    attemptFill()
+    attemptFill(false)
     for (const delay of [400, 1100, 2200, 4000]) {
-      this.autoFillTimers.push(setTimeout(attemptFill, delay))
+      this.autoFillTimers.push(setTimeout(() => attemptFill(true), delay))
     }
   }
 
@@ -783,30 +859,37 @@ export class WebToolView {
     this.lastAutoFilledKey = ''
   }
 
-  private async tryAutoFillCurrentOrigin(): Promise<void> {
+  private async tryAutoFillCurrentOrigin(isRetry = false): Promise<void> {
     if (this.isLocalHtml || !this.credentialBridge || !this.pluginId || !this.hasLiveWebContents()) return
     const origin = this.getLiveHttpOrigin()
     if (!origin) return
     const liveUrl = this.webContents!.getURL()
     const fillKey = `${origin}|${liveUrl}`
-    if (this.lastAutoFilledKey === fillKey) return
+    if (!isRetry && this.lastAutoFilledKey === fillKey) return
     const cred = this.credentialBridge.findAutoFill(this.pluginId, origin)
     if (!cred) return
-    const ok = await this.fillCredentials(cred.username, cred.password, origin, true)
-    if (ok) {
+    const res = await this.fillCredentialsDetailed(cred.username, cred.password, origin, true)
+    if (res.ok || res.reason === 'already-filled' || res.reason === 'user-typed') {
       this.lastAutoFilledKey = fillKey
     }
   }
 
-  async fillCredentials(
+  async fillCredentialsDetailed(
     username: string,
     password: string,
     expectedOrigin: string,
     onlyIfEmpty = false
-  ): Promise<boolean> {
-    if (this.isLocalHtml || !this.hasLiveWebContents()) return false
+  ): Promise<{
+    ok: boolean
+    reason?: 'origin-mismatch' | 'no-password-field' | 'write-failed' | 'already-filled' | 'user-typed'
+  }> {
+    if (this.isLocalHtml || !this.hasLiveWebContents()) {
+      return { ok: false, reason: 'no-password-field' }
+    }
     const liveOrigin = this.getLiveHttpOrigin()
-    if (!liveOrigin || liveOrigin !== expectedOrigin.toLowerCase()) return false
+    if (!liveOrigin || liveOrigin !== expectedOrigin.toLowerCase()) {
+      return { ok: false, reason: 'origin-mismatch' }
+    }
     if (!onlyIfEmpty) {
       try {
         this.webContents!.focus()
@@ -819,11 +902,25 @@ export class WebToolView {
       const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
         WEB_TOOL_ISOLATED_WORLD_ID,
         [{ code: script }]
-      )) as { filled?: boolean } | null
-      return Boolean(res?.filled)
+      )) as { filled?: boolean; reason?: string } | null
+      if (res?.filled) return { ok: true }
+      if (res?.reason === 'already-filled' || res?.reason === 'user-typed' || res?.reason === 'write-failed') {
+        return { ok: false, reason: res.reason }
+      }
+      return { ok: false, reason: 'no-password-field' }
     } catch {
-      return false
+      return { ok: false, reason: 'write-failed' }
     }
+  }
+
+  async fillCredentials(
+    username: string,
+    password: string,
+    expectedOrigin: string,
+    onlyIfEmpty = false
+  ): Promise<boolean> {
+    const res = await this.fillCredentialsDetailed(username, password, expectedOrigin, onlyIfEmpty)
+    return res.ok
   }
 
   async readLiveFormCredentials(): Promise<{
@@ -840,11 +937,9 @@ export class WebToolView {
         WEB_TOOL_ISOLATED_WORLD_ID,
         [{ code: script }]
       )) as { username?: string; password?: string } | null
-      return {
-        origin,
-        username: String(res?.username ?? '').trim(),
-        password: String(res?.password ?? '')
-      }
+      const username = String(res?.username ?? '').trim()
+      const password = String(res?.password ?? '')
+      return { origin, username, password }
     } catch {
       return { origin, username: '', password: '' }
     }
@@ -853,10 +948,20 @@ export class WebToolView {
   private scheduleSubmittedCredentialCheck(delayMs: number): void {
     if (this.isLocalHtml || !this.credentialBridge || !this.pluginId) return
     if (this.captureCheckTimer) clearTimeout(this.captureCheckTimer)
+    for (const timer of this.captureFollowUpTimers) clearTimeout(timer)
+    this.captureFollowUpTimers = []
     this.captureCheckTimer = setTimeout(() => {
       this.captureCheckTimer = null
       void this.pollSubmittedCredential()
     }, delayMs)
+    // Follow-up checks catch async SPA login requests where submit finishes after 30ms
+    for (const extra of [280, 900]) {
+      this.captureFollowUpTimers.push(
+        setTimeout(() => {
+          void this.pollSubmittedCredential()
+        }, extra)
+      )
+    }
   }
 
   private async pollSubmittedCredential(): Promise<void> {
@@ -869,25 +974,11 @@ export class WebToolView {
         WEB_TOOL_ISOLATED_WORLD_ID,
         [{ code: script }]
       )) as { username?: string; password?: string } | null
-      if (!captured?.username || !captured?.password) return
-      const username = captured.username.trim()
+      if (!captured?.password) return
+      const username = String(captured.username ?? '').trim()
       const password = captured.password
-      if (!username || !password) return
-      const check = this.credentialBridge.hasMatching(this.pluginId, origin, username, password)
-      if (check.matched) return
-      this.pendingCredential = {
-        origin,
-        username,
-        password,
-        isUpdate: Boolean(check.existingId),
-        expiresAt: Date.now() + 90_000
-      }
-      this.emitCredentialPrompt({
-        pluginId: this.pluginId,
-        origin,
-        username,
-        isUpdate: Boolean(check.existingId)
-      })
+      this.lastTypedCredential = { origin, username, password, updatedAt: Date.now() }
+      this.emitPendingCredentialIfUnmatched(origin, username, password)
     } catch {
       // frame navigated or destroyed
     }
@@ -936,12 +1027,49 @@ export class WebToolView {
     this.owner.webContents.send('web-tool:context-action', action)
   }
 
+  private normalizeImageBufferForOcr(buf: Buffer, contentType: string): string | null {
+    if (buf.length === 0 || buf.length > 10 * 1024 * 1024) return null
+    if (contentType === 'image/png' || contentType === 'image/jpeg') {
+      return `data:${contentType};base64,${buf.toString('base64')}`
+    }
+    if (contentType === 'image/jpg') {
+      return `data:image/jpeg;base64,${buf.toString('base64')}`
+    }
+    try {
+      const img = nativeImage.createFromBuffer(buf)
+      if (img.isEmpty()) return null
+      const png = img.toPNG()
+      if (png.length > 0 && png.length <= 10 * 1024 * 1024) {
+        return `data:image/png;base64,${png.toString('base64')}`
+      }
+      const jpg = img.toJPEG(92)
+      if (jpg.length > 0 && jpg.length <= 10 * 1024 * 1024) {
+        return `data:image/jpeg;base64,${jpg.toString('base64')}`
+      }
+    } catch {
+      // fall through
+    }
+    return null
+  }
+
   private async fetchImageAsDataUrl(srcUrl: string): Promise<string | null> {
     if (!srcUrl || !this.hasLiveWebContents()) return null
     if (srcUrl.startsWith('data:image/')) {
-      return srcUrl.length <= 14_000_000 ? srcUrl : null
+      const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(srcUrl)
+      if (!m) return null
+      const mime = m[1].toLowerCase()
+      if (mime === 'image/png' || mime === 'image/jpeg') {
+        return srcUrl.length <= 14_000_000 ? srcUrl : null
+      }
+      try {
+        return this.normalizeImageBufferForOcr(Buffer.from(m[2], 'base64'), mime)
+      } catch {
+        return null
+      }
     }
-    if (!isWebsiteUrl(srcUrl)) return null
+    const isLocalProtocol =
+      srcUrl.startsWith(`${LOCAL_WEB_SCHEME}://`) || srcUrl.startsWith('blob:')
+    if (!isWebsiteUrl(srcUrl) && !isLocalProtocol) return null
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 8000)
     try {
@@ -952,8 +1080,7 @@ export class WebToolView {
       const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
       if (!contentType.startsWith('image/')) return null
       const buf = Buffer.from(await response.arrayBuffer())
-      if (buf.length === 0 || buf.length > 10 * 1024 * 1024) return null
-      return `data:${contentType};base64,${buf.toString('base64')}`
+      return this.normalizeImageBufferForOcr(buf, contentType)
     } catch {
       return null
     } finally {
@@ -1443,6 +1570,7 @@ export class WebToolView {
     }
 
     const wc = this.webContents!
+    const gen = ++this.findGeneration
     this.cancelPendingNativeFind()
     try {
       wc.stopFindInPage('clearSelection')
@@ -1450,6 +1578,16 @@ export class WebToolView {
       // ignore
     }
     await this.ensureFindHighlightCss()
+    if (this.destroyed || gen !== this.findGeneration) {
+      return {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        termStats: [],
+        items: []
+      }
+    }
 
     const isSilent = Boolean(internal?.silent || options?.silent)
     let domResult: (WebToolFindResult & { hasNativeFallbackSurface?: boolean }) | null = null
@@ -1466,6 +1604,16 @@ export class WebToolView {
       ])) as (WebToolFindResult & { hasNativeFallbackSurface?: boolean }) | null
     } catch {
       domResult = null
+    }
+    if (this.destroyed || gen !== this.findGeneration) {
+      return {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        termStats: [],
+        items: []
+      }
     }
 
     const cleanDomResult: WebToolFindResult | null = domResult
@@ -1503,6 +1651,16 @@ export class WebToolView {
         findNext: true,
         matchCase: plan.matchCase
       })
+      if (this.destroyed || gen !== this.findGeneration) {
+        return {
+          query: rawQuery,
+          total: 0,
+          activeIndex: -1,
+          engine: 'native',
+          termStats: [],
+          items: []
+        }
+      }
       if (nativeRes.matches > 0) {
         this.findQueryActive = true
         this.findActiveEngine = 'native'
@@ -1621,6 +1779,7 @@ export class WebToolView {
   }
 
   async clearFindInPage(): Promise<boolean> {
+    this.findGeneration += 1
     this.findQueryActive = false
     this.findActiveEngine = 'none'
     this.lastFindOptions = null
@@ -1671,6 +1830,7 @@ export class WebToolView {
     this.lastFindOptions = null
     this.findCssKey = null
     this.pendingCredential = null
+    this.lastTypedCredential = null
     this.releaseLocalScope()
     if (!this.owner.isDestroyed()) {
       try {

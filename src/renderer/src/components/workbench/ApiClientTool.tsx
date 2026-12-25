@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { copyTextToClipboard } from '../../utils/clipboardWrite'
+import { copyTextToClipboard, readTextFromClipboard } from '../../utils/clipboardWrite'
 import { useStoredBool, useStoredChoice } from '../../utils/prefs'
 
 const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
@@ -434,6 +434,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
 
   const busy = requestState === 'sending' || requestState === 'cancelling'
   const allowsBody = workbenchMethodAllowsBody(activeTab.method)
+  const sendingTabIdRef = useRef<string | null>(null)
   const generation = useRef(0)
   const running = useRef(false)
 
@@ -576,6 +577,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       if (overrideUrl) draft.url = overrideUrl
       const resolved = resolveWorkbenchRequest(draft, envText)
       running.current = true
+      sendingTabIdRef.current = tab.id
       setRequestState('sending')
       patchTab({ response: null, output: '', error: '' }, tab.id)
       const result = await window.api.workbenchRequest(resolved)
@@ -602,6 +604,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
     } finally {
       if (generation.current === request) {
         running.current = false
+        sendingTabIdRef.current = null
         setRequestState('idle')
       }
     }
@@ -625,7 +628,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
   }
 
   const applyCurlText = (raw: string): boolean => {
-    const parsed = parseCurlCommand(raw)
+    let parsed: ReturnType<typeof parseCurlCommand> = null
+    try {
+      parsed = parseCurlCommand(raw)
+    } catch {
+      tool.onToast('解析 cURL 命令失败，请检查格式', 'error')
+      return false
+    }
     if (!parsed) return false
     patchTab({
       method: parsed.method,
@@ -672,6 +681,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
   }
 
   const closeTab = (id: string) => {
+    if (running.current && sendingTabIdRef.current === id) {
+      generation.current += 1
+      running.current = false
+      sendingTabIdRef.current = null
+      setRequestState('idle')
+      void window.api.cancelWorkbenchJob().catch(() => undefined)
+    }
     if (tabs.length <= 1) {
       const fresh = createEmptyTab(1)
       setTabs([fresh])
@@ -1714,9 +1730,11 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                 <MenuItem
                   label="从剪贴板导入 cURL"
                   onSelect={() =>
-                    void navigator.clipboard.readText().then((txt) => {
-                      if (!applyCurlText(txt)) tool.onToast('剪贴板未检测到 curl 命令', 'info')
-                    })
+                    void readTextFromClipboard()
+                      .then((txt) => {
+                        if (!applyCurlText(txt)) tool.onToast('剪贴板未检测到 curl 命令', 'info')
+                      })
+                      .catch(() => tool.onToast('读取剪贴板失败', 'error'))
                   }
                 />
                 <MenuItem label="复制为 cURL 命令" onSelect={() => copyCodeSnippet('curl')} />

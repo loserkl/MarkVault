@@ -78,7 +78,8 @@ export async function rotateImageDataUrl(dataUrl: string, degrees: 90 | -90 | 18
     ctx.translate(canvas.width / 2, canvas.height / 2)
     ctx.rotate((degrees * Math.PI) / 180)
     ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2)
-    return canvas.toDataURL('image/png')
+    const png = canvas.toDataURL('image/png')
+    return png.length <= 13 * 1024 * 1024 ? png : canvas.toDataURL('image/jpeg', 0.92)
   } finally {
     bitmap.close()
     canvas.width = canvas.height = 0

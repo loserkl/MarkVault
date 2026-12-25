@@ -18,7 +18,7 @@ import type {
 } from '@shared/types'
 import { isPluginShortcutId } from '@shared/pluginShortcuts'
 import { Button, Kbd, Switch, Tooltip, formatShortcut } from '../ui'
-import { keyboardEventToAccelerator } from '../utils/hotkeyAccelerator'
+import { keyboardEventToAccelerator, mouseEventToAccelerator } from '../utils/hotkeyAccelerator'
 
 const SYSTEM_SHORTCUT_IDS = new Set<GlobalShortcutId>(['toggleWidget', 'quickSearch', 'newNote'])
 
@@ -88,6 +88,30 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     if (!recordingId) return
     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
     const isMac = state.platform === 'darwin'
+    const commitAccel = (accel: string) => {
+      const targetId = recordingId
+      setRecordingId(null)
+      setBusyId(targetId)
+      void window.api
+        .setGlobalShortcutsPaused(false)
+        .catch(() => undefined)
+        .then(() => window.api.updateGlobalShortcut(targetId, { accelerator: accel, enabled: true }))
+        .then((next) => {
+          onStateChange(next)
+          const updated = next.items.find((i) => i.id === targetId)
+          if (updated?.registered) {
+            onToast?.(`「${updated.label}」已更新为 ${formatShortcut(updated.accelerator, isMac)}`, 'success')
+          } else if (updated?.error) {
+            onToast?.(`${updated.label}：${updated.error}`, 'error')
+          }
+        })
+        .catch((err) => {
+          onToast?.(err instanceof Error ? err.message : String(err), 'error')
+        })
+        .finally(() => {
+          setBusyId(null)
+        })
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
@@ -121,30 +145,22 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       }
       const accel = keyboardEventToAccelerator(event, isMac)
       if (!accel) return
-      const targetId = recordingId
-      setRecordingId(null)
-      setBusyId(targetId)
-      void window.api
-        .updateGlobalShortcut(targetId, { accelerator: accel, enabled: true })
-        .then((next) => {
-          onStateChange(next)
-          const updated = next.items.find((i) => i.id === targetId)
-          if (updated?.registered) {
-            onToast?.(`「${updated.label}」已更新为 ${formatShortcut(updated.accelerator, isMac)}`, 'success')
-          } else if (updated?.error) {
-            onToast?.(`${updated.label}：${updated.error}`, 'error')
-          }
-        })
-        .catch((err) => {
-          onToast?.(err instanceof Error ? err.message : String(err), 'error')
-        })
-        .finally(() => {
-          setBusyId(null)
-        })
+      commitAccel(accel)
+    }
+    const onMouseCapture = (event: MouseEvent) => {
+      const accel = mouseEventToAccelerator(event, isMac)
+      if (!accel) return
+      event.preventDefault()
+      event.stopPropagation()
+      commitAccel(accel)
     }
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('mousedown', onMouseCapture, true)
+    window.addEventListener('auxclick', onMouseCapture, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('mousedown', onMouseCapture, true)
+      window.removeEventListener('auxclick', onMouseCapture, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [recordingId, state.platform, onStateChange, onToast])
@@ -173,9 +189,20 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           : ''
       setDiagText(`已收到按键：${base}${upArrowHint}`)
     }
+    const onMouseDiag = (event: MouseEvent) => {
+      const accel = mouseEventToAccelerator(event, isMacEnv)
+      if (!accel) return
+      event.preventDefault()
+      event.stopPropagation()
+      setDiagText(`已收到鼠标按键：${formatShortcut(accel, isMacEnv)} (${accel})`)
+    }
     window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('mousedown', onMouseDiag, true)
+    window.addEventListener('auxclick', onMouseDiag, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('mousedown', onMouseDiag, true)
+      window.removeEventListener('auxclick', onMouseDiag, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [diagActive, state.platform])

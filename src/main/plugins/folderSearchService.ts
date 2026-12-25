@@ -2305,22 +2305,27 @@ export async function searchPaths(
       found = await scanSystemFallback(parsed, signal, false)
     } else {
       let indexResult: PathResults | null = null
+      let indexFailed = false
       try {
         indexResult = await searchIndex(parsed, signal, forceRefresh)
       } catch (err) {
         if (signal.aborted) throw err
         indexResult = null
+        indexFailed = true
       }
       signal.throwIfAborted()
 
       // Fallback to high-speed whole-system parallel scan when Spotlight / Windows Search is disabled,
       // unavailable, or returns 0 hits (e.g. unindexed volumes, /Applications/data, hidden dotfiles).
+      // Only cache the skip-index marker when the system search index itself failed/is unavailable,
+      // so a single typo/0-hit query never disables Spotlight / Windows Search for 3 minutes.
       if (!indexResult || (indexResult.paths.length === 0 && !indexResult.limited)) {
-        if (!indexResult || indexResult.paths.length === 0) {
+        if (indexFailed) {
           systemIndexEmptyAt = Date.now()
         }
         found = await scanSystemFallback(parsed, signal, forceRefresh)
       } else {
+        systemIndexEmptyAt = 0
         found = indexResult
       }
     }

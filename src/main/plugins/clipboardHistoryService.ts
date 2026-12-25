@@ -521,7 +521,8 @@ export class ClipboardHistoryService {
       if (!ok) return false
       const fp = this.hashText(text)
       const crlfFp = this.hashText(text.replace(/\r?\n/g, '\r\n'))
-      this.suppressFingerprints = new Set([fp, crlfFp])
+      const lfFp = this.hashText(text.replace(/\r\n/g, '\n'))
+      this.suppressFingerprints = new Set([fp, crlfFp, lfFp])
       this.suppressUntil = Date.now() + Math.max(8_000, safeClearMs + 3_000)
       this.lastTextSnapshot = ''
       this.lastFingerprint = fp
@@ -1378,10 +1379,10 @@ export class ClipboardHistoryService {
         const sourceApp = await sourceForChange()
         if (sourceApp === null || signal.aborted) return null
         this.skippedTextFingerprint = ''
-        this.lastTextSnapshot = text
         if (!force && this.isSuppressed(fp)) {
           return null
         }
+        this.lastTextSnapshot = text
         return this.recordEntry({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           kind: 'text', sourceApp,

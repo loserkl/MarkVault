@@ -177,9 +177,35 @@ describe('ConfigStore OS-encrypted online web-tool credentials', () => {
       })
     ).toThrow(/http:\/\/ 或 https:\/\//)
 
-    // Clear all credentials for plugin on uninstall
+    // Supports password-only credentials (empty username, e.g. local lock screen)
+    const { saved: pwdOnly } = store2.upsertWebToolCredential({
+      pluginId: 'custom.local-lock',
+      origin: 'http://127.0.0.1:18790/',
+      username: '',
+      password: 'LockPassword!99',
+      autoFill: true
+    })
+    expect(pwdOnly.username).toBe('')
+    expect(store2.findAutoFillWebToolCredential('custom.local-lock', 'http://127.0.0.1:18790')?.password).toBe('LockPassword!99')
+    expect(store2.getDecryptedWebToolCredentialDetailed(pwdOnly.id).ok).toBe(true)
+
+    // Reports decrypt failure distinctly instead of generic null
+    const badStore = new ConfigStore(dir, {
+      isAvailable: () => true,
+      encrypt: (p) => p,
+      decrypt: () => { throw new Error('keychain locked') }
+    })
+    expect(badStore.getDecryptedWebToolCredentialDetailed(pwdOnly.id)).toMatchObject({
+      ok: false,
+      reason: 'decrypt-failed'
+    })
+
+    // Clear all credentials for plugin on uninstall also cleans keepAlive IDs
+    store2.setWebToolKeepAlive('custom.scm', true)
     store2.clearWebToolCredentialsForPlugin('custom.scm')
-    expect(new ConfigStore(dir, mockCrypto).listWebToolCredentials('custom.scm')).toEqual([])
+    const afterClear = new ConfigStore(dir, mockCrypto)
+    expect(afterClear.listWebToolCredentials('custom.scm')).toEqual([])
+    expect(afterClear.isWebToolKeepAlive('custom.scm')).toBe(false)
   })
 
   it('refuses to persist passwords in plaintext when OS secure storage is unavailable', () => {

@@ -59,6 +59,8 @@ win:
       to: bin/markvault-ocr.ps1
     - from: native/windows/markvault-window-mgr.ps1
       to: bin/markvault-window-mgr.ps1
+    - from: native/windows/markvault-mouse-hook.ps1
+      to: bin/markvault-mouse-hook.ps1
   icon: build/icon.png
   executableName: MarkVault
   artifactName: ${productName}-${version}-win-${arch}.${ext}

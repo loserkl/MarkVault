@@ -370,6 +370,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     id: string
     path: JsonPathSegment[]
     draft: string
+    originalType?: string
   } | null>(null)
   const [addingChild, setAddingChild] = useState<{
     parentId: string
@@ -1480,7 +1481,10 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
   const commitInlineEdit = useCallback(() => {
     if (!editingNode || !parsed.ok) return
-    const nextVal = parseTypedInputValue(editingNode.draft)
+    const nextVal =
+      editingNode.originalType === 'string'
+        ? editingNode.draft
+        : parseTypedInputValue(editingNode.draft)
     const nextRoot = setValueAtPath(parsed.value, editingNode.path, nextVal)
     setEditingNode(null)
     applyTreeMutation(nextRoot)
@@ -2463,6 +2467,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                 setEditingNode({
                                   id: row.id,
                                   path: row.path,
+                                  originalType: row.type,
                                   draft:
                                     row.type === 'string'
                                       ? String(row.value)

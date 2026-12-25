@@ -40,7 +40,7 @@ it('preserves all lines when paginating 3:4', () => {
 
 it('routes attachment writes through the same confirmed insertion channel as text writes', () => {
   const source = fs.readFileSync(new URL('../src/main/index.ts', import.meta.url), 'utf8')
-  const block = source.match(/pluginWriteback\.insertMarkdownWithAttachments\(\{[\s\S]*?\n +\}\)/)?.[0]
+  const block = source.match(/pluginWriteback\.insertMarkdownWithAttachments\(\{[\s\S]*?\n {6}\}\)/)?.[0]
   expect(block).toMatch(/sendToRenderer:\s*sendConfirmedInsertToMainWindow\b/)
   expect(block).not.toContain('plugin:insert-text')
 })

@@ -13,17 +13,26 @@ import {
   RotateCcw,
   Trash2
 } from 'lucide-react'
-import type {
-  OrbExternalApp,
-  OrbMenuData,
-  OrbSystemAppCandidate
+import {
+  ORB_DEFAULT_OPACITY,
+  ORB_DEFAULT_SIZE,
+  ORB_MAX_OPACITY,
+  ORB_MAX_SIZE,
+  ORB_MIN_OPACITY,
+  ORB_MIN_SIZE,
+  clampOrbOpacity,
+  type FloatingOrbStatus,
+  type OrbExternalApp,
+  type OrbMenuData,
+  type OrbSystemAppCandidate
 } from '@shared/floatingOrb'
-import { Button, IconButton, Kbd, SearchField } from '../../ui'
+import { Button, IconButton, Kbd, SearchField, Slider } from '../../ui'
 import type { OrbShortcutModalTarget } from './OrbShortcutModal'
 
 let cachedSystemAppCandidates: OrbSystemAppCandidate[] | null = null
 
 export function OrbMenuSettingsView({
+  status,
   externalApps,
   appIcons,
   isMac,
@@ -31,6 +40,7 @@ export function OrbMenuSettingsView({
   onDataUpdated,
   onOpenShortcut
 }: {
+  status?: FloatingOrbStatus | null
   externalApps: OrbExternalApp[]
   appIcons: Record<string, string>
   isMac: boolean
@@ -174,6 +184,50 @@ export function OrbMenuSettingsView({
         }}
         className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2.5 py-2 flex flex-col gap-3"
       >
+        {/* Orb appearance: opacity & size */}
+        <section className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-micro font-semibold text-secondary">悬浮球外观</span>
+            <span className="text-micro text-tertiary">右键悬浮球可隐藏</span>
+          </div>
+          <div className="rounded-lg border border-separator/80 bg-window/90 px-2.5 py-2 flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-11 shrink-0 text-caption text-secondary">透明度</span>
+              <Slider
+                aria-label="悬浮球透明度"
+                className="flex-1"
+                min={Math.round(ORB_MIN_OPACITY * 100)}
+                max={Math.round(ORB_MAX_OPACITY * 100)}
+                step={5}
+                value={Math.round(clampOrbOpacity(status?.opacity ?? ORB_DEFAULT_OPACITY) * 100)}
+                onChange={(e) => {
+                  void window.api.updateOrbPrefs({ opacity: Number(e.target.value) / 100 })
+                }}
+              />
+              <span className="w-9 text-right text-caption font-medium text-primary tabular-nums shrink-0">
+                {Math.round(clampOrbOpacity(status?.opacity ?? ORB_DEFAULT_OPACITY) * 100)}%
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-11 shrink-0 text-caption text-secondary">大小</span>
+              <Slider
+                aria-label="悬浮球大小"
+                className="flex-1"
+                min={ORB_MIN_SIZE}
+                max={ORB_MAX_SIZE}
+                step={2}
+                value={status?.size ?? ORB_DEFAULT_SIZE}
+                onChange={(e) => {
+                  void window.api.updateOrbPrefs({ size: Number(e.target.value) })
+                }}
+              />
+              <span className="w-9 text-right text-caption font-medium text-primary tabular-nums shrink-0">
+                {status?.size ?? ORB_DEFAULT_SIZE}px
+              </span>
+            </div>
+          </div>
+        </section>
+
         {/* Added system apps */}
         <section className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between px-0.5">

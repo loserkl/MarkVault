@@ -158,17 +158,14 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
     setMode('format')
     setSql(handoff.text)
     setError('')
-    let alive = true
+    const seq = ++runSeqRef.current
     void formatSqlSafely(handoff.text, dialect)
       .then((formatted) => {
-        if (alive) setOutput(formatted)
+        if (runSeqRef.current === seq) setOutput(formatted)
       })
       .catch(() => {
-        if (alive) setOutput(handoff.text)
+        if (runSeqRef.current === seq) setOutput(handoff.text)
       })
-    return () => {
-      alive = false
-    }
   }, [tool.handoff, tool.onConsumeHandoff, dialect])
 
   // Params mode state
@@ -207,16 +204,14 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   const runSeqRef = useRef(0)
 
   useEffect(() => {
-    let active = true
+    if (consumedHandoffIdRef.current || tool.handoff?.kind === 'text-transfer') return
+    const seq = ++runSeqRef.current
     void formatSqlSafely(SQL_SAMPLES.cte.sql, 'mysql')
       .then((res) => {
-        if (active) setOutput(res)
+        if (runSeqRef.current === seq) setOutput(res)
       })
       .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const detectedPlaceholders = useMemo(
     () => (mode === 'params' ? extractSqlPlaceholders(sql, dialect) : []),
@@ -285,12 +280,11 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
         if (seq !== runSeqRef.current) return
         const allCols = [...new Set(records.flatMap((r) => Object.keys(r)))]
         const activeCols = allCols.filter((c) => !excludedCols.has(c))
-        const candidateCols = activeCols.length > 0 ? activeCols : allCols
         const effectiveKey =
-          candidateCols.length > 0
-            ? candidateCols.includes(keyCol)
+          allCols.length > 0
+            ? allCols.includes(keyCol)
               ? keyCol
-              : candidateCols[0]
+              : allCols[0]
             : keyCol || 'id'
         const check = validateSqlBatchRecords({
           records: records as Array<Record<string, unknown>>,

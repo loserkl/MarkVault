@@ -1218,8 +1218,9 @@ export function parseTypedInputValue(raw: string): unknown {
     trimmed.length > 0 &&
     /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed)
   ) {
+    const isInt = /^-?(?:0|[1-9]\d*)$/.test(trimmed)
     const num = Number(trimmed)
-    if (Number.isFinite(num)) return num
+    if (Number.isFinite(num) && (!isInt || Number.isSafeInteger(num))) return num
   }
   if (
     (trimmed.startsWith('{') && trimmed.endsWith('}')) ||

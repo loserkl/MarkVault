@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  decodeNetshOutput,
   getCurrentWifi,
   getWindowsWifiPassword,
   openWifiPage,
+  parseNetshInterfaces,
+  parseNetshProfiles,
   parseNetshWifiPassword,
   parseWifiConnection,
   wifiViewer
@@ -78,5 +81,74 @@ describe('Wi-Fi password viewer', () => {
         status: 'unsupported'
       })
     }
+  })
+
+  it('parses netsh interfaces, profiles, and multi-codepage output accurately', () => {
+    const ifaceEn = [
+      'There is 1 interface on the system:',
+      '    State                  : connected',
+      '    SSID                   : Studio_5G',
+      '    Profile                : Studio_5G 2',
+      '    Authentication         : WPA3-Personal',
+      '    Signal                 : 88%'
+    ].join('\r\n')
+    expect(parseNetshInterfaces(ifaceEn)).toEqual({
+      status: 'connected',
+      ssid: 'Studio_5G',
+      security: 'personal',
+      profileName: 'Studio_5G 2',
+      signal: 88
+    })
+
+    const ifaceZh = [
+      '    状态                   : 已连接',
+      '    SSID                   : 公司网络',
+      '    配置文件               : 公司网络',
+      '    身份验证               : WPA2-企业',
+      '    信号                   : 72%'
+    ].join('\n')
+    expect(parseNetshInterfaces(ifaceZh)).toEqual({
+      status: 'connected',
+      ssid: '公司网络',
+      security: 'enterprise',
+      profileName: '公司网络',
+      signal: 72
+    })
+
+    const ifaceDisconnected = '    State                  : disconnected\r\n'
+    expect(parseNetshInterfaces(ifaceDisconnected)).toEqual({ status: 'disconnected' })
+
+    const ifaceMulti = [
+      'There are 2 interfaces on the system:',
+      '    Name                   : Wi-Fi',
+      '    State                  : disconnected',
+      '',
+      '    Name                   : Wi-Fi 2',
+      '    State                  : connected',
+      '    SSID                   : Lab_6G',
+      '    Profile                : Lab_6G-Win',
+      '    Authentication         : WPA3-Personal',
+      '    Signal                 : 95%'
+    ].join('\r\n')
+    expect(parseNetshInterfaces(ifaceMulti)).toEqual({
+      status: 'connected',
+      ssid: 'Lab_6G',
+      security: 'personal',
+      profileName: 'Lab_6G-Win',
+      signal: 95
+    })
+
+    const profilesOutput = [
+      'Profiles on interface Wi-Fi:',
+      '    All User Profile     : Home 5G',
+      '    所有用户配置文件 : 办公室_WiFi',
+      '    All User Profile     : home 5g',
+      '    すべてのユーザー プロファイル : TokyoGuest'
+    ].join('\r\n')
+    expect(parseNetshProfiles(profilesOutput)).toEqual(['Home 5G', '办公室_WiFi', 'TokyoGuest'])
+
+    // Multi-codepage decode includes UTF-8, GB18030, Big5, Shift-JIS, Windows-1252
+    const candidates = decodeNetshOutput(Buffer.from('Key Content : Secret123\r\n', 'utf8'))
+    expect(candidates[0]).toContain('Key Content : Secret123')
   })
 })

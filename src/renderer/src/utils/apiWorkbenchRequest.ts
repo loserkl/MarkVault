@@ -155,7 +155,10 @@ export function parseCurlCommand(raw: string): {
       url = tokens[++i]
     } else if ((t === '-u' || t === '--user') && i + 1 < tokens.length) {
       const creds = tokens[++i]
-      headerRows.push({ key: 'Authorization', value: `Basic ${btoa(creds)}` })
+      const bytes = new TextEncoder().encode(creds)
+      let bin = ''
+      for (const byte of bytes) bin += String.fromCharCode(byte)
+      headerRows.push({ key: 'Authorization', value: `Basic ${btoa(bin)}` })
     } else if ((t === '-A' || t === '--user-agent') && i + 1 < tokens.length) {
       headerRows.push({ key: 'User-Agent', value: tokens[++i] })
     } else if (!t.startsWith('-') && !url && /^https?:\/\//i.test(t)) {
