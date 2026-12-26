@@ -972,7 +972,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       heightClass="h-[86vh]"
       maximizable
       maximizeStorageKey="mv:pluginMax:builtin.screenshot-pin"
-      preventEscInEditable
       popoutPluginId="builtin.screenshot-pin:manager"
       pageGuide={isEditing ? PAGE_GUIDES.screenshotEditor : BUILTIN_PLUGIN_GUIDES['builtin.screenshot-pin']}
       closeOnBackdrop={!isEditing}

@@ -391,7 +391,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       title="SQL IN / 列转义工具"
       icon={<Database className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       headerExtra={
         <PluginQuickSwitcher

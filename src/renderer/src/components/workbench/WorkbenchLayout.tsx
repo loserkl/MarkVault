@@ -74,7 +74,7 @@ export function WorkbenchLayout({
   toolbar,
   statusBar,
   flush = false,
-  preventEscInEditable = true,
+  preventEscInEditable = false,
   children,
   actions
 }: {

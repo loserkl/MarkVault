@@ -803,7 +803,6 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       title={activePlugin.name}
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       headerExtra={
         <div className="flex items-center gap-2 min-w-0">

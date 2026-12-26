@@ -1228,7 +1228,6 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       title="插件中心"
       icon={<Puzzle className="w-4 h-4" strokeWidth={1.75} />}
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       headerExtra={headerExtra}
       onClose={onClose}

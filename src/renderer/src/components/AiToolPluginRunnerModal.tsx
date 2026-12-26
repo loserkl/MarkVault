@@ -1121,7 +1121,6 @@ export const AiToolPluginRunnerModal: React.FC<AiToolPluginRunnerModalProps> = (
       title={plugin.name}
       icon={<PluginIcon icon={plugin.icon} className="w-4 h-4 text-accent" />}
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       onPrimary={() => {
         if (!running) void handleRun()

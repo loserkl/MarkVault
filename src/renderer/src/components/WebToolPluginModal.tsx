@@ -1450,7 +1450,6 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
         )
       }
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       closeLabel={keepAlive ? '隐藏到后台（保活中）' : '关闭并释放内存'}
       onFind={() => void openFindFromHost()}

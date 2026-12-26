@@ -1554,7 +1554,6 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       flush
       hideSwitcher
       hideHeaderPageGuide={isCompactHeader}
-      preventEscInEditable={viewStyle === 'split'}
       title="剪贴板"
       icon={<Clipboard size={16} strokeWidth={1.75} />}
       subtitle={isStandalone ? undefined : '后台自动记录 · 快捷键随时呼出'}

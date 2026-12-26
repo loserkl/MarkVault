@@ -1580,7 +1580,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       title="JSON 工具"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       headerExtra={headerExtra}
       onClose={onClose}

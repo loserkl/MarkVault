@@ -146,7 +146,6 @@ export const OfflineAppPluginModal: React.FC<OfflineAppPluginModalProps> = ({
       title={plugin.name}
       icon={<PluginIcon icon={plugin.icon} className="w-4 h-4 text-accent" />}
       closeOnBackdrop={false}
-      preventEscInEditable
       maximizable
       headerExtra={
         <div className="flex items-center gap-1.5 min-w-0">
