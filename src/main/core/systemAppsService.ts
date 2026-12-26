@@ -4,7 +4,7 @@
  * and safe launching for the floating orb quick launcher.
  */
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -16,6 +16,8 @@ const execFileAsync = promisify(execFile)
 const ICON_CACHE_MAX = 160
 const MAX_CONCURRENT_ICON_JOBS = 3
 const appIconCache = new Map<string, string>()
+const missingDiskIconPaths = new Map<string, number>()
+const MISSING_DISK_ICON_TTL_MS = 10_000
 const failedIconPaths = new Map<string, number>()
 const FAILED_ICON_TTL_MS = 5 * 60_000
 const inFlightIcons = new Map<string, Promise<string | null>>()
@@ -82,6 +84,7 @@ function getIconCacheDir(): string | null {
 
 function rememberIcon(appPath: string, dataUrl: string): string {
   failedIconPaths.delete(appPath)
+  missingDiskIconPaths.delete(appPath)
   if (appIconCache.size >= ICON_CACHE_MAX) {
     const oldestKey = appIconCache.keys().next().value
     if (oldestKey) appIconCache.delete(oldestKey)
@@ -213,6 +216,8 @@ export async function scanInstalledSystemApps(forceRefresh = false): Promise<Orb
 export function getCachedAppIconDataUrl(appPath: string): string | undefined {
   const mem = appIconCache.get(appPath)
   if (mem) return mem
+  const missAt = missingDiskIconPaths.get(appPath)
+  if (missAt && Date.now() - missAt < MISSING_DISK_ICON_TTL_MS) return undefined
   const disk = computeIconDiskPath(appPath)
   if (disk && fs.existsSync(disk)) {
     try {
@@ -224,6 +229,7 @@ export function getCachedAppIconDataUrl(appPath: string): string | undefined {
       // ignore disk cache read error
     }
   }
+  missingDiskIconPaths.set(appPath, Date.now())
   return undefined
 }
 
@@ -407,6 +413,42 @@ export async function launchSystemApp(appPath: string): Promise<boolean> {
   if (!isValidSystemAppPath(appPath)) return false
   try {
     if (!fs.existsSync(appPath)) return false
+    if (process.platform === 'darwin') {
+      // Spawn `open -a` directly (< 5ms) instead of awaiting shell.openPath (NSWorkspace main-thread stall).
+      try {
+        const child = spawn('/usr/bin/open', ['-a', appPath], {
+          detached: true,
+          stdio: 'ignore'
+        })
+        child.once('error', () => {
+          void shell.openPath(appPath).catch(() => undefined)
+        })
+        child.unref()
+        return true
+      } catch {
+        const err = await shell.openPath(appPath)
+        return err === ''
+      }
+    }
+    if (process.platform === 'win32' && /\.exe$/i.test(appPath)) {
+      // Direct process spawn skips ShellExecuteW COM latency (~0.5–1.5s); fall back on UAC/elevation error.
+      try {
+        const child = spawn(appPath, [], {
+          cwd: path.dirname(appPath),
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false
+        })
+        child.once('error', () => {
+          void shell.openPath(appPath).catch(() => undefined)
+        })
+        child.unref()
+        return true
+      } catch {
+        const err = await shell.openPath(appPath)
+        return err === ''
+      }
+    }
     const err = await shell.openPath(appPath)
     return err === ''
   } catch {

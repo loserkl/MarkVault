@@ -14,7 +14,7 @@ import {
 } from '@shared/floatingOrb'
 
 const DRAG_THRESHOLD_PX = 6
-const DOUBLE_CLICK_DELAY_MS = 160
+const DOUBLE_CLICK_WINDOW_MS = 260
 
 function formatCountdown(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds))
@@ -29,7 +29,7 @@ export function FloatingOrbWindow() {
   const [dragging, setDragging] = useState(false)
 
   const pointerDownRef = useRef<{ id: number; startX: number; startY: number; moved: boolean } | null>(null)
-  const clickTimerRef = useRef<number | null>(null)
+  const lastClickAtRef = useRef(0)
   const suppressClickRef = useRef(false)
 
   useEffect(() => {
@@ -46,10 +46,6 @@ export function FloatingOrbWindow() {
     return () => {
       active = false
       unsub()
-      if (clickTimerRef.current !== null) {
-        window.clearTimeout(clickTimerRef.current)
-        clickTimerRef.current = null
-      }
     }
   }, [])
 
@@ -102,10 +98,7 @@ export function FloatingOrbWindow() {
       if (!state.moved && dist >= DRAG_THRESHOLD_PX) {
         state.moved = true
         suppressClickRef.current = true
-        if (clickTimerRef.current !== null) {
-          window.clearTimeout(clickTimerRef.current)
-          clickTimerRef.current = null
-        }
+        lastClickAtRef.current = 0
         setDragging(true)
         void window.api.orbDragStart()
       }
@@ -169,24 +162,20 @@ export function FloatingOrbWindow() {
       suppressClickRef.current = false
       return
     }
-    if (clickTimerRef.current !== null) {
-      window.clearTimeout(clickTimerRef.current)
-      clickTimerRef.current = null
+    const now = performance.now()
+    if (lastClickAtRef.current > 0 && now - lastClickAtRef.current <= DOUBLE_CLICK_WINDOW_MS) {
+      lastClickAtRef.current = 0
       void window.api.orbDoubleClick()
       return
     }
-    clickTimerRef.current = window.setTimeout(() => {
-      clickTimerRef.current = null
-      void window.api.orbPrimaryClick()
-    }, DOUBLE_CLICK_DELAY_MS)
+    // Open launcher immediately (0ms wait) instead of stalling 160ms on every single click.
+    lastClickAtRef.current = now
+    void window.api.orbPrimaryClick()
   }, [])
 
   const handleContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
-    if (clickTimerRef.current !== null) {
-      window.clearTimeout(clickTimerRef.current)
-      clickTimerRef.current = null
-    }
+    lastClickAtRef.current = 0
     void window.api.orbContextMenu()
   }, [])
 

@@ -176,6 +176,18 @@ export function OrbPluginMenuWindow() {
       })
   }, [])
 
+  const resetTransientView = useCallback(() => {
+    setView((prev) => (prev === 'grid' ? prev : 'grid'))
+    setQuery((prev) => (prev === '' ? prev : ''))
+    setActiveIndex((prev) => (prev === 0 ? prev : 0))
+    setKbNavActive((prev) => (prev ? false : prev))
+    setHoveredKey((prev) => (prev === null ? prev : null))
+    setContextMenu((prev) => (prev === null ? prev : null))
+    setShortcutTarget((prev) => (prev === null ? prev : null))
+    if (listRef.current && listRef.current.scrollTop !== 0) listRef.current.scrollTop = 0
+    window.requestAnimationFrame(() => searchRef.current?.focus())
+  }, [])
+
   const applySnapshot = useCallback(
     (data: OrbMenuData, resetView: boolean) => {
       setPlugins(data.plugins)
@@ -203,21 +215,22 @@ export function OrbPluginMenuWindow() {
         }
       }
       if (hasIconUpdate) {
-        setAppIcons((prev) => ({ ...prev, ...iconUpdates }))
+        setAppIcons((prev) => {
+          let changed = false
+          for (const [k, v] of Object.entries(iconUpdates)) {
+            if (prev[k] !== v) {
+              changed = true
+              break
+            }
+          }
+          return changed ? { ...prev, ...iconUpdates } : prev
+        })
       }
       if (resetView) {
-        setView('grid')
-        setQuery('')
-        setActiveIndex(0)
-        setKbNavActive(false)
-        setHoveredKey(null)
-        setContextMenu(null)
-        setShortcutTarget(null)
-        if (listRef.current) listRef.current.scrollTop = 0
-        window.requestAnimationFrame(() => searchRef.current?.focus())
+        resetTransientView()
       }
     },
-    []
+    [resetTransientView]
   )
 
   const refreshData = useCallback(() => {
@@ -237,6 +250,9 @@ export function OrbPluginMenuWindow() {
     const unsubData = window.api.onOrbMenuData((data) => {
       applySnapshot(data, true)
     })
+    const unsubReset = window.api.onOrbMenuReset(() => {
+      resetTransientView()
+    })
     const onFocus = () => {
       if (viewRef.current === 'grid' && !shortcutTargetRef.current) {
         searchRef.current?.focus()
@@ -253,8 +269,9 @@ export function OrbPluginMenuWindow() {
       }
       unsubStatus()
       unsubData()
+      unsubReset()
     }
-  }, [applySnapshot, refreshData])
+  }, [applySnapshot, refreshData, resetTransientView])
 
   // Lazily populate missing icons for added system apps without blocking popup reveal.
   useEffect(() => {
@@ -1088,7 +1105,7 @@ export function OrbPluginMenuWindow() {
                             className="w-6 h-6 flex items-center justify-center shrink-0 overflow-hidden transition-[transform] duration-100 group-hover:scale-105"
                           >
                             {icon ? (
-                              <img src={icon} alt="" draggable={false} className="w-5 h-5 object-contain pointer-events-none" />
+                              <img src={icon} alt="" draggable={false} decoding="sync" className="w-5 h-5 object-contain pointer-events-none" />
                             ) : (
                               <AppWindow className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
                             )}

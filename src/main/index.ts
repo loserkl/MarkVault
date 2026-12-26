@@ -376,6 +376,7 @@ let orbClosingIntentionally = false
 let orbMenuWindow: BrowserWindow | null = null
 let orbMenuReady = false
 let orbMenuPendingShow = false
+let lastOrbMenuDataKey = ''
 let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let orbMenuResizing = false
 let orbMenuDragging = false
@@ -4460,11 +4461,15 @@ function closeOrbMenuWindow(options?: {
     }
     orbMenuWindow = null
     orbMenuReady = false
+    lastOrbMenuDataKey = ''
     if (menuWin && !menuWin.isDestroyed()) {
       menuWin.destroy()
     }
   } else if (menuWin && !menuWin.isDestroyed() && menuWin.isVisible()) {
     menuWin.hide()
+    if (!menuWin.webContents.isDestroyed()) {
+      menuWin.webContents.send('orb:menu-reset')
+    }
   }
   ensureOrbAlwaysVisible()
   if (options?.scheduleTuck !== false) {
@@ -4613,7 +4618,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
       if (orbWindow && !orbWindow.isDestroyed()) {
         ensureOrbMenuWindow()
       }
-    }, 500)
+    }, 120)
   })
   win.on('closed', () => {
     if (orbWindow === win) {
@@ -4816,6 +4821,26 @@ function runOrbMenuAction(action: OrbMenuAction): void {
   }
 }
 
+function getOrbMenuDataKey(): string {
+  const enabledPlugins = pluginStore ? pluginStore.listPlugins().filter((p) => p.enabled) : []
+  const shortcutKey = (id: GlobalShortcutId): string => {
+    const entry = globalShortcutManager?.getEntry(id)
+    return entry?.enabled && entry.accelerator ? entry.accelerator : ''
+  }
+  const pluginPart = enabledPlugins
+    .map((p) => `${p.manifest.id}:${p.pinned ? 1 : 0}:${p.manifest.shortName || p.manifest.name}:${shortcutKey(pluginShortcutId(p.manifest.id))}`)
+    .join(',')
+  const appPart = configStore
+    .getOrbExternalApps()
+    .map((a) => `${a.id}:${a.name}:${a.path}:${a.shortcut || ''}:${getCachedAppIconDataUrl(a.path) ? 1 : 0}`)
+    .join(',')
+  const orderPart = configStore.getOrbMenuOrder().join(',')
+  const corePart = `${shortcutKey('quickSearch')}|${shortcutKey('toggleWidget')}`
+  const status = getOrbStatusSnapshot()
+  const statusPart = `${status.dueCount}|${status.pendingCount}|${status.focusActive ? 1 : 0}|${status.focusPaused ? 1 : 0}|${status.size}|${status.opacity}|${status.alwaysOnTop ? 1 : 0}|${status.autoDockEdge ? 1 : 0}|${status.dockEdge}|${status.hasVault ? 1 : 0}`
+  return `${process.platform}#${pluginPart}#${appPart}#${orderPart}#${corePart}#${statusPart}`
+}
+
 function revealOrbMenuWindow(): void {
   const win = orbWindow
   const menuWin = orbMenuWindow
@@ -4825,13 +4850,27 @@ function revealOrbMenuWindow(): void {
   const display = getOrbDisplayForBounds(ob)
   const menuSize = resolveRememberedOrbMenuWindowSize(display.workArea)
   const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, prefs.size)
-  menuWin.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
+  const curB = menuWin.getBounds()
+  if (
+    curB.x !== pos.x ||
+    curB.y !== pos.y ||
+    curB.width !== menuSize.width ||
+    curB.height !== menuSize.height
+  ) {
+    menuWin.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
+  }
   orbMenuOpen = true
   orbMenuPendingShow = false
   orbMenuOpenedAt = Date.now()
-  menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
   if (process.platform === 'win32' && !menuWin.isAlwaysOnTop()) {
     menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+  }
+  const nextKey = getOrbMenuDataKey()
+  if (nextKey !== lastOrbMenuDataKey) {
+    lastOrbMenuDataKey = nextKey
+    menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
+  } else {
+    menuWin.webContents.send('orb:menu-reset')
   }
   menuWin.show()
   menuWin.focus()
@@ -4913,6 +4952,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
   menuWin.once('ready-to-show', () => {
     if (orbMenuWindow !== menuWin || menuWin.isDestroyed()) return
     orbMenuReady = true
+    lastOrbMenuDataKey = getOrbMenuDataKey()
     menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
     if (orbMenuPendingShow) {
       revealOrbMenuWindow()
@@ -4922,6 +4962,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     if (orbMenuWindow === menuWin) {
       orbMenuWindow = null
       orbMenuReady = false
+      lastOrbMenuDataKey = ''
       orbMenuPendingShow = false
       orbMenuOpen = false
       scheduleOrbTuck(600)
@@ -8746,12 +8787,14 @@ function registerIpcHandlers(): void {
   handle('orb:menu-drag-end', () => {
     stopOrbMenuDragLoop()
   })
-  handle('orb:launch-external-app', async (_e, id: unknown) => {
-    closeOrbMenuWindow({ scheduleTuck: false })
+  handle('orb:launch-external-app', (_e, id: unknown) => {
     if (typeof id !== 'string' || !id.trim()) return false
     const found = configStore.getOrbExternalApps().find((item) => item.id === id)
     if (!found) return false
-    return launchSystemApp(found.path)
+    // Fire OS launch immediately BEFORE hiding the panel so target app activation runs in parallel.
+    void launchSystemApp(found.path)
+    closeOrbMenuWindow({ scheduleTuck: false })
+    return true
   })
   const setShortcutsPausedForSender = (sender: Electron.WebContents, paused: boolean) => {
     const manager = requireGlobalShortcuts()

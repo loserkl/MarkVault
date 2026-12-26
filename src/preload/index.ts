@@ -746,6 +746,11 @@ export const api = {
     ipcRenderer.on('orb:menu-data', handler)
     return () => ipcRenderer.removeListener('orb:menu-data', handler)
   },
+  onOrbMenuReset: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('orb:menu-reset', handler)
+    return () => ipcRenderer.removeListener('orb:menu-reset', handler)
+  },
   onOrbStatusChanged: (callback: (status: FloatingOrbStatus) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, status: FloatingOrbStatus) => callback(status)
     ipcRenderer.on('orb:status-changed', handler)
