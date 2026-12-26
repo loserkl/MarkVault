@@ -6,11 +6,13 @@ import {
   decideIndependentWindowCloseAction,
   decideRepeatShortcutWindowAction,
   isPointInsideRect,
-  shouldPairStandalonePluginWithMainWindow,
-  shouldPreservePluginOnMainActivate,
-  shouldRestackPairedPluginOnMainFocus,
   type RectLike
 } from '../src/main/core/windowTogglePolicy'
+import {
+  decideIndependentRevealAction,
+  decideMainWindowRevealAction,
+  decideOrbMenuCloseAction
+} from '../src/main/core/windowIsolationCoordinator'
 
 const WINDOW_BOUNDS: RectLike = { x: 400, y: 200, width: 600, height: 500 }
 
@@ -392,220 +394,302 @@ describe('Aux/Plugin/Reminder close policy (never pop up another plugin)', () =>
   })
 })
 
-describe('Workspace-paired plugin preservation across app switches', () => {
-  it('pairs only non-transient plugins opened from a visible unminimized main workspace', () => {
+describe('Window Isolation Coordinator (strict domain independence)', () => {
+  it('hides unfocused background mainWindow and tucks buried plugins/widget before revealing orb menu over external apps on macOS', () => {
     expect(
-      shouldPairStandalonePluginWithMainWindow({
-        pluginId: 'builtin.json-workbench',
-        openedFromBackground: false,
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        appHidden: false,
-        warmStandbyPluginId: '__warm-standby__'
-      })
-    ).toBe(true)
-
-    // Background-invoked plugin must NOT pair with mainWindow
-    expect(
-      shouldPairStandalonePluginWithMainWindow({
-        pluginId: 'builtin.json-workbench',
+      decideIndependentRevealAction({
+        platform: 'darwin',
+        domain: 'orb-menu',
         openedFromBackground: true,
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
         appHidden: false,
-        warmStandbyPluginId: '__warm-standby__'
-      })
-    ).toBe(false)
-
-    // Transient Clipboard History popover must NOT pair
-    expect(
-      shouldPairStandalonePluginWithMainWindow({
-        pluginId: 'builtin.clipboard-history',
-        openedFromBackground: false,
+        externalAppForeground: true,
+        focusedWindowFullscreen: false,
         mainWindowVisible: true,
-        mainWindowMinimized: false,
-        appHidden: false,
-        warmStandbyPluginId: '__warm-standby__'
+        mainWindowFocused: false
       })
-    ).toBe(false)
+    ).toEqual({
+      captureExternalPid: true,
+      hideUnfocusedMainWindow: true,
+      tuckOtherUnpinnedPlugins: 'all',
+      parkBuriedUnpinnedWidget: true,
+      showHiddenApp: false,
+      needsSpacePlacement: true,
+      stealAppFocus: true
+    })
+  })
 
-    // Hidden / minimized / appHidden mainWindow must NOT pair
+  it('keeps visible mainWindow untouched when clicking orb while actively working inside mainWindow', () => {
     expect(
-      shouldPairStandalonePluginWithMainWindow({
-        pluginId: 'builtin.sql-workbench',
+      decideIndependentRevealAction({
+        platform: 'darwin',
+        domain: 'orb-menu',
         openedFromBackground: false,
+        appHidden: false,
+        externalAppForeground: false,
+        focusedWindowFullscreen: false,
+        mainWindowVisible: true,
+        mainWindowFocused: true
+      })
+    ).toEqual({
+      captureExternalPid: false,
+      hideUnfocusedMainWindow: false,
+      tuckOtherUnpinnedPlugins: 'buried',
+      parkBuriedUnpinnedWidget: false,
+      showHiddenApp: false,
+      needsSpacePlacement: false,
+      stealAppFocus: false
+    })
+  })
+
+  it('keeps sibling unpinned plugins visible when opening orb/plugin from an already focused plugin over Chrome, while hiding unfocused mainWindow', () => {
+    expect(
+      decideIndependentRevealAction({
+        platform: 'darwin',
+        domain: 'plugin',
+        openedFromBackground: true,
+        appHidden: false,
+        externalAppForeground: false,
+        focusedWindowFullscreen: false,
+        mainWindowVisible: true,
+        mainWindowFocused: false
+      })
+    ).toEqual({
+      captureExternalPid: false,
+      hideUnfocusedMainWindow: true,
+      tuckOtherUnpinnedPlugins: 'buried',
+      parkBuriedUnpinnedWidget: false,
+      showHiddenApp: false,
+      needsSpacePlacement: true,
+      stealAppFocus: true
+    })
+  })
+
+  it('unhides NSApp only after hiding mainWindow & tucking unrelated plugins when app is hidden, and stays a clean no-op on Windows', () => {
+    expect(
+      decideIndependentRevealAction({
+        platform: 'darwin',
+        domain: 'widget',
+        openedFromBackground: true,
+        appHidden: true,
+        externalAppForeground: true,
+        focusedWindowFullscreen: false,
+        mainWindowVisible: true,
+        mainWindowFocused: false
+      })
+    ).toEqual({
+      captureExternalPid: true,
+      hideUnfocusedMainWindow: true,
+      tuckOtherUnpinnedPlugins: 'all',
+      parkBuriedUnpinnedWidget: false,
+      showHiddenApp: true,
+      needsSpacePlacement: true,
+      stealAppFocus: true
+    })
+
+    expect(
+      decideIndependentRevealAction({
+        platform: 'win32',
+        domain: 'orb-menu',
+        openedFromBackground: true,
+        appHidden: false,
+        externalAppForeground: true,
+        focusedWindowFullscreen: false,
+        mainWindowVisible: true,
+        mainWindowFocused: false
+      })
+    ).toEqual({
+      captureExternalPid: false,
+      hideUnfocusedMainWindow: false,
+      tuckOtherUnpinnedPlugins: 'none',
+      parkBuriedUnpinnedWidget: false,
+      showHiddenApp: false,
+      needsSpacePlacement: false,
+      stealAppFocus: false
+    })
+  })
+
+  it('decouples standalone plugins from mainWindow on explicit main activation (Dock / tray / orb MarkVault)', () => {
+    expect(
+      decideMainWindowRevealAction({
+        platform: 'darwin',
+        explicitAppActivate: true,
+        appHidden: false,
         mainWindowVisible: false,
         mainWindowMinimized: false,
-        appHidden: false
+        mainWindowFocused: false
       })
-    ).toBe(false)
+    ).toEqual({
+      closeOrbMenu: true,
+      tuckUnpinnedPlugins: 'all',
+      parkTransientTrayWidget: true,
+      restorePairedPlugins: false,
+      showHiddenApp: false,
+      needsFocusBringToFront: true
+    })
+
     expect(
-      shouldPairStandalonePluginWithMainWindow({
-        pluginId: 'builtin.sql-workbench',
+      decideMainWindowRevealAction({
+        platform: 'darwin',
+        explicitAppActivate: false,
+        appHidden: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: true
+      })
+    ).toEqual({
+      closeOrbMenu: true,
+      tuckUnpinnedPlugins: 'buried',
+      parkTransientTrayWidget: false,
+      restorePairedPlugins: false,
+      showHiddenApp: false,
+      needsFocusBringToFront: false
+    })
+  })
+
+  it('handles orb menu close across Esc, blur, return-to-window, and keepForeground transitions without app.hide() while orb is visible', () => {
+    // Opened from external app, dismissed via Esc/toggle while orbWindow stays visible -> blur + reactivate external PID (never app.hide())
+    expect(
+      decideOrbMenuCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        keepForeground: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        triggeredByBlur: false,
+        mainWindowVisible: false,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: true,
+        hasOtherVisibleStandalonePlugin: false,
+        selfFocused: true,
+        hasVisibleReturnWindow: false
+      })
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: true,
+      reactivateExternalApp: true,
+      focusMainWindowFirst: false,
+      refocusReturnWindow: false
+    })
+
+    // Opened from external app, user clicked outside onto external app (blur) -> silent hide without reactivating
+    expect(
+      decideOrbMenuCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        keepForeground: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        triggeredByBlur: true,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: true,
+        hasOtherVisibleStandalonePlugin: false,
+        selfFocused: false,
+        hasVisibleReturnWindow: false
+      })
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: true,
+      hideMainWindowFirst: true,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
+      focusMainWindowFirst: false,
+      refocusReturnWindow: false
+    })
+
+    // Opened while working inside mainWindow or an active plugin, dismissed via Esc -> refocus return window directly
+    expect(
+      decideOrbMenuCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        keepForeground: false,
         openedFromBackground: false,
+        anotherAppWindowFocused: false,
+        triggeredByBlur: false,
         mainWindowVisible: true,
-        mainWindowMinimized: true,
-        appHidden: false
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: true,
+        hasOtherVisibleStandalonePlugin: true,
+        selfFocused: true,
+        hasVisibleReturnWindow: true
       })
-    ).toBe(false)
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: false,
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
+      focusMainWindowFirst: false,
+      refocusReturnWindow: true
+    })
+
+    // Clicking a plugin tile or external app -> keepForeground suppresses external bounce
+    expect(
+      decideOrbMenuCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        keepForeground: true,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        triggeredByBlur: false,
+        skipExternalActivate: true,
+        mainWindowVisible: false,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleNonBuriedOverlay: true,
+        hasOtherVisibleStandalonePlugin: false,
+        selfFocused: true,
+        hasVisibleReturnWindow: false
+      })
+    ).toEqual({
+      tuckBuriedUnpinnedPlugins: false,
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
+      focusMainWindowFirst: false,
+      refocusReturnWindow: false
+    })
   })
 
-  it('preserves paired visible plugins only while mainWindow stays visible and unminimized', () => {
-    expect(
-      shouldPreservePluginOnMainActivate({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false
-      })
-    ).toBe(true)
-
-    // Closed or minimized plugin stays gone
-    expect(
-      shouldPreservePluginOnMainActivate({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: true,
-        minimized: false
-      })
-    ).toBe(false)
-    expect(
-      shouldPreservePluginOnMainActivate({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: true
-      })
-    ).toBe(false)
-
-    // Unpaired background plugin or minimized/hidden mainWindow -> tuck as before
-    expect(
-      shouldPreservePluginOnMainActivate({
-        pairedWithMainWindow: false,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false
-      })
-    ).toBe(false)
-    expect(
-      shouldPreservePluginOnMainActivate({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: true,
-        hidden: false,
-        minimized: false
-      })
-    ).toBe(false)
-  })
-
-  it('restacks paired plugins only when returning from an external app and they sat above mainWindow', () => {
-    // Returning from external app (Cmd+Tab / clicking mainWindow) with plugin previously on top -> restack
-    expect(
-      shouldRestackPairedPluginOnMainFocus({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false,
-        buriedBehindExternalApp: true,
-        pluginLastFocusSeq: 2,
-        mainWindowLastFocusSeq: 1,
-        requireBuried: true
-      })
-    ).toBe(true)
-
-    // Clicking mainWindow while already inside MarkVault -> keep mainWindow on top
-    expect(
-      shouldRestackPairedPluginOnMainFocus({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false,
-        buriedBehindExternalApp: false,
-        pluginLastFocusSeq: 2,
-        mainWindowLastFocusSeq: 1,
-        requireBuried: true
-      })
-    ).toBe(false)
-
-    // Plugin deliberately placed behind mainWindow before leaving MarkVault -> do not pop over mainWindow
-    expect(
-      shouldRestackPairedPluginOnMainFocus({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false,
-        buriedBehindExternalApp: true,
-        pluginLastFocusSeq: 2,
-        mainWindowLastFocusSeq: 3,
-        requireBuried: false
-      })
-    ).toBe(false)
-
-    // Transient Clipboard History and unpaired background plugins are never restacked
-    expect(
-      shouldRestackPairedPluginOnMainFocus({
-        pairedWithMainWindow: true,
-        pluginId: 'builtin.clipboard-history',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false,
-        buriedBehindExternalApp: true,
-        pluginLastFocusSeq: 5,
-        mainWindowLastFocusSeq: 1,
-        requireBuried: false
-      })
-    ).toBe(false)
-    expect(
-      shouldRestackPairedPluginOnMainFocus({
-        pairedWithMainWindow: false,
-        pluginId: 'builtin.json-workbench',
-        mainWindowVisible: true,
-        mainWindowMinimized: false,
-        hidden: false,
-        minimized: false,
-        buriedBehindExternalApp: true,
-        pluginLastFocusSeq: 5,
-        mainWindowLastFocusSeq: 1,
-        requireBuried: false
-      })
-    ).toBe(false)
-  })
-
-  it('wires workspace-paired restore on activate, did-become-active, mainWindow focus, and tray reopen without breaking tuck rules', () => {
+  it('wires unified window isolation across orb menu, plugins, widget, and mainWindow in main/index.ts', () => {
     const mainSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main/index.ts'), 'utf8')
-    expect(mainSrc).toContain('shouldPairStandalonePluginWithMainWindow')
-    expect(mainSrc).toContain('shouldPreservePluginOnMainActivate')
-    expect(mainSrc).toContain('shouldRestackPairedPluginOnMainFocus')
-    expect(mainSrc).toContain("app.on('did-resign-active'")
-    expect(mainSrc).toContain("app.on('did-become-active'")
-    expect(mainSrc).toContain('applyFullscreenSpacePlacementForPairedPlugin')
-    expect(mainSrc).toContain('ensureMainWindow(true, { restorePairedPlugins: true })')
-    expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(false, undefined, true)')
-    expect(mainSrc).toContain('clearPairedStandalonePlugins()')
-    // mainWindow focus handler must capture buried paired plugins BEFORE clearing background flags
-    const focusBlock = mainSrc.match(/mainWindow\.on\('focus', \(\) => \{[\s\S]*?\n  \}\)/)
-    expect(focusBlock).toBeTruthy()
-    const collectIdx = focusBlock![0].indexOf('collectPairedPluginsToRestack({ onlyBuried: true })')
-    const clearIdx = focusBlock![0].indexOf('clearStandalonePluginBackgroundFlags()')
-    expect(collectIdx).toBeGreaterThan(-1)
-    expect(clearIdx).toBeGreaterThan(collectIdx)
-    // Tray "显示主窗口" must preserve paired plugins rather than tucking them
-    expect(mainSrc).toMatch(/label: '显示主窗口',\s*\n\s*click: \(\) => ensureMainWindow\(true, \{ restorePairedPlugins: true \}\)/)
+    expect(mainSrc).toContain('decideIndependentRevealAction')
+    expect(mainSrc).toContain('decideMainWindowRevealAction')
+    expect(mainSrc).toContain('decideOrbMenuCloseAction')
+    expect(mainSrc).toContain('beginOrbMenuTransitionGuard')
+    expect(mainSrc).toContain('isWindowTransitioning()')
+    // No legacy pairedWithMainWindow coupling left behind
+    expect(mainSrc).not.toContain('pairedWithMainWindow')
+    expect(mainSrc).not.toContain('restackPairedStandalonePlugins')
+    expect(mainSrc).not.toContain('restorePairedPlugins')
+    // revealOrbMenuWindow must run isolation plan before showing menuWin
+    const revealOrbMatch = mainSrc.match(/function revealOrbMenuWindow\(\): void \{[\s\S]*?\n\}/)
+    expect(revealOrbMatch).toBeTruthy()
+    expect(revealOrbMatch![0]).toContain("domain: 'orb-menu'")
+    expect(revealOrbMatch![0]).toContain('beginOrbMenuTransitionGuard()')
+    expect(revealOrbMatch![0]).toContain('plan.hideUnfocusedMainWindow')
+    expect(revealOrbMatch![0].indexOf('mainWindow.hide()')).toBeLessThan(
+      revealOrbMatch![0].indexOf('menuWin.show()')
+    )
+    // closeOrbMenuWindow must hand off via decideOrbMenuCloseAction & activatePidMac
+    const closeOrbMatch = mainSrc.match(/function closeOrbMenuWindow\([\s\S]*?\): void \{[\s\S]*?\n\}/)
+    expect(closeOrbMatch).toBeTruthy()
+    expect(closeOrbMatch![0]).toContain('decideOrbMenuCloseAction(')
+    expect(closeOrbMatch![0]).toContain('activatePidMac(lastExternalPidMac)')
+    // Launching plugin / external app from orb menu must pass keepForeground: true
+    expect(mainSrc).toMatch(
+      /'orb:launch-plugin'[\s\S]*?closeOrbMenuWindow\(\{ scheduleTuck: false, keepForeground: true \}\)/
+    )
+    expect(mainSrc).toMatch(
+      /'orb:launch-external-app'[\s\S]*?closeOrbMenuWindow\(\{ scheduleTuck: false, keepForeground: true, skipExternalActivate: true \}\)/
+    )
+    // Tray "显示主窗口" raises only mainWindow without auto-restacking plugins
+    expect(mainSrc).toMatch(/label: '显示主窗口',\s*\n\s*click: \(\) => ensureMainWindow\(true\)/)
   })
 })

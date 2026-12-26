@@ -647,7 +647,11 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     //    so macOS NSApp activation never drags multiple old plugins onto screen together
     const showSpaceMatch = mainSrc.match(/function showStandalonePluginWindowOnActiveSpace\([\s\S]*?\n\}/)
     expect(showSpaceMatch).toBeTruthy()
-    expect(showSpaceMatch![0]).toContain('tuckBuriedStandalonePluginWindow(other)')
+    expect(showSpaceMatch![0]).toContain('decideIndependentRevealAction(')
+    expect(showSpaceMatch![0]).toContain('tuckUnpinnedStandalonePlugins(')
+    expect(showSpaceMatch![0].indexOf('tuckUnpinnedStandalonePlugins(')).toBeLessThan(
+      showSpaceMatch![0].indexOf('app.focus({ steal: true })')
+    )
     expect(showSpaceMatch![0]).not.toContain('setAlwaysOnTop(false)')
 
     // 7. Closing one plugin NEVER force-focuses or pops up another plugin window

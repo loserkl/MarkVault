@@ -1,0 +1,163 @@
+import {
+  decideAuxWindowCloseAction,
+  type AuxWindowCloseContext,
+  type AuxWindowClosePlan
+} from './windowTogglePolicy'
+
+export type WindowDomain = 'main' | 'orb-menu' | 'plugin' | 'widget'
+
+export interface IndependentRevealContext {
+  platform: NodeJS.Platform
+  domain: Exclude<WindowDomain, 'main'>
+  openedFromBackground: boolean
+  appHidden: boolean
+  /** True when no MarkVault window currently holds focus (an external app is foreground). */
+  externalAppForeground: boolean
+  /** True when the currently focused MarkVault window is in macOS fullscreen. */
+  focusedWindowFullscreen: boolean
+  mainWindowVisible: boolean
+  mainWindowFocused: boolean
+}
+
+export interface IndependentRevealPlan {
+  /** Capture the frontmost external app PID before activating NSApp so close returns cleanly. */
+  captureExternalPid: boolean
+  /** Hide an unfocused background mainWindow BEFORE activating NSApp so macOS never raises it. */
+  hideUnfocusedMainWindow: boolean
+  /**
+   * Tuck other visible unpinned standalone plugins BEFORE activating NSApp so macOS never raises
+   * unrelated plugins together:
+   * - 'all': tuck all other unpinned standalone plugins (external app was foreground or app hidden)
+   * - 'buried': tuck only plugins already marked buriedBehindExternalApp
+   * - 'none': leave sibling plugins untouched (e.g. Windows/Linux)
+   */
+  tuckOtherUnpinnedPlugins: 'all' | 'buried' | 'none'
+  /** Park a buried unpinned desktop widget before activating NSApp so it cannot photobomb. */
+  parkBuriedUnpinnedWidget: boolean
+  /** Un-hide NSApp AFTER hiding mainWindow & tucking unrelated windows so only target appears. */
+  showHiddenApp: boolean
+  /** Temporarily place target across Spaces/fullscreen so macOS never switches Spaces. */
+  needsSpacePlacement: boolean
+  /** Call app.focus({ steal: true }) on macOS so target takes focus over external/fullscreen apps. */
+  stealAppFocus: boolean
+}
+
+/**
+ * Decides how to reveal any independent auxiliary domain (floating orb menu, standalone plugin,
+ * or desktop widget) without dragging mainWindow or unrelated plugins to the foreground.
+ */
+export function decideIndependentRevealAction(
+  ctx: IndependentRevealContext
+): IndependentRevealPlan {
+  if (ctx.platform !== 'darwin') {
+    return {
+      captureExternalPid: false,
+      hideUnfocusedMainWindow: false,
+      tuckOtherUnpinnedPlugins: 'none',
+      parkBuriedUnpinnedWidget: false,
+      showHiddenApp: false,
+      needsSpacePlacement: false,
+      stealAppFocus: false
+    }
+  }
+
+  const fromOutsideOrHidden = ctx.appHidden || ctx.openedFromBackground || ctx.externalAppForeground
+  const needsSpacePlacement = fromOutsideOrHidden || ctx.focusedWindowFullscreen
+
+  return {
+    captureExternalPid: ctx.openedFromBackground && ctx.externalAppForeground,
+    hideUnfocusedMainWindow: ctx.mainWindowVisible && !ctx.mainWindowFocused && fromOutsideOrHidden,
+    tuckOtherUnpinnedPlugins: ctx.externalAppForeground || ctx.appHidden ? 'all' : 'buried',
+    parkBuriedUnpinnedWidget:
+      ctx.domain !== 'widget' && (ctx.externalAppForeground || ctx.appHidden),
+    showHiddenApp: ctx.appHidden,
+    needsSpacePlacement,
+    stealAppFocus: needsSpacePlacement
+  }
+}
+
+export interface MainWindowRevealContext {
+  platform: NodeJS.Platform
+  /** True for Dock activate / second-instance where all unpinned independent plugins should tuck. */
+  explicitAppActivate: boolean
+  appHidden: boolean
+  mainWindowVisible: boolean
+  mainWindowMinimized: boolean
+  mainWindowFocused: boolean
+}
+
+export interface MainWindowRevealPlan {
+  closeOrbMenu: boolean
+  tuckUnpinnedPlugins: 'all' | 'buried'
+  parkTransientTrayWidget: boolean
+  /** Standalone plugins are strictly decoupled from mainWindow — never auto-restack on main activation. */
+  restorePairedPlugins: false
+  showHiddenApp: boolean
+  needsFocusBringToFront: boolean
+}
+
+/**
+ * Decides how to reveal mainWindow explicitly (Dock icon, tray, orb double-click, MarkVault tile,
+ * or shortcut) while keeping standalone plugins completely decoupled from mainWindow.
+ */
+export function decideMainWindowRevealAction(
+  ctx: MainWindowRevealContext
+): MainWindowRevealPlan {
+  const isMac = ctx.platform === 'darwin'
+  const alreadyFront =
+    ctx.mainWindowVisible &&
+    !ctx.mainWindowMinimized &&
+    ctx.mainWindowFocused &&
+    !(isMac && ctx.appHidden)
+
+  return {
+    closeOrbMenu: true,
+    tuckUnpinnedPlugins: ctx.explicitAppActivate ? 'all' : 'buried',
+    parkTransientTrayWidget: ctx.explicitAppActivate,
+    restorePairedPlugins: false,
+    showHiddenApp: isMac && ctx.appHidden,
+    needsFocusBringToFront: !alreadyFront
+  }
+}
+
+export interface OrbMenuCloseContext extends AuxWindowCloseContext {
+  /** True when immediately transitioning to another MarkVault window or newly launched app. */
+  keepForeground?: boolean
+  /** True when orb menu was opened from another visible MarkVault window that is still visible. */
+  hasVisibleReturnWindow: boolean
+}
+
+export interface OrbMenuClosePlan extends AuxWindowClosePlan {
+  /** Return focus directly to the MarkVault window that was focused before opening the orb menu. */
+  refocusReturnWindow: boolean
+}
+
+/**
+ * Decides focus handoff when closing the floating orb quick workbench menu.
+ * Guarantees dismissing via blur, Esc, or orb toggle returns cleanly to the previous app/window
+ * without ever raising background mainWindow or hiding the floating orb itself.
+ */
+export function decideOrbMenuCloseAction(ctx: OrbMenuCloseContext): OrbMenuClosePlan {
+  const noop: OrbMenuClosePlan = {
+    tuckBuriedUnpinnedPlugins: false,
+    hideMainWindowFirst: false,
+    hideAppBeforeWindowHide: false,
+    blurWindowBeforeHide: false,
+    reactivateExternalApp: false,
+    focusMainWindowFirst: false,
+    refocusReturnWindow: false
+  }
+  if (ctx.isQuitting || ctx.keepForeground || ctx.anotherAppWindowFocused) {
+    return noop
+  }
+  if (!ctx.triggeredByBlur && ctx.hasVisibleReturnWindow) {
+    return {
+      ...noop,
+      refocusReturnWindow: true
+    }
+  }
+  return {
+    ...decideAuxWindowCloseAction(ctx),
+    refocusReturnWindow: false
+  }
+}
