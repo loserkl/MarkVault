@@ -4,14 +4,15 @@
 
 **本地 Markdown 笔记 · 桌面悬浮球 · Git 同步 · 100+ 效率工具箱**
 
-macOS / Windows 原生体验 · 笔记存在自己电脑 · 零账号纯本地可用 · 4.7 MB 签名热更新
+macOS / Windows 原生体验 · 笔记存在自己电脑 · 零账号纯本地可用 · 4.9 MB 签名热更新
 
+[![Version](https://img.shields.io/badge/Release-v0.3.22-2563eb.svg)](#下载安装)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](https://github.com/loserkl/MarkVault/releases)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载安装)
 [![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkVault?style=flat&logo=github)](https://github.com/loserkl/MarkVault/stargazers)
 [![Gitee Stars](https://gitee.com/losertangxuesong/mark-vault/badge/star.svg?theme=dark)](https://gitee.com/losertangxuesong/mark-vault/stargazers)
 
-[下载安装](#下载安装) · [核心能力](#核心能力总览) · [桌面悬浮球](#桌面悬浮球--快捷工作台) · [密码文档](#密码文档ai-硬隔离--安全脱敏) · [工具清单](#100-效率工具箱) · [常见问题](#常见问题) · [技术文档](./README_TECH.md)
+**[立即下载 v0.3.22 安装包](#下载安装)** · [核心能力](#核心能力总览) · [桌面悬浮球](#桌面悬浮球--快捷工作台) · [密码文档](#密码文档ai-硬隔离--安全脱敏) · [工具清单](#100-效率工具箱) · [常见问题](#常见问题) · [技术文档](./README_TECH.md)
 
 <br>
 
@@ -25,10 +26,10 @@ macOS / Windows 原生体验 · 笔记存在自己电脑 · 零账号纯本地�
 
 | 模块 | 核心功能 |
 | --- | --- |
-| **本地笔记与写作** | 本地文件夹即仓库；写作 / 源码 / 阅读三视图；**Word / Excel / WPS / 飞书无损粘贴**；批量导入 Word / PDF / Excel；目录树拖拽排序、双链、多标签、Mermaid 流程图、KaTeX 公式、SQLite FTS5 毫秒级全文检索、整篇加锁 |
-| **Git 多端同步** | 绑定私有 Gitee / GitHub 自动同步；三路合并，双端同改**保留冲突副本不丢稿**；支持离线写作、断网秒开；内置 **Ed25519 签名热更新**（约 4.7 MB 秒级升级） |
-| **桌面悬浮球** | `32–72px` 尺寸 / `20%–100%` 透明 / 贴边半隐藏；外圈专注进度环 + 到期红点；单击展开快捷工作台，整合笔记、提醒、插件与**本机系统应用真实图标** |
-| **密码文档与安全** | 主从分栏管理服务器 / 数据库 / Wi-Fi / API Key；**底层硬隔离不被 AI 读取**；默认掩码 15s 隐藏、复制跳过剪贴板历史 30s 清空、强密码生成、一键脱敏副本 |
+| **本地笔记与写作** | 本地文件夹即仓库；写作 / 分屏 / 源码 / 阅读视图；**Word / Excel / WPS / 飞书无损粘贴**；批量导入 Word / PDF / Excel；**1:1 所见即所得流程图 & 泳道图画布**；双链、多标签、KaTeX 公式、SQLite FTS5 毫秒级全文检索、整篇加锁与自定义软件背景 |
+| **Git 多端同步** | 绑定私有 Gitee / GitHub 自动同步；三路合并，双端同改**保留冲突副本不丢稿**；支持离线写作、断网秒开；内置 **Ed25519 签名热更新**（约 4.9 MB 秒级升级，支持 Gitee / GitHub 双源） |
+| **桌面悬浮球** | `32–72px` 尺寸 / `20%–100%` 透明 / 贴边半隐藏；**主窗、浮球、插件与待办严格独立隔离零闪现**；外圈专注进度环 + 到期红点；单击展开快捷工作台，整合笔记、提醒、插件与**本机系统应用真实图标** |
+| **密码文档与安全** | 主从分栏管理网址 / 服务器 / 数据库 / API Key；**底层硬隔离不被 AI 读取**；默认掩码 15s 隐藏、复制跳过剪贴板历史 30s 清空、强密码生成、一键脱敏副本 |
 | **快捷键与工具箱** | 支持键盘 + **鼠标中键 / 侧键 1 / 侧键 2** 全局呼出（Windows 按需加载零占用）；内置 **100+ 离线效率工具**，支持自定义网页与本地 HTML 独立窗口 |
 | **提醒推送与 AI** | 自然语言设提醒（「明早 9 点开会」「每 45 分钟喝水」）、桌面悬浮待办条、**飞书 / 钉钉 / 企业微信**机器人推送；可选接入 DeepSeek / OpenAI / Claude / Ollama，支持查笔记问答、费用统计与**对话生成离线小工具** |
 
@@ -102,22 +103,27 @@ Apple 密码风格主从分栏，集中管理网址、账号、密码、2FA 密�
 
 ## 下载安装
 
-当前最新完整安装包：**`v0.3.17`**（装好后应用内可一键热更新至 **`v0.3.18`**）：
+> **最新版本：`v0.3.22`（完整跨平台安装包，支持 Gitee 国内直连 + GitHub 单文件下载）**
+>
+> 直接点击下表对应链接即可下载安装程序（**无需点击仓库右上角的「克隆/下载源码」**）。已安装旧版本的用户也可直接在应用内「设置 → 关于与更新」一键 4.9 MB 签名热更新。
 
-| 系统 | GitHub 单文件下载 | 适合谁 |
-| --- | --- | --- |
-| **Windows x64** | [安装版 setup-x64.exe](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-setup-x64.exe) · [免安装 zip](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-win-x64.zip) | 主流 Windows 电脑 |
-| **Windows arm64** | [安装版 setup-arm64.exe](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-setup-arm64.exe) · [免安装 zip](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-win-arm64.zip) | Surface Pro X 等 |
-| **macOS Apple Silicon** | [MarkVault-0.3.17-arm64.dmg](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-arm64.dmg) | M1–M4 Mac |
-| **macOS Intel** | [MarkVault-0.3.17-x64.dmg](https://github.com/loserkl/MarkVault/releases/download/v0.3.17/MarkVault-0.3.17-x64.dmg) | Intel Mac |
+| 系统平台 | 适合设备 | 国内高速：Gitee 码云直连 | 单文件直链：GitHub Releases |
+| --- | --- | --- | --- |
+| **Windows x64（安装版，推荐）** | 主流 Windows 10/11 电脑 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-x64.exe.7z.001) · [卷 2 (.002 · 28 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-x64.exe.7z.002) | [MarkVault-0.3.22-setup-x64.exe (103 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-setup-x64.exe) |
+| **Windows x64（绿色免安装）** | 解压即用 / U 盘便携 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-win-x64.zip.7z.001) · [卷 2 (.002 · 67 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-win-x64.zip.7z.002) | [MarkVault-0.3.22-win-x64.zip (142 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-win-x64.zip) |
+| **Windows ARM64** | Surface Pro X / 骁龙本 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-arm64.exe.7z.001) · [卷 2 (.002 · 23 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-arm64.exe.7z.002) | [setup-arm64.exe (98 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-setup-arm64.exe) · [win-arm64.zip (139 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-win-arm64.zip) |
+| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | **[MarkVault-0.3.22-arm64.dmg (91 MB 单文件)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-arm64.dmg)** | [MarkVault-0.3.22-arm64.dmg (91 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-arm64.dmg) |
+| **macOS Intel** | Intel 芯片 Mac | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-x64.dmg.7z.001) · [卷 2 (.002 · 27 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-x64.dmg.7z.002) | [MarkVault-0.3.22-x64.dmg (102 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-x64.dmg) |
 
-国内热更新直连 Gitee · 全部版本与校验码：[GitHub Releases](https://github.com/loserkl/MarkVault/releases) · [Gitee Releases](https://gitee.com/losertangxuesong/mark-vault/releases)
+> **Gitee 分卷使用说明**：由于 Gitee 限制单个附件不超过 100 MB，超过 100 MB 的安装包已无损切分为 `.7z.001` 与 `.7z.002` 两卷。将两卷下载到**同一个文件夹**，右键 `.001` 解压即可还原原始安装包（支持 7-Zip / Bandizip / WinRAR / 360压缩 / macOS The Unarchiver 或 Keka）。**macOS M1–M4 为单文件直下，无需解压分卷。**
+
+指定版本与全部历史发行版 / SHA-256 校验码：[Gitee 发行版列表](https://gitee.com/losertangxuesong/mark-vault/releases) · [GitHub Releases](https://github.com/loserkl/MarkVault/releases)
 
 <details>
 <summary><b>首次打开提示安全拦截？</b></summary>
 
-- **Windows**：点「更多信息」→「仍要运行」。
-- **macOS**：终端执行一次 `xattr -cr /Applications/MarkVault.app`。
+- **Windows**：SmartScreen 提示时点「更多信息」→「仍要运行」。
+- **macOS**：若提示已损坏或无法验证开发者，在终端执行一次 `xattr -cr /Applications/MarkVault.app` 即可正常打开。
 
 </details>
 
