@@ -1703,219 +1703,918 @@ export function cloneFlowGraph(graph: FlowGraph): FlowGraph {
 const LAYOUT_GRID = 16
 const snapToGrid = (n: number) => Math.round(n / LAYOUT_GRID) * LAYOUT_GRID
 
+export interface FlowNodeSizeMap {
+  readonly [nodeId: string]: { w: number; h: number }
+}
+
+function estimateLayoutNodeSize(
+  node: FlowNode,
+  positions?: Readonly<Record<string, FlowNodePosition>>,
+  measuredSizes?: FlowNodeSizeMap
+): { w: number; h: number } {
+  const m = measuredSizes?.[node.id]
+  if (m && Number.isFinite(m.w) && Number.isFinite(m.h) && m.w >= 48 && m.h >= 28) {
+    return { w: Math.round(m.w), h: Math.round(m.h) }
+  }
+  const saved = positions?.[node.id]
+  const def = getFlowShapeDefaultDimensions(getFlowVisualShapeKey(node))
+  if (saved?.w && saved?.h) {
+    return { w: Math.round(saved.w), h: Math.round(saved.h) }
+  }
+  const lines = (node.label || '').split('\n')
+  const longestChars = lines.reduce((acc, line) => {
+    let units = 0
+    for (const ch of line) units += ch.charCodeAt(0) > 127 ? 1.85 : 1
+    return Math.max(acc, units)
+  }, 0)
+  const estW = Math.max(def.w, Math.min(300, Math.round(longestChars * 7.5 + 48)))
+  const estH = Math.max(def.h, Math.round(lines.length * 20 + 28))
+  return {
+    w: saved?.w ? Math.round(saved.w) : estW,
+    h: saved?.h ? Math.round(saved.h) : estH
+  }
+}
+
+interface DagRankResult {
+  rank: Map<string, number>
+  layers: Map<number, FlowNode[]>
+  maxRank: number
+  dagOut: Map<string, string[]>
+  dagIn: Map<string, string[]>
+}
+
 /**
- * Deterministic, zero-dependency layered auto-layout for FlowGraph.
- * Handles branching, merges, cycles (e.g. approval retry loops), subgraphs, and all 4 directions.
+ * Cycle-safe longest-path layering + 4-pass Sugiyama barycenter crossing minimization.
+ * Uses existing visual cross-axis order as a gentle tie-breaker so "一键整理" keeps
+ * user-intended branch order (e.g. "通过" above "退回") while untangling spaghetti wires.
  */
-export function computeAutoFlowLayout(graph: FlowGraph): Record<string, FlowNodePosition> {
-  const result: Record<string, FlowNodePosition> = {}
-  if (graph.nodes.length === 0 && (graph.subgraphs?.length ?? 0) === 0) return result
-
-  const nodeIds = new Set(graph.nodes.map((n) => n.id))
-  const outgoing = new Map<string, string[]>()
-  const inDegree = new Map<string, number>()
-  for (const n of graph.nodes) {
-    outgoing.set(n.id, [])
-    inDegree.set(n.id, 0)
+function computeDagRanksAndOrder(
+  nodes: readonly FlowNode[],
+  edges: readonly FlowEdge[],
+  positions: Readonly<Record<string, FlowNodePosition>> | undefined,
+  horizontal: boolean
+): DagRankResult {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]))
+  const orderIdx = new Map(nodes.map((n, i) => [n.id, i]))
+  const rawOut = new Map<string, string[]>()
+  const rawIn = new Map<string, number>()
+  for (const n of nodes) {
+    rawOut.set(n.id, [])
+    rawIn.set(n.id, 0)
   }
-  for (const e of graph.edges) {
-    if (!nodeIds.has(e.from) || !nodeIds.has(e.to) || e.from === e.to) continue
-    outgoing.get(e.from)!.push(e.to)
-    inDegree.set(e.to, (inDegree.get(e.to) ?? 0) + 1)
+  for (const e of edges) {
+    if (!nodeMap.has(e.from) || !nodeMap.has(e.to) || e.from === e.to) continue
+    rawOut.get(e.from)!.push(e.to)
+    rawIn.set(e.to, (rawIn.get(e.to) ?? 0) + 1)
   }
 
-  // Compute DAG ranks using BFS starting from roots (and unvisited cycle entry nodes)
-  const rank = new Map<string, number>()
+  // 1) DFS back-edge detection (start from roots first so cycles always break at the true retry edge)
   const visited = new Set<string>()
+  const onStack = new Set<string>()
+  const backEdges = new Set<string>()
+  const dfsVisit = (u: string) => {
+    visited.add(u)
+    onStack.add(u)
+    for (const v of rawOut.get(u) ?? []) {
+      if (onStack.has(v)) {
+        backEdges.add(`${u}->${v}`)
+      } else if (!visited.has(v)) {
+        dfsVisit(v)
+      }
+    }
+    onStack.delete(u)
+  }
+  const rootsFirst = [...nodes].sort((a, b) => {
+    const da = rawIn.get(a.id) ?? 0
+    const db = rawIn.get(b.id) ?? 0
+    if ((da === 0) !== (db === 0)) return da === 0 ? -1 : 1
+    return (orderIdx.get(a.id) ?? 0) - (orderIdx.get(b.id) ?? 0)
+  })
+  for (const n of rootsFirst) {
+    if (!visited.has(n.id)) dfsVisit(n.id)
+  }
+
+  // 2) Build acyclic forward graph & assign longest-path ranks via Kahn topological sort
+  const dagOut = new Map<string, string[]>()
+  const dagIn = new Map<string, string[]>()
+  const inDeg = new Map<string, number>()
+  for (const n of nodes) {
+    dagOut.set(n.id, [])
+    dagIn.set(n.id, [])
+    inDeg.set(n.id, 0)
+  }
+  const seenEdge = new Set<string>()
+  for (const e of edges) {
+    if (!nodeMap.has(e.from) || !nodeMap.has(e.to) || e.from === e.to) continue
+    const key = `${e.from}->${e.to}`
+    if (backEdges.has(key) || seenEdge.has(key)) continue
+    seenEdge.add(key)
+    dagOut.get(e.from)!.push(e.to)
+    dagIn.get(e.to)!.push(e.from)
+    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1)
+  }
+
+  const rank = new Map<string, number>()
   const queue: string[] = []
-  for (const n of graph.nodes) {
-    if ((inDegree.get(n.id) ?? 0) === 0) {
+  for (const n of nodes) {
+    if ((inDeg.get(n.id) ?? 0) === 0) {
       rank.set(n.id, 0)
-      visited.add(n.id)
       queue.push(n.id)
     }
   }
-  const drainQueue = () => {
-    while (queue.length > 0) {
-      const cur = queue.shift()!
-      const curRank = rank.get(cur) ?? 0
-      for (const nxt of outgoing.get(cur) ?? []) {
-        if (!visited.has(nxt)) {
-          visited.add(nxt)
-          rank.set(nxt, curRank + 1)
-          queue.push(nxt)
-        } else {
-          // Relax non-back-edges gently (bounded to avoid infinite cycle loops)
-          const existing = rank.get(nxt) ?? 0
-          if (curRank + 1 > existing && curRank + 1 < graph.nodes.length) {
-            // Only push forward if nxt does not reach cur (avoid cycle drift)
-            const nxtTargets = outgoing.get(nxt) ?? []
-            if (!nxtTargets.includes(cur)) {
-              rank.set(nxt, curRank + 1)
-            }
-          }
+  while (queue.length > 0) {
+    const u = queue.shift()!
+    const ur = rank.get(u) ?? 0
+    for (const v of dagOut.get(u) ?? []) {
+      const nextR = Math.max(rank.get(v) ?? 0, ur + 1)
+      rank.set(v, nextR)
+      const rem = (inDeg.get(v) ?? 1) - 1
+      inDeg.set(v, rem)
+      if (rem === 0) queue.push(v)
+    }
+  }
+  for (const n of nodes) {
+    if (!rank.has(n.id)) rank.set(n.id, 0)
+  }
+
+  // Pull pure source roots closer to their earliest child so secondary inputs stay adjacent to merges
+  for (const n of nodes) {
+    if ((dagIn.get(n.id)?.length ?? 0) === 0) {
+      const children = dagOut.get(n.id) ?? []
+      if (children.length > 0) {
+        const minChildRank = Math.min(...children.map((c) => rank.get(c) ?? 1))
+        if (minChildRank > 1) {
+          rank.set(n.id, minChildRank - 1)
         }
       }
     }
   }
-  drainQueue()
-  for (const n of graph.nodes) {
-    if (!visited.has(n.id)) {
-      rank.set(n.id, 0)
-      visited.add(n.id)
-      queue.push(n.id)
-      drainQueue()
-    }
-  }
 
-  // Group nodes by rank, clustering same-subgraph nodes together for visual clarity
-  const layers = new Map<number, FlowNode[]>()
+  // Normalize min rank back to 0
+  let minRank = Infinity
   let maxRank = 0
-  for (const n of graph.nodes) {
-    const r = rank.get(n.id) ?? 0
+  for (const r of rank.values()) {
+    if (r < minRank) minRank = r
+  }
+  if (!Number.isFinite(minRank)) minRank = 0
+  const layers = new Map<number, FlowNode[]>()
+  for (const n of nodes) {
+    const r = (rank.get(n.id) ?? 0) - minRank
+    rank.set(n.id, r)
     if (r > maxRank) maxRank = r
     const bucket = layers.get(r) ?? []
     bucket.push(n)
     layers.set(r, bucket)
   }
+
+  // Initial intra-layer order: preserve existing cross-axis order when available
+  const priorCross = (n: FlowNode) => {
+    const p = positions?.[n.id]
+    if (!p) return Number.POSITIVE_INFINITY
+    return horizontal ? p.y : p.x
+  }
   for (const bucket of layers.values()) {
     bucket.sort((a, b) => {
-      const sgA = a.subgraphId ?? ''
-      const sgB = b.subgraphId ?? ''
-      if (sgA !== sgB) return sgA.localeCompare(sgB)
-      return 0
+      const ca = priorCross(a)
+      const cb = priorCross(b)
+      if (Number.isFinite(ca) && Number.isFinite(cb) && Math.abs(ca - cb) > 6) {
+        return ca - cb
+      }
+      return (orderIdx.get(a.id) ?? 0) - (orderIdx.get(b.id) ?? 0)
     })
+  }
+
+  // 3) 4-pass Sugiyama Barycenter crossing minimization
+  const slotOf = new Map<string, number>()
+  const refreshSlots = () => {
+    for (let r = 0; r <= maxRank; r++) {
+      const bucket = layers.get(r) ?? []
+      bucket.forEach((n, i) => slotOf.set(n.id, i))
+    }
+  }
+  refreshSlots()
+
+  for (let pass = 0; pass < 4; pass++) {
+    const forward = pass % 2 === 0
+    const start = forward ? 1 : maxRank - 1
+    const end = forward ? maxRank : 0
+    const step = forward ? 1 : -1
+    for (let r = start; forward ? r <= end : r >= end; r += step) {
+      const bucket = layers.get(r)
+      if (!bucket || bucket.length <= 1) continue
+      const scored = bucket.map((n, curIdx) => {
+        const neighbors = forward ? dagIn.get(n.id) ?? [] : dagOut.get(n.id) ?? []
+        const neighborSlots = neighbors
+          .map((id) => slotOf.get(id))
+          .filter((v): v is number => v !== undefined)
+        const bary =
+          neighborSlots.length > 0
+            ? neighborSlots.reduce((s, v) => s + v, 0) / neighborSlots.length
+            : curIdx
+        return { node: n, bary, curIdx }
+      })
+      scored.sort((a, b) => {
+        if (Math.abs(a.bary - b.bary) > 0.001) return a.bary - b.bary
+        return a.curIdx - b.curIdx
+      })
+      layers.set(
+        r,
+        scored.map((item) => item.node)
+      )
+      refreshSlots()
+    }
+  }
+
+  return { rank, layers, maxRank, dagOut, dagIn }
+}
+
+/**
+ * Resolves overlap along a 1D cross-axis while keeping nodes close to their desired parent/child
+ * centers and strictly preserving their barycenter ordering.
+ */
+function resolveCrossCollisions(
+  items: Array<{ id: string; size: number; desiredCenter: number }>,
+  crossGap: number
+): Map<string, number> {
+  const out = new Map<string, number>()
+  if (items.length === 0) return out
+  const centers = items.map((it) => it.desiredCenter)
+  // Forward push to guarantee minimum clearance
+  for (let i = 1; i < items.length; i++) {
+    const minCenter = centers[i - 1] + (items[i - 1].size + items[i].size) / 2 + crossGap
+    if (centers[i] < minCenter) centers[i] = minCenter
+  }
+  // Gently re-center the shifted group around the mean of desired centers so branches stay symmetric
+  const desiredMean = items.reduce((s, it) => s + it.desiredCenter, 0) / items.length
+  const actualMean = centers.reduce((s, c) => s + c, 0) / items.length
+  const shift = desiredMean - actualMean
+  for (let i = 0; i < items.length; i++) {
+    out.set(items[i].id, centers[i] + shift)
+  }
+  return out
+}
+
+/** Lays out a single connected component (or node subset) with variable node sizes & centered alignment. */
+function layoutFlowSubset(
+  nodes: readonly FlowNode[],
+  edges: readonly FlowEdge[],
+  direction: FlowDirection,
+  sizes: ReadonlyMap<string, { w: number; h: number }>,
+  positions: Readonly<Record<string, FlowNodePosition>> | undefined
+): { coords: Record<string, FlowNodePosition>; width: number; height: number } {
+  const coords: Record<string, FlowNodePosition> = {}
+  if (nodes.length === 0) return { coords, width: 0, height: 0 }
+
+  const horizontal = direction === 'LR' || direction === 'RL'
+  const reversed = direction === 'RL' || direction === 'BT'
+  const { rank, layers, maxRank, dagOut, dagIn } = computeDagRanksAndOrder(
+    nodes,
+    edges,
+    positions,
+    horizontal
+  )
+
+  // Check whether any edge crossing between adjacent ranks carries a text label (needs slightly wider gutter)
+  const labeledBetween = new Set<number>()
+  for (const e of edges) {
+    if (!e.label || !e.label.trim()) continue
+    const rf = rank.get(e.from)
+    const rt = rank.get(e.to)
+    if (rf === undefined || rt === undefined || rf === rt) continue
+    const lo = Math.min(rf, rt)
+    const hi = Math.max(rf, rt)
+    for (let r = lo; r < hi; r++) labeledBetween.add(r)
+  }
+
+  const orderedRanks: number[] = []
+  for (let i = 0; i <= maxRank; i++) {
+    orderedRanks.push(reversed ? maxRank - i : i)
+  }
+
+  // Exact per-layer main-axis span using real node widths/heights
+  const layerMainSpan = new Map<number, number>()
+  for (let r = 0; r <= maxRank; r++) {
+    const bucket = layers.get(r) ?? []
+    let maxSpan = horizontal ? 156 : 56
+    for (const n of bucket) {
+      const sz = sizes.get(n.id) ?? { w: 168, h: 52 }
+      maxSpan = Math.max(maxSpan, horizontal ? sz.w : sz.h)
+    }
+    layerMainSpan.set(r, maxSpan)
+  }
+
+  const layerMainStart = new Map<number, number>()
+  let mainCursor = 0
+  for (let i = 0; i < orderedRanks.length; i++) {
+    const r = orderedRanks[i]
+    layerMainStart.set(r, mainCursor)
+    const span = layerMainSpan.get(r) ?? (horizontal ? 168 : 64)
+    const nextRank = orderedRanks[i + 1]
+    const pairKey = nextRank !== undefined ? Math.min(r, nextRank) : -1
+    const hasLabel = pairKey >= 0 && labeledBetween.has(pairKey)
+    const gap = horizontal ? (hasLabel ? 92 : 68) : hasLabel ? 76 : 56
+    mainCursor += span + (i < orderedRanks.length - 1 ? gap : 0)
+  }
+
+  // Cross-axis placement: initialize each layer evenly, then run 2 parent/child centering sweeps
+  const crossGap = horizontal ? 44 : 52
+  const crossCenter = new Map<string, number>()
+
+  for (let r = 0; r <= maxRank; r++) {
+    const bucket = layers.get(r) ?? []
+    let cursor = 0
+    const raw: Array<{ id: string; center: number }> = []
+    for (const n of bucket) {
+      const sz = sizes.get(n.id) ?? { w: 168, h: 52 }
+      const dim = horizontal ? sz.h : sz.w
+      raw.push({ id: n.id, center: cursor + dim / 2 })
+      cursor += dim + crossGap
+    }
+    const total = Math.max(0, cursor - crossGap)
+    for (const item of raw) {
+      crossCenter.set(item.id, item.center - total / 2)
+    }
+  }
+
+  // Two centering passes: align children to parents' midpoint, then center parents over children
+  for (let sweep = 0; sweep < 2; sweep++) {
+    for (let r = 1; r <= maxRank; r++) {
+      const bucket = layers.get(r) ?? []
+      if (bucket.length === 0) continue
+      const items = bucket.map((n) => {
+        const sz = sizes.get(n.id) ?? { w: 168, h: 52 }
+        const dim = horizontal ? sz.h : sz.w
+        const parents = (dagIn.get(n.id) ?? []).filter((p) => crossCenter.has(p))
+        const desired =
+          parents.length > 0
+            ? parents.reduce((s, p) => s + crossCenter.get(p)!, 0) / parents.length
+            : crossCenter.get(n.id) ?? 0
+        return { id: n.id, size: dim, desiredCenter: desired }
+      })
+      const placed = resolveCrossCollisions(items, crossGap)
+      for (const [id, c] of placed.entries()) crossCenter.set(id, c)
+    }
+    for (let r = maxRank - 1; r >= 0; r--) {
+      const bucket = layers.get(r) ?? []
+      if (bucket.length === 0) continue
+      const items = bucket.map((n) => {
+        const sz = sizes.get(n.id) ?? { w: 168, h: 52 }
+        const dim = horizontal ? sz.h : sz.w
+        const children = (dagOut.get(n.id) ?? []).filter((c) => crossCenter.has(c))
+        const desired =
+          children.length > 0
+            ? children.reduce((s, c) => s + crossCenter.get(c)!, 0) / children.length
+            : crossCenter.get(n.id) ?? 0
+        return { id: n.id, size: dim, desiredCenter: desired }
+      })
+      const placed = resolveCrossCollisions(items, crossGap)
+      for (const [id, c] of placed.entries()) crossCenter.set(id, c)
+    }
+  }
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const n of nodes) {
+    const r = rank.get(n.id) ?? 0
+    const sz = sizes.get(n.id) ?? { w: 168, h: 52 }
+    const mStart = layerMainStart.get(r) ?? 0
+    const mSpan = layerMainSpan.get(r) ?? (horizontal ? sz.w : sz.h)
+    const cMid = crossCenter.get(n.id) ?? 0
+    const x = horizontal ? mStart + (mSpan - sz.w) / 2 : cMid - sz.w / 2
+    const y = horizontal ? cMid - sz.h / 2 : mStart + (mSpan - sz.h) / 2
+    coords[n.id] = { x, y }
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x + sz.w)
+    maxY = Math.max(maxY, y + sz.h)
+  }
+
+  // Normalize subset origin to (0, 0) while keeping exact 1px centerlines (never 16px-quantizing opposite edges into Z-kinks!)
+  const originX0 = Math.round(minX)
+  const originY0 = Math.round(minY)
+  for (const n of nodes) {
+    coords[n.id] = {
+      x: Math.round(coords[n.id].x - originX0),
+      y: Math.round(coords[n.id].y - originY0)
+    }
+  }
+  return {
+    coords,
+    width: Math.max(0, Math.round(maxX - originX0)),
+    height: Math.max(0, Math.round(maxY - originY0))
+  }
+}
+
+/** Splits a node list into weakly connected components while preserving relative declaration/visual order. */
+function splitWeakComponents(
+  nodes: readonly FlowNode[],
+  edges: readonly FlowEdge[],
+  positions: Readonly<Record<string, FlowNodePosition>> | undefined
+): FlowNode[][] {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]))
+  const adj = new Map<string, string[]>()
+  for (const n of nodes) adj.set(n.id, [])
+  for (const e of edges) {
+    if (!nodeMap.has(e.from) || !nodeMap.has(e.to) || e.from === e.to) continue
+    adj.get(e.from)!.push(e.to)
+    adj.get(e.to)!.push(e.from)
+  }
+  const visited = new Set<string>()
+  const comps: FlowNode[][] = []
+  for (const n of nodes) {
+    if (visited.has(n.id)) continue
+    const comp: FlowNode[] = []
+    const q = [n.id]
+    visited.add(n.id)
+    while (q.length > 0) {
+      const cur = q.shift()!
+      comp.push(nodeMap.get(cur)!)
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt)
+          q.push(nxt)
+        }
+      }
+    }
+    comps.push(comp)
+  }
+  if (comps.length > 1 && positions) {
+    const score = (c: FlowNode[]) => {
+      let best = Number.POSITIVE_INFINITY
+      for (const n of c) {
+        const p = positions[n.id]
+        if (p) best = Math.min(best, p.y + p.x * 0.25)
+      }
+      return best
+    }
+    comps.sort((a, b) => score(a) - score(b))
+  }
+  return comps
+}
+
+/**
+ * Intelligently tidies members inside a single swimlane while respecting its orientation,
+ * internal dividers/section titles, actual node sizes, and branch topology.
+ */
+export function computeSingleSwimlaneLayout(
+  graph: FlowGraph,
+  sgId: string,
+  measuredSizes?: FlowNodeSizeMap,
+  minBodySpan = 0
+): Record<string, FlowNodePosition> {
+  const result: Record<string, FlowNodePosition> = {}
+  const sg = (graph.subgraphs ?? []).find((s) => s.id === sgId)
+  if (!sg) return result
+  const members = graph.nodes.filter((n) => n.subgraphId === sgId)
+  const positions = graph.positions ?? {}
+  const prevLane =
+    positions[sgId] && positions[sgId].w && positions[sgId].h
+      ? positions[sgId]
+      : computeSubgraphEnclosingBounds(sg, graph.nodes, positions)
+  const isHoriz = sg.laneOrientation === 'horizontal'
+  const headerMain = isHoriz ? 44 : 40
+  const padMain = 28
+  const padCross = 28
+  if (members.length === 0) {
+    result[sgId] = { ...prevLane }
+    return result
+  }
+
+  const memberIds = new Set(members.map((m) => m.id))
+  const memberEdges = graph.edges.filter((e) => memberIds.has(e.from) && memberIds.has(e.to))
+  const sizes = new Map<string, { w: number; h: number }>()
+  for (const m of members) {
+    sizes.set(m.id, estimateLayoutNodeSize(m, positions, measuredSizes))
+  }
+
+  const divs = normalizeLaneDividers(sg.dividers)
+  const laneDir: FlowDirection = isHoriz ? 'LR' : 'TD'
+  const hasSecTitles = Boolean(sg.sectionTitles && sg.sectionTitles.some((t) => Boolean(t?.trim())))
+  const titleOffset = hasSecTitles ? 24 : 0
+
+  if (divs.length > 0) {
+    // Compartment-aware layout: keep nodes cleanly inside their phase compartments without overlapping dividers
+    const stops = [0, ...divs, 1]
+    const secCount = stops.length - 1
+    const prevBodyOrigin = isHoriz ? prevLane.x + headerMain : prevLane.y + headerMain
+    const prevBodySpan = Math.max(1, (isHoriz ? prevLane.w ?? 560 : prevLane.h ?? 360) - headerMain)
+    const { rank, maxRank } = computeDagRanksAndOrder(members, memberEdges, positions, isHoriz)
+    const buckets: FlowNode[][] = Array.from({ length: secCount }, () => [])
+
+    for (const m of members) {
+      const mp = positions[m.id]
+      const sz = sizes.get(m.id)!
+      let secIdx = -1
+      if (mp) {
+        const center = isHoriz ? mp.x + sz.w / 2 : mp.y + sz.h / 2
+        const rel = (center - prevBodyOrigin) / prevBodySpan
+        if (rel >= -0.05 && rel <= 1.05) {
+          for (let i = 0; i < secCount; i++) {
+            if (rel <= stops[i + 1] || i === secCount - 1) {
+              secIdx = i
+              break
+            }
+          }
+        }
+      }
+      if (secIdx < 0) {
+        const r = rank.get(m.id) ?? 0
+        secIdx = Math.min(secCount - 1, Math.floor((r / Math.max(1, maxRank + 1)) * secCount))
+      }
+      buckets[secIdx].push(m)
+    }
+
+    const secLayouts = buckets.map((bNodes) => {
+      const bIds = new Set(bNodes.map((n) => n.id))
+      const bEdges = memberEdges.filter((e) => bIds.has(e.from) && bIds.has(e.to))
+      return layoutFlowSubset(bNodes, bEdges, laneDir, sizes, positions)
+    })
+
+    // Ensure total body span fits every compartment's width/height comfortably without colliding with dividers
+    let requiredBodySpan = prevBodySpan
+    let maxCrossSpan = isHoriz ? 120 : 200
+    for (let i = 0; i < secCount; i++) {
+      const frac = Math.max(0.06, stops[i + 1] - stops[i])
+      const lay = secLayouts[i]
+      const neededMain = isHoriz
+        ? lay.width + padMain * 2
+        : lay.height + padMain * 2 + titleOffset
+      const neededCross = isHoriz ? lay.height + titleOffset : lay.width
+      if (buckets[i].length > 0) {
+        requiredBodySpan = Math.max(requiredBodySpan, neededMain / frac)
+        maxCrossSpan = Math.max(maxCrossSpan, neededCross)
+      }
+    }
+    const finalBodySpan = snapToGrid(Math.max(isHoriz ? 440 : 320, minBodySpan, requiredBodySpan))
+    const finalCross = snapToGrid(Math.max(isHoriz ? 164 : 260, maxCrossSpan + padCross * 2))
+
+    for (let i = 0; i < secCount; i++) {
+      const bNodes = buckets[i]
+      if (bNodes.length === 0) continue
+      const lay = secLayouts[i]
+      const segStart = stops[i] * finalBodySpan
+      const segSpan = (stops[i + 1] - stops[i]) * finalBodySpan
+      for (const n of bNodes) {
+        const c = lay.coords[n.id]
+        const prev = positions[n.id]
+        if (isHoriz) {
+          const offsetX = Math.max(padMain, (segSpan - lay.width) / 2)
+          const availH = finalCross - padCross * 2 - titleOffset
+          const offsetY = padCross + titleOffset + Math.max(0, (availH - lay.height) / 2)
+          result[n.id] = {
+            x: Math.round(prevLane.x + headerMain + segStart + offsetX + c.x),
+            y: Math.round(prevLane.y + offsetY + c.y),
+            ...(prev?.w !== undefined ? { w: prev.w } : {}),
+            ...(prev?.h !== undefined ? { h: prev.h } : {})
+          }
+        } else {
+          const availH = segSpan - titleOffset
+          const offsetY = titleOffset + Math.max(padMain, (availH - lay.height) / 2)
+          const availW = finalCross - padCross * 2
+          const offsetX = padCross + Math.max(0, (availW - lay.width) / 2)
+          result[n.id] = {
+            x: Math.round(prevLane.x + offsetX + c.x),
+            y: Math.round(prevLane.y + headerMain + segStart + offsetY + c.y),
+            ...(prev?.w !== undefined ? { w: prev.w } : {}),
+            ...(prev?.h !== undefined ? { h: prev.h } : {})
+          }
+        }
+      }
+    }
+
+    result[sgId] = isHoriz
+      ? { x: prevLane.x, y: prevLane.y, w: snapToGrid(headerMain + finalBodySpan), h: finalCross }
+      : { x: prevLane.x, y: prevLane.y, w: finalCross, h: snapToGrid(headerMain + finalBodySpan) }
+    return result
+  }
+
+  // Standard (undivided) swimlane: run Sugiyama layout inside the lane cleanly
+  const sub = layoutFlowSubset(members, memberEdges, laneDir, sizes, positions)
+  const originInnerX = prevLane.x + (isHoriz ? headerMain + padMain : padCross)
+  const originInnerY = prevLane.y + (isHoriz ? padCross : headerMain + padMain)
+  for (const m of members) {
+    const c = sub.coords[m.id]
+    const prev = positions[m.id]
+    result[m.id] = {
+      x: Math.round(originInnerX + c.x),
+      y: Math.round(originInnerY + c.y),
+      ...(prev?.w !== undefined ? { w: prev.w } : {}),
+      ...(prev?.h !== undefined ? { h: prev.h } : {})
+    }
+  }
+  result[sgId] = isHoriz
+    ? {
+        x: prevLane.x,
+        y: prevLane.y,
+        w: snapToGrid(Math.max(360, headerMain + padMain * 2 + sub.width)),
+        h: snapToGrid(Math.max(156, padCross * 2 + sub.height))
+      }
+    : {
+        x: prevLane.x,
+        y: prevLane.y,
+        w: snapToGrid(Math.max(240, padCross * 2 + sub.width)),
+        h: snapToGrid(Math.max(280, headerMain + padMain * 2 + sub.height))
+      }
+  return result
+}
+
+/**
+ * Deterministic, zero-dependency Sugiyama-grade layered auto-layout for FlowGraph.
+ * Handles branching, merges, cycles (approval retry loops), variable node sizes,
+ * disconnected components, swimlanes with internal dividers, and all 4 directions.
+ */
+export function computeAutoFlowLayout(
+  graph: FlowGraph,
+  measuredSizes?: FlowNodeSizeMap
+): Record<string, FlowNodePosition> {
+  const result: Record<string, FlowNodePosition> = {}
+  if (graph.nodes.length === 0 && (graph.subgraphs?.length ?? 0) === 0) return result
+
+  const sizes = new Map<string, { w: number; h: number }>()
+  for (const n of graph.nodes) {
+    sizes.set(n.id, estimateLayoutNodeSize(n, graph.positions, measuredSizes))
   }
 
   const horizontal = graph.direction === 'LR' || graph.direction === 'RL'
   const reversed = graph.direction === 'RL' || graph.direction === 'BT'
-  const colGap = horizontal ? 256 : 224
-  const rowGap = horizontal ? 112 : 128
   const originX = 64
   const originY = 64
-
   const subgraphs = graph.subgraphs ?? []
+
   if (subgraphs.length > 0) {
-    // Swimlane-aware layered layout: allocate clean non-overlapping bands per subgraph and compute enclosing lane bounds.
+    // Swimlane-aware global Sugiyama layout: cross-lane stages align on the exact same axis,
+    // compartment dividers keep clean clearance, and ungrouped nodes sit neatly beside the lane matrix.
     const sgIds = new Set(subgraphs.map((s) => s.id))
     const ungrouped = graph.nodes.filter((n) => !n.subgraphId || !sgIds.has(n.subgraphId))
-    const groups: Array<{ sg?: FlowSubgraph; members: FlowNode[] }> = [
-      ...(ungrouped.length > 0 ? [{ members: ungrouped }] : []),
-      ...subgraphs.map((sg) => ({
-        sg,
-        members: graph.nodes.filter((n) => n.subgraphId === sg.id)
-      }))
-    ]
-    const anyHorizontalLane = subgraphs.some((s) => s.laneOrientation === 'horizontal')
-    const anyVerticalLane = subgraphs.some((s) => s.laneOrientation === 'vertical')
-    const horizontalBands = anyHorizontalLane
-      ? true
-      : anyVerticalLane
-        ? false
-        : horizontal
+    const horizCount = subgraphs.filter((s) => s.laneOrientation === 'horizontal').length
+    const vertCount = subgraphs.filter((s) => s.laneOrientation === 'vertical').length
+    const horizontalBands =
+      horizCount > vertCount ? true : vertCount > horizCount ? false : horizontal
+
+    const { rank, maxRank } = computeDagRanksAndOrder(
+      graph.nodes,
+      graph.edges,
+      graph.positions,
+      horizontalBands
+    )
+
+    // Compute exact per-rank main-axis column/row spans across all grouped nodes
+    const groupedNodes = graph.nodes.filter((n) => n.subgraphId && sgIds.has(n.subgraphId))
+    const stageMainSpan = new Map<number, number>()
+    for (let r = 0; r <= maxRank; r++) {
+      let maxDim = horizontalBands ? 160 : 60
+      for (const n of groupedNodes) {
+        if ((rank.get(n.id) ?? 0) !== r) continue
+        const sz = sizes.get(n.id) ?? { w: 168, h: 52 }
+        maxDim = Math.max(maxDim, horizontalBands ? sz.w : sz.h)
+      }
+      stageMainSpan.set(r, maxDim)
+    }
+
+    const labeledBetween = new Set<number>()
+    for (const e of graph.edges) {
+      if (!e.label || !e.label.trim()) continue
+      const rf = rank.get(e.from)
+      const rt = rank.get(e.to)
+      if (rf === undefined || rt === undefined || rf === rt) continue
+      for (let r = Math.min(rf, rt); r < Math.max(rf, rt); r++) labeledBetween.add(r)
+    }
+
+    const orderedRanks: number[] = []
+    for (let i = 0; i <= maxRank; i++) orderedRanks.push(reversed ? maxRank - i : i)
+
+    const stageStart = new Map<number, number>()
+    let stageCursor = 0
+    for (let i = 0; i < orderedRanks.length; i++) {
+      const r = orderedRanks[i]
+      stageStart.set(r, stageCursor)
+      const span = stageMainSpan.get(r) ?? (horizontalBands ? 168 : 64)
+      const nextR = orderedRanks[i + 1]
+      const hasLabel = nextR !== undefined && labeledBetween.has(Math.min(r, nextR))
+      const gap = horizontalBands ? (hasLabel ? 88 : 64) : hasLabel ? 72 : 56
+      stageCursor += span + (i < orderedRanks.length - 1 ? gap : 0)
+    }
+
     const laneHeaderSize = horizontalBands ? 44 : 42
-    const padX = 28
-    const padY = 26
-    const bandGap = 24
-    const nodeEstW = 176
-    const nodeEstH = 82
-    let bandCursor = originY
-    let colCursor = originX
+    const padMain = 32
+    const padCross = 28
+    const crossGap = 40
+    const bandGap = 20
 
-    // Precompute global span across ranks so all swimlanes align neatly to the same length
-    const globalSpanRanks = Math.max(1, maxRank + 1)
-    const minBandSpan = horizontalBands
-      ? Math.max(460, laneHeaderSize + padX * 2 + (globalSpanRanks - 1) * colGap + nodeEstW)
-      : Math.max(360, laneHeaderSize + padY * 2 + (globalSpanRanks - 1) * rowGap + nodeEstH)
+    // Precompute each lane's required main span (accounting for internal dividers if any)
+    const laneBodySpans: number[] = []
+    const globalMinBodySpan = Math.max(horizontalBands ? 420 : 320, stageCursor + padMain * 2)
 
-    for (const grp of groups) {
+    const laneCrossSpans: number[] = []
+    const laneDraftCoords: Array<Record<string, FlowNodePosition>> = []
+
+    for (const sg of subgraphs) {
+      const members = graph.nodes.filter((n) => n.subgraphId === sg.id)
+      const divs = normalizeLaneDividers(sg.dividers)
+      const hasSecTitles = Boolean(sg.sectionTitles && sg.sectionTitles.some((t) => Boolean(t?.trim())))
+      const titleOffset = hasSecTitles ? 24 : 0
+
+      if (divs.length > 0 && members.length > 0) {
+        // Respect internal compartment dividers and preserve each member's existing compartment
+        const single = computeSingleSwimlaneLayout(
+          {
+            ...graph,
+            subgraphs: (graph.subgraphs ?? []).map((item) =>
+              item.id === sg.id
+                ? { ...item, laneOrientation: horizontalBands ? 'horizontal' : 'vertical' }
+                : item
+            )
+          },
+          sg.id,
+          measuredSizes
+        )
+        const box = single[sg.id]
+        const relCoords: Record<string, FlowNodePosition> = {}
+        for (const m of members) {
+          if (single[m.id]) {
+            relCoords[m.id] = {
+              x: single[m.id].x - box.x,
+              y: single[m.id].y - box.y
+            }
+          }
+        }
+        laneDraftCoords.push(relCoords)
+        laneBodySpans.push(
+          Math.max(
+            globalMinBodySpan,
+            (horizontalBands ? box.w ?? 480 : box.h ?? 360) - laneHeaderSize
+          )
+        )
+        laneCrossSpans.push(
+          Math.max(
+            horizontalBands ? 164 : 256,
+            horizontalBands ? box.h ?? 180 : box.w ?? 260
+          )
+        )
+        continue
+      }
+
+      // Standard global-stage-aligned lane layout
       const rankBuckets = new Map<number, FlowNode[]>()
-      let maxPerRank = 1
-      for (const m of grp.members) {
+      let maxCrossRequired = horizontalBands ? 96 : 184
+      for (const m of members) {
         const r = rank.get(m.id) ?? 0
         const arr = rankBuckets.get(r) ?? []
         arr.push(m)
         rankBuckets.set(r, arr)
-        if (arr.length > maxPerRank) maxPerRank = arr.length
+      }
+      for (const arr of rankBuckets.values()) {
+        // Preserve existing cross-axis order within same rank & lane
+        arr.sort((a, b) => {
+          const pa = graph.positions?.[a.id]
+          const pb = graph.positions?.[b.id]
+          if (pa && pb) {
+            const diff = horizontalBands ? pa.y - pb.y : pa.x - pb.x
+            if (Math.abs(diff) > 6) return diff
+          }
+          return 0
+        })
+        let totalCross = 0
+        for (const m of arr) {
+          const sz = sizes.get(m.id) ?? { w: 168, h: 52 }
+          totalCross += horizontalBands ? sz.h : sz.w
+        }
+        totalCross += Math.max(0, arr.length - 1) * crossGap
+        maxCrossRequired = Math.max(maxCrossRequired, totalCross + titleOffset)
       }
 
-      if (horizontalBands) {
-        const bandH = Math.max(156, padY * 2 + (maxPerRank - 1) * rowGap + nodeEstH)
-        const bandX = originX
-        const bandY = snapToGrid(bandCursor)
-        const innerX = bandX + (grp.sg ? laneHeaderSize : 0) + padX
-        for (const [r, bucket] of rankBuckets.entries()) {
-          const effR = reversed ? maxRank - r : r
-          const offsetY = ((maxPerRank - bucket.length) * rowGap) / 2
-          bucket.forEach((m, idx) => {
-            result[m.id] = {
-              x: snapToGrid(innerX + effR * colGap),
-              y: snapToGrid(bandY + padY + offsetY + idx * rowGap)
-            }
-          })
+      const laneCross = snapToGrid(Math.max(horizontalBands ? 164 : 256, maxCrossRequired + padCross * 2))
+      const relCoords: Record<string, FlowNodePosition> = {}
+      for (const [r, bucket] of rankBuckets.entries()) {
+        const st = stageStart.get(r) ?? 0
+        const sp = stageMainSpan.get(r) ?? (horizontalBands ? 168 : 64)
+        let totalCross = 0
+        for (const m of bucket) {
+          const sz = sizes.get(m.id) ?? { w: 168, h: 52 }
+          totalCross += horizontalBands ? sz.h : sz.w
         }
-        if (grp.sg) {
-          result[grp.sg.id] = {
-            x: snapToGrid(bandX),
-            y: bandY,
-            w: snapToGrid(minBandSpan),
-            h: snapToGrid(bandH)
+        totalCross += Math.max(0, bucket.length - 1) * crossGap
+        let crossCur =
+          (horizontalBands ? padCross + titleOffset : padCross) +
+          Math.max(0, (laneCross - padCross * 2 - (horizontalBands ? titleOffset : 0) - totalCross) / 2)
+        for (const m of bucket) {
+          const sz = sizes.get(m.id) ?? { w: 168, h: 52 }
+          if (horizontalBands) {
+            relCoords[m.id] = {
+              x: laneHeaderSize + padMain + st + (sp - sz.w) / 2,
+              y: crossCur
+            }
+            crossCur += sz.h + crossGap
+          } else {
+            relCoords[m.id] = {
+              x: crossCur,
+              y: laneHeaderSize + padMain + st + (sp - sz.h) / 2
+            }
+            crossCur += sz.w + crossGap
           }
         }
-        bandCursor = bandY + bandH + bandGap
+      }
+      laneDraftCoords.push(relCoords)
+      laneBodySpans.push(globalMinBodySpan)
+      laneCrossSpans.push(laneCross)
+    }
+
+    const unifiedSpan = snapToGrid(laneHeaderSize + Math.max(globalMinBodySpan, ...laneBodySpans))
+    const finalBodySpan = Math.max(1, unifiedSpan - laneHeaderSize)
+    let bandCursor = horizontalBands ? originY : originX
+
+    subgraphs.forEach((sg, idx) => {
+      const cross = laneCrossSpans[idx]
+      const bx = horizontalBands ? originX : snapToGrid(bandCursor)
+      const by = horizontalBands ? snapToGrid(bandCursor) : originY
+      const bw = horizontalBands ? unifiedSpan : cross
+      const bh = horizontalBands ? cross : unifiedSpan
+      result[sg.id] = { x: bx, y: by, w: bw, h: bh }
+
+      const divs = normalizeLaneDividers(sg.dividers)
+      const members = graph.nodes.filter((n) => n.subgraphId === sg.id)
+      if (divs.length > 0 && members.length > 0) {
+        // Re-center divided lane members against the final unified span so every node sits dead-center in its compartment
+        const aligned = computeSingleSwimlaneLayout(
+          {
+            ...graph,
+            subgraphs: (graph.subgraphs ?? []).map((item) =>
+              item.id === sg.id
+                ? { ...item, laneOrientation: horizontalBands ? 'horizontal' : 'vertical' }
+                : item
+            )
+          },
+          sg.id,
+          measuredSizes,
+          finalBodySpan
+        )
+        const alignedBox = aligned[sg.id]
+        for (const m of members) {
+          if (aligned[m.id]) {
+            result[m.id] = {
+              x: Math.round(bx + (aligned[m.id].x - alignedBox.x)),
+              y: Math.round(by + (aligned[m.id].y - alignedBox.y))
+            }
+          }
+        }
       } else {
-        const bandW = Math.max(240, padX * 2 + (maxPerRank - 1) * colGap + nodeEstW)
-        const bandX = snapToGrid(colCursor)
-        const bandY = originY
-        const innerY = bandY + (grp.sg ? laneHeaderSize : 0) + padY
-        for (const [r, bucket] of rankBuckets.entries()) {
-          const effR = reversed ? maxRank - r : r
-          const offsetX = ((maxPerRank - bucket.length) * colGap) / 2
-          bucket.forEach((m, idx) => {
-            result[m.id] = {
-              x: snapToGrid(bandX + padX + offsetX + idx * colGap),
-              y: snapToGrid(innerY + effR * rowGap)
-            }
-          })
-        }
-        if (grp.sg) {
-          result[grp.sg.id] = {
-            x: bandX,
-            y: snapToGrid(bandY),
-            w: snapToGrid(bandW),
-            h: snapToGrid(minBandSpan)
+        const rel = laneDraftCoords[idx]
+        for (const [nid, p] of Object.entries(rel)) {
+          result[nid] = {
+            x: Math.round(bx + p.x),
+            y: Math.round(by + p.y)
           }
         }
-        colCursor = bandX + bandW + bandGap
+      }
+      bandCursor += cross + bandGap
+    })
+
+    // Place ungrouped components cleanly outside the swimlane matrix (never wedged ahead of Lane 1)
+    if (ungrouped.length > 0) {
+      const ungroupedIds = new Set(ungrouped.map((n) => n.id))
+      const ungroupedEdges = graph.edges.filter(
+        (e) => ungroupedIds.has(e.from) && ungroupedIds.has(e.to)
+      )
+      const comps = splitWeakComponents(ungrouped, ungroupedEdges, graph.positions)
+      let extraCursor = snapToGrid(bandCursor + 36)
+      for (const comp of comps) {
+        const cIds = new Set(comp.map((n) => n.id))
+        const cEdges = ungroupedEdges.filter((e) => cIds.has(e.from) && cIds.has(e.to))
+        const lay = layoutFlowSubset(comp, cEdges, graph.direction, sizes, graph.positions)
+        const ox = horizontalBands ? originX : extraCursor
+        const oy = horizontalBands ? extraCursor : originY
+        for (const n of comp) {
+          result[n.id] = {
+            x: Math.round(ox + lay.coords[n.id].x),
+            y: Math.round(oy + lay.coords[n.id].y)
+          }
+        }
+        extraCursor += (horizontalBands ? lay.height : lay.width) + 64
       }
     }
+
     return result
   }
 
-  // Find maximum lane count to vertically/horizontally center narrower layers
-  let maxLaneSize = 1
-  for (const bucket of layers.values()) {
-    if (bucket.length > maxLaneSize) maxLaneSize = bucket.length
-  }
-
-  for (let r = 0; r <= maxRank; r++) {
-    const bucket = layers.get(r)
-    if (!bucket || bucket.length === 0) continue
-    const effectiveRank = reversed ? maxRank - r : r
-    const centerOffset = ((maxLaneSize - bucket.length) * (horizontal ? rowGap : colGap)) / 2
-    bucket.forEach((node, idx) => {
-      if (horizontal) {
-        result[node.id] = {
-          x: snapToGrid(originX + effectiveRank * colGap),
-          y: snapToGrid(originY + centerOffset + idx * rowGap)
-        }
-      } else {
-        result[node.id] = {
-          x: snapToGrid(originX + centerOffset + idx * colGap),
-          y: snapToGrid(originY + effectiveRank * rowGap)
-        }
+  // Non-swimlane flow: split weakly connected components cleanly so independent sub-flows never tangle
+  const components = splitWeakComponents(graph.nodes, graph.edges, graph.positions)
+  let compCrossCursor = horizontal ? originY : originX
+  const compGap = 72
+  for (const comp of components) {
+    const cIds = new Set(comp.map((n) => n.id))
+    const cEdges = graph.edges.filter((e) => cIds.has(e.from) && cIds.has(e.to))
+    const lay = layoutFlowSubset(comp, cEdges, graph.direction, sizes, graph.positions)
+    const ox = horizontal ? originX : snapToGrid(compCrossCursor)
+    const oy = horizontal ? snapToGrid(compCrossCursor) : originY
+    for (const n of comp) {
+      result[n.id] = {
+        x: Math.round(ox + lay.coords[n.id].x),
+        y: Math.round(oy + lay.coords[n.id].y)
       }
-    })
+    }
+    compCrossCursor += (horizontal ? lay.height : lay.width) + compGap
   }
 
   return result

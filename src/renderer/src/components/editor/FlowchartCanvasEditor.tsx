@@ -103,6 +103,7 @@ import {
   buildEqualLaneDividers,
   cloneFlowGraph,
   computeAutoFlowLayout,
+  computeSingleSwimlaneLayout,
   computeSubgraphEnclosingBounds,
   FLOW_NODE_COLOR_META,
   FLOW_VISUAL_SHAPES,
@@ -125,6 +126,7 @@ import {
   type FlowNodeBorderStyle,
   type FlowNodeColor,
   type FlowNodePosition,
+  type FlowNodeSizeMap,
   type FlowSubgraph,
   type FlowVisualShapeKey
 } from '../../utils/flowchartCodec'
@@ -218,6 +220,7 @@ interface CanvasActions {
   renameSubgraph: (sgId: string, nextTitle: string) => void
   resizeSubgraph: (sgId: string, x: number, y: number, w: number, h: number) => void
   updateSubgraphDividers: (sgId: string, dividers: number[]) => void
+  addNodeInSwimlane: (sgId: string, clientX: number, clientY: number) => void
 }
 
 const CanvasActionsContext = createContext<React.MutableRefObject<CanvasActions> | null>(null)
@@ -496,7 +499,7 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
         }}
       />
 
-      {!data.locked && (
+      {!data.locked && !selected && (
         <>
           <div className="mv-wf-lane-drag mv-wf-lane-drag-edge edge-top" title="拖动泳道" />
           <div className="mv-wf-lane-drag mv-wf-lane-drag-edge edge-bottom" title="拖动泳道" />
@@ -507,7 +510,7 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
 
       <div
         className={`mv-wf-lane-header ${data.locked ? '' : 'mv-wf-lane-drag'}`}
-        title={data.locked ? '泳道已锁定（点击上方解锁可拖动）' : '按住标题栏或任意边框可拖动泳道 · 双击重命名'}
+        title={data.locked ? '泳道已锁定（点击上方解锁可拖动）' : '按住泳道任意空白处或标题栏即可拖动 · 双击标题重命名'}
         onDoubleClick={(e) => {
           e.stopPropagation()
           setEditing(true)
@@ -557,7 +560,15 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
         )}
         {!editing && <span className="mv-wf-lane-count">{data.memberCount}</span>}
       </div>
-      <div ref={bodyRef} className="mv-wf-lane-body pointer-events-none">
+      <div
+        ref={bodyRef}
+        className={`mv-wf-lane-body ${data.locked ? '' : 'mv-wf-lane-drag'}`}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement | null)?.closest('.mv-wf-lane-divider')) return
+          e.stopPropagation()
+          actionsRef?.current.addNodeInSwimlane(data.sgId, e.clientX, e.clientY)
+        }}
+      >
         {sectionStops.length > 1 &&
           sectionStops.slice(0, -1).map((start, idx) => {
             const label = (data.sectionTitles[idx] ?? '').trim()
@@ -774,14 +785,20 @@ function resolveSmartHandles(
   fromPos: FlowNodePosition | undefined,
   toPos: FlowNodePosition | undefined,
   direction: FlowDirection,
-  explicit?: { sourceHandle?: string | null; targetHandle?: string | null }
+  explicit?: { sourceHandle?: string | null; targetHandle?: string | null },
+  fromDim?: { w: number; h: number },
+  toDim?: { w: number; h: number }
 ): { sourceHandle: string; targetHandle: string } {
   if (explicit?.sourceHandle && explicit?.targetHandle) {
     return { sourceHandle: explicit.sourceHandle, targetHandle: explicit.targetHandle }
   }
   if (fromPos && toPos) {
-    const dx = toPos.x - fromPos.x
-    const dy = toPos.y - fromPos.y
+    const fw = fromPos.w ?? fromDim?.w ?? 168
+    const fh = fromPos.h ?? fromDim?.h ?? 52
+    const tw = toPos.w ?? toDim?.w ?? 168
+    const th = toPos.h ?? toDim?.h ?? 52
+    const dx = toPos.x + tw / 2 - (fromPos.x + fw / 2)
+    const dy = toPos.y + th / 2 - (fromPos.y + fh / 2)
     const absX = Math.abs(dx)
     const absY = Math.abs(dy)
     if (absY > absX * 1.15 && absY > 24) {
@@ -1048,9 +1065,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const pendingLaneDragPosRef = useRef<{ x: number; y: number } | null>(null)
   const dropTargetLaneIdRef = useRef<string | null>(null)
   const zoomLabelRef = useRef<HTMLSpanElement | null>(null)
+  const alignGuideVRef = useRef<HTMLDivElement | null>(null)
+  const alignGuideHRef = useRef<HTMLDivElement | null>(null)
+  const magneticSnapRef = useRef<{ nodeId: string; x?: number; y?: number } | null>(null)
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('pan')
   const [spacePanning, setSpacePanning] = useState(false)
+  const [shiftHeld, setShiftHeld] = useState(false)
   const [dropTargetLaneId, setDropTargetLaneId] = useState<string | null>(null)
   const [snapEnabled, setSnapEnabled] = useState(false)
   const [edgeCurve, setEdgeCurve] = useState<EdgeCurveMode>(() => graph?.curveMode ?? 'smoothstep')
@@ -1634,6 +1655,25 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [commitGraph]
   )
 
+  const clearAlignGuides = useCallback(() => {
+    magneticSnapRef.current = null
+    if (alignGuideVRef.current) alignGuideVRef.current.style.display = 'none'
+    if (alignGuideHRef.current) alignGuideHRef.current.style.display = 'none'
+  }, [])
+
+  const collectMeasuredNodeSizes = useCallback((): FlowNodeSizeMap => {
+    const sizes: Record<string, { w: number; h: number }> = {}
+    for (const rfNode of rf.getNodes()) {
+      if (isLaneRfId(rfNode.id)) continue
+      const w = rfNode.measured?.width ?? (typeof rfNode.style?.width === 'number' ? rfNode.style.width : 0)
+      const h = rfNode.measured?.height ?? (typeof rfNode.style?.height === 'number' ? rfNode.style.height : 0)
+      if (w >= 48 && h >= 28) {
+        sizes[rfNode.id] = { w: Math.round(w), h: Math.round(h) }
+      }
+    }
+    return sizes
+  }, [rf])
+
   const actionsRef = useRef<CanvasActions>({
     renameNode: handleRenameNode,
     quickAddNext: handleQuickAddNext,
@@ -1641,7 +1681,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     renameEdge: handleRenameEdge,
     renameSubgraph: handleRenameSubgraph,
     resizeSubgraph: handleResizeSubgraph,
-    updateSubgraphDividers: handleUpdateSwimlaneDividers
+    updateSubgraphDividers: handleUpdateSwimlaneDividers,
+    addNodeInSwimlane: () => undefined
   })
   actionsRef.current = {
     renameNode: handleRenameNode,
@@ -1650,7 +1691,12 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     renameEdge: handleRenameEdge,
     renameSubgraph: handleRenameSubgraph,
     resizeSubgraph: handleResizeSubgraph,
-    updateSubgraphDividers: handleUpdateSwimlaneDividers
+    updateSubgraphDividers: handleUpdateSwimlaneDividers,
+    addNodeInSwimlane: (sgId: string, clientX: number, clientY: number) => {
+      const dim = getShapeDefaultDimensions('process')
+      const pos = rf.screenToFlowPosition({ x: clientX, y: clientY })
+      addNodeAtRef.current('process', { x: pos.x - dim.w / 2, y: pos.y - dim.h / 2 }, true, sgId)
+    }
   }
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<CanvasRFNode>([])
@@ -1850,6 +1896,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       return [...laneNodes, ...workflowNodes]
     })
 
+    const nodeDimMap = new Map<string, { w: number; h: number }>()
+    for (const node of graph.nodes) {
+      const def = getShapeDefaultDimensions(getFlowVisualShapeKey(node))
+      const pos = posMap.get(node.id)
+      nodeDimMap.set(node.id, { w: pos?.w ?? def.w, h: pos?.h ?? def.h })
+    }
+
     setRfEdges((prevEdges) => {
       const prevMap = new Map(prevEdges.map((e) => [e.id, e]))
       return graph.edges.map((edge) => {
@@ -1859,7 +1912,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           posMap.get(edge.from),
           posMap.get(edge.to),
           graph.direction,
-          edgeHandlesRef.current.get(edge.id)
+          edgeHandlesRef.current.get(edge.id),
+          nodeDimMap.get(edge.from),
+          nodeDimMap.get(edge.to)
         )
         const selected = selectedEdgeSet.has(edge.id)
         const override = edgeAnimOverrides[edge.id] ?? 'inherit'
@@ -2068,15 +2123,80 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         return
       }
 
-      // Highlight target swimlane in real time while dragging a workflow node over lanes
+      // Highlight target swimlane + show zero-re-render magnetic alignment guides while dragging a workflow node
       const current = graphRef.current
-      if (!current || (current.subgraphs?.length ?? 0) === 0 || isLaneRfId(node.id)) return
+      if (!current || isLaneRfId(node.id)) return
       const w =
         node.measured?.width ?? (typeof node.style?.width === 'number' ? node.style.width : 168)
       const h =
         node.measured?.height ?? (typeof node.style?.height === 'number' ? node.style.height : 52)
       const cx = node.position.x + w / 2
       const cy = node.position.y + h / 2
+
+      // Magnetic alignment guide check against other workflow nodes (6px threshold, direct DOM style update)
+      const SNAP_THRESH = 6
+      let bestDistX = SNAP_THRESH + 1
+      let guideFlowX: number | null = null
+      let snapX: number | undefined
+      let bestDistY = SNAP_THRESH + 1
+      let guideFlowY: number | null = null
+      let snapY: number | undefined
+      for (const other of rf.getNodes()) {
+        if (other.id === node.id || isLaneRfId(other.id)) continue
+        const ow =
+          other.measured?.width ?? (typeof other.style?.width === 'number' ? other.style.width : 168)
+        const oh =
+          other.measured?.height ?? (typeof other.style?.height === 'number' ? other.style.height : 52)
+        const ocx = other.position.x + ow / 2
+        const ocy = other.position.y + oh / 2
+        // Center-X, Left-X, Right-X checks
+        const dCx = Math.abs(cx - ocx)
+        if (dCx < bestDistX) {
+          bestDistX = dCx
+          guideFlowX = ocx
+          snapX = Math.round(ocx - w / 2)
+        }
+        const dLeft = Math.abs(node.position.x - other.position.x)
+        if (dLeft < bestDistX) {
+          bestDistX = dLeft
+          guideFlowX = other.position.x
+          snapX = Math.round(other.position.x)
+        }
+        // Center-Y, Top-Y checks
+        const dCy = Math.abs(cy - ocy)
+        if (dCy < bestDistY) {
+          bestDistY = dCy
+          guideFlowY = ocy
+          snapY = Math.round(ocy - h / 2)
+        }
+        const dTop = Math.abs(node.position.y - other.position.y)
+        if (dTop < bestDistY) {
+          bestDistY = dTop
+          guideFlowY = other.position.y
+          snapY = Math.round(other.position.y)
+        }
+      }
+      const vp = rf.getViewport()
+      if (alignGuideVRef.current) {
+        if (guideFlowX !== null) {
+          alignGuideVRef.current.style.left = `${guideFlowX * vp.zoom + vp.x}px`
+          alignGuideVRef.current.style.display = 'block'
+        } else {
+          alignGuideVRef.current.style.display = 'none'
+        }
+      }
+      if (alignGuideHRef.current) {
+        if (guideFlowY !== null) {
+          alignGuideHRef.current.style.top = `${guideFlowY * vp.zoom + vp.y}px`
+          alignGuideHRef.current.style.display = 'block'
+        } else {
+          alignGuideHRef.current.style.display = 'none'
+        }
+      }
+      magneticSnapRef.current =
+        snapX !== undefined || snapY !== undefined ? { nodeId: node.id, x: snapX, y: snapY } : null
+
+      if ((current.subgraphs?.length ?? 0) === 0) return
       let matchedId: string | null = null
       let matchedArea = Infinity
       for (const sg of current.subgraphs ?? []) {
@@ -2095,12 +2215,14 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         setDropTargetLaneId(matchedId)
       }
     },
-    [setRfNodes]
+    [rf, setRfNodes]
   )
 
   const handleNodeDragStop: OnNodeDrag<CanvasRFNode> = useCallback(
     (_event, draggedNode, draggedNodes) => {
       setCanvasInteracting(false)
+      const pendingMagSnap = magneticSnapRef.current
+      clearAlignGuides()
       if (laneDragRafRef.current !== null) {
         window.cancelAnimationFrame(laneDragRafRef.current)
         laneDragRafRef.current = null
@@ -2116,32 +2238,39 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       if (!current) return
 
       if (laneDrag && laneDrag.laneRfId === draggedNode.id) {
-        const dx = draggedNode.position.x - laneDrag.startX
-        const dy = draggedNode.position.y - laneDrag.startY
-        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+        const snappedLaneX = snapCoord(draggedNode.position.x, snapEnabled)
+        const snappedLaneY = snapCoord(draggedNode.position.y, snapEnabled)
+        const snappedDx = snappedLaneX - laneDrag.startX
+        const snappedDy = snappedLaneY - laneDrag.startY
+        if (Math.abs(snappedDx) < 1 && Math.abs(snappedDy) < 1) return
         commitGraph(
           (draft) => {
             const nextPositions = { ...(draft.positions ?? {}) }
             const prevLane = nextPositions[laneDrag.sgId]
             nextPositions[laneDrag.sgId] = {
-              x: snapCoord(draggedNode.position.x, snapEnabled),
-              y: snapCoord(draggedNode.position.y, snapEnabled),
+              x: snappedLaneX,
+              y: snappedLaneY,
               w: prevLane?.w ?? (typeof draggedNode.style?.width === 'number' ? draggedNode.style.width : 420),
               h: prevLane?.h ?? (typeof draggedNode.style?.height === 'number' ? draggedNode.style.height : 200)
             }
+            // Translate every member by the exact same delta as the swimlane so relative alignment never drifts on drop
             for (const [mid, orig] of laneDrag.members.entries()) {
               const posKey = isLaneRfId(mid) ? fromLaneRfId(mid) : mid
               const prevM = nextPositions[posKey]
               nextPositions[posKey] = {
                 ...(prevM?.w !== undefined ? { w: prevM.w } : {}),
                 ...(prevM?.h !== undefined ? { h: prevM.h } : {}),
-                x: snapCoord(orig.x + dx, snapEnabled),
-                y: snapCoord(orig.y + dy, snapEnabled)
+                x: Math.round(orig.x + snappedDx),
+                y: Math.round(orig.y + snappedDy)
               }
             }
             draft.positions = nextPositions
+            const beforeCount = draft.nodes.filter((n) => n.subgraphId === laneDrag.sgId).length
             syncSwimlaneContainment(draft, { targetLaneId: laneDrag.sgId })
-            ensureSwimlaneSafeEnclosing(draft, laneDrag.sgId, snapEnabled)
+            const afterCount = draft.nodes.filter((n) => n.subgraphId === laneDrag.sgId).length
+            if (afterCount > beforeCount) {
+              ensureSwimlaneSafeEnclosing(draft, laneDrag.sgId, snapEnabled)
+            }
           },
           { debounceEmit: true }
         )
@@ -2151,11 +2280,23 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       const wfDragged = draggedNodes.filter((n) => !isLaneRfId(n.id))
       if (wfDragged.length === 0) return
 
+      const resolveDroppedPos = (n: CanvasRFNode) => {
+        const useMag = !snapEnabled && wfDragged.length === 1 && pendingMagSnap?.nodeId === n.id
+        const nx =
+          useMag && pendingMagSnap.x !== undefined
+            ? pendingMagSnap.x
+            : snapCoord(n.position.x, snapEnabled)
+        const ny =
+          useMag && pendingMagSnap.y !== undefined
+            ? pendingMagSnap.y
+            : snapCoord(n.position.y, snapEnabled)
+        return { nx, ny }
+      }
+
       let actuallyChanged = false
       for (const n of wfDragged) {
         const prev = current.positions?.[n.id]
-        const nx = snapCoord(n.position.x, snapEnabled)
-        const ny = snapCoord(n.position.y, snapEnabled)
+        const { nx, ny } = resolveDroppedPos(n)
         if (!prev || Math.abs(prev.x - nx) >= 1 || Math.abs(prev.y - ny) >= 1) {
           actuallyChanged = true
           break
@@ -2169,8 +2310,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           const movedIds = new Set<string>()
           for (const n of wfDragged) {
             const prev = nextPositions[n.id]
-            const nx = snapCoord(n.position.x, snapEnabled)
-            const ny = snapCoord(n.position.y, snapEnabled)
+            const { nx, ny } = resolveDroppedPos(n)
             movedIds.add(n.id)
             nextPositions[n.id] = {
               ...(prev?.w !== undefined ? { w: prev.w } : {}),
@@ -2193,7 +2333,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         { debounceEmit: true }
       )
     },
-    [commitGraph, setCanvasInteracting, snapEnabled]
+    [clearAlignGuides, commitGraph, setCanvasInteracting, snapEnabled]
   )
 
   const addSwimlaneAt = useCallback(
@@ -2389,63 +2529,21 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
   const handleTidySwimlaneMembers = useCallback(
     (sgId: string) => {
+      const measured = collectMeasuredNodeSizes()
       commitGraph((draft) => {
         const sg = (draft.subgraphs ?? []).find((s) => s.id === sgId)
         if (!sg) return
         const members = draft.nodes.filter((n) => n.subgraphId === sgId)
         if (members.length === 0) return
+        const laidOut = computeSingleSwimlaneLayout(draft, sgId, measured)
         const positions = { ...(draft.positions ?? {}) }
-        const laneRect =
-          positions[sgId] && positions[sgId].w && positions[sgId].h
-            ? positions[sgId]
-            : computeSubgraphEnclosingBounds(sg, draft.nodes, positions)
-        const isHoriz = sg.laneOrientation === 'horizontal'
-        const sorted = [...members].sort((a, b) => {
-          const pa = positions[a.id] ?? { x: 0, y: 0 }
-          const pb = positions[b.id] ?? { x: 0, y: 0 }
-          return isHoriz ? pa.x - pb.x || pa.y - pb.y : pa.y - pb.y || pa.x - pb.x
-        })
-        const gapX = 56
-        const gapY = 48
-        const startX = laneRect.x + (isHoriz ? 68 : 32)
-        const startY = laneRect.y + (isHoriz ? 32 : 58)
-        let cursor = isHoriz ? startX : startY
-        let maxCross = 0
-        for (const m of sorted) {
-          const def = getShapeDefaultDimensions(getFlowVisualShapeKey(m))
-          const prev = positions[m.id]
-          const w = prev?.w ?? def.w
-          const h = prev?.h ?? def.h
-          maxCross = Math.max(maxCross, isHoriz ? h : w)
-        }
-        for (const m of sorted) {
-          const def = getShapeDefaultDimensions(getFlowVisualShapeKey(m))
-          const prev = positions[m.id]
-          const w = prev?.w ?? def.w
-          const h = prev?.h ?? def.h
-          if (isHoriz) {
-            positions[m.id] = {
-              ...(prev?.w !== undefined ? { w: prev.w } : {}),
-              ...(prev?.h !== undefined ? { h: prev.h } : {}),
-              x: snapCoord(cursor, snapEnabled),
-              y: snapCoord(startY + (maxCross - h) / 2, snapEnabled)
-            }
-            cursor += w + gapX
-          } else {
-            positions[m.id] = {
-              ...(prev?.w !== undefined ? { w: prev.w } : {}),
-              ...(prev?.h !== undefined ? { h: prev.h } : {}),
-              x: snapCoord(startX + (maxCross - w) / 2, snapEnabled),
-              y: snapCoord(cursor, snapEnabled)
-            }
-            cursor += h + gapY
-          }
+        for (const [id, pos] of Object.entries(laidOut)) {
+          positions[id] = pos
         }
         draft.positions = positions
-        draft.positions[sgId] = computeSubgraphEnclosingBounds(sg, draft.nodes, positions)
       })
     },
-    [commitGraph, snapEnabled]
+    [collectMeasuredNodeSizes, commitGraph]
   )
 
   const handleFitSwimlaneToMembers = useCallback(
@@ -2926,10 +3024,14 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [applySelection, commitGraph, rf, snapEnabled, triggerInlineEdit]
   )
 
+  const addNodeAtRef = useRef(addNodeAt)
+  addNodeAtRef.current = addNodeAt
+
   const handleAutoLayout = useCallback(() => {
     edgeHandlesRef.current.clear()
+    const measured = collectMeasuredNodeSizes()
     commitGraph((draft) => {
-      const auto = computeAutoFlowLayout(draft)
+      const auto = computeAutoFlowLayout(draft, measured)
       const merged: Record<string, FlowNodePosition> = {}
       for (const n of draft.nodes) {
         const prev = draft.positions?.[n.id]
@@ -2947,20 +3049,21 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       draft.positions = merged
     })
     requestAnimationFrame(() => {
-      void rf.fitView({ padding: 0.2, duration: 220 })
+      void rf.fitView({ padding: 0.18, duration: 220 })
     })
-  }, [commitGraph, rf])
+  }, [collectMeasuredNodeSizes, commitGraph, rf])
 
   const handleDirectionChange = useCallback(
     (nextDir: FlowDirection) => {
       edgeHandlesRef.current.clear()
+      const measured = collectMeasuredNodeSizes()
       commitGraph((draft) => {
         draft.direction = nextDir
         const horizontal = nextDir === 'LR' || nextDir === 'RL'
         for (const sg of draft.subgraphs ?? []) {
           sg.laneOrientation = horizontal ? 'horizontal' : 'vertical'
         }
-        const auto = computeAutoFlowLayout(draft)
+        const auto = computeAutoFlowLayout(draft, measured)
         const merged: Record<string, FlowNodePosition> = {}
         for (const n of draft.nodes) {
           const prev = draft.positions?.[n.id]
@@ -2978,10 +3081,10 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         draft.positions = merged
       })
       requestAnimationFrame(() => {
-        void rf.fitView({ padding: 0.2, duration: 220 })
+        void rf.fitView({ padding: 0.18, duration: 220 })
       })
     },
-    [commitGraph, rf]
+    [collectMeasuredNodeSizes, commitGraph, rf]
   )
 
   const handleDeleteSelection = useCallback(() => {
@@ -3300,6 +3403,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
 
+      if (e.key === 'Shift') {
+        setShiftHeld(true)
+      }
       if (e.code === 'Space' && !mod && !e.altKey) {
         e.preventDefault()
         setSpacePanning(true)
@@ -3354,6 +3460,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         if (selectedNodeIdsRef.current.length > 0) {
           e.preventDefault()
           handleDuplicateSelection()
+        } else if (selectedLaneIdRef.current) {
+          e.preventDefault()
+          handleDuplicateSwimlane(selectedLaneIdRef.current)
         }
         return
       }
@@ -3417,36 +3526,66 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       }
       if (
         !mod &&
-        selectedNodeIdsRef.current.length > 0 &&
+        (selectedNodeIdsRef.current.length > 0 || selectedLaneIdRef.current !== null) &&
         (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
       ) {
         e.preventDefault()
         const step = e.shiftKey ? 16 : 4
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-        const idSet = new Set(selectedNodeIdsRef.current)
-        commitGraph(
-          (draft) => {
-            const nextPositions = { ...(draft.positions ?? {}) }
-            for (const id of idSet) {
-              const cur = nextPositions[id] ?? { x: 64, y: 64 }
-              nextPositions[id] = { ...cur, x: cur.x + dx, y: cur.y + dy }
-            }
-            draft.positions = nextPositions
-          },
-          { textBurst: true, debounceEmit: true }
-        )
+        if (selectedNodeIdsRef.current.length > 0) {
+          const idSet = new Set(selectedNodeIdsRef.current)
+          commitGraph(
+            (draft) => {
+              const nextPositions = { ...(draft.positions ?? {}) }
+              for (const id of idSet) {
+                const cur = nextPositions[id] ?? { x: 64, y: 64 }
+                nextPositions[id] = { ...cur, x: cur.x + dx, y: cur.y + dy }
+              }
+              draft.positions = nextPositions
+            },
+            { textBurst: true, debounceEmit: true }
+          )
+        } else if (selectedLaneIdRef.current) {
+          const sgId = selectedLaneIdRef.current
+          commitGraph(
+            (draft) => {
+              const sg = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+              if (!sg || sg.locked) return
+              const nextPositions = { ...(draft.positions ?? {}) }
+              const curLane =
+                nextPositions[sgId] ?? computeSubgraphEnclosingBounds(sg, draft.nodes, nextPositions)
+              nextPositions[sgId] = { ...curLane, x: curLane.x + dx, y: curLane.y + dy }
+              for (const n of draft.nodes) {
+                if (n.subgraphId !== sgId) continue
+                const np = nextPositions[n.id]
+                if (np) nextPositions[n.id] = { ...np, x: np.x + dx, y: np.y + dy }
+              }
+              draft.positions = nextPositions
+            },
+            { textBurst: true, debounceEmit: true }
+          )
+        }
       }
+    }
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') setShiftHeld(true)
     }
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePanning(false)
+      if (e.key === 'Shift') setShiftHeld(false)
     }
-    const onBlur = () => setSpacePanning(false)
+    const onBlur = () => {
+      setSpacePanning(false)
+      setShiftHeld(false)
+    }
     el.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onWindowKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
     return () => {
       el.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onWindowKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
     }
@@ -3457,6 +3596,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     handleCopySelection,
     handleDeleteSelection,
     handleDuplicateSelection,
+    handleDuplicateSwimlane,
     handleQuickAddNext,
     handleRedo,
     handleSelectAll,
@@ -3681,6 +3821,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         }}
         className={`mv-wf-canvas-root flex-1 min-h-0 flex flex-col overflow-hidden bg-window outline-none ${
           effectivePanMode ? 'is-pan-mode' : ''
+        } ${spacePanning ? 'is-space-panning' : ''} ${
+          interactionMode === 'select' || shiftHeld ? 'is-marquee-mode' : ''
         }`}
       >
         {/* Studio Toolbar */}
@@ -4083,8 +4225,23 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                         <button
                           type="button"
                           data-composite-row="true"
-                          title="点击选中该泳道容器（双击标题可改名）"
-                          onClick={() => applySelection([], [], sg.id)}
+                          title="点击选中并定位该泳道容器（双击标题可改名）"
+                          onClick={() => {
+                            applySelection([], [], sg.id)
+                            const lb = graph.positions?.[sg.id]
+                            if (lb && lb.w && lb.h && canvasStageRef.current) {
+                              const rect = canvasStageRef.current.getBoundingClientRect()
+                              const vp = rf.getViewport()
+                              const sx = (lb.x + lb.w / 2) * vp.zoom + vp.x
+                              const sy = (lb.y + lb.h / 2) * vp.zoom + vp.y
+                              if (sx < 40 || sx > rect.width - 40 || sy < 40 || sy > rect.height - 40) {
+                                void rf.setCenter(lb.x + lb.w / 2, lb.y + lb.h / 2, {
+                                  zoom: vp.zoom,
+                                  duration: 200
+                                })
+                              }
+                            }
+                          }}
                           className="flex-1 min-w-0 flex items-center justify-between gap-1 text-left cursor-pointer"
                         >
                           <span className="truncate flex items-center gap-1 min-w-0">
@@ -4159,8 +4316,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
             <div className="mt-auto pt-2 border-t border-hairline px-1 text-micro text-tertiary leading-snug space-y-1">
               <div>• 滚轮平移 · {MOD_LABEL}滚轮缩放</div>
-              <div>• Shift+拖框选 · {MOD_LABEL}F 搜节点</div>
-              <div>• 拖泳道标题或边框移动</div>
+              <div>• 拖泳道空白/标题移动 · 双击加步骤</div>
+              <div>• Shift+拖框选 · 空格+拖平移</div>
             </div>
           </aside>
 
@@ -4171,6 +4328,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
           >
+            <div ref={alignGuideVRef} className="mv-wf-align-guide-v" aria-hidden="true" />
+            <div ref={alignGuideHRef} className="mv-wf-align-guide-h" aria-hidden="true" />
             {/* Multi-Selection Floating Alignment & Batch Action Bar */}
             {multiSelected && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">

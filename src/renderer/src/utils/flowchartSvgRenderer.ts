@@ -613,15 +613,15 @@ function defaultHandlesForDirection(direction: FlowDirection): {
   return { sourceHandle: 'right', targetHandle: 'left' }
 }
 
-/** Matches FlowchartCanvasEditor.tsx resolveSmartHandles 1:1. */
+/** Matches FlowchartCanvasEditor.tsx resolveSmartHandles 1:1 (true center-to-center delta). */
 function resolveSmartHandles(
   fromPos: RectBox | undefined,
   toPos: RectBox | undefined,
   direction: FlowDirection
 ): { sourceHandle: HandleSide; targetHandle: HandleSide } {
   if (fromPos && toPos) {
-    const dx = toPos.x - fromPos.x
-    const dy = toPos.y - fromPos.y
+    const dx = toPos.x + toPos.w / 2 - (fromPos.x + fromPos.w / 2)
+    const dy = toPos.y + toPos.h / 2 - (fromPos.y + fromPos.h / 2)
     const absX = Math.abs(dx)
     const absY = Math.abs(dy)
     if (absY > absX * 1.15 && absY > 24) {

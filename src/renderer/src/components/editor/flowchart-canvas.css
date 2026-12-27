@@ -360,17 +360,22 @@
   --mv-wf-fg: #ede9fe;
 }
 
-/* NodeResizer handles (clean subtle corner dots on selected node) */
+/* NodeResizer handles (crisp tactile corner dots & unobstructed resize z-index) */
+.react-flow__resize-control {
+  z-index: 12 !important;
+}
+
 .mv-wf-resizer-line {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 45%, transparent) !important;
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 55%, transparent) !important;
 }
 
 .mv-wf-resizer-handle {
-  width: 8px !important;
-  height: 8px !important;
-  border-radius: 2px !important;
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 3px !important;
   background: var(--mv-bg-window) !important;
-  border: 1.5px solid var(--mv-fill-accent) !important;
+  border: 1.75px solid var(--mv-fill-accent) !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
 }
 
 /* Magnetic 4-direction handles */
@@ -437,9 +442,23 @@
 
 /* ============================================================================
  * Visual Swimlane / Group Container Nodes (BPMN Horizontal & Vertical Lanes)
+ * Explicit layer order: Swimlane (-1) < Edges (2) < Flow Nodes (4) < Active Node (6) < Resizers (12)
  * ============================================================================ */
 .react-flow__node-swimlaneNode {
   z-index: -1 !important;
+}
+
+.react-flow__edges {
+  z-index: 2 !important;
+}
+
+.react-flow__node-workflowNode {
+  z-index: 4 !important;
+}
+
+.react-flow__node-workflowNode.selected,
+.react-flow__node-workflowNode.dragging {
+  z-index: 6 !important;
 }
 
 .mv-wf-lane {
@@ -454,6 +473,21 @@
   overflow: visible;
   user-select: none;
   transition: border-color 110ms var(--mv-ease-out), box-shadow 110ms var(--mv-ease-out), background-color 110ms var(--mv-ease-out);
+}
+
+.mv-wf-lane:not(.is-selected):not(.is-locked):hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 52%, var(--mv-lane-stroke, var(--mv-separator-strong)));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--mv-fill-accent) 16%, transparent);
+}
+
+/* Space + drag always pans cleanly even when starting on top of a swimlane */
+.mv-wf-canvas-root.is-space-panning .mv-wf-lane {
+  pointer-events: none;
+}
+
+/* Marquee / Shift+drag lets users box-select nodes inside unselected swimlanes without dragging the lane */
+.mv-wf-canvas-root.is-marquee-mode .mv-wf-lane:not(.is-selected) .mv-wf-lane-body {
+  pointer-events: none;
 }
 
 .mv-wf-lane[data-orientation='horizontal'] {
@@ -585,12 +619,55 @@
   padding: 2px 4px;
 }
 
-/* Internal swimlane compartment divider lines (directly draggable on canvas) */
+/* Internal swimlane body (full click-to-select & drag-to-move anywhere on empty space) */
 .mv-wf-lane-body {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
+  pointer-events: auto;
+  cursor: grab;
+  border-bottom-left-radius: 10.5px;
+  border-bottom-right-radius: 10.5px;
+}
+
+.mv-wf-lane[data-orientation='horizontal'] .mv-wf-lane-body {
+  border-bottom-left-radius: 0;
+  border-top-right-radius: 10.5px;
+  border-bottom-right-radius: 10.5px;
+}
+
+.mv-wf-lane.is-locked .mv-wf-lane-body {
+  cursor: default;
+}
+
+.react-flow__node.dragging .mv-wf-lane-body {
+  cursor: grabbing;
+}
+
+/* Zero-re-render magnetic alignment guide lines while dragging nodes */
+.mv-wf-align-guide-v,
+.mv-wf-align-guide-h {
+  position: absolute;
+  pointer-events: none;
+  z-index: 18;
+  display: none;
+}
+
+.mv-wf-align-guide-v {
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed var(--mv-fill-accent);
+  opacity: 0.78;
+}
+
+.mv-wf-align-guide-h {
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed var(--mv-fill-accent);
+  opacity: 0.78;
 }
 
 .mv-wf-lane-divider {
