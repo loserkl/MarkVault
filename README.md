@@ -6,13 +6,13 @@
 
 macOS / Windows 原生体验 · 笔记存在自己电脑 · 零账号纯本地可用 · 4.9 MB 签名热更新
 
-[![Version](https://img.shields.io/badge/Release-v0.3.22-2563eb.svg)](#下载安装)
+[![Version](https://img.shields.io/badge/Release-v0.3.23-2563eb.svg)](#下载安装)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载安装)
 [![GitHub Stars](https://img.shields.io/github/stars/loserkl/MarkVault?style=flat&logo=github)](https://github.com/loserkl/MarkVault/stargazers)
 [![Gitee Stars](https://gitee.com/losertangxuesong/mark-vault/badge/star.svg?theme=dark)](https://gitee.com/losertangxuesong/mark-vault/stargazers)
 
-**[立即下载 v0.3.22 安装包](#下载安装)** · [核心能力](#核心能力总览) · [桌面悬浮球](#桌面悬浮球--快捷工作台) · [密码文档](#密码文档ai-硬隔离--安全脱敏) · [工具清单](#100-效率工具箱) · [常见问题](#常见问题) · [技术文档](./README_TECH.md)
+**[立即下载 v0.3.23 安装包](#下载安装)** · [核心能力](#核心能力总览) · [桌面悬浮球](#桌面悬浮球--快捷工作台) · [密码文档](#密码文档ai-硬隔离--安全脱敏) · [工具清单](#100-效率工具箱) · [常见问题](#常见问题) · [技术文档](./README_TECH.md)
 
 <br>
 
@@ -103,21 +103,21 @@ Apple 密码风格主从分栏，集中管理网址、账号、密码、2FA 密�
 
 ## 下载安装
 
-> **最新版本：`v0.3.22`（完整跨平台安装包，支持 Gitee 国内直连 + GitHub 单文件下载）**
+> **最新版本：`v0.3.23`（完整跨平台安装包，支持 Gitee 国内直连 + GitHub 单文件下载）**
 >
 > 直接点击下表对应链接即可下载安装程序（**无需点击仓库右上角的「克隆/下载源码」**）。已安装旧版本的用户也可直接在应用内「设置 → 关于与更新」一键 4.9 MB 签名热更新。
 
 | 系统平台 | 适合设备 | 国内高速：Gitee 码云直连 | 单文件直链：GitHub Releases |
 | --- | --- | --- | --- |
-| **Windows x64（安装版，推荐）** | 主流 Windows 10/11 电脑 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-x64.exe.7z.001) · [卷 2 (.002 · 28 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-x64.exe.7z.002) | [MarkVault-0.3.22-setup-x64.exe (103 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-setup-x64.exe) |
-| **Windows x64（绿色免安装）** | 解压即用 / U 盘便携 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-win-x64.zip.7z.001) · [卷 2 (.002 · 67 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-win-x64.zip.7z.002) | [MarkVault-0.3.22-win-x64.zip (142 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-win-x64.zip) |
-| **Windows ARM64** | Surface Pro X / 骁龙本 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-arm64.exe.7z.001) · [卷 2 (.002 · 23 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-setup-arm64.exe.7z.002) | [setup-arm64.exe (98 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-setup-arm64.exe) · [win-arm64.zip (139 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-win-arm64.zip) |
-| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | **[MarkVault-0.3.22-arm64.dmg (91 MB 单文件)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-arm64.dmg)** | [MarkVault-0.3.22-arm64.dmg (91 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-arm64.dmg) |
-| **macOS Intel** | Intel 芯片 Mac | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-x64.dmg.7z.001) · [卷 2 (.002 · 27 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.22/MarkVault-0.3.22-x64.dmg.7z.002) | [MarkVault-0.3.22-x64.dmg (102 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.22/MarkVault-0.3.22-x64.dmg) |
+| **Windows x64（安装版，推荐）** | 主流 Windows 10/11 电脑 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-setup-x64.exe.7z.001) · [卷 2 (.002 · 28 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-setup-x64.exe.7z.002) | [MarkVault-0.3.23-setup-x64.exe (103 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-setup-x64.exe) |
+| **Windows x64（绿色免安装）** | 解压即用 / U 盘便携 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-win-x64.zip.7z.001) · [卷 2 (.002 · 67 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-win-x64.zip.7z.002) | [MarkVault-0.3.23-win-x64.zip (142 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-win-x64.zip) |
+| **Windows ARM64** | Surface Pro X / 骁龙本 | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-setup-arm64.exe.7z.001) · [卷 2 (.002 · 23 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-setup-arm64.exe.7z.002) | [setup-arm64.exe (98 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-setup-arm64.exe) · [win-arm64.zip (139 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-win-arm64.zip) |
+| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Mac | **[MarkVault-0.3.23-arm64.dmg (91 MB 单文件)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-arm64.dmg)** | [MarkVault-0.3.23-arm64.dmg (91 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-arm64.dmg) |
+| **macOS Intel** | Intel 芯片 Mac | [卷 1 (.001 · 75 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-x64.dmg.7z.001) · [卷 2 (.002 · 27 MB)](https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.3.23/MarkVault-0.3.23-x64.dmg.7z.002) | [MarkVault-0.3.23-x64.dmg (102 MB)](https://github.com/loserkl/MarkVault/releases/download/v0.3.23/MarkVault-0.3.23-x64.dmg) |
 
 > **Gitee 分卷使用说明**：由于 Gitee 限制单个附件不超过 100 MB，超过 100 MB 的安装包已无损切分为 `.7z.001` 与 `.7z.002` 两卷。将两卷下载到**同一个文件夹**，右键 `.001` 解压即可还原原始安装包（支持 7-Zip / Bandizip / WinRAR / 360压缩 / macOS The Unarchiver 或 Keka）。**macOS M1–M4 为单文件直下，无需解压分卷。**
 
-指定版本与全部历史发行版 / SHA-256 校验码：[Gitee 发行版列表](https://gitee.com/losertangxuesong/mark-vault/releases) · [GitHub Releases](https://github.com/loserkl/MarkVault/releases)
+发行版详情与 SHA-256 校验码：[Gitee 发行版 v0.3.23](https://gitee.com/losertangxuesong/mark-vault/releases/tag/v0.3.23) · [GitHub Releases v0.3.23](https://github.com/loserkl/MarkVault/releases/tag/v0.3.23)
 
 <details>
 <summary><b>首次打开提示安全拦截？</b></summary>
