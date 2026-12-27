@@ -159,15 +159,21 @@ export class ScreenRulerService {
         hasShadow: false,
         resizable: false,
         movable: !frame,
-        fullscreenable: false
+        fullscreenable: false,
+        ...(process.platform === 'win32' ? { thickFrame: false } : {})
       })
       this.win = w
       w.setAlwaysOnTop(true, frame ? 'screen-saver' : 'floating')
-      w.once('ready-to-show', () => {
-        if (this.win === w) {
-          w.show()
-          w.focus()
-        }
+      let rulerShown = false
+      const showRuler = () => {
+        if (rulerShown || this.win !== w || w.isDestroyed()) return
+        rulerShown = true
+        w.show()
+        w.focus()
+      }
+      w.once('ready-to-show', showRuler)
+      w.webContents?.once?.('did-finish-load', () => {
+        setTimeout(showRuler, 30)
       })
       w.on('closed', () => {
         if (this.win === w) {

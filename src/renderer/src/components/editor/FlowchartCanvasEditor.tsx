@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -12,7 +12,10 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SelectionMode,
+  getBezierPath,
   getSmoothStepPath,
+  getStraightPath,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -27,24 +30,40 @@ import {
 import '@xyflow/react/dist/style.css'
 import './flowchart-canvas.css'
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
   ArrowDown,
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  Check,
   ChevronDown,
+  ClipboardPaste,
   Code2,
   Copy,
   Database,
   Diamond,
   FolderPlus,
   GitBranch,
+  GitFork,
+  Hand,
   Layers,
   LayoutGrid,
+  Magnet,
   Map as MapIcon,
   Maximize2,
+  MousePointer2,
+  Pencil,
   Play,
   Plus,
+  PlusCircle,
   Redo2,
   SlidersHorizontal,
   Sparkles,
@@ -52,6 +71,7 @@ import {
   StickyNote,
   Trash2,
   Undo2,
+  Unlink,
   Wand2
 } from 'lucide-react'
 import {
@@ -62,6 +82,7 @@ import {
   Popover,
   SegmentedControl
 } from '../../ui'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import {
   cloneFlowGraph,
@@ -86,8 +107,12 @@ import {
   type FlowNodeShape
 } from '../../utils/flowchartCodec'
 
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
 const SNAP_GRID: [number, number] = [16, 16]
-const MAX_HISTORY = 40
+const MAX_HISTORY = 50
+const DEFAULT_NODE_WIDTH = 164
+const DEFAULT_NODE_HEIGHT = 48
 const QUICK_EDGE_LABELS = ['是', '否', '通过', '退回'] as const
 const DEFAULT_SHAPE_LABEL: Record<FlowNodeShape, string> = {
   start: '开始 / 结束',
@@ -98,6 +123,18 @@ const DEFAULT_SHAPE_LABEL: Record<FlowNodeShape, string> = {
   subroutine: '子流程',
   io: '输入 / 输出'
 }
+const DEFAULT_SHAPE_COLOR: Record<FlowNodeShape, FlowNodeColor> = {
+  start: 'blue',
+  process: 'default',
+  decision: 'amber',
+  note: 'default',
+  database: 'purple',
+  subroutine: 'default',
+  io: 'default'
+}
+
+type EdgeCurveMode = 'smoothstep' | 'bezier' | 'straight'
+type InteractionMode = 'select' | 'pan'
 
 interface WorkflowNodeData extends Record<string, unknown> {
   label: string
@@ -105,19 +142,40 @@ interface WorkflowNodeData extends Record<string, unknown> {
   color: FlowNodeColor
   subgraphTitle?: string
   direction: FlowDirection
-  onRename: (id: string, nextLabel: string) => void
-  onQuickAddNext: (id: string) => void
+  editToken: number
 }
 
 interface WorkflowEdgeData extends Record<string, unknown> {
   label: string
   edgeStyle: FlowEdgeStyle
   arrow: FlowEdgeArrow
-  onRenameEdge: (id: string, nextLabel: string) => void
+  curveMode: EdgeCurveMode
+  editToken: number
 }
 
 type WorkflowRFNode = Node<WorkflowNodeData, 'workflowNode'>
 type WorkflowRFEdge = Edge<WorkflowEdgeData, 'workflowEdge'>
+
+interface CanvasActions {
+  renameNode: (id: string, nextLabel: string) => void
+  quickAddNext: (id: string) => void
+  renameEdge: (id: string, nextLabel: string) => void
+}
+
+const CanvasActionsContext = createContext<React.MutableRefObject<CanvasActions> | null>(null)
+
+interface CanvasContextMenu {
+  x: number
+  y: number
+  flowPos: FlowNodePosition
+  kind: 'pane' | 'node' | 'edge'
+  targetId?: string
+}
+
+interface CopiedSelection {
+  nodes: Array<{ node: FlowNode; pos: FlowNodePosition }>
+  edges: FlowEdge[]
+}
 
 const SHAPE_ICONS: Record<FlowNodeShape, React.ReactNode> = {
   start: <Play className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
@@ -130,13 +188,23 @@ const SHAPE_ICONS: Record<FlowNodeShape, React.ReactNode> = {
 }
 
 const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({ id, data, selected }) => {
+  const actionsRef = useContext(CanvasActionsContext)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(data.label)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const lastEditTokenRef = useRef(data.editToken)
 
   useEffect(() => {
     if (!editing) setDraft(data.label)
   }, [data.label, editing])
+
+  useEffect(() => {
+    if (data.editToken > 0 && data.editToken !== lastEditTokenRef.current) {
+      lastEditTokenRef.current = data.editToken
+      setDraft(data.label)
+      setEditing(true)
+    }
+  }, [data.editToken, data.label])
 
   useEffect(() => {
     if (editing) {
@@ -151,7 +219,7 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
     setEditing(false)
     const trimmed = draft.trim()
     if (trimmed && trimmed !== data.label) {
-      data.onRename(id, trimmed)
+      actionsRef?.current.renameNode(id, trimmed)
     } else {
       setDraft(data.label)
     }
@@ -159,12 +227,12 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
 
   const quickAddStyle: React.CSSProperties =
     data.direction === 'TD'
-      ? { left: '50%', bottom: -28, transform: 'translateX(-50%)' }
+      ? { left: '50%', bottom: -34, transform: 'translateX(-50%)' }
       : data.direction === 'BT'
-        ? { left: '50%', top: -28, transform: 'translateX(-50%)' }
+        ? { left: '50%', top: -34, transform: 'translateX(-50%)' }
         : data.direction === 'RL'
-          ? { top: '50%', left: -28, transform: 'translateY(-50%)' }
-          : { top: '50%', right: -28, transform: 'translateY(-50%)' }
+          ? { top: '50%', left: -34, transform: 'translateY(-50%)' }
+          : { top: '50%', right: -34, transform: 'translateY(-50%)' }
 
   return (
     <div
@@ -222,14 +290,15 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
       {!editing && (
         <button
           type="button"
-          title="快速添加下一步并自动连线"
+          data-composite-row="true"
+          title="添加下游节点并连线 (Tab)"
           aria-label="快速添加下一步"
           style={quickAddStyle}
           className="mv-wf-quick-add nodrag nopan"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
-            data.onQuickAddNext(id)
+            actionsRef?.current.quickAddNext(id)
           }}
         >
           <Plus className="w-3.5 h-3.5" strokeWidth={2} />
@@ -254,22 +323,40 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
     selected,
     data
   }) => {
-    const [edgePath, labelX, labelY] = getSmoothStepPath({
-      sourceX,
-      sourceY,
-      sourcePosition,
-      targetX,
-      targetY,
-      targetPosition,
-      borderRadius: 12
-    })
+    const actionsRef = useContext(CanvasActionsContext)
+    const curveMode = data?.curveMode ?? 'smoothstep'
+    const [edgePath, labelX, labelY] =
+      curveMode === 'bezier'
+        ? getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition })
+        : curveMode === 'straight'
+          ? getStraightPath({ sourceX, sourceY, targetX, targetY })
+          : getSmoothStepPath({
+              sourceX,
+              sourceY,
+              sourcePosition,
+              targetX,
+              targetY,
+              targetPosition,
+              borderRadius: 12
+            })
+
     const [editing, setEditing] = useState(false)
     const [draft, setDraft] = useState(data?.label ?? '')
     const inputRef = useRef<HTMLInputElement | null>(null)
+    const lastEditTokenRef = useRef(data?.editToken ?? 0)
 
     useEffect(() => {
       if (!editing) setDraft(data?.label ?? '')
     }, [data?.label, editing])
+
+    useEffect(() => {
+      const token = data?.editToken ?? 0
+      if (token > 0 && token !== lastEditTokenRef.current) {
+        lastEditTokenRef.current = token
+        setDraft(data?.label ?? '')
+        setEditing(true)
+      }
+    }, [data?.editToken, data?.label])
 
     useEffect(() => {
       if (editing) {
@@ -284,7 +371,7 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
       setEditing(false)
       const next = draft.trim()
       if (next !== (data?.label ?? '')) {
-        data?.onRenameEdge(id, next)
+        actionsRef?.current.renameEdge(id, next)
       }
     }
 
@@ -334,6 +421,7 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
               ) : (
                 <button
                   type="button"
+                  data-composite-row="true"
                   title="双击编辑连线文字"
                   className={`mv-wf-edge-pill ${selected ? 'is-selected' : ''} ${
                     !labelText ? 'opacity-70 border-dashed' : ''
@@ -356,6 +444,7 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
 
 const NODE_TYPES = { workflowNode: WorkflowNodeComponent }
 const EDGE_TYPES = { workflowEdge: WorkflowEdgeComponent }
+const ARROW_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 } as const
 
 function defaultHandlesForDirection(direction: FlowDirection): {
   sourceHandle: string
@@ -367,43 +456,52 @@ function defaultHandlesForDirection(direction: FlowDirection): {
   return { sourceHandle: 'right', targetHandle: 'left' }
 }
 
-function buildRfEdge(
-  edge: FlowEdge,
+function resolveSmartHandles(
+  fromPos: FlowNodePosition | undefined,
+  toPos: FlowNodePosition | undefined,
   direction: FlowDirection,
-  onRenameEdge: (id: string, nextLabel: string) => void
-): WorkflowRFEdge {
-  const edgeStyle = getFlowEdgeStyle(edge)
-  const arrow: FlowEdgeArrow = edge.arrow ?? 'arrow'
-  const handles = defaultHandlesForDirection(direction)
-  const strokeWidth = edgeStyle === 'thick' ? 2.6 : 1.75
-  const marker = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
-  return {
-    id: edge.id,
-    source: edge.from,
-    target: edge.to,
-    sourceHandle: handles.sourceHandle,
-    targetHandle: handles.targetHandle,
-    type: 'workflowEdge',
-    markerEnd: arrow === 'arrow' || arrow === 'bi' ? marker : undefined,
-    markerStart: arrow === 'bi' ? marker : undefined,
-    style: {
-      strokeWidth,
-      ...(edgeStyle === 'dashed' ? { strokeDasharray: '6 4' } : {})
-    },
-    data: {
-      label: edge.label,
-      edgeStyle,
-      arrow,
-      onRenameEdge
+  explicit?: { sourceHandle?: string | null; targetHandle?: string | null }
+): { sourceHandle: string; targetHandle: string } {
+  if (explicit?.sourceHandle && explicit?.targetHandle) {
+    return { sourceHandle: explicit.sourceHandle, targetHandle: explicit.targetHandle }
+  }
+  if (fromPos && toPos) {
+    const dx = toPos.x - fromPos.x
+    const dy = toPos.y - fromPos.y
+    const absX = Math.abs(dx)
+    const absY = Math.abs(dy)
+    if (absY > absX * 1.15 && absY > 24) {
+      return dy >= 0
+        ? { sourceHandle: 'bottom', targetHandle: 'top' }
+        : { sourceHandle: 'top', targetHandle: 'bottom' }
+    }
+    if (absX > absY * 1.15 && absX > 24) {
+      return dx >= 0
+        ? { sourceHandle: 'right', targetHandle: 'left' }
+        : { sourceHandle: 'left', targetHandle: 'right' }
     }
   }
+  return defaultHandlesForDirection(direction)
+}
+
+function hydrateGraphPositions(parsed: FlowGraph): FlowGraph {
+  const cloned = cloneFlowGraph(parsed)
+  const missingAny = cloned.nodes.some((n) => !cloned.positions?.[n.id])
+  if (missingAny) {
+    const auto = computeAutoFlowLayout(cloned)
+    cloned.positions = { ...auto, ...(cloned.positions ?? {}) }
+  }
+  return cloned
+}
+
+function snapCoord(value: number, snap: boolean): number {
+  return snap ? Math.round(value / 16) * 16 : Math.round(value)
 }
 
 export interface FlowchartCanvasEditorProps {
   code: string
   onChange: (nextCode: string) => void
   onSwitchToSource?: () => void
-  onSwitchToForm?: () => void
   /** Optional extra buttons placed at the right end of the top toolbar. */
   toolbarExtra?: React.ReactNode
 }
@@ -412,20 +510,26 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   code,
   onChange,
   onSwitchToSource,
-  onSwitchToForm,
   toolbarExtra
 }) => {
   const rf = useReactFlow()
   const canvasWrapRef = useRef<HTMLDivElement | null>(null)
+  const canvasStageRef = useRef<HTMLDivElement | null>(null)
   const lastEmittedCodeRef = useRef<string | null>(null)
+  const emitTimerRef = useRef<number | null>(null)
+  const pendingEmitGraphRef = useRef<FlowGraph | null>(null)
+  const lastTextBurstAtRef = useRef(0)
+  const edgeHandlesRef = useRef<Map<string, { sourceHandle?: string | null; targetHandle?: string | null }>>(
+    new Map()
+  )
+  const copiedRef = useRef<CopiedSelection | null>(null)
+  const pasteCountRef = useRef(0)
+  const lastPaneClickRef = useRef<{ at: number; x: number; y: number } | null>(null)
+  const editTokenCounterRef = useRef(0)
 
-  const parsedInitial = useMemo(() => parseMermaidFlowchart(code), [code])
   const [graph, setGraph] = useState<FlowGraph | null>(() => {
-    if (!parsedInitial) return null
-    const cloned = cloneFlowGraph(parsedInitial)
-    const auto = computeAutoFlowLayout(cloned)
-    cloned.positions = { ...auto, ...(cloned.positions ?? {}) }
-    return cloned
+    const parsed = parseMermaidFlowchart(code)
+    return parsed ? hydrateGraphPositions(parsed) : null
   })
 
   // Undo / Redo history stacks
@@ -439,7 +543,18 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const selectedEdgeIdsRef = useRef<string[]>([])
   selectedNodeIdsRef.current = selectedNodeIds
   selectedEdgeIdsRef.current = selectedEdgeIds
+
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>('select')
+  const [spacePanning, setSpacePanning] = useState(false)
+  const [snapEnabled, setSnapEnabled] = useState(false)
+  const [edgeCurve, setEdgeCurve] = useState<EdgeCurveMode>('smoothstep')
+  const [zoomPct, setZoomPct] = useState(100)
   const [showMinimap, setShowMinimap] = useState(false)
+  const [copiedSource, setCopiedSource] = useState(false)
+  const [hasClipboard, setHasClipboard] = useState(false)
+  const [contextMenu, setContextMenu] = useState<CanvasContextMenu | null>(null)
+  const [editTarget, setEditTarget] = useState<{ kind: 'node' | 'edge'; id: string; token: number } | null>(null)
+
   const [tplOpen, setTplOpen] = useState(false)
   const tplBtnRef = useRef<HTMLButtonElement | null>(null)
   const [aiOpen, setAiOpen] = useState(false)
@@ -450,27 +565,66 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const [newGroupName, setNewGroupName] = useState('')
   const [addingGroup, setAddingGroup] = useState(false)
 
-  // Keep a ref to latest graph so stable callbacks never go stale
   const graphRef = useRef<FlowGraph | null>(graph)
   graphRef.current = graph
 
-  // Re-sync when parent passes an external code update (e.g. template / source switch)
+  const flushEmit = useCallback(
+    (explicitGraph?: FlowGraph) => {
+      if (emitTimerRef.current !== null) {
+        window.clearTimeout(emitTimerRef.current)
+        emitTimerRef.current = null
+      }
+      const target = explicitGraph ?? pendingEmitGraphRef.current
+      pendingEmitGraphRef.current = null
+      if (!target) return
+      const serialized = serializeFlowchartToMermaid(target)
+      if (serialized === lastEmittedCodeRef.current) return
+      lastEmittedCodeRef.current = serialized
+      onChange(serialized)
+    },
+    [onChange]
+  )
+
+  const scheduleEmit = useCallback(
+    (nextGraph: FlowGraph, immediate: boolean) => {
+      pendingEmitGraphRef.current = nextGraph
+      if (immediate) {
+        flushEmit(nextGraph)
+        return
+      }
+      if (emitTimerRef.current !== null) {
+        window.clearTimeout(emitTimerRef.current)
+      }
+      emitTimerRef.current = window.setTimeout(() => {
+        emitTimerRef.current = null
+        flushEmit()
+      }, 140)
+    },
+    [flushEmit]
+  )
+
+  useEffect(() => () => flushEmit(), [flushEmit])
+
+  // Sync only when parent supplies a genuinely external code update (e.g. template / source switch)
   useEffect(() => {
     if (lastEmittedCodeRef.current !== null && code === lastEmittedCodeRef.current) {
       return
+    }
+    if (emitTimerRef.current !== null) {
+      window.clearTimeout(emitTimerRef.current)
+      emitTimerRef.current = null
+      pendingEmitGraphRef.current = null
     }
     const parsed = parseMermaidFlowchart(code)
     if (!parsed) {
       setGraph(null)
       return
     }
-    const cloned = cloneFlowGraph(parsed)
-    const auto = computeAutoFlowLayout(cloned)
-    cloned.positions = { ...auto, ...(cloned.positions ?? {}) }
+    edgeHandlesRef.current.clear()
     historyPastRef.current = []
     historyFutureRef.current = []
     setHistoryMeta({ canUndo: false, canRedo: false })
-    setGraph(cloned)
+    setGraph(hydrateGraphPositions(parsed))
   }, [code])
 
   const syncHistoryMeta = useCallback(() => {
@@ -480,48 +634,64 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     })
   }, [])
 
+  const triggerInlineEdit = useCallback((kind: 'node' | 'edge', id: string) => {
+    const token = ++editTokenCounterRef.current
+    setEditTarget({ kind, id, token })
+  }, [])
+
   const commitGraph = useCallback(
-    (updater: (draft: FlowGraph) => void, options?: { skipHistory?: boolean }) => {
+    (
+      updater: (draft: FlowGraph) => void,
+      options?: { textBurst?: boolean; debounceEmit?: boolean }
+    ) => {
       const current = graphRef.current
       if (!current) return
       const next = cloneFlowGraph(current)
       updater(next)
-      if (!options?.skipHistory) {
-        historyPastRef.current = [...historyPastRef.current.slice(-(MAX_HISTORY - 1)), cloneFlowGraph(current)]
+      const now = Date.now()
+      const shouldRecordHistory = options?.textBurst
+        ? now - lastTextBurstAtRef.current > 450
+        : true
+      if (options?.textBurst) {
+        lastTextBurstAtRef.current = now
+      } else {
+        lastTextBurstAtRef.current = 0
+      }
+      if (shouldRecordHistory) {
+        historyPastRef.current = [
+          ...historyPastRef.current.slice(-(MAX_HISTORY - 1)),
+          cloneFlowGraph(current)
+        ]
         historyFutureRef.current = []
         syncHistoryMeta()
       }
       setGraph(next)
-      const serialized = serializeFlowchartToMermaid(next)
-      lastEmittedCodeRef.current = serialized
-      onChange(serialized)
+      scheduleEmit(next, !options?.debounceEmit)
     },
-    [onChange, syncHistoryMeta]
+    [scheduleEmit, syncHistoryMeta]
   )
 
   const handleUndo = useCallback(() => {
     const current = graphRef.current
     if (!current || historyPastRef.current.length === 0) return
+    lastTextBurstAtRef.current = 0
     const prev = historyPastRef.current.pop()!
     historyFutureRef.current.push(cloneFlowGraph(current))
     syncHistoryMeta()
     setGraph(prev)
-    const serialized = serializeFlowchartToMermaid(prev)
-    lastEmittedCodeRef.current = serialized
-    onChange(serialized)
-  }, [onChange, syncHistoryMeta])
+    scheduleEmit(prev, true)
+  }, [scheduleEmit, syncHistoryMeta])
 
   const handleRedo = useCallback(() => {
     const current = graphRef.current
     if (!current || historyFutureRef.current.length === 0) return
+    lastTextBurstAtRef.current = 0
     const next = historyFutureRef.current.pop()!
     historyPastRef.current.push(cloneFlowGraph(current))
     syncHistoryMeta()
     setGraph(next)
-    const serialized = serializeFlowchartToMermaid(next)
-    lastEmittedCodeRef.current = serialized
-    onChange(serialized)
-  }, [onChange, syncHistoryMeta])
+    scheduleEmit(next, true)
+  }, [scheduleEmit, syncHistoryMeta])
 
   const handleRenameNode = useCallback(
     (nodeId: string, nextLabel: string) => {
@@ -544,18 +714,19 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   )
 
   const handleQuickAddNext = useCallback(
-    (fromId: string) => {
+    (fromId: string, startEditing = true) => {
+      setContextMenu(null)
       let createdId = ''
       commitGraph((draft) => {
         const fromNode = draft.nodes.find((n) => n.id === fromId)
         const basePos = draft.positions?.[fromId] ?? { x: 128, y: 128 }
         const stepX = draft.direction === 'LR' ? 240 : draft.direction === 'RL' ? -240 : 0
-        const stepY = draft.direction === 'TD' ? 128 : draft.direction === 'BT' ? -128 : 0
+        const stepY = draft.direction === 'TD' ? 120 : draft.direction === 'BT' ? -120 : 0
         const existingOut = draft.edges.filter((e) => e.from === fromId).length
         const fanOffset = existingOut * 88
         const nextPos: FlowNodePosition = {
-          x: Math.round((basePos.x + stepX + (stepX === 0 ? fanOffset : 0)) / 16) * 16,
-          y: Math.round((basePos.y + stepY + (stepY === 0 ? fanOffset : 0)) / 16) * 16
+          x: snapCoord(basePos.x + stepX + (stepX === 0 ? fanOffset : 0), snapEnabled),
+          y: snapCoord(basePos.y + stepY + (stepY === 0 ? fanOffset : 0), snapEnabled)
         }
         createdId = nextFlowNodeId(draft.nodes)
         draft.nodes.push({
@@ -576,14 +747,149 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       if (createdId) {
         setSelectedNodeIds([createdId])
         setSelectedEdgeIds([])
+        if (startEditing) {
+          requestAnimationFrame(() => triggerInlineEdit('node', createdId))
+        }
       }
     },
-    [commitGraph]
+    [commitGraph, snapEnabled, triggerInlineEdit]
   )
 
-  // Convert FlowGraph -> React Flow nodes & edges
+  const handleAddYesNoBranch = useCallback(
+    (fromId: string) => {
+      const created: string[] = []
+      commitGraph((draft) => {
+        const fromNode = draft.nodes.find((n) => n.id === fromId)
+        const basePos = draft.positions?.[fromId] ?? { x: 128, y: 128 }
+        const horizontal = draft.direction === 'LR' || draft.direction === 'RL'
+        const dirSign = draft.direction === 'RL' || draft.direction === 'BT' ? -1 : 1
+        const branches: Array<{ label: string; edgeLabel: string; color: FlowNodeColor; offset: number }> = [
+          { label: '执行分支', edgeLabel: '是', color: 'green', offset: -64 },
+          { label: '备选分支', edgeLabel: '否', color: 'rose', offset: 64 }
+        ]
+        for (const b of branches) {
+          const nid = nextFlowNodeId(draft.nodes)
+          created.push(nid)
+          draft.nodes.push({
+            id: nid,
+            label: b.label,
+            shape: 'process',
+            color: b.color,
+            ...(fromNode?.subgraphId ? { subgraphId: fromNode.subgraphId } : {})
+          })
+          draft.edges.push({
+            id: nextFlowEdgeId(draft.edges),
+            from: fromId,
+            to: nid,
+            label: b.edgeLabel,
+            ...(b.edgeLabel === '否' ? { dashed: true, style: 'dashed' as const } : {})
+          })
+          const pos: FlowNodePosition = horizontal
+            ? { x: snapCoord(basePos.x + 240 * dirSign, snapEnabled), y: snapCoord(basePos.y + b.offset, snapEnabled) }
+            : { x: snapCoord(basePos.x + b.offset * 2.2, snapEnabled), y: snapCoord(basePos.y + 128 * dirSign, snapEnabled) }
+          draft.positions = { ...(draft.positions ?? {}), [nid]: pos }
+        }
+      })
+      if (created.length > 0) {
+        setSelectedNodeIds(created)
+        setSelectedEdgeIds([])
+      }
+    },
+    [commitGraph, snapEnabled]
+  )
+
+  const handleInsertNodeOnEdge = useCallback(
+    (edgeId: string) => {
+      let createdId = ''
+      commitGraph((draft) => {
+        const idx = draft.edges.findIndex((e) => e.id === edgeId)
+        if (idx < 0) return
+        const orig = draft.edges[idx]
+        const fromPos = draft.positions?.[orig.from] ?? { x: 100, y: 100 }
+        const toPos = draft.positions?.[orig.to] ?? { x: 340, y: 100 }
+        const midPos: FlowNodePosition = {
+          x: snapCoord((fromPos.x + toPos.x) / 2, snapEnabled),
+          y: snapCoord((fromPos.y + toPos.y) / 2, snapEnabled)
+        }
+        createdId = nextFlowNodeId(draft.nodes)
+        draft.nodes.push({
+          id: createdId,
+          label: '中间步骤',
+          shape: 'process',
+          color: 'default'
+        })
+        draft.positions = { ...(draft.positions ?? {}), [createdId]: midPos }
+        draft.edges.splice(idx, 1, {
+          ...orig,
+          id: orig.id,
+          to: createdId
+        })
+        draft.edges.push({
+          id: nextFlowEdgeId(draft.edges),
+          from: createdId,
+          to: orig.to,
+          label: '',
+          style: orig.style,
+          dashed: orig.dashed,
+          arrow: orig.arrow
+        })
+      })
+      if (createdId) {
+        edgeHandlesRef.current.delete(edgeId)
+        setSelectedNodeIds([createdId])
+        setSelectedEdgeIds([])
+        requestAnimationFrame(() => triggerInlineEdit('node', createdId))
+      }
+    },
+    [commitGraph, snapEnabled, triggerInlineEdit]
+  )
+
+  const actionsRef = useRef<CanvasActions>({
+    renameNode: handleRenameNode,
+    quickAddNext: handleQuickAddNext,
+    renameEdge: handleRenameEdge
+  })
+  actionsRef.current = {
+    renameNode: handleRenameNode,
+    quickAddNext: handleQuickAddNext,
+    renameEdge: handleRenameEdge
+  }
+
+  // Structural reconciliation into React Flow state so unchanged nodes/edges keep reference equality
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<WorkflowRFNode>([])
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<WorkflowRFEdge>([])
+
+  const applySelection = useCallback(
+    (nodeIds: string[], edgeIds: string[]) => {
+      const nodeSet = new Set(nodeIds)
+      const edgeSet = new Set(edgeIds)
+      selectedNodeIdsRef.current = nodeIds
+      selectedEdgeIdsRef.current = edgeIds
+      setSelectedNodeIds(nodeIds)
+      setSelectedEdgeIds(edgeIds)
+      setRfNodes((prev) => {
+        let changed = false
+        const next = prev.map((n) => {
+          const sel = nodeSet.has(n.id)
+          if (Boolean(n.selected) === sel) return n
+          changed = true
+          return { ...n, selected: sel }
+        })
+        return changed ? next : prev
+      })
+      setRfEdges((prev) => {
+        let changed = false
+        const next = prev.map((e) => {
+          const sel = edgeSet.has(e.id)
+          if (Boolean(e.selected) === sel) return e
+          changed = true
+          return { ...e, selected: sel }
+        })
+        return changed ? next : prev
+      })
+    },
+    [setRfEdges, setRfNodes]
+  )
 
   useEffect(() => {
     if (!graph) {
@@ -592,34 +898,118 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       return
     }
     const sgTitleMap = new Map((graph.subgraphs ?? []).map((s) => [s.id, s.title || s.id]))
-    const autoPositions = computeAutoFlowLayout(graph)
+    const missingAnyPos = graph.nodes.some((n) => !graph.positions?.[n.id])
+    const fallbackPositions = missingAnyPos ? computeAutoFlowLayout(graph) : null
     const selectedNodeSet = new Set(selectedNodeIdsRef.current)
     const selectedEdgeSet = new Set(selectedEdgeIdsRef.current)
+    const posMap = new Map<string, FlowNodePosition>()
 
-    setRfNodes(
-      graph.nodes.map((node) => ({
-        id: node.id,
-        type: 'workflowNode',
-        position: graph.positions?.[node.id] ?? autoPositions[node.id] ?? { x: 64, y: 64 },
-        selected: selectedNodeSet.has(node.id),
-        data: {
-          label: node.label,
-          shape: node.shape,
-          color: node.color,
-          subgraphTitle: node.subgraphId ? sgTitleMap.get(node.subgraphId) : undefined,
-          direction: graph.direction,
-          onRename: handleRenameNode,
-          onQuickAddNext: handleQuickAddNext
+    setRfNodes((prevNodes) => {
+      const prevMap = new Map(prevNodes.map((n) => [n.id, n]))
+      return graph.nodes.map((node) => {
+        const pos = graph.positions?.[node.id] ?? fallbackPositions?.[node.id] ?? { x: 64, y: 64 }
+        posMap.set(node.id, pos)
+        const subgraphTitle = node.subgraphId ? sgTitleMap.get(node.subgraphId) : undefined
+        const selected = selectedNodeSet.has(node.id)
+        const editToken = editTarget?.kind === 'node' && editTarget.id === node.id ? editTarget.token : 0
+        const prev = prevMap.get(node.id)
+        if (
+          prev &&
+          prev.position.x === pos.x &&
+          prev.position.y === pos.y &&
+          Boolean(prev.selected) === selected &&
+          prev.data.label === node.label &&
+          prev.data.shape === node.shape &&
+          prev.data.color === node.color &&
+          prev.data.subgraphTitle === subgraphTitle &&
+          prev.data.direction === graph.direction &&
+          prev.data.editToken === editToken
+        ) {
+          return prev
         }
-      }))
-    )
-    setRfEdges(
-      graph.edges.map((edge) => ({
-        ...buildRfEdge(edge, graph.direction, handleRenameEdge),
-        selected: selectedEdgeSet.has(edge.id)
-      }))
-    )
-  }, [graph, handleQuickAddNext, handleRenameEdge, handleRenameNode, setRfEdges, setRfNodes])
+        return {
+          ...(prev ?? {}),
+          id: node.id,
+          type: 'workflowNode' as const,
+          position: pos,
+          selected,
+          data: {
+            label: node.label,
+            shape: node.shape,
+            color: node.color,
+            subgraphTitle,
+            direction: graph.direction,
+            editToken
+          }
+        }
+      })
+    })
+
+    // Ensure posMap is always populated even if React defers the updater above
+    for (const node of graph.nodes) {
+      if (!posMap.has(node.id)) {
+        posMap.set(
+          node.id,
+          graph.positions?.[node.id] ?? fallbackPositions?.[node.id] ?? { x: 64, y: 64 }
+        )
+      }
+    }
+
+    setRfEdges((prevEdges) => {
+      const prevMap = new Map(prevEdges.map((e) => [e.id, e]))
+      return graph.edges.map((edge) => {
+        const edgeStyle = getFlowEdgeStyle(edge)
+        const arrow: FlowEdgeArrow = edge.arrow ?? 'arrow'
+        const handles = resolveSmartHandles(
+          posMap.get(edge.from),
+          posMap.get(edge.to),
+          graph.direction,
+          edgeHandlesRef.current.get(edge.id)
+        )
+        const selected = selectedEdgeSet.has(edge.id)
+        const editToken = editTarget?.kind === 'edge' && editTarget.id === edge.id ? editTarget.token : 0
+        const prev = prevMap.get(edge.id)
+        if (
+          prev &&
+          prev.source === edge.from &&
+          prev.target === edge.to &&
+          prev.sourceHandle === handles.sourceHandle &&
+          prev.targetHandle === handles.targetHandle &&
+          Boolean(prev.selected) === selected &&
+          prev.data?.label === edge.label &&
+          prev.data?.edgeStyle === edgeStyle &&
+          prev.data?.arrow === arrow &&
+          prev.data?.curveMode === edgeCurve &&
+          prev.data?.editToken === editToken
+        ) {
+          return prev
+        }
+        const strokeWidth = edgeStyle === 'thick' ? 2.6 : 1.75
+        return {
+          id: edge.id,
+          source: edge.from,
+          target: edge.to,
+          sourceHandle: handles.sourceHandle,
+          targetHandle: handles.targetHandle,
+          type: 'workflowEdge' as const,
+          selected,
+          markerEnd: arrow === 'arrow' || arrow === 'bi' ? ARROW_MARKER : undefined,
+          markerStart: arrow === 'bi' ? ARROW_MARKER : undefined,
+          style: {
+            strokeWidth,
+            ...(edgeStyle === 'dashed' ? { strokeDasharray: '6 4' } : {})
+          },
+          data: {
+            label: edge.label,
+            edgeStyle,
+            arrow,
+            curveMode: edgeCurve,
+            editToken
+          }
+        }
+      })
+    })
+  }, [edgeCurve, editTarget, graph, setRfEdges, setRfNodes])
 
   const handleSelectionChange = useCallback((params: OnSelectionChangeParams) => {
     setSelectedNodeIds(params.nodes.map((n) => n.id))
@@ -640,8 +1030,35 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         })
       })
       if (createdEdgeId) {
+        if (conn.sourceHandle && conn.targetHandle) {
+          edgeHandlesRef.current.set(createdEdgeId, {
+            sourceHandle: conn.sourceHandle,
+            targetHandle: conn.targetHandle
+          })
+        }
         setSelectedNodeIds([])
         setSelectedEdgeIds([createdEdgeId])
+      }
+    },
+    [commitGraph]
+  )
+
+  const handleReconnect = useCallback(
+    (oldEdge: WorkflowRFEdge, nextConn: Connection) => {
+      if (!nextConn.source || !nextConn.target || nextConn.source === nextConn.target) return
+      commitGraph((draft) => {
+        const target = draft.edges.find((e) => e.id === oldEdge.id)
+        if (!target) return
+        target.from = nextConn.source!
+        target.to = nextConn.target!
+      })
+      if (nextConn.sourceHandle && nextConn.targetHandle) {
+        edgeHandlesRef.current.set(oldEdge.id, {
+          sourceHandle: nextConn.sourceHandle,
+          targetHandle: nextConn.targetHandle
+        })
+      } else {
+        edgeHandlesRef.current.delete(oldEdge.id)
       }
     },
     [commitGraph]
@@ -650,63 +1067,79 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const handleNodeDragStop: OnNodeDrag<WorkflowRFNode> = useCallback(
     (_event, _node, draggedNodes) => {
       if (draggedNodes.length === 0) return
+      const current = graphRef.current
+      if (!current) return
+      let actuallyMoved = false
+      for (const n of draggedNodes) {
+        const prev = current.positions?.[n.id]
+        const nx = snapCoord(n.position.x, snapEnabled)
+        const ny = snapCoord(n.position.y, snapEnabled)
+        if (!prev || Math.abs(prev.x - nx) >= 1 || Math.abs(prev.y - ny) >= 1) {
+          actuallyMoved = true
+          break
+        }
+      }
+      if (!actuallyMoved) return
       commitGraph((draft) => {
         const nextPositions = { ...(draft.positions ?? {}) }
         for (const n of draggedNodes) {
           nextPositions[n.id] = {
-            x: Math.round(n.position.x / 16) * 16,
-            y: Math.round(n.position.y / 16) * 16
+            x: snapCoord(n.position.x, snapEnabled),
+            y: snapCoord(n.position.y, snapEnabled)
           }
         }
         draft.positions = nextPositions
       })
     },
-    [commitGraph]
+    [commitGraph, snapEnabled]
   )
 
   const addNodeAt = useCallback(
-    (shape: FlowNodeShape, position?: FlowNodePosition) => {
+    (shape: FlowNodeShape, position?: FlowNodePosition, startEditing = false) => {
       const current = graphRef.current
       if (!current) return
       let createdId = ''
-      const anchorId =
-        !position && selectedNodeIds.length === 1 ? selectedNodeIds[0] : null
+      const anchorId = !position && selectedNodeIdsRef.current.length === 1 ? selectedNodeIdsRef.current[0] : null
       commitGraph((draft) => {
         createdId = nextFlowNodeId(draft.nodes)
         let targetPos: FlowNodePosition
         if (position) {
-          targetPos = {
-            x: Math.round(position.x / 16) * 16,
-            y: Math.round(position.y / 16) * 16
-          }
+          targetPos = { x: snapCoord(position.x, snapEnabled), y: snapCoord(position.y, snapEnabled) }
         } else if (anchorId && draft.positions?.[anchorId]) {
           const base = draft.positions[anchorId]
           const dx = draft.direction === 'LR' ? 240 : draft.direction === 'RL' ? -240 : 0
-          const dy = draft.direction === 'TD' ? 128 : draft.direction === 'BT' ? -128 : 0
+          const dy = draft.direction === 'TD' ? 120 : draft.direction === 'BT' ? -120 : 0
           targetPos = {
-            x: Math.round((base.x + dx) / 16) * 16,
-            y: Math.round((base.y + dy) / 16) * 16
+            x: snapCoord(base.x + dx, snapEnabled),
+            y: snapCoord(base.y + dy, snapEnabled)
           }
         } else {
-          const idx = draft.nodes.length
-          targetPos = {
-            x: Math.round((96 + (idx % 4) * 224) / 16) * 16,
-            y: Math.round((96 + Math.floor(idx / 4) * 112) / 16) * 16
+          // Place cleanly near center of current viewport with slight cascade offset
+          const stage = canvasStageRef.current
+          if (stage) {
+            const rect = stage.getBoundingClientRect()
+            const center = rf.screenToFlowPosition({
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2
+            })
+            const offset = (draft.nodes.length % 5) * 20 - 40
+            targetPos = {
+              x: snapCoord(center.x - DEFAULT_NODE_WIDTH / 2 + offset, snapEnabled),
+              y: snapCoord(center.y - DEFAULT_NODE_HEIGHT / 2 + offset, snapEnabled)
+            }
+          } else {
+            const idx = draft.nodes.length
+            targetPos = {
+              x: snapCoord(96 + (idx % 4) * 224, snapEnabled),
+              y: snapCoord(96 + Math.floor(idx / 4) * 112, snapEnabled)
+            }
           }
         }
-        const defaultColor: FlowNodeColor =
-          shape === 'start'
-            ? 'blue'
-            : shape === 'decision'
-              ? 'amber'
-              : shape === 'database'
-                ? 'purple'
-                : 'default'
         draft.nodes.push({
           id: createdId,
           label: DEFAULT_SHAPE_LABEL[shape],
           shape,
-          color: defaultColor
+          color: DEFAULT_SHAPE_COLOR[shape]
         })
         if (anchorId) {
           draft.edges.push({
@@ -721,37 +1154,44 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       if (createdId) {
         setSelectedNodeIds([createdId])
         setSelectedEdgeIds([])
+        if (startEditing) {
+          requestAnimationFrame(() => triggerInlineEdit('node', createdId))
+        }
       }
     },
-    [commitGraph, selectedNodeIds]
+    [commitGraph, rf, snapEnabled, triggerInlineEdit]
   )
 
   const handleAutoLayout = useCallback(() => {
+    edgeHandlesRef.current.clear()
     commitGraph((draft) => {
       draft.positions = computeAutoFlowLayout(draft)
     })
     requestAnimationFrame(() => {
-      void rf.fitView({ padding: 0.2, duration: 240 })
+      void rf.fitView({ padding: 0.2, duration: 220 })
     })
   }, [commitGraph, rf])
 
   const handleDirectionChange = useCallback(
     (nextDir: FlowDirection) => {
+      edgeHandlesRef.current.clear()
       commitGraph((draft) => {
         draft.direction = nextDir
         draft.positions = computeAutoFlowLayout(draft)
       })
       requestAnimationFrame(() => {
-        void rf.fitView({ padding: 0.2, duration: 240 })
+        void rf.fitView({ padding: 0.2, duration: 220 })
       })
     },
     [commitGraph, rf]
   )
 
   const handleDeleteSelection = useCallback(() => {
-    if (selectedNodeIds.length === 0 && selectedEdgeIds.length === 0) return
-    const nodeSet = new Set(selectedNodeIds)
-    const edgeSet = new Set(selectedEdgeIds)
+    const nodeIds = selectedNodeIdsRef.current
+    const edgeIds = selectedEdgeIdsRef.current
+    if (nodeIds.length === 0 && edgeIds.length === 0) return
+    const nodeSet = new Set(nodeIds)
+    const edgeSet = new Set(edgeIds)
     commitGraph((draft) => {
       if (nodeSet.size > 0) {
         draft.nodes = draft.nodes.filter((n) => !nodeSet.has(n.id))
@@ -766,85 +1206,413 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     })
     setSelectedNodeIds([])
     setSelectedEdgeIds([])
-  }, [commitGraph, selectedEdgeIds, selectedNodeIds])
+  }, [commitGraph])
 
-  const handleDuplicateSelectedNode = useCallback(() => {
-    if (selectedNodeIds.length !== 1) return
-    const srcId = selectedNodeIds[0]
-    let createdId = ''
-    commitGraph((draft) => {
-      const src = draft.nodes.find((n) => n.id === srcId)
-      if (!src) return
-      createdId = nextFlowNodeId(draft.nodes)
-      draft.nodes.push({
-        ...src,
-        id: createdId,
-        label: `${src.label} 副本`
+  const handleCopySelection = useCallback(() => {
+    const current = graphRef.current
+    const ids = selectedNodeIdsRef.current
+    if (!current || ids.length === 0) return
+    const idSet = new Set(ids)
+    const nodes = current.nodes
+      .filter((n) => idSet.has(n.id))
+      .map((node) => ({
+        node: { ...node },
+        pos: { ...(current.positions?.[node.id] ?? { x: 96, y: 96 }) }
+      }))
+    const edges = current.edges
+      .filter((e) => idSet.has(e.from) && idSet.has(e.to))
+      .map((e) => ({ ...e }))
+    copiedRef.current = { nodes, edges }
+    pasteCountRef.current = 0
+    setHasClipboard(true)
+  }, [])
+
+  const pasteCopiedNodes = useCallback(
+    (atPos?: FlowNodePosition) => {
+      const clip = copiedRef.current
+      if (!clip || clip.nodes.length === 0) return
+      pasteCountRef.current += 1
+      const step = pasteCountRef.current * 28
+      const createdIds: string[] = []
+      commitGraph((draft) => {
+        const idMap = new Map<string, string>()
+        let minX = Infinity
+        let minY = Infinity
+        for (const item of clip.nodes) {
+          minX = Math.min(minX, item.pos.x)
+          minY = Math.min(minY, item.pos.y)
+        }
+        for (const item of clip.nodes) {
+          const nid = nextFlowNodeId(draft.nodes)
+          idMap.set(item.node.id, nid)
+          createdIds.push(nid)
+          draft.nodes.push({
+            ...item.node,
+            id: nid
+          })
+          const nextX = atPos ? atPos.x + (item.pos.x - minX) : item.pos.x + step
+          const nextY = atPos ? atPos.y + (item.pos.y - minY) : item.pos.y + step
+          draft.positions = {
+            ...(draft.positions ?? {}),
+            [nid]: { x: snapCoord(nextX, snapEnabled), y: snapCoord(nextY, snapEnabled) }
+          }
+        }
+        for (const edge of clip.edges) {
+          const from = idMap.get(edge.from)
+          const to = idMap.get(edge.to)
+          if (!from || !to) continue
+          draft.edges.push({
+            ...edge,
+            id: nextFlowEdgeId(draft.edges),
+            from,
+            to
+          })
+        }
       })
-      const base = draft.positions?.[srcId] ?? { x: 96, y: 96 }
-      draft.positions = {
-        ...(draft.positions ?? {}),
-        [createdId]: { x: base.x + 32, y: base.y + 48 }
+      if (createdIds.length > 0) {
+        setSelectedNodeIds(createdIds)
+        setSelectedEdgeIds([])
+      }
+    },
+    [commitGraph, snapEnabled]
+  )
+
+  const handleDuplicateSelection = useCallback(() => {
+    const current = graphRef.current
+    const ids = selectedNodeIdsRef.current
+    if (!current || ids.length === 0) return
+    const idSet = new Set(ids)
+    const createdIds: string[] = []
+    commitGraph((draft) => {
+      const idMap = new Map<string, string>()
+      for (const src of current.nodes) {
+        if (!idSet.has(src.id)) continue
+        const nid = nextFlowNodeId(draft.nodes)
+        idMap.set(src.id, nid)
+        createdIds.push(nid)
+        draft.nodes.push({
+          ...src,
+          id: nid,
+          label: ids.length === 1 ? `${src.label} 副本` : src.label
+        })
+        const base = draft.positions?.[src.id] ?? { x: 96, y: 96 }
+        draft.positions = {
+          ...(draft.positions ?? {}),
+          [nid]: { x: snapCoord(base.x + 32, snapEnabled), y: snapCoord(base.y + 44, snapEnabled) }
+        }
+      }
+      for (const edge of current.edges) {
+        const from = idMap.get(edge.from)
+        const to = idMap.get(edge.to)
+        if (!from || !to) continue
+        draft.edges.push({
+          ...edge,
+          id: nextFlowEdgeId(draft.edges),
+          from,
+          to
+        })
       }
     })
-    if (createdId) {
-      setSelectedNodeIds([createdId])
+    if (createdIds.length > 0) {
+      setSelectedNodeIds(createdIds)
       setSelectedEdgeIds([])
     }
-  }, [commitGraph, selectedNodeIds])
+  }, [commitGraph, snapEnabled])
+
+  const handleAlignSelected = useCallback(
+    (mode: 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom' | 'distX' | 'distY') => {
+      const ids = selectedNodeIdsRef.current
+      if (ids.length < 2) return
+      const rfNodeMap = new Map(rf.getNodes().map((n) => [n.id, n]))
+      commitGraph((draft) => {
+        const items = ids
+          .map((id) => {
+            const pos = draft.positions?.[id]
+            if (!pos) return null
+            const rfNode = rfNodeMap.get(id)
+            const w = rfNode?.measured?.width ?? DEFAULT_NODE_WIDTH
+            const h = rfNode?.measured?.height ?? DEFAULT_NODE_HEIGHT
+            return { id, x: pos.x, y: pos.y, w, h }
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+        if (items.length < 2) return
+
+        const nextPositions = { ...(draft.positions ?? {}) }
+        if (mode === 'left') {
+          const minX = Math.min(...items.map((i) => i.x))
+          for (const i of items) nextPositions[i.id] = { x: Math.round(minX), y: i.y }
+        } else if (mode === 'right') {
+          const maxR = Math.max(...items.map((i) => i.x + i.w))
+          for (const i of items) nextPositions[i.id] = { x: Math.round(maxR - i.w), y: i.y }
+        } else if (mode === 'centerX') {
+          const avgCx = items.reduce((sum, i) => sum + i.x + i.w / 2, 0) / items.length
+          for (const i of items) nextPositions[i.id] = { x: Math.round(avgCx - i.w / 2), y: i.y }
+        } else if (mode === 'top') {
+          const minY = Math.min(...items.map((i) => i.y))
+          for (const i of items) nextPositions[i.id] = { x: i.x, y: Math.round(minY) }
+        } else if (mode === 'bottom') {
+          const maxB = Math.max(...items.map((i) => i.y + i.h))
+          for (const i of items) nextPositions[i.id] = { x: i.x, y: Math.round(maxB - i.h) }
+        } else if (mode === 'centerY') {
+          const avgCy = items.reduce((sum, i) => sum + i.y + i.h / 2, 0) / items.length
+          for (const i of items) nextPositions[i.id] = { x: i.x, y: Math.round(avgCy - i.h / 2) }
+        } else if (mode === 'distX' && items.length >= 3) {
+          const sorted = [...items].sort((a, b) => a.x - b.x)
+          const first = sorted[0]
+          const last = sorted[sorted.length - 1]
+          const span = last.x + last.w - first.x
+          const totalW = sorted.reduce((sum, i) => sum + i.w, 0)
+          const gap = Math.max(24, (span - totalW) / (sorted.length - 1))
+          let cursor = first.x
+          for (const i of sorted) {
+            nextPositions[i.id] = { x: Math.round(cursor), y: i.y }
+            cursor += i.w + gap
+          }
+        } else if (mode === 'distY' && items.length >= 3) {
+          const sorted = [...items].sort((a, b) => a.y - b.y)
+          const first = sorted[0]
+          const last = sorted[sorted.length - 1]
+          const span = last.y + last.h - first.y
+          const totalH = sorted.reduce((sum, i) => sum + i.h, 0)
+          const gap = Math.max(20, (span - totalH) / (sorted.length - 1))
+          let cursor = first.y
+          for (const i of sorted) {
+            nextPositions[i.id] = { x: i.x, y: Math.round(cursor) }
+            cursor += i.h + gap
+          }
+        }
+        draft.positions = nextPositions
+      })
+    },
+    [commitGraph, rf]
+  )
+
+  const handleBatchColor = useCallback(
+    (color: FlowNodeColor) => {
+      const idSet = new Set(selectedNodeIdsRef.current)
+      if (idSet.size === 0) return
+      commitGraph((draft) => {
+        for (const n of draft.nodes) {
+          if (idSet.has(n.id)) {
+            n.color = color
+            delete n.customStyle
+          }
+        }
+      })
+    },
+    [commitGraph]
+  )
+
+  const handleBatchGroup = useCallback(
+    (groupId: string) => {
+      const idSet = new Set(selectedNodeIdsRef.current)
+      if (idSet.size === 0) return
+      commitGraph((draft) => {
+        for (const n of draft.nodes) {
+          if (idSet.has(n.id)) {
+            if (groupId) n.subgraphId = groupId
+            else delete n.subgraphId
+          }
+        }
+      })
+    },
+    [commitGraph]
+  )
+
+  const handleSelectAll = useCallback(() => {
+    const current = graphRef.current
+    if (!current) return
+    applySelection(
+      current.nodes.map((n) => n.id),
+      []
+    )
+  }, [applySelection])
+
+  const openContextMenuAt = useCallback(
+    (event: MouseEvent | React.MouseEvent, kind: 'pane' | 'node' | 'edge', targetId?: string) => {
+      event.preventDefault()
+      const stage = canvasStageRef.current
+      if (!stage) return
+      const rect = stage.getBoundingClientRect()
+      const menuW = 204
+      const menuH = kind === 'pane' ? 300 : kind === 'node' ? 276 : 216
+      const relX = event.clientX - rect.left
+      const relY = event.clientY - rect.top
+      const x = Math.max(8, Math.min(relX, rect.width - menuW - 8))
+      const y = Math.max(8, Math.min(relY, rect.height - menuH - 8))
+      const flowPos = rf.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      setContextMenu({ x, y, flowPos, kind, targetId })
+    },
+    [rf]
+  )
 
   // Keyboard shortcuts scoped to canvas container (never intercept while typing in inputs)
   useEffect(() => {
     const el = canvasWrapRef.current
     if (!el) return
+    const isEditableTarget = (target: EventTarget | null) => {
+      const node = target as HTMLElement | null
+      return Boolean(
+        node &&
+          (node.tagName === 'INPUT' ||
+            node.tagName === 'TEXTAREA' ||
+            node.tagName === 'SELECT' ||
+            node.isContentEditable)
+      )
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
-      const target = e.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (isEditableTarget(e.target)) return
+      const mod = e.metaKey || e.ctrlKey
+      const key = e.key.toLowerCase()
+
+      if (e.code === 'Space' && !mod && !e.altKey) {
+        e.preventDefault()
+        setSpacePanning(true)
         return
       }
-      const mod = e.metaKey || e.ctrlKey
-      if (mod && !e.altKey && e.key.toLowerCase() === 'z') {
+      if (e.key === 'Escape') {
+        if (contextMenu) {
+          e.preventDefault()
+          e.stopPropagation()
+          setContextMenu(null)
+        } else if (selectedNodeIdsRef.current.length > 0 || selectedEdgeIdsRef.current.length > 0) {
+          e.preventDefault()
+          e.stopPropagation()
+          applySelection([], [])
+        }
+        return
+      }
+      if (mod && !e.altKey && key === 'z') {
         e.preventDefault()
         if (e.shiftKey) handleRedo()
         else handleUndo()
         return
       }
-      if (mod && !e.altKey && e.key.toLowerCase() === 'y') {
+      if (mod && !e.altKey && key === 'y') {
         e.preventDefault()
         handleRedo()
         return
       }
-      if (mod && !e.altKey && e.key.toLowerCase() === 'd') {
+      if (mod && !e.altKey && key === 'c') {
+        if (selectedNodeIdsRef.current.length > 0) {
+          e.preventDefault()
+          handleCopySelection()
+        }
+        return
+      }
+      if (mod && !e.altKey && key === 'v') {
+        if (copiedRef.current) {
+          e.preventDefault()
+          pasteCopiedNodes()
+        }
+        return
+      }
+      if (mod && !e.altKey && key === 'd') {
+        if (selectedNodeIdsRef.current.length > 0) {
+          e.preventDefault()
+          handleDuplicateSelection()
+        }
+        return
+      }
+      if (mod && !e.altKey && key === 'a') {
         e.preventDefault()
-        handleDuplicateSelectedNode()
+        handleSelectAll()
+        return
+      }
+      if (mod && !e.altKey && key === '0') {
+        e.preventDefault()
+        void rf.fitView({ padding: 0.2, duration: 200 })
+        return
+      }
+      if (mod && !e.altKey && (e.key === '=' || e.key === '+')) {
+        e.preventDefault()
+        void rf.zoomIn({ duration: 150 })
+        return
+      }
+      if (mod && !e.altKey && e.key === '-') {
+        e.preventDefault()
+        void rf.zoomOut({ duration: 150 })
+        return
+      }
+      if (!mod && !e.altKey && key === 'v') {
+        setInteractionMode('select')
+        return
+      }
+      if (!mod && !e.altKey && key === 'h') {
+        setInteractionMode('pan')
+        return
+      }
+      if (e.key === 'Tab' && !mod && selectedNodeIdsRef.current.length === 1) {
+        e.preventDefault()
+        handleQuickAddNext(selectedNodeIdsRef.current[0], true)
+        return
+      }
+      if (e.key === 'Enter' && !mod && selectedNodeIdsRef.current.length === 1) {
+        e.preventDefault()
+        triggerInlineEdit('node', selectedNodeIdsRef.current[0])
         return
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedNodeIds.length > 0 || selectedEdgeIds.length > 0) {
+        if (selectedNodeIdsRef.current.length > 0 || selectedEdgeIdsRef.current.length > 0) {
           e.preventDefault()
           handleDeleteSelection()
         }
+        return
+      }
+      if (
+        !mod &&
+        selectedNodeIdsRef.current.length > 0 &&
+        (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+      ) {
+        e.preventDefault()
+        const step = e.shiftKey ? 16 : 4
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        const idSet = new Set(selectedNodeIdsRef.current)
+        commitGraph(
+          (draft) => {
+            const nextPositions = { ...(draft.positions ?? {}) }
+            for (const id of idSet) {
+              const cur = nextPositions[id] ?? { x: 64, y: 64 }
+              nextPositions[id] = { x: cur.x + dx, y: cur.y + dy }
+            }
+            draft.positions = nextPositions
+          },
+          { textBurst: true, debounceEmit: true }
+        )
       }
     }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePanning(false)
+    }
+    const onBlur = () => setSpacePanning(false)
     el.addEventListener('keydown', onKeyDown)
-    return () => el.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      el.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
   }, [
+    applySelection,
+    commitGraph,
+    contextMenu,
+    handleCopySelection,
     handleDeleteSelection,
-    handleDuplicateSelectedNode,
+    handleDuplicateSelection,
+    handleQuickAddNext,
     handleRedo,
+    handleSelectAll,
     handleUndo,
-    selectedEdgeIds.length,
-    selectedNodeIds.length
+    pasteCopiedNodes,
+    rf,
+    triggerInlineEdit
   ])
 
   const handleApplyTemplate = (presetGraph: FlowGraph) => {
+    edgeHandlesRef.current.clear()
     const cloned = cloneFlowGraph(presetGraph)
     cloned.positions = computeAutoFlowLayout(cloned)
     commitGraph((draft) => {
@@ -860,7 +1628,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     setSelectedEdgeIds([])
     setTplOpen(false)
     requestAnimationFrame(() => {
-      void rf.fitView({ padding: 0.2, duration: 240 })
+      void rf.fitView({ padding: 0.2, duration: 220 })
     })
   }
 
@@ -875,6 +1643,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         setAiError(res.error)
         return
       }
+      edgeHandlesRef.current.clear()
       const next = cloneFlowGraph(res.graph)
       next.positions = computeAutoFlowLayout(next)
       commitGraph((draft) => {
@@ -891,12 +1660,24 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       setSelectedNodeIds([])
       setSelectedEdgeIds([])
       requestAnimationFrame(() => {
-        void rf.fitView({ padding: 0.2, duration: 240 })
+        void rf.fitView({ padding: 0.2, duration: 220 })
       })
     } finally {
       setAiBusy(false)
     }
   }
+
+  const handleCopyMermaid = useCallback(() => {
+    const current = graphRef.current
+    if (!current) return
+    flushEmit(current)
+    const text = serializeFlowchartToMermaid(current)
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) return
+      setCopiedSource(true)
+      window.setTimeout(() => setCopiedSource(false), 1600)
+    })
+  }, [flushEmit])
 
   const handlePaletteDragStart = (e: React.DragEvent, shape: FlowNodeShape) => {
     e.dataTransfer.setData('application/x-mv-flow-shape', shape)
@@ -915,8 +1696,38 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     if (!shape || !DEFAULT_SHAPE_LABEL[shape]) return
     e.preventDefault()
     const pos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
-    addNodeAt(shape, { x: pos.x - 76, y: pos.y - 24 })
+    addNodeAt(shape, { x: pos.x - DEFAULT_NODE_WIDTH / 2, y: pos.y - DEFAULT_NODE_HEIGHT / 2 }, false)
   }
+
+  const handlePaneClick = useCallback(
+    (event: React.MouseEvent) => {
+      setContextMenu(null)
+      canvasWrapRef.current?.focus({ preventScroll: true })
+      const now = performance.now()
+      const prev = lastPaneClickRef.current
+      if (
+        prev &&
+        now - prev.at <= 320 &&
+        Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 12
+      ) {
+        lastPaneClickRef.current = null
+        const pos = rf.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+        addNodeAt('process', { x: pos.x - DEFAULT_NODE_WIDTH / 2, y: pos.y - DEFAULT_NODE_HEIGHT / 2 }, true)
+      } else {
+        lastPaneClickRef.current = { at: now, x: event.clientX, y: event.clientY }
+      }
+    },
+    [addNodeAt, rf]
+  )
+
+  const subgraphCountMap = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!graph) return counts
+    for (const n of graph.nodes) {
+      if (n.subgraphId) counts.set(n.subgraphId, (counts.get(n.subgraphId) ?? 0) + 1)
+    }
+    return counts
+  }, [graph])
 
   if (!graph) {
     return (
@@ -924,7 +1735,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         <EmptyState
           icon={<Code2 className="w-6 h-6" strokeWidth={1.75} />}
           title="当前图表不是流程图语法"
-          description="时序图、甘特图、ER 图、思维导图等请使用 Mermaid 源码编辑，或一键创建工作流流程图。"
+          description="时序图、甘特图、ER 图、思维导图等请使用 Mermaid 源码编辑，或一键创建工作流模板。"
           actions={
             <>
               {onSwitchToSource && (
@@ -957,584 +1768,1105 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     selectedNodeIds.length === 1 ? graph.nodes.find((n) => n.id === selectedNodeIds[0]) ?? null : null
   const selectedEdge: FlowEdge | null =
     selectedEdgeIds.length === 1 ? graph.edges.find((e) => e.id === selectedEdgeIds[0]) ?? null : null
+  const multiSelected = selectedNodeIds.length >= 2
   const subgraphs = graph.subgraphs ?? []
+  const effectivePanMode = spacePanning || interactionMode === 'pan'
+
+  const contextNode =
+    contextMenu?.kind === 'node' && contextMenu.targetId
+      ? graph.nodes.find((n) => n.id === contextMenu.targetId) ?? null
+      : null
+  const contextEdge =
+    contextMenu?.kind === 'edge' && contextMenu.targetId
+      ? graph.edges.find((e) => e.id === contextMenu.targetId) ?? null
+      : null
 
   return (
-    <div
-      ref={canvasWrapRef}
-      tabIndex={-1}
-      className="mv-wf-canvas-root flex-1 min-h-0 flex flex-col overflow-hidden bg-window outline-none"
-    >
-      {/* Compact Studio Toolbar */}
-      <div className="shrink-0 min-h-[42px] px-3 py-1.5 border-b border-separator bg-sidebar flex flex-wrap items-center gap-1.5">
-        <SegmentedControl<FlowDirection>
-          size="sm"
-          label="流程方向"
-          value={graph.direction}
-          onChange={handleDirectionChange}
-          options={[
-            { value: 'LR', label: '→', icon: <ArrowRight className="w-3 h-3" strokeWidth={2} /> },
-            { value: 'TD', label: '↓', icon: <ArrowDown className="w-3 h-3" strokeWidth={2} /> },
-            { value: 'RL', label: '←', icon: <ArrowLeft className="w-3 h-3" strokeWidth={2} /> },
-            { value: 'BT', label: '↑', icon: <ArrowUp className="w-3 h-3" strokeWidth={2} /> }
-          ]}
-        />
+    <CanvasActionsContext.Provider value={actionsRef}>
+      <div
+        ref={canvasWrapRef}
+        tabIndex={-1}
+        onMouseDown={() => {
+          if (contextMenu) setContextMenu(null)
+        }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) {
+            flushEmit()
+          }
+        }}
+        className={`mv-wf-canvas-root flex-1 min-h-0 flex flex-col overflow-hidden bg-window outline-none ${
+          effectivePanMode ? 'is-pan-mode' : ''
+        }`}
+      >
+        {/* Studio Toolbar */}
+        <div className="shrink-0 min-h-[42px] px-3 py-1.5 border-b border-separator bg-sidebar flex flex-wrap items-center gap-1.5">
+          {/* Interaction mode: Select (box-select) vs Hand (pan) */}
+          <SegmentedControl<InteractionMode>
+            size="sm"
+            label="画布操作模式"
+            value={effectivePanMode ? 'pan' : 'select'}
+            onChange={setInteractionMode}
+            options={[
+              {
+                value: 'select',
+                label: '选择',
+                icon: <MousePointer2 className="w-3 h-3" strokeWidth={1.75} />
+              },
+              {
+                value: 'pan',
+                label: '抓手',
+                icon: <Hand className="w-3 h-3" strokeWidth={1.75} />
+              }
+            ]}
+          />
 
-        <span className="h-4 w-px bg-separator mx-0.5" aria-hidden="true" />
+          <SegmentedControl<FlowDirection>
+            size="sm"
+            label="流程方向"
+            value={graph.direction}
+            onChange={handleDirectionChange}
+            options={[
+              { value: 'LR', label: '向右', icon: <ArrowRight className="w-3 h-3" strokeWidth={2} /> },
+              { value: 'TD', label: '向下', icon: <ArrowDown className="w-3 h-3" strokeWidth={2} /> },
+              { value: 'RL', label: '向左', icon: <ArrowLeft className="w-3 h-3" strokeWidth={2} /> },
+              { value: 'BT', label: '向上', icon: <ArrowUp className="w-3 h-3" strokeWidth={2} /> }
+            ]}
+          />
 
-        <IconButton
-          size="xs"
-          label="撤销 (⌘/Ctrl+Z)"
-          disabled={!historyMeta.canUndo}
-          onClick={handleUndo}
-        >
-          <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-        </IconButton>
-        <IconButton
-          size="xs"
-          label="重做 (⌘/Ctrl+Shift+Z)"
-          disabled={!historyMeta.canRedo}
-          onClick={handleRedo}
-        >
-          <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-        </IconButton>
+          <span className="h-4 w-px bg-separator mx-0.5" aria-hidden="true" />
 
-        <Button
-          size="xs"
-          variant="plain"
-          title="根据连接关系一键整理节点坐标"
-          onClick={handleAutoLayout}
-        >
-          <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>一键整理</span>
-        </Button>
+          <IconButton
+            size="xs"
+            label={`撤销 (${MOD_LABEL}Z)`}
+            disabled={!historyMeta.canUndo}
+            onClick={handleUndo}
+          >
+            <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton
+            size="xs"
+            label={`重做 (${MOD_LABEL}Shift+Z)`}
+            disabled={!historyMeta.canRedo}
+            onClick={handleRedo}
+          >
+            <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
 
-        <IconButton
-          size="xs"
-          label="适应画布视图"
-          onClick={() => void rf.fitView({ padding: 0.2, duration: 220 })}
-        >
-          <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-        </IconButton>
+          <Button
+            size="xs"
+            variant="plain"
+            title="根据连接关系自动整理全部节点位置"
+            onClick={handleAutoLayout}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>一键整理</span>
+          </Button>
 
-        <IconButton
-          size="xs"
-          label={showMinimap ? '隐藏缩略小地图' : '显示缩略小地图'}
-          active={showMinimap}
-          onClick={() => setShowMinimap((v) => !v)}
-        >
-          <MapIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
-        </IconButton>
+          <IconButton
+            size="xs"
+            label={snapEnabled ? '关闭网格吸附（当前已开启）' : '开启网格吸附（默认丝滑自由拖拽）'}
+            active={snapEnabled}
+            onClick={() => setSnapEnabled((v) => !v)}
+          >
+            <Magnet className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
 
-        <span className="h-4 w-px bg-separator mx-0.5" aria-hidden="true" />
+          <SegmentedControl<EdgeCurveMode>
+            size="sm"
+            label="连线形态"
+            value={edgeCurve}
+            onChange={setEdgeCurve}
+            options={[
+              { value: 'smoothstep', label: '折线' },
+              { value: 'bezier', label: '曲线' },
+              { value: 'straight', label: '直线' }
+            ]}
+          />
 
-        {/* Templates */}
-        <Button
-          ref={tplBtnRef}
-          size="xs"
-          variant="secondary"
-          onClick={() => setTplOpen((v) => !v)}
-        >
-          <Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>模板</span>
-          <ChevronDown className="w-3 h-3 opacity-60" strokeWidth={2} />
-        </Button>
-        <Popover
-          open={tplOpen}
-          anchorEl={tplBtnRef.current}
-          onClose={() => setTplOpen(false)}
-          align="left"
-          widthClass="w-60"
-          label="选择工作流模板"
-        >
-          <div className="p-1.5 space-y-0.5">
-            {NON_IT_FLOW_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                role="menuitem"
-                onClick={() => handleApplyTemplate(preset.graph)}
-                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-subtle transition-colors"
-              >
-                <div className="text-footnote font-medium text-primary">{preset.label}</div>
-                <div className="text-caption text-tertiary truncate">{preset.description}</div>
-              </button>
-            ))}
-          </div>
-        </Popover>
+          <IconButton
+            size="xs"
+            label={`适应画布视图 (${MOD_LABEL}0)`}
+            onClick={() => void rf.fitView({ padding: 0.2, duration: 200 })}
+          >
+            <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
 
-        {/* AI Workflow Generator */}
-        <Button
-          ref={aiBtnRef}
-          size="xs"
-          variant="secondary"
-          onClick={() => {
-            setAiError('')
-            setAiOpen((v) => !v)
-          }}
-        >
-          <Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-          <span>AI 生成</span>
-        </Button>
-        <Popover
-          open={aiOpen}
-          anchorEl={aiBtnRef.current}
-          onClose={() => {
-            if (!aiBusy) setAiOpen(false)
-          }}
-          align="left"
-          widthClass="w-80"
-          label="一句话 AI 生成工作流"
-        >
-          <div className="p-3 space-y-2.5">
-            <div className="text-footnote font-medium text-primary">用一句话描述你的工作流</div>
-            <textarea
-              rows={3}
-              value={aiPrompt}
-              onChange={(e) => setAiPrompt(e.target.value)}
-              placeholder="例如：用户下单后校验库存，充足则扣减并发货，不足则通知补货并退款"
-              className="w-full rounded-lg border border-separator-strong bg-sidebar px-2.5 py-2 text-footnote text-primary outline-none focus:border-accent select-text"
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault()
-                  void handleAiGenerate()
-                }
-              }}
-            />
-            {aiError && <div className="text-caption text-danger">{aiError}</div>}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption text-tertiary">⌘/Ctrl+↵ 生成</span>
-              <Button size="xs" variant="primary" disabled={aiBusy || !aiPrompt.trim()} onClick={() => void handleAiGenerate()}>
-                {aiBusy ? '生成中…' : '生成画布'}
-              </Button>
-            </div>
-          </div>
-        </Popover>
+          <Button
+            size="xs"
+            variant="plain"
+            title="点击重置缩放至 100%"
+            onClick={() => void rf.zoomTo(1, { duration: 160 })}
+            className="font-mono tabular-nums px-1.5"
+          >
+            {zoomPct}%
+          </Button>
 
-        <div className="ml-auto flex items-center gap-1.5">
-          <span className="text-caption text-tertiary tabular-nums hidden md:inline">
-            {graph.nodes.length} 节点 · {graph.edges.length} 连线
-          </span>
-          {onSwitchToForm && (
-            <Button size="xs" variant="plain" onClick={onSwitchToForm}>
-              列表编辑
-            </Button>
-          )}
-          {onSwitchToSource && (
-            <Button size="xs" variant="plain" onClick={onSwitchToSource}>
-              <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>源码</span>
-            </Button>
-          )}
-          {toolbarExtra}
-        </div>
-      </div>
+          <IconButton
+            size="xs"
+            label={showMinimap ? '隐藏缩略小地图' : '显示缩略小地图'}
+            active={showMinimap}
+            onClick={() => setShowMinimap((v) => !v)}
+          >
+            <MapIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
 
-      {/* Main 3-Zone Studio Body */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Node Palette */}
-        <aside className="w-[152px] shrink-0 border-r border-separator bg-sidebar/80 p-2.5 flex flex-col gap-3 overflow-y-auto mv-thin-scroll select-none">
-          <div>
-            <div className="px-1.5 mb-1.5 text-micro font-semibold text-tertiary tracking-wide">
-              拖拽或点击添加
-            </div>
-            <div className="space-y-1">
-              {FLOW_NODE_SHAPE_META.map((item) => (
+          <span className="h-4 w-px bg-separator mx-0.5" aria-hidden="true" />
+
+          {/* Templates */}
+          <Button
+            ref={tplBtnRef}
+            size="xs"
+            variant="secondary"
+            onClick={() => setTplOpen((v) => !v)}
+          >
+            <Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>模板</span>
+            <ChevronDown className="w-3 h-3 opacity-60" strokeWidth={2} />
+          </Button>
+          <Popover
+            open={tplOpen}
+            anchorEl={tplBtnRef.current}
+            onClose={() => setTplOpen(false)}
+            align="left"
+            widthClass="w-60"
+            label="选择工作流模板"
+          >
+            <div className="p-1.5 space-y-0.5">
+              {NON_IT_FLOW_PRESETS.map((preset) => (
                 <button
-                  key={item.value}
+                  key={preset.id}
                   type="button"
-                  data-composite-row=""
-                  draggable
-                  onDragStart={(e) => handlePaletteDragStart(e, item.value)}
-                  onClick={() => addNodeAt(item.value)}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-hairline bg-elevated hover:border-accent/60 hover:bg-subtle text-footnote text-primary transition-colors cursor-grab active:cursor-grabbing"
+                  role="menuitem"
+                  onClick={() => handleApplyTemplate(preset.graph)}
+                  className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-subtle transition-colors"
                 >
-                  <span className="text-secondary">{SHAPE_ICONS[item.value]}</span>
-                  <span className="truncate">{item.label}</span>
+                  <div className="text-footnote font-medium text-primary">{preset.label}</div>
+                  <div className="text-caption text-tertiary truncate">{preset.description}</div>
                 </button>
               ))}
             </div>
-          </div>
+          </Popover>
 
-          <div className="pt-2 border-t border-hairline">
-            <div className="px-1.5 mb-1.5 flex items-center justify-between">
-              <span className="text-micro font-semibold text-tertiary tracking-wide">分组</span>
-              <IconButton
-                size="xs"
-                label="新增分组"
-                onClick={() => setAddingGroup((v) => !v)}
-              >
-                <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-            {addingGroup && (
-              <div className="mb-2 space-y-1.5">
-                <input
-                  value={newGroupName}
-                  onChange={(e) => setNewGroupName(e.target.value)}
-                  placeholder="分组名称…"
-                  className="w-full rounded-md border border-separator-strong bg-window px-2 py-1 text-caption text-primary outline-none focus:border-accent select-text"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newGroupName.trim()) {
-                      commitGraph((draft) => {
-                        const list = draft.subgraphs ?? []
-                        list.push({
-                          id: nextFlowSubgraphId(list, draft.nodes),
-                          title: newGroupName.trim()
-                        })
-                        draft.subgraphs = list
-                      })
-                      setNewGroupName('')
-                      setAddingGroup(false)
-                    } else if (e.key === 'Escape') {
-                      setAddingGroup(false)
-                    }
-                  }}
-                />
-              </div>
-            )}
-            {subgraphs.length === 0 ? (
-              <div className="px-1.5 text-caption text-tertiary leading-relaxed">
-                可选中节点后归入分组
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {subgraphs.map((sg) => (
-                  <div
-                    key={sg.id}
-                    className="flex items-center justify-between gap-1 px-2 py-1 rounded-md bg-subtle/70 text-caption text-secondary"
-                  >
-                    <span className="truncate">{sg.title || sg.id}</span>
-                    <button
-                      type="button"
-                      title="删除分组"
-                      onClick={() =>
-                        commitGraph((draft) => {
-                          draft.subgraphs = (draft.subgraphs ?? []).filter((s) => s.id !== sg.id)
-                          for (const n of draft.nodes) {
-                            if (n.subgraphId === sg.id) delete n.subgraphId
-                          }
-                        })
-                      }
-                      className="text-tertiary hover:text-danger shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-auto pt-2 border-t border-hairline px-1 text-micro text-tertiary leading-relaxed space-y-0.5">
-            <div>• 双击节点/连线直接改字</div>
-            <div>• 悬停节点圆点拖拽连线</div>
-            <div>• Del 删除 · ⌘Z 撤销</div>
-          </div>
-        </aside>
-
-        {/* Center Infinite Interactive Canvas */}
-        <div
-          className="flex-1 min-w-0 min-h-0 relative"
-          onDragOver={handleCanvasDragOver}
-          onDrop={handleCanvasDrop}
-        >
-          <ReactFlow
-            nodes={rfNodes}
-            edges={rfEdges}
-            nodeTypes={NODE_TYPES}
-            edgeTypes={EDGE_TYPES}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={handleConnect}
-            onNodeDragStop={handleNodeDragStop}
-            onSelectionChange={handleSelectionChange}
-            connectionMode={ConnectionMode.Loose}
-            snapToGrid
-            snapGrid={SNAP_GRID}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            minZoom={0.25}
-            maxZoom={2.5}
-            deleteKeyCode={null}
-            proOptions={{ hideAttribution: true }}
+          {/* AI Workflow Generator */}
+          <Button
+            ref={aiBtnRef}
+            size="xs"
+            variant="secondary"
+            onClick={() => {
+              setAiError('')
+              setAiOpen((v) => !v)
+            }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={16} size={1.2} />
-            <Controls showInteractive={false} position="bottom-left" />
-            {showMinimap && (
-              <MiniMap
-                position="bottom-right"
-                pannable
-                zoomable
-                nodeStrokeWidth={2}
-                style={{ width: 150, height: 100 }}
+            <Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+            <span>AI 生成</span>
+          </Button>
+          <Popover
+            open={aiOpen}
+            anchorEl={aiBtnRef.current}
+            onClose={() => {
+              if (!aiBusy) setAiOpen(false)
+            }}
+            align="left"
+            widthClass="w-80"
+            label="一句话 AI 生成工作流"
+          >
+            <div className="p-3 space-y-2.5">
+              <div className="text-footnote font-medium text-primary">用一句话描述你的工作流</div>
+              <textarea
+                rows={3}
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="例如：用户下单后校验库存，充足则扣减并发货，不足则通知补货并退款"
+                className="w-full rounded-lg border border-separator-strong bg-sidebar px-2.5 py-2 text-footnote text-primary outline-none focus:border-accent select-text"
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault()
+                    void handleAiGenerate()
+                  }
+                }}
               />
+              {aiError && <div className="text-caption text-danger">{aiError}</div>}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption text-tertiary">{MOD_LABEL}↵ 生成</span>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  disabled={aiBusy || !aiPrompt.trim()}
+                  onClick={() => void handleAiGenerate()}
+                >
+                  {aiBusy ? '生成中…' : '生成画布'}
+                </Button>
+              </div>
+            </div>
+          </Popover>
+
+          <div className="ml-auto flex items-center gap-1.5">
+            <span className="text-caption text-tertiary tabular-nums hidden xl:inline">
+              {graph.nodes.length} 节点 · {graph.edges.length} 连线
+            </span>
+            <IconButton
+              size="xs"
+              label={copiedSource ? '已复制 Mermaid 源码' : '复制 Mermaid 源码（可发给 AI 继续优化）'}
+              onClick={handleCopyMermaid}
+            >
+              {copiedSource ? (
+                <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+              ) : (
+                <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </IconButton>
+            {onSwitchToSource && (
+              <Button
+                size="xs"
+                variant="plain"
+                onClick={() => {
+                  flushEmit()
+                  onSwitchToSource()
+                }}
+              >
+                <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>源码</span>
+              </Button>
             )}
-          </ReactFlow>
+            {toolbarExtra}
+          </div>
         </div>
 
-        {/* Right Contextual Inspector (appears only when a node or edge is selected) */}
-        {(selectedNode || selectedEdge) && (
-          <aside className="w-[232px] shrink-0 border-l border-separator bg-sidebar/90 p-3 flex flex-col gap-3.5 overflow-y-auto mv-thin-scroll">
-            {selectedNode && (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-footnote font-semibold text-primary flex items-center gap-1.5">
-                    <GitBranch className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                    节点属性
-                  </span>
-                  <span className="text-caption text-tertiary font-mono">{selectedNode.id}</span>
-                </div>
+        {/* Main 3-Zone Studio Body */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* Left Node Palette */}
+          <aside className="w-[152px] shrink-0 border-r border-separator bg-sidebar/80 p-2.5 flex flex-col gap-3 overflow-y-auto mv-thin-scroll select-none">
+            <div>
+              <div className="px-1.5 mb-1.5 text-micro font-semibold text-tertiary tracking-wide">
+                拖拽或点击添加
+              </div>
+              <div className="space-y-1">
+                {FLOW_NODE_SHAPE_META.map((item) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    data-composite-row="true"
+                    data-palette-color={DEFAULT_SHAPE_COLOR[item.value]}
+                    draggable
+                    onDragStart={(e) => handlePaletteDragStart(e, item.value)}
+                    onClick={() => addNodeAt(item.value, undefined, false)}
+                    className="mv-wf-palette-item w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-hairline bg-elevated hover:border-accent/60 hover:bg-subtle text-footnote text-primary transition-colors cursor-grab active:cursor-grabbing"
+                  >
+                    <span className="mv-wf-palette-icon">{SHAPE_ICONS[item.value]}</span>
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-caption font-medium text-secondary">节点文字</label>
-                  <textarea
-                    rows={3}
-                    value={selectedNode.label}
-                    onChange={(e) =>
-                      commitGraph(
-                        (draft) => {
-                          const target = draft.nodes.find((n) => n.id === selectedNode.id)
-                          if (target) target.label = e.target.value
-                        },
-                        { skipHistory: true }
-                      )
-                    }
-                    className="w-full rounded-lg border border-separator-strong bg-window px-2.5 py-1.5 text-footnote text-primary outline-none focus:border-accent select-text"
+            <div className="pt-2 border-t border-hairline">
+              <div className="px-1.5 mb-1.5 flex items-center justify-between">
+                <span className="text-micro font-semibold text-tertiary tracking-wide">分组</span>
+                <IconButton
+                  size="xs"
+                  label="新增分组"
+                  onClick={() => setAddingGroup((v) => !v)}
+                >
+                  <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+              {addingGroup && (
+                <div className="mb-2 space-y-1.5">
+                  <input
+                    autoFocus
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    placeholder="分组名称，回车创建…"
+                    className="w-full rounded-md border border-separator-strong bg-window px-2 py-1 text-caption text-primary outline-none focus:border-accent select-text"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newGroupName.trim()) {
+                        commitGraph((draft) => {
+                          const list = draft.subgraphs ?? []
+                          list.push({
+                            id: nextFlowSubgraphId(list, draft.nodes),
+                            title: newGroupName.trim()
+                          })
+                          draft.subgraphs = list
+                        })
+                        setNewGroupName('')
+                        setAddingGroup(false)
+                      } else if (e.key === 'Escape') {
+                        setAddingGroup(false)
+                      }
+                    }}
                   />
                 </div>
+              )}
+              {subgraphs.length === 0 ? (
+                <div className="px-1.5 text-caption text-tertiary leading-relaxed">
+                  新建分组后，可将单/多选节点归入分组
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {subgraphs.map((sg) => {
+                    const count = subgraphCountMap.get(sg.id) ?? 0
+                    return (
+                      <div
+                        key={sg.id}
+                        className="flex items-center justify-between gap-1 px-2 py-1 rounded-md bg-subtle/70 hover:bg-subtle text-caption text-secondary"
+                      >
+                        <button
+                          type="button"
+                          data-composite-row="true"
+                          title="点击选中该分组内的全部节点"
+                          onClick={() => {
+                            const memberIds = graph.nodes
+                              .filter((n) => n.subgraphId === sg.id)
+                              .map((n) => n.id)
+                            applySelection(memberIds, [])
+                          }}
+                          className="flex-1 min-w-0 flex items-center justify-between gap-1 text-left cursor-pointer"
+                        >
+                          <span className="truncate">{sg.title || sg.id}</span>
+                          <span className="text-micro text-tertiary tabular-nums shrink-0">{count}</span>
+                        </button>
+                        <button
+                          type="button"
+                          title="删除分组"
+                          onClick={() =>
+                            commitGraph((draft) => {
+                              draft.subgraphs = (draft.subgraphs ?? []).filter((s) => s.id !== sg.id)
+                              for (const n of draft.nodes) {
+                                if (n.subgraphId === sg.id) delete n.subgraphId
+                              }
+                            })
+                          }
+                          className="text-tertiary hover:text-danger shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-caption font-medium text-secondary">节点形状</div>
-                  <div className="grid grid-cols-2 gap-1.5">
+            <div className="mt-auto pt-2 border-t border-hairline px-1 text-micro text-tertiary leading-relaxed space-y-0.5">
+              <div>• 双击画布新建 · 右键更多</div>
+              <div>• Tab 加下一步 · Space 抓手</div>
+              <div>• {MOD_LABEL}C/V 复制 · {MOD_LABEL}Z 撤销</div>
+            </div>
+          </aside>
+
+          {/* Center Infinite Interactive Canvas */}
+          <div
+            ref={canvasStageRef}
+            className="flex-1 min-w-0 min-h-0 relative"
+            onDragOver={handleCanvasDragOver}
+            onDrop={handleCanvasDrop}
+          >
+            {/* Multi-Selection Floating Alignment & Batch Action Bar */}
+            {multiSelected && (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">
+                <span className="text-caption font-medium text-primary px-1.5 tabular-nums">
+                  已选 {selectedNodeIds.length} 项
+                </span>
+                <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                <IconButton size="xs" label="左对齐" onClick={() => handleAlignSelected('left')}>
+                  <AlignStartVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton size="xs" label="水平居中对齐" onClick={() => handleAlignSelected('centerX')}>
+                  <AlignCenterVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton size="xs" label="右对齐" onClick={() => handleAlignSelected('right')}>
+                  <AlignEndVertical className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton size="xs" label="顶对齐" onClick={() => handleAlignSelected('top')}>
+                  <AlignStartHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton size="xs" label="垂直居中对齐" onClick={() => handleAlignSelected('centerY')}>
+                  <AlignCenterHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton size="xs" label="底对齐" onClick={() => handleAlignSelected('bottom')}>
+                  <AlignEndHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                {selectedNodeIds.length >= 3 && (
+                  <>
+                    <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                    <IconButton size="xs" label="水平等距分布" onClick={() => handleAlignSelected('distX')}>
+                      <AlignHorizontalSpaceAround className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                    <IconButton size="xs" label="垂直等距分布" onClick={() => handleAlignSelected('distY')}>
+                      <AlignVerticalSpaceAround className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  </>
+                )}
+                <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                <div className="flex items-center gap-1 px-1">
+                  {FLOW_NODE_COLOR_META.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      data-composite-row="true"
+                      title={`批量设为${c.label}`}
+                      onClick={() => handleBatchColor(c.value)}
+                      className="w-4 h-4 rounded-full hover:scale-110 transition-transform cursor-pointer"
+                      style={{ backgroundColor: c.dot }}
+                    />
+                  ))}
+                </div>
+                {subgraphs.length > 0 && (
+                  <>
+                    <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                    <DropdownSelect
+                      size="sm"
+                      ariaLabel="批量归入分组"
+                      value=""
+                      onChange={handleBatchGroup}
+                      options={[
+                        { value: '', label: '移出分组' },
+                        ...subgraphs.map((sg) => ({ value: sg.id, label: `归入：${sg.title || sg.id}` }))
+                      ]}
+                    />
+                  </>
+                )}
+                <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                <IconButton size="xs" label={`复制选中项 (${MOD_LABEL}D)`} onClick={handleDuplicateSelection}>
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+                <IconButton size="xs" danger label="删除选中项 (Del)" onClick={handleDeleteSelection}>
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+            )}
+
+            <ReactFlow
+              nodes={rfNodes}
+              edges={rfEdges}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={handleConnect}
+              onReconnect={handleReconnect}
+              onNodeDragStop={handleNodeDragStop}
+              onSelectionChange={handleSelectionChange}
+              onPaneClick={handlePaneClick}
+              onNodeClick={() => {
+                setContextMenu(null)
+                canvasWrapRef.current?.focus({ preventScroll: true })
+              }}
+              onEdgeClick={() => {
+                setContextMenu(null)
+                canvasWrapRef.current?.focus({ preventScroll: true })
+              }}
+              onPaneContextMenu={(e) => openContextMenuAt(e, 'pane')}
+              onNodeContextMenu={(e, node) => {
+                if (!selectedNodeIdsRef.current.includes(node.id)) {
+                  applySelection([node.id], [])
+                }
+                openContextMenuAt(e, 'node', node.id)
+              }}
+              onEdgeContextMenu={(e, edge) => {
+                applySelection([], [edge.id])
+                openContextMenuAt(e, 'edge', edge.id)
+              }}
+              onMoveEnd={(_e, vp) => {
+                const nextPct = Math.round(vp.zoom * 100)
+                setZoomPct((prev) => (prev === nextPct ? prev : nextPct))
+              }}
+              connectionMode={ConnectionMode.Loose}
+              panOnDrag={effectivePanMode ? true : [1]}
+              selectionOnDrag={!effectivePanMode}
+              selectionMode={SelectionMode.Partial}
+              zoomOnDoubleClick={false}
+              snapToGrid={snapEnabled}
+              snapGrid={SNAP_GRID}
+              onlyRenderVisibleElements
+              fitView
+              fitViewOptions={{ padding: 0.2 }}
+              minZoom={0.2}
+              maxZoom={2.5}
+              deleteKeyCode={null}
+              proOptions={{ hideAttribution: true }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={16} size={1.1} />
+              <Controls showInteractive={false} position="bottom-left" />
+              {showMinimap && (
+                <MiniMap
+                  position="bottom-right"
+                  pannable
+                  zoomable
+                  nodeStrokeWidth={2}
+                  style={{ width: 150, height: 100 }}
+                />
+              )}
+            </ReactFlow>
+
+            {/* Right-Click Context Menu */}
+            {contextMenu && (
+              <div
+                role="menu"
+                style={{ left: contextMenu.x, top: contextMenu.y }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute z-30 w-[204px] rounded-xl border border-separator-strong bg-elevated shadow-popover p-1.5 flex flex-col gap-0.5 select-none"
+              >
+                {contextMenu.kind === 'node' && contextNode && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        triggerInlineEdit('node', contextNode.id)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Pencil className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                        <span>编辑文字</span>
+                      </span>
+                      <span className="text-micro text-tertiary">Enter</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleQuickAddNext(contextNode.id, true)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Plus className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                        <span>添加下游步骤</span>
+                      </span>
+                      <span className="text-micro text-tertiary">Tab</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleAddYesNoBranch(contextNode.id)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <GitFork className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>添加「是 / 否」双分支</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleDuplicateSelection()
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Copy className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                        <span>复制节点</span>
+                      </span>
+                      <span className="text-micro text-tertiary">{MOD_LABEL}D</span>
+                    </button>
+                    <div className="my-1 border-t border-hairline" />
+                    <div className="px-2 py-1 flex items-center justify-between">
+                      {FLOW_NODE_COLOR_META.map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          data-composite-row="true"
+                          title={c.label}
+                          onClick={() => {
+                            setContextMenu(null)
+                            handleBatchColor(c.value)
+                          }}
+                          className={`w-4 h-4 rounded-full transition-transform cursor-pointer ${
+                            contextNode.color === c.value ? 'ring-2 ring-accent scale-110' : 'hover:scale-110'
+                          }`}
+                          style={{ backgroundColor: c.dot }}
+                        />
+                      ))}
+                    </div>
+                    <div className="my-1 border-t border-hairline" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const nid = contextNode.id
+                        setContextMenu(null)
+                        commitGraph((draft) => {
+                          draft.edges = draft.edges.filter((e) => e.from !== nid && e.to !== nid)
+                        })
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-secondary hover:text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>断开全部连线</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleDeleteSelection()
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-danger hover:bg-danger-soft flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>删除节点</span>
+                      </span>
+                      <span className="text-micro opacity-75">Del</span>
+                    </button>
+                  </>
+                )}
+
+                {contextMenu.kind === 'edge' && contextEdge && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        triggerInlineEdit('edge', contextEdge.id)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>编辑连线文字</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleInsertNodeOnEdge(contextEdge.id)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      <span>在线上插入步骤节点</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const eid = contextEdge.id
+                        setContextMenu(null)
+                        commitGraph((draft) => {
+                          const target = draft.edges.find((ed) => ed.id === eid)
+                          if (!target) return
+                          const nextStyle: FlowEdgeStyle =
+                            getFlowEdgeStyle(target) === 'solid' ? 'dashed' : 'solid'
+                          target.style = nextStyle
+                          target.dashed = nextStyle === 'dashed'
+                        })
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>
+                        切换为{getFlowEdgeStyle(contextEdge) === 'dashed' ? '实线' : '虚线'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const eid = contextEdge.id
+                        setContextMenu(null)
+                        edgeHandlesRef.current.delete(eid)
+                        commitGraph((draft) => {
+                          const target = draft.edges.find((ed) => ed.id === eid)
+                          if (!target) return
+                          const tmp = target.from
+                          target.from = target.to
+                          target.to = tmp
+                        })
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>反转连线方向</span>
+                    </button>
+                    <div className="my-1 border-t border-hairline" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleDeleteSelection()
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-danger hover:bg-danger-soft flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>删除连线</span>
+                      </span>
+                      <span className="text-micro opacity-75">Del</span>
+                    </button>
+                  </>
+                )}
+
+                {contextMenu.kind === 'pane' && (
+                  <>
+                    <div className="px-2 py-0.5 text-micro font-medium text-tertiary">在此处新建节点</div>
                     {FLOW_NODE_SHAPE_META.map((sh) => (
                       <button
                         key={sh.value}
                         type="button"
-                        data-composite-row=""
-                        onClick={() =>
-                          commitGraph((draft) => {
-                            const target = draft.nodes.find((n) => n.id === selectedNode.id)
-                            if (target) {
-                              target.shape = sh.value
-                              delete target.shapeVariant
-                            }
-                          })
-                        }
-                        className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-caption transition-colors ${
-                          selectedNode.shape === sh.value
-                            ? 'border-accent bg-accent-soft text-accent font-medium'
-                            : 'border-hairline bg-elevated text-secondary hover:text-primary'
-                        }`}
+                        role="menuitem"
+                        onClick={() => {
+                          const pos = contextMenu.flowPos
+                          setContextMenu(null)
+                          addNodeAt(
+                            sh.value,
+                            { x: pos.x - DEFAULT_NODE_WIDTH / 2, y: pos.y - DEFAULT_NODE_HEIGHT / 2 },
+                            true
+                          )
+                        }}
+                        className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
                       >
-                        {SHAPE_ICONS[sh.value]}
-                        <span className="truncate">{sh.label}</span>
+                        <span className="text-secondary">{SHAPE_ICONS[sh.value]}</span>
+                        <span>{sh.label}</span>
                       </button>
                     ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-caption font-medium text-secondary">颜色标签</div>
-                  <div className="flex flex-wrap gap-2">
-                    {FLOW_NODE_COLOR_META.map((c) => (
+                    <div className="my-1 border-t border-hairline" />
+                    {hasClipboard && (
                       <button
-                        key={c.value}
                         type="button"
-                        data-composite-row=""
-                        title={c.label}
-                        onClick={() =>
+                        role="menuitem"
+                        onClick={() => {
+                          const pos = contextMenu.flowPos
+                          setContextMenu(null)
+                          pasteCopiedNodes(pos)
+                        }}
+                        className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <ClipboardPaste className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                          <span>粘贴节点</span>
+                        </span>
+                        <span className="text-micro text-tertiary">{MOD_LABEL}V</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        handleAutoLayout()
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>一键整理布局</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        void rf.fitView({ padding: 0.2, duration: 200 })
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Maximize2 className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                        <span>适应画布视图</span>
+                      </span>
+                      <span className="text-micro text-tertiary">{MOD_LABEL}0</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right Contextual Inspector (appears when a single node or edge is selected) */}
+          {(selectedNode || selectedEdge) && !multiSelected && (
+            <aside className="w-[232px] shrink-0 border-l border-separator bg-sidebar/90 p-3 flex flex-col gap-3.5 overflow-y-auto mv-thin-scroll">
+              {selectedNode && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-footnote font-semibold text-primary flex items-center gap-1.5">
+                      <GitBranch className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      节点属性
+                    </span>
+                    <span className="text-caption text-tertiary font-mono">{selectedNode.id}</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-caption font-medium text-secondary">节点文字</label>
+                    <textarea
+                      rows={3}
+                      value={selectedNode.label}
+                      onChange={(e) =>
+                        commitGraph(
+                          (draft) => {
+                            const target = draft.nodes.find((n) => n.id === selectedNode.id)
+                            if (target) target.label = e.target.value
+                          },
+                          { textBurst: true, debounceEmit: true }
+                        )
+                      }
+                      onBlur={() => flushEmit()}
+                      className="w-full rounded-lg border border-separator-strong bg-window px-2.5 py-1.5 text-footnote text-primary outline-none focus:border-accent select-text"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">节点形状</div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {FLOW_NODE_SHAPE_META.map((sh) => (
+                        <button
+                          key={sh.value}
+                          type="button"
+                          data-composite-row="true"
+                          onClick={() =>
+                            commitGraph((draft) => {
+                              const target = draft.nodes.find((n) => n.id === selectedNode.id)
+                              if (target) {
+                                target.shape = sh.value
+                                delete target.shapeVariant
+                              }
+                            })
+                          }
+                          className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-caption transition-colors cursor-pointer ${
+                            selectedNode.shape === sh.value
+                              ? 'border-accent bg-accent-soft text-accent font-medium'
+                              : 'border-hairline bg-elevated text-secondary hover:text-primary'
+                          }`}
+                        >
+                          {SHAPE_ICONS[sh.value]}
+                          <span className="truncate">{sh.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">颜色标签</div>
+                    <div className="flex flex-wrap gap-2">
+                      {FLOW_NODE_COLOR_META.map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          data-composite-row="true"
+                          title={c.label}
+                          onClick={() =>
+                            commitGraph((draft) => {
+                              const target = draft.nodes.find((n) => n.id === selectedNode.id)
+                              if (target) {
+                                target.color = c.value
+                                delete target.customStyle
+                              }
+                            })
+                          }
+                          className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                            selectedNode.color === c.value
+                              ? 'ring-2 ring-accent ring-offset-2 ring-offset-sidebar scale-110'
+                              : 'hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: c.dot }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {subgraphs.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-caption font-medium text-secondary">所属分组</div>
+                      <DropdownSelect
+                        size="sm"
+                        ariaLabel="所属分组"
+                        value={selectedNode.subgraphId ?? ''}
+                        onChange={(val) =>
                           commitGraph((draft) => {
                             const target = draft.nodes.find((n) => n.id === selectedNode.id)
                             if (target) {
-                              target.color = c.value
-                              delete target.customStyle
+                              if (val) target.subgraphId = val
+                              else delete target.subgraphId
                             }
                           })
                         }
-                        className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform ${
-                          selectedNode.color === c.value
-                            ? 'ring-2 ring-accent ring-offset-2 ring-offset-sidebar scale-110'
-                            : 'hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: c.dot }}
+                        options={[
+                          { value: '', label: '未分组' },
+                          ...subgraphs.map((sg) => ({ value: sg.id, label: sg.title || sg.id }))
+                        ]}
                       />
-                    ))}
-                  </div>
-                </div>
+                    </div>
+                  )}
 
-                {subgraphs.length > 0 && (
+                  <div className="mt-auto pt-3 border-t border-hairline flex flex-col gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => handleQuickAddNext(selectedNode.id, true)}
+                    >
+                      <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>添加下游节点</span>
+                    </Button>
+                    {selectedNode.shape === 'decision' && (
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        onClick={() => handleAddYesNoBranch(selectedNode.id)}
+                      >
+                        <GitFork className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>生成「是 / 否」双分支</span>
+                      </Button>
+                    )}
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        className="flex-1"
+                        onClick={handleDuplicateSelection}
+                      >
+                        <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>复制</span>
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="danger"
+                        className="flex-1"
+                        onClick={handleDeleteSelection}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>删除</span>
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {selectedEdge && !selectedNode && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-footnote font-semibold text-primary">连线属性</span>
+                    <span className="text-caption text-tertiary font-mono">
+                      {selectedEdge.from} → {selectedEdge.to}
+                    </span>
+                  </div>
+
                   <div className="space-y-1.5">
-                    <div className="text-caption font-medium text-secondary">所属分组</div>
-                    <DropdownSelect
+                    <label className="text-caption font-medium text-secondary">分支文字</label>
+                    <input
+                      value={selectedEdge.label}
+                      placeholder="如：通过 / 退回 / 是 / 否"
+                      onChange={(e) =>
+                        commitGraph(
+                          (draft) => {
+                            const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
+                            if (target) target.label = e.target.value
+                          },
+                          { textBurst: true, debounceEmit: true }
+                        )
+                      }
+                      onBlur={() => flushEmit()}
+                      className="w-full rounded-lg border border-separator-strong bg-window px-2.5 py-1.5 text-footnote text-primary outline-none focus:border-accent select-text"
+                    />
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {QUICK_EDGE_LABELS.map((lbl) => (
+                        <Button
+                          key={lbl}
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => handleRenameEdge(selectedEdge.id, lbl)}
+                        >
+                          {lbl}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">线条样式</div>
+                    <SegmentedControl<FlowEdgeStyle>
                       size="sm"
-                      ariaLabel="所属分组"
-                      value={selectedNode.subgraphId ?? ''}
-                      onChange={(val) =>
+                      label="线条样式"
+                      value={getFlowEdgeStyle(selectedEdge)}
+                      onChange={(nextStyle) =>
                         commitGraph((draft) => {
-                          const target = draft.nodes.find((n) => n.id === selectedNode.id)
-                          if (target) {
-                            if (val) target.subgraphId = val
-                            else delete target.subgraphId
-                          }
+                          const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
+                          if (!target) return
+                          target.style = nextStyle
+                          target.dashed = nextStyle === 'dashed'
                         })
                       }
                       options={[
-                        { value: '', label: '未分组' },
-                        ...subgraphs.map((sg) => ({ value: sg.id, label: sg.title || sg.id }))
+                        { value: 'solid', label: '实线' },
+                        { value: 'dashed', label: '虚线' },
+                        { value: 'thick', label: '粗线' }
                       ]}
                     />
                   </div>
-                )}
 
-                <div className="mt-auto pt-3 border-t border-hairline flex flex-col gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    onClick={() => handleQuickAddNext(selectedNode.id)}
-                  >
-                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>添加下游节点</span>
-                  </Button>
-                  <div className="flex gap-1.5">
-                    <Button
-                      size="xs"
-                      variant="plain"
-                      className="flex-1"
-                      onClick={handleDuplicateSelectedNode}
-                    >
-                      <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      <span>复制</span>
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="danger"
-                      className="flex-1"
-                      onClick={handleDeleteSelection}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      <span>删除</span>
-                    </Button>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {selectedEdge && !selectedNode && (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-footnote font-semibold text-primary">连线属性</span>
-                  <span className="text-caption text-tertiary font-mono">
-                    {selectedEdge.from} → {selectedEdge.to}
-                  </span>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-caption font-medium text-secondary">分支文字</label>
-                  <input
-                    value={selectedEdge.label}
-                    placeholder="如：通过 / 退回 / 是 / 否"
-                    onChange={(e) =>
-                      commitGraph(
-                        (draft) => {
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">箭头类型</div>
+                    <SegmentedControl<FlowEdgeArrow>
+                      size="sm"
+                      label="箭头类型"
+                      value={selectedEdge.arrow ?? 'arrow'}
+                      onChange={(nextArrow) =>
+                        commitGraph((draft) => {
                           const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
-                          if (target) target.label = e.target.value
-                        },
-                        { skipHistory: true }
-                      )
-                    }
-                    className="w-full rounded-lg border border-separator-strong bg-window px-2.5 py-1.5 text-footnote text-primary outline-none focus:border-accent select-text"
-                  />
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {QUICK_EDGE_LABELS.map((lbl) => (
+                          if (target) target.arrow = nextArrow
+                        })
+                      }
+                      options={[
+                        { value: 'arrow', label: '单向' },
+                        { value: 'bi', label: '双向' },
+                        { value: 'open', label: '无箭头' }
+                      ]}
+                    />
+                  </div>
+
+                  <div className="mt-auto pt-3 border-t border-hairline flex flex-col gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => handleInsertNodeOnEdge(selectedEdge.id)}
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>在线上插入步骤节点</span>
+                    </Button>
+                    <div className="flex gap-1.5">
                       <Button
-                        key={lbl}
                         size="xs"
                         variant="secondary"
-                        onClick={() => handleRenameEdge(selectedEdge.id, lbl)}
+                        className="flex-1"
+                        onClick={() => {
+                          edgeHandlesRef.current.delete(selectedEdge.id)
+                          commitGraph((draft) => {
+                            const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
+                            if (!target) return
+                            const tmp = target.from
+                            target.from = target.to
+                            target.to = tmp
+                          })
+                        }}
                       >
-                        {lbl}
+                        <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>反转</span>
                       </Button>
-                    ))}
+                      <Button
+                        size="xs"
+                        variant="danger"
+                        className="flex-1"
+                        onClick={handleDeleteSelection}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>删除</span>
+                      </Button>
+                    </div>
                   </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-caption font-medium text-secondary">线条样式</div>
-                  <SegmentedControl<FlowEdgeStyle>
-                    size="sm"
-                    label="线条样式"
-                    value={getFlowEdgeStyle(selectedEdge)}
-                    onChange={(nextStyle) =>
-                      commitGraph((draft) => {
-                        const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
-                        if (!target) return
-                        target.style = nextStyle
-                        target.dashed = nextStyle === 'dashed'
-                      })
-                    }
-                    options={[
-                      { value: 'solid', label: '实线' },
-                      { value: 'dashed', label: '虚线' },
-                      { value: 'thick', label: '粗线' }
-                    ]}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-caption font-medium text-secondary">箭头类型</div>
-                  <SegmentedControl<FlowEdgeArrow>
-                    size="sm"
-                    label="箭头类型"
-                    value={selectedEdge.arrow ?? 'arrow'}
-                    onChange={(nextArrow) =>
-                      commitGraph((draft) => {
-                        const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
-                        if (target) target.arrow = nextArrow
-                      })
-                    }
-                    options={[
-                      { value: 'arrow', label: '单向' },
-                      { value: 'bi', label: '双向' },
-                      { value: 'open', label: '无箭头' }
-                    ]}
-                  />
-                </div>
-
-                <div className="mt-auto pt-3 border-t border-hairline flex gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="secondary"
-                    className="flex-1"
-                    onClick={() =>
-                      commitGraph((draft) => {
-                        const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
-                        if (!target) return
-                        const tmp = target.from
-                        target.from = target.to
-                        target.to = tmp
-                      })
-                    }
-                  >
-                    <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>反转</span>
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="danger"
-                    className="flex-1"
-                    onClick={handleDeleteSelection}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>删除</span>
-                  </Button>
-                </div>
-              </>
-            )}
-          </aside>
-        )}
+                </>
+              )}
+            </aside>
+          )}
+        </div>
       </div>
-    </div>
+    </CanvasActionsContext.Provider>
   )
 }
 

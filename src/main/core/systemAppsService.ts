@@ -11,6 +11,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import type { OrbSystemAppCandidate } from '../../shared/floatingOrb'
+import { renameSyncWithRetry } from './fsRetry'
 
 const execFileAsync = promisify(execFile)
 const ICON_CACHE_MAX = 160
@@ -315,7 +316,7 @@ async function commitExtractedIcon(appPath: string, tmpPath: string, diskPath: s
     }
     const buf = fs.readFileSync(tmpPath)
     try {
-      fs.renameSync(tmpPath, diskPath)
+      renameSyncWithRetry(tmpPath, diskPath)
     } catch {
       safeUnlink(tmpPath)
     }
@@ -391,7 +392,7 @@ export async function getAppIconDataUrl(appPath: string): Promise<string | null>
         const tmpPath = tempPathFor(diskPath)
         try {
           fs.writeFileSync(tmpPath, png)
-          fs.renameSync(tmpPath, diskPath)
+          renameSyncWithRetry(tmpPath, diskPath)
         } catch {
           safeUnlink(tmpPath)
         }

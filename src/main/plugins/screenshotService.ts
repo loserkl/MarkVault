@@ -2369,7 +2369,7 @@ export class ScreenshotService {
       })
     }
 
-    win.once('ready-to-show', () => {
+    const markPinReadyToShow = () => {
       if (win.isDestroyed()) return
       entry.readyToShow = true
       if (entry.painted) {
@@ -2380,6 +2380,12 @@ export class ScreenshotService {
           this.revealPinIfReady(entry, true)
         }, 500)
       }
+    }
+    win.once('ready-to-show', markPinReadyToShow)
+    // On Windows, hidden transparent pins may suppress `ready-to-show` until shown.
+    win.webContents?.once?.('did-finish-load', () => {
+      if (entry.readyToShow || entry.revealed || win.isDestroyed()) return
+      setTimeout(markPinReadyToShow, 30)
     })
 
     win.on('resized', () => {
@@ -2801,6 +2807,12 @@ export class ScreenshotService {
     const entry = this.pins.get(id)
     if (!entry) return
     entry.painted = true
+    if (!entry.readyToShow && !entry.revealFallbackTimer) {
+      entry.revealFallbackTimer = setTimeout(() => {
+        entry.revealFallbackTimer = null
+        this.revealPinIfReady(entry, true)
+      }, 250)
+    }
     this.revealPinIfReady(entry)
   }
 

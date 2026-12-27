@@ -245,7 +245,8 @@ import {
 } from '../shared/pluginInvoke'
 import {
   decideAuxWindowCloseAction,
-  decideRepeatShortcutWindowAction
+  decideRepeatShortcutWindowAction,
+  isPointInsideRect
 } from './core/windowTogglePolicy'
 import {
   decideIndependentRevealAction,
@@ -388,6 +389,7 @@ let orbClosingIntentionally = false
 let orbMenuWindow: BrowserWindow | null = null
 let orbMenuReady = false
 let orbMenuPendingShow = false
+let orbMenuPendingShowTimer: ReturnType<typeof setTimeout> | null = null
 let lastOrbMenuDataKey = ''
 let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let orbMenuResizing = false
@@ -405,8 +407,15 @@ let orbMenuResizeState: {
 } | null = null
 let orbMenuOpenedAt = 0
 let orbMenuClosedByBlurAt = 0
+let orbMenuDismissedByOrbFocus = false
+let orbMenuDismissedByOrbAt = 0
 let orbMenuOpenedFromBackground = false
 let orbMenuReturnWindow: BrowserWindow | null = null
+let orbLastReturnWindow: BrowserWindow | null = null
+let lastNonOrbFocusedWindow: BrowserWindow | null = null
+let lastNonOrbBlurAt = 0
+let orbFocusPredecessor: BrowserWindow | null = null
+let orbFocusPredecessorAt = 0
 let orbMenuPidCapturedAt = 0
 let orbMenuTransitioning = false
 let orbMenuTransitionTimer: ReturnType<typeof setTimeout> | null = null
@@ -3679,8 +3688,15 @@ function openShelfWindow() {
       title: '中转托盘'
     })
     shelfWindow = win
-    win.once('ready-to-show', () => {
-      if (!win.isDestroyed()) win.show()
+    let shelfShown = false
+    const showShelf = () => {
+      if (shelfShown || win.isDestroyed() || shelfWindow !== win) return
+      shelfShown = true
+      win.show()
+    }
+    win.once('ready-to-show', showShelf)
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(showShelf, 30)
     })
     win.on('moved', () => {
       if (shelfWindow !== win || shelfCompact) return
@@ -4265,7 +4281,34 @@ function applyOrbWindowPolicy(win: BrowserWindow): void {
     })
     win.setAlwaysOnTop(true, 'floating', 1)
   } else {
+    win.setSkipTaskbar(true)
     win.setAlwaysOnTop(true, 'floating')
+  }
+}
+
+function setBoundsAllowingResize(
+  win: BrowserWindow,
+  bounds: Electron.Rectangle,
+  keepResizable = false
+): void {
+  if (win.isDestroyed()) return
+  const cur = win.getBounds()
+  const sizeChanged = cur.width !== bounds.width || cur.height !== bounds.height
+  if (process.platform === 'win32' && sizeChanged && !win.isResizable()) {
+    win.setResizable(true)
+    win.setBounds(bounds, false)
+    if (!keepResizable) {
+      win.setResizable(false)
+    }
+    return
+  }
+  win.setBounds(bounds, false)
+}
+
+function blurOrbWindowIfFocusedWin32(): void {
+  if (process.platform !== 'win32') return
+  if (orbWindow && !orbWindow.isDestroyed() && orbWindow.isFocused()) {
+    orbWindow.blur()
   }
 }
 
@@ -4274,6 +4317,9 @@ function ensureOrbAlwaysVisible(): void {
   if (!configStore.getFloatingOrbPrefs().enabled) return
   if (!orbWindow || orbWindow.isDestroyed()) return
   if (process.platform === 'darwin' && app.isHidden()) return
+  if (orbWindow.isMinimized()) {
+    orbWindow.restore()
+  }
   if (!orbWindow.isAlwaysOnTop()) {
     applyOrbWindowPolicy(orbWindow)
   }
@@ -4307,7 +4353,7 @@ function applyOrbSizeLive(nextSize: number, broadcast = true): FloatingOrbStatus
       safeCore
     )
     const y = resolveOrbWindowY(display.workArea, centerY - winSize / 2, safeCore)
-    orbWindow.setBounds({ x, y, width: winSize, height: winSize }, false)
+    setBoundsAllowingResize(orbWindow, { x, y, width: winSize, height: winSize })
     if (!effectiveTuck) {
       configStore.updateFloatingOrbPrefs({ x, y })
     }
@@ -4325,7 +4371,7 @@ function repositionFloatingOrb(): void {
   const effectiveTuck = orbTucked && prefs.autoDockEdge && prefs.dockEdge !== 'none'
   const x = resolveOrbWindowX(prefs.dockEdge, effectiveTuck, display.workArea, bounds.x, prefs.size)
   const y = resolveOrbWindowY(display.workArea, bounds.y, prefs.size)
-  orbWindow.setBounds({ x, y, width: winSize, height: winSize }, false)
+  setBoundsAllowingResize(orbWindow, { x, y, width: winSize, height: winSize })
   if (!effectiveTuck) {
     configStore.updateFloatingOrbPrefs({ x, y })
   }
@@ -4346,6 +4392,14 @@ function stopOrbMenuResizeLoop(): void {
   }
   orbMenuResizing = false
   orbMenuResizeState = null
+  if (
+    process.platform === 'win32' &&
+    orbMenuWindow &&
+    !orbMenuWindow.isDestroyed() &&
+    orbMenuWindow.isResizable()
+  ) {
+    orbMenuWindow.setResizable(false)
+  }
 }
 
 function resolveRememberedOrbMenuWindowSize(workArea: Electron.Rectangle): {
@@ -4419,6 +4473,9 @@ function startOrbMenuResize(edge: OrbMenuResizeEdge): void {
   const menuWin = orbMenuWindow
   if (!menuWin || menuWin.isDestroyed()) return
   stopOrbMenuResizeLoop()
+  if (process.platform === 'win32' && !menuWin.isResizable()) {
+    menuWin.setResizable(true)
+  }
   const startBounds = menuWin.getBounds()
   const display = getOrbDisplayForBounds(startBounds)
   orbMenuResizing = true
@@ -4458,7 +4515,7 @@ function resetOrbMenuSize(): void {
   const display = getOrbDisplayForBounds(ob)
   const menuSize = getOrbMenuWindowSize(ORB_MENU_CARD_SIZE, ORB_MENU_CARD_SIZE)
   const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, configStore.getFloatingOrbPrefs().size)
-  menuWin.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
+  setBoundsAllowingResize(menuWin, { x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height })
 }
 
 function closeOrbMenuWindow(options?: {
@@ -4470,6 +4527,10 @@ function closeOrbMenuWindow(options?: {
 }): void {
   stopOrbMenuResizeLoop()
   stopOrbMenuDragLoop()
+  if (orbMenuPendingShowTimer) {
+    clearTimeout(orbMenuPendingShowTimer)
+    orbMenuPendingShowTimer = null
+  }
   if (options?.fromBlur) {
     orbMenuClosedByBlurAt = Date.now()
   }
@@ -4477,6 +4538,9 @@ function closeOrbMenuWindow(options?: {
   const wasVisible = Boolean(menuWin && !menuWin.isDestroyed() && menuWin.isVisible())
   const wasFromBackground = orbMenuOpenedFromBackground
   const returnWin = orbMenuReturnWindow
+  if (returnWin && !returnWin.isDestroyed()) {
+    orbLastReturnWindow = returnWin
+  }
   orbMenuOpen = false
   orbMenuPendingShow = false
   orbMenuOpenedFromBackground = false
@@ -4488,12 +4552,16 @@ function closeOrbMenuWindow(options?: {
 
   const focusedOther = BrowserWindow.getFocusedWindow()
   const anotherAppWindowFocused = Boolean(
-    focusedOther && !focusedOther.isDestroyed() && focusedOther !== menuWin
+    focusedOther &&
+      !focusedOther.isDestroyed() &&
+      focusedOther !== menuWin &&
+      focusedOther !== orbWindow
   )
   const hasVisibleReturnWindow = Boolean(
     returnWin &&
       !returnWin.isDestroyed() &&
       returnWin !== menuWin &&
+      returnWin !== orbWindow &&
       returnWin.isVisible() &&
       !returnWin.isMinimized()
   )
@@ -4567,6 +4635,17 @@ function closeOrbMenuWindow(options?: {
     }
   }
 
+  if (
+    process.platform === 'win32' &&
+    !options?.fromBlur &&
+    !options?.keepForeground &&
+    !plan?.refocusReturnWindow &&
+    !plan?.focusMainWindowFirst
+  ) {
+    blurOrbWindowIfFocusedWin32()
+    setImmediate(blurOrbWindowIfFocusedWin32)
+  }
+
   if (plan?.reactivateExternalApp && process.platform === 'darwin' && lastExternalPidMac) {
     void activatePidMac(lastExternalPidMac)
   }
@@ -4594,6 +4673,11 @@ function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
       orbMenuTransitionTimer = null
     }
     orbMenuTransitioning = false
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
+    orbLastReturnWindow = null
+    orbFocusPredecessor = null
+    orbFocusPredecessorAt = 0
     orbTucked = false
     orbHovered = false
     orbDragging = false
@@ -4681,7 +4765,9 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    focusable: false,
+    // macOS uses non-activating NSPanel; Windows needs focusable: true so clicks legally grant
+    // Win32 Foreground Lock to orbMenuWindow & native context menus (showInactive never steals focus).
+    focusable: !isMac,
     skipTaskbar: true,
     acceptFirstMouse: true,
     alwaysOnTop: true,
@@ -4691,7 +4777,9 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
       ? {
           type: 'panel' as const
         }
-      : {}),
+      : process.platform === 'win32'
+        ? { thickFrame: false }
+        : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -4718,8 +4806,31 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   win.on('hide', () => {
     if (!orbClosingIntentionally && !isQuitting) setImmediate(ensureOrbAlwaysVisible)
   })
-  win.once('ready-to-show', () => {
-    if (win.isDestroyed()) return
+  win.on('focus', () => {
+    if (
+      lastNonOrbFocusedWindow &&
+      !lastNonOrbFocusedWindow.isDestroyed() &&
+      Date.now() - lastNonOrbBlurAt < 140
+    ) {
+      orbFocusPredecessor = lastNonOrbFocusedWindow
+      orbFocusPredecessorAt = Date.now()
+    } else {
+      orbFocusPredecessor = null
+      orbFocusPredecessorAt = 0
+    }
+  })
+  win.on('blur', () => {
+    orbMenuDismissedByOrbFocus = false
+  })
+  let orbInitialShown = false
+  let orbShowFallbackTimer: ReturnType<typeof setTimeout> | null = null
+  const showInitialOrb = () => {
+    if (orbShowFallbackTimer) {
+      clearTimeout(orbShowFallbackTimer)
+      orbShowFallbackTimer = null
+    }
+    if (orbInitialShown || orbWindow !== win || win.isDestroyed()) return
+    orbInitialShown = true
     applyOrbWindowPolicy(win)
     win.showInactive()
     syncOrbFocusTickTimer()
@@ -4734,8 +4845,20 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
         ensureOrbMenuWindow()
       }
     }, 120)
+  }
+  win.once('ready-to-show', showInitialOrb)
+  // On Windows, hidden transparent layered HWNDs may not fire `ready-to-show` until shown.
+  win.webContents.once('did-finish-load', () => {
+    if (orbInitialShown || orbWindow !== win || win.isDestroyed()) return
+    if (orbShowFallbackTimer) clearTimeout(orbShowFallbackTimer)
+    orbShowFallbackTimer = setTimeout(showInitialOrb, 30)
   })
+  orbShowFallbackTimer = setTimeout(showInitialOrb, 1_200)
   win.on('closed', () => {
+    if (orbShowFallbackTimer) {
+      clearTimeout(orbShowFallbackTimer)
+      orbShowFallbackTimer = null
+    }
     if (orbWindow === win) {
       clearOrbTimers()
       if (orbTickTimer) {
@@ -4797,12 +4920,17 @@ function handleOrbPrimaryClick(): void {
 }
 
 function handleOrbDoubleClick(): void {
+  orbMenuDismissedByOrbFocus = false
+  orbMenuDismissedByOrbAt = 0
+  orbMenuClosedByBlurAt = 0
   const mainWasFocused = Boolean(
     mainWindow &&
       !mainWindow.isDestroyed() &&
       isMainWindowVisibleUnminimized() &&
       (mainWindow.isFocused() ||
-        (orbMenuOpen && orbMenuReturnWindow === mainWindow && Date.now() - orbMenuOpenedAt < 400))
+        (orbFocusPredecessor === mainWindow && Date.now() - orbFocusPredecessorAt < 600) ||
+        ((orbMenuReturnWindow === mainWindow || orbLastReturnWindow === mainWindow) &&
+          Date.now() - orbMenuOpenedAt < 600))
   )
   closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
   untuckOrbNow()
@@ -4909,7 +5037,7 @@ function runOrbMenuAction(action: OrbMenuAction): void {
       const display = getOrbDisplayForBounds(ob)
       const menuSize = resolveRememberedOrbMenuWindowSize(display.workArea)
       const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, nextPreset.size)
-      orbMenuWindow.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
+      setBoundsAllowingResize(orbMenuWindow, { x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height })
     }
     return
   }
@@ -5005,6 +5133,10 @@ function revealOrbMenuWindow(): void {
     app.show()
   }
 
+  if (orbMenuPendingShowTimer) {
+    clearTimeout(orbMenuPendingShowTimer)
+    orbMenuPendingShowTimer = null
+  }
   const prefs = configStore.getFloatingOrbPrefs()
   const ob = win.getBounds()
   const display = getOrbDisplayForBounds(ob)
@@ -5017,10 +5149,12 @@ function revealOrbMenuWindow(): void {
     curB.width !== menuSize.width ||
     curB.height !== menuSize.height
   ) {
-    menuWin.setBounds({ x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height }, false)
+    setBoundsAllowingResize(menuWin, { x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height })
   }
   orbMenuOpen = true
   orbMenuPendingShow = false
+  orbMenuDismissedByOrbFocus = false
+  orbMenuDismissedByOrbAt = 0
   orbMenuOpenedAt = Date.now()
   if (process.platform === 'darwin') {
     menuWin.setVisibleOnAllWorkspaces(true, {
@@ -5028,8 +5162,11 @@ function revealOrbMenuWindow(): void {
       skipTransformProcessType: true
     })
     menuWin.setAlwaysOnTop(true, 'pop-up-menu')
-  } else if (process.platform === 'win32' && !menuWin.isAlwaysOnTop()) {
+  } else if (process.platform === 'win32') {
+    // Re-assert topmost z-order on every open so taskbar / newer topmost windows never occlude the panel.
+    menuWin.setSkipTaskbar(true)
     menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+    if (menuWin.isMinimized()) menuWin.restore()
   }
   const nextKey = getOrbMenuDataKey()
   if (nextKey !== lastOrbMenuDataKey) {
@@ -5067,7 +5204,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     transparent: true,
     hasShadow: false,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -5076,7 +5213,11 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     alwaysOnTop: true,
     title: 'MarkVault 快捷工作台',
     backgroundColor: '#00000000',
-    ...(isMac ? { type: 'panel' as const } : {}),
+    ...(isMac
+      ? { type: 'panel' as const }
+      : process.platform === 'win32'
+        ? { thickFrame: false }
+        : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -5099,6 +5240,22 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
   menuWin.setAlwaysOnTop(true, 'pop-up-menu')
 
   orbMenuWindow = menuWin
+  let readyFallbackTimer: ReturnType<typeof setTimeout> | null = null
+  const markOrbMenuReady = () => {
+    if (readyFallbackTimer) {
+      clearTimeout(readyFallbackTimer)
+      readyFallbackTimer = null
+    }
+    if (orbMenuReady || orbMenuWindow !== menuWin || menuWin.isDestroyed()) return
+    orbMenuReady = true
+    lastOrbMenuDataKey = getOrbMenuDataKey()
+    if (!menuWin.webContents.isDestroyed()) {
+      menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
+    }
+    if (orbMenuPendingShow) {
+      revealOrbMenuWindow()
+    }
+  }
   menuWin.webContents.on('will-navigate', (event) => event.preventDefault())
   menuWin.webContents.on('will-frame-navigate', (event) => event.preventDefault())
   menuWin.webContents.on('will-redirect', (event) => event.preventDefault())
@@ -5109,6 +5266,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
   menuWin.on('blur', () => {
     scheduleExternalAppSwitchCheck()
     if (
+      !orbMenuOpen ||
       orbMenuWindow !== menuWin ||
       !menuWin.isVisible() ||
       orbMenuResizing ||
@@ -5117,19 +5275,38 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     ) {
       return
     }
-    if (Date.now() - orbMenuOpenedAt < 200) return
+    const blurGraceMs = process.platform === 'win32' ? 320 : 200
+    if (Date.now() - orbMenuOpenedAt < blurGraceMs) return
+    const focusedNow = BrowserWindow.getFocusedWindow()
+    const cursor = getCursorScreenPointSafe()
+    const cursorOnOrb = Boolean(
+      orbWindow &&
+        !orbWindow.isDestroyed() &&
+        cursor &&
+        isPointInsideRect(cursor, orbWindow.getBounds())
+    )
+    if ((orbWindow && focusedNow === orbWindow) || cursorOnOrb) {
+      orbMenuDismissedByOrbFocus = true
+      orbMenuDismissedByOrbAt = Date.now()
+    }
     closeOrbMenuWindow({ fromBlur: true })
   })
-  menuWin.once('ready-to-show', () => {
-    if (orbMenuWindow !== menuWin || menuWin.isDestroyed()) return
-    orbMenuReady = true
-    lastOrbMenuDataKey = getOrbMenuDataKey()
-    menuWin.webContents.send('orb:menu-data', getOrbMenuDataSnapshot())
-    if (orbMenuPendingShow) {
-      revealOrbMenuWindow()
-    }
+  menuWin.once('ready-to-show', markOrbMenuReady)
+  // On Windows, hidden transparent layered HWNDs frequently suppress `ready-to-show` until shown.
+  menuWin.webContents.once('did-finish-load', () => {
+    if (orbMenuReady || orbMenuWindow !== menuWin || menuWin.isDestroyed()) return
+    if (readyFallbackTimer) clearTimeout(readyFallbackTimer)
+    readyFallbackTimer = setTimeout(markOrbMenuReady, 30)
   })
   menuWin.on('closed', () => {
+    if (readyFallbackTimer) {
+      clearTimeout(readyFallbackTimer)
+      readyFallbackTimer = null
+    }
+    if (orbMenuPendingShowTimer) {
+      clearTimeout(orbMenuPendingShowTimer)
+      orbMenuPendingShowTimer = null
+    }
     if (orbMenuWindow === menuWin) {
       orbMenuWindow = null
       orbMenuReady = false
@@ -5157,18 +5334,40 @@ function toggleOrbPluginMenu(): void {
   const win = orbWindow
   if (!win || win.isDestroyed()) return
   if (orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible()) {
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
     closeOrbMenuWindow()
     return
   }
-  if (Date.now() - orbMenuClosedByBlurAt < 250) {
+  const blurGuardMs = process.platform === 'win32' ? 350 : 250
+  if (
+    (orbMenuDismissedByOrbFocus && Date.now() - orbMenuDismissedByOrbAt < 2_000) ||
+    Date.now() - orbMenuClosedByBlurAt < blurGuardMs
+  ) {
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
+    orbMenuClosedByBlurAt = 0
+    blurOrbWindowIfFocusedWin32()
     return
   }
-  const focusedBeforeOpen = BrowserWindow.getFocusedWindow()
-  orbMenuOpenedFromBackground = !isMainWorkspaceForeground()
-  orbMenuReturnWindow =
-    focusedBeforeOpen && !focusedBeforeOpen.isDestroyed() && focusedBeforeOpen !== orbMenuWindow
-      ? focusedBeforeOpen
-      : null
+  const rawFocused = BrowserWindow.getFocusedWindow()
+  const focusedBeforeOpen =
+    rawFocused && !rawFocused.isDestroyed() && rawFocused !== orbMenuWindow && rawFocused !== orbWindow
+      ? rawFocused
+      : rawFocused === orbWindow &&
+          orbFocusPredecessor &&
+          !orbFocusPredecessor.isDestroyed() &&
+          Date.now() - orbFocusPredecessorAt < 600
+        ? orbFocusPredecessor
+        : null
+  const fromMainOrWorkspaceWindow =
+    focusedBeforeOpen === mainWindow ||
+    (focusedBeforeOpen === widgetWindow && !widgetOpenedFromBackground) ||
+    Array.from(standalonePluginWindows.values()).some(
+      (entry) => entry.win === focusedBeforeOpen && !entry.openedFromBackground
+    )
+  orbMenuOpenedFromBackground = !fromMainOrWorkspaceWindow && !isMainWorkspaceForeground()
+  orbMenuReturnWindow = focusedBeforeOpen
   if (process.platform === 'darwin' && orbMenuOpenedFromBackground && !focusedBeforeOpen) {
     captureFrontmostExternalPidMacSync()
     orbMenuPidCapturedAt = Date.now()
@@ -5176,17 +5375,30 @@ function toggleOrbPluginMenu(): void {
     orbMenuPidCapturedAt = 0
   }
   untuckOrbNow()
-  ensureOrbMenuWindow()
+  const menuWin = ensureOrbMenuWindow()
+  if (!menuWin || menuWin.isDestroyed()) return
   if (orbMenuReady) {
+    revealOrbMenuWindow()
+  } else if (!menuWin.webContents.isLoading()) {
+    orbMenuReady = true
     revealOrbMenuWindow()
   } else {
     orbMenuPendingShow = true
+    if (orbMenuPendingShowTimer) clearTimeout(orbMenuPendingShowTimer)
+    orbMenuPendingShowTimer = setTimeout(() => {
+      orbMenuPendingShowTimer = null
+      if (!orbMenuPendingShow || !orbMenuWindow || orbMenuWindow.isDestroyed()) return
+      orbMenuReady = true
+      revealOrbMenuWindow()
+    }, 450)
   }
 }
 
 function showOrbContextMenu(): void {
   const win = orbWindow
   if (!win || win.isDestroyed()) return
+  orbMenuDismissedByOrbFocus = false
+  orbMenuDismissedByOrbAt = 0
   closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
   untuckOrbNow()
   orbMenuOpen = true
@@ -5271,6 +5483,7 @@ function showOrbContextMenu(): void {
     window: win,
     callback: () => {
       orbMenuOpen = false
+      blurOrbWindowIfFocusedWin32()
       scheduleOrbTuck(600)
     }
   })
@@ -8828,6 +9041,8 @@ function registerIpcHandlers(): void {
     return broadcastOrbStatus()
   })
   handle('orb:drag-start', () => {
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
     closeOrbMenuWindow({ scheduleTuck: false })
     if (!orbWindow || orbWindow.isDestroyed()) return
     clearOrbTimers()
@@ -8882,13 +9097,20 @@ function registerIpcHandlers(): void {
     const b = orbWindow.getBounds()
     const display = getOrbDisplayForBounds(b)
     const prefs = configStore.getFloatingOrbPrefs()
+    const winSize = getOrbWindowSize(prefs.size)
     const snapped = snapOrbAfterDrag(b.x, b.y, display.workArea, prefs.autoDockEdge, prefs.size)
+    const cursor = getCursorScreenPointSafe()
+    orbHovered = Boolean(
+      cursor &&
+        isPointInsideRect(cursor, { x: snapped.x, y: snapped.y, width: winSize, height: winSize })
+    )
     configStore.updateFloatingOrbPrefs({
       x: snapped.x,
       y: snapped.y,
       dockEdge: snapped.dockEdge
     })
     animateOrbToX(snapped.x, snapped.y)
+    blurOrbWindowIfFocusedWin32()
     if (prefs.autoDockEdge && snapped.dockEdge !== 'none') {
       scheduleOrbTuck(900)
     }
@@ -13382,6 +13604,18 @@ app.whenReady().then(async () => {
       // Let welcome screen handle recovery
     }
   }
+
+  app.on('browser-window-blur', (_event, blurredWin) => {
+    if (
+      blurredWin &&
+      !blurredWin.isDestroyed() &&
+      blurredWin !== orbWindow &&
+      blurredWin !== orbMenuWindow
+    ) {
+      lastNonOrbFocusedWindow = blurredWin
+      lastNonOrbBlurAt = Date.now()
+    }
+  })
 
   createWindow()
   setupAppTray()

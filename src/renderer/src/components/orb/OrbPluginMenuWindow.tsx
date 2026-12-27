@@ -558,7 +558,7 @@ export function OrbPluginMenuWindow() {
     const onPointerMove = (event: PointerEvent) => {
       const st = dragRef.current
       if (!st || st.pointerId !== event.pointerId) return
-      if (event.buttons === 0) {
+      if ((event.buttons & 1) === 0) {
         finishTileDrag(false)
         return
       }
@@ -686,11 +686,19 @@ export function OrbPluginMenuWindow() {
       stopResize()
       stopWindowDrag()
     }
+    const onMoveGuard = (event: PointerEvent) => {
+      if ((event.buttons & 1) === 0) {
+        stopResize()
+        stopWindowDrag()
+      }
+    }
+    window.addEventListener('pointermove', onMoveGuard)
     window.addEventListener('pointerup', onRelease)
     window.addEventListener('pointercancel', onRelease)
     window.addEventListener('mouseup', onRelease)
     window.addEventListener('blur', onRelease)
     return () => {
+      window.removeEventListener('pointermove', onMoveGuard)
       window.removeEventListener('pointerup', onRelease)
       window.removeEventListener('pointercancel', onRelease)
       window.removeEventListener('mouseup', onRelease)

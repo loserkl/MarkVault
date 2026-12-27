@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Check, Workflow } from 'lucide-react'
 import { Button, Sheet } from '../../ui'
 import { FlowchartCanvasEditor } from './FlowchartCanvasEditor'
@@ -19,14 +19,24 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
   onSwitchToSource
 }) => {
   const [draft, setDraft] = useState(code)
+  const draftRef = useRef(code)
 
   useEffect(() => {
-    if (open) setDraft(code)
+    if (open) {
+      setDraft(code)
+      draftRef.current = code
+    }
   }, [code, open])
 
+  const handleDraftChange = (nextCode: string) => {
+    draftRef.current = nextCode
+    setDraft(nextCode)
+  }
+
   const handleConfirm = () => {
-    if (draft !== code) {
-      onSave(draft)
+    const latest = draftRef.current
+    if (latest !== code) {
+      onSave(latest)
     }
     onClose()
   }
@@ -58,11 +68,12 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
         {open && (
           <FlowchartCanvasEditor
             code={draft}
-            onChange={setDraft}
+            onChange={handleDraftChange}
             onSwitchToSource={
               onSwitchToSource
                 ? () => {
-                    if (draft !== code) onSave(draft)
+                    const latest = draftRef.current
+                    if (latest !== code) onSave(latest)
                     onClose()
                     onSwitchToSource()
                   }

@@ -17,7 +17,7 @@ const VALID_COLORS = new Set<string>(FLOW_NODE_COLOR_META.map((c) => c.value))
 
 /**
  * Validates raw JSON produced by an AI model into a clean, safe `FlowGraph`
- * and compiles it into canonical Mermaid source compatible with FlowchartVisualBuilder.
+ * and compiles it into canonical Mermaid source compatible with FlowchartCanvasEditor.
  */
 export function parseAiFlowchartJson(
   raw: Record<string, unknown>

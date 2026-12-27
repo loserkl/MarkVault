@@ -33,7 +33,6 @@ import {
 } from '../../utils/flowchartCodec'
 import { renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
 import { hasSvgForeignObject, normalizeMermaidSvgForRaster } from '../../utils/mermaidExport'
-import { FlowchartVisualBuilder } from '../editor/FlowchartVisualBuilder'
 const FlowchartCanvasEditor = lazy(() =>
   import('../editor/FlowchartCanvasEditor').then((m) => ({ default: m.FlowchartCanvasEditor }))
 )
@@ -126,7 +125,7 @@ const SNIPPETS = [
 
 export default function DiagramTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(DIAGRAM_TEMPLATES[0].code)
-  const [leftMode, setLeftMode] = useState<'canvas' | 'visual' | 'code'>('canvas')
+  const [leftMode, setLeftMode] = useState<'canvas' | 'code'>('canvas')
   useInitialToolText(tool.initialText, (incoming) => {
     setSource(incoming)
     setLeftMode(parseMermaidFlowchart(incoming) ? 'canvas' : 'code')
@@ -214,17 +213,18 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     return () => window.clearTimeout(timer)
   }
 
-  // Auto-render on source edits only when `auto` is enabled
+  // Auto-render Mermaid SVG only when in Source/Preview mode (skip while in full-screen Canvas to keep 60/120fps)
   useEffect(() => {
-    if (!auto) return
+    if (!auto || leftMode === 'canvas') return
     return triggerRender(source, 340)
-  }, [source, auto, dark, renderOptions])
+  }, [source, auto, leftMode, dark, renderOptions])
 
   // Manual trigger (⌘Enter / Refresh button) or theme/look change while in manual mode
   useEffect(() => {
+    if (leftMode === 'canvas') return
     if (auto && manualTick === 0) return
     return triggerRender(latestSourceRef.current, 0)
-  }, [manualTick, dark, renderOptions])
+  }, [manualTick, leftMode, dark, renderOptions])
 
   useEffect(() => {
     if (!svg) {
@@ -370,7 +370,11 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   }
 
   const requestExport = (action: 'copy-png' | 'download-png' | 'download-svg') => {
-    if (!svg || exporting) return
+    if (!source.trim() || exporting) return
+    if (leftMode === 'canvas' || !svg) {
+      void performExportAction(action, 'refresh-then-export')
+      return
+    }
     if (!previewState.canExportCurrent) {
       setPendingStaleExport(action)
       return
@@ -402,90 +406,75 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   const leftEditorPane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
       <PaneHeader
-        title={leftMode === 'visual' ? '表单编排' : 'Mermaid 源码'}
+        title="Mermaid 源码"
         badge={
-          <SegmentedControl<'canvas' | 'visual' | 'code'>
+          <SegmentedControl<'canvas' | 'code'>
             size="sm"
             label="编辑模式"
             value={leftMode}
             onChange={setLeftMode}
             options={[
               { value: 'canvas', label: '画布' },
-              { value: 'visual', label: '表单' },
               { value: 'code', label: '源码' }
             ]}
           />
         }
         actions={
-          leftMode === 'code' ? (
-            <div className="flex items-center gap-1">
-              {SNIPPETS.map((s) => (
-                <Button
-                  key={s.label}
-                  variant="plain"
-                  size="xs"
-                  onClick={() => setSource((prev) => `${prev.trimEnd()}${s.code}`)}
-                  className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-subtle-hover hover:text-primary"
-                >
-                  {s.label}
-                </Button>
-              ))}
-              <IconButton size="xs" label="切换流程图方向 TD ⇄ LR" onClick={flipDirection}>
-                <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-          ) : (
-            <span className="text-caption text-tertiary">零代码表单编排</span>
-          )
+          <div className="flex items-center gap-1">
+            {SNIPPETS.map((s) => (
+              <Button
+                key={s.label}
+                variant="plain"
+                size="xs"
+                onClick={() => setSource((prev) => `${prev.trimEnd()}${s.code}`)}
+                className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-subtle-hover hover:text-primary"
+              >
+                {s.label}
+              </Button>
+            ))}
+            <IconButton size="xs" label="切换流程图方向 TD ⇄ LR" onClick={flipDirection}>
+              <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
         }
       />
-      {leftMode === 'visual' ? (
-        <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-window">
-          <FlowchartVisualBuilder
-            code={source}
-            onChange={setSource}
-            onSwitchToSource={() => setLeftMode('code')}
-          />
+      <div className="flex-1 min-h-0 flex overflow-hidden bg-[var(--mv-code-card-bg)]">
+        <div
+          ref={gutterRef}
+          aria-hidden="true"
+          className="mv-code-gutter w-9 shrink-0 py-2.5 pr-2 text-right font-mono text-footnote leading-[21px] select-none overflow-hidden tabular-nums"
+        >
+          {Array.from({ length: Math.min(lineCount, 400) }, (_, i) => (
+            <div key={i}>{i + 1}</div>
+          ))}
         </div>
-      ) : (
-        <div className="flex-1 min-h-0 flex overflow-hidden bg-[var(--mv-code-card-bg)]">
-          <div
-            ref={gutterRef}
-            aria-hidden="true"
-            className="mv-code-gutter w-9 shrink-0 py-2.5 pr-2 text-right font-mono text-footnote leading-[21px] select-none overflow-hidden tabular-nums"
-          >
-            {Array.from({ length: Math.min(lineCount, 400) }, (_, i) => (
-              <div key={i}>{i + 1}</div>
-            ))}
-          </div>
-          <textarea
-            ref={editorRef}
-            aria-label="Mermaid 源码"
-            maxLength={40_000}
-            className={`${workbenchFlushEditorClass} leading-[21px] whitespace-pre overflow-x-auto`}
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            onScroll={(e) => {
-              if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Tab') {
-                e.preventDefault()
-                const el = e.currentTarget
-                const start = el.selectionStart
-                const end = el.selectionEnd
-                const next = source.slice(0, start) + '  ' + source.slice(end)
-                setSource(next)
-                requestAnimationFrame(() => {
-                  el.selectionStart = el.selectionEnd = start + 2
-                })
-              }
-            }}
-            placeholder="输入 Mermaid 代码…"
-            spellCheck={false}
-          />
-        </div>
-      )}
+        <textarea
+          ref={editorRef}
+          aria-label="Mermaid 源码"
+          maxLength={40_000}
+          className={`${workbenchFlushEditorClass} leading-[21px] whitespace-pre overflow-x-auto`}
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          onScroll={(e) => {
+            if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Tab') {
+              e.preventDefault()
+              const el = e.currentTarget
+              const start = el.selectionStart
+              const end = el.selectionEnd
+              const next = source.slice(0, start) + '  ' + source.slice(end)
+              setSource(next)
+              requestAnimationFrame(() => {
+                el.selectionStart = el.selectionEnd = start + 2
+              })
+            }
+          }}
+          placeholder="输入 Mermaid 代码…"
+          spellCheck={false}
+        />
+      </div>
     </div>
   )
 
@@ -609,42 +598,34 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="流程图工具"
-      subtitle="零代码可视化编排、场景模板与高清导出"
+      subtitle="可视化工作流画布、Mermaid 源码与高清导出"
       icon={<Workflow className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => setManualTick((n) => n + 1)}
       headerActions={
-        <SegmentedControl<'split' | 'first' | 'second'>
-          size="sm"
-          value={splitMode}
-          onChange={setSplitMode}
-          options={[
-            {
-              value: 'split',
-              label: '分栏'
-            },
-            {
-              value: 'first',
-              label: leftMode === 'visual' ? '编排' : '源码'
-            },
-            {
-              value: 'second',
-              label: '画布'
-            }
-          ]}
-        />
+        leftMode === 'code' ? (
+          <SegmentedControl<'split' | 'first' | 'second'>
+            size="sm"
+            value={splitMode}
+            onChange={setSplitMode}
+            options={[
+              { value: 'split', label: '分栏' },
+              { value: 'first', label: '源码' },
+              { value: 'second', label: '预览' }
+            ]}
+          />
+        ) : undefined
       }
       toolbar={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <SegmentedControl<'canvas' | 'visual' | 'code'>
+            <SegmentedControl<'canvas' | 'code'>
               size="sm"
               label="流程图工作模式"
               value={leftMode}
               onChange={setLeftMode}
               options={[
                 { value: 'canvas', label: '画布设计' },
-                { value: 'visual', label: '表单' },
-                { value: 'code', label: '源码' }
+                { value: 'code', label: 'Mermaid 源码' }
               ]}
             />
             <Button
@@ -738,7 +719,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!svg || exporting}
+            disabled={!source.trim() || exporting}
             icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => requestExport('copy-png')}
           >
@@ -747,7 +728,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!svg || exporting}
+            disabled={!source.trim() || exporting}
             loading={exporting}
             icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
             onClick={() => requestExport('download-png')}
@@ -757,7 +738,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!svg || exporting}
+            disabled={!source.trim() || exporting}
             onClick={() => requestExport('download-svg')}
           >
             导出 SVG
@@ -807,7 +788,6 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           <FlowchartCanvasEditor
             code={source}
             onChange={setSource}
-            onSwitchToForm={() => setLeftMode('visual')}
             onSwitchToSource={() => setLeftMode('code')}
           />
         </Suspense>

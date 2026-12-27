@@ -69,15 +69,12 @@ import { getCachedMermaidSvg, renderMermaidSvg } from '../../utils/mermaidRender
 import { copyMermaidDiagramAsPng, parseMermaidSvgDimensions } from '../../utils/mermaidExport'
 import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
-import { DropdownSelect, SatinCollapse, SegmentedControl, type DropdownOption } from '../../ui'
+import { DropdownSelect, SatinCollapse, type DropdownOption } from '../../ui'
 import {
   DEFAULT_STARTER_FLOWCHART_CODE,
   parseMermaidFlowchart,
   serializeFlowchartToMermaid
 } from '../../utils/flowchartCodec'
-const FlowchartVisualBuilder = lazy(() =>
-  import('./FlowchartVisualBuilder').then((m) => ({ default: m.FlowchartVisualBuilder }))
-)
 const FlowchartCanvasModal = lazy(() =>
   import('./FlowchartCanvasModal').then((m) => ({ default: m.FlowchartCanvasModal }))
 )
@@ -1732,7 +1729,7 @@ export const MathInlineExtension = Node.create({
   }
 })
 
-// ==================== 4. Interactive Visual Flowchart Card (Non-IT Visual Builder + Mermaid Source) ====================
+// ==================== 4. Interactive Visual Flowchart Card (Workflow Canvas + Mermaid Source) ====================
 
 function createMermaidBlockView(
   onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void,
@@ -1751,9 +1748,6 @@ function createMermaidBlockView(
   const [editing, setEditing] = useState(!code.trim())
   const [canvasOpen, setCanvasOpen] = useState(false)
   const [draft, setDraft] = useState(code)
-  const [editorMode, setEditorMode] = useState<'visual' | 'code'>(() =>
-    parseMermaidFlowchart(code) ? 'visual' : 'code'
-  )
   const [zoom, setZoom] = useState(1)
   const initialCached = getCachedMermaidSvg(code, isDark) ?? ''
   const [svgHtml, setSvgHtml] = useState<string>(initialCached)
@@ -1810,8 +1804,11 @@ function createMermaidBlockView(
       title: '流程图预览',
       onEdit: isEditable
         ? () => {
-            setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
-            setEditing(true)
+            if (parseMermaidFlowchart(code)) {
+              setCanvasOpen(true)
+            } else {
+              setEditing(true)
+            }
           }
         : undefined
     })
@@ -1845,7 +1842,6 @@ function createMermaidBlockView(
     const cached = getCachedMermaidSvg(code, isDark) ?? ''
     setEditing(!code.trim())
     setDraft(code)
-    setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
     setZoom(1)
     setSvgHtml(cached)
     setRenderError(null)
@@ -1933,15 +1929,15 @@ function createMermaidBlockView(
       updateAttributes({ code: draft })
     }
   }
-  const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing && editorMode === 'code', save)
+  const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing, save)
 
   useEffect(() => {
-    if (!editing || !isEditable || editorMode !== 'code') return
+    if (!editing || !isEditable) return
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(raf)
-  }, [editing, isEditable, editorMode, inputRef])
+  }, [editing, isEditable, inputRef])
 
   const finish = (keepDraft: boolean) => {
     finishing.current = true
@@ -1977,11 +1973,6 @@ function createMermaidBlockView(
           ? '自下而上'
           : '纵向'
     : ''
-
-  const handleVisualChange = (nextCode: string) => {
-    setDraft(nextCode)
-    updateAttributes({ code: nextCode })
-  }
 
   return (
     <NodeViewWrapper
@@ -2136,7 +2127,6 @@ function createMermaidBlockView(
                   if (editing) {
                     finish(true)
                   } else {
-                    setEditorMode(parseMermaidFlowchart(code) ? 'visual' : 'code')
                     setEditing(true)
                   }
                 }}
@@ -2146,7 +2136,7 @@ function createMermaidBlockView(
                 ) : (
                   <Pencil className="w-3 h-3" strokeWidth={1.75} />
                 )}
-                <span>{editing ? '完成编辑' : '编辑源码/列表'}</span>
+                <span>{editing ? '完成源码' : '编辑源码'}</span>
               </Button>
               <IconButton
                 size="xs"
@@ -2213,7 +2203,7 @@ function createMermaidBlockView(
           />
         ) : !renderError ? (
           <div className="mermaid-loading text-center py-6">
-            点击右上角「编辑流程图」添加步骤或套用场景模板
+            点击右上角「画布设计」拖拽编排，或点击「编辑源码」粘贴 / 由 AI 生成 Mermaid 代码
           </div>
         ) : null}
 
@@ -2225,21 +2215,9 @@ function createMermaidBlockView(
       <SatinCollapse open={editing && isEditable} unmountOnExit>
         <div className="border-t border-separator bg-window">
           <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-hairline bg-sidebar">
-            <SegmentedControl<'visual' | 'code'>
-              size="sm"
-              label="流程图编辑模式"
-              value={editorMode}
-              onChange={(m) => {
-                if (m === 'visual' && draft !== code) {
-                  updateAttributes({ code: draft })
-                }
-                setEditorMode(m)
-              }}
-              options={[
-                { value: 'visual', label: '可视化编辑' },
-                { value: 'code', label: '高级源码' }
-              ]}
-            />
+            <span className="text-caption font-medium text-secondary">
+              Mermaid 源码（支持直接粘贴或交给 AI 生成）
+            </span>
             <div className="flex items-center gap-2">
               {parsedFlow && (
                 <Button
@@ -2254,60 +2232,39 @@ function createMermaidBlockView(
                   }}
                 >
                   <Workflow className="w-3 h-3 text-accent" strokeWidth={1.75} />
-                  <span>打开拖拽画布</span>
+                  <span>在画布中设计</span>
                 </Button>
               )}
               <span className="text-caption text-tertiary hidden sm:inline">
-                {editorMode === 'code'
-                  ? `${formatShortcut('Mod+↵')} 完成 · Esc 取消`
-                  : '修改即实时预览并保存'}
+                {formatShortcut('Mod+↵')} 完成 · Esc 取消
               </span>
             </div>
           </div>
 
-          {editorMode === 'visual' ? (
-            <div className="px-3.5 py-3 max-h-[460px] overflow-y-auto mv-thin-scroll">
-              <Suspense
-                fallback={
-                  <div className="py-6 text-center text-caption text-tertiary">
-                    正在加载可视化流程图编辑器…
-                  </div>
+          <div className="px-3.5 py-3 space-y-2">
+            <textarea
+              ref={inputRef}
+              aria-label="Mermaid 图表源码"
+              rows={7}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={(e) => {
+                if (!finishing.current && !e.currentTarget.closest('[data-node-view-wrapper]')?.contains(e.relatedTarget)) save()
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault()
+                  finish(true)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  finish(false)
                 }
-              >
-                <FlowchartVisualBuilder
-                  compact
-                  code={draft}
-                  onChange={handleVisualChange}
-                  onSwitchToSource={() => setEditorMode('code')}
-                />
-              </Suspense>
-            </div>
-          ) : (
-            <div className="px-3.5 py-3 space-y-2">
-              <textarea
-                ref={inputRef}
-                aria-label="Mermaid 图表源码"
-                rows={6}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={(e) => {
-                  if (!finishing.current && !e.currentTarget.closest('[data-node-view-wrapper]')?.contains(e.relatedTarget)) save()
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                    e.preventDefault()
-                    finish(true)
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault()
-                    finish(false)
-                  }
-                }}
-                placeholder={'flowchart LR\n  N1(["开始"]) --> N2["处理"] --> N3(["完成"])'}
-                className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-sidebar font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
-              />
-            </div>
-          )}
+              }}
+              placeholder={'flowchart LR\n  N1(["开始"]) --> N2["处理"] --> N3(["完成"])'}
+              className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-sidebar font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
+            />
+          </div>
         </div>
       </SatinCollapse>
 
@@ -2322,7 +2279,6 @@ function createMermaidBlockView(
             }}
             onClose={() => setCanvasOpen(false)}
             onSwitchToSource={() => {
-              setEditorMode('code')
               setEditing(true)
             }}
           />

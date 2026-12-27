@@ -9,11 +9,12 @@ import {
   ORB_DEFAULT_SIZE,
   clampOrbOpacity,
   clampOrbSize,
-  getOrbWindowSize,
   type FloatingOrbStatus
 } from '@shared/floatingOrb'
 
-const DRAG_THRESHOLD_PX = 6
+const DRAG_THRESHOLD_PX = 8
+const DRAG_FAST_THRESHOLD_PX = 20
+const DRAG_CONFIRM_MS = 16
 const DOUBLE_CLICK_WINDOW_MS = 260
 
 function formatCountdown(seconds: number): string {
@@ -28,9 +29,14 @@ export function FloatingOrbWindow() {
   const [hovered, setHovered] = useState(false)
   const [dragging, setDragging] = useState(false)
 
-  const pointerDownRef = useRef<{ id: number; startX: number; startY: number; moved: boolean } | null>(null)
+  const pointerDownRef = useRef<{
+    id: number
+    startX: number
+    startY: number
+    moved: boolean
+    dragExceedAt: number
+  } | null>(null)
   const lastClickAtRef = useRef(0)
-  const suppressClickRef = useRef(false)
 
   useEffect(() => {
     let active = true
@@ -76,54 +82,83 @@ export function FloatingOrbWindow() {
     return `${parts.join(' · ')}\n单击展开快捷面板 · 双击打开主窗口 · 右键更多操作`
   }, [status])
 
-  const finishDragIfActive = useCallback(() => {
-    const state = pointerDownRef.current
-    if (!state) return
-    pointerDownRef.current = null
-    if (state.moved) {
-      setDragging(false)
-      void window.api.orbDragEnd()
+  const triggerOrbClick = useCallback(() => {
+    const now = performance.now()
+    if (lastClickAtRef.current > 0 && now - lastClickAtRef.current <= DOUBLE_CLICK_WINDOW_MS) {
+      lastClickAtRef.current = 0
+      void window.api.orbDoubleClick()
+      return
     }
+    // Open launcher immediately (0ms wait) instead of stalling 160ms on every single click.
+    lastClickAtRef.current = now
+    void window.api.orbPrimaryClick()
   }, [])
+
+  const finishPointerGesture = useCallback(
+    (pointerId: number | null, allowClick: boolean) => {
+      const state = pointerDownRef.current
+      if (!state) return
+      if (pointerId !== null && state.id !== pointerId) return
+      pointerDownRef.current = null
+      if (state.moved) {
+        setDragging(false)
+        void window.api.orbDragEnd()
+      } else if (allowClick) {
+        triggerOrbClick()
+      }
+    },
+    [triggerOrbClick]
+  )
 
   useEffect(() => {
     const onWindowPointerMove = (event: PointerEvent) => {
       const state = pointerDownRef.current
       if (!state || state.id !== event.pointerId) return
-      if (event.buttons === 0) {
-        finishDragIfActive()
+      if ((event.buttons & 1) === 0) {
+        finishPointerGesture(event.pointerId, false)
         return
       }
+      if (state.moved) return
       const dist = Math.hypot(event.screenX - state.startX, event.screenY - state.startY)
-      if (!state.moved && dist >= DRAG_THRESHOLD_PX) {
+      const now = performance.now()
+      if (dist < DRAG_THRESHOLD_PX) {
+        state.dragExceedAt = 0
+        return
+      }
+      if (state.dragExceedAt === 0) {
+        state.dragExceedAt = now
+      }
+      // Require sustained movement (>= 16ms) or fast drag (>= 20px) so a 1-frame Windows DPI /
+      // untuck-slide `window.screenX` lag never swallows a click as a phantom drag.
+      if (dist >= DRAG_FAST_THRESHOLD_PX || now - state.dragExceedAt >= DRAG_CONFIRM_MS) {
         state.moved = true
-        suppressClickRef.current = true
         lastClickAtRef.current = 0
         setDragging(true)
         void window.api.orbDragStart()
       }
     }
     const onWindowPointerUp = (event: PointerEvent) => {
-      const state = pointerDownRef.current
-      if (!state || state.id !== event.pointerId) return
-      finishDragIfActive()
+      finishPointerGesture(event.pointerId, event.button === 0)
     }
-    const onWindowMouseUp = () => {
-      finishDragIfActive()
+    const onWindowPointerCancel = (event: PointerEvent) => {
+      finishPointerGesture(event.pointerId, false)
+    }
+    const onWindowAbort = () => {
+      finishPointerGesture(null, false)
     }
     window.addEventListener('pointermove', onWindowPointerMove)
     window.addEventListener('pointerup', onWindowPointerUp)
-    window.addEventListener('pointercancel', onWindowPointerUp)
-    window.addEventListener('mouseup', onWindowMouseUp)
-    window.addEventListener('blur', onWindowMouseUp)
+    window.addEventListener('pointercancel', onWindowPointerCancel)
+    window.addEventListener('mouseup', onWindowAbort)
+    window.addEventListener('blur', onWindowAbort)
     return () => {
       window.removeEventListener('pointermove', onWindowPointerMove)
       window.removeEventListener('pointerup', onWindowPointerUp)
-      window.removeEventListener('pointercancel', onWindowPointerUp)
-      window.removeEventListener('mouseup', onWindowMouseUp)
-      window.removeEventListener('blur', onWindowMouseUp)
+      window.removeEventListener('pointercancel', onWindowPointerCancel)
+      window.removeEventListener('mouseup', onWindowAbort)
+      window.removeEventListener('blur', onWindowAbort)
     }
-  }, [finishDragIfActive])
+  }, [finishPointerGesture])
 
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -136,15 +171,13 @@ export function FloatingOrbWindow() {
       id: event.pointerId,
       startX: event.screenX,
       startY: event.screenY,
-      moved: false
+      moved: false,
+      dragExceedAt: 0
     }
-    suppressClickRef.current = false
   }, [])
 
-  const handlePointerEnd = useCallback(
+  const handlePointerUp = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      const state = pointerDownRef.current
-      if (!state || state.id !== event.pointerId) return
       try {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId)
@@ -152,26 +185,25 @@ export function FloatingOrbWindow() {
       } catch {
         // ignore capture release error
       }
-      finishDragIfActive()
+      // Dispatch directly from pointerup (never wait for brittle synthetic DOM click on Windows).
+      finishPointerGesture(event.pointerId, event.button === 0)
     },
-    [finishDragIfActive]
+    [finishPointerGesture]
   )
 
-  const handleClick = useCallback(() => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false
-      return
-    }
-    const now = performance.now()
-    if (lastClickAtRef.current > 0 && now - lastClickAtRef.current <= DOUBLE_CLICK_WINDOW_MS) {
-      lastClickAtRef.current = 0
-      void window.api.orbDoubleClick()
-      return
-    }
-    // Open launcher immediately (0ms wait) instead of stalling 160ms on every single click.
-    lastClickAtRef.current = now
-    void window.api.orbPrimaryClick()
-  }, [])
+  const handlePointerCancel = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      try {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId)
+        }
+      } catch {
+        // ignore capture release error
+      }
+      finishPointerGesture(event.pointerId, false)
+    },
+    [finishPointerGesture]
+  )
 
   const handleContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -180,7 +212,6 @@ export function FloatingOrbWindow() {
   }, [])
 
   const coreSize = clampOrbSize(status?.size ?? ORB_DEFAULT_SIZE)
-  const windowSize = getOrbWindowSize(coreSize)
   const ringSvgSize = coreSize + 8
   const ringCenter = ringSvgSize / 2
   const ringRadius = ringSvgSize / 2 - 2
@@ -207,7 +238,6 @@ export function FloatingOrbWindow() {
   return (
     <div
       className="h-full w-full flex items-center justify-center bg-transparent select-none overflow-hidden"
-      style={{ width: windowSize, height: windowSize }}
       onMouseEnter={() => {
         setHovered(true)
         void window.api.orbHoverChange(true)
@@ -223,9 +253,8 @@ export function FloatingOrbWindow() {
         aria-label="MarkVault 桌面悬浮球"
         title={tooltip}
         onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
-        onClick={handleClick}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onContextMenu={handleContextMenu}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {

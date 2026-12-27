@@ -1,5 +1,5 @@
 /* ============================================================================
- * MarkVault Visual Workflow Flowchart Canvas — Lightweight, Apple/Craft Styled
+ * MarkVault Visual Workflow Flowchart Canvas — Lightweight, Smooth, Native Feel
  * Loaded lazily ONLY when opening the visual workflow canvas designer.
  * ============================================================================ */
 
@@ -16,6 +16,14 @@
   --xy-controls-button-border-color: var(--mv-separator);
   --xy-minimap-background-color: var(--mv-bg-elevated);
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--mv-bg-shell) 65%, transparent);
+}
+
+.mv-wf-canvas-root.is-pan-mode .react-flow__pane {
+  cursor: grab;
+}
+
+.mv-wf-canvas-root.is-pan-mode .react-flow__pane.dragging {
+  cursor: grabbing;
 }
 
 .mv-wf-canvas-root .react-flow__controls {
@@ -41,7 +49,30 @@
   display: none;
 }
 
-/* Sculpted Workflow Node Card */
+.mv-wf-canvas-root .react-flow__selection {
+  background: color-mix(in srgb, var(--mv-fill-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mv-fill-accent) 65%, transparent);
+  border-radius: 6px;
+}
+
+/* Palette tinted icon cue */
+.mv-wf-palette-icon {
+  color: var(--mv-text-secondary);
+}
+
+.mv-wf-palette-item[data-palette-color='blue'] .mv-wf-palette-icon {
+  color: #3b82f6;
+}
+
+.mv-wf-palette-item[data-palette-color='amber'] .mv-wf-palette-icon {
+  color: #f59e0b;
+}
+
+.mv-wf-palette-item[data-palette-color='purple'] .mv-wf-palette-icon {
+  color: #8b5cf6;
+}
+
+/* Sculpted Workflow Node Card — zero transform transition so dragging stays locked at 60/120fps */
 .mv-wf-node {
   position: relative;
   min-width: 148px;
@@ -51,24 +82,27 @@
   border: 1.5px solid var(--mv-wf-stroke, var(--mv-separator-strong));
   background: var(--mv-wf-bg, var(--mv-bg-elevated));
   color: var(--mv-wf-fg, var(--mv-text-primary));
-  box-shadow: var(--mv-shadow-card);
-  transition:
-    box-shadow 140ms var(--mv-ease-out),
-    border-color 140ms var(--mv-ease-out),
-    transform 140ms var(--mv-ease-out);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+  transition: border-color 110ms var(--mv-ease-out);
   cursor: grab;
   user-select: none;
 }
 
 .mv-wf-node:hover {
-  box-shadow: var(--mv-shadow-card-hover);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
+}
+
+.react-flow__node.dragging .mv-wf-node {
+  transition: none !important;
+  cursor: grabbing;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
 }
 
 .mv-wf-node.is-selected {
   border-color: var(--mv-fill-accent);
   box-shadow:
     0 0 0 2.5px var(--mv-focus-ring),
-    var(--mv-shadow-card-hover);
+    0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
 .mv-wf-node[data-shape='start'] {
@@ -178,10 +212,7 @@
   background: var(--mv-bg-window);
   border: 2px solid var(--mv-fill-accent);
   opacity: 0;
-  transition:
-    opacity 120ms var(--mv-ease-out),
-    transform 120ms var(--mv-ease-out),
-    background-color 120ms var(--mv-ease-out);
+  transition: opacity 110ms var(--mv-ease-out), background-color 110ms var(--mv-ease-out);
 }
 
 .mv-wf-node:hover .mv-wf-handle,
@@ -192,10 +223,9 @@
 
 .mv-wf-node .mv-wf-handle:hover {
   background: var(--mv-fill-accent);
-  transform: scale(1.28);
 }
 
-/* Quick downstream "+" add button (Coze / n8n feel) */
+/* Quick downstream "+" add button placed with clear offset outside handle */
 .mv-wf-quick-add {
   position: absolute;
   width: 22px;
@@ -209,10 +239,9 @@
   box-shadow: 0 2px 8px color-mix(in srgb, var(--mv-fill-accent) 42%, transparent);
   opacity: 0;
   pointer-events: none;
-  transition:
-    opacity 120ms var(--mv-ease-out),
-    transform 120ms var(--mv-ease-out);
+  transition: opacity 110ms var(--mv-ease-out);
   z-index: 10;
+  cursor: pointer;
 }
 
 .mv-wf-node.is-selected .mv-wf-quick-add,
@@ -221,8 +250,9 @@
   pointer-events: auto;
 }
 
-.mv-wf-quick-add:hover {
-  transform: scale(1.12);
+.react-flow__node.dragging .mv-wf-quick-add {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 /* Edge label pill */
@@ -238,9 +268,7 @@
   box-shadow: var(--mv-shadow-xs);
   cursor: pointer;
   white-space: nowrap;
-  transition:
-    border-color 120ms var(--mv-ease-out),
-    color 120ms var(--mv-ease-out);
+  transition: border-color 110ms var(--mv-ease-out), color 110ms var(--mv-ease-out);
 }
 
 .mv-wf-edge-pill:hover,
