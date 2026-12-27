@@ -252,12 +252,27 @@ export interface VaultStats {
 
 export type { ThemeMode } from './theme'
 
+export interface AppBackgroundConfig {
+  /** Custom background image protocol URL (`app-bg://custom/<fileName>`), or null for default theme surface. */
+  imageUrl: string | null
+  /** Wallpaper visibility strength (0.15 - 1.0). Higher values let more of the wallpaper show through. */
+  opacity: number
+  /** Wallpaper blur radius in pixels (0 - 20). */
+  blur: number
+}
+
+export interface AppBackgroundUpdatePatch {
+  opacity?: number
+  blur?: number
+}
+
 export interface AppConfig {
   currentVaultPath: string | null
   recentVaults: string[]
   theme: ThemeMode
   deviceName: string
   platform: string
+  background?: AppBackgroundConfig
 }
 
 export interface AutoLaunchSettings {

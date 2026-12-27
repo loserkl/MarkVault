@@ -78,7 +78,7 @@ export function decideIndependentRevealAction(
 
 export interface MainWindowRevealContext {
   platform: NodeJS.Platform
-  /** True for Dock activate / second-instance where all unpinned independent plugins should tuck. */
+  /** True for Dock activate / second-instance where background-invoked unpinned popups should tuck. */
   explicitAppActivate: boolean
   appHidden: boolean
   mainWindowVisible: boolean
@@ -88,17 +88,18 @@ export interface MainWindowRevealContext {
 
 export interface MainWindowRevealPlan {
   closeOrbMenu: boolean
+  /** Tuck only background-invoked / transient plugins; workspace-opened plugins stay open. */
   tuckUnpinnedPlugins: 'all' | 'buried'
+  preserveWorkspacePlugins: true
+  restoreSuspendedWorkspacePlugins: boolean
   parkTransientTrayWidget: boolean
-  /** Standalone plugins are strictly decoupled from mainWindow — never auto-restack on main activation. */
-  restorePairedPlugins: false
   showHiddenApp: boolean
   needsFocusBringToFront: boolean
 }
 
 /**
  * Decides how to reveal mainWindow explicitly (Dock icon, tray, orb double-click, MarkVault tile,
- * or shortcut) while keeping standalone plugins completely decoupled from mainWindow.
+ * or shortcut) while keeping workspace-opened plugins alive and background popups cleanly tucked.
  */
 export function decideMainWindowRevealAction(
   ctx: MainWindowRevealContext
@@ -113,11 +114,63 @@ export function decideMainWindowRevealAction(
   return {
     closeOrbMenu: true,
     tuckUnpinnedPlugins: ctx.explicitAppActivate ? 'all' : 'buried',
+    preserveWorkspacePlugins: true,
+    restoreSuspendedWorkspacePlugins: isMac,
     parkTransientTrayWidget: ctx.explicitAppActivate,
-    restorePairedPlugins: false,
     showHiddenApp: isMac && ctx.appHidden,
     needsFocusBringToFront: !alreadyFront
   }
+}
+
+export function isWorkspacePreservablePlugin(ctx: {
+  pluginId: string
+  launchedFromWorkspace: boolean
+  hidden: boolean
+  minimized: boolean
+  warmStandbyPluginId?: string
+}): boolean {
+  if (!ctx.launchedFromWorkspace || ctx.hidden || ctx.minimized) return false
+  if (ctx.pluginId === 'builtin.clipboard-history') return false
+  if (ctx.warmStandbyPluginId && ctx.pluginId === ctx.warmStandbyPluginId) return false
+  return true
+}
+
+/**
+ * Decides what to do with a sibling unpinned standalone plugin before activating NSApp
+ * for an independent domain (floating orb menu, background plugin, or widget):
+ * - 'suspend': temporarily hide the OS window without closing or clearing state (workspace-opened plugin)
+ * - 'tuck': hide & mark closed (background popup / transient Clipboard History)
+ * - 'keep': leave visible untouched
+ */
+export function decideSiblingPluginIsolationAction(ctx: {
+  platform: NodeJS.Platform
+  mode: 'all' | 'buried' | 'none'
+  launchedFromWorkspace: boolean
+  pluginId: string
+  pinned: boolean
+  hidden: boolean
+  minimized: boolean
+  buriedBehindExternalApp: boolean
+  warmStandbyPluginId?: string
+}): 'keep' | 'suspend' | 'tuck' {
+  if (ctx.platform !== 'darwin' || ctx.mode === 'none' || ctx.pinned || ctx.hidden || ctx.minimized) {
+    return 'keep'
+  }
+  if (ctx.mode === 'buried' && !ctx.buriedBehindExternalApp) {
+    return 'keep'
+  }
+  if (
+    isWorkspacePreservablePlugin({
+      pluginId: ctx.pluginId,
+      launchedFromWorkspace: ctx.launchedFromWorkspace,
+      hidden: ctx.hidden,
+      minimized: ctx.minimized,
+      warmStandbyPluginId: ctx.warmStandbyPluginId
+    })
+  ) {
+    return 'suspend'
+  }
+  return 'tuck'
 }
 
 export interface OrbMenuCloseContext extends AuxWindowCloseContext {

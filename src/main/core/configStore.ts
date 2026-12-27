@@ -22,6 +22,8 @@ import type {
   AiProfileInput,
   AiProviderPreset,
   AiRoutingConfig,
+  AppBackgroundConfig,
+  AppBackgroundUpdatePatch,
   AppConfig,
   GitConfig,
   GitConfigUpdate,
@@ -207,6 +209,11 @@ interface PersistedAppConfig {
   recentVaults: string[]
   theme: ThemeMode
   deviceName: string
+  appBackground?: {
+    fileName: string | null
+    opacity: number
+    blur: number
+  }
   vaultGitConfigs: Record<string, PersistedVaultGitConfig>
   widgetBounds?: {
     x?: number
@@ -1066,13 +1073,76 @@ export class ConfigStore {
     return nextList.map((item) => ({ ...item }))
   }
 
+  public getAppBackgroundConfig(): AppBackgroundConfig {
+    const raw = this.data.appBackground
+    const opacity =
+      typeof raw?.opacity === 'number' && Number.isFinite(raw.opacity)
+        ? Math.max(0.15, Math.min(1, Math.round(raw.opacity * 100) / 100))
+        : 0.55
+    const blur =
+      typeof raw?.blur === 'number' && Number.isFinite(raw.blur)
+        ? Math.max(0, Math.min(20, Math.round(raw.blur)))
+        : 0
+    const fileName =
+      typeof raw?.fileName === 'string' &&
+      /^custom-bg-[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif|avif)$/i.test(raw.fileName)
+        ? raw.fileName
+        : null
+    let imageUrl: string | null = null
+    if (fileName) {
+      const fullPath = path.join(path.dirname(this.filePath), 'backgrounds', fileName)
+      if (fs.existsSync(fullPath)) {
+        imageUrl = `app-bg://custom/${encodeURIComponent(fileName)}`
+      }
+    }
+    return { imageUrl, opacity, blur }
+  }
+
+  public setAppBackgroundFileName(fileName: string | null): AppBackgroundConfig {
+    const prev = this.getAppBackgroundConfig()
+    const valid =
+      typeof fileName === 'string' &&
+      /^custom-bg-[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif|avif)$/i.test(fileName)
+        ? fileName
+        : null
+    this.data.appBackground = {
+      fileName: valid,
+      opacity: prev.opacity,
+      blur: prev.blur
+    }
+    this.save()
+    return this.getAppBackgroundConfig()
+  }
+
+  public updateAppBackground(patch: AppBackgroundUpdatePatch): AppBackgroundConfig {
+    const prev = this.getAppBackgroundConfig()
+    const prevFileName =
+      typeof this.data.appBackground?.fileName === 'string' ? this.data.appBackground.fileName : null
+    const opacity =
+      typeof patch.opacity === 'number' && Number.isFinite(patch.opacity)
+        ? Math.max(0.15, Math.min(1, Math.round(patch.opacity * 100) / 100))
+        : prev.opacity
+    const blur =
+      typeof patch.blur === 'number' && Number.isFinite(patch.blur)
+        ? Math.max(0, Math.min(20, Math.round(patch.blur)))
+        : prev.blur
+    this.data.appBackground = {
+      fileName: prevFileName,
+      opacity,
+      blur
+    }
+    this.save()
+    return this.getAppBackgroundConfig()
+  }
+
   public getAppConfig(): AppConfig {
     return {
       currentVaultPath: this.data.currentVaultPath,
       recentVaults: this.data.recentVaults,
       theme: this.data.theme,
       deviceName: this.data.deviceName,
-      platform: process.platform
+      platform: process.platform,
+      background: this.getAppBackgroundConfig()
     }
   }
 

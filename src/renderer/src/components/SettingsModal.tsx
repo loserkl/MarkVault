@@ -44,7 +44,8 @@ import {
   Star,
   X,
   Cpu,
-  Globe
+  Globe,
+  Image as ImageIcon
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -91,6 +92,7 @@ import { SensitiveScanRow } from './SensitiveScanRow'
 import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import type { NoteLockModalMode } from './NoteLockModals'
 import { usePref } from '../utils/prefs'
+import { applyAppBackground } from '../utils/appBackground'
 import { formatBytes, formatDateTime } from '../utils/format'
 
 const AiSettingsPlatformSections = lazy(() =>
@@ -113,6 +115,7 @@ import {
   SegmentedControl,
   Select,
   Sheet,
+  Slider,
   Switch,
   TextField,
   useConfirm
@@ -1257,6 +1260,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }
 
+  const [bgBusy, setBgBusy] = useState(false)
+  const [bgDraft, setBgDraft] = useState<{ opacity: number; blur: number } | null>(null)
+  const bgSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (bgSaveTimerRef.current) clearTimeout(bgSaveTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    setBgDraft(null)
+  }, [appConfig.background?.imageUrl])
+
+  const activeBackground = appConfig.background ?? { imageUrl: null, opacity: 0.55, blur: 0 }
+  const effectiveBgOpacity = bgDraft?.opacity ?? activeBackground.opacity
+  const effectiveBgBlur = bgDraft?.blur ?? activeBackground.blur
+
+  const handlePickBackgroundImage = async () => {
+    setBgBusy(true)
+    try {
+      const updated = await window.api.pickBackgroundImage()
+      if (updated) {
+        setBgDraft(null)
+        onAppConfigUpdated(updated)
+        onToast('已更新软件背景图', 'success')
+      }
+    } catch (error) {
+      onToast(`设置背景图失败：${formatIpcError(error)}`, 'error')
+    } finally {
+      setBgBusy(false)
+    }
+  }
+
+  const handleClearBackgroundImage = async () => {
+    setBgBusy(true)
+    try {
+      if (bgSaveTimerRef.current) {
+        clearTimeout(bgSaveTimerRef.current)
+        bgSaveTimerRef.current = null
+      }
+      const updated = await window.api.clearBackgroundImage()
+      setBgDraft(null)
+      onAppConfigUpdated(updated)
+      onToast('已移除背景图，恢复主题默认背景', 'success')
+    } catch (error) {
+      onToast(`移除背景图失败：${formatIpcError(error)}`, 'error')
+    } finally {
+      setBgBusy(false)
+    }
+  }
+
+  const scheduleBackgroundTuning = (next: { opacity: number; blur: number }) => {
+    setBgDraft(next)
+    applyAppBackground(
+      { imageUrl: activeBackground.imageUrl, opacity: next.opacity, blur: next.blur },
+      { eligible: true, persistCache: false }
+    )
+    if (bgSaveTimerRef.current) clearTimeout(bgSaveTimerRef.current)
+    bgSaveTimerRef.current = setTimeout(() => {
+      bgSaveTimerRef.current = null
+      void window.api
+        .updateBackgroundConfig(next)
+        .then((updated) => onAppConfigUpdated(updated))
+        .catch(() => undefined)
+    }, 120)
+  }
+
   const handleSaveDeviceName = async () => {
     if (deviceName.trim() === appConfig.deviceName) return
     try {
@@ -2382,6 +2453,144 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             )}
                           </SatinCollapse>
                         </div>
+                      </div>
+                    </SettingsGroup>
+                    <SettingsGroup title="软件背景图">
+                      <div className="p-4 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-body font-medium text-primary">自定义软件背景图</div>
+                            <p className="text-footnote text-tertiary mt-0.5">
+                              可随时上传或替换 PNG / JPG / WebP 图片作为主界面与插件背景；不上传则保持主题默认纯净底色。
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              size="sm"
+                              variant={activeBackground.imageUrl ? 'secondary' : 'primary'}
+                              disabled={bgBusy}
+                              data-settings-bg-upload=""
+                              onClick={() => void handlePickBackgroundImage()}
+                            >
+                              <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              {activeBackground.imageUrl ? '替换背景图' : '上传背景图'}
+                            </Button>
+                            {activeBackground.imageUrl && (
+                              <Button
+                                size="sm"
+                                variant="plain"
+                                disabled={bgBusy}
+                                onClick={() => void handleClearBackgroundImage()}
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                恢复默认
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+
+                        {activeBackground.imageUrl ? (
+                          <div className="space-y-3">
+                            <div className="relative h-32 w-full overflow-hidden rounded-xl border border-separator bg-chrome">
+                              <img
+                                src={activeBackground.imageUrl}
+                                alt="当前背景图预览"
+                                className="h-full w-full object-cover"
+                                style={{
+                                  filter: effectiveBgBlur > 0 ? `blur(${effectiveBgBlur}px)` : undefined,
+                                  transform:
+                                    effectiveBgBlur > 0
+                                      ? `scale(${(1 + effectiveBgBlur * 0.004).toFixed(3)})`
+                                      : undefined
+                                }}
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="absolute inset-0 flex p-2.5 gap-2"
+                              >
+                                <div
+                                  className="w-16 rounded-lg border border-separator/80 p-1.5 flex flex-col gap-1.5"
+                                  style={{
+                                    backgroundColor: `color-mix(in srgb, var(--mv-surface-sidebar, var(--mv-bg-sidebar)) ${Math.round((1 - effectiveBgOpacity * 0.52) * 100)}%, transparent)`
+                                  }}
+                                >
+                                  <span className="h-2 w-8 rounded-full bg-accent/40" />
+                                  <span className="h-1.5 w-10 rounded-full bg-primary/15" />
+                                  <span className="h-1.5 w-9 rounded-full bg-primary/10" />
+                                </div>
+                                <div
+                                  className="flex-1 rounded-lg border border-separator/80 p-2.5 flex flex-col justify-between"
+                                  style={{
+                                    backgroundColor: `color-mix(in srgb, var(--mv-surface-window, var(--mv-bg-window)) ${Math.round((1 - effectiveBgOpacity * 0.66) * 100)}%, transparent)`
+                                  }}
+                                >
+                                  <div className="space-y-1.5">
+                                    <div className="text-caption font-semibold text-primary">MarkVault 实时预览</div>
+                                    <div className="h-1.5 w-2/3 rounded-full bg-primary/15" />
+                                    <div className="h-1.5 w-1/2 rounded-full bg-primary/10" />
+                                  </div>
+                                  <div className="text-micro text-tertiary tabular-nums">
+                                    显示强度 {Math.round(effectiveBgOpacity * 100)}% · 模糊 {effectiveBgBlur}px
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="divide-y divide-hairline rounded-xl border border-hairline bg-chrome/50">
+                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                                <div className="min-w-0">
+                                  <div className="text-footnote font-medium text-primary">背景显示强度</div>
+                                  <div className="text-caption text-tertiary">数值越高背景越清晰，越低越接近柔和磨砂</div>
+                                </div>
+                                <label className="flex items-center gap-3 text-caption shrink-0">
+                                  <Slider
+                                    aria-label="背景显示强度"
+                                    min={15}
+                                    max={100}
+                                    value={Math.round(effectiveBgOpacity * 100)}
+                                    onChange={(event) =>
+                                      scheduleBackgroundTuning({
+                                        opacity: Number(event.target.value) / 100,
+                                        blur: effectiveBgBlur
+                                      })
+                                    }
+                                  />
+                                  <span className="w-10 text-right tabular-nums text-secondary">
+                                    {Math.round(effectiveBgOpacity * 100)}%
+                                  </span>
+                                </label>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                                <div className="min-w-0">
+                                  <div className="text-footnote font-medium text-primary">背景模糊度</div>
+                                  <div className="text-caption text-tertiary">浅瓷/留白壁纸建议 0px，照片类壁纸可适当增加柔和模糊</div>
+                                </div>
+                                <label className="flex items-center gap-3 text-caption shrink-0">
+                                  <Slider
+                                    aria-label="背景模糊度"
+                                    min={0}
+                                    max={20}
+                                    value={effectiveBgBlur}
+                                    onChange={(event) =>
+                                      scheduleBackgroundTuning({
+                                        opacity: effectiveBgOpacity,
+                                        blur: Number(event.target.value)
+                                      })
+                                    }
+                                  />
+                                  <span className="w-10 text-right tabular-nums text-secondary">
+                                    {effectiveBgBlur}px
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-3 rounded-xl border border-dashed border-separator bg-chrome/40 px-4 py-3 text-footnote text-tertiary">
+                            <ImageIcon className="w-4 h-4 shrink-0 text-tertiary" strokeWidth={1.75} />
+                            <span>当前未设置背景图，使用主题默认纯净表面（支持随时上传或一键恢复）</span>
+                          </div>
+                        )}
                       </div>
                     </SettingsGroup>
                     <SettingsGroup title="颜色与布局"><AppearancePreferences showAccents={appConfig.theme !== 'monochrome'} /></SettingsGroup>

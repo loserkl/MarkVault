@@ -11,8 +11,14 @@ import {
 import {
   decideIndependentRevealAction,
   decideMainWindowRevealAction,
-  decideOrbMenuCloseAction
+  decideOrbMenuCloseAction,
+  decideSiblingPluginIsolationAction,
+  isWorkspacePreservablePlugin
 } from '../src/main/core/windowIsolationCoordinator'
+import {
+  computeCustomBackgroundVars,
+  isSafeCustomBackgroundUrl
+} from '../src/renderer/src/utils/appBackground'
 
 const WINDOW_BOUNDS: RectLike = { x: 400, y: 200, width: 600, height: 500 }
 
@@ -508,7 +514,7 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     })
   })
 
-  it('decouples standalone plugins from mainWindow on explicit main activation (Dock / tray / orb MarkVault)', () => {
+  it('preserves workspace-opened plugins on explicit main activation while tucking background popups', () => {
     expect(
       decideMainWindowRevealAction({
         platform: 'darwin',
@@ -521,8 +527,9 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     ).toEqual({
       closeOrbMenu: true,
       tuckUnpinnedPlugins: 'all',
+      preserveWorkspacePlugins: true,
+      restoreSuspendedWorkspacePlugins: true,
       parkTransientTrayWidget: true,
-      restorePairedPlugins: false,
       showHiddenApp: false,
       needsFocusBringToFront: true
     })
@@ -539,11 +546,92 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     ).toEqual({
       closeOrbMenu: true,
       tuckUnpinnedPlugins: 'buried',
+      preserveWorkspacePlugins: true,
+      restoreSuspendedWorkspacePlugins: true,
       parkTransientTrayWidget: false,
-      restorePairedPlugins: false,
       showHiddenApp: false,
       needsFocusBringToFront: false
     })
+  })
+
+  it('suspends workspace plugins without closing during macOS background isolation and tucks background/clipboard popups', () => {
+    expect(
+      isWorkspacePreservablePlugin({
+        pluginId: 'builtin.json-workbench',
+        launchedFromWorkspace: true,
+        hidden: false,
+        minimized: false
+      })
+    ).toBe(true)
+
+    expect(
+      isWorkspacePreservablePlugin({
+        pluginId: 'builtin.clipboard-history',
+        launchedFromWorkspace: true,
+        hidden: false,
+        minimized: false
+      })
+    ).toBe(false)
+
+    // Clicking floating orb from Chrome while a workspace plugin is open -> suspend (do NOT close)
+    expect(
+      decideSiblingPluginIsolationAction({
+        platform: 'darwin',
+        mode: 'all',
+        launchedFromWorkspace: true,
+        pluginId: 'builtin.json-workbench',
+        pinned: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: true
+      })
+    ).toBe('suspend')
+
+    // Background-invoked plugin buried behind Chrome -> tuck cleanly
+    expect(
+      decideSiblingPluginIsolationAction({
+        platform: 'darwin',
+        mode: 'all',
+        launchedFromWorkspace: false,
+        pluginId: 'builtin.sql-workbench',
+        pinned: false,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: true
+      })
+    ).toBe('tuck')
+
+    // Pinned plugin stays untouched across every domain reveal
+    expect(
+      decideSiblingPluginIsolationAction({
+        platform: 'darwin',
+        mode: 'all',
+        launchedFromWorkspace: true,
+        pluginId: 'builtin.json-workbench',
+        pinned: true,
+        hidden: false,
+        minimized: false,
+        buriedBehindExternalApp: false
+      })
+    ).toBe('keep')
+  })
+
+  it('validates custom app background URLs and computes smooth frosted surface alphas', () => {
+    expect(isSafeCustomBackgroundUrl('app-bg://custom/custom-bg-1700000-abcd1234.jpg')).toBe(true)
+    expect(isSafeCustomBackgroundUrl('app-bg://custom/custom-bg-1-a.webp')).toBe(true)
+    expect(isSafeCustomBackgroundUrl('file:///etc/passwd')).toBe(false)
+    expect(isSafeCustomBackgroundUrl('app-bg://custom/../secret.png')).toBe(false)
+    expect(isSafeCustomBackgroundUrl(null)).toBe(false)
+
+    const defVars = computeCustomBackgroundVars({ opacity: 0.55, blur: 0 })
+    expect(defVars.blurPx).toBe(0)
+    expect(defVars.blurScale).toBe('1')
+    expect(defVars.homeAlphaPct).toBeLessThan(defVars.windowAlphaPct)
+    expect(defVars.windowAlphaPct).toBeLessThan(defVars.cardAlphaPct)
+
+    const blurred = computeCustomBackgroundVars({ opacity: 1, blur: 12 })
+    expect(blurred.blurPx).toBe(12)
+    expect(Number(blurred.blurScale)).toBeGreaterThan(1)
   })
 
   it('handles orb menu close across Esc, blur, return-to-window, and keepForeground transitions without app.hide() while orb is visible', () => {
@@ -674,9 +762,13 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     expect(revealOrbMatch![0]).toContain("domain: 'orb-menu'")
     expect(revealOrbMatch![0]).toContain('beginOrbMenuTransitionGuard()')
     expect(revealOrbMatch![0]).toContain('plan.hideUnfocusedMainWindow')
-    expect(revealOrbMatch![0].indexOf('mainWindow.hide()')).toBeLessThan(
+    expect(revealOrbMatch![0].indexOf('hideMainWindowForIsolation()')).toBeLessThan(
       revealOrbMatch![0].indexOf('menuWin.show()')
     )
+    // Workspace-opened plugins survive returning to mainWindow without being closed
+    expect(mainSrc).toContain('suspendWorkspacePluginForIsolation')
+    expect(mainSrc).toContain('restoreWorkspacePluginsOnMainReveal')
+    expect(mainSrc).toContain('mainWindowHiddenByIsolation')
     // closeOrbMenuWindow must hand off via decideOrbMenuCloseAction & activatePidMac
     const closeOrbMatch = mainSrc.match(/function closeOrbMenuWindow\([\s\S]*?\): void \{[\s\S]*?\n\}/)
     expect(closeOrbMatch).toBeTruthy()

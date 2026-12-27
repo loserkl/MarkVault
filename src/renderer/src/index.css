@@ -30,6 +30,60 @@
   }
 }
 
+/* Custom software-wide wallpaper layer (active only when the user uploads a background image) */
+html[data-custom-bg='on'],
+html[data-custom-bg='on'] body,
+html[data-custom-bg='on'] #root {
+  background-color: transparent;
+}
+
+html[data-custom-bg='on'] body {
+  position: relative;
+  --mv-bg-shell: transparent;
+  --mv-bg-home: color-mix(in srgb, var(--mv-surface-home, #ffffff) var(--mv-custom-bg-home-alpha, 55%), transparent);
+  --mv-bg-window: color-mix(in srgb, var(--mv-surface-window, #ffffff) var(--mv-custom-bg-window-alpha, 64%), transparent);
+  --mv-bg-sidebar: color-mix(in srgb, var(--mv-surface-sidebar, #f8f9fa) var(--mv-custom-bg-chrome-alpha, 71%), transparent);
+  --mv-bg-list: color-mix(in srgb, var(--mv-surface-list, #fbfbfc) var(--mv-custom-bg-pane-alpha, 68%), transparent);
+  --mv-bg-chrome: color-mix(in srgb, var(--mv-surface-chrome, #f8f9fa) var(--mv-custom-bg-chrome-alpha, 71%), transparent);
+  --mv-bg-canvas: color-mix(in srgb, var(--mv-surface-canvas, #f6f7f9) var(--mv-custom-bg-pane-alpha, 68%), transparent);
+  --mv-bg-elevated: color-mix(in srgb, var(--mv-surface-elevated, #ffffff) var(--mv-custom-bg-card-alpha, 81%), transparent);
+}
+
+html[data-custom-bg='on'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--mv-custom-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(var(--mv-custom-bg-blur, 0px));
+  transform: scale(var(--mv-custom-bg-scale, 1));
+}
+
+html[data-custom-bg='on'] #root {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-custom-bg='on'] :is(.mv-home-topbar, .mv-plugin-header) {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* Keep overlay modals, settings dialogs, and menus opaque for crisp contrast over any wallpaper */
+html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdialog'], [role='menu'], [data-custom-bg-solid='true']) {
+  --mv-bg-window: var(--mv-surface-window, #ffffff);
+  --mv-bg-sidebar: var(--mv-surface-sidebar, #f8f9fa);
+  --mv-bg-list: var(--mv-surface-list, #fbfbfc);
+  --mv-bg-chrome: var(--mv-surface-chrome, #f8f9fa);
+  --mv-bg-home: var(--mv-surface-home, #ffffff);
+  --mv-bg-canvas: var(--mv-surface-canvas, #f6f7f9);
+  --mv-bg-elevated: var(--mv-surface-elevated, #ffffff);
+}
+
 .titlebar-drag {
   -webkit-app-region: drag;
 }

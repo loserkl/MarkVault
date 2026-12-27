@@ -99,6 +99,15 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     controlSelector: '[aria-label="界面主题"] button[aria-pressed="true"], [aria-label="界面主题"] button'
   },
   {
+    id: 'appearance-background',
+    tab: 'appearance',
+    tabLabel: '外观',
+    sectionTitle: '软件背景图',
+    label: '自定义软件背景图（上传 / 替换 / 透明度与模糊度）',
+    aliases: ['背景', '背景图', '壁纸', '图片', '自定义背景', '磨砂', '模糊', 'wallpaper', 'background'],
+    controlSelector: '[data-settings-bg-upload]'
+  },
+  {
     id: 'appearance-extra-light',
     tab: 'appearance',
     tabLabel: '外观',

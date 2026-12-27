@@ -59,6 +59,7 @@ import type {
   AiProviderPreset,
   AiStreamEvent,
   AiTokenUsage,
+  AppBackgroundUpdatePatch,
   AutoLaunchSettings,
   AutoLaunchUpdatePatch,
   CloneVaultParams,
@@ -249,7 +250,9 @@ import {
 import {
   decideIndependentRevealAction,
   decideMainWindowRevealAction,
-  decideOrbMenuCloseAction
+  decideOrbMenuCloseAction,
+  decideSiblingPluginIsolationAction,
+  isWorkspacePreservablePlugin
 } from './core/windowIsolationCoordinator'
 import { WriteGate } from './sync/writeGate'
 import {
@@ -331,6 +334,13 @@ if (!gotSingleInstanceLock) {
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'vault-asset',
+    privileges: {
+      standard: true,
+      secure: true
+    }
+  },
+  {
+    scheme: 'app-bg',
     privileges: {
       standard: true,
       secure: true
@@ -536,6 +546,8 @@ let suppressClipboardReopenUntil = 0
 let clipboardPrevExternalPid: number | null = null
 let lastExternalPidMac: number | null = null
 let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
+let mainWindowHiddenByIsolation = false
+let lastMainWindowFocusedAt = 0
 let macEventTapBridge: MacEventTapBridge | null = null
 
 function setClipboardHistorySubscribed(webContentsId: number, subscribed: boolean): void {
@@ -668,7 +680,16 @@ function scheduleExternalAppSwitchCheck(): void {
     }
     for (const entry of Array.from(standalonePluginWindows.values())) {
       if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
-      entry.openedFromBackground = true
+      const keepWorkspace = isWorkspacePreservablePlugin({
+        pluginId: entry.pluginId,
+        launchedFromWorkspace: entry.launchedFromWorkspace,
+        hidden: entry.hidden,
+        minimized: entry.win.isMinimized(),
+        warmStandbyPluginId: WARM_STANDBY_PLUGIN_ID
+      })
+      if (!keepWorkspace) {
+        entry.openedFromBackground = true
+      }
       if (!entry.pinned) {
         if (entry.pluginId === 'builtin.clipboard-history' && !clipboardPasteInFlight) {
           tuckBuriedStandalonePluginWindow(entry)
@@ -718,6 +739,8 @@ interface StandalonePluginWindowEntry {
   prewarming: boolean
   standbyMounted: boolean
   openedFromBackground: boolean
+  launchedFromWorkspace: boolean
+  suspendedByIsolation: boolean
   buriedBehindExternalApp: boolean
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
@@ -1112,6 +1135,118 @@ function isMainWindowVisibleUnminimized(): boolean {
   )
 }
 
+function hideMainWindowForIsolation(): void {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    !mainWindow.isVisible() ||
+    mainWindow.isFocused()
+  ) {
+    return
+  }
+  mainWindowHiddenByIsolation = true
+  try {
+    mainWindow.hide()
+  } finally {
+    mainWindowHiddenByIsolation = false
+  }
+}
+
+function suspendWorkspacePluginForIsolation(entry: StandalonePluginWindowEntry): void {
+  if (entry.hidden || entry.pinned || entry.win.isDestroyed()) return
+  entry.suspendedByIsolation = true
+  if (entry.win.isVisible()) {
+    entry.win.hide()
+  }
+  releaseStandalonePluginSpacePlacement(entry)
+}
+
+function isolateOtherUnpinnedPlugins(
+  mode: 'all' | 'buried' | 'none',
+  excludeWin?: BrowserWindow
+): void {
+  if (mode === 'none') return
+  for (const entry of Array.from(standalonePluginWindows.values())) {
+    if (entry.win === excludeWin || entry.win.isDestroyed() || !entry.win.isVisible()) {
+      continue
+    }
+    const action = decideSiblingPluginIsolationAction({
+      platform: process.platform,
+      mode,
+      launchedFromWorkspace: entry.launchedFromWorkspace,
+      pluginId: entry.pluginId,
+      pinned: entry.pinned,
+      hidden: entry.hidden,
+      minimized: entry.win.isMinimized(),
+      buriedBehindExternalApp: entry.buriedBehindExternalApp,
+      warmStandbyPluginId: WARM_STANDBY_PLUGIN_ID
+    })
+    if (action === 'suspend') {
+      suspendWorkspacePluginForIsolation(entry)
+    } else if (action === 'tuck') {
+      tuckBuriedStandalonePluginWindow(entry)
+    }
+  }
+}
+
+function restoreWorkspacePluginsOnMainReveal(
+  restoreSuspended: boolean,
+  mainFocusedAtBeforeReveal: number
+): void {
+  if (isQuitting || !isMainWindowVisibleUnminimized()) return
+  const entries = Array.from(standalonePluginWindows.values())
+    .filter((entry) => {
+      if (entry.win.isDestroyed()) return false
+      if (
+        !isWorkspacePreservablePlugin({
+          pluginId: entry.pluginId,
+          launchedFromWorkspace: entry.launchedFromWorkspace,
+          hidden: entry.hidden,
+          minimized: entry.win.isMinimized(),
+          warmStandbyPluginId: WARM_STANDBY_PLUGIN_ID
+        })
+      ) {
+        return false
+      }
+      if (entry.suspendedByIsolation) return restoreSuspended
+      return entry.win.isVisible() && entry.buriedBehindExternalApp
+    })
+    .sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
+
+  if (entries.length === 0) return
+
+  let anyPlacedAboveMain = false
+  const mainFullscreen = Boolean(
+    process.platform === 'darwin' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()
+  )
+  for (const entry of entries) {
+    if (entry.win.isDestroyed() || entry.hidden) continue
+    const wasSuspended = entry.suspendedByIsolation
+    const wasAboveMain = entry.lastFocusedAt > mainFocusedAtBeforeReveal
+    entry.suspendedByIsolation = false
+    entry.buriedBehindExternalApp = false
+    entry.openedFromBackground = false
+    if (mainFullscreen && !entry.pinned && !entry.win.isAlwaysOnTop()) {
+      entry.win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+      entry.win.setAlwaysOnTop(true, 'floating')
+    }
+    if (wasSuspended) {
+      entry.win.showInactive()
+    }
+    if (wasAboveMain) {
+      entry.win.moveTop()
+      anyPlacedAboveMain = true
+    }
+  }
+  if (!anyPlacedAboveMain && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
+    mainWindow.moveTop()
+    mainWindow.focus()
+  }
+}
+
 function clearStandalonePluginBackgroundFlags(): void {
   widgetOpenedFromBackground = false
   for (const entry of standalonePluginWindows.values()) {
@@ -1172,6 +1307,8 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   }
   entry.hidden = true
   entry.revealed = false
+  entry.launchedFromWorkspace = false
+  entry.suspendedByIsolation = false
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
@@ -1249,17 +1386,11 @@ function showStandalonePluginWindowOnActiveSpace(
     mainWindowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
     mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
   })
-  if (
-    plan.hideUnfocusedMainWindow &&
-    mainWindow &&
-    !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    !mainWindow.isFocused()
-  ) {
-    mainWindow.hide()
+  if (plan.hideUnfocusedMainWindow) {
+    hideMainWindowForIsolation()
   }
   if (plan.tuckOtherUnpinnedPlugins !== 'none') {
-    tuckUnpinnedStandalonePlugins(plan.tuckOtherUnpinnedPlugins === 'buried', entry.win)
+    isolateOtherUnpinnedPlugins(plan.tuckOtherUnpinnedPlugins, entry.win)
   }
   if (plan.parkBuriedUnpinnedWidget) {
     parkBuriedUnpinnedWidgetIfNeeded(true)
@@ -1554,6 +1685,8 @@ function hideStandalonePluginWindow(
   cancelWorkbenchJob(win.webContents.id)
   entry.hidden = true
   entry.revealed = false
+  entry.launchedFromWorkspace = false
+  entry.suspendedByIsolation = false
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
@@ -1593,20 +1726,18 @@ function hideStandalonePluginWindow(
   })
 
   if (plan.tuckBuriedUnpinnedPlugins) {
-    // When closing a background-invoked plugin, tuck ALL other unfocused unpinned plugins
-    // (not just already-flagged buried ones) so macOS/Windows NEVER pop up an unrelated plugin.
+    // When closing a background-invoked plugin, isolate sibling unpinned plugins (suspending
+    // workspace-opened plugins on macOS without closing them, and tucking background popups).
     const tuckAllUnpinned =
       plan.hideAppBeforeWindowHide || plan.reactivateExternalApp || entry.openedFromBackground
-    tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win)
+    if (process.platform === 'darwin') {
+      isolateOtherUnpinnedPlugins(tuckAllUnpinned ? 'all' : 'buried', win)
+    } else {
+      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, !entry.openedFromBackground)
+    }
   }
-  if (
-    plan.hideMainWindowFirst &&
-    mainWindow &&
-    !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    !mainWindow.isFocused()
-  ) {
-    mainWindow.hide()
+  if (plan.hideMainWindowFirst) {
+    hideMainWindowForIsolation()
   }
   if (plan.focusMainWindowFirst) {
     focusAlreadyVisibleMainWindowOnAuxClose()
@@ -1750,16 +1881,14 @@ function destroyStandalonePluginWindow(
     if (plan.tuckBuriedUnpinnedPlugins) {
       const tuckAllUnpinned =
         plan.hideAppBeforeWindowHide || plan.reactivateExternalApp || entry.openedFromBackground
-      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win)
+      if (process.platform === 'darwin') {
+        isolateOtherUnpinnedPlugins(tuckAllUnpinned ? 'all' : 'buried', win)
+      } else {
+        tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, !entry.openedFromBackground)
+      }
     }
-    if (
-      plan.hideMainWindowFirst &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.isVisible() &&
-      !mainWindow.isFocused()
-    ) {
-      mainWindow.hide()
+    if (plan.hideMainWindowFirst) {
+      hideMainWindowForIsolation()
     }
     if (plan.focusMainWindowFirst && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
       mainWindow.focus()
@@ -1895,7 +2024,8 @@ function createStandalonePluginEntry(
   prewarming = false,
   initialText: string | null = null,
   invocationContext: PluginInvocationContext | null = null,
-  handoff: PluginHandoffPayload | null = null
+  handoff: PluginHandoffPayload | null = null,
+  launchedFromWorkspace = false
 ): StandalonePluginWindowEntry {
   const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
@@ -1938,6 +2068,8 @@ function createStandalonePluginEntry(
     prewarming,
     standbyMounted: false,
     openedFromBackground,
+    launchedFromWorkspace,
+    suspendedByIsolation: false,
     buriedBehindExternalApp: false,
     lastFocusedAt: Date.now(),
     pendingEditPayload: editPayload,
@@ -1962,16 +2094,10 @@ function createStandalonePluginEntry(
       entry.blurHideTimer = null
     }
     entry.buriedBehindExternalApp = false
+    entry.suspendedByIsolation = false
     entry.lastFocusedAt = Date.now()
-    if (
-      process.platform === 'darwin' &&
-      entry.openedFromBackground &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.isVisible() &&
-      !mainWindow.isFocused()
-    ) {
-      mainWindow.hide()
+    if (process.platform === 'darwin' && entry.openedFromBackground) {
+      hideMainWindowForIsolation()
     }
   })
   win.on('blur', () => {
@@ -2447,6 +2573,11 @@ function openStandalonePluginWindow(
   }
   const openedFromBackground =
     options?.openedFromBackground ?? (!options?.fromWorkspace && !isMainWorkspaceForeground())
+  const launchedFromWorkspace =
+    !openedFromBackground &&
+    pluginId !== 'builtin.clipboard-history' &&
+    pluginId !== WARM_STANDBY_PLUGIN_ID &&
+    isMainWindowVisibleUnminimized()
   // A warm window can steal foreground before the helper has read it.
   if (pluginId === wmId && !options?.targetCaptured && openedFromBackground && !BrowserWindow.getFocusedWindow()) {
     const wm = getOrCreateWM()
@@ -2500,6 +2631,8 @@ function openStandalonePluginWindow(
   if (existing && !existing.win.isDestroyed()) {
     if (existing.hidden) reserveStandalonePluginSlot(existing)
     existing.openedFromBackground = openedFromBackground
+    existing.launchedFromWorkspace = launchedFromWorkspace
+    existing.suspendedByIsolation = false
     if (options?.editPayload) existing.pendingEditPayload = options.editPayload
     if (nextInitialText !== null) existing.pendingInitialText = nextInitialText
     if (invocationContext !== null) existing.pendingInvocationContext = invocationContext
@@ -2519,6 +2652,8 @@ function openStandalonePluginWindow(
     standby.pluginId = pluginId
     standby.label = resolveStandalonePluginLabel(pluginId)
     standby.openedFromBackground = openedFromBackground
+    standby.launchedFromWorkspace = launchedFromWorkspace
+    standby.suspendedByIsolation = false
     standby.hidden = false
     if (standby.standbyMounted) standby.revealRevision++
     standby.contentPainted = false
@@ -2557,7 +2692,8 @@ function openStandalonePluginWindow(
     false,
     nextInitialText,
     invocationContext,
-    nextHandoff
+    nextHandoff,
+    launchedFromWorkspace
   )
   setImmediate(() => recordPluginOpen(pluginId))
   return true
@@ -2678,7 +2814,8 @@ function hasOtherVisibleStandalonePlugin(excludeWin?: BrowserWindow): boolean {
 
 function tuckUnpinnedStandalonePlugins(
   onlyBuried = false,
-  excludeWin?: BrowserWindow
+  excludeWin?: BrowserWindow,
+  preserveWorkspace = false
 ): void {
   for (const entry of Array.from(standalonePluginWindows.values())) {
     if (
@@ -2688,6 +2825,18 @@ function tuckUnpinnedStandalonePlugins(
       entry.win.isDestroyed() ||
       !entry.win.isVisible() ||
       entry.win.isMinimized()
+    ) {
+      continue
+    }
+    if (
+      preserveWorkspace &&
+      isWorkspacePreservablePlugin({
+        pluginId: entry.pluginId,
+        launchedFromWorkspace: entry.launchedFromWorkspace,
+        hidden: entry.hidden,
+        minimized: entry.win.isMinimized(),
+        warmStandbyPluginId: WARM_STANDBY_PLUGIN_ID
+      })
     ) {
       continue
     }
@@ -2715,9 +2864,9 @@ function ensureMainWindow(
     if (plan.closeOrbMenu && orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible()) {
       closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
     }
-    // Standalone plugins are strictly decoupled from mainWindow: tuck stale/unpinned plugins
-    // BEFORE activating NSApp so waking the note app raises ONLY mainWindow.
-    tuckUnpinnedStandalonePlugins(plan.tuckUnpinnedPlugins === 'buried')
+    // Tuck only stale background-invoked popups BEFORE activating NSApp; keep workspace-opened
+    // plugins alive so switching out to another app and back to MarkVault never closes them.
+    tuckUnpinnedStandalonePlugins(plan.tuckUnpinnedPlugins === 'buried', undefined, plan.preserveWorkspacePlugins)
     if (
       plan.parkTransientTrayWidget &&
       widgetRequestedVisible &&
@@ -2729,6 +2878,7 @@ function ensureMainWindow(
       broadcastWidgetState()
     }
     clearStandalonePluginBackgroundFlags()
+    const prevMainFocusedAt = lastMainWindowFocusedAt
     if (plan.needsFocusBringToFront) {
       if (process.platform === 'darwin') {
         if (plan.showHiddenApp && app.isHidden()) app.show()
@@ -2744,6 +2894,7 @@ function ensureMainWindow(
         app.focus({ steal: true })
       }
     }
+    restoreWorkspacePluginsOnMainReveal(plan.restoreSuspendedWorkspacePlugins, prevMainFocusedAt)
   }
   return mainWindow!
 }
@@ -4369,16 +4520,14 @@ function closeOrbMenuWindow(options?: {
   if (plan) {
     beginOrbMenuTransitionGuard()
     if (plan.tuckBuriedUnpinnedPlugins) {
-      tuckUnpinnedStandalonePlugins(true, menuWin ?? undefined)
+      if (process.platform === 'darwin') {
+        isolateOtherUnpinnedPlugins('buried', menuWin ?? undefined)
+      } else {
+        tuckUnpinnedStandalonePlugins(true, menuWin ?? undefined, true)
+      }
     }
-    if (
-      plan.hideMainWindowFirst &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.isVisible() &&
-      !mainWindow.isFocused()
-    ) {
-      mainWindow.hide()
+    if (plan.hideMainWindowFirst) {
+      hideMainWindowForIsolation()
     }
     if (plan.refocusReturnWindow && returnWin && !returnWin.isDestroyed()) {
       returnWin.focus()
@@ -4843,17 +4992,11 @@ function revealOrbMenuWindow(): void {
     captureFrontmostExternalPidMacSync()
     orbMenuPidCapturedAt = Date.now()
   }
-  if (
-    plan.hideUnfocusedMainWindow &&
-    mainWindow &&
-    !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    !mainWindow.isFocused()
-  ) {
-    mainWindow.hide()
+  if (plan.hideUnfocusedMainWindow) {
+    hideMainWindowForIsolation()
   }
   if (plan.tuckOtherUnpinnedPlugins !== 'none') {
-    tuckUnpinnedStandalonePlugins(plan.tuckOtherUnpinnedPlugins === 'buried', menuWin)
+    isolateOtherUnpinnedPlugins(plan.tuckOtherUnpinnedPlugins, menuWin)
   }
   if (plan.parkBuriedUnpinnedWidget) {
     parkBuriedUnpinnedWidgetIfNeeded(true)
@@ -5512,17 +5655,11 @@ function revealWidgetWindowIfReady(): void {
     mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
   })
 
-  if (
-    plan.hideUnfocusedMainWindow &&
-    mainWindow &&
-    !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    !mainWindow.isFocused()
-  ) {
-    mainWindow.hide()
+  if (plan.hideUnfocusedMainWindow) {
+    hideMainWindowForIsolation()
   }
   if (plan.tuckOtherUnpinnedPlugins !== 'none') {
-    tuckUnpinnedStandalonePlugins(plan.tuckOtherUnpinnedPlugins === 'buried', win)
+    isolateOtherUnpinnedPlugins(plan.tuckOtherUnpinnedPlugins, win)
   }
   if (plan.showHiddenApp && process.platform === 'darwin' && app.isHidden()) {
     app.show()
@@ -5751,15 +5888,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   widgetWindow.on('focus', () => {
     widgetBlurPending = false
     widgetBuriedBehindExternalApp = false
-    if (
-      process.platform === 'darwin' &&
-      widgetOpenedFromBackground &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.isVisible() &&
-      !mainWindow.isFocused()
-    ) {
-      mainWindow.hide()
+    if (process.platform === 'darwin' && widgetOpenedFromBackground) {
+      hideMainWindowForIsolation()
     }
   })
   widgetWindow.on('blur', () => {
@@ -5887,16 +6017,14 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
     if (plan.tuckBuriedUnpinnedPlugins) {
       const tuckAllUnpinned =
         plan.hideAppBeforeWindowHide || plan.reactivateExternalApp || widgetOpenedFromBackground
-      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win)
+      if (process.platform === 'darwin') {
+        isolateOtherUnpinnedPlugins(tuckAllUnpinned ? 'all' : 'buried', win)
+      } else {
+        tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, !widgetOpenedFromBackground)
+      }
     }
-    if (
-      plan.hideMainWindowFirst &&
-      mainWindow &&
-      !mainWindow.isDestroyed() &&
-      mainWindow.isVisible() &&
-      !mainWindow.isFocused()
-    ) {
-      mainWindow.hide()
+    if (plan.hideMainWindowFirst) {
+      hideMainWindowForIsolation()
     }
     if (plan.focusMainWindowFirst && mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized()) {
       mainWindow.focus()
@@ -6863,6 +6991,7 @@ function createWindow(): void {
 
   mainWindow.on('focus', () => {
     clearStandalonePluginBackgroundFlags()
+    lastMainWindowFocusedAt = Date.now()
     lastExternalPidMac = null
     if (!startupSyncTimer) {
       activeSync?.notifyWindowFocus()
@@ -6877,10 +7006,20 @@ function createWindow(): void {
     memoryManager?.cancelBackgroundTrim()
   })
   mainWindow.on('hide', () => {
+    if (!mainWindowHiddenByIsolation) {
+      for (const entry of standalonePluginWindows.values()) {
+        entry.launchedFromWorkspace = false
+        entry.suspendedByIsolation = false
+      }
+    }
     if (widgetRequestedVisible) widgetOpenedFromBackground = true
     memoryManager?.notifyWindowBackgrounded()
   })
   mainWindow.on('minimize', () => {
+    for (const entry of standalonePluginWindows.values()) {
+      entry.launchedFromWorkspace = false
+      entry.suspendedByIsolation = false
+    }
     if (widgetRequestedVisible) widgetOpenedFromBackground = true
     memoryManager?.notifyWindowBackgrounded()
   })
@@ -7145,6 +7284,86 @@ function registerIpcHandlers(): void {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('theme:changed', updated.theme)
     }
+    return updated
+  })
+
+  const broadcastAppBackgroundChanged = (updated: ReturnType<typeof configStore.getAppConfig>) => {
+    if (!updated.background) return
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('background:changed', updated.background)
+    }
+  }
+
+  const getCustomBackgroundsDir = () => path.join(app.getPath('userData'), 'backgrounds')
+
+  const cleanupOldCustomBackgrounds = (keepFileName: string | null) => {
+    const dir = getCustomBackgroundsDir()
+    if (!fs.existsSync(dir)) return
+    for (const entry of fs.readdirSync(dir)) {
+      if (!/^custom-bg-[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif|avif)$/i.test(entry)) continue
+      if (keepFileName && entry === keepFileName) continue
+      try {
+        fs.unlinkSync(path.join(dir, entry))
+      } catch {
+        // ignore stale file cleanup failures
+      }
+    }
+  }
+
+  handle('app:pick-background-image', async (event) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      throw new Error('仅支持在主窗口设置背景图')
+    }
+    const res = await showOpenDialogSafe(event.sender, {
+      title: '选择软件背景图',
+      properties: ['openFile'],
+      filters: [
+        { name: '图片文件', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif'] }
+      ]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const srcPath = res.filePaths[0]
+    const ext = path.extname(srcPath).toLowerCase()
+    if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'].includes(ext)) {
+      throw new Error('仅支持 PNG、JPG、WebP、GIF 或 AVIF 格式的图片')
+    }
+    const stat = await fs.promises.stat(srcPath)
+    if (!stat.isFile()) {
+      throw new Error('所选路径不是有效文件')
+    }
+    if (stat.size > 20 * 1024 * 1024) {
+      throw new Error('背景图文件不能超过 20 MB，请选择更轻量的图片')
+    }
+    const dir = getCustomBackgroundsDir()
+    await fs.promises.mkdir(dir, { recursive: true })
+    const fileName = `custom-bg-${Date.now()}-${randomUUID().slice(0, 8)}${ext}`
+    const destPath = path.join(dir, fileName)
+    await fs.promises.copyFile(srcPath, destPath)
+    configStore.setAppBackgroundFileName(fileName)
+    cleanupOldCustomBackgrounds(fileName)
+    const updated = configStore.getAppConfig()
+    broadcastAppBackgroundChanged(updated)
+    return updated
+  })
+
+  handle('app:update-background', (event, patch: AppBackgroundUpdatePatch) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      throw new Error('仅支持在主窗口调整背景图')
+    }
+    configStore.updateAppBackground(patch ?? {})
+    const updated = configStore.getAppConfig()
+    broadcastAppBackgroundChanged(updated)
+    return updated
+  })
+
+  handle('app:clear-background-image', (event) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      throw new Error('仅支持在主窗口移除背景图')
+    }
+    configStore.setAppBackgroundFileName(null)
+    cleanupOldCustomBackgrounds(null)
+    const updated = configStore.getAppConfig()
+    broadcastAppBackgroundChanged(updated)
     return updated
   })
 
@@ -13049,6 +13268,42 @@ app.whenReady().then(async () => {
     }
   })
 
+  // Serve custom user background image securely via app-bg://custom/custom-bg-xxx.png
+  protocol.handle('app-bg', async (request) => {
+    try {
+      const url = new URL(request.url)
+      if (url.host !== 'custom' || url.username || url.password || request.method !== 'GET') {
+        return new Response('Forbidden', { status: 403 })
+      }
+      const rawName = decodeURIComponent(url.pathname.slice(1))
+      if (!/^custom-bg-[a-zA-Z0-9_-]+\.(png|jpe?g|webp|gif|avif)$/i.test(rawName)) {
+        return new Response('Forbidden', { status: 403 })
+      }
+      const dir = path.resolve(app.getPath('userData'), 'backgrounds')
+      const fullPath = path.resolve(dir, rawName)
+      if (!fullPath.startsWith(dir + path.sep)) {
+        return new Response('Forbidden', { status: 403 })
+      }
+      const mime = mimeTypeFromExt(path.extname(fullPath))
+      const stat = await fs.promises.stat(fullPath).catch(() => null)
+      if (!mime.startsWith('image/') || !stat?.isFile()) {
+        return new Response('Background not found', { status: 404 })
+      }
+      const file = await net.fetch(pathToFileURL(fullPath).href)
+      return new Response(file.body, {
+        status: file.status,
+        headers: {
+          'Content-Type': mime,
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, max-age=31536000, immutable'
+        }
+      })
+    } catch {
+      return new Response('Forbidden', { status: 403 })
+    }
+  })
+
   // Serve local Vault assets securely via vault-asset://vault/assets/2026/12/xxx.png
   protocol.handle('vault-asset', async (request) => {
     if (!activeDb) {
@@ -13245,7 +13500,16 @@ app.whenReady().then(async () => {
         if (entry.pinned || entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) {
           continue
         }
-        entry.openedFromBackground = true
+        const keepWorkspace = isWorkspacePreservablePlugin({
+          pluginId: entry.pluginId,
+          launchedFromWorkspace: entry.launchedFromWorkspace,
+          hidden: entry.hidden,
+          minimized: entry.win.isMinimized(),
+          warmStandbyPluginId: WARM_STANDBY_PLUGIN_ID
+        })
+        if (!keepWorkspace) {
+          entry.openedFromBackground = true
+        }
         if (entry.pluginId === 'builtin.clipboard-history' && !clipboardPasteInFlight) {
           tuckBuriedStandalonePluginWindow(entry)
           continue

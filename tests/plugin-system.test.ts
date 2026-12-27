@@ -648,8 +648,8 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const showSpaceMatch = mainSrc.match(/function showStandalonePluginWindowOnActiveSpace\([\s\S]*?\n\}/)
     expect(showSpaceMatch).toBeTruthy()
     expect(showSpaceMatch![0]).toContain('decideIndependentRevealAction(')
-    expect(showSpaceMatch![0]).toContain('tuckUnpinnedStandalonePlugins(')
-    expect(showSpaceMatch![0].indexOf('tuckUnpinnedStandalonePlugins(')).toBeLessThan(
+    expect(showSpaceMatch![0]).toContain('isolateOtherUnpinnedPlugins(')
+    expect(showSpaceMatch![0].indexOf('isolateOtherUnpinnedPlugins(')).toBeLessThan(
       showSpaceMatch![0].indexOf('app.focus({ steal: true })')
     )
     expect(showSpaceMatch![0]).not.toContain('setAlwaysOnTop(false)')

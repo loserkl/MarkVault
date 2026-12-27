@@ -7,6 +7,11 @@ import { ConfirmProvider } from './ui/ConfirmDialog'
 import { ToastProvider } from './ui/Toast'
 import { getRendererCacheBreakdown, runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { bindAppearancePreferences } from './utils/prefs'
+import {
+  applyAppBackground,
+  readCachedAppBackground,
+  syncCustomBackgroundSurfaceTokens
+} from './utils/appBackground'
 import { normalizeThemeMode, usesDarkPalette } from '@shared/theme'
 import { preloadPluginChunk } from './components/pluginPreload'
 
@@ -27,18 +32,46 @@ const routeOptions = new URLSearchParams(routeParameters)
 const root = document.documentElement
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
 let theme = normalizeThemeMode(routeOptions.get('theme'))
+const supportsCustomBackground =
+  !isWidgetMode &&
+  !isAlertMode &&
+  !isOrbMode &&
+  !isOrbMenuMode &&
+  !isPinMode &&
+  !isCaptureMode &&
+  !isStickyMode &&
+  !isShelfMode &&
+  !isRulerMode
+
 const applyTheme = () => {
   root.dataset.theme = theme
   root.classList.toggle('dark', usesDarkPalette(theme, colorScheme.matches))
+  if (root.dataset.customBg === 'on') {
+    syncCustomBackgroundSurfaceTokens(root)
+  }
 }
 applyTheme()
+if (supportsCustomBackground) {
+  applyAppBackground(readCachedAppBackground(), {
+    eligible: true,
+    persistCache: false,
+    root
+  })
+}
 colorScheme.addEventListener('change', applyTheme)
 let configIsCurrent = true
+let bgIsCurrent = true
 const unsubscribeTheme = window.api.onThemeChanged((next) => {
   configIsCurrent = false
   theme = next
   applyTheme()
 })
+const unsubscribeBackground = supportsCustomBackground
+  ? window.api.onBackgroundChanged((nextBg) => {
+      bgIsCurrent = false
+      applyAppBackground(nextBg, { eligible: true, root })
+    })
+  : null
 // Unified multi-window memory trim listener: every auxiliary renderer window (Standalone Plugin,
 // Desktop Widget, Alert, Screen Pin, Capture Overlay) reclaims registered JS LRU caches + Blink decoded images!
 const isAuxiliaryRenderer = isRulerMode || isShelfMode || isStickyMode || isWidgetMode || isAlertMode || isOrbMode || isOrbMenuMode || isPinMode || isCaptureMode || isPluginMode
@@ -85,14 +118,20 @@ const unsubscribeAuxMemoryTrim =
       })()
     : null
 void window.api.getAppConfig().then((config) => {
-  if (!configIsCurrent || config.theme === theme) return
-  theme = config.theme
-  applyTheme()
+  if (configIsCurrent && config.theme !== theme) {
+    theme = config.theme
+    applyTheme()
+  }
+  if (bgIsCurrent && supportsCustomBackground) {
+    applyAppBackground(config.background ?? null, { eligible: true, root })
+  }
 }).catch(() => undefined)
 window.addEventListener('pagehide', () => {
   configIsCurrent = false
+  bgIsCurrent = false
   colorScheme.removeEventListener('change', applyTheme)
   unsubscribeTheme()
+  unsubscribeBackground?.()
   unsubscribeAuxMemoryTrim?.()
 }, { once: true })
 

@@ -62,6 +62,8 @@ import type {
   AiRetrieveResult,
   AiStreamEvent,
   AiUsageSummary,
+  AppBackgroundConfig,
+  AppBackgroundUpdatePatch,
   AppConfig,
   Attachment,
   AutoLaunchSettings,
@@ -390,6 +392,11 @@ export const api = {
     }
   },
   setTheme: (theme: ThemeMode): Promise<AppConfig> => ipcRenderer.invoke('app:set-theme', theme),
+  pickBackgroundImage: (): Promise<AppConfig | null> =>
+    ipcRenderer.invoke('app:pick-background-image'),
+  updateBackgroundConfig: (patch: AppBackgroundUpdatePatch): Promise<AppConfig> =>
+    ipcRenderer.invoke('app:update-background', patch),
+  clearBackgroundImage: (): Promise<AppConfig> => ipcRenderer.invoke('app:clear-background-image'),
   setDeviceName: (name: string): Promise<AppConfig> =>
     ipcRenderer.invoke('app:set-device-name', name),
   getAutoLaunchSettings: (): Promise<AutoLaunchSettings> =>
@@ -1001,6 +1008,11 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, theme: ThemeMode) => callback(theme)
     ipcRenderer.on('theme:changed', handler)
     return () => ipcRenderer.removeListener('theme:changed', handler)
+  },
+  onBackgroundChanged: (callback: (bg: AppBackgroundConfig) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, bg: AppBackgroundConfig) => callback(bg)
+    ipcRenderer.on('background:changed', handler)
+    return () => ipcRenderer.removeListener('background:changed', handler)
   },
   onImportProgress: (callback: (progress: ImportProgress) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, progress: ImportProgress) => callback(progress)
