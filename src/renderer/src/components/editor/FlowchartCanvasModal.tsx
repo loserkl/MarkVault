@@ -64,7 +64,7 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
         </div>
       }
     >
-      <div className="h-[min(78vh,740px)] min-h-[460px] flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {open && (
           <FlowchartCanvasEditor
             code={draft}

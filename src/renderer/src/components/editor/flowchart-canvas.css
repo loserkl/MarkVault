@@ -110,9 +110,17 @@
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
+.react-flow__node.dragging {
+  will-change: transform;
+}
+
 .react-flow__node.dragging .mv-wf-node {
   transition: none !important;
   cursor: grabbing;
+}
+
+.mv-wf-canvas-root.is-interacting .mv-wf-shape-svg {
+  filter: none !important;
 }
 
 .mv-wf-node.is-selected {
@@ -387,11 +395,11 @@
   background: var(--mv-fill-accent);
 }
 
-/* Quick downstream "+" add button placed cleanly outside handle */
+/* Quick 4-direction "+" add buttons placed cleanly outside node handles */
 .mv-wf-quick-add {
   position: absolute;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -401,13 +409,28 @@
   box-shadow: 0 2px 8px color-mix(in srgb, var(--mv-fill-accent) 42%, transparent);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 110ms var(--mv-ease-out);
+  transition: opacity 110ms var(--mv-ease-out), transform 110ms var(--mv-ease-out);
   z-index: 10;
   cursor: pointer;
 }
 
+.mv-wf-quick-add.is-secondary {
+  width: 18px;
+  height: 18px;
+  background: var(--mv-bg-elevated);
+  color: var(--mv-fill-accent);
+  border: 1.5px solid color-mix(in srgb, var(--mv-fill-accent) 70%, transparent);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+}
+
+.mv-wf-quick-add.is-secondary:hover {
+  background: var(--mv-fill-accent);
+  color: var(--mv-text-on-accent);
+  border-color: var(--mv-fill-accent);
+}
+
 .mv-wf-node.is-single-selected .mv-wf-quick-add,
-.mv-wf-node:hover .mv-wf-quick-add {
+.mv-wf-node:hover .mv-wf-quick-add.is-primary {
   opacity: 1;
   pointer-events: auto;
 }
@@ -430,16 +453,76 @@
   flex-direction: column;
   overflow: visible;
   user-select: none;
-  transition: border-color 110ms var(--mv-ease-out);
+  transition: border-color 110ms var(--mv-ease-out), box-shadow 110ms var(--mv-ease-out), background-color 110ms var(--mv-ease-out);
 }
 
 .mv-wf-lane[data-orientation='horizontal'] {
   flex-direction: row;
 }
 
+.mv-wf-lane[data-border='dashed'] {
+  border-style: dashed;
+}
+
+.mv-wf-lane[data-border='thick'] {
+  border-width: 2.5px;
+}
+
 .mv-wf-lane.is-selected {
   border-color: var(--mv-fill-accent);
   box-shadow: 0 0 0 2px var(--mv-focus-ring);
+}
+
+.mv-wf-lane.is-drop-target {
+  border-color: var(--mv-fill-accent);
+  border-style: dashed;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--mv-fill-accent) 26%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--mv-fill-accent) 28%, transparent);
+}
+
+.mv-wf-lane.is-locked .mv-wf-lane-header,
+.mv-wf-lane.is-locked .mv-wf-lane-drag-edge {
+  cursor: default;
+}
+
+/* Generous 10px perimeter drag rails so users can grab ANY border of a swimlane, not just its header */
+.mv-wf-lane-drag-edge {
+  position: absolute;
+  cursor: grab;
+  z-index: 2;
+}
+
+.react-flow__node.dragging .mv-wf-lane-drag-edge {
+  cursor: grabbing;
+}
+
+.mv-wf-lane-drag-edge.edge-top {
+  top: -4px;
+  left: 12px;
+  right: 12px;
+  height: 10px;
+}
+
+.mv-wf-lane-drag-edge.edge-bottom {
+  bottom: -4px;
+  left: 12px;
+  right: 12px;
+  height: 10px;
+}
+
+.mv-wf-lane-drag-edge.edge-left {
+  left: -4px;
+  top: 12px;
+  bottom: 12px;
+  width: 10px;
+}
+
+.mv-wf-lane-drag-edge.edge-right {
+  right: -4px;
+  top: 12px;
+  bottom: 12px;
+  width: 10px;
 }
 
 .mv-wf-lane-header {

@@ -33,6 +33,8 @@ export interface FlowSubgraph {
   direction?: FlowDirection
   color?: FlowNodeColor
   laneOrientation?: FlowLaneOrientation
+  borderStyle?: FlowNodeBorderStyle
+  locked?: boolean
 }
 
 export interface FlowNode {
@@ -596,11 +598,18 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
   if (subgraphs.length > 0) {
     const laneTokens: string[] = []
     for (const sg of subgraphs) {
-      if (!sg.color && !sg.laneOrientation) continue
       const c = sg.color ?? 'default'
       const o = sg.laneOrientation ?? 'vertical'
-      if (c === 'default' && o === 'vertical') continue
-      laneTokens.push(`${sg.id}:${c}:${o}`)
+      const b = sg.borderStyle ?? 'solid'
+      const l = sg.locked ? 'locked' : ''
+      if (c === 'default' && o === 'vertical' && b === 'solid' && !l) continue
+      if (l) {
+        laneTokens.push(`${sg.id}:${c}:${o}:${b}:${l}`)
+      } else if (b !== 'solid') {
+        laneTokens.push(`${sg.id}:${c}:${o}:${b}`)
+      } else {
+        laneTokens.push(`${sg.id}:${c}:${o}`)
+      }
     }
     if (laneTokens.length > 0) {
       lines.push(`  %% @mv-lane ${laneTokens.join(' ')}`)
@@ -1166,7 +1175,15 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
   // Join multi-line double-quoted node labels before statement parsing
   const logicalLines: string[] = []
   const rawPositions: Record<string, FlowNodePosition> = {}
-  const rawLaneMeta: Record<string, { color?: FlowNodeColor; laneOrientation?: FlowLaneOrientation }> = {}
+  const rawLaneMeta: Record<
+    string,
+    {
+      color?: FlowNodeColor
+      laneOrientation?: FlowLaneOrientation
+      borderStyle?: FlowNodeBorderStyle
+      locked?: boolean
+    }
+  > = {}
   let rawCurveMode: FlowEdgeCurveMode | undefined
   const validColorSet = new Set<string>(FLOW_NODE_COLOR_META.map((c) => c.value))
   while (idx < rawLines.length) {
@@ -1212,14 +1229,20 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
       const laneLineMatch = /^%%\s*@mv-lane\s+(.+)$/i.exec(trimmed)
       if (laneLineMatch) {
         for (const tok of laneLineMatch[1].trim().split(/\s+/)) {
-          const m = /^([^:\s]+):([a-z]+):([a-z]+)$/i.exec(tok)
+          const m = /^([^:\s]+):([a-z]+):([a-z]+)(?::(solid|dashed|thick))?(?::(locked))?$/i.exec(tok)
           if (!m) continue
           const color = validColorSet.has(m[2]) ? (m[2] as FlowNodeColor) : undefined
           const orient: FlowLaneOrientation | undefined =
             m[3] === 'horizontal' || m[3] === 'vertical' ? m[3] : undefined
+          const borderRaw = m[4]?.toLowerCase()
+          const borderStyle: FlowNodeBorderStyle | undefined =
+            borderRaw === 'dashed' || borderRaw === 'thick' ? borderRaw : undefined
+          const locked = m[5]?.toLowerCase() === 'locked'
           rawLaneMeta[m[1]] = {
             ...(color && color !== 'default' ? { color } : {}),
-            ...(orient ? { laneOrientation: orient } : {})
+            ...(orient ? { laneOrientation: orient } : {}),
+            ...(borderStyle ? { borderStyle } : {}),
+            ...(locked ? { locked: true } : {})
           }
         }
       }
@@ -1442,6 +1465,8 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
     if (!meta) continue
     if (meta.color) sg.color = meta.color
     if (meta.laneOrientation) sg.laneOrientation = meta.laneOrientation
+    if (meta.borderStyle) sg.borderStyle = meta.borderStyle
+    if (meta.locked) sg.locked = true
   }
 
   const positions: Record<string, FlowNodePosition> = {}
@@ -1802,17 +1827,18 @@ export function computeSubgraphEnclosingBounds(
   let maxY = -Infinity
   for (const m of members) {
     const p = positions[m.id]
-    const w = p.w ?? 172
-    const h = p.h ?? 72
+    const def = getFlowShapeDefaultDimensions(getFlowVisualShapeKey(m))
+    const w = p.w ?? def.w
+    const h = p.h ?? def.h
     minX = Math.min(minX, p.x)
     minY = Math.min(minY, p.y)
     maxX = Math.max(maxX, p.x + w)
     maxY = Math.max(maxY, p.y + h)
   }
   const padLeft = isHoriz ? 64 : 28
-  const padTop = isHoriz ? 24 : 52
+  const padTop = isHoriz ? 28 : 56
   const padRight = 28
-  const padBottom = 24
+  const padBottom = 28
   return {
     x: snapToGrid(minX - padLeft),
     y: snapToGrid(minY - padTop),

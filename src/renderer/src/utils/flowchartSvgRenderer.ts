@@ -175,7 +175,9 @@ export function shouldRenderFlowchartCanvasSvg(
 
   const hasPositions = Boolean(graph.positions && Object.keys(graph.positions).length > 0)
   const hasSwimlaneMeta = Boolean(
-    graph.subgraphs?.some((sg) => Boolean(sg.laneOrientation || (sg.color && sg.color !== 'default')))
+    graph.subgraphs?.some((sg) =>
+      Boolean(sg.laneOrientation || sg.borderStyle || (sg.color && sg.color !== 'default'))
+    )
   )
   const hasCurveMeta = Boolean(graph.curveMode)
   return hasPositions || hasSwimlaneMeta || hasCurveMeta
@@ -461,9 +463,11 @@ function renderSwimlaneSvg(
   const countText = String(memberCount)
   const parts: string[] = [`<g class="mv-wf-svg-lane" data-lane-id="${escapeXml(sg.id)}">`]
 
-  // Main lane translucent body
+  // Main lane translucent body (mirrors solid / dashed / thick border styles 1:1)
+  const laneStrokeW = sg.borderStyle === 'thick' ? '2.4' : '1.5'
+  const laneDashAttr = sg.borderStyle === 'dashed' ? ' stroke-dasharray="7 5"' : ''
   parts.push(
-    `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" rx="${r}" ry="${r}" fill="${palette.bg}" stroke="${palette.stroke}" stroke-width="1.5"/>`
+    `<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" rx="${r}" ry="${r}" fill="${palette.bg}" stroke="${palette.stroke}" stroke-width="${laneStrokeW}"${laneDashAttr}/>`
   )
 
   if (isHoriz) {
