@@ -162,7 +162,7 @@ function parseNetshInterfaceBlock(block: string): WifiConnection {
   const authMatch = NETSH_AUTH_RE.exec(block)
   const rawAuth = (authMatch?.[1] ?? '').trim().toLowerCase()
   let security: 'open' | 'personal' | 'enterprise' | 'unknown' = 'unknown'
-  if (/^(?:open|开放式|開放式|オープン|ouvert|offen|abierta)$/.test(rawAuth)) {
+  if (/^(?:open|开放(?:式)?|開放(?:式)?|オープン|ouvert|offen|abierta)$/.test(rawAuth)) {
     security = 'open'
   } else if (/(?:enterprise|802\.1x|企业|企業|エンタープライズ)/i.test(rawAuth)) {
     security = 'enterprise'

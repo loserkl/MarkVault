@@ -27,6 +27,7 @@ import {
 } from '../../ui'
 import { resolveDiagramPreviewState } from '@shared/waveEBuiltinHelpers'
 import {
+  computeAutoFlowLayout,
   NON_IT_FLOW_PRESETS,
   parseMermaidFlowchart,
   serializeFlowchartToMermaid
@@ -243,6 +244,26 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
 
   const flipDirection = () => {
     setSource((prev) => {
+      const parsed = parseMermaidFlowchart(prev)
+      if (parsed) {
+        const nextDirection: 'TD' | 'LR' =
+          parsed.direction === 'LR' || parsed.direction === 'RL' ? 'TD' : 'LR'
+        const nextLaneOrientation: 'horizontal' | 'vertical' =
+          nextDirection === 'LR' ? 'horizontal' : 'vertical'
+        const updatedGraph = {
+          ...parsed,
+          direction: nextDirection,
+          subgraphs: parsed.subgraphs?.map((sg) => ({
+            ...sg,
+            laneOrientation: nextLaneOrientation
+          }))
+        }
+        const nextPositions = parsed.positions ? computeAutoFlowLayout(updatedGraph) : undefined
+        return serializeFlowchartToMermaid({
+          ...updatedGraph,
+          ...(nextPositions ? { positions: nextPositions } : {})
+        })
+      }
       if (/\b(flowchart|graph)\s+(TD|TB|BT)\b/i.test(prev)) {
         return prev.replace(/\b(flowchart|graph)\s+(TD|TB|BT)\b/i, '$1 LR')
       }
@@ -279,9 +300,12 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       const ctx = canvas.getContext('2d')
       if (!ctx) throw new Error('无法建立画布')
       if (!transparentPng) {
-        ctx.fillStyle =
-          getComputedStyle(document.documentElement).getPropertyValue('--mv-bg-window').trim() ||
-          (dark ? 'rgb(36, 41, 51)' : 'rgb(255, 255, 255)')
+        const effectiveDark = themeChoice === 'dark' || (themeChoice === 'auto' && dark)
+        const appBg =
+          themeChoice === 'auto'
+            ? getComputedStyle(document.documentElement).getPropertyValue('--mv-bg-window').trim()
+            : ''
+        ctx.fillStyle = appBg || (effectiveDark ? 'rgb(28, 30, 34)' : 'rgb(255, 255, 255)')
         ctx.fillRect(0, 0, canvas.width, canvas.height)
       }
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
@@ -401,7 +425,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [splitMode])
+  }, [splitMode, leftMode])
 
   const leftEditorPane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">

@@ -95,7 +95,13 @@ function defaultFetchBuffer(
               reject(new Error('更新请求重定向次数过多'))
               return
             }
-            const nextUrl = new URL(res.headers.location, parsed).href
+            let nextUrl: string
+            try {
+              nextUrl = new URL(res.headers.location, parsed).href
+            } catch {
+              reject(new Error('更新源返回了无效的重定向地址'))
+              return
+            }
             void run(nextUrl, redirectsLeft - 1).then(resolve, reject)
             return
           }
@@ -234,6 +240,7 @@ export class HotUpdateService {
   private status: AppUpdateStatus
   private latestManifest: AppUpdateManifest | null = null
   private inFlightCheck: Promise<AppUpdateStatus> | null = null
+  private inFlightFeedUrl: string | null = null
   private inFlightInstall: Promise<AppUpdateStatus> | null = null
 
   constructor(deps: HotUpdateServiceDeps) {
@@ -370,10 +377,10 @@ export class HotUpdateService {
   }
 
   public async checkForUpdates(): Promise<AppUpdateStatus> {
-    if (this.inFlightCheck) return this.inFlightCheck
     if (this.inFlightInstall) return this.getStatus()
 
     const feedUrl = this.resolveFeedUrl()
+    if (this.inFlightCheck && this.inFlightFeedUrl === feedUrl) return this.inFlightCheck
     if (!feedUrl) {
       this.latestManifest = null
       return this.updateStatus({
@@ -504,9 +511,14 @@ export class HotUpdateService {
       }
     }
 
-    this.inFlightCheck = run().finally(() => {
-      this.inFlightCheck = null
+    this.inFlightFeedUrl = feedUrl
+    const checkPromise = run().finally(() => {
+      if (this.inFlightCheck === checkPromise) {
+        this.inFlightCheck = null
+        this.inFlightFeedUrl = null
+      }
     })
+    this.inFlightCheck = checkPromise
     return this.inFlightCheck
   }
 

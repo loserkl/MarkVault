@@ -116,10 +116,15 @@ export function parseSecretDocument(contentMd: string): ParsedSecretDocument {
     return createEmptySecretDocument()
   }
   if (trimmed.startsWith(SECRET_DOC_MARKER)) {
-    const match = raw.match(/<!--\s*markvault:secret-doc:v1\s*-->\s*```json\s*([\s\S]*?)```/i)
-    if (match?.[1]) {
+    // Support variable-length backtick fences (e.g. ````json ... ````) and greedy closing-fence match
+    // so triple backticks inside any field (e.g. code snippets in notes) never truncate JSON parsing.
+    const greedyMatch =
+      raw.match(/<!--\s*markvault:secret-doc:v1\s*-->\s*(`{3,})json\s*([\s\S]*)\r?\n\1\s*$/i) ??
+      raw.match(/<!--\s*markvault:secret-doc:v1\s*-->\s*```json\s*([\s\S]*?)```/i)
+    const jsonPayload = greedyMatch?.[2] ?? greedyMatch?.[1]
+    if (jsonPayload) {
       try {
-        const parsed = JSON.parse(match[1]) as { version?: unknown; entries?: unknown }
+        const parsed = JSON.parse(jsonPayload) as { version?: unknown; entries?: unknown }
         const entries = Array.isArray(parsed.entries)
           ? parsed.entries.map(normalizeEntry).filter((item): item is SecretEntry => item !== null)
           : []
@@ -152,7 +157,11 @@ export function serializeSecretDocument(doc: SecretDocument): string {
     encrypted: false,
     entries: doc.entries.map((e) => createSecretEntry(e))
   }
-  return `${SECRET_DOC_MARKER}\n\`\`\`json\n${JSON.stringify(safeDoc, null, 2)}\n\`\`\`\n`
+  const json = JSON.stringify(safeDoc, null, 2)
+  const backtickRuns = json.match(/`{3,}/g)
+  const maxRun = backtickRuns ? Math.max(...backtickRuns.map((s) => s.length)) : 0
+  const fence = '`'.repeat(Math.max(3, maxRun + 1))
+  return `${SECRET_DOC_MARKER}\n${fence}json\n${json}\n${fence}\n`
 }
 
 /** Safe note-list summary that NEVER leaks usernames, passwords, URLs, or notes. */

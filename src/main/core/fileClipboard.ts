@@ -81,10 +81,18 @@ function isLocalPath(value: unknown): value is string {
 export async function readFilePathsFromClipboard(signal?: AbortSignal): Promise<string[]> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') return []
   try {
-    const options = { timeout: 2000, windowsHide: true, maxBuffer: 256 * 1024, signal }
+    const isWin = process.platform === 'win32'
+    const options = { timeout: isWin ? 5000 : 2000, windowsHide: true, maxBuffer: 256 * 1024, signal }
+    const powershell = path.win32.join(
+      process.env.SystemRoot || 'C:\\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    )
     const { stdout } = process.platform === 'darwin'
       ? await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macReadScript], options)
-      : await run('powershell.exe', [
+      : await run(powershell, [
         '-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand',
         Buffer.from(windowsReadScript, 'utf16le').toString('base64')
       ], options)

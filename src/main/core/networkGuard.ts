@@ -119,6 +119,7 @@ export class NetworkGuard {
   private listeners = new Set<AuditListener>()
   // Reference-counted URLs currently handled by wrapFetch() on net.fetch so defaultSession doesn't double-log
   private managedInFlight = new Map<string, number>()
+  private managedOfflineLoopbackInFlight = new Map<string, number>()
 
   public isStrictOfflineMode(): boolean {
     return this.strictOfflineMode
@@ -251,15 +252,25 @@ export class NetworkGuard {
     throw new OfflineModeBlockedError(params.source, host)
   }
 
-  private trackManagedUrl(url: string, delta: 1 | -1): void {
+  private trackManagedUrl(url: string, delta: 1 | -1, allowedOfflineLoopback = false): void {
     const prev = this.managedInFlight.get(url) ?? 0
     const next = prev + delta
     if (next <= 0) this.managedInFlight.delete(url)
     else this.managedInFlight.set(url, next)
+    if (allowedOfflineLoopback) {
+      const prevAllow = this.managedOfflineLoopbackInFlight.get(url) ?? 0
+      const nextAllow = prevAllow + delta
+      if (nextAllow <= 0) this.managedOfflineLoopbackInFlight.delete(url)
+      else this.managedOfflineLoopbackInFlight.set(url, nextAllow)
+    }
   }
 
   public isManagedUrlInFlight(url: string): boolean {
     return (this.managedInFlight.get(url) ?? 0) > 0
+  }
+
+  public isManagedAllowedLoopbackInFlight(url: string): boolean {
+    return (this.managedOfflineLoopbackInFlight.get(url) ?? 0) > 0
   }
 
   /**
@@ -274,7 +285,10 @@ export class NetworkGuard {
       const urlStr = typeof input === 'string' ? input : input.toString()
       const method = (init?.method || 'GET').toUpperCase()
       this.assertAllowed({ source, method, url: urlStr })
-      this.trackManagedUrl(urlStr, 1)
+      const { host } = sanitizeUrlForAudit(urlStr)
+      const allowedOfflineLoopback =
+        source === 'ai' && this.allowLocalAiOffline && isLoopbackHost(host)
+      this.trackManagedUrl(urlStr, 1, allowedOfflineLoopback)
       try {
         const response = await fetchImpl(input, init)
         this.record({
@@ -296,7 +310,7 @@ export class NetworkGuard {
         })
         throw err
       } finally {
-        this.trackManagedUrl(urlStr, -1)
+        this.trackManagedUrl(urlStr, -1, allowedOfflineLoopback)
       }
     }
   }
@@ -320,6 +334,10 @@ export class NetworkGuard {
         return
       }
       if (this.strictOfflineMode) {
+        if (this.allowLocalAiOffline && isLoopbackHost(host) && this.isManagedAllowedLoopbackInFlight(details.url)) {
+          callback({ cancel: false })
+          return
+        }
         if (!this.isManagedUrlInFlight(details.url)) {
           this.record({
             source,

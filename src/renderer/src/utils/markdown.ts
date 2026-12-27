@@ -383,17 +383,46 @@ const CALLOUT_ALIAS_KEYS: Record<string, keyof typeof CALLOUT_META> = {
 
 /**
  * Transform GitHub / Obsidian Callout blockquotes: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION]
+ * Uses balanced <blockquote> depth scanning so nested blockquotes inside a callout never corrupt HTML nesting.
  */
 function transformCallouts(html: string): string {
-  return html.replace(
-    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?(?:<br\s*\/?>|\n)?([\s\S]*?)<\/blockquote>/gi,
-    (_m, bqAttrs: string, pAttrs: string, rawType: string, rest: string) => {
-      const key = CALLOUT_ALIAS_KEYS[rawType.toUpperCase()] || 'NOTE'
-      const meta = CALLOUT_META[key] || CALLOUT_META.NOTE
-      const cleanedRest = rest.trimStart()
-      return `<div class="md-callout md-callout-${meta.kind}"${bqAttrs}><div class="md-callout-title">${meta.icon}<span>${meta.label}</span></div><div class="md-callout-body"><p${pAttrs}>${cleanedRest}</div></div>`
+  const openRe =
+    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?(?:<br\s*\/?>|\n)?/gi
+  const tagRe = /<(\/?)blockquote\b[^>]*>/gi
+  let out = ''
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = openRe.exec(html)) !== null) {
+    const startIdx = match.index
+    if (startIdx < cursor) continue
+    tagRe.lastIndex = startIdx + match[0].length
+    let depth = 1
+    let closeStart = -1
+    let closeEnd = -1
+    let tagMatch: RegExpExecArray | null
+    while ((tagMatch = tagRe.exec(html)) !== null) {
+      if (tagMatch[1] === '/') {
+        depth--
+        if (depth === 0) {
+          closeStart = tagMatch.index
+          closeEnd = tagRe.lastIndex
+          break
+        }
+      } else {
+        depth++
+      }
     }
-  )
+    if (closeStart < 0) continue
+    const [, bqAttrs, pAttrs, rawType] = match
+    const key = CALLOUT_ALIAS_KEYS[rawType.toUpperCase()] || 'NOTE'
+    const meta = CALLOUT_META[key] || CALLOUT_META.NOTE
+    const cleanedRest = html.slice(startIdx + match[0].length, closeStart).trimStart()
+    out += html.slice(cursor, startIdx)
+    out += `<div class="md-callout md-callout-${meta.kind}"${bqAttrs}><div class="md-callout-title">${meta.icon}<span>${meta.label}</span></div><div class="md-callout-body"><p${pAttrs}>${cleanedRest}</div></div>`
+    cursor = closeEnd
+    openRe.lastIndex = closeEnd
+  }
+  return cursor === 0 ? html : out + html.slice(cursor)
 }
 
 interface PreviewRenderEnv {
@@ -558,11 +587,15 @@ function getPreviewMarkdownIt(): MarkdownIt {
                 if (
                   child.type === 'text' ||
                   child.type === 'code_inline' ||
-                  child.type === 'mv_highlight'
+                  child.type === 'mv_highlight' ||
+                  child.type === 'mark_highlight' ||
+                  child.type === 'sup_inline' ||
+                  child.type === 'sub_inline' ||
+                  child.type === 'math_inline'
                 ) {
                   return child.content
                 }
-                if (child.type === 'mv_wikilink') {
+                if (child.type === 'mv_wikilink' || child.type === 'wikilink') {
                   const parts = child.content.split('|')
                   return parts[1] || parts[0] || ''
                 }

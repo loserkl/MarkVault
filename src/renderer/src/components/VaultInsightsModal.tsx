@@ -1,6 +1,6 @@
 import { INSIGHTS_GUIDES } from '../data/pageGuides'
 import { Checkbox } from '../ui'
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   BellPlus,
@@ -52,13 +52,16 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   const [taskFilter, setTaskFilter] = useState('')
   const [loading, setLoading] = useState(() => open)
 
+  const insightsRef = useRef<VaultInsights | null>(insights)
+  insightsRef.current = insights
+
   useLayoutEffect(() => {
     if (open) {
       setTab(initialTab)
       setTasksLoaded(false)
-      if (!insights) setLoading(true)
+      if (!insightsRef.current) setLoading(true)
     }
-  }, [open, initialTab, insights])
+  }, [open, initialTab])
 
   const loadHeatmap = useCallback(async () => {
     setLoading(true)
@@ -102,27 +105,35 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   }, [open, tab, loadTasks])
 
   const handleToggleTask = async (task: NoteTaskItem) => {
-    const updated = await window.api.toggleNoteTaskLine(task.noteId, task.lineIndex)
-    if (!updated) {
-      onToast('该行内容已变更，已刷新任务列表', 'info')
-    } else {
-      onToast(task.checked ? '已标为未完成' : '已完成并同步写回原笔记', 'success')
+    try {
+      const updated = await window.api.toggleNoteTaskLine(task.noteId, task.lineIndex)
+      if (!updated) {
+        onToast('该行内容已变更，已刷新任务列表', 'info')
+      } else {
+        onToast(task.checked ? '已标为未完成' : '已完成并同步写回原笔记', 'success')
+      }
+      await Promise.all([loadHeatmap(), loadTasks()])
+    } catch (err) {
+      onToast(`切换待办失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
-    await Promise.all([loadHeatmap(), loadTasks()])
   }
 
   const handleTurnTaskIntoReminder = async (task: NoteTaskItem) => {
-    const remindAt = Date.now() + 30 * 60_000
-    await window.api.createReminder({
-      title: task.text.slice(0, 80),
-      detail: `来自笔记《${task.noteTitle}》`,
-      noteId: task.noteId,
-      mode: 'scheduled',
-      remindAt,
-      repeatRule: 'none',
-      priority: 0
-    })
-    onToast('已设为 30 分钟后的桌面提醒并关联原笔记', 'success')
+    try {
+      const remindAt = Date.now() + 30 * 60_000
+      await window.api.createReminder({
+        title: task.text.slice(0, 80),
+        detail: `来自笔记《${task.noteTitle}》`,
+        noteId: task.noteId,
+        mode: 'scheduled',
+        remindAt,
+        repeatRule: 'none',
+        priority: 0
+      })
+      onToast('已设为 30 分钟后的桌面提醒并关联原笔记', 'success')
+    } catch (err) {
+      onToast(`创建提醒失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
   }
 
   // Group 112 days into 16 vertical columns (weeks) for GitHub-style heatmap

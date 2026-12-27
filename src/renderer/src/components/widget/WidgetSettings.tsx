@@ -53,13 +53,16 @@ export function WidgetSettings({
         .catch(() => undefined)
         .then(() => updateWidget({ shortcut: accel }))
     }
+    const onBlur = () => setRecording(false)
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('mousedown', onMouseCapture, true)
     window.addEventListener('auxclick', onMouseCapture, true)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('mousedown', onMouseCapture, true)
       window.removeEventListener('auxclick', onMouseCapture, true)
+      window.removeEventListener('blur', onBlur)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [recording, updateWidget])

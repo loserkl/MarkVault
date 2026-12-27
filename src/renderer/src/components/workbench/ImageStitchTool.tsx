@@ -404,7 +404,8 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
           reader.onerror = () => reject(new Error('图片编码失败'))
           reader.readAsDataURL(output.blob)
         })
-        await window.api.writeWorkbenchImage(dataUrl)
+        const ok = await window.api.writeWorkbenchImage(dataUrl)
+        if (!ok) throw new Error('写入剪贴板失败')
       } else {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': output.blob })])
       }

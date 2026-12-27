@@ -134,7 +134,10 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
       void (async () => {
         try {
           if (hashInput.length > 500_000) {
-            if (live) setError('文本超过 500 KB 上限，请使用文件校验功能')
+            if (live) {
+              setHashResults({})
+              setError('文本超过 500 KB 上限，请使用文件校验功能')
+            }
             return
           }
           const [md5, sha256, sha384, sha512] = await Promise.all([
@@ -147,7 +150,10 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
           if (hmacSecret) {
             next['HMAC-SHA256'] = await computeHmacSha256Hex(hashInput, hmacSecret)
           }
-          if (live) setHashResults(next)
+          if (live) {
+            setError('')
+            setHashResults(next)
+          }
         } catch (err) {
           if (live) setError(formatWorkbenchError(err, '计算哈希失败'))
         }

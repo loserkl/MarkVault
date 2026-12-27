@@ -1112,6 +1112,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     useEffect(() => {
       const unregister = registerEditorContentFlusher(flushSerializedMarkdown)
       return () => {
+        // Flush any pending debounced markdown edits on unmount so rapid mode/note switches never lose keystrokes.
+        flushSerializedMarkdown()
         unregister()
         if (serializeTimerRef.current) {
           clearTimeout(serializeTimerRef.current)
@@ -1997,8 +1999,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       const externalRevisionChanged =
         !noteChanged &&
         note.revision !== lastKnownRevisionRef.current &&
-        note.contentMd !== lastEmittedMdRef.current &&
-        !hasPendingSerializeRef.current
+        note.contentMd !== lastEmittedMdRef.current
       const isRecentLocalEcho =
         !noteChanged &&
         !externalRevisionChanged &&
@@ -2006,7 +2007,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           hasPendingSerializeRef.current ||
           recentEmittedMdRef.current.has(fingerprintMarkdown(note.contentMd)))
       const externalMdChanged = !noteChanged && !isRecentLocalEcho
-      lastKnownRevisionRef.current = note.revision
+      if (!hasPendingSerializeRef.current || externalRevisionChanged) {
+        lastKnownRevisionRef.current = note.revision
+      }
       if (noteChanged || externalMdChanged) {
         if (serializeTimerRef.current) {
           clearTimeout(serializeTimerRef.current)
@@ -3712,7 +3715,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (!url) {
         editor.chain().focus().extendMarkRange('link').unsetLink().run()
       } else {
-        const finalUrl = /^https?:\/\/|^mailto:/i.test(url) ? url : `https://${url}`
+        const finalUrl = /^(?:https?:\/\/|mailto:|#)/i.test(url) ? url : `https://${url}`
         if (editor.state.selection.empty && !editor.isActive('link')) {
           // Structured JSON insertion (zero HTML escaping/injection risks)
           editor

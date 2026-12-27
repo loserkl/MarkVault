@@ -453,6 +453,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopImmediatePropagation()
         setSelectionMode(false)
         setSelectedIds(new Set())
         lastSelectedIdRef.current = null
@@ -461,8 +462,8 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         setSelectedIds(new Set(visibleReminders.map((r) => r.id)))
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [selectionMode, visibleReminders])
 
   const exitSelectionMode = useCallback(() => {

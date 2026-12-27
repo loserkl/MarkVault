@@ -199,6 +199,8 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
   const [timeInputError, setTimeInputError] = useState('')
   const [timeFocused, setTimeFocused] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
   const [aiParsing, setAiParsing] = useState(false)
   const [aiParseError, setAiParseError] = useState('')
   const [nowTick, setNowTick] = useState(() => Date.now())
@@ -217,7 +219,7 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
       .getNotificationPrefs()
       .then((prefs: NotificationPreferences) => {
         if (!active || !prefs) return
-        setDefaults({
+        const nextDefaults = {
           intervalMinutes: prefs.defaultIntervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
           intervalDays: prefs.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
           windowStartMin:
@@ -228,7 +230,29 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
             prefs.defaultIntervalWindowEnd !== undefined
               ? prefs.defaultIntervalWindowEnd
               : DEFAULT_INTERVAL_WINDOW_END
-        })
+        }
+        setDefaults(nextDefaults)
+        // Apply freshly loaded user defaults to an untouched create draft (which hydrated synchronously before IPC resolved)
+        if (!editingItem && !dirtyRef.current && !initialIntervalMinutes) {
+          const mins = nextDefaults.intervalMinutes
+          if (mins >= 60 && mins % 60 === 0) {
+            setIntervalValue(String(mins / 60))
+            setIntervalUnit('hours')
+          } else {
+            setIntervalValue(String(mins))
+            setIntervalUnit('minutes')
+          }
+          setIntervalDays(nextDefaults.intervalDays)
+          if (nextDefaults.windowStartMin === null || nextDefaults.windowEndMin === null) {
+            setWindowPreset('all-day')
+          } else if (nextDefaults.windowStartMin === 540 && nextDefaults.windowEndMin === 1080) {
+            setWindowPreset('work-hours')
+          } else {
+            setWindowPreset('custom')
+            setCustomStartText(formatMinutesAsClock(nextDefaults.windowStartMin))
+            setCustomEndText(formatMinutesAsClock(nextDefaults.windowEndMin))
+          }
+        }
       })
       .catch(() => undefined)
     return () => {
@@ -356,8 +380,16 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
         setIntervalValue(String(nextIntervalMins))
         setIntervalUnit('minutes')
       }
-      setIntervalDays(defaults.intervalDays)
-      applyWindowState(defaults.windowStartMin, defaults.windowEndMin)
+      const parsedIntervalApplied =
+        !initialMode && parsed?.matchedText && initialRemindAt === null && !initialIntervalMinutes && parsed.mode === 'interval'
+      setIntervalDays(parsedIntervalApplied && parsed.intervalDays ? parsed.intervalDays : defaults.intervalDays)
+      if (parsedIntervalApplied && parsed.windowStartMin !== undefined && parsed.windowEndMin !== undefined) {
+        applyWindowState(parsed.windowStartMin, parsed.windowEndMin)
+      } else if (parsedIntervalApplied && parsed.startLabel) {
+        applyWindowState(null, null)
+      } else {
+        applyWindowState(defaults.windowStartMin, defaults.windowEndMin)
+      }
       manualTimeAdjustedRef.current = Boolean(initialRemindAt !== null)
     }
 
@@ -611,6 +643,28 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
     let finalTitle = trimmed
     let finalMode = reminderMode
     let finalRemindAt = reminderMode === 'todo' ? null : effectiveRemindAt
+    // Synchronously validate & apply any uncommitted date/time text typed right before Mod+Enter
+    if (finalMode === 'scheduled' || finalMode === 'interval') {
+      const base = new Date(finalRemindAt ?? defaultScheduledTime(currentNow))
+      if (isoDateInput.trim() && isoDateInput.trim() !== formatIsoDate(base.getTime())) {
+        const parsedDate = parseDateInput(isoDateInput)
+        if (!parsedDate) {
+          setIsoDateError('请输入有效日期 YYYY-MM-DD')
+          return
+        }
+        base.setFullYear(parsedDate.year, parsedDate.month - 1, parsedDate.day)
+      }
+      if (timeInputText.trim() && timeInputText.trim() !== formatClockFromDate(base)) {
+        const parsedTime = parseTimeInput(timeInputText)
+        if (!parsedTime) {
+          setTimeInputError('时间格式无效（支持 930、1430、09:30）')
+          return
+        }
+        base.setHours(parsedTime.hour, parsedTime.minute, 0, 0)
+      }
+      base.setSeconds(0, 0)
+      finalRemindAt = base.getTime()
+    }
     let finalRepeat: ReminderRepeatRule = reminderMode === 'scheduled' ? repeatRule : 'none'
     let finalIntervalMins = reminderMode === 'interval' ? parsedIntervalMinutes : null
     let finalIntervalDays = intervalDays
@@ -800,6 +854,22 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
                 } else {
                   setIntervalValue(String(naturalHint.intervalMinutes))
                   setIntervalUnit('minutes')
+                }
+                if (naturalHint.intervalDays) {
+                  setIntervalDays(naturalHint.intervalDays)
+                }
+                if (naturalHint.windowStartMin !== undefined && naturalHint.windowEndMin !== undefined) {
+                  if (naturalHint.windowStartMin === null || naturalHint.windowEndMin === null) {
+                    setWindowPreset('all-day')
+                  } else if (naturalHint.windowStartMin === 540 && naturalHint.windowEndMin === 1080) {
+                    setWindowPreset('work-hours')
+                  } else {
+                    setWindowPreset('custom')
+                    setCustomStartText(formatMinutesAsClock(naturalHint.windowStartMin))
+                    setCustomEndText(formatMinutesAsClock(naturalHint.windowEndMin))
+                  }
+                } else if (naturalHint.startLabel) {
+                  setWindowPreset('all-day')
                 }
               }
               setDirty(true)
@@ -1054,8 +1124,9 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
                     } else if (e.key === 'ArrowDown') {
                       e.preventDefault()
                       adjustTimeByMinutes(-1)
-                    } else if (e.key === 'Enter') {
+                    } else if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
                       e.preventDefault()
+                      e.stopPropagation()
                       commitTimeText(timeInputText)
                     }
                   }}
@@ -1223,8 +1294,9 @@ export const UnifiedReminderEditor: React.FC<UnifiedReminderEditorProps> = ({
                   }}
                   onBlur={() => commitIsoDateText(isoDateInput)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
                       e.preventDefault()
+                      e.stopPropagation()
                       commitIsoDateText(isoDateInput)
                     }
                   }}

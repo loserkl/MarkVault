@@ -860,11 +860,7 @@ export function registerAiIpcHandlers(deps: RegisterAiIpcDeps): AiRuntimeControl
     indexManager.pause()
     return indexManager.getStatus()
   })
-  handle('ai:index-clear', () => {
-    indexManager.pause()
-    indexManager.getReadStore()?.clearAll()
-    return indexManager.getStatus()
-  })
+  handle('ai:index-clear', () => indexManager.clear())
 
   // ==================== Usage Ledger ====================
   handle('ai:usage-summary', (_e, days = 30) => {

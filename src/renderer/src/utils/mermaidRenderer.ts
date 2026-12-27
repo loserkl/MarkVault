@@ -16,6 +16,7 @@ import {
   renderFlowchartCanvasSvg,
   shouldRenderFlowchartCanvasSvg
 } from './flowchartSvgRenderer'
+import { scopeMermaidSvgIds } from './mermaidExport'
 
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
@@ -76,6 +77,35 @@ export function getCachedMermaidSvg(
   if (!prepared) return undefined
   const configKey = buildMermaidConfigKey(isDark, options)
   return mermaidSvgCache.get(`${configKey}\0${prepared}`)
+}
+
+/**
+ * Synchronous zero-latency SVG fast-path: returns cached SVG OR renders 1:1 WYSIWYG canvas
+ * flowcharts synchronously in pure JS (<1ms) without waiting for IntersectionObserver or async Mermaid chunks.
+ */
+export function getSyncFlowchartSvg(
+  code: string,
+  isDark: boolean,
+  options?: MermaidRenderOptions
+): string | undefined {
+  const prepared = preprocessMermaidSource(code)
+  if (!prepared) return undefined
+  const configKey = buildMermaidConfigKey(isDark, options)
+  const cacheKey = `${configKey}\0${prepared}`
+  const cached = mermaidSvgCache.get(cacheKey)
+  if (cached) return cached
+  const parsedFlow = parseMermaidFlowchart(prepared)
+  if (parsedFlow && shouldRenderFlowchartCanvasSvg(parsedFlow, options)) {
+    const themeChoice = options?.theme ?? 'auto'
+    const useDarkPalette = (themeChoice === 'auto' && isDark) || themeChoice === 'dark'
+    const renderId = `mv-mermaid-${++mermaidRenderSeq}`
+    const svg = renderFlowchartCanvasSvg(parsedFlow, useDarkPalette, renderId)
+    if (svg.length <= MAX_MERMAID_SVG_BYTES) {
+      mermaidSvgCache.set(cacheKey, svg, (cacheKey.length + svg.length) * 2)
+    }
+    return svg
+  }
+  return undefined
 }
 
 function injectEmptySubgraphPlaceholdersForRender(source: string): string {
@@ -318,7 +348,7 @@ export async function renderMermaidBlocksInContainer(
     if (!block.isConnected || block.getAttribute('data-render-token') !== token) continue
 
     if (svg) {
-      block.innerHTML = svg
+      block.innerHTML = scopeMermaidSvgIds(svg, `blk-${++mermaidRenderSeq}`)
       block.classList.add('mermaid-rendered')
     } else {
       block.classList.remove('mermaid-rendered')

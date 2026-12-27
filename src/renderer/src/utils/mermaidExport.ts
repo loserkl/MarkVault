@@ -234,10 +234,13 @@ export function normalizeMermaidSvgForRaster(rawSvg: string): {
 
 function resolveRasterBackground(isDark: boolean): string {
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-    const token = getComputedStyle(document.documentElement)
-      .getPropertyValue('--mv-bg-window')
-      .trim()
-    if (token) return token
+    const appIsDark = document.documentElement.classList.contains('dark')
+    if (appIsDark === isDark) {
+      const token = getComputedStyle(document.documentElement)
+        .getPropertyValue('--mv-bg-window')
+        .trim()
+      if (token) return token
+    }
   }
   return isDark ? '#1c1e22' : '#ffffff'
 }

@@ -31,6 +31,7 @@ export function parseAiFlowchartJson(
 
   const nodes: FlowNode[] = []
   const seenIds = new Set<string>()
+  const idMap = new Map<string, string>()
 
   for (let i = 0; i < Math.min(raw.nodes.length, 24); i++) {
     const item = raw.nodes[i]
@@ -38,11 +39,14 @@ export function parseAiFlowchartJson(
       return { ok: false, error: `第 ${i + 1} 个节点格式无效` }
     }
     const obj = item as Record<string, unknown>
-    const rawId = String(obj.id ?? `N${i + 1}`)
-      .trim()
-      .replace(/[^A-Za-z0-9_]/g, '')
-    const id = rawId && /^[A-Za-z]/.test(rawId) ? rawId : `N${i + 1}`
-    if (seenIds.has(id)) continue
+    const origId = String(obj.id ?? '').trim()
+    const rawId = origId.replace(/[^A-Za-z0-9_]/g, '')
+    let id = rawId && /^[A-Za-z]/.test(rawId) ? rawId : `N${i + 1}`
+    if (seenIds.has(id)) {
+      let suffix = 2
+      while (seenIds.has(`${id}_${suffix}`)) suffix++
+      id = `${id}_${suffix}`
+    }
     const label = String(obj.label ?? '').trim().slice(0, 60)
     if (!label) {
       return { ok: false, error: `节点 ${id} 缺少文字标签` }
@@ -52,6 +56,9 @@ export function parseAiFlowchartJson(
     const colorRaw = String(obj.color ?? 'default')
     const color: FlowNodeColor = VALID_COLORS.has(colorRaw) ? (colorRaw as FlowNodeColor) : 'default'
     seenIds.add(id)
+    if (origId && !idMap.has(origId)) idMap.set(origId, id)
+    if (rawId && !idMap.has(rawId)) idMap.set(rawId, id)
+    idMap.set(id, id)
     nodes.push({ id, label, shape, color })
   }
 
@@ -65,8 +72,10 @@ export function parseAiFlowchartJson(
     const item = rawEdges[i]
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const obj = item as Record<string, unknown>
-    const from = String(obj.from ?? '').trim()
-    const to = String(obj.to ?? '').trim()
+    const rawFrom = String(obj.from ?? '').trim()
+    const rawTo = String(obj.to ?? '').trim()
+    const from = idMap.get(rawFrom) ?? idMap.get(rawFrom.replace(/[^A-Za-z0-9_]/g, '')) ?? rawFrom
+    const to = idMap.get(rawTo) ?? idMap.get(rawTo.replace(/[^A-Za-z0-9_]/g, '')) ?? rawTo
     if (!seenIds.has(from) || !seenIds.has(to) || from === to) continue
     edges.push({
       id: `E${edges.length + 1}`,

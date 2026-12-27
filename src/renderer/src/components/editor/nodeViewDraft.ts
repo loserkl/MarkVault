@@ -12,12 +12,17 @@ export function registerEditorContentFlusher(flusher: () => void): () => void {
 }
 
 export function commitFocusedNodeViewDraft(): void {
-  // Commit ALL active NodeView drafts first (even when focus moved to a card button)
+  // Commit ALL active NodeView drafts exactly once (never double-fire via synthetic DOM event)
+  const committed = new Set<() => void>()
   for (const commit of Array.from(draftCommitters)) {
+    committed.add(commit)
     commit()
   }
   const focused = document.activeElement
-  if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+  if (
+    committed.size === 0 &&
+    (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
+  ) {
     focused.dispatchEvent(new Event(commitEvent))
   }
   for (const flush of Array.from(contentFlushers)) {

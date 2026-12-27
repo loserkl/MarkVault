@@ -92,6 +92,17 @@ export class ScreenRulerService {
     this.retired.clear()
     this.prefs.unload()
   }
+  private applyBarBounds(win: BrowserWindow, bounds: { x: number; y: number; width: number; height: number }) {
+    const cur = win.getBounds()
+    const sizeChanged = cur.width !== bounds.width || cur.height !== bounds.height
+    if (process.platform === 'win32' && sizeChanged && typeof (win as { setResizable?: (v: boolean) => void }).setResizable === 'function') {
+      ;(win as { setResizable: (v: boolean) => void }).setResizable(true)
+      win.setBounds(bounds)
+      ;(win as { setResizable: (v: boolean) => void }).setResizable(false)
+      return
+    }
+    win.setBounds(bounds)
+  }
   reposition() {
     if (!this.win) return
     if (this.frame) {
@@ -100,7 +111,7 @@ export class ScreenRulerService {
       return
     }
     const b = this.win.getBounds()
-    this.win.setBounds(clampSticky(b, this.opts.display(b).workArea))
+    this.applyBarBounds(this.win, clampSticky(b, this.opts.display(b).workArea))
     this.notify()
   }
   async toggle() {
@@ -120,7 +131,7 @@ export class ScreenRulerService {
       if (!this.frame) {
         const cursor = this.opts.cursor(),
           b = win.getBounds()
-        win.setBounds(clampSticky({ ...b, x: cursor.x - 32, y: cursor.y - 32 }, this.opts.display().workArea))
+        this.applyBarBounds(win, clampSticky({ ...b, x: cursor.x - 32, y: cursor.y - 32 }, this.opts.display().workArea))
       }
       win.show()
       win.focus()
@@ -204,7 +215,8 @@ export class ScreenRulerService {
         if (a.start) b[axis] += b[size] - length
         b[size] = length
       }
-      win.setBounds(clampSticky(b, this.opts.display(b).workArea))
+      const targetArea = a.type === 'move' ? this.opts.display().workArea : this.opts.display(b).workArea
+      this.applyBarBounds(win, clampSticky(b, targetArea))
     }
     this.notify()
   }

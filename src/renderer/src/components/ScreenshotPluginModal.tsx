@@ -521,18 +521,32 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
   async function stashImage(dataUrl: string | null) {
     if (!dataUrl) return
+    let resolved: string
+    try {
+      resolved = await resolveImageSourceToDataUrl(dataUrl)
+    } catch (err) {
+      onToast?.(`读取图片失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      return
+    }
     const opened = await window.api.openPluginWindow('builtin.universal-box', { handoff: {
       id: crypto.randomUUID(), sourcePluginId:'builtin.screenshot-pin', createdAt:Date.now(),
-      kind: 'universal-box-stash', itemKind: 'image', dataUrl
+      kind: 'universal-box-stash', itemKind: 'image', dataUrl: resolved
     }}).catch(() => false)
     if (!opened) onToast?.('请先安装并开启「万能收纳盒」', 'info')
   }
 
   async function beautify(dataUrl: string | null) {
     if (!dataUrl) return
+    let resolved: string
+    try {
+      resolved = await resolveImageSourceToDataUrl(dataUrl)
+    } catch (err) {
+      onToast?.(`读取图片失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      return
+    }
     const opened = await window.api.openPluginWindow('builtin.screenshot-beautifier', { handoff: {
       id: crypto.randomUUID(), sourcePluginId:'builtin.screenshot-pin', createdAt: Date.now(),
-      kind: 'image-beautify-transfer', dataUrl
+      kind: 'image-beautify-transfer', dataUrl: resolved
     }}).catch(() => false)
     if (!opened) onToast?.('请先安装并开启「截图美化」', 'info')
   }

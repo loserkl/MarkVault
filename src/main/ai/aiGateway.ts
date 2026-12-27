@@ -215,7 +215,8 @@ export function applyOutboundRedaction(
   const fullMask = enabled && !isLocalEndpoint
   let redactedCount = 0
   const next: AiChatMessage[] = messages.map((m) => {
-    if (m.role !== 'user' && m.role !== 'tool') return m
+    // Always redact across system, user, assistant, and tool messages so injected note/secret content
+    // in system prompts can never bypass forced-secret or outbound sensitive redaction.
     const applyMask = (raw: string) =>
       fullMask ? redactSensitiveForAi(raw) : redactForcedSecrets(raw)
     if (typeof m.content === 'string') {
@@ -582,6 +583,7 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
   const readWithIdleTimeout = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
     let idleTimer: ReturnType<typeof setTimeout> | null = null
     let timedOutError: Error | null = null
+    let onAbort: (() => void) | null = null
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       idleTimer = setTimeout(() => {
         timedOutError = new Error(
@@ -598,7 +600,7 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
             void reader.cancel().catch(() => {})
             return
           }
-          const onAbort = () => {
+          onAbort = () => {
             reject(new Error('已停止生成'))
             void reader.cancel().catch(() => {})
           }
@@ -619,6 +621,9 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
       throw err
     } finally {
       if (idleTimer) clearTimeout(idleTimer)
+      if (onAbort && params.signal) {
+        params.signal.removeEventListener('abort', onAbort)
+      }
     }
   }
 

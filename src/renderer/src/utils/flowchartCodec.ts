@@ -383,7 +383,7 @@ function sanitizeLabel(raw: string): string {
   const cleaned = raw
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) => line.replace(/"/g, "'").trim())
+    .map((line) => line.replace(/\\/g, '#92;').replace(/"/g, "'").trim())
     .join('<br/>')
     .trim()
   return cleaned || '未命名'
@@ -432,7 +432,7 @@ function sanitizeEdgeLabel(raw: string): string {
   return raw
     .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) => line.replace(/\|/g, '/').replace(/"/g, "'").trim())
+    .map((line) => line.replace(/\\/g, '#92;').replace(/\|/g, '/').replace(/"/g, "'").trim())
     .join('<br/>')
     .trim()
 }
@@ -652,14 +652,18 @@ function unquoteLabel(raw: string): string {
   if (t.startsWith('`') && t.endsWith('`') && t.length >= 2) {
     t = t.slice(1, -1)
   }
-  return t.replace(/<br\s*\/?>/gi, '\n').replace(/\\n/g, '\n').trim()
+  return t.replace(/#92;/g, '\\').replace(/<br\s*\/?>/gi, '\n').replace(/\\n/g, '\n').trim()
 }
 
 function isDoubleQuoteDelimiter(text: string, index: number, inQuote: boolean): boolean {
   if (text[index] !== '"') return false
   // Outside a string, `\"` in Mermaid `[\"..."]` (trapAlt / ioAlt) is a shape delimiter + opening quote, NOT an escaped quote.
   if (!inQuote) return true
-  return text[index - 1] !== '\\'
+  let backslashes = 0
+  for (let k = index - 1; k >= 0 && text[k] === '\\'; k--) {
+    backslashes++
+  }
+  return backslashes % 2 === 0
 }
 
 function stripTrailingComment(line: string): string {
@@ -1569,7 +1573,7 @@ const snapToGrid = (n: number) => Math.round(n / LAYOUT_GRID) * LAYOUT_GRID
  */
 export function computeAutoFlowLayout(graph: FlowGraph): Record<string, FlowNodePosition> {
   const result: Record<string, FlowNodePosition> = {}
-  if (graph.nodes.length === 0) return result
+  if (graph.nodes.length === 0 && (graph.subgraphs?.length ?? 0) === 0) return result
 
   const nodeIds = new Set(graph.nodes.map((n) => n.id))
   const outgoing = new Map<string, string[]>()

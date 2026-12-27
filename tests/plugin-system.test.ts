@@ -590,7 +590,8 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(mainSrc).toContain("openStandalonePluginWindow('__plugin-center__')")
     const hideMatch = mainSrc.match(/function hideStandalonePluginWindow\([\s\S]*?\n\}/)
     expect(hideMatch).toBeTruthy()
-    expect(hideMatch![0]).toContain('app.hide()\n        win.hide()')
+    expect(hideMatch![0]).toContain('suppressWindowOpacityForIsolation(win)\n      win.hide()')
+    expect(hideMatch![0]).toContain('app.hide()')
 
     // Keep mainWindow hidden (not destroyed) on macOS red-close so reopening from Dock has 0 reload/jump
     const closeMatch = mainSrc.match(/mainWindow\.on\('close',[\s\S]*?\n  \}\)/)

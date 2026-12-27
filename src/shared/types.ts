@@ -186,6 +186,7 @@ export interface RendererFlushResult {
 
 export interface RecoveryDraftEntry {
   noteId: string
+  vaultPath?: string
   title: string
   contentMd: string
   baseRevision: number

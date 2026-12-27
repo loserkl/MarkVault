@@ -2727,6 +2727,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                                       setEditingNode({
                                         id: row.id,
                                         path: row.path,
+                                        originalType: row.type,
                                         draft:
                                           row.type === 'string'
                                             ? String(row.value)

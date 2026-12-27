@@ -1,5 +1,5 @@
 import type { AiConfig, AiIndexStatus } from '../../../shared/types'
-import { estimateCostUsd, estimateTokens } from '../../../shared/ai/tokens'
+import { estimateCostWithDefaults, estimateTokens } from '../../../shared/ai/tokens'
 import { redactForcedSecrets, redactSensitiveForAi } from '../../../shared/ai/hosts'
 import { resolveAiRoute } from '../../../shared/ai/routing'
 import { embedAiTexts, resolveAiTarget, type ResolvedAiTarget } from '../aiGateway'
@@ -145,7 +145,7 @@ export class AiIndexManager {
       if (note && !note.isLocked && note.noteKind !== 'secret' && !note.isDeleted) tokens += estimateTokens(note.contentMd)
     }
     const { profile, model, isLocal } = resolveAiRoute(cfg, { tier: 'embedding' })
-    const cost = estimateCostUsd(model, tokens, 0, cfg.features?.modelPricing)
+    const cost = estimateCostWithDefaults(model, tokens, 0, cfg.features?.modelPricing).costUsd
     return {
       noteCount: noteIds.length,
       estimatedTokens: tokens,
@@ -173,6 +173,15 @@ export class AiIndexManager {
       this.state = 'paused'
       this.emitStatus()
     }
+  }
+
+  public clear(): AiIndexStatus {
+    this.pause()
+    this.getReadStore()?.clearAll()
+    this.state = 'idle'
+    this.lastError = undefined
+    this.emitStatus()
+    return this.getStatus()
   }
 
   public purgeNote(noteId: string): void {
@@ -276,7 +285,12 @@ export class AiIndexManager {
   }
 
   public async rebuildOrResume(clearFirst = false): Promise<AiIndexStatus> {
-    if (this.runningPromise) return this.getStatus()
+    if (this.runningPromise) {
+      if (this.controller && !this.controller.signal.aborted) {
+        return this.getStatus()
+      }
+      await this.runningPromise.catch(() => undefined)
+    }
     const cfg = this.deps.getAiConfig()
     if (!cfg.features?.semanticIndex) return this.getStatus()
     const store = this.getStore()

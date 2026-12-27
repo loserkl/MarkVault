@@ -53,9 +53,12 @@ public static class MarkVaultMouseHook {
     [DllImport("user32.dll")]
     static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
     [DllImport("user32.dll")]
+    static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+    [DllImport("user32.dll")]
     static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
     [DllImport("kernel32.dll")]
     static extern uint GetCurrentThreadId();
+    static volatile bool ShouldExit = false;
 
     [StructLayout(LayoutKind.Sequential)]
     struct MSG {
@@ -177,6 +180,11 @@ public static class MarkVaultMouseHook {
         EmitStatus("ready");
         if (HookId == IntPtr.Zero) return;
 
+        // Force creation of this thread's Win32 message queue BEFORE starting the stdin reader thread
+        // so PostThreadMessage(MainThreadId, WM_QUIT) can never fail with ERROR_INVALID_THREAD_ID.
+        MSG initMsg;
+        PeekMessage(out initMsg, IntPtr.Zero, 0, 0, 0);
+
         var reader = new Thread(() => {
             try {
                 string line;
@@ -212,6 +220,7 @@ public static class MarkVaultMouseHook {
             } catch {
                 // ignore stdin close
             } finally {
+                ShouldExit = true;
                 PostThreadMessage(MainThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
             }
         });
@@ -219,7 +228,7 @@ public static class MarkVaultMouseHook {
         reader.Start();
 
         MSG msg;
-        while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
+        while (!ShouldExit && GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
             // message pump required for WH_MOUSE_LL
         }
         if (HookId != IntPtr.Zero) {

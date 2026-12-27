@@ -875,15 +875,43 @@ function registerMarkVaultMarkdownPlugins(
 }
 
 function transformExportCallouts(html: string): string {
-  return html.replace(
-    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?(?:<br\s*\/?>|\n)?([\s\S]*?)<\/blockquote>/gi,
-    (_m, bqAttrs: string, pAttrs: string, rawType: string, rest: string) => {
-      const key = EXPORT_CALLOUT_ALIAS_KEYS[rawType.toUpperCase()] || 'NOTE'
-      const meta = EXPORT_CALLOUT_META[key] || EXPORT_CALLOUT_META.NOTE
-      const cleanedRest = rest.trimStart()
-      return `<div class="md-callout md-callout-${meta.kind}"${bqAttrs}><div class="md-callout-title">${meta.icon}<span>${meta.label}</span></div><div class="md-callout-body"><p${pAttrs}>${cleanedRest}</div></div>`
+  const openRe =
+    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?(?:<br\s*\/?>|\n)?/gi
+  const tagRe = /<(\/?)blockquote\b[^>]*>/gi
+  let out = ''
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = openRe.exec(html)) !== null) {
+    const startIdx = match.index
+    if (startIdx < cursor) continue
+    tagRe.lastIndex = startIdx + match[0].length
+    let depth = 1
+    let closeStart = -1
+    let closeEnd = -1
+    let tagMatch: RegExpExecArray | null
+    while ((tagMatch = tagRe.exec(html)) !== null) {
+      if (tagMatch[1] === '/') {
+        depth--
+        if (depth === 0) {
+          closeStart = tagMatch.index
+          closeEnd = tagRe.lastIndex
+          break
+        }
+      } else {
+        depth++
+      }
     }
-  )
+    if (closeStart < 0) continue
+    const [, bqAttrs, pAttrs, rawType] = match
+    const key = EXPORT_CALLOUT_ALIAS_KEYS[rawType.toUpperCase()] || 'NOTE'
+    const meta = EXPORT_CALLOUT_META[key] || EXPORT_CALLOUT_META.NOTE
+    const cleanedRest = html.slice(startIdx + match[0].length, closeStart).trimStart()
+    out += html.slice(cursor, startIdx)
+    out += `<div class="md-callout md-callout-${meta.kind}"${bqAttrs}><div class="md-callout-title">${meta.icon}<span>${meta.label}</span></div><div class="md-callout-body"><p${pAttrs}>${cleanedRest}</div></div>`
+    cursor = closeEnd
+    openRe.lastIndex = closeEnd
+  }
+  return cursor === 0 ? html : out + html.slice(cursor)
 }
 
 function createMarkdownRenderer(): MarkdownIt {
@@ -2796,7 +2824,7 @@ export async function exportNoteToDocxFile(
 
   const listStack: Array<'bullet' | 'ordered'> = []
   type ActiveCallout = (typeof EXPORT_CALLOUT_META)[keyof typeof EXPORT_CALLOUT_META] | null
-  let inBlockquote = false
+  let blockquoteDepth = 0
   let activeCallout: ActiveCallout = null
 
   for (let i = 0; i < tokens.length; i++) {
@@ -2821,12 +2849,15 @@ export async function exportNoteToDocxFile(
     } else if (tok.type === 'bullet_list_close' || tok.type === 'ordered_list_close') {
       listStack.pop()
     } else if (tok.type === 'blockquote_open') {
-      inBlockquote = true
-      activeCallout = null
-      // Detect GitHub/Obsidian Callout (> [!TIP] ...)
+      blockquoteDepth++
+      if (blockquoteDepth === 1) {
+        activeCallout = null
+      }
+      // Detect GitHub/Obsidian Callout (> [!TIP] ...) only on outermost blockquote
       const pOpen = tokens[i + 1]
       const inlineTok = tokens[i + 2]
       if (
+        blockquoteDepth === 1 &&
         pOpen?.type === 'paragraph_open' &&
         inlineTok?.type === 'inline' &&
         inlineTok.children &&
@@ -2861,8 +2892,10 @@ export async function exportNoteToDocxFile(
         }
       }
     } else if (tok.type === 'blockquote_close') {
-      inBlockquote = false
-      activeCallout = null
+      blockquoteDepth = Math.max(0, blockquoteDepth - 1)
+      if (blockquoteDepth === 0) {
+        activeCallout = null
+      }
     } else if (tok.type === 'paragraph_open') {
       const inline = tokens[i + 1]
       let taskCheckboxPrefix: string | null = null
@@ -2907,7 +2940,7 @@ export async function exportNoteToDocxFile(
             children: runs
           })
         )
-      } else if (inBlockquote) {
+      } else if (blockquoteDepth > 0) {
         const borderColor = activeCallout ? activeCallout.borderHex : '3B82F6'
         const fillColor = activeCallout ? activeCallout.fillHex : 'F8FAFC'
         children.push(

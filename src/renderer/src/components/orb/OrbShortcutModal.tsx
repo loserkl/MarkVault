@@ -82,6 +82,26 @@ export function OrbShortcutModal({
     }
   }, [recording, isMac])
 
+  useEffect(() => {
+    if (recording) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.code === 'Escape' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !busy
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [recording, busy, onClose])
+
   const save = async (accelerator: string) => {
     if (busy) return
     setBusy(true)

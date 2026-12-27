@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Sparkles, Tag, X } from 'lucide-react'
 import { AI_PROMPTS_ZH } from '../../../../shared/ai/prompts'
 import { aiClient } from '../../services/ai/aiClient'
@@ -40,13 +40,17 @@ export const AiTitleTagSuggestionBar: React.FC<AiTitleTagSuggestionBarProps> = (
   const [titles, setTitles] = useState<string[]>([])
   const [tags, setTags] = useState<string[]>([])
   const [dismissed, setDismissed] = useState(false)
+  const noteTitleRef = useRef(noteTitle)
+  noteTitleRef.current = noteTitle
+  const existingTagsRef = useRef(existingTags)
+  existingTagsRef.current = existingTags
 
   useEffect(() => {
     setTitles([])
     setTags([])
     setDismissed(false)
     if (!enabled || isLocked || !noteId) return
-    if (isDailyNoteTitle(noteTitle)) return
+    if (isDailyNoteTitle(noteTitleRef.current)) return
     if (contentMd.trim().length < 200) return
 
     try {
@@ -62,11 +66,6 @@ export const AiTitleTagSuggestionBar: React.FC<AiTitleTagSuggestionBarProps> = (
 
     let cancelled = false
     const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(`${STORAGE_PREFIX}${noteId}`, String(Date.now()))
-      } catch {
-        // ignore
-      }
       void aiClient
         .runJob<{ titles?: string[]; tags?: string[] }>({
           capability: 'write.title-tags-auto',
@@ -76,13 +75,19 @@ export const AiTitleTagSuggestionBar: React.FC<AiTitleTagSuggestionBarProps> = (
         })
         .then((res) => {
           if (cancelled || !res.ok) return
+          try {
+            localStorage.setItem(`${STORAGE_PREFIX}${noteId}`, String(Date.now()))
+          } catch {
+            // ignore
+          }
+          const currentTitle = noteTitleRef.current.trim()
           const nextTitles = Array.isArray(res.data.titles)
             ? res.data.titles
                 .map((s) => String(s).trim())
-                .filter((s) => s && s !== noteTitle.trim())
+                .filter((s) => s && s !== currentTitle)
                 .slice(0, 3)
             : []
-          const existingSet = new Set(existingTags.map((t) => t.toLowerCase()))
+          const existingSet = new Set(existingTagsRef.current.map((t) => t.toLowerCase()))
           const nextTags = Array.isArray(res.data.tags)
             ? res.data.tags
                 .map((s) => String(s).replace(/^#/, '').trim())
@@ -98,7 +103,7 @@ export const AiTitleTagSuggestionBar: React.FC<AiTitleTagSuggestionBarProps> = (
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [enabled, isLocked, noteId, noteTitle, contentMd.length >= 200])
+  }, [enabled, isLocked, noteId, contentMd.length >= 200])
 
   if (!enabled || isLocked || dismissed || (titles.length === 0 && tags.length === 0)) {
     return null

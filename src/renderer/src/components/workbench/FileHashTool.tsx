@@ -382,9 +382,17 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
                             controlSize="sm"
                             ariaLabel={`选择 ${entry.name} 的预期摘要`}
                             value={String(disambigChoices[entry.id] ?? '')}
-                            onChange={(e) =>
-                              setDisambigChoices((prev) => ({ ...prev, [entry.id]: Number(e.target.value) }))
-                            }
+                            onChange={(e) => {
+                              const raw = e.target.value
+                              setDisambigChoices((prev) => {
+                                if (raw === '') {
+                                  const next = { ...prev }
+                                  delete next[entry.id]
+                                  return next
+                                }
+                                return { ...prev, [entry.id]: Number(raw) }
+                              })
+                            }}
                             className="w-40"
                           >
                             <option value="">选择清单项…</option>

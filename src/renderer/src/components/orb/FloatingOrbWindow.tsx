@@ -36,7 +36,15 @@ export function FloatingOrbWindow() {
     moved: boolean
     dragExceedAt: number
   } | null>(null)
+  const blurClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastClickAtRef = useRef(0)
+
+  const clearBlurFallbackTimer = useCallback(() => {
+    if (blurClearTimerRef.current) {
+      clearTimeout(blurClearTimerRef.current)
+      blurClearTimerRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -96,6 +104,7 @@ export function FloatingOrbWindow() {
 
   const finishPointerGesture = useCallback(
     (pointerId: number | null, allowClick: boolean) => {
+      clearBlurFallbackTimer()
       const state = pointerDownRef.current
       if (!state) return
       if (pointerId !== null && state.id !== pointerId) return
@@ -107,7 +116,7 @@ export function FloatingOrbWindow() {
         triggerOrbClick()
       }
     },
-    [triggerOrbClick]
+    [clearBlurFallbackTimer, triggerOrbClick]
   )
 
   useEffect(() => {
@@ -138,30 +147,51 @@ export function FloatingOrbWindow() {
       }
     }
     const onWindowPointerUp = (event: PointerEvent) => {
-      finishPointerGesture(event.pointerId, event.button === 0)
+      if (event.button !== 0) return
+      finishPointerGesture(event.pointerId, true)
     }
     const onWindowPointerCancel = (event: PointerEvent) => {
       finishPointerGesture(event.pointerId, false)
     }
-    const onWindowAbort = () => {
-      finishPointerGesture(null, false)
+    const onWindowMouseUp = (event: MouseEvent) => {
+      // Fallback if pointerup was dropped during an OS window focus/hide handoff while primary button released.
+      if (event.button !== 0) return
+      finishPointerGesture(null, true)
+    }
+    const onWindowBlur = () => {
+      const state = pointerDownRef.current
+      if (!state) return
+      if (state.moved) {
+        finishPointerGesture(null, false)
+        return
+      }
+      // Keep unmoved click alive briefly across macOS window handoff, then clear if no release arrives.
+      clearBlurFallbackTimer()
+      blurClearTimerRef.current = setTimeout(() => {
+        blurClearTimerRef.current = null
+        if (pointerDownRef.current && !pointerDownRef.current.moved) {
+          pointerDownRef.current = null
+        }
+      }, 400)
     }
     window.addEventListener('pointermove', onWindowPointerMove)
     window.addEventListener('pointerup', onWindowPointerUp)
     window.addEventListener('pointercancel', onWindowPointerCancel)
-    window.addEventListener('mouseup', onWindowAbort)
-    window.addEventListener('blur', onWindowAbort)
+    window.addEventListener('mouseup', onWindowMouseUp)
+    window.addEventListener('blur', onWindowBlur)
     return () => {
+      clearBlurFallbackTimer()
       window.removeEventListener('pointermove', onWindowPointerMove)
       window.removeEventListener('pointerup', onWindowPointerUp)
       window.removeEventListener('pointercancel', onWindowPointerCancel)
-      window.removeEventListener('mouseup', onWindowAbort)
-      window.removeEventListener('blur', onWindowAbort)
+      window.removeEventListener('mouseup', onWindowMouseUp)
+      window.removeEventListener('blur', onWindowBlur)
     }
-  }, [finishPointerGesture])
+  }, [clearBlurFallbackTimer, finishPointerGesture])
 
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    clearBlurFallbackTimer()
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
@@ -178,6 +208,7 @@ export function FloatingOrbWindow() {
 
   const handlePointerUp = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return
       try {
         if (event.currentTarget.hasPointerCapture(event.pointerId)) {
           event.currentTarget.releasePointerCapture(event.pointerId)
@@ -186,7 +217,7 @@ export function FloatingOrbWindow() {
         // ignore capture release error
       }
       // Dispatch directly from pointerup (never wait for brittle synthetic DOM click on Windows).
-      finishPointerGesture(event.pointerId, event.button === 0)
+      finishPointerGesture(event.pointerId, true)
     },
     [finishPointerGesture]
   )
@@ -238,12 +269,17 @@ export function FloatingOrbWindow() {
   return (
     <div
       className="h-full w-full flex items-center justify-center bg-transparent select-none overflow-hidden"
-      onMouseEnter={() => {
+      onMouseEnter={(event) => {
+        if ((event.buttons & 1) === 0 && pointerDownRef.current && !pointerDownRef.current.moved) {
+          clearBlurFallbackTimer()
+          pointerDownRef.current = null
+        }
         setHovered(true)
         void window.api.orbHoverChange(true)
       }}
       onMouseLeave={() => {
         setHovered(false)
+        lastClickAtRef.current = 0
         void window.api.orbHoverChange(false)
       }}
     >
@@ -252,6 +288,9 @@ export function FloatingOrbWindow() {
         tabIndex={0}
         aria-label="MarkVault 桌面悬浮球"
         title={tooltip}
+        onMouseDown={(event) => {
+          if (event.button === 0) event.preventDefault()
+        }}
         onPointerDown={handlePointerDown}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}

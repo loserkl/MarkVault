@@ -6,12 +6,14 @@ import { AutosaveQueue } from '../utils/autosaveQueue'
 import { LocalRecoveryDraftStore } from '../utils/autosaveDraftStore'
 
 interface UseNoteAutosaveParams {
+  vaultPath?: string | null
   onAfterSave: () => Promise<void>
   onNoteSaved?: (saved: Note) => void
   onOpenConflictCopy: (conflictCopyId: string) => void
 }
 
 export function useNoteAutosave({
+  vaultPath = null,
   onAfterSave,
   onNoteSaved,
   onOpenConflictCopy
@@ -23,6 +25,8 @@ export function useNoteAutosave({
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
 
+  const vaultPathRef = useRef<string | null>(vaultPath)
+  vaultPathRef.current = vaultPath
   const activeNoteRef = useRef<Note | null>(null)
   activeNoteRef.current = activeNote
   const savingRef = useRef(false)
@@ -92,6 +96,7 @@ export function useNoteAutosave({
       updateNoteChecked: (noteId, patch, baseRevision) =>
         window.api.updateNoteChecked(noteId, patch, baseRevision),
       draftStore: new LocalRecoveryDraftStore(),
+      getVaultPath: () => vaultPathRef.current,
       persistDiskDraft: (entry) => {
         void window.api.saveRecoveryDraft?.(entry).catch(() => undefined)
       },
@@ -300,20 +305,23 @@ export function useNoteAutosave({
 
   // Auto-recover any unsaved drafts left behind after a crash, lock-screen, or failed quit flush
   useEffect(() => {
+    if (!vaultPath) return
     let cancelled = false
     const recoverDrafts = async () => {
       const queue = queueRef.current
       if (!queue) return
-      const merged = new Map<string, RecoveryDraftEntry>()
+      const merged = new Map<string, { draft: RecoveryDraftEntry; fromDisk: boolean }>()
       for (const localDraft of queue.getDraftStore().list()) {
-        merged.set(localDraft.noteId, localDraft)
+        // Never touch or purge drafts belonging to a different vault
+        if (localDraft.vaultPath && localDraft.vaultPath !== vaultPath) continue
+        merged.set(localDraft.noteId, { draft: localDraft, fromDisk: false })
       }
       try {
         const diskDrafts = (await window.api.listRecoveryDrafts?.()) ?? []
         for (const diskDraft of diskDrafts) {
           const prev = merged.get(diskDraft.noteId)
-          if (!prev || diskDraft.savedAt > prev.savedAt) {
-            merged.set(diskDraft.noteId, diskDraft)
+          if (!prev || diskDraft.savedAt > prev.draft.savedAt) {
+            merged.set(diskDraft.noteId, { draft: diskDraft, fromDisk: true })
           }
         }
       } catch {
@@ -326,12 +334,18 @@ export function useNoteAutosave({
       let conflictCount = 0
       let firstConflictCopyId: string | null = null
 
-      for (const draft of merged.values()) {
+      for (const { draft, fromDisk } of merged.values()) {
         if (cancelled) return
         if (queue.hasPending(draft.noteId)) continue
         try {
           const loaded = await window.api.getNote(draft.noteId)
-          if (!loaded || loaded.isDeleted || loaded.lockedContentRedacted) {
+          if (!loaded) {
+            if (fromDisk || draft.vaultPath === vaultPath) {
+              clearRecoveryDraftEverywhere(draft.noteId)
+            }
+            continue
+          }
+          if (loaded.isDeleted || loaded.lockedContentRedacted || loaded.noteKind === 'secret') {
             clearRecoveryDraftEverywhere(draft.noteId)
             continue
           }
@@ -388,7 +402,7 @@ export function useNoteAutosave({
     return () => {
       cancelled = true
     }
-  }, [clearRecoveryDraftEverywhere])
+  }, [vaultPath, clearRecoveryDraftEverywhere])
 
   const selectNote = useCallback(
     async (id: string, onBeforeCommit?: (loaded: Note) => void) => {
@@ -506,11 +520,8 @@ export function useNoteAutosave({
       }
       const fresh = await window.api.getNote(curr.id)
       // Never clobber fresh typing that started while getNote() was in-flight
-      if (
-        activeNoteRef.current?.id === curr.id &&
-        !queue.hasPending(curr.id) &&
-        !queue.isInFlight()
-      ) {
+      if (activeNoteRef.current?.id !== curr.id) return
+      if (!queue.hasPending(curr.id) && !queue.isInFlight()) {
         activeNoteRef.current = fresh
         setActiveNoteState(fresh)
       }

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import path from 'node:path'
 import { promisify } from 'node:util'
 import { copyFilePathsToClipboard, readFilePathsFromClipboard } from '../core/fileClipboard'
 import { clipboardFormat, concealedClipboardFormat } from '../../shared/clipboardEnhanced'
@@ -17,14 +18,15 @@ export const nativeClipboardHooks: ClipboardHooks = {
   readFiles: readFilePathsFromClipboard,
   writeFiles: copyFilePathsToClipboard,
   async source(signal) {
-    const options = { signal, windowsHide: true, timeout: 2000, maxBuffer: 4096 }
+    const isWin = process.platform === 'win32'
+    const options = { signal, windowsHide: true, timeout: isWin ? 5000 : 2000, maxBuffer: 4096 }
     try {
       if (process.platform === 'darwin') {
         const { stdout } = await execute('/usr/bin/osascript', ['-l', 'JavaScript', '-e',
           'ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.localizedName)'], options)
         return stdout.trim()
       }
-      if (process.platform === 'win32') {
+      if (isWin) {
         const script = `
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -Name Active -Namespace MV -MemberDefinition '
@@ -33,7 +35,14 @@ Add-Type -Name Active -Namespace MV -MemberDefinition '
 [uint32]$front=0
 [void][MV.Active]::GetWindowThreadProcessId([MV.Active]::GetForegroundWindow(),[ref]$front)
 (Get-Process -Id $front).ProcessName`
-        const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand',
+        const powershell = path.win32.join(
+          process.env.SystemRoot || 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        )
+        const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand',
           Buffer.from(script, 'utf16le').toString('base64')], options)
         return stdout.trim()
       }

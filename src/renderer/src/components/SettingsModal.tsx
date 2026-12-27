@@ -1263,10 +1263,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [bgBusy, setBgBusy] = useState(false)
   const [bgDraft, setBgDraft] = useState<{ opacity: number; blur: number } | null>(null)
   const bgSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingBgPatchRef = useRef<{ opacity: number; blur: number } | null>(null)
 
   useEffect(() => {
     return () => {
-      if (bgSaveTimerRef.current) clearTimeout(bgSaveTimerRef.current)
+      if (bgSaveTimerRef.current) {
+        clearTimeout(bgSaveTimerRef.current)
+        bgSaveTimerRef.current = null
+      }
+      const pending = pendingBgPatchRef.current
+      if (pending) {
+        pendingBgPatchRef.current = null
+        void window.api.updateBackgroundConfig(pending).catch(() => undefined)
+      }
     }
   }, [])
 
@@ -1301,6 +1310,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         clearTimeout(bgSaveTimerRef.current)
         bgSaveTimerRef.current = null
       }
+      pendingBgPatchRef.current = null
       const updated = await window.api.clearBackgroundImage()
       setBgDraft(null)
       onAppConfigUpdated(updated)
@@ -1314,6 +1324,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const scheduleBackgroundTuning = (next: { opacity: number; blur: number }) => {
     setBgDraft(next)
+    pendingBgPatchRef.current = next
     applyAppBackground(
       { imageUrl: activeBackground.imageUrl, opacity: next.opacity, blur: next.blur },
       { eligible: true, persistCache: false }
@@ -1321,6 +1332,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (bgSaveTimerRef.current) clearTimeout(bgSaveTimerRef.current)
     bgSaveTimerRef.current = setTimeout(() => {
       bgSaveTimerRef.current = null
+      pendingBgPatchRef.current = null
       void window.api
         .updateBackgroundConfig(next)
         .then((updated) => onAppConfigUpdated(updated))
@@ -3752,10 +3764,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onConfigUpdated={(next) => {
                           setSavedAiCfg(next)
                           if (editingProfileId !== '__new__') {
-                            const prof =
-                              next.profiles?.find((p) => p.id === editingProfileId) ??
-                              next.profiles?.find((p) => p.id === next.activeProfileId)
-                            if (prof) loadProfileIntoDraft(next, prof)
+                            if (isAiDirtyRef.current) {
+                              setAiCfg((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      features: next.features,
+                                      routing: next.routing,
+                                      profiles: next.profiles
+                                    }
+                                  : prev
+                              )
+                            } else {
+                              const prof =
+                                next.profiles?.find((p) => p.id === editingProfileId) ??
+                                next.profiles?.find((p) => p.id === next.activeProfileId)
+                              if (prof) loadProfileIntoDraft(next, prof)
+                            }
                           }
                         }}
                         onToast={onToast}
@@ -3817,10 +3842,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             onConfigUpdated={(next) => {
                               setSavedAiCfg(next)
                               if (editingProfileId !== '__new__') {
-                                const prof =
-                                  next.profiles?.find((p) => p.id === editingProfileId) ??
-                                  next.profiles?.find((p) => p.id === next.activeProfileId)
-                                if (prof) loadProfileIntoDraft(next, prof)
+                                if (isAiDirtyRef.current) {
+                                  setAiCfg((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          features: next.features,
+                                          routing: next.routing,
+                                          profiles: next.profiles
+                                        }
+                                      : prev
+                                  )
+                                } else {
+                                  const prof =
+                                    next.profiles?.find((p) => p.id === editingProfileId) ??
+                                    next.profiles?.find((p) => p.id === next.activeProfileId)
+                                  if (prof) loadProfileIntoDraft(next, prof)
+                                }
                               }
                             }}
                             onToast={onToast}

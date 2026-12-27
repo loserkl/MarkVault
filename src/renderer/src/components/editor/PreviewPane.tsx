@@ -6,7 +6,8 @@ import { renderMarkdownChunksWithToc, type TocHeading } from '../../utils/markdo
 import { compileAutoNoteLinkMatcher, linkifyAutoNoteTitlesInHtml } from '@shared/autoNoteLinks'
 import { computeFoldedBlocks, findHeadingSectionEndIndex } from '../../utils/headingFold'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
-import { getCachedMermaidSvg, renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
+import { getSyncFlowchartSvg, renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
+import { scopeMermaidSvgIds } from '../../utils/mermaidExport'
 import { Button, EmptyState } from '../../ui'
 
 export interface PreviewPaneHandle {
@@ -399,6 +400,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         return
       }
       const uncachedBlocks: HTMLElement[] = []
+      let cachedIdx = 0
       for (const block of container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]')) {
         const encoded = block.getAttribute('data-mermaid')
         if (!encoded) {
@@ -410,9 +412,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         } catch {
           code = encoded
         }
-        const cached = getCachedMermaidSvg(code, isDark)
+        const cached = getSyncFlowchartSvg(code, isDark)
         if (cached) {
-          block.innerHTML = cached
+          block.innerHTML = scopeMermaidSvgIds(cached, `pv-${++cachedIdx}`)
           block.classList.add('mermaid-rendered')
         } else {
           uncachedBlocks.push(block)
@@ -446,7 +448,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         controller.abort()
         observer.disconnect()
       }
-    }, [active, note.id, previewResult.versionKey, previewResult.hasMermaid, isDark, previewRef])
+    }, [active, note.id, previewResult.versionKey, previewResult.hasMermaid, displayChunks, isDark, previewRef])
 
     // Track active heading in Preview / Split mode with cached vertical offsets + ResizeObserver
     // so scroll frames run in pure O(log H) numeric binary search with ZERO getBoundingClientRect() calls!

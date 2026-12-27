@@ -204,13 +204,18 @@ function matchPricingEntry<T extends AiModelPricing>(
     const kl = k.trim().toLowerCase()
     const kn = normalizeModelIdForMatch(k)
     const knHyphen = kn.replace(/\./g, '-')
+    const boundaryMatch = (haystack: string, needle: string): boolean => {
+      if (haystack === needle) return true
+      if (needle.length <= 3) {
+        const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack)
+      }
+      return haystack.includes(needle)
+    }
     const matched =
-      rawLower === kl ||
-      rawLower.includes(kl) ||
-      normalized === kn ||
-      normalized.includes(kn) ||
-      normalizedHyphen === knHyphen ||
-      normalizedHyphen.includes(knHyphen)
+      boundaryMatch(rawLower, kl) ||
+      boundaryMatch(normalized, kn) ||
+      boundaryMatch(normalizedHyphen, knHyphen)
     if (matched && k.length > bestKey.length) {
       bestKey = k
       bestEntry = v

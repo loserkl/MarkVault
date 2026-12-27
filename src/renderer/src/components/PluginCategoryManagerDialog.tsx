@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, FolderPlus, Pencil, Plus, Tag, Trash2, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCustomCategory } from '@shared/types'
 import { Button, EmptyState, IconButton, SearchField, Sheet, TextField, useToast } from '../ui'
@@ -31,18 +31,30 @@ export const PluginCategoryManagerDialog: React.FC<PluginCategoryManagerDialogPr
   const [editingName, setEditingName] = useState('')
   const [pluginSearch, setPluginSearch] = useState('')
 
+  const categoriesRef = useRef(categories)
+  categoriesRef.current = categories
+
   useEffect(() => {
     if (!open) return
     setEditingId(null)
     setPluginSearch('')
-    if (initialCategoryId && categories.some((c) => c.id === initialCategoryId)) {
+    const list = categoriesRef.current
+    if (initialCategoryId && list.some((c) => c.id === initialCategoryId)) {
       setSelectedId(initialCategoryId)
-    } else if (categories.length > 0) {
-      setSelectedId((prev) => (prev && categories.some((c) => c.id === prev) ? prev : categories[0].id))
+    } else if (list.length > 0) {
+      setSelectedId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0].id))
     } else {
       setSelectedId(null)
     }
-  }, [open, initialCategoryId, categories])
+  }, [open, initialCategoryId])
+
+  useEffect(() => {
+    if (!open) return
+    setSelectedId((prev) => {
+      if (prev && categories.some((c) => c.id === prev)) return prev
+      return categories[0]?.id ?? null
+    })
+  }, [open, categories])
 
   const selectedCategory = useMemo(
     () => categories.find((c) => c.id === selectedId) ?? null,

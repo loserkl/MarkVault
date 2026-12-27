@@ -131,7 +131,9 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
         setRecordingId(null)
         setBusyId(targetId)
         void window.api
-          .updateGlobalShortcut(targetId, { accelerator: '', enabled: false })
+          .setGlobalShortcutsPaused(false)
+          .catch(() => undefined)
+          .then(() => window.api.updateGlobalShortcut(targetId, { accelerator: '', enabled: false }))
           .then((next) => {
             onStateChange(next)
           })

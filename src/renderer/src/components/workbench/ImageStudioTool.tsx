@@ -289,7 +289,8 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
         reader.readAsDataURL(result.blob)
       })
       if (typeof window.api.writeWorkbenchImage === 'function') {
-        await window.api.writeWorkbenchImage(dataUrl)
+        const ok = await window.api.writeWorkbenchImage(dataUrl)
+        if (!ok) throw new Error('写入剪贴板失败')
       } else {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': result.blob })])
       }

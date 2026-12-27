@@ -97,10 +97,10 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
       onSwitchPlugin={props.onSwitchPlugin}
       onOpenPluginCenter={props.onOpenPluginCenter}
       onPrimary={() => {
-        if (result.output) void copyText(result.output, 'primary', '已复制排版结果')
+        if (fullStitchedOutput) void copyText(fullStitchedOutput, 'primary', '已复制排版结果')
       }}
       onCopyResult={() => {
-        if (result.output) void copyText(result.output, 'copy', '已复制排版结果')
+        if (fullStitchedOutput) void copyText(fullStitchedOutput, 'copy', '已复制排版结果')
       }}
       flush
       toolbar={

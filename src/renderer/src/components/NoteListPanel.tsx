@@ -526,25 +526,44 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, locateRequest, locateNoteRequest, revealRowInScrollArea])
 
+    const folderCreateSubmittingRef = useRef(false)
+    const folderRenameSubmittingRef = useRef(false)
+
     const submitCreateFolder = async () => {
-      if (creatingParentId === undefined) return
+      if (creatingParentId === undefined || folderCreateSubmittingRef.current) return
+      folderCreateSubmittingRef.current = true
+      const targetParentId = creatingParentId
       const trimmed = newFolderName.trim()
-      if (trimmed) {
-        await onCreateFolder(trimmed, creatingParentId)
-        if (creatingParentId) expandFolder(creatingParentId)
-      }
       setCreatingParentId(undefined)
       setNewFolderName('')
+      try {
+        if (trimmed) {
+          await onCreateFolder(trimmed, targetParentId)
+          if (targetParentId) expandFolder(targetParentId)
+        }
+      } catch (err) {
+        toast({ kind: 'error', message: `新建文件夹失败：${err instanceof Error ? err.message : String(err)}` })
+      } finally {
+        folderCreateSubmittingRef.current = false
+      }
     }
 
     const submitRename = async () => {
-      if (!renamingId) return
+      if (!renamingId || folderRenameSubmittingRef.current) return
+      folderRenameSubmittingRef.current = true
+      const targetId = renamingId
       const trimmed = renameText.trim()
-      if (trimmed) {
-        await onRenameFolder(renamingId, trimmed)
-      }
       setRenamingId(null)
       setRenameText('')
+      try {
+        if (trimmed) {
+          await onRenameFolder(targetId, trimmed)
+        }
+      } catch (err) {
+        toast({ kind: 'error', message: `重命名文件夹失败：${err instanceof Error ? err.message : String(err)}` })
+      } finally {
+        folderRenameSubmittingRef.current = false
+      }
     }
 
     const beginRenameNote = (note: NoteSummary) => {
@@ -1692,7 +1711,22 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             event.preventDefault()
             if (batchTag.trim()) void runBatch({ type: 'tag', name: batchTag.trim() })
           }}>
-            <input className="mv-pref-input w-full" list="mv-batch-tags" value={batchTag} aria-label="标签名称" placeholder="选取或新建标签" onChange={(event) => setBatchTag(event.target.value)} />
+            <input
+              className="mv-pref-input w-full"
+              list="mv-batch-tags"
+              value={batchTag}
+              aria-label="标签名称"
+              placeholder="选取或新建标签"
+              onChange={(event) => setBatchTag(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (batchTag) setBatchTag('')
+                  else setBatchPopup(null)
+                }
+              }}
+            />
             <datalist id="mv-batch-tags">{tags.map((tag) => <option key={tag.id} value={tag.name} />)}</datalist>
             <Button type="submit" variant="primary" size="sm" disabled={!batchTag.trim()}>添加标签</Button>
           </form>

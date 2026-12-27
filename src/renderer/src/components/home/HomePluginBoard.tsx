@@ -287,6 +287,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   useEffect(() => {
     if (!batchMode) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-portal-menu="true"]')) return
       if (event.key === 'Escape') {
         setBatchMode(false)
         setSelectedIds([])

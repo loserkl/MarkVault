@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import type { AiConfig } from '../../../../shared/types'
 import { AI_CAPABILITIES, type AiCapability } from '../../../../shared/ai/capabilities'
+import { AI_PROMPTS_ZH } from '../../../../shared/ai/prompts'
 import { aiClient, isAiConfigured, type RunningAiStreamHandle } from '../../services/ai/aiClient'
 import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import { AiDiffViewer } from './AiDiffViewer'
@@ -109,6 +110,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
   const barRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const streamRef = useRef<RunningAiStreamHandle | null>(null)
+  const flowchartRunSeqRef = useRef(0)
   const snapshotRef = useRef<{ noteId: string; mode: string; contentHash: string } | null>(null)
   const autoTriggeredCapRef = useRef<string | null>(null)
 
@@ -116,6 +118,7 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
   const configured = isAiConfigured(aiConfig)
 
   const abortRunning = useCallback(() => {
+    flowchartRunSeqRef.current++
     if (streamRef.current) {
       streamRef.current.abort()
       streamRef.current = null
@@ -230,11 +233,16 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
 
       // Special zero-code visual flowchart JSON pipeline
       if (opts.capabilityId === 'write.flowchart') {
+        const seq = ++flowchartRunSeqRef.current
         setOutputText('')
+        const isSchemaDefault = opts.instruction.trim() === AI_PROMPTS_ZH['write.flowchart-json'].trim()
         const desc = hasSelection
           ? context.selectionText
-          : opts.instruction.trim() || context.textBeforeCursor.slice(-1200)
+          : !isSchemaDefault && opts.instruction.trim()
+            ? opts.instruction.trim()
+            : context.textBeforeCursor.slice(-1200).trim() || context.noteContentMd.slice(0, 1200)
         const res = await generateAiFlowchartFromText(desc, 'inline')
+        if (flowchartRunSeqRef.current !== seq) return
         if (res.ok) {
           setFlowchartNodeCount(res.graph.nodes.length)
           setOutputText(`\`\`\`mermaid\n${res.mermaid}\n\`\`\``)
@@ -338,22 +346,23 @@ export const InlineAiBar: React.FC<InlineAiBarProps> = ({
     }
 
     if (status === 'idle') {
-      if (e.key === 'ArrowDown' && capabilities.length > 0) {
+      const visibleCaps = query.trim() ? capabilities : capabilities.slice(0, 8)
+      if (e.key === 'ArrowDown' && visibleCaps.length > 0) {
         e.preventDefault()
-        setSelectedIdx((i) => (i + 1) % capabilities.length)
+        setSelectedIdx((i) => (i + 1) % visibleCaps.length)
         return
       }
-      if (e.key === 'ArrowUp' && capabilities.length > 0) {
+      if (e.key === 'ArrowUp' && visibleCaps.length > 0) {
         e.preventDefault()
-        setSelectedIdx((i) => (i - 1 + capabilities.length) % capabilities.length)
+        setSelectedIdx((i) => (i - 1 + visibleCaps.length) % visibleCaps.length)
         return
       }
       if (e.key === 'Enter') {
         e.preventDefault()
         if (query.trim()) {
           void executePrompt({ instruction: query.trim(), label: query.trim().slice(0, 24) })
-        } else if (capabilities[selectedIdx]) {
-          const cap = capabilities[selectedIdx]
+        } else if (visibleCaps[selectedIdx]) {
+          const cap = visibleCaps[selectedIdx]
           void executePrompt({
             capabilityId: cap.id,
             instruction: cap.prompt({ noteTitle: context?.noteTitle }),

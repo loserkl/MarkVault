@@ -883,11 +883,9 @@ export default function DiskAnalyzerTool(tool: WorkbenchToolProps) {
         if (ok) tool.onToast('已复制 Markdown 空间分析报告', 'success')
       } else if (action === 'insert') {
         await tool.onInsertToNote(md)
-        tool.onToast('已插入当前笔记', 'success')
       } else {
         const title = `磁盘空间报告 · ${focusNode.name || scanResult.rootPath}`
-        tool.onCreateNoteWithText(title, md)
-        tool.onToast('已创建空间分析笔记', 'success')
+        await tool.onCreateNoteWithText(title, md)
       }
     },
     [focusNode, metric, removedBytes, scanResult, tool]

@@ -504,6 +504,7 @@ export default function App() {
     handleChangeContent,
     handleVaultReloaded
   } = useNoteAutosave({
+    vaultPath,
     onAfterSave: refreshVaultLists,
     onNoteSaved: (saved) => {
       patchNoteTitle(saved)
@@ -582,6 +583,7 @@ export default function App() {
   const [focusHint, setFocusHint] = useState(false)
   const toggleFocusMode = useCallback(() => {
     if (!activeNoteRef.current) return
+    setAiHubOpen(false)
     setMainView('editor')
     setFocusMode((value) => !value)
   }, [setMainView])
@@ -661,6 +663,7 @@ export default function App() {
     if (autoSelectedVault.current === vaultPath || notesLoading) return
     if (activeNote) {
       autoSelectedVault.current = vaultPath
+      setRestoredTabVault(vaultPath)
       setStartupHydratedVault(vaultPath)
       return
     }
@@ -1538,7 +1541,17 @@ export default function App() {
       try {
         const updated = await window.api.updateNote(noteId, { title: trimmed })
         patchNoteTitle(updated)
-        setActiveNote((curr) => (curr?.id === noteId ? { ...curr, title: updated.title, updatedAt: updated.updatedAt } : curr))
+        setActiveNote((curr) =>
+          curr?.id === noteId
+            ? {
+                ...curr,
+                title: updated.title,
+                revision: updated.revision,
+                contentHash: updated.contentHash,
+                updatedAt: updated.updatedAt
+              }
+            : curr
+        )
         setOpenTabs((prev) => prev.map((tab) => (tab.id === noteId ? { ...tab, title: updated.title } : tab)))
         await refreshVaultLists()
       } catch (error) {
@@ -2018,13 +2031,27 @@ export default function App() {
     try {
       if (!(await flushPendingSave())) return
       const purged = await window.api.emptyTrash()
+      const remainingTrash = await window.api.listNotes({ trashOnly: true }).catch(() => [])
+      const skippedLocked = remainingTrash.filter((n) => n.isLocked).length
       if (selectionRef.current.type === 'trash') setFilterText('')
       await refreshVaultLists()
-      if (activeNoteRef.current?.isDeleted) setActiveNote(null)
-      toast({
-        kind: 'success',
-        message: purged > 0 ? `已永久清空 ${purged} 篇废纸篓笔记` : '废纸篓已清空'
-      })
+      if (activeNoteRef.current?.isDeleted && !remainingTrash.some((n) => n.id === activeNoteRef.current?.id)) {
+        setActiveNote(null)
+      }
+      if (skippedLocked > 0) {
+        toast({
+          kind: 'info',
+          message:
+            purged > 0
+              ? `已永久清空 ${purged} 篇，另有 ${skippedLocked} 篇已加锁笔记未清空（请先解锁）`
+              : `废纸篓中有 ${skippedLocked} 篇已加锁笔记未清空，请先解锁`
+        })
+      } else {
+        toast({
+          kind: 'success',
+          message: purged > 0 ? `已永久清空 ${purged} 篇废纸篓笔记` : '废纸篓已清空'
+        })
+      }
     } catch (err) {
       toast({
         kind: 'error',
@@ -2414,6 +2441,7 @@ export default function App() {
   const handleOpenDailyNote = useCallback(async () => {
     if (!(await flushPendingSave())) return
     const res = await window.api.openOrCreateDailyNote()
+    setAiHubOpen(false)
     setActiveNote(res.note)
     setMainView('editor')
     if (res.created) {
@@ -3183,7 +3211,9 @@ export default function App() {
       const canSwitchPlugin = fromGlobalShortcut || !overlayOpen || shortcutsOpenRef.current
       if (action === 'open-home') {
         dismissNonConfirmModals()
-        if (vaultPath) setMainView('home')
+        if (vaultPath) {
+          void handleOpenHome()
+        }
         return
       }
       if (action === 'open-plugin-center') {
@@ -3811,6 +3841,13 @@ export default function App() {
       await window.api.resolveConflictCopy(noteId, action)
       await refreshVaultLists()
       if (action === 'delete') {
+        setOpenTabs((prev) => prev.filter((t) => t.id !== noteId))
+        setPinnedTabs((prev) => prev.filter((id) => id !== noteId))
+        setNavHistory((prev) => {
+          const stack = prev.stack.filter((id) => id !== noteId)
+          return { stack, index: Math.min(prev.index, stack.length - 1) }
+        })
+        setPref('recentNotes', getPref('recentNotes').filter((id) => id !== noteId))
         if (activeNoteRef.current?.id === noteId) {
           setActiveNote(null)
         }
@@ -3966,6 +4003,7 @@ export default function App() {
           hasActiveNote={Boolean(
             activeNote &&
               !activeNote.isDeleted &&
+              activeNote.noteKind !== 'secret' &&
               !(activeNote.isLocked && (activeNote.lockedContentRedacted || !lockStatus.sessionUnlocked))
           )}
           onClose={handleCloseHelp}
@@ -3977,6 +4015,10 @@ export default function App() {
             commitFocusedNodeViewDraft()
             const curr = activeNoteRef.current
             if (!curr || curr.isDeleted) return
+            if (curr.noteKind === 'secret') {
+              toast({ kind: 'info', message: '当前为专用密码文档，不能插入 Markdown 示例' })
+              return
+            }
             if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
               toast({ kind: 'info', message: '请先解锁当前笔记' })
               return
@@ -4511,6 +4553,16 @@ export default function App() {
             copyId={conflictCopyId}
             onClose={() => setConflictCopyId(null)}
             onResolved={async (nextNote, resolution) => {
+              const removedCopyId = resolution === 'keep_original' || resolution === 'use_copy' ? conflictCopyId : null
+              if (removedCopyId) {
+                setOpenTabs((prev) => prev.filter((t) => t.id !== removedCopyId))
+                setPinnedTabs((prev) => prev.filter((id) => id !== removedCopyId))
+                setNavHistory((prev) => {
+                  const stack = prev.stack.filter((id) => id !== removedCopyId)
+                  return { stack, index: Math.min(prev.index, stack.length - 1) }
+                })
+                setPref('recentNotes', getPref('recentNotes').filter((id) => id !== removedCopyId))
+              }
               setActiveNote(nextNote)
               await refreshVaultLists()
               const label =

@@ -500,7 +500,13 @@ export function OrbPluginMenuWindow() {
         return
       }
       if (event.key === 'Escape') {
-        if (event.defaultPrevented || query.length > 0) return
+        if (event.defaultPrevented) return
+        if (query.length > 0) {
+          event.preventDefault()
+          setQuery('')
+          searchRef.current?.focus()
+          return
+        }
         event.preventDefault()
         handleClose()
         return

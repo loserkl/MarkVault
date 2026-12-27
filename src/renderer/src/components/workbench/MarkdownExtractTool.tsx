@@ -93,15 +93,25 @@ function ExtractionWorkbench<Item, Mode extends string>({
   config: ExtractionConfig<Item, Mode>
 }) {
   const [source, setSource] = useState('')
-  const [linkedNoteId, setLinkedNoteId] = useState<string | null>(() => tool.invocationContext?.sourceNoteId ?? null)
+  const [linkedNoteId, setLinkedNoteId] = useState<string | null>(() =>
+    tool.invocationContext?.mode === 'workspace' && tool.initialText
+      ? tool.invocationContext.sourceNoteId ?? null
+      : null
+  )
   const [expandedUrls, setExpandedUrls] = useState<Set<string>>(() => new Set())
   const [includeLinkProvenance, setIncludeLinkProvenance] = useState(false)
   const [togglingLine, setTogglingLine] = useState<number | null>(null)
   const sourceRef = useRef<HTMLTextAreaElement | null>(null)
   useInitialToolText(tool.initialText, (txt) => {
     setSource(txt)
-    setLinkedNoteId(tool.invocationContext?.sourceNoteId ?? null)
+    setLinkedNoteId(
+      tool.invocationContext?.mode === 'workspace' ? tool.invocationContext.sourceNoteId ?? null : null
+    )
   })
+  const setUnlinkedSource = (next: string) => {
+    setSource(next)
+    setLinkedNoteId(null)
+  }
   const [mode, setMode] = useState(config.options[0].value)
   const deferredSource = useDeferredValue(source)
   const oversized = source.length > MARKDOWN_EXTRACT_INPUT_LIMIT
@@ -186,7 +196,7 @@ function ExtractionWorkbench<Item, Mode extends string>({
   if (oversized) status = '输入超过 12 万字符，请缩短后再提取'
   else if (pending) status = '正在更新结果…'
 
-  const { clearWithUndo, undoButton } = useUndoableClear(source, setSource, tool.onToast)
+  const { clearWithUndo, undoButton } = useUndoableClear(source, setUnlinkedSource, tool.onToast)
   const { copyText } = useCopyFeedback(tool.onToast)
   const copyResult = output && !pending ? () => void copyText(output) : undefined
 
@@ -200,7 +210,7 @@ function ExtractionWorkbench<Item, Mode extends string>({
       onCopyResult={copyResult}
       toolbar={
         <>
-          <PasteClipboardButton size="sm" onPaste={setSource} onToast={tool.onToast} variant="secondary" />
+          <PasteClipboardButton size="sm" onPaste={setUnlinkedSource} onToast={tool.onToast} variant="secondary" />
           <SegmentedControl
             size="sm"
             label={config.optionLabel}

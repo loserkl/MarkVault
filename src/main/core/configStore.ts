@@ -1492,7 +1492,16 @@ export class ConfigStore {
     }
 
     if (patch.routing !== undefined) {
-      this.data.aiRouting = { ...(this.data.aiRouting ?? {}), ...patch.routing }
+      const nextRouting = { ...(this.data.aiRouting ?? {}) }
+      for (const [k, v] of Object.entries(patch.routing)) {
+        const tier = k as keyof typeof nextRouting
+        if (v === undefined || v === null) {
+          delete nextRouting[tier]
+        } else {
+          nextRouting[tier] = v
+        }
+      }
+      this.data.aiRouting = nextRouting
     }
     if (patch.features !== undefined) {
       this.data.aiFeatures = normalizeAiFeatures({
@@ -1581,6 +1590,9 @@ export class ConfigStore {
       }
 
       const nextProfiles = profiles.map((p, i) => (i === existingIdx ? next : p))
+      if (input.activate && this.data.aiRouting?.main) {
+        delete this.data.aiRouting.main
+      }
       return this.commitAiProfiles(nextProfiles, input.activate ? next.id : activeId)
     }
 
@@ -1638,6 +1650,10 @@ export class ConfigStore {
             : p
         )
       : profiles
+    // Switching the active default profile/model should always take effect instead of being shadowed by a stale routing.main override.
+    if (this.data.aiRouting?.main) {
+      delete this.data.aiRouting.main
+    }
     return this.commitAiProfiles(nextProfiles, profileId || activeId)
   }
 

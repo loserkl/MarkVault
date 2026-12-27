@@ -377,28 +377,13 @@ export function rewriteWikiLinksInMarkdown(
 
   const oldLower = cleanOld.toLowerCase()
   const lines = markdown.split('\n')
-  let inFence = false
-  let fenceChar = ''
-  let fenceLen = 0
+  let activeFence: FenceState | null = null
   let totalReplacements = 0
 
   const resultLines = lines.map((line) => {
-    const trimmed = line.trimStart()
-    if (!inFence) {
-      const openMatch = /^(`{3,}|~{3,})/.exec(trimmed)
-      if (openMatch) {
-        inFence = true
-        fenceChar = openMatch[1][0]
-        fenceLen = openMatch[1].length
-        return line
-      }
-    } else {
-      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`)
-      if (closeRe.test(trimmed)) {
-        inFence = false
-        fenceChar = ''
-        fenceLen = 0
-      }
+    const stepped = stepFence(line, activeFence)
+    activeFence = stepped.fence
+    if (stepped.isFenceLine || activeFence !== null) {
       return line
     }
 

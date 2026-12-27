@@ -51,9 +51,9 @@ function parseUrlQueryParams(raw: string): string {
   if (!trimmed) return ''
   const qs = trimmed.includes('?') ? trimmed.slice(trimmed.indexOf('?') + 1).split('#')[0] : trimmed
   const params = new URLSearchParams(qs)
-  const obj: Record<string, string | string[]> = {}
+  const obj: Record<string, string | string[]> = Object.create(null)
   for (const [k, v] of params.entries()) {
-    if (k in obj) {
+    if (Object.hasOwn(obj, k)) {
       const prev = obj[k]
       obj[k] = Array.isArray(prev) ? [...prev, v] : [prev, v]
     } else {

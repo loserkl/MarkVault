@@ -1110,6 +1110,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (nextMode === searchMode) return
     setActionError('')
     setError('')
+    if (nextMode === 'content' && category === 'folder') {
+      setCategory('all')
+    }
     if (nextMode === 'content' && !directory) {
       const vaultScope = quickScopes.find((s) => s.id === 'vault' && s.path)
       if (vaultScope?.path) {

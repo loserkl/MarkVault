@@ -121,18 +121,20 @@ export const AiSettingsPlatformSections: React.FC<AiSettingsPlatformSectionsProp
   }
 
   const handleTierChange = async (tier: AiModelTier, encoded: string) => {
-    const nextRouting: AiRoutingConfig = { ...(aiConfig.routing ?? {}) }
+    const patchRouting: AiRoutingConfig = {}
     if (encoded === '__inherit__') {
-      if (tier !== 'main') delete nextRouting[tier]
+      if (tier !== 'main') {
+        patchRouting[tier] = undefined
+      }
     } else {
       const sep = encoded.indexOf('::')
       if (sep > 0) {
         const profileId = encoded.slice(0, sep)
         const model = encoded.slice(sep + 2)
-        nextRouting[tier] = { profileId, model }
+        patchRouting[tier] = { profileId, model }
       }
     }
-    const next = await window.api.updateAiConfig({ routing: nextRouting })
+    const next = await window.api.updateAiConfig({ routing: patchRouting })
     onConfigUpdated(next)
   }
 

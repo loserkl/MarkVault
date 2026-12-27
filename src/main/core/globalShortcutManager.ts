@@ -860,7 +860,11 @@ export class GlobalShortcutManager {
     }))
     const presetKeys = new Set(bindings.filter((item) => item.enabled)
       .map(({ accelerator }) => acceleratorKeyForPlatform(accelerator, this.platform)))
-    for (const def of [...this.pluginDefinitions.values(),...this.layoutDefinitions.values()]) {
+    for (const def of [
+      ...this.pluginDefinitions.values(),
+      ...this.layoutDefinitions.values(),
+      ...this.externalAppDefinitions.values()
+    ]) {
       const item = this.items.get(def.id)
       if (item?.enabled && presetKeys.has(acceleratorKeyForPlatform(item.accelerator, this.platform))) {
         throw new Error(`该前缀与「${def.label}」的快捷键冲突`)
@@ -873,7 +877,12 @@ export class GlobalShortcutManager {
 
   resetDefaults(): GlobalShortcutsState {
     this.items.clear()
-    for(const [id,def] of this.layoutDefinitions)this.items.set(id,{enabled:true,accelerator:def.defaultAccelerator})
+    for (const [id, def] of this.layoutDefinitions) {
+      this.items.set(id, { enabled: true, accelerator: def.defaultAccelerator })
+    }
+    for (const [id, def] of this.externalAppDefinitions) {
+      this.items.set(id, { enabled: true, accelerator: def.defaultAccelerator })
+    }
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
       this.items.set(def.id, {
         accelerator: def.defaultAccelerator,

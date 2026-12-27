@@ -390,7 +390,11 @@ export const BlockHandle = memo(function BlockHandle({
     const $pos = state.doc.resolve(block.pos)
     const paragraph = state.schema.nodes.paragraph.create(null, state.schema.text('/'))
     const isList = block.node.type.name === 'listItem' || block.node.type.name === 'taskItem'
-    const next = isList ? block.node.type.create(block.node.attrs, paragraph) : paragraph
+    const nextAttrs =
+      block.node.type.name === 'taskItem'
+        ? { ...block.node.attrs, checked: false }
+        : block.node.attrs
+    const next = isList ? block.node.type.create(nextAttrs, paragraph) : paragraph
     if (!$pos.parent.canReplaceWith($pos.index() + 1, $pos.index() + 1, next.type)) return
     const pos = block.pos + block.node.nodeSize
     const tr = state.tr.insert(pos, next)

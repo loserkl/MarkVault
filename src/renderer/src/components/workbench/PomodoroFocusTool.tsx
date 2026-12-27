@@ -352,6 +352,12 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
     return Array.from(map.entries())
   }, [sessions, vaultNotes])
 
+  useEffect(() => {
+    if (filterNoteId !== 'all' && !filterOptions.some(([id]) => id === filterNoteId)) {
+      setFilterNoteId('all')
+    }
+  }, [filterNoteId, filterOptions])
+
   const totalFocusMinutes = useMemo(
     () => filteredSessions.reduce((sum, item) => sum + item.minutes, 0),
     [filteredSessions]

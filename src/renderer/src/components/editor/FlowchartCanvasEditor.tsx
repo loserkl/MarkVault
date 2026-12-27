@@ -1182,6 +1182,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           dashed: orig.dashed,
           arrow: orig.arrow
         })
+        syncSwimlaneContainment(draft, { nodeIds: new Set([createdId]) })
       })
       if (createdId) {
         edgeHandlesRef.current.delete(edgeId)
@@ -1549,7 +1550,25 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         return
       }
       const sgId = fromLaneRfId(node.id)
-      const memberIds = new Set(current.nodes.filter((n) => n.subgraphId === sgId).map((n) => n.id))
+      // Recursively collect descendant subgraphs so nested swimlanes move together with their parent container
+      const descendantSgIds = new Set<string>([sgId])
+      let added = true
+      while (added) {
+        added = false
+        for (const sg of current.subgraphs ?? []) {
+          if (sg.parentId && descendantSgIds.has(sg.parentId) && !descendantSgIds.has(sg.id)) {
+            descendantSgIds.add(sg.id)
+            added = true
+          }
+        }
+      }
+      const memberIds = new Set<string>()
+      for (const n of current.nodes) {
+        if (n.subgraphId && descendantSgIds.has(n.subgraphId)) memberIds.add(n.id)
+      }
+      for (const childSgId of descendantSgIds) {
+        if (childSgId !== sgId) memberIds.add(toLaneRfId(childSgId))
+      }
       const members = new Map<string, { x: number; y: number }>()
       for (const rfNode of rf.getNodes()) {
         if (memberIds.has(rfNode.id)) {
@@ -1609,8 +1628,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             h: prevLane?.h ?? (typeof draggedNode.style?.height === 'number' ? draggedNode.style.height : 200)
           }
           for (const [mid, orig] of laneDrag.members.entries()) {
-            const prevM = nextPositions[mid]
-            nextPositions[mid] = {
+            const posKey = isLaneRfId(mid) ? fromLaneRfId(mid) : mid
+            const prevM = nextPositions[posKey]
+            nextPositions[posKey] = {
               ...(prevM?.w !== undefined ? { w: prevM.w } : {}),
               ...(prevM?.h !== undefined ? { h: prevM.h } : {}),
               x: snapCoord(orig.x + dx, snapEnabled),
@@ -1968,7 +1988,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           const nid = nextFlowNodeId(draft.nodes)
           idMap.set(item.node.id, nid)
           createdIds.push(nid)
-          draft.nodes.push({ ...item.node, id: nid })
+          draft.nodes.push({ ...item.node, id: nid, ...(atPos ? { subgraphId: undefined } : {}) })
           const nextX = atPos ? atPos.x + (item.pos.x - minX) : item.pos.x + step
           const nextY = atPos ? atPos.y + (item.pos.y - minY) : item.pos.y + step
           draft.positions = {
@@ -1986,6 +2006,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           const to = idMap.get(edge.to)
           if (!from || !to) continue
           draft.edges.push({ ...edge, id: nextFlowEdgeId(draft.edges), from, to })
+        }
+        if (createdIds.length > 0) {
+          syncSwimlaneContainment(draft, { nodeIds: new Set(createdIds) })
         }
       })
       if (createdIds.length > 0) {

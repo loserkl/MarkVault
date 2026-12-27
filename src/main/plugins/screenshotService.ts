@@ -331,13 +331,17 @@ public class MVWinEnum {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT rect, int size);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int value, int size);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   public class WindowInfo {
     public string ownerName, title;
     public int x, y, width, height;
   }
   public static List<WindowInfo> List() {
+    uint ownPid = 0;
+    uint.TryParse(Environment.GetEnvironmentVariable("MV_OWN_PID") ?? "", out ownPid);
     var previousDpi = IntPtr.Zero;
     try {
       previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
@@ -349,6 +353,13 @@ public class MVWinEnum {
     try {
       EnumWindows((h, l) => {
         if (!IsWindowVisible(h) || IsIconic(h)) return true;
+        int cloaked = 0;
+        if (DwmGetWindowAttribute(h, 14, out cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+        if (ownPid != 0) {
+          uint pid = 0;
+          GetWindowThreadProcessId(h, out pid);
+          if (pid == ownPid) return true;
+        }
         int len = GetWindowTextLength(h);
         if (len <= 0) return true;
         var buffer = new StringBuilder(len + 1);
@@ -455,11 +466,24 @@ function detectOnScreenWindowsWin(
   if (process.platform !== 'win32') {
     return Promise.resolve([])
   }
+  const powershell = path.win32.join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  )
   return new Promise((resolve) => {
     execFile(
-      'powershell.exe',
+      powershell,
       ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', WIN32_WINDOW_LIST_COMMAND],
-      { timeout: 4500, maxBuffer: 512 * 1024, windowsHide: true, signal },
+      {
+        timeout: 4500,
+        maxBuffer: 512 * 1024,
+        windowsHide: true,
+        signal,
+        env: { ...process.env, MV_OWN_PID: String(process.pid) }
+      },
       (error, stdout) => {
         if (error || !stdout) {
           resolve([])
@@ -2438,15 +2462,28 @@ export class ScreenshotService {
     return this.summarizePin(entry)
   }
 
+  private getAuthoritativePinSize(entry: ManagedPin): { width: number; height: number } {
+    if (entry.collapsed) {
+      return { width: COLLAPSED_PIN_SIZE, height: COLLAPSED_PIN_SIZE }
+    }
+    const refW = entry.rotation % 180 === 0 ? entry.baseWidth : entry.baseHeight
+    const refH = entry.rotation % 180 === 0 ? entry.baseHeight : entry.baseWidth
+    return {
+      width: Math.max(40, Math.round(refW * entry.zoom)),
+      height: Math.max(40, Math.round(refH * entry.zoom))
+    }
+  }
+
   movePinWindow(id: string, x: number, y: number): void {
     const entry = this.pins.get(id)
     if (!entry || entry.win.isDestroyed()) return
     const b = entry.win.getBounds()
+    const { width, height } = this.getAuthoritativePinSize(entry)
     const display = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) })
-    const pos = clampPinPositionToArea(x, y, b.width, b.height, display.workArea)
+    const pos = clampPinPositionToArea(x, y, width, height, display.workArea)
     if (pos.x === b.x && pos.y === b.y) return
-    // Explicit width/height + animate=false prevents 1px DPI drift and AppKit drag lag
-    entry.win.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, false)
+    // Authoritative width/height + animate=false prevents cumulative Windows 125%/150% DPI size creep and AppKit drag lag
+    entry.win.setBounds({ x: pos.x, y: pos.y, width, height }, false)
   }
 
   zoomPin(id: string, targetZoom: number): PinnedScreenshotSummary | null {
@@ -2487,13 +2524,16 @@ export class ScreenshotService {
       entry.collapsed = true
       entry.win.setAspectRatio(1)
       entry.win.setMinimumSize(COLLAPSED_PIN_SIZE, COLLAPSED_PIN_SIZE)
+      entry.win.setBounds(
+        {
+          x: current.x,
+          y: current.y,
+          width: COLLAPSED_PIN_SIZE,
+          height: COLLAPSED_PIN_SIZE
+        },
+        false
+      )
       entry.win.setResizable(false)
-      entry.win.setBounds({
-        x: current.x,
-        y: current.y,
-        width: COLLAPSED_PIN_SIZE,
-        height: COLLAPSED_PIN_SIZE
-      })
     } else {
       const target = entry.expandedBounds ?? {
         x: current.x,
@@ -2864,9 +2904,10 @@ export class ScreenshotService {
     for (const entry of this.pins.values()) {
       if (entry.win.isDestroyed()) continue
       const b = entry.win.getBounds()
+      const { width, height } = this.getAuthoritativePinSize(entry)
       const display = screen.getDisplayMatching(b)
-      const pos = clampPinPositionToArea(b.x, b.y, b.width, b.height, display.workArea)
-      entry.win.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height })
+      const pos = clampPinPositionToArea(b.x, b.y, width, height, display.workArea)
+      entry.win.setBounds({ x: pos.x, y: pos.y, width, height })
     }
   }
 

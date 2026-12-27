@@ -1644,7 +1644,8 @@ flowchart LR
         .run(trimmed, now, this.deviceName, id)
       this.bumpDataVersion()
     })()
-    const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow
+    const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow | undefined
+    if (!row) throw new Error('文件夹不存在')
     return {
       id: row.id,
       name: row.name,
@@ -1683,7 +1684,8 @@ flowchart LR
       })()
     }
 
-    const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow
+    const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow | undefined
+    if (!row) throw new Error('文件夹不存在')
     return {
       id: row.id,
       name: row.name,
@@ -2348,6 +2350,8 @@ flowchart LR
     return this.getNote(id)!
   }
 
+  private lastUpdatedWikiLinkNoteIds: string[] = []
+
   public updateNote(id: string, patch: NoteUpdatePatch): Note
   public updateNote(id: string, patch: NoteUpdatePatch, baseRevision: number): UpdateNoteResult
   public updateNote(
@@ -2355,6 +2359,7 @@ flowchart LR
     patch: NoteUpdatePatch,
     baseRevision?: number
   ): Note | UpdateNoteResult {
+    this.lastUpdatedWikiLinkNoteIds = []
     const existing = this.prep(`SELECT * FROM notes WHERE id = ?`).get(id) as
       | NoteRow
       | undefined
@@ -2477,6 +2482,11 @@ flowchart LR
 
     const nextRevision = contentChanged ? existing.revision + 1 : existing.revision
     let updatedWikiLinkNoteIds: string[] = []
+    const shouldPropagateRename =
+      !existing.is_deleted &&
+      patch.title !== undefined &&
+      existing.title.trim().toLowerCase() !== title.trim().toLowerCase()
+    const ftsReadyForRename = shouldPropagateRename ? this.isFtsIndexReady() : false
 
     const writeTx = this.db.transaction(() => {
       this.prep(
@@ -2506,8 +2516,14 @@ flowchart LR
         this.syncNoteAttachmentRefs(id, contentMd, now)
       }
 
-      if (!existing.is_deleted && patch.title !== undefined) {
-        updatedWikiLinkNoteIds = this.propagateWikiLinkRenameInTx(id, existing.title, title, now)
+      if (shouldPropagateRename) {
+        updatedWikiLinkNoteIds = this.propagateWikiLinkRenameInTx(
+          id,
+          existing.title,
+          title,
+          now,
+          ftsReadyForRename
+        )
       }
 
       if (contentChanged || lockChanged || kindChanged) {
@@ -2593,6 +2609,7 @@ flowchart LR
       contentHash,
       revision: nextRevision
     }
+    this.lastUpdatedWikiLinkNoteIds = updatedWikiLinkNoteIds
     if (baseRevision !== undefined) {
       return updatedWikiLinkNoteIds.length > 0
         ? { status: 'ok', note: updated, updatedWikiLinkNoteIds }
@@ -2771,7 +2788,10 @@ flowchart LR
     if (typeof baseRevision === 'number') {
       return this.updateNote(id, patch, baseRevision)
     }
-    return { status: 'ok', note: this.updateNote(id, patch) }
+    const note = this.updateNote(id, patch)
+    return this.lastUpdatedWikiLinkNoteIds.length > 0
+      ? { status: 'ok', note, updatedWikiLinkNoteIds: [...this.lastUpdatedWikiLinkNoteIds] }
+      : { status: 'ok', note }
   }
 
   public getConflictPair(copyId: string): ConflictPair | null {
@@ -2857,7 +2877,7 @@ flowchart LR
 
     // Fast path: use FTS5 trigram index to narrow candidate IDs instead of full-scanning every content_md blob
     let candidateIds: string[] | null = null
-    if (wikiPrefix.length >= 3) {
+    if (wikiPrefix.length >= 3 && this.isFtsIndexReady()) {
       try {
         const escaped = `"${wikiPrefix.replace(/"/g, '""')}"`
         const ftsRows = this.prepSearch(
@@ -2881,7 +2901,8 @@ flowchart LR
       rawRows = this.db
         .prepare(
           `SELECT ${NOTE_SUMMARY_COLUMNS}, n.content_md FROM notes n
-           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id IN (${ph}) AND n.content_md LIKE ? ESCAPE '\\'
+           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND COALESCE(n.note_kind, 'standard') = 'standard'
+             AND n.id IN (${ph}) AND n.content_md LIKE ? ESCAPE '\\'
            ORDER BY n.updated_at DESC LIMIT 100`
         )
         .all(...candidateIds, pattern) as Array<NoteSummaryRow & { content_md: string }>
@@ -2889,7 +2910,8 @@ flowchart LR
       rawRows = this.db
         .prepare(
           `SELECT ${NOTE_SUMMARY_COLUMNS}, n.content_md FROM notes n
-           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id != ? AND n.content_md LIKE ? ESCAPE '\\'
+           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND COALESCE(n.note_kind, 'standard') = 'standard'
+             AND n.id != ? AND n.content_md LIKE ? ESCAPE '\\'
            ORDER BY n.updated_at DESC LIMIT 100`
         )
         .all(noteId, pattern) as Array<NoteSummaryRow & { content_md: string }>
@@ -3027,7 +3049,8 @@ flowchart LR
     renamedNoteId: string,
     oldTitle: string,
     newTitle: string,
-    now: number
+    now: number,
+    ftsReady = false
   ): string[] {
     const cleanOld = oldTitle.trim()
     const cleanNew = newTitle.trim()
@@ -3051,7 +3074,7 @@ flowchart LR
 
     // Narrow candidates via FTS5 trigram index when title has >= 3 chars (avoids full content_md scan!)
     let candidateIds: string[] | null = null
-    if (Array.from(cleanOld).length >= 3) {
+    if (ftsReady && Array.from(cleanOld).length >= 3) {
       try {
         const ftsToken = `"${cleanOld.replace(/"/g, '""')}"`
         const ftsRows = this.searchDb
@@ -3082,7 +3105,8 @@ flowchart LR
       candidates = this.db
         .prepare(
           `SELECT id, title, content_md, revision FROM notes
-           WHERE is_deleted = 0 AND id IN (${ph}) AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
+           WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard'
+             AND id IN (${ph}) AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
         )
         .all(...candidateIds, pattern) as Array<{
         id: string
@@ -3094,7 +3118,8 @@ flowchart LR
       candidates = this.db
         .prepare(
           `SELECT id, title, content_md, revision FROM notes
-           WHERE is_deleted = 0 AND id != ? AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
+           WHERE is_deleted = 0 AND is_locked = 0 AND COALESCE(note_kind, 'standard') = 'standard'
+             AND id != ? AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
         )
         .all(renamedNoteId, pattern) as Array<{
         id: string
@@ -3248,6 +3273,14 @@ flowchart LR
     if (!trimmed) throw new Error('标签名不能为空')
     const now = Date.now()
     const affectedIds = this.db.transaction(() => {
+      const existing = this.db
+        .prepare(`SELECT id FROM tags WHERE id = ? AND is_deleted = 0`)
+        .get(tagId) as { id: string } | undefined
+      if (!existing) throw new Error('标签不存在')
+      const dup = this.db
+        .prepare(`SELECT id FROM tags WHERE is_deleted = 0 AND id != ? AND LOWER(name) = LOWER(?) LIMIT 1`)
+        .get(tagId, trimmed) as { id: string } | undefined
+      if (dup) throw new Error('已存在同名标签')
       const affected = this.db
         .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
         .all(tagId) as Array<{ note_id: string }>
@@ -3270,7 +3303,8 @@ flowchart LR
     if (affectedIds.length > 0) {
       this.syncPendingFtsAfterCommit(affectedIds.map((noteId) => ({ noteId, updatedAt: now })))
     }
-    const row = this.db.prepare(`SELECT * FROM tags WHERE id = ?`).get(tagId) as TagRow
+    const row = this.db.prepare(`SELECT * FROM tags WHERE id = ?`).get(tagId) as TagRow | undefined
+    if (!row) throw new Error('标签不存在')
     return {
       id: row.id,
       name: row.name,

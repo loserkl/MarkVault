@@ -203,31 +203,28 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
     }
   }, [open, tab, loadStorageData, loadInsightsData, loadExtensionsData])
 
-  // Folder & tag distributions computed from active in-memory summaries (0 extra SQL)
+  // Folder & tag distributions computed from vault-wide folder counts + vaultStats (never skewed by Trash/Favorites/search sidebar filters!)
   const folderDistribution = useMemo(() => {
-    const activeNotes = notes.filter((n) => !n.isDeleted)
-    const countMap = new Map<string | null, number>()
-    for (const n of activeNotes) {
-      const key = n.folderId ?? null
-      countMap.set(key, (countMap.get(key) ?? 0) + 1)
-    }
-    const nameMap = new Map<string, string>()
-    for (const f of folders) nameMap.set(f.id, f.name)
-
     const items: Array<{ id: string | null; name: string; count: number }> = []
-    for (const [fid, count] of countMap.entries()) {
-      items.push({
-        id: fid,
-        name: fid ? nameMap.get(fid) ?? '未命名目录' : '根目录 / 未分类',
-        count
-      })
+    let folderTotal = 0
+    for (const f of folders) {
+      const count = f.noteCount ?? 0
+      if (count > 0) {
+        folderTotal += count
+        items.push({ id: f.id, name: f.name || '未命名目录', count })
+      }
+    }
+    const vaultTotal = vaultStats?.noteCount ?? Math.max(folderTotal, notes.filter((n) => !n.isDeleted).length)
+    const rootCount = Math.max(0, vaultTotal - folderTotal)
+    if (rootCount > 0) {
+      items.push({ id: null, name: '根目录 / 未分类', count: rootCount })
     }
     items.sort((a, b) => b.count - a.count)
     return {
-      total: Math.max(1, activeNotes.length),
+      total: Math.max(1, vaultTotal),
       items: items.slice(0, 8)
     }
-  }, [folders, notes])
+  }, [folders, vaultStats?.noteCount, notes])
 
   const tagDistribution = useMemo(() => {
     const sorted = tags

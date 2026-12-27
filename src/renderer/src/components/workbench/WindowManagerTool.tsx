@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LayoutGrid, Undo2, Monitor, Trash2, ArrowLeft, ArrowRight } from 'lucide-react'
 import {
   layoutLabels,
@@ -62,6 +62,21 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
       window.removeEventListener('focus', refresh)
     }
   }, [])
+  const shortcutsPausedRef = useRef(false)
+  useEffect(() => {
+    return () => {
+      if (shortcutsPausedRef.current) {
+        shortcutsPausedRef.current = false
+        void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+      }
+    }
+  }, [])
+  useEffect(() => {
+    if (tab !== 2 && shortcutsPausedRef.current) {
+      shortcutsPausedRef.current = false
+      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+    }
+  }, [tab])
   useEffect(() => record(s?.bindings[key] ?? ''), [key, s])
   async function run(action: LayoutAction) {
     wait(true)
@@ -296,8 +311,14 @@ export default function WindowManagerTool(tool: WorkbenchToolProps) {
                   className="flex-1"
                   placeholder="按下组合键或输入 Control+Alt+Left"
                   value={binding}
-                  onFocus={() => void window.api.setGlobalShortcutsPaused(true)}
-                  onBlur={() => void window.api.setGlobalShortcutsPaused(false)}
+                  onFocus={() => {
+                    shortcutsPausedRef.current = true
+                    void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
+                  }}
+                  onBlur={() => {
+                    shortcutsPausedRef.current = false
+                    void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+                  }}
                   onChange={(e) => record(e.target.value)}
                   onMouseDown={(e) => {
                     const accel = mouseEventToAccelerator(e.nativeEvent)

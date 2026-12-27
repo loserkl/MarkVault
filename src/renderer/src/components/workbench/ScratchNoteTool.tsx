@@ -214,21 +214,22 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
             dirtyPadIdsRef.current.delete(padId)
             dirtyPadIdsRef.current.add(created.id)
           }
-          setPads((prev) =>
-            prev.map((p) =>
-              p.id === padId
-                ? {
-                    ...p,
-                    id: created.id,
-                    noteId: created.id,
-                    title: typedDuringCreate ? p.title : created.title,
-                    updatedAt: typedDuringCreate ? p.updatedAt : created.updatedAt,
-                    loaded: true
-                  }
-                : p
-            )
-          )
+          const remapPad = (p: ScratchPadItem): ScratchPadItem =>
+            p.id === padId
+              ? {
+                  ...p,
+                  id: created.id,
+                  noteId: created.id,
+                  title: typedDuringCreate ? p.title : created.title,
+                  updatedAt: typedDuringCreate ? p.updatedAt : created.updatedAt,
+                  loaded: true
+                }
+              : p
+          // Update refs synchronously so pass 2 of flushPendingSaves finds created.id immediately
+          padsRef.current = padsRef.current.map(remapPad)
+          setPads((prev) => prev.map(remapPad))
           if (activeIdRef.current === padId) {
+            activeIdRef.current = created.id
             setActiveId(created.id)
           }
           setSavedAt(created.updatedAt || Date.now())
@@ -477,9 +478,7 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
   }
 
   const deletePad = async (pad: ScratchPadItem) => {
-    if (saveTimerRef.current !== null && dirtyPadIdsRef.current.has(pad.id)) {
-      dirtyPadIdsRef.current.delete(pad.id)
-    }
+    dirtyPadIdsRef.current.delete(pad.id)
     if (pad.noteId) {
       try {
         await window.api.deleteNote(pad.noteId)
@@ -489,16 +488,30 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
         return
       }
     }
-    const nextList = padsRef.current.filter((p) => p.id !== pad.id)
-    if (nextList.length === 0) {
-      const empty = createEmptyDraftPad()
-      setPads([empty])
-      setActiveId(empty.id)
-      return
-    }
+    const filtered = padsRef.current.filter((p) => p.id !== pad.id)
+    const nextList = filtered.length === 0 ? [createEmptyDraftPad()] : filtered
+    padsRef.current = nextList
     setPads(nextList)
-    if (activeIdRef.current === pad.id) {
+    if (activeIdRef.current === pad.id || filtered.length === 0) {
+      activeIdRef.current = nextList[0].id
       setActiveId(nextList[0].id)
+    }
+    if (!vaultPathRef.current) {
+      try {
+        localStorage.setItem(
+          LEGACY_STORAGE_KEY,
+          JSON.stringify(
+            nextList.slice(0, 30).map((p) => ({
+              id: p.id,
+              title: p.title,
+              content: p.content,
+              updatedAt: p.updatedAt
+            }))
+          )
+        )
+      } catch {
+        // ignore quota error
+      }
     }
   }
 

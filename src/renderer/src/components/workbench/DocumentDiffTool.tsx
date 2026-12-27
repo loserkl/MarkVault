@@ -417,7 +417,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     const CONTEXT = 3
     const keep = new Uint8Array(pairedRows.length)
     pairedRows.forEach((row, i) => {
-      if (row.kind !== 'same' || (q && matchesSearch(row))) {
+      if (q ? matchesSearch(row) : row.kind !== 'same') {
         const from = Math.max(0, i - CONTEXT)
         const to = Math.min(pairedRows.length - 1, i + CONTEXT)
         for (let j = from; j <= to; j++) keep[j] = 1

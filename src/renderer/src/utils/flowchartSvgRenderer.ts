@@ -853,8 +853,10 @@ export function renderFlowchartCanvasSvg(
   const arrowId = `${safeScope}-arrow`
 
   const subgraphs = graph.subgraphs ?? []
-  const missingAnyNodePos = graph.nodes.some((n) => !graph.positions?.[n.id])
-  const autoLayout = missingAnyNodePos ? computeAutoFlowLayout(graph) : null
+  const missingAnyPos =
+    graph.nodes.some((n) => !graph.positions?.[n.id]) ||
+    subgraphs.some((sg) => !graph.positions?.[sg.id]?.w)
+  const autoLayout = missingAnyPos ? computeAutoFlowLayout(graph) : null
 
   const resolvedPosRecord: Record<string, FlowNodePosition> = {}
   const nodeRectMap = new Map<string, RectBox>()
@@ -928,14 +930,29 @@ export function renderFlowchartCanvasSvg(
   const edgeParts: string[] = []
   const pillParts: string[] = []
 
-  for (const edge of graph.edges) {
+  // Detect parallel / bidirectional edge pairs so opposite edges never overlap labels identically
+  const pairGroups = new Map<string, number[]>()
+  graph.edges.forEach((edge, idx) => {
+    if (edge.from === edge.to) return
+    const key = edge.from < edge.to ? `${edge.from}\0${edge.to}` : `${edge.to}\0${edge.from}`
+    const arr = pairGroups.get(key)
+    if (arr) arr.push(idx)
+    else pairGroups.set(key, [idx])
+  })
+
+  for (let edgeIdx = 0; edgeIdx < graph.edges.length; edgeIdx++) {
+    const edge = graph.edges[edgeIdx]
     const fromRect = endpointRectMap.get(edge.from)
     const toRect = endpointRectMap.get(edge.to)
     if (!fromRect || !toRect) continue
 
     const isSelfLoop = edge.from === edge.to
+    const pairKey = edge.from < edge.to ? `${edge.from}\0${edge.to}` : `${edge.to}\0${edge.from}`
+    const siblings = !isSelfLoop ? pairGroups.get(pairKey) ?? [edgeIdx] : [edgeIdx]
+    const pairRank = siblings.indexOf(edgeIdx)
+    const pairCount = siblings.length
     const handles = resolveSmartHandles(fromRect, toRect, graph.direction)
-    const geom = computeEdgeGeometry(
+    let geom = computeEdgeGeometry(
       fromRect,
       toRect,
       handles.sourceHandle,
@@ -943,6 +960,16 @@ export function renderFlowchartCanvasSvg(
       curveMode,
       isSelfLoop
     )
+    if (pairCount > 1 && pairRank >= 0) {
+      const shift = (pairRank - (pairCount - 1) / 2) * 26
+      const horizontal =
+        handles.sourceHandle === 'left' || handles.sourceHandle === 'right'
+      geom = {
+        ...geom,
+        labelX: horizontal ? geom.labelX : geom.labelX + shift,
+        labelY: horizontal ? geom.labelY + shift : geom.labelY
+      }
+    }
     for (const bp of geom.boundsPts) includePoint(bp, 12)
 
     const edgeStyle = getFlowEdgeStyle(edge)

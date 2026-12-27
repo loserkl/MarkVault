@@ -1868,44 +1868,45 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       isNearBottomRef.current = true
 
       if (options?.replaceAssistantMsgId) {
-        // In-place variant regeneration: preserve prior answers for < 1 / N > navigation
-        setMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== options.replaceAssistantMsgId) return m
-            const priorList: AssistantMessageVariant[] =
-              m.variants && m.variants.length > 0
-                ? [...m.variants]
-                : m.content.trim() && !m.error
-                  ? [buildVariantFromMessage(m)]
-                  : []
-            const newPlaceholder: AssistantMessageVariant = {
-              content: '',
-              reasoning: '',
-              model: effectiveModelName || undefined,
-              createdAt: now
-            }
-            const nextVariants = [...priorList, newPlaceholder]
-            return {
-              ...m,
-              content: '',
-              reasoning: '',
-              streaming: true,
-              error: false,
-              elapsedMs: undefined,
-              thinkingMs: undefined,
-              usage: undefined,
-              model: effectiveModelName || undefined,
-              applied: false,
-              replaceConflict: null,
-              usedMaterial,
-              citedNotes,
-              citations: retrievedCitations.length > 0 ? retrievedCitations : undefined,
-              variants: nextVariants,
-              activeVariantIdx: nextVariants.length - 1,
-              createdAt: now
-            }
-          })
-        )
+        // In-place variant regeneration: update messagesRef.current synchronously so fast SSE deltas/errors
+        // never read stale prior text and overwrite the new variant branch.
+        const nextMessages = messagesRef.current.map((m) => {
+          if (m.id !== options.replaceAssistantMsgId) return m
+          const priorList: AssistantMessageVariant[] =
+            m.variants && m.variants.length > 0
+              ? [...m.variants]
+              : m.content.trim() && !m.error
+                ? [buildVariantFromMessage(m)]
+                : []
+          const newPlaceholder: AssistantMessageVariant = {
+            content: '',
+            reasoning: '',
+            model: effectiveModelName || undefined,
+            createdAt: now
+          }
+          const nextVariants = [...priorList, newPlaceholder]
+          return {
+            ...m,
+            content: '',
+            reasoning: '',
+            streaming: true,
+            error: false,
+            elapsedMs: undefined,
+            thinkingMs: undefined,
+            usage: undefined,
+            model: effectiveModelName || undefined,
+            applied: false,
+            replaceConflict: null,
+            usedMaterial,
+            citedNotes,
+            citations: retrievedCitations.length > 0 ? retrievedCitations : undefined,
+            variants: nextVariants,
+            activeVariantIdx: nextVariants.length - 1,
+            createdAt: now
+          }
+        })
+        messagesRef.current = nextMessages
+        setMessages(nextMessages)
       } else {
         const nextMessages: UiMessage[] = [
           ...baseMessages,
@@ -2416,8 +2417,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         await window.api.deleteAiConversation(id)
         const wasActive = id === activeConversationId
         if (wasActive) {
+          if (activeReqIdRef.current) {
+            const staleReq = activeReqIdRef.current
+            activeReqIdRef.current = null
+            setStreamingReqId(null)
+            void window.api.abortAiChat?.(staleReq).catch(() => undefined)
+          }
+          clearBufferedDeltaRef.current()
           activeConversationIdRef.current = null
           writeLastActiveConvId(null)
+          messagesRef.current = []
           setMessages([])
           setActiveConversationId(null)
           setConversationTitle('')
@@ -2494,8 +2503,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     try {
       await window.api.clearAiConversations?.(targetNoteId)
       if (!targetNoteId || conversations.some((c) => c.id === activeConversationId)) {
+        if (activeReqIdRef.current) {
+          const staleReq = activeReqIdRef.current
+          activeReqIdRef.current = null
+          setStreamingReqId(null)
+          void window.api.abortAiChat?.(staleReq).catch(() => undefined)
+        }
+        clearBufferedDeltaRef.current()
         activeConversationIdRef.current = null
         writeLastActiveConvId(null)
+        messagesRef.current = []
         setMessages([])
         setActiveConversationId(null)
         setConversationTitle('')
@@ -2809,9 +2826,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           createdAt: now + 1
         }
       ]
+      const imgReqId = `img-${now}`
+      const convSnapshot = activeConversationIdRef.current
+      activeReqIdRef.current = imgReqId
       messagesRef.current = placeholder
       setMessages(placeholder)
-      setStreamingReqId(`img-${now}`)
+      setStreamingReqId(imgReqId)
       setInput('')
 
       const res = await aiClient.generateImage({
@@ -2823,6 +2843,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         surface: 'panel'
       })
 
+      if (activeReqIdRef.current !== imgReqId || activeConversationIdRef.current !== convSnapshot) {
+        return
+      }
+      activeReqIdRef.current = null
       setStreamingReqId(null)
       const finished = messagesRef.current.map((m) => {
         if (m.id !== assistantMsgId) return m

@@ -305,8 +305,15 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     if (!isWindowVisible) {
-      // Cancel/ignore any in-flight full-image IPC result once window hides
+      // Cancel/ignore any in-flight full-image IPC result and AI stream once window hides
       fullImageFetchSeqRef.current += 1
+      aiClipAbortRef.current?.()
+      aiClipAbortRef.current = null
+      setAiClipBusy(null)
+    }
+    return () => {
+      aiClipAbortRef.current?.()
+      aiClipAbortRef.current = null
     }
   }, [isWindowVisible])
 
@@ -970,9 +977,12 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         if (target?.closest('button, a, select')) return
         e.preventDefault()
         if (e.shiftKey && selected.kind === 'text' && tool.hasActiveNote) {
-          tool.onInsertToNote(draft || selected.value)
+          const effectiveText = selected.id === chosenId && draft !== selected.value ? draft : selected.value
+          tool.onInsertToNote(effectiveText)
         } else {
-          void copyEntry(selected, selected.kind === 'text' ? draft : undefined)
+          const overrideText =
+            selected.kind === 'text' && selected.id === chosenId && draft !== selected.value ? draft : undefined
+          void copyEntry(selected, overrideText)
         }
       }
     }

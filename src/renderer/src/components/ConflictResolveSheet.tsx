@@ -26,13 +26,20 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
   const [resolving, setResolving] = useState(false)
 
   useEffect(() => {
-    if (!open || !copyId) return
+    if (!open || !copyId) {
+      setPair(null)
+      return
+    }
     let active = true
+    setPair(null)
     setLoading(true)
     void window.api
       .getConflictPair(copyId)
       .then((res) => {
         if (active) setPair(res)
+      })
+      .catch(() => {
+        if (active) setPair(null)
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -73,6 +80,8 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
       const nextNote = await window.api.resolveConflictPair(copyId, resolution)
       await onResolved(nextNote, resolution)
       onClose()
+    } catch {
+      // Keep sheet open so user can retry if resolution failed
     } finally {
       setResolving(false)
     }

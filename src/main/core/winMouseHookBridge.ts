@@ -38,6 +38,8 @@ export class WinMouseHookBridge {
   private lastMouseBindings: MacEventTapBinding[] = []
   private paused = false
   private stopped = false
+  private crashLoopHalted = false
+  private recentCrashTimestamps: number[] = []
   private status: MacEventTapStatus
 
   constructor(
@@ -82,7 +84,7 @@ export class WinMouseHookBridge {
   }
 
   private ensureRunning(): boolean {
-    if (this.stopped || process.platform !== 'win32') return false
+    if (this.stopped || this.crashLoopHalted || process.platform !== 'win32') return false
     if (!this.deps.scriptPath || !fs.existsSync(this.deps.scriptPath)) {
       this.updateStatus({ available: false, active: false, count: 0 })
       return false
@@ -104,6 +106,7 @@ export class WinMouseHookBridge {
       )
       this.proc = child
       this.stdoutBuffer = ''
+      let childEmittedReady = false
       child.stdin.on('error', () => undefined)
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => {
@@ -120,6 +123,9 @@ export class WinMouseHookBridge {
                 this.deps.onTriggered(msg.id as GlobalShortcutId)
               } else if (msg.type === 'ready' || msg.type === 'status') {
                 const active = Boolean(msg.active)
+                if (msg.type === 'ready' && active) {
+                  childEmittedReady = true
+                }
                 this.updateStatus({
                   ...(msg.type === 'ready' && !active ? { available: false } : {}),
                   active,
@@ -138,15 +144,26 @@ export class WinMouseHookBridge {
           idx = this.stdoutBuffer.indexOf('\n')
         }
       })
-      const onExit = () => {
+      const onExit = (code?: number | null) => {
         if (this.proc !== child) return
         this.proc = null
-        this.updateStatus({ active: false, count: 0 })
+        const now = Date.now()
+        this.recentCrashTimestamps = this.recentCrashTimestamps.filter((t) => now - t < 15_000)
+        this.recentCrashTimestamps.push(now)
+        const failedBeforeReady = !childEmittedReady && (code !== 0 || code === null || code === undefined)
+        const crashedTooOften = this.recentCrashTimestamps.length >= 3
+        if (failedBeforeReady || crashedTooOften) {
+          this.crashLoopHalted = true
+          this.updateStatus({ available: false, active: false, count: 0 })
+        } else {
+          this.updateStatus({ active: false, count: 0 })
+        }
       }
-      child.on('exit', onExit)
-      child.on('error', onExit)
+      child.on('exit', (code) => onExit(code))
+      child.on('error', () => onExit(1))
       return true
     } catch {
+      this.crashLoopHalted = true
       this.updateStatus({ available: false, active: false, count: 0 })
       return false
     }
@@ -179,7 +196,7 @@ export class WinMouseHookBridge {
     if (this.proc) this.writeCommand({ cmd: 'status' })
   }
 
-  suspend(): void {
+  suspend(immediateKill = false): void {
     const child = this.proc
     this.proc = null
     if (child) {
@@ -188,11 +205,24 @@ export class WinMouseHookBridge {
       } catch {
         // ignore
       }
-      setTimeout(() => {
-        if (child.exitCode === null) {
-          try { child.kill() } catch { /* ignore */ }
+      try {
+        child.stdin.end()
+      } catch {
+        // ignore
+      }
+      if (immediateKill) {
+        try {
+          child.kill()
+        } catch {
+          // ignore
         }
-      }, 200).unref()
+      } else {
+        setTimeout(() => {
+          if (child.exitCode === null) {
+            try { child.kill() } catch { /* ignore */ }
+          }
+        }, 200).unref()
+      }
     }
     this.updateStatus({ active: false, paused: this.paused, count: 0 })
   }
@@ -200,6 +230,6 @@ export class WinMouseHookBridge {
   stop(): void {
     this.stopped = true
     this.lastMouseBindings = []
-    this.suspend()
+    this.suspend(true)
   }
 }

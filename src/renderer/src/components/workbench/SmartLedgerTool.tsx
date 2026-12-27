@@ -243,7 +243,10 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
   useEffect(() => {
     if (!undo || !visible) return
     const key = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !text && !editing) {
+      if (e.shiftKey || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      if (!text && !editing) {
         e.preventDefault()
         void apply(undo)
       }
@@ -474,6 +477,8 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
                     }
                   ])
                   tell('AI 已解析为待确认草稿，核对后点击「记一笔」保存')
+                } catch (err) {
+                  fail(err)
                 } finally {
                   setAiParsing(false)
                 }
@@ -625,25 +630,30 @@ export default function SmartLedgerTool(tool: WorkbenchToolProps) {
                     <EditRow row={editing} meta={meta} update={edit} />
                     <Button onClick={() => edit(undefined)}>取消</Button>
                     <Button
-                      onClick={() =>
-                        apply(
+                      disabled={busy || !(editing.amountCents > 0 && Boolean(editing.date))}
+                      onClick={() => {
+                        const cleanedEditing = {
+                          ...editing,
+                          tags: editing.tags.map((t) => t.trim()).filter(Boolean)
+                        }
+                        void apply(
                           {
                             remove: [r],
-                            upsert: [editing],
+                            upsert: [cleanedEditing],
                             meta:
-                              editing.category !== r.category && editing.memo
+                              cleanedEditing.category !== r.category && cleanedEditing.memo
                                 ? {
                                     ...meta,
                                     learnedCategoryMap: {
                                       ...meta.learnedCategoryMap,
-                                      [editing.memo]: editing.category
+                                      [cleanedEditing.memo]: cleanedEditing.category
                                     }
                                   }
                                 : meta
                           },
-                          { upsert: [r], remove: [editing], meta }
+                          { upsert: [r], remove: [cleanedEditing], meta }
                         )
-                      }
+                      }}
                     >
                       保存
                     </Button>

@@ -59,14 +59,17 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
 
   const rebuiltUrl = useMemo(() => buildUrlFromParts(parts), [parts])
   const paramsJson = useMemo(() => {
-    const obj: Record<string, string | string[]> = {}
+    const obj: Record<string, string | string[]> = Object.create(null)
     for (const p of parts.params) {
       const k = p.key.trim()
       if (!p.enabled || !k) continue
-      const existing = obj[k]
-      if (existing === undefined) obj[k] = p.value
-      else if (Array.isArray(existing)) existing.push(p.value)
-      else obj[k] = [existing, p.value]
+      if (Object.hasOwn(obj, k)) {
+        const existing = obj[k]
+        if (Array.isArray(existing)) existing.push(p.value)
+        else obj[k] = [existing, p.value]
+      } else {
+        obj[k] = p.value
+      }
     }
     return JSON.stringify(obj, null, 2)
   }, [parts.params])

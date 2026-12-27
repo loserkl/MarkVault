@@ -308,7 +308,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     sectionTitle: '接口与密钥',
     label: 'API 地址、API Key、模型拉取与测试连接',
     aliases: ['api', 'key', '密钥', '接口', 'base url', '拉取模型', '测试连接'],
-    controlSelector: 'input[placeholder*="粘贴接口地址"]'
+    controlSelector: 'input[placeholder*="粘贴地址"]'
   },
   {
     id: 'ai-style',
@@ -317,7 +317,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     sectionTitle: '写作风格与人格',
     label: '创造力温度与系统提示词',
     aliases: ['温度', 'temperature', '提示词', 'system prompt', '人格'],
-    controlSelector: 'textarea[placeholder*="写作助手"]'
+    controlSelector: 'textarea[placeholder*="回答风格"]'
   },
 
   // 维护
@@ -346,7 +346,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     sectionTitle: '内存管理',
     label: '内存策略、实时占用、结束后台插件进程与缓存清理',
     aliases: ['内存', '缓存', '回收', '节能', '平衡', '性能', '占用', '后台', '插件进程', '进程', '结束', '关闭', '在线 Web', '保活', '释放'],
-    controlSelector: '[aria-label="内存策略"] button'
+    controlSelector: 'button[aria-label="内存策略"]'
   },
   {
     id: 'tools-import',

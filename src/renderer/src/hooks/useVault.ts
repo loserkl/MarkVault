@@ -283,8 +283,15 @@ export function useVault(vaultPath: string | null) {
     if (!vaultPath) {
       listSeqRef.current++
       metaSeqRef.current++
+      if (filterDebounceTimerRef.current !== null) {
+        window.clearTimeout(filterDebounceTimerRef.current)
+        filterDebounceTimerRef.current = null
+      }
       loadedScopeKeyRef.current = ''
       setLoadedScope({ key: '', selection: { type: 'tree' }, filter: '' })
+      setFilterText('')
+      setDebouncedFilter('')
+      setSelection({ type: 'tree' })
       setNotesLoading(true)
       setFolders([])
       setTags([])

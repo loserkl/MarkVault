@@ -184,16 +184,37 @@ function createEditorMarkdownParser(): MarkdownIt {
     if (!/^<details(\s+open)?>/i.test(firstLine)) return false
     if (silent) return true
 
-    let closeLine = startLine + 1
-    let foundClose = false
-    while (closeLine < endLine) {
-      const p = state.bMarks[closeLine] + state.tShift[closeLine]
-      const m = state.eMarks[closeLine]
-      if (/^<\/details>\s*$/i.test(state.src.slice(p, m).trim())) {
-        foundClose = true
-        break
+    // Handle valid single-line `<details><summary>...</summary>...</details>` as well as multi-line
+    // while skipping `</details>` occurrences inside fenced code blocks.
+    const singleLineMatch = /^<details(?:\s+open)?>([\s\S]*)<\/details>\s*$/i.exec(firstLine)
+    let closeLine = startLine
+    let foundClose = Boolean(singleLineMatch)
+    if (!foundClose) {
+      closeLine = startLine + 1
+      let activeFenceChar = ''
+      let activeFenceLen = 0
+      while (closeLine < endLine) {
+        const p = state.bMarks[closeLine] + state.tShift[closeLine]
+        const m = state.eMarks[closeLine]
+        const lineText = state.src.slice(p, m).trim()
+        if (!activeFenceChar) {
+          const openFence = /^(`{3,}|~{3,})/.exec(lineText)
+          if (openFence && !(openFence[1][0] === '`' && lineText.slice(openFence[0].length).includes('`'))) {
+            activeFenceChar = openFence[1][0]
+            activeFenceLen = openFence[1].length
+            closeLine++
+            continue
+          }
+          if (/^<\/details>\s*$/i.test(lineText)) {
+            foundClose = true
+            break
+          }
+        } else if (new RegExp(`^${activeFenceChar}{${activeFenceLen},}\\s*$`).test(lineText)) {
+          activeFenceChar = ''
+          activeFenceLen = 0
+        }
+        closeLine++
       }
-      closeLine++
     }
     if (!foundClose) return false
 
@@ -201,11 +222,11 @@ function createEditorMarkdownParser(): MarkdownIt {
     let summary = '点击展开详情'
     let summaryCaptured = false
 
-    const restOnFirst = firstLine.replace(/^<details(?:\s+open)?>/i, '').trim()
+    const restOnFirst = (singleLineMatch ? singleLineMatch[1] : firstLine.replace(/^<details(?:\s+open)?>/i, '')).trim()
     if (restOnFirst) {
       const sm = /^<summary>([\s\S]*?)<\/summary>(.*)$/i.exec(restOnFirst)
       if (sm) {
-        summary = sm[1].trim() || summary
+        summary = sm[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim() || summary
         summaryCaptured = true
         if (sm[2].trim()) innerLines.push(sm[2].trim())
       } else {
@@ -544,6 +565,12 @@ function wrapInlineCode(text: string): string {
   return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
 }
 
+function wrapFlanking(text: string, marker: string): string {
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)
+  if (!m || !m[2]) return text
+  return `${m[1]}${marker}${m[2]}${marker}${m[3]}`
+}
+
 function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
   if (!text) return ''
 
@@ -556,16 +583,16 @@ function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
   for (const mark of orderedMarks) {
     switch (mark.type.name) {
       case 'bold':
-        out = `**${out}**`
+        out = wrapFlanking(out, '**')
         break
       case 'italic':
-        out = `*${out}*`
+        out = wrapFlanking(out, '*')
         break
       case 'strike':
-        out = `~~${out}~~`
+        out = wrapFlanking(out, '~~')
         break
       case 'highlight':
-        out = `==${out}==`
+        out = wrapFlanking(out, '==')
         break
       case 'underline':
         out = `<u>${out}</u>`
@@ -823,6 +850,9 @@ function serializeBlock(node: PMNode): string {
     }
     case 'detailsBlock': {
       const summary = String(node.attrs.summary || '点击展开详情')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
       const innerParts: string[] = []
       node.forEach((child) => innerParts.push(serializeBlock(child)))
       const body = innerParts.join('\n\n').trim()

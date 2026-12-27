@@ -731,7 +731,7 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       if (target?.source === 'note' && target.noteId) {
         try {
           const note = await window.api?.getNote?.(target.noteId)
-          if (note && !note.isLocked && !note.isDeleted && note.contentMd) {
+          if (note && !note.isLocked && !note.isDeleted && note.noteKind !== 'secret' && note.contentMd) {
             systemParts.push(
               `当前对话关联笔记《${note.title || '无标题笔记'}》，请结合其内容回答用户后续提问：\n\n${note.contentMd.slice(0, 12000)}`
             )
@@ -764,11 +764,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
       if (attachedImg) {
         try {
           const prepared = await aiClient.prepareVisionImagePart(attachedImg.dataUrl)
+          if (cancelled) return
           messages.push({
             role: 'user',
             content: [{ type: 'text', text }, prepared.part]
           })
         } catch (err) {
+          if (cancelled) return
           stopChatRef.current = null
           setChatStreaming(false)
           setSelectedTurns(existingTurns)
@@ -922,6 +924,13 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         model: resolvedModel,
         createdAt: now + 1
       }
+      const version = selectionVersionRef.current
+      let cancelled = false
+      stopChatRef.current = () => {
+        cancelled = true
+        stopChatRef.current = null
+        setChatStreaming(false)
+      }
       setSelectedTurns([...existingTurns, userTurn, assistantTurn])
       setChatStreaming(true)
       snapToBottom()
@@ -935,6 +944,10 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
         surface: 'hub'
       })
 
+      if (cancelled || version !== selectionVersionRef.current) {
+        return
+      }
+      stopChatRef.current = null
       setChatStreaming(false)
       if (res.ok && res.markdown) {
         const finalAssistant: AiPluginTurn = {
@@ -1762,10 +1775,17 @@ export const AiHubPage: React.FC<AiHubPageProps> = React.memo(({
                             }
                             onClick={() => {
                               setIndexBusy(true)
-                              void window.api
-                                ?.startAiIndex?.({ rebuild: false })
-                                .then(setIndexStatus)
-                                .finally(() => setIndexBusy(false))
+                              const run = async () => {
+                                if (!indexStatus.enabled) {
+                                  const updated = await window.api?.updateAiConfig?.({
+                                    features: { semanticIndex: true }
+                                  })
+                                  if (updated) setAiConfig(updated)
+                                }
+                                const nextStatus = await window.api?.startAiIndex?.({ rebuild: false })
+                                if (nextStatus) setIndexStatus(nextStatus)
+                              }
+                              void run().finally(() => setIndexBusy(false))
                             }}
                           >
                             {indexStatus.enabled ? '增量更新' : '启用索引'}

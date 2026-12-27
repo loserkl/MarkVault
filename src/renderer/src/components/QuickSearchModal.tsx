@@ -276,14 +276,6 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     const result: UnifiedRow[] = []
     const empty = !query.trim()
     const cmdQuery = parsed.text.toLocaleLowerCase()
-    if (!parsed.commandOnly && onAskAi && parsed.text.trim().length >= 2 && (filter === 'all' || filter === 'notes')) {
-      result.push({
-        kind: 'ask-ai',
-        key: 'ask-ai-kb',
-        question: parsed.text.trim(),
-        group: 'AI 知识库'
-      })
-    }
     if (!parsed.commandOnly && (filter === 'all' || filter === 'notes')) {
       if (empty && filter === 'notes') {
         for (const note of allNotes) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
@@ -307,6 +299,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           if (result.length === 12) break
         }
       }
+    }
+    if (!parsed.commandOnly && onAskAi && parsed.text.trim().length >= 2 && filter === 'all') {
+      result.push({
+        kind: 'ask-ai',
+        key: 'ask-ai-kb',
+        question: parsed.text.trim(),
+        group: 'AI 知识库'
+      })
     }
     if ((parsed.commandOnly || filter === 'commands' || filter === 'all') && (!hasFilters || filter === 'commands')) {
       const rank = (command: PaletteCommandItem) => {

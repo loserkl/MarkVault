@@ -15,6 +15,7 @@ export interface PendingAutosavePatch {
   baseRevision: number
   editSeq: number
   isLocked?: boolean
+  isSecret?: boolean
 }
 
 export interface ConflictHandledEvent {
@@ -31,6 +32,7 @@ export interface AutosaveQueueDeps {
     baseRevision: number
   ) => Promise<UpdateNoteResult>
   draftStore?: LocalRecoveryDraftStore
+  getVaultPath?: () => string | null
   persistDiskDraft?: (entry: RecoveryDraftEntry) => Promise<void> | void
   removeDiskDraft?: (noteId?: string) => Promise<void> | void
   onSavingStart?: () => void
@@ -86,8 +88,10 @@ export class AutosaveQueue {
   }
 
   private toDraftEntry(patch: PendingAutosavePatch): RecoveryDraftEntry {
+    const vaultPath = this.deps.getVaultPath?.() ?? undefined
     return {
       noteId: patch.noteId,
+      ...(vaultPath ? { vaultPath } : {}),
       title: patch.title,
       contentMd: patch.contentMd,
       baseRevision: patch.baseRevision,
@@ -128,8 +132,8 @@ export class AutosaveQueue {
     this.clearDraftPersistTimer()
     const entries: RecoveryDraftEntry[] = []
     for (const patch of this.pendingMap.values()) {
-      // Never write plaintext of locked notes into unencrypted local draft storage
-      if (patch.isLocked) continue
+      // Never write plaintext of locked or secret notes into unencrypted local draft storage
+      if (patch.isLocked || patch.isSecret) continue
       const entry = this.toDraftEntry(patch)
       entries.push(entry)
       try {
@@ -157,7 +161,7 @@ export class AutosaveQueue {
   }
 
   public schedule(
-    note: { id: string; revision: number; isLocked?: boolean },
+    note: { id: string; revision: number; isLocked?: boolean; noteKind?: 'standard' | 'secret' },
     nextTitle: string,
     nextContentMd: string
   ): PendingAutosavePatch {
@@ -170,7 +174,8 @@ export class AutosaveQueue {
       contentMd: nextContentMd,
       baseRevision,
       editSeq,
-      isLocked: note.isLocked
+      isLocked: note.isLocked,
+      isSecret: note.noteKind === 'secret'
     }
     this.pendingMap.set(note.id, patch)
     if (!note.isLocked) {

@@ -561,17 +561,23 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   useEffect(() => {
     if (!batchMode) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape' && !editingWebEntry) {
-        event.preventDefault()
-        event.stopPropagation()
-        setBatchMode(false)
-        setSelectedIds([])
-        lastClickedIdRef.current = null
+      if (event.key !== 'Escape') return
+      if (
+        editingWebEntry ||
+        categoryManagerOpen ||
+        document.querySelector('[role="alertdialog"], [data-portal-menu="true"]')
+      ) {
+        return
       }
+      event.preventDefault()
+      event.stopPropagation()
+      setBatchMode(false)
+      setSelectedIds([])
+      lastClickedIdRef.current = null
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [batchMode, editingWebEntry])
+  }, [batchMode, editingWebEntry, categoryManagerOpen])
 
   // Auto-focus primary search input when opening Plugin Center or switching to Market/Installed tab
   useEffect(() => {
@@ -1205,6 +1211,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       pageGuide={PLUGIN_CENTER_GUIDES[tab]}
       onPrimary={() => {
         if (tab === 'create') {
+          if (createMode === 'ai-builder') return
           if (busyId === 'custom-create') return
           if (createMode === 'transform' && !customPreview.ok) return
           void handleInstallCustom(true)
@@ -2509,7 +2516,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   onSelect={() => void openAiBuilderForPlugin(m)}
                 />
               )}
-              {m.kind === 'web-tool' && (
+              {m.kind === 'web-tool' && !m.aiAppGenerated && (
                 <MenuItem
                   icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   label={localHtml ? '编辑本地 HTML 入口' : '编辑网页入口'}

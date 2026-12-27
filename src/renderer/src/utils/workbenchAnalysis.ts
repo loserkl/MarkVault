@@ -706,8 +706,17 @@ export function describeCronExpression(expression: string, dialect: CronDialect)
   }
   const formatDow = (raw: string) => {
     const upper = raw.toUpperCase()
-    if (upper === '1-5' || upper === 'MON-FRI' || (dialect === 'quartz' && upper === '2-6')) return '工作日（周一至周五）'
-    if (upper === '0,6' || upper === 'SAT,SUN' || upper === '6,7') return '周末'
+    if ((dialect === 'unix' && upper === '1-5') || upper === 'MON-FRI' || (dialect === 'quartz' && upper === '2-6')) {
+      return '工作日（周一至周五）'
+    }
+    if (
+      (dialect === 'unix' && (upper === '0,6' || upper === '6,7')) ||
+      (dialect === 'quartz' && (upper === '1,7' || upper === '7,1')) ||
+      upper === 'SAT,SUN' ||
+      upper === 'SUN,SAT'
+    ) {
+      return '周末'
+    }
     return upper
       .split(',')
       .map((seg) =>
@@ -738,7 +747,10 @@ export function describeCronExpression(expression: string, dialect: CronDialect)
       return `每隔 ${hour.slice(2)} 小时的第 ${min.padStart(2, '0')} 分执行`
     }
     if (hour === '*' && min === '*' && sec === '*') return '每秒执行一次'
-    if (hour === '*' && min === '*') return '每分钟执行一次'
+    if (dialect === 'quartz' && hour === '*' && min === '*' && sec.startsWith('*/')) {
+      return `每隔 ${sec.slice(2)} 秒执行一次`
+    }
+    if (hour === '*' && min === '*' && (sec === '0' || sec === '*')) return '每分钟执行一次'
     if (hour === '*' && /^\d+$/.test(min)) return `每小时的第 ${min.padStart(2, '0')} 分执行`
     chunks.push('每天')
   }
@@ -755,18 +767,28 @@ export function describeCronExpression(expression: string, dialect: CronDialect)
 
 function shiftCronWeekday(field: string, direction: 'unixToQuartz' | 'quartzToUnix'): string {
   if (field === '*' || field === '?') return field
+  const mapNum = (n: number) => {
+    if (direction === 'unixToQuartz') {
+      return n === 0 || n === 7 ? 1 : Math.min(7, n + 1)
+    }
+    return Math.max(0, Math.min(6, n - 1))
+  }
   return field
     .split(',')
     .map((segment) => {
       const [rangePart, stepPart] = segment.split('/')
-      const shiftedRange = rangePart.replace(/\b(\d)\b/g, (raw) => {
-        const n = Number(raw)
-        if (direction === 'unixToQuartz') {
-          if (n === 0 || n === 7) return '1'
-          return String(Math.min(7, n + 1))
+      const rangeMatch = /^(\d)-(\d)$/.exec(rangePart)
+      if (rangeMatch) {
+        const s = mapNum(Number(rangeMatch[1]))
+        const e = mapNum(Number(rangeMatch[2]))
+        if (s > e && direction === 'unixToQuartz' && e === 1 && !stepPart) {
+          // Wraparound like Unix 5-7 (Fri-Sun) -> Quartz 1,6-7 (or 6-7 -> 1,7)
+          return s === 7 ? '1,7' : `1,${s}-7`
         }
-        return String(Math.max(0, Math.min(6, n - 1)))
-      })
+        const shiftedRange = `${s}-${e}`
+        return stepPart !== undefined ? `${shiftedRange}/${stepPart}` : shiftedRange
+      }
+      const shiftedRange = rangePart.replace(/\b(\d)\b/g, (raw) => String(mapNum(Number(raw))))
       return stepPart !== undefined ? `${shiftedRange}/${stepPart}` : shiftedRange
     })
     .join(',')

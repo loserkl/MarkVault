@@ -143,6 +143,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
     setStreamFile(null)
     setStreamResult(null)
     setSourceText(handoff.text)
+    parseRawText(handoff.text)
     setSourceOpen(false)
   }, [tool.handoff, tool.onConsumeHandoff])
 
@@ -899,7 +900,14 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                 >
                   <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
-                <IconButton size="xs" label="关闭详情" onClick={() => setSelectedRow(null)}>
+                <IconButton
+                  size="xs"
+                  label="关闭详情"
+                  onClick={() => {
+                    setSelectedRow(null)
+                    setExcerptEventRow(null)
+                  }}
+                >
                   <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               </div>

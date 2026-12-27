@@ -151,7 +151,10 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
     (name) => !profileQuery.trim() || name.toLowerCase().includes(profileQuery.trim().toLowerCase())
   )
 
+  const profileReqSeqRef = useRef(0)
+
   const handleSelectProfile = async (name: string) => {
+    const seq = ++profileReqSeqRef.current
     setSelectedProfile(name)
     setSelectedPw(null)
     setShowSelectedPw(false)
@@ -159,11 +162,13 @@ export default function WifiPasswordTool(tool: WorkbenchToolProps) {
     setLoadingSelectedPw(true)
     try {
       const res = await window.api.getWifiPassword(name, name)
+      if (profileReqSeqRef.current !== seq) return
       setSelectedPw(res)
     } catch {
+      if (profileReqSeqRef.current !== seq) return
       setSelectedPw({ status: 'error' })
     } finally {
-      setLoadingSelectedPw(false)
+      if (profileReqSeqRef.current === seq) setLoadingSelectedPw(false)
     }
   }
 

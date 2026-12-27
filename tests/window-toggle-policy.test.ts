@@ -396,7 +396,8 @@ describe('Aux/Plugin/Reminder close policy (never pop up another plugin)', () =>
     expect(mainSrc).toContain('destroyStandalonePluginWindow(entry, { silent: true })')
     // Floating reminder alert must use non-activating panel on macOS & tuck buried plugins on close
     expect(mainSrc).toContain("type: 'panel' as const")
-    expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(true, win)')
+    expect(mainSrc).toContain("isolateOtherUnpinnedPlugins('buried', win)")
+    expect(mainSrc).toContain('tuckUnpinnedStandalonePlugins(true, win, true)')
   })
 })
 

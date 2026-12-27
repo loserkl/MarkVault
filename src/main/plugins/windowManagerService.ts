@@ -58,7 +58,9 @@ export class WindowManagerService {
   }
   private async run(args: string[]) {
     const win = process.platform === 'win32'
-    const binary = win ? 'powershell.exe' : path.join(this.opts.bin, 'markvault-window-mgr')
+    const binary = win
+      ? path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      : path.join(this.opts.bin, 'markvault-window-mgr')
     const argv = win
       ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(this.opts.bin, 'markvault-window-mgr.ps1'), ...args]
       : args
@@ -66,7 +68,7 @@ export class WindowManagerService {
     try {
       const child = execute(binary, argv, {
         signal: this.controller.signal,
-        timeout: 2000,
+        timeout: win ? 8000 : 2000,
         windowsHide: true,
         maxBuffer: 65536,
         encoding: 'utf8'
@@ -75,7 +77,13 @@ export class WindowManagerService {
       stdout = (await child).stdout
     } catch (e) {
       const message = (e as { stdout?: string }).stdout?.trim()
-      if (!message?.startsWith('{')) throw new Error('窗口操作失败，请确认辅助功能权限和窗口状态')
+      if (!message?.startsWith('{')) {
+        throw new Error(
+          win
+            ? '窗口操作失败，目标窗口可能为管理员权限窗口或当前不可移动'
+            : '窗口操作失败，请确认辅助功能权限和窗口状态'
+        )
+      }
       stdout = message
     }
     const parsed = JSON.parse(stdout.trim()) as NativeTarget & { error?: string }

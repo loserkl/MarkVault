@@ -25,7 +25,7 @@ import os from 'os'
 import path from 'path'
 import v8 from 'v8'
 import vm from 'vm'
-import { execFile, execFileSync, spawn } from 'child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   app,
@@ -147,7 +147,12 @@ import {
   isExecutableReplacedOnDisk,
   type SecretCryptoAdapter
 } from './core/configStore'
-import { buildLoginItemSettingsPayload, shouldStartWindowHidden } from './core/autoLaunch'
+import {
+  AUTO_LAUNCH_HIDDEN_ARG,
+  buildLoginItemSettingsPayload,
+  shouldStartWindowHidden,
+  WINDOWS_AUTO_LAUNCH_REG_NAME
+} from './core/autoLaunch'
 import {
   assertValidVaultTargetPath,
   formatVaultAccessError,
@@ -425,6 +430,7 @@ let orbTucked = false
 let orbHovered = false
 let orbDragging = false
 let orbMenuOpen = false
+let orbContextMenuOpen = false
 let orbDragOffset = { x: 0, y: 0 }
 let orbTuckTimer: ReturnType<typeof setTimeout> | null = null
 let orbAnimTimer: ReturnType<typeof setInterval> | null = null
@@ -558,10 +564,13 @@ let clipboardPrevExternalPid: number | null = null
 let lastExternalPidMac: number | null = null
 let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
 let mainWindowHiddenByIsolation = false
+let mainWindowHiddenByIsolationTimer: ReturnType<typeof setTimeout> | null = null
 let mainWindowBuriedBehindExternalApp = false
 let mainWindowSpuriousOrbFocusAt = 0
 let mainWindowIntentionalRevealAt = 0
 let lastMainWindowFocusedAt = 0
+let externalActivateGen = 0
+let pendingExternalActivateProc: ChildProcess | null = null
 let macEventTapBridge: MacEventTapBridge | null = null
 
 function setClipboardHistorySubscribed(webContentsId: number, subscribed: boolean): void {
@@ -746,17 +755,41 @@ function scheduleExternalAppSwitchCheck(): void {
   scheduleWithDelay(80)
 }
 
+function cancelPendingExternalActivateMac(): void {
+  externalActivateGen++
+  const proc = pendingExternalActivateProc
+  pendingExternalActivateProc = null
+  if (proc && !proc.killed) {
+    try {
+      proc.kill()
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function activatePidMac(pid: number): Promise<boolean> {
   if (process.platform !== 'darwin' || !Number.isInteger(pid) || pid <= 0) return Promise.resolve(false)
+  cancelPendingExternalActivateMac()
+  const gen = externalActivateGen
   // Fast native path via resident Swift helper (<1ms, zero osascript JXA spawn)
   if (macEventTapBridge?.activatePid(pid)) {
     return Promise.resolve(true)
   }
   const script = `ObjC.import('AppKit'); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); Boolean(a && a.activateWithOptions(3));`
   return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 600 }, (err, stdout) => {
-      resolve(!err && stdout.trim() === 'true')
-    })
+    const child = execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', script],
+      { timeout: 600 },
+      (err, stdout) => {
+        if (pendingExternalActivateProc === child) {
+          pendingExternalActivateProc = null
+        }
+        resolve(gen === externalActivateGen && !err && stdout.trim() === 'true')
+      }
+    )
+    pendingExternalActivateProc = child
   })
 }
 const pendingFlushResolvers = new Map<string, (result: RendererFlushResult) => void>()
@@ -1062,6 +1095,14 @@ function beginOrbMenuTransitionGuard(): void {
   }, 650)
 }
 
+function clearOrbMenuTransitionGuard(): void {
+  if (orbMenuTransitionTimer) {
+    clearTimeout(orbMenuTransitionTimer)
+    orbMenuTransitionTimer = null
+  }
+  orbMenuTransitioning = false
+}
+
 function isWindowTransitioning(): boolean {
   return widgetTransitioning || standalonePluginTransitioning || orbMenuTransitioning
 }
@@ -1175,6 +1216,37 @@ function isCursorOnOrbWindow(): boolean {
   return isPointInsideRect(cursor, orbWindow.getBounds(), { top: 4, right: 4, bottom: 4, left: 4 })
 }
 
+function clearMainWindowHiddenByIsolationFlag(): void {
+  mainWindowHiddenByIsolation = false
+  if (mainWindowHiddenByIsolationTimer) {
+    clearTimeout(mainWindowHiddenByIsolationTimer)
+    mainWindowHiddenByIsolationTimer = null
+  }
+}
+
+const isolationZeroOpacityWindows = new WeakSet<BrowserWindow>()
+
+function suppressWindowOpacityForIsolation(win: BrowserWindow | null | undefined): void {
+  if (process.platform !== 'darwin' || !win || win.isDestroyed()) return
+  try {
+    win.setOpacity(0)
+    isolationZeroOpacityWindows.add(win)
+  } catch {
+    // ignore
+  }
+}
+
+function restoreWindowOpacityForReveal(win: BrowserWindow | null | undefined): void {
+  if (process.platform !== 'darwin' || !win || win.isDestroyed()) return
+  if (!isolationZeroOpacityWindows.has(win)) return
+  isolationZeroOpacityWindows.delete(win)
+  try {
+    win.setOpacity(1)
+  } catch {
+    // ignore
+  }
+}
+
 function hideMainWindowForIsolation(force = false): void {
   if (
     !mainWindow ||
@@ -1188,18 +1260,23 @@ function hideMainWindowForIsolation(force = false): void {
   if (!mainWindow.isVisible() && !appHiddenMac) {
     return
   }
+  // Keep flag active across macOS's async 'hide' event (~10-20ms after hide() returns) so
+  // mainWindow.on('hide') never misclassifies an isolation hide as user-closed and wipes state.
   mainWindowHiddenByIsolation = true
-  try {
-    mainWindow.hide()
-  } finally {
+  if (mainWindowHiddenByIsolationTimer) clearTimeout(mainWindowHiddenByIsolationTimer)
+  mainWindowHiddenByIsolationTimer = setTimeout(() => {
+    mainWindowHiddenByIsolationTimer = null
     mainWindowHiddenByIsolation = false
-  }
+  }, 350)
+  suppressWindowOpacityForIsolation(mainWindow)
+  mainWindow.hide()
 }
 
 function suspendWorkspacePluginForIsolation(entry: StandalonePluginWindowEntry): void {
   if (entry.hidden || entry.pinned || entry.win.isDestroyed()) return
   entry.suspendedByIsolation = true
   if (entry.win.isVisible() || (process.platform === 'darwin' && app.isHidden())) {
+    suppressWindowOpacityForIsolation(entry.win)
     entry.win.hide()
   }
   releaseStandalonePluginSpacePlacement(entry)
@@ -1252,6 +1329,31 @@ function showHiddenAppIsolatedMac(
   }
 ): void {
   if (process.platform !== 'darwin' || !app.isHidden()) return
+  // Principle-level zero-flash barrier: set opacity=0 on every non-target window BEFORE app.show()
+  // so AppKit's unhide pass can NEVER visually flash mainWindow, closed plugins, or parked widget
+  // even if the user manually hid the app with Cmd+H.
+  if (options.hideUnfocusedMainWindow && mainWindow && !mainWindow.isDestroyed()) {
+    suppressWindowOpacityForIsolation(mainWindow)
+  }
+  for (const entry of Array.from(standalonePluginWindows.values())) {
+    if (entry.win === targetWin || entry.win.isDestroyed()) continue
+    if (
+      entry.hidden ||
+      entry.suspendedByIsolation ||
+      (options.isolatePluginsMode !== 'none' && !entry.pinned)
+    ) {
+      suppressWindowOpacityForIsolation(entry.win)
+    }
+  }
+  if (
+    widgetWindow &&
+    widgetWindow !== targetWin &&
+    !widgetWindow.isDestroyed() &&
+    (options.parkBuriedUnpinnedWidget || !widgetRequestedVisible || !configStore.getWidgetBounds().alwaysOnTop)
+  ) {
+    suppressWindowOpacityForIsolation(widgetWindow)
+  }
+  restoreWindowOpacityForReveal(targetWin)
   app.show()
   if (
     options.hideUnfocusedMainWindow &&
@@ -1259,13 +1361,12 @@ function showHiddenAppIsolatedMac(
     !mainWindow.isDestroyed() &&
     mainWindow.isVisible()
   ) {
-    // Unconditionally re-hide mainWindow when isolation requested it before app.show(),
-    // even if AppKit transiently focused mainWindow during app unhide.
     hideMainWindowForIsolation(true)
   }
   for (const entry of Array.from(standalonePluginWindows.values())) {
     if (entry.win === targetWin || entry.win.isDestroyed() || !entry.win.isVisible()) continue
     if (entry.hidden || entry.suspendedByIsolation) {
+      suppressWindowOpacityForIsolation(entry.win)
       entry.win.hide()
       releaseStandalonePluginSpacePlacement(entry)
     }
@@ -1281,6 +1382,7 @@ function showHiddenAppIsolatedMac(
     widgetWindow.isVisible()
   ) {
     if (!widgetRequestedVisible || !configStore.getWidgetBounds().alwaysOnTop) {
+      suppressWindowOpacityForIsolation(widgetWindow)
       widgetWindow.hide()
       releaseWidgetTemporarySpacePlacement(widgetWindow)
     }
@@ -1332,6 +1434,7 @@ function restoreWorkspacePluginsOnMainReveal(
       entry.win.setAlwaysOnTop(true, 'floating')
     }
     if (wasSuspended) {
+      restoreWindowOpacityForReveal(entry.win)
       entry.win.showInactive()
     }
     if (wasAboveMain) {
@@ -1419,6 +1522,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
     entry.win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
     entry.win.webContents.setBackgroundThrottling(true)
   }
+  suppressWindowOpacityForIsolation(entry.win)
   entry.win.hide()
   releaseStandalonePluginSpacePlacement(entry)
   scheduleClosedStandalonePluginRecycling(entry)
@@ -1436,6 +1540,7 @@ function showStandalonePluginWindowOnActiveSpace(
   entry.hidden = false
   entry.buriedBehindExternalApp = false
   entry.win.webContents.setBackgroundThrottling(false)
+  cancelPendingExternalActivateMac()
   beginStandalonePluginTransitionGuard()
 
   if (entry.win.isMinimized()) {
@@ -1518,6 +1623,7 @@ function showStandalonePluginWindowOnActiveSpace(
   if (entry.win.isMinimized()) {
     entry.win.restore()
   }
+  restoreWindowOpacityForReveal(entry.win)
   // Show the target window BEFORE activating NSApp so macOS always has a visible keyable window
   // on the current Space and never raises mainWindow or switches Spaces.
   entry.win.show()
@@ -1846,7 +1952,7 @@ function hideStandalonePluginWindow(
     if (process.platform === 'darwin') {
       isolateOtherUnpinnedPlugins(tuckAllUnpinned ? 'all' : 'buried', win)
     } else {
-      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, !entry.openedFromBackground)
+      tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, true)
     }
   }
   if (plan.hideMainWindowFirst) {
@@ -1857,16 +1963,17 @@ function hideStandalonePluginWindow(
   }
   if (process.platform === 'darwin') {
     if (plan.hideAppBeforeWindowHide) {
-      // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
-      // previous external app without ever promoting or flashing mainWindow or another plugin.
+      // Order out this window BEFORE calling app.hide() (mainWindow & sibling unpinned plugins are
+      // already isolated above), so AppKit NEVER records this closed plugin in its _hiddenWindows
+      // restore list and can never flash it back on screen during the next app.show().
+      suppressWindowOpacityForIsolation(win)
+      win.hide()
       if (!isQuitting) {
         app.hide()
-        win.hide()
-      } else {
-        win.hide()
       }
     } else if (plan.blurWindowBeforeHide) {
       win.blur()
+      suppressWindowOpacityForIsolation(win)
       win.hide()
     } else {
       win.hide()
@@ -1999,7 +2106,7 @@ function destroyStandalonePluginWindow(
       if (process.platform === 'darwin') {
         isolateOtherUnpinnedPlugins(tuckAllUnpinned ? 'all' : 'buried', win)
       } else {
-        tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, !entry.openedFromBackground)
+        tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, true)
       }
     }
     if (plan.hideMainWindowFirst) {
@@ -2009,6 +2116,8 @@ function destroyStandalonePluginWindow(
       mainWindow.focus()
     }
     if (plan.hideAppBeforeWindowHide) {
+      suppressWindowOpacityForIsolation(win)
+      win.hide()
       app.hide()
     } else if (plan.blurWindowBeforeHide) {
       win.blur()
@@ -2173,6 +2282,8 @@ function createStandalonePluginEntry(
   if (!isMac) {
     win.setMenu(null)
   }
+  // Keep main-managed plugin OS window title (`${label} — MarkVault`); never let index.html's `<title>MarkVault</title>` overwrite it.
+  win.on('page-title-updated', (e) => e.preventDefault())
 
   const entry: StandalonePluginWindowEntry = {
     pluginId,
@@ -2862,10 +2973,10 @@ function toggleStandalonePluginWindow(
     }
   }
   const existing = standalonePluginWindows.get(pluginId)
-  if (existing && pluginId===shelfId && shelfCompact) {
-    placeShelf(false,true)
+  if (pluginId === shelfId && shelfCompact && shelfWindow && !shelfWindow.isDestroyed() && shelfWindow.isVisible()) {
+    placeShelf(false, true)
     broadcastShelf(shelfView())
-    shelfWindow?.focus()
+    shelfWindow.focus()
     return true
   }
   if (existing && shouldHideStandalonePluginOnRepeatShortcut(existing)) {
@@ -3001,13 +3112,39 @@ function ensureMainWindow(
       broadcastWidgetState()
     }
     clearStandalonePluginBackgroundFlags()
+    cancelPendingExternalActivateMac()
+    clearOrbMenuTransitionGuard()
+    clearMainWindowHiddenByIsolationFlag()
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
+    orbMenuClosedByBlurAt = 0
     mainWindowBuriedBehindExternalApp = false
     mainWindowSpuriousOrbFocusAt = 0
     mainWindowIntentionalRevealAt = Date.now()
     const prevMainFocusedAt = lastMainWindowFocusedAt
     if (plan.needsFocusBringToFront) {
+      restoreWindowOpacityForReveal(mainWindow)
       if (process.platform === 'darwin') {
-        if (plan.showHiddenApp && app.isHidden()) app.show()
+        if (plan.showHiddenApp && app.isHidden()) {
+          for (const entry of Array.from(standalonePluginWindows.values())) {
+            if (entry.win.isDestroyed()) continue
+            if (entry.hidden || entry.suspendedByIsolation) {
+              suppressWindowOpacityForIsolation(entry.win)
+            }
+          }
+          if (widgetWindow && !widgetWindow.isDestroyed() && !widgetRequestedVisible) {
+            suppressWindowOpacityForIsolation(widgetWindow)
+          }
+          app.show()
+          for (const entry of Array.from(standalonePluginWindows.values())) {
+            if (!entry.win.isDestroyed() && (entry.hidden || entry.suspendedByIsolation) && entry.win.isVisible()) {
+              entry.win.hide()
+            }
+          }
+          if (widgetWindow && !widgetWindow.isDestroyed() && !widgetRequestedVisible && widgetWindow.isVisible()) {
+            widgetWindow.hide()
+          }
+        }
         app.focus({ steal: true })
       }
       if (mainWindow.isMinimized()) {
@@ -3102,8 +3239,13 @@ function closeFloatingAlertWindow(): void {
   if (!win || win.isDestroyed()) return
   beginStandalonePluginTransitionGuard()
   if (!isQuitting) {
-    // Closing a reminder banner must NEVER wake up or raise any background standalone plugin.
-    tuckUnpinnedStandalonePlugins(true, win)
+    // Closing a reminder banner must NEVER wake up or raise any background standalone plugin,
+    // while preserving workspace-launched unpinned plugins.
+    if (process.platform === 'darwin') {
+      isolateOtherUnpinnedPlugins('buried', win)
+    } else {
+      tuckUnpinnedStandalonePlugins(true, win, true)
+    }
   }
   const hadMarkVaultFocus = Boolean(BrowserWindow.getFocusedWindow())
   try {
@@ -3192,15 +3334,18 @@ function openOrUpdateFloatingAlertWindow(): void {
   if (!isMac) {
     alertWindow.setMenu(null)
   }
+  const createdAlertWin = alertWindow
+  createdAlertWin.on('page-title-updated', (e) => e.preventDefault())
   if (isMac) {
-    alertWindow.setVisibleOnAllWorkspaces(true, {
+    createdAlertWin.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,
       skipTransformProcessType: true
     })
   }
-  alertWindow.setAlwaysOnTop(true, 'floating')
+  createdAlertWin.setAlwaysOnTop(true, 'floating')
 
-  alertWindow.on('closed', () => {
+  createdAlertWin.on('closed', () => {
+    if (alertWindow !== createdAlertWin) return
     alertContentPainted = false
     alertRevealed = false
     alertWindow = null
@@ -3660,11 +3805,16 @@ function createToolWindow(hash: string, options: Electron.BrowserWindowConstruct
   if (process.platform !== 'darwin') {
     win.setMenu(null)
   }
+  win.on('page-title-updated', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
   win.on('hide', () => {
     if (!isQuitting) {
-      tuckUnpinnedStandalonePlugins(true, win)
+      if (process.platform === 'darwin') {
+        isolateOtherUnpinnedPlugins('buried', win)
+      } else {
+        tuckUnpinnedStandalonePlugins(true, win, true)
+      }
     }
   })
   void win.loadURL(getRendererEntryBaseUrl() + '#' + hash).catch(() => {
@@ -4334,7 +4484,8 @@ function scheduleOrbTuck(delayMs = 520): void {
     prefs.dockEdge === 'none' ||
     orbDragging ||
     orbHovered ||
-    orbMenuOpen
+    orbMenuOpen ||
+    orbContextMenuOpen
   ) {
     return
   }
@@ -4348,7 +4499,8 @@ function scheduleOrbTuck(delayMs = 520): void {
       latest.dockEdge === 'none' ||
       orbDragging ||
       orbHovered ||
-      orbMenuOpen
+      orbMenuOpen ||
+      orbContextMenuOpen
     ) {
       return
     }
@@ -4426,6 +4578,8 @@ function blurOrbWindowIfFocusedWin32(): void {
   if (process.platform !== 'win32') return
   if (orbWindow && !orbWindow.isDestroyed() && orbWindow.isFocused()) {
     orbWindow.blur()
+    // Re-assert WS_EX_TOPMOST (SWP_NOACTIVATE) because Chromium's HWND Deactivate() strips topmost Z-order on blur.
+    applyOrbWindowPolicy(orbWindow)
   }
 }
 
@@ -4703,7 +4857,18 @@ function closeOrbMenuWindow(options?: {
       : null
 
   if (plan) {
-    beginOrbMenuTransitionGuard()
+    const hasTransitionWork =
+      !options?.keepForeground &&
+      (plan.tuckBuriedUnpinnedPlugins ||
+        plan.hideMainWindowFirst ||
+        plan.hideAppBeforeWindowHide ||
+        plan.blurWindowBeforeHide ||
+        plan.reactivateExternalApp ||
+        plan.refocusReturnWindow ||
+        plan.focusMainWindowFirst)
+    if (hasTransitionWork) {
+      beginOrbMenuTransitionGuard()
+    }
     if (plan.tuckBuriedUnpinnedPlugins) {
       if (process.platform === 'darwin') {
         isolateOtherUnpinnedPlugins('buried', menuWin ?? undefined)
@@ -4731,6 +4896,8 @@ function closeOrbMenuWindow(options?: {
     lastOrbMenuDataKey = ''
     if (menuWin && !menuWin.isDestroyed()) {
       if (plan?.hideAppBeforeWindowHide) {
+        suppressWindowOpacityForIsolation(menuWin)
+        menuWin.hide()
         app.hide()
       } else if (plan?.blurWindowBeforeHide) {
         menuWin.blur()
@@ -4739,10 +4906,12 @@ function closeOrbMenuWindow(options?: {
     }
   } else if (wasVisible && menuWin && !menuWin.isDestroyed()) {
     if (plan?.hideAppBeforeWindowHide) {
-      app.hide()
+      suppressWindowOpacityForIsolation(menuWin)
       menuWin.hide()
+      app.hide()
     } else if (plan?.blurWindowBeforeHide) {
       menuWin.blur()
+      suppressWindowOpacityForIsolation(menuWin)
       menuWin.hide()
     } else {
       menuWin.hide()
@@ -4824,8 +4993,8 @@ function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
 
 function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbStatus {
   const isMac = process.platform === 'darwin'
-  const prevPrefs = configStore.getFloatingOrbPrefs()
   let nextPrefs = configStore.updateFloatingOrbPrefs({ enabled: true })
+  let anchoredFromWidget = false
 
   if (options?.hideWidget && widgetWindow && !widgetWindow.isDestroyed() && widgetRequestedVisible) {
     const wb = widgetWindow.getBounds()
@@ -4836,6 +5005,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     const anchorX = resolveOrbWindowX(dockEdge, false, wa, undefined, nextPrefs.size)
     const anchorY = resolveOrbWindowY(wa, wb.y + Math.min(80, Math.round(wb.height * 0.2)), nextPrefs.size)
     nextPrefs = configStore.updateFloatingOrbPrefs({ x: anchorX, y: anchorY, dockEdge })
+    anchoredFromWidget = true
   }
 
   if (options?.hideWidget && widgetWindow && !widgetWindow.isDestroyed() && widgetRequestedVisible) {
@@ -4846,6 +5016,16 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   if (orbWindow && !orbWindow.isDestroyed()) {
     orbClosingIntentionally = false
     applyOrbWindowPolicy(orbWindow)
+    if (anchoredFromWidget && typeof nextPrefs.x === 'number' && typeof nextPrefs.y === 'number') {
+      const coreSize = nextPrefs.size || ORB_DEFAULT_SIZE
+      const winSize = getOrbWindowSize(coreSize)
+      setBoundsAllowingResize(orbWindow, {
+        x: Math.round(nextPrefs.x),
+        y: Math.round(nextPrefs.y),
+        width: winSize,
+        height: winSize
+      })
+    }
     if (!orbWindow.isVisible()) {
       orbWindow.showInactive()
     }
@@ -4862,8 +5042,8 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   const startDock = nextPrefs.dockEdge
   const coreSize = nextPrefs.size || ORB_DEFAULT_SIZE
   const winSize = getOrbWindowSize(coreSize)
-  const startX = resolveOrbWindowX(startDock, false, wa, prevPrefs.x ?? nextPrefs.x, coreSize)
-  const startY = resolveOrbWindowY(wa, prevPrefs.y ?? nextPrefs.y, coreSize)
+  const startX = resolveOrbWindowX(startDock, false, wa, nextPrefs.x, coreSize)
+  const startY = resolveOrbWindowY(wa, nextPrefs.y, coreSize)
 
   orbClosingIntentionally = false
   orbTucked = false
@@ -4914,6 +5094,7 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
   if (!isMac) {
     orbWindow.setMenu(null)
   }
+  orbWindow.on('page-title-updated', (e) => e.preventDefault())
   applyOrbWindowPolicy(orbWindow)
 
   const win = orbWindow
@@ -5184,6 +5365,9 @@ function runOrbMenuAction(action: OrbMenuAction): void {
     return
   }
 
+  orbMenuDismissedByOrbFocus = false
+  orbMenuDismissedByOrbAt = 0
+  orbMenuClosedByBlurAt = 0
   orbMenuHandoffAt = Date.now()
   orbMenuHandoffHadForegroundMarkVaultWindow = Boolean(
     orbMenuReturnWindow &&
@@ -5199,7 +5383,7 @@ function runOrbMenuAction(action: OrbMenuAction): void {
   } else if (action === 'quick-add') {
     openWidgetAndQuickAdd({ openedFromBackground: fromBackground })
   } else if (action === 'capture') {
-    void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
+    void screenshotService?.startInteractiveCapture({ restoreMainAfter: false, delayMs: 60 })
   } else if (action === 'plugin-center') {
     openStandalonePluginWindow('__plugin-center__', { openedFromBackground: fromBackground })
   }
@@ -5245,6 +5429,7 @@ function revealOrbMenuWindow(): void {
     mainWindowBuriedBehindExternalApp
   })
 
+  cancelPendingExternalActivateMac()
   beginOrbMenuTransitionGuard()
   if (plan.captureExternalPid && Date.now() - orbMenuPidCapturedAt > 500) {
     captureFrontmostExternalPidMacSync()
@@ -5311,15 +5496,20 @@ function revealOrbMenuWindow(): void {
   }
   // Show menuWin BEFORE activating NSApp so macOS always has a visible key panel on the active Space
   // and never raises background mainWindow.
+  const recentSpuriousMainFocus =
+    process.platform === 'darwin' && Date.now() - mainWindowSpuriousOrbFocusAt < 600
   if (
     process.platform === 'darwin' &&
     (plan.hideUnfocusedMainWindow || orbMenuOpenedFromBackground || mainWindowBuriedBehindExternalApp) &&
     mainWindow &&
     !mainWindow.isDestroyed() &&
-    mainWindow.isVisible()
+    mainWindow.isVisible() &&
+    (!mainWindow.isFocused() || recentSpuriousMainFocus)
   ) {
     hideMainWindowForIsolation(true)
   }
+  cancelExternalAppSwitchCheck()
+  restoreWindowOpacityForReveal(menuWin)
   menuWin.show()
   if (plan.stealAppFocus && process.platform === 'darwin') {
     app.focus({ steal: true })
@@ -5378,6 +5568,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
   if (!isMac) {
     menuWin.setMenu(null)
   }
+  menuWin.on('page-title-updated', (e) => e.preventDefault())
   if (isMac) {
     menuWin.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,
@@ -5425,9 +5616,10 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     ) {
       return
     }
-    const blurGraceMs = process.platform === 'win32' ? 320 : 200
+    const blurGraceMs = 320
     if (Date.now() - orbMenuOpenedAt < blurGraceMs) return
     const focusedNow = BrowserWindow.getFocusedWindow()
+    if (focusedNow === menuWin || menuWin.isFocused()) return
     const cursor = getCursorScreenPointSafe()
     const cursorOnOrb = Boolean(
       orbWindow &&
@@ -5489,10 +5681,11 @@ function toggleOrbPluginMenu(): void {
     closeOrbMenuWindow()
     return
   }
-  const blurGuardMs = process.platform === 'win32' ? 350 : 250
+  const orbClickBlurGuardMs =
+    process.platform === 'win32' ? (win.isFocused() ? 1500 : 350) : 220
   if (
-    (orbMenuDismissedByOrbFocus && Date.now() - orbMenuDismissedByOrbAt < 2_000) ||
-    Date.now() - orbMenuClosedByBlurAt < blurGuardMs
+    orbMenuDismissedByOrbFocus &&
+    Date.now() - orbMenuDismissedByOrbAt < orbClickBlurGuardMs
   ) {
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
@@ -5500,6 +5693,22 @@ function toggleOrbPluginMenu(): void {
     blurOrbWindowIfFocusedWin32()
     return
   }
+  // Never swallow a genuine orb click solely because the menu blurred elsewhere (e.g. clicking mainWindow).
+  if (
+    process.platform === 'win32' &&
+    orbMenuClosedByBlurAt > 0 &&
+    Date.now() - orbMenuClosedByBlurAt < 180 &&
+    isCursorOnOrbWindow()
+  ) {
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
+    orbMenuClosedByBlurAt = 0
+    blurOrbWindowIfFocusedWin32()
+    return
+  }
+  orbMenuDismissedByOrbFocus = false
+  orbMenuDismissedByOrbAt = 0
+  orbMenuClosedByBlurAt = 0
   const recentSpuriousMainFocus =
     process.platform === 'darwin' && Date.now() - mainWindowSpuriousOrbFocusAt < 600
   const rawFocused = BrowserWindow.getFocusedWindow()
@@ -5530,10 +5739,11 @@ function toggleOrbPluginMenu(): void {
     process.platform === 'darwin' &&
     (orbMenuOpenedFromBackground || mainWindowBuriedBehindExternalApp)
   ) {
-    // Guard & isolate mainWindow immediately — even before cold orbMenuWindow load completes —
-    // so left-clicking the floating orb NEVER pulls mainWindow forward.
+    // Guard & isolate mainWindow + buried unpinned plugins immediately — even before cold
+    // orbMenuWindow load completes — so left-clicking the floating orb NEVER surfaces or flashes them.
     beginOrbMenuTransitionGuard()
     hideMainWindowForIsolation(recentSpuriousMainFocus)
+    isolateOtherUnpinnedPlugins(orbMenuOpenedFromBackground ? 'all' : 'buried', orbMenuWindow ?? undefined)
   }
   if (process.platform === 'darwin' && orbMenuOpenedFromBackground && !focusedBeforeOpen) {
     captureFrontmostExternalPidMacSync()
@@ -5568,7 +5778,7 @@ function showOrbContextMenu(): void {
   orbMenuDismissedByOrbAt = 0
   closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
   untuckOrbNow()
-  orbMenuOpen = true
+  orbContextMenuOpen = true
   const prefs = configStore.getFloatingOrbPrefs()
   const focus = getFocusTimerState()
   const widgetOpen = widgetRequestedVisible && Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible())
@@ -5649,7 +5859,7 @@ function showOrbContextMenu(): void {
   menu.popup({
     window: win,
     callback: () => {
-      orbMenuOpen = false
+      orbContextMenuOpen = false
       blurOrbWindowIfFocusedWin32()
       scheduleOrbTuck(600)
     }
@@ -6015,6 +6225,7 @@ function revealWidgetWindowIfReady(): void {
   if (!widgetContentPainted) return
   widgetRevealed = true
   widgetBuriedBehindExternalApp = false
+  cancelPendingExternalActivateMac()
   beginWidgetTransitionGuard()
 
   const focusedBeforeOrbClose = BrowserWindow.getFocusedWindow()
@@ -6066,6 +6277,7 @@ function revealWidgetWindowIfReady(): void {
   if (win.isMinimized()) {
     win.restore()
   }
+  restoreWindowOpacityForReveal(win)
   win.show()
   if (plan.stealAppFocus && process.platform === 'darwin') {
     app.focus({ steal: true })
@@ -6241,6 +6453,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     widgetWindow.setMenu(null)
   }
   const win = widgetWindow
+  win.on('page-title-updated', (e) => e.preventDefault())
 
   const persistBoundsDebounced = (fromUserMove: boolean) => {
     if (widgetTransitioning) return
@@ -6366,7 +6579,9 @@ function parkWidgetWindow(win: BrowserWindow): void {
   widgetRequestedVisible = false
   widgetRevealed = false
   widgetBuriedBehindExternalApp = false
+  endShortcutRecording(win.webContents)
   win.webContents.setBackgroundThrottling(true)
+  suppressWindowOpacityForIsolation(win)
   win.hide()
   releaseWidgetTemporarySpacePlacement(win)
   if (widgetIdleTimer) {
@@ -6412,7 +6627,7 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
       if (process.platform === 'darwin') {
         isolateOtherUnpinnedPlugins(tuckAllUnpinned ? 'all' : 'buried', win)
       } else {
-        tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, !widgetOpenedFromBackground)
+        tuckUnpinnedStandalonePlugins(!tuckAllUnpinned, win, true)
       }
     }
     if (plan.hideMainWindowFirst) {
@@ -6423,13 +6638,16 @@ function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState
     }
     if (plan.hideAppBeforeWindowHide) {
       beginStandalonePluginTransitionGuard()
-      // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
-      // previous external app without ever promoting or flashing mainWindow or another plugin.
+      // Park & order out the widget BEFORE app.hide() (mainWindow & sibling plugins are already
+      // isolated above), so AppKit never saves this closed widget into _hiddenWindows.
+      parkWidgetWindow(win)
       app.hide()
-    } else if (plan.blurWindowBeforeHide) {
-      win.blur()
+    } else {
+      if (plan.blurWindowBeforeHide) {
+        win.blur()
+      }
+      parkWidgetWindow(win)
     }
-    parkWidgetWindow(win)
     if (plan.reactivateExternalApp && process.platform === 'darwin' && lastExternalPidMac) {
       void activatePidMac(lastExternalPidMac)
     }
@@ -6467,11 +6685,14 @@ function toggleWidgetWindow(options?: { fromWorkspace?: boolean }): WidgetState 
   const outsideNoteApp =
     widgetOpenedFromBackground || (!options?.fromWorkspace && !isMainWorkspaceForeground())
   if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
+    const alwaysOnTop = Boolean(configStore.getWidgetBounds().alwaysOnTop)
+    const effectivePinned =
+      process.platform === 'darwin' ? Boolean(alwaysOnTop || widgetAnchoredToTray) : alwaysOnTop
     const decision = decideRepeatShortcutWindowAction({
       visible: widgetWindow.isVisible(),
       minimized: widgetWindow.isMinimized(),
       focused: widgetWindow.isFocused(),
-      pinned: Boolean(configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray),
+      pinned: effectivePinned,
       outsideNoteApp,
       compact: widgetCompact,
       cursor: getCursorScreenPointSafe(),
@@ -6503,7 +6724,10 @@ function toggleWidgetFromTray(trayBounds?: Electron.Rectangle): WidgetState {
     // Clicking top menu bar icon while minimized to capsule expands smoothly right below top bar
     return setWidgetCompact(false, effectiveBounds)
   }
-  if (widgetWindow.isVisible() && (widgetAnchoredToTray || widgetWindow.isFocused())) {
+  const alwaysOnTop = Boolean(configStore.getWidgetBounds().alwaysOnTop)
+  const effectivePinned =
+    process.platform === 'darwin' ? Boolean(alwaysOnTop || widgetAnchoredToTray) : alwaysOnTop
+  if (widgetWindow.isVisible() && (effectivePinned || widgetWindow.isFocused())) {
     return closeWidgetWindow()
   }
   return openWidgetWindow({ anchorToTrayBounds: effectiveBounds })
@@ -6832,9 +7056,18 @@ function updateAutoLaunchSettings(patch: AutoLaunchUpdatePatch): AutoLaunchSetti
 
   try {
     if (process.platform === 'win32') {
-      // Clear any previous entry registered with opposite args before writing the new setting
-      if (!nextOpenAtLogin) {
-        app.setLoginItemSettings({ openAtLogin: false, path: resolved.executablePath, args: [] })
+      // Clear any previous entry registered under 'MarkVault' with opposite args before writing the new setting.
+      const clearArgsList = !nextOpenAtLogin
+        ? [[], [AUTO_LAUNCH_HIDDEN_ARG]]
+        : [nextOpenAsHidden ? [] : [AUTO_LAUNCH_HIDDEN_ARG]]
+      for (const staleArgs of clearArgsList) {
+        app.setLoginItemSettings({
+          openAtLogin: false,
+          enabled: false,
+          name: WINDOWS_AUTO_LAUNCH_REG_NAME,
+          path: resolved.executablePath,
+          args: staleArgs
+        })
       }
       app.setLoginItemSettings(resolved.payload)
     } else {
@@ -7410,10 +7643,13 @@ function createWindow(): void {
     scheduleExternalAppSwitchCheck()
   })
   mainWindow.on('show', () => {
+    clearMainWindowHiddenByIsolationFlag()
     memoryManager?.cancelBackgroundTrim()
   })
   mainWindow.on('hide', () => {
-    if (!mainWindowHiddenByIsolation) {
+    const wasIsolationHide = mainWindowHiddenByIsolation
+    clearMainWindowHiddenByIsolationFlag()
+    if (!wasIsolationHide) {
       mainWindowBuriedBehindExternalApp = false
       for (const entry of standalonePluginWindows.values()) {
         entry.launchedFromWorkspace = false
@@ -8095,13 +8331,22 @@ function registerIpcHandlers(): void {
       if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined || patch.noteKind !== undefined) {
         assertNoteUnlocked(db, id)
       }
-      const note = db.updateNote(id, patch)
+      const res = db.updateNoteChecked(id, patch)
+      const note = res.note
       memoryManager?.recordPostTrimDbLatency('save', performance.now() - t0)
       activeSync?.notifyLocalChange()
       if (!note.isLocked && note.noteKind !== 'secret') {
         aiRuntime?.indexManager.scheduleNoteUpdate(note.id)
       } else {
         aiRuntime?.indexManager.purgeNote(note.id)
+      }
+      const wikiIds = res.status === 'ok' ? res.updatedWikiLinkNoteIds ?? [] : []
+      if (wikiIds.length > 0 || patch.noteKind !== undefined) {
+        const changedIds = Array.from(new Set([...wikiIds, ...(patch.noteKind !== undefined ? [note.id] : [])]))
+        sendToAllWindows('vault:reloaded', {
+          changedNoteIds: changedIds,
+          localSource: true
+        })
       }
       notifyPeerWindowsOnLocalVaultWrite(e.sender, { changedNoteIds: [note.id] })
       return redactNoteIfLocked(note)!
@@ -8901,9 +9146,9 @@ function registerIpcHandlers(): void {
 
   handle('drafts:save', (_e, entry: RecoveryDraftEntry) => {
     if (!activeDb || activeDb.isClosed()) return false
-    // Defense-in-depth: never persist locked note plaintext to unencrypted draft storage
+    // Defense-in-depth: never persist locked or secret document plaintext to unencrypted draft storage
     const note = activeDb.getNote(entry.noteId)
-    if (note?.isLocked) return false
+    if (note?.isLocked || note?.noteKind === 'secret') return false
     saveVaultRecoveryDraft(activeDb.paths.localDir, entry)
     return true
   })
@@ -9239,7 +9484,7 @@ function registerIpcHandlers(): void {
   handle('orb:drag-start', () => {
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
-    closeOrbMenuWindow({ scheduleTuck: false })
+    closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
     if (!orbWindow || orbWindow.isDestroyed()) return
     clearOrbTimers()
     const wasTucked = orbTucked
@@ -9318,6 +9563,8 @@ function registerIpcHandlers(): void {
     if (orbHovered) {
       untuckOrbNow()
     } else {
+      orbMenuDismissedByOrbFocus = false
+      orbMenuDismissedByOrbAt = 0
       scheduleOrbTuck(450)
     }
   })
@@ -9327,6 +9574,9 @@ function registerIpcHandlers(): void {
   handle('orb:get-menu-data', () => getOrbMenuDataSnapshot())
   handle('orb:launch-plugin', (_e, pluginId: unknown) => {
     const fromBackground = orbMenuOpenedFromBackground
+    orbMenuDismissedByOrbFocus = false
+    orbMenuDismissedByOrbAt = 0
+    orbMenuClosedByBlurAt = 0
     orbMenuHandoffAt = Date.now()
     orbMenuHandoffHadForegroundMarkVaultWindow = Boolean(
       orbMenuReturnWindow &&
@@ -9514,6 +9764,7 @@ function registerIpcHandlers(): void {
         throw new Error('插件未启用')
       }
       const shortcutId = pluginShortcutId(payload.id)
+      const prev = manager.getEntry(shortcutId)
       const patch = accel
         ? { accelerator: accel, enabled: true }
         : isPluginShortcutId(shortcutId)
@@ -9522,16 +9773,25 @@ function registerIpcHandlers(): void {
       const next = manager.updateItem(shortcutId, patch)
       const entry = next.items.find((item) => item.id === shortcutId)
       if (accel && !entry?.registered) {
+        manager.updateItem(
+          shortcutId,
+          prev ? { accelerator: prev.accelerator, enabled: prev.enabled } : { accelerator: '', enabled: false }
+        )
         throw new Error(entry?.error ?? '快捷键暂未生效，请换一个组合键')
       }
     } else if (payload.kind === 'core') {
       const shortcutId: GlobalShortcutId | null =
         payload.id === 'main' ? 'quickSearch' : payload.id === 'widget' ? 'toggleWidget' : null
       if (!shortcutId) throw new Error('无效的快捷入口')
+      const prev = manager.getEntry(shortcutId)
       const patch = accel ? { accelerator: accel, enabled: true } : { enabled: false }
       const next = manager.updateItem(shortcutId, patch)
       const entry = next.items.find((item) => item.id === shortcutId)
       if (accel && !entry?.registered) {
+        manager.updateItem(
+          shortcutId,
+          prev ? { accelerator: prev.accelerator, enabled: prev.enabled } : { enabled: false }
+        )
         throw new Error(entry?.error ?? '快捷键暂未生效，请换一个组合键')
       }
     }
@@ -12318,7 +12578,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (!entry || entry.win.isDestroyed()) {
       return false
     }
-    entry.win.minimize()
+    minimizeStandalonePluginWindow(entry)
     return true
   })
   handle('plugin-window:toggle-maximize', (e) => {
@@ -13109,19 +13369,24 @@ app.whenReady().then(async () => {
     hideWidgetForCapture: () => hideWidgetForCapture(),
     restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
     hideAuxWindowsForCapture: () => {
-      // Only hide Screenshot Manager itself if it is open; leave all other independent plugins untouched
+      // Hide Orb Menu panel and Screenshot Manager if visible; leave all other independent plugins untouched
       // so taking a screenshot never kills or interferes with open JSON/SQL/OCR/Clipboard/etc. windows.
-      const manager = standalonePluginWindows.get('builtin.screenshot-pin:manager')
-      if (!manager || manager.hidden || manager.win.isDestroyed() || !manager.win.isVisible()) {
-        return false
+      let hidAny = false
+      if (orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible()) {
+        closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
+        hidAny = true
       }
-      manager.hidden = true
-      manager.revealed = false
-      manager.win.webContents.send('plugin-window:visibility', false, manager.revealRevision)
-      manager.win.webContents.setBackgroundThrottling(true)
-      manager.win.hide()
-      scheduleClosedStandalonePluginRecycling(manager, 30_000)
-      return true
+      const manager = standalonePluginWindows.get('builtin.screenshot-pin:manager')
+      if (manager && !manager.hidden && !manager.win.isDestroyed() && manager.win.isVisible()) {
+        manager.hidden = true
+        manager.revealed = false
+        manager.win.webContents.send('plugin-window:visibility', false, manager.revealRevision)
+        manager.win.webContents.setBackgroundThrottling(true)
+        manager.win.hide()
+        scheduleClosedStandalonePluginRecycling(manager, 30_000)
+        hidAny = true
+      }
+      return hidAny
     },
     manageGlobalShortcuts: false,
     onShortcutConfigChanged: (accelerator) => {
@@ -14115,7 +14380,11 @@ app.on('before-quit', (event) => {
         } catch {
           // ignore
         }
-        app.relaunch()
+        app.relaunch({
+          args: process.argv
+            .slice(1)
+            .filter((arg) => arg !== AUTO_LAUNCH_HIDDEN_ARG && arg !== '--hidden')
+        })
       }
       app.quit()
     }

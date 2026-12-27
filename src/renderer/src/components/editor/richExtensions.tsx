@@ -66,12 +66,17 @@ import {
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
 import { LARGE_CODE_BLOCK_CLAMP_LINES } from '../../utils/largePasteGuard'
-import { getCachedMermaidSvg, renderMermaidSvg } from '../../utils/mermaidRenderer'
-import { copyMermaidDiagramAsPng, parseMermaidSvgDimensions } from '../../utils/mermaidExport'
+import { getSyncFlowchartSvg, renderMermaidSvg } from '../../utils/mermaidRenderer'
+import {
+  copyMermaidDiagramAsPng,
+  parseMermaidSvgDimensions,
+  scopeMermaidSvgIds
+} from '../../utils/mermaidExport'
 import type { MermaidLightboxPayload } from './MermaidLightboxModal'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { DropdownSelect, SatinCollapse, type DropdownOption } from '../../ui'
 import {
+  computeAutoFlowLayout,
   DEFAULT_STARTER_FLOWCHART_CODE,
   parseMermaidFlowchart,
   serializeFlowchartToMermaid
@@ -1751,7 +1756,11 @@ function createMermaidBlockView(
   const [flowAnim, setFlowAnim] = useState(true)
   const [draft, setDraft] = useState(code)
   const [zoom, setZoom] = useState(1)
-  const initialCached = getCachedMermaidSvg(code, isDark) ?? ''
+  const cardScopeSuffixRef = useRef(`card-${Math.random().toString(36).slice(2, 8)}`)
+  const initialCached = useMemo(() => {
+    const raw = getSyncFlowchartSvg(code, isDark)
+    return raw ? scopeMermaidSvgIds(raw, cardScopeSuffixRef.current) : ''
+  }, [code, isDark])
   const [svgHtml, setSvgHtml] = useState<string>(initialCached)
   const [renderError, setRenderError] = useState<string | null>(null)
   const [loading, setLoading] = useState<boolean>(!initialCached && Boolean(code.trim()))
@@ -1841,11 +1850,11 @@ function createMermaidBlockView(
   useEffect(() => {
     if (prevNoteIdRef.current === noteId) return
     prevNoteIdRef.current = noteId
-    const cached = getCachedMermaidSvg(code, isDark) ?? ''
+    const cached = getSyncFlowchartSvg(code, isDark)
     setEditing(!code.trim())
     setDraft(code)
     setZoom(1)
-    setSvgHtml(cached)
+    setSvgHtml(cached ? scopeMermaidSvgIds(cached, cardScopeSuffixRef.current) : '')
     setRenderError(null)
     setLoading(!cached && Boolean(code.trim()))
     setCopiedKind(null)
@@ -1856,6 +1865,11 @@ function createMermaidBlockView(
     if (hasBeenVisible || editing) return
     const el = cardHostRef.current
     if (!el || typeof IntersectionObserver === 'undefined') {
+      setHasBeenVisible(true)
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    if (rect.height > 0 && rect.top < window.innerHeight + 240 && rect.bottom > -240) {
       setHasBeenVisible(true)
       return
     }
@@ -1884,17 +1898,17 @@ function createMermaidBlockView(
 
   // Serialized, theme-reactive, visibility-gated Mermaid SVG rendering with sync cache fast-path & AbortController
   useEffect(() => {
-    if (!hasBeenVisible && !editingRef.current) return
-    const seq = ++renderSeqRef.current
-    if (!activeCode.trim()) {
-      setSvgHtml('')
+    const syncSvg = activeCode.trim() ? getSyncFlowchartSvg(activeCode, isDark) : undefined
+    if (syncSvg) {
+      setSvgHtml(scopeMermaidSvgIds(syncSvg, cardScopeSuffixRef.current))
       setRenderError(null)
       setLoading(false)
       return
     }
-    const cached = getCachedMermaidSvg(activeCode, isDark)
-    if (cached) {
-      setSvgHtml(cached)
+    if (!hasBeenVisible && !editingRef.current) return
+    const seq = ++renderSeqRef.current
+    if (!activeCode.trim()) {
+      setSvgHtml('')
       setRenderError(null)
       setLoading(false)
       return
@@ -1906,7 +1920,7 @@ function createMermaidBlockView(
         if (renderSeqRef.current !== seq || controller.signal.aborted) return
         setLoading(false)
         if (res.svg) {
-          setSvgHtml(res.svg)
+          setSvgHtml(scopeMermaidSvgIds(res.svg, cardScopeSuffixRef.current))
           setRenderError(null)
         } else {
           if (!editingRef.current) setSvgHtml('')
@@ -1958,9 +1972,22 @@ function createMermaidBlockView(
 
   const handleQuickFlipDirection = () => {
     if (!parsedFlow) return
-    const nextCode = serializeFlowchartToMermaid({
+    const nextDirection: 'TD' | 'LR' =
+      parsedFlow.direction === 'LR' || parsedFlow.direction === 'RL' ? 'TD' : 'LR'
+    const nextLaneOrientation: 'horizontal' | 'vertical' =
+      nextDirection === 'LR' ? 'horizontal' : 'vertical'
+    const updatedGraph = {
       ...parsedFlow,
-      direction: parsedFlow.direction === 'LR' || parsedFlow.direction === 'RL' ? 'TD' : 'LR'
+      direction: nextDirection,
+      subgraphs: parsedFlow.subgraphs?.map((sg) => ({
+        ...sg,
+        laneOrientation: nextLaneOrientation
+      }))
+    }
+    const nextPositions = parsedFlow.positions ? computeAutoFlowLayout(updatedGraph) : undefined
+    const nextCode = serializeFlowchartToMermaid({
+      ...updatedGraph,
+      ...(nextPositions ? { positions: nextPositions } : {})
     })
     setDraft(nextCode)
     if (!editing) updateAttributes({ code: nextCode })

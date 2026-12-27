@@ -488,8 +488,17 @@ export async function runAgentToolLoop(params: {
         params.onReasoningDelta?.(r)
       },
       onUsage: (u) => {
-        totalUsage = u
-        params.onUsage?.(u)
+        const nextUsage = totalUsage
+          ? {
+              promptTokens: (totalUsage.promptTokens ?? 0) + (u.promptTokens ?? 0),
+              completionTokens: (totalUsage.completionTokens ?? 0) + (u.completionTokens ?? 0),
+              totalTokens:
+                (totalUsage.totalTokens ?? (totalUsage.promptTokens ?? 0) + (totalUsage.completionTokens ?? 0)) +
+                (u.totalTokens ?? (u.promptTokens ?? 0) + (u.completionTokens ?? 0))
+            }
+          : u
+        totalUsage = nextUsage
+        params.onUsage?.(nextUsage)
       },
       onToolCalls: (calls) => {
         roundToolCalls = calls
