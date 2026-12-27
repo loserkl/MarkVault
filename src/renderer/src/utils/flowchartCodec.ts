@@ -549,6 +549,14 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
     }
   }
 
+  for (const sg of subgraphs) {
+    if (!sg.color || sg.color === 'default') continue
+    const meta = getFlowColorMeta(sg.color)
+    if (meta.fill) {
+      lines.push(`  style ${sg.id} fill:${meta.fill},stroke:${meta.stroke},stroke-width:1.5px,color:${meta.text}`)
+    }
+  }
+
   if (graph.preservedFooter && graph.preservedFooter.length > 0) {
     for (const line of graph.preservedFooter) {
       lines.push(line.startsWith('  ') ? line : `  ${line}`)
@@ -1363,9 +1371,17 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
       } else {
         node.customStyle = props
       }
-    } else {
-      preservedFooter.push(`style ${targetId} ${props}`)
+      continue
     }
+    const sg = subgraphMap.get(targetId)
+    if (sg) {
+      const preset = matchesPresetStyle(props.replace(/,?\s*stroke-width:\s*1\.5px/i, ''))
+      if (preset && preset.color !== 'default' && !preset.borderStyle) {
+        sg.color = preset.color
+        continue
+      }
+    }
+    preservedFooter.push(`style ${targetId} ${props}`)
   }
 
   for (const sg of subgraphs) {

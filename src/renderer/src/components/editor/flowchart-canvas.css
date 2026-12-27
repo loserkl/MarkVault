@@ -480,6 +480,14 @@
   letter-spacing: 0.06em;
 }
 
+.mv-wf-lane-edit-float {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 20;
+  box-shadow: var(--mv-shadow-card);
+}
+
 .mv-wf-lane-count {
   font-size: 10.5px;
   line-height: 16px;

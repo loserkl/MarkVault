@@ -434,7 +434,9 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
                 setEditing(false)
               }
             }}
-            className="nodrag nopan w-36 rounded-sm bg-window/95 px-2 py-0.5 text-caption font-semibold text-primary outline-none ring-1 ring-accent select-text"
+            className={`nodrag nopan w-36 rounded-sm bg-window/95 px-2 py-0.5 text-caption font-semibold text-primary outline-none ring-1 ring-accent select-text ${
+              data.laneOrientation === 'horizontal' ? 'mv-wf-lane-edit-float' : ''
+            }`}
           />
         ) : (
           <span className="mv-wf-lane-title text-caption font-semibold truncate">{data.title}</span>
@@ -632,6 +634,81 @@ function resolveSmartHandles(
     }
   }
   return defaultHandlesForDirection(direction)
+}
+
+function getNodeCenterRect(
+  node: FlowNode,
+  positions: Readonly<Record<string, FlowNodePosition>> | undefined
+): { cx: number; cy: number } | null {
+  const pos = positions?.[node.id]
+  if (!pos) return null
+  const def = getShapeDefaultDimensions(getFlowVisualShapeKey(node))
+  const w = pos.w ?? def.w
+  const h = pos.h ?? def.h
+  return { cx: pos.x + w / 2, cy: pos.y + h / 2 }
+}
+
+/**
+ * Keeps node.subgraphId strictly synchronized with visual swimlane geometry so dragging/resizing
+ * OR creating a swimlane over existing nodes immediately absorbs them (and shrinking off releases them).
+ */
+function syncSwimlaneContainment(
+  draft: FlowGraph,
+  options: { targetLaneId?: string; releaseOutsideTarget?: boolean; nodeIds?: ReadonlySet<string> }
+): void {
+  const subgraphs = draft.subgraphs ?? []
+  if (subgraphs.length === 0) return
+  const positions = draft.positions ?? {}
+  const laneRects = subgraphs.map((sg) => {
+    const p = positions[sg.id]
+    const rect =
+      p && p.w && p.h
+        ? { x: p.x, y: p.y, w: p.w, h: p.h }
+        : computeSubgraphEnclosingBounds(sg, draft.nodes, positions)
+    return { id: sg.id, ...rect, area: rect.w * rect.h }
+  })
+  const findSmallestContainingLane = (cx: number, cy: number): string | undefined => {
+    let matched: (typeof laneRects)[number] | null = null
+    for (const lr of laneRects) {
+      if (cx >= lr.x && cx <= lr.x + lr.w && cy >= lr.y && cy <= lr.y + lr.h) {
+        if (!matched || lr.area < matched.area) matched = lr
+      }
+    }
+    return matched?.id
+  }
+
+  if (options.nodeIds) {
+    for (const node of draft.nodes) {
+      if (!options.nodeIds.has(node.id)) continue
+      const c = getNodeCenterRect(node, positions)
+      if (!c) continue
+      const containing = findSmallestContainingLane(c.cx, c.cy)
+      if (containing) node.subgraphId = containing
+      else delete node.subgraphId
+    }
+    return
+  }
+
+  if (options.targetLaneId) {
+    const targetRect = laneRects.find((lr) => lr.id === options.targetLaneId)
+    if (!targetRect) return
+    for (const node of draft.nodes) {
+      const c = getNodeCenterRect(node, positions)
+      if (!c) continue
+      const insideTarget =
+        c.cx >= targetRect.x &&
+        c.cx <= targetRect.x + targetRect.w &&
+        c.cy >= targetRect.y &&
+        c.cy <= targetRect.y + targetRect.h
+      if (!node.subgraphId && insideTarget) {
+        node.subgraphId = targetRect.id
+      } else if (options.releaseOutsideTarget && node.subgraphId === targetRect.id && !insideTarget) {
+        const fallback = findSmallestContainingLane(c.cx, c.cy)
+        if (fallback) node.subgraphId = fallback
+        else delete node.subgraphId
+      }
+    }
+  }
 }
 
 function hydrateGraphPositions(parsed: FlowGraph): FlowGraph {
@@ -989,6 +1066,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           h: Math.max(140, Math.min(1600, Math.round(h)))
         }
         draft.positions = nextPositions
+        syncSwimlaneContainment(draft, { targetLaneId: sgId, releaseOutsideTarget: true })
       })
     },
     [commitGraph, snapEnabled]
@@ -1257,6 +1335,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           ...(prev ?? {}),
           id: rfId,
           type: 'swimlaneNode' as const,
+          dragHandle: '.mv-wf-lane-header',
           position: { x: bounds.x, y: bounds.y },
           style: { width: bounds.w, height: bounds.h },
           zIndex: -1,
@@ -1549,20 +1628,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             }
           }
           draft.positions = nextPositions
+          syncSwimlaneContainment(draft, { targetLaneId: laneDrag.sgId })
         })
         return
       }
 
       const wfDragged = draggedNodes.filter((n) => !isLaneRfId(n.id))
       if (wfDragged.length === 0) return
-
-      const subgraphs = current.subgraphs ?? []
-      const laneRects = subgraphs.map((sg) => {
-        const p = current.positions?.[sg.id]
-        const rect =
-          p && p.w && p.h ? { x: p.x, y: p.y, w: p.w, h: p.h } : computeSubgraphEnclosingBounds(sg, current.nodes, current.positions ?? {})
-        return { id: sg.id, ...rect, area: rect.w * rect.h }
-      })
 
       let actuallyChanged = false
       for (const n of wfDragged) {
@@ -1578,38 +1650,21 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
       commitGraph((draft) => {
         const nextPositions = { ...(draft.positions ?? {}) }
+        const movedIds = new Set<string>()
         for (const n of wfDragged) {
           const prev = nextPositions[n.id]
           const nx = snapCoord(n.position.x, snapEnabled)
           const ny = snapCoord(n.position.y, snapEnabled)
-          const nodeModel = draft.nodes.find((item) => item.id === n.id)
-          const defDim = nodeModel ? getShapeDefaultDimensions(getFlowVisualShapeKey(nodeModel)) : { w: 164, h: 50 }
-          const w = prev?.w ?? defDim.w
-          const h = prev?.h ?? defDim.h
+          movedIds.add(n.id)
           nextPositions[n.id] = {
             ...(prev?.w !== undefined ? { w: prev.w } : {}),
             ...(prev?.h !== undefined ? { h: prev.h } : {}),
             x: nx,
             y: ny
           }
-          // Spatial swimlane assignment: drop inside a lane to belong to it; drag outside all lanes to ungroup.
-          if (nodeModel && laneRects.length > 0) {
-            const cx = nx + w / 2
-            const cy = ny + h / 2
-            let matched: (typeof laneRects)[number] | null = null
-            for (const lr of laneRects) {
-              if (cx >= lr.x && cx <= lr.x + lr.w && cy >= lr.y && cy <= lr.y + lr.h) {
-                if (!matched || lr.area < matched.area) matched = lr
-              }
-            }
-            if (matched) {
-              nodeModel.subgraphId = matched.id
-            } else {
-              delete nodeModel.subgraphId
-            }
-          }
         }
         draft.positions = nextPositions
+        syncSwimlaneContainment(draft, { nodeIds: movedIds })
       })
     },
     [commitGraph, snapEnabled]
@@ -1668,6 +1723,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           ...(draft.positions ?? {}),
           [createdSgId]: { x: targetX, y: targetY, w: defaultW, h: defaultH }
         }
+        syncSwimlaneContainment(draft, { targetLaneId: createdSgId })
       })
       if (createdSgId) {
         applySelection([], [], createdSgId)

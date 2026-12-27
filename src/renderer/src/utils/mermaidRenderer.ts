@@ -70,6 +70,52 @@ export function getCachedMermaidSvg(
   return mermaidSvgCache.get(`${configKey}\0${prepared}`)
 }
 
+function injectEmptySubgraphPlaceholdersForRender(source: string): string {
+  if (!/^\s*(?:flowchart|graph)\b/im.test(source) || !/^\s*subgraph\b/im.test(source)) {
+    return source
+  }
+  const lines = source.split(/\r?\n/)
+  const out: string[] = []
+  const placeholderIds: string[] = []
+  const stack: Array<{ hasContent: boolean; indent: string }> = []
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (/^subgraph\b/i.test(trimmed)) {
+      const indentMatch = /^(\s*)/.exec(line)
+      if (stack.length > 0) stack[stack.length - 1].hasContent = true
+      stack.push({ hasContent: false, indent: indentMatch ? indentMatch[1] : '  ' })
+      out.push(line)
+      continue
+    }
+    if (/^end$/i.test(trimmed) && stack.length > 0) {
+      const top = stack.pop()!
+      if (!top.hasContent) {
+        const pid = `__mv_empty_lane_${placeholderIds.length + 1}`
+        placeholderIds.push(pid)
+        out.push(`${top.indent}  ${pid}["拖入节点至此泳道"]`)
+      }
+      out.push(line)
+      continue
+    }
+    if (
+      stack.length > 0 &&
+      trimmed &&
+      !trimmed.startsWith('%%') &&
+      !/^direction\b/i.test(trimmed)
+    ) {
+      stack[stack.length - 1].hasContent = true
+    }
+    out.push(line)
+  }
+
+  if (placeholderIds.length === 0) return source
+  for (const pid of placeholderIds) {
+    out.push(`  style ${pid} fill:transparent,stroke:transparent,color:#94a3b8`)
+  }
+  return out.join('\n')
+}
+
 export async function renderMermaidSvg(
   code: string,
   isDark: boolean,
@@ -153,7 +199,7 @@ export async function renderMermaidSvg(
               }
             : {}),
         themeCSS:
-          '.node rect, .node polygon { stroke-width: 1.4px; } .node rect { rx: 8px; ry: 8px; } .edgePath .path { stroke-width: 1.5px; } .edgeLabel { font-size: 12px; }',
+          '.node rect, .node polygon { stroke-width: 1.4px; } .node rect { rx: 8px; ry: 8px; } .cluster rect { rx: 10px; ry: 10px; stroke-width: 1.5px; } .cluster-label span, .cluster-label p { font-weight: 600; } .edgePath .path { stroke-width: 1.5px; } .edgeLabel { font-size: 12px; }',
         securityLevel: 'strict',
         suppressErrorRendering: true,
         flowchart: {
@@ -175,8 +221,9 @@ export async function renderMermaidSvg(
       document.getElementById(`d${id}`)?.remove()
       document.getElementById(id)?.remove()
     }
+    const renderSource = injectEmptySubgraphPlaceholdersForRender(prepared)
     try {
-      const rendered = await mermaid.render(renderId, prepared)
+      const rendered = await mermaid.render(renderId, renderSource)
       result = { svg: rendered.svg }
       if (requestedGeneration === cacheGeneration && rendered.svg.length <= MAX_MERMAID_SVG_BYTES) {
         mermaidSvgCache.set(cacheKey, rendered.svg, (cacheKey.length + rendered.svg.length) * 2)
@@ -188,7 +235,10 @@ export async function renderMermaidSvg(
       if (repaired && !signal?.aborted) {
         const retryId = `mv-mermaid-${++mermaidRenderSeq}`
         try {
-          const retried = await mermaid.render(retryId, repaired)
+          const retried = await mermaid.render(
+            retryId,
+            injectEmptySubgraphPlaceholdersForRender(repaired)
+          )
           result = { svg: retried.svg }
           if (requestedGeneration === cacheGeneration && retried.svg.length <= MAX_MERMAID_SVG_BYTES) {
             mermaidSvgCache.set(cacheKey, retried.svg, (cacheKey.length + retried.svg.length) * 2)
