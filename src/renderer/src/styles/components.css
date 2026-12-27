@@ -270,9 +270,11 @@ html[data-orb='true'], html[data-orb='true'] body, html[data-orb='true'] #root,
 html[data-orb-menu='true'], html[data-orb-menu='true'] body, html[data-orb-menu='true'] #root,
 html[data-pin='true'], html[data-pin='true'] body, html[data-pin='true'] #root,
 html[data-capture='true'], html[data-capture='true'] body, html[data-capture='true'] #root { background: transparent; overflow: hidden; }
-.mv-floating-orb-core { box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22), 0 1px 4px rgba(15, 23, 42, 0.14); }
-.mv-floating-orb:hover .mv-floating-orb-core { box-shadow: 0 8px 22px rgba(15, 23, 42, 0.28), 0 2px 6px rgba(15, 23, 42, 0.16); }
-.mv-orb-menu-card { box-shadow: 0 14px 36px rgba(15, 23, 42, 0.26), 0 2px 10px rgba(15, 23, 42, 0.14); }
+/* Keep orb and workbench drop shadows strictly within the 8px/10px transparent window gutter so edges never clip into a gray box. */
+.mv-floating-orb-core { box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16), 0 0 0 0.5px rgba(15, 23, 42, 0.08); }
+.mv-floating-orb:hover .mv-floating-orb-core { box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2), 0 0 0 0.5px rgba(15, 23, 42, 0.1); }
+.mv-orb-menu-card { box-shadow: 0 2px 5px rgba(15, 23, 42, 0.11), 0 0 0 0.5px rgba(15, 23, 42, 0.06); }
+:root.dark .mv-orb-menu-card { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.08); }
 .mv-orb-menu-card[data-busy='true'] *,
 .mv-orb-menu-card[data-busy='true'] *::before,
 .mv-orb-menu-card[data-busy='true'] *::after { transition: none !important; }

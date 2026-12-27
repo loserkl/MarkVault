@@ -824,6 +824,28 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   min-height: 72px;
 }
 
+@keyframes mv-mermaid-edge-flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+.mv-mermaid-flow-anim svg path.flowchart-link.edge-pattern-solid {
+  stroke-dasharray: 18 4 !important;
+  animation: mv-mermaid-edge-flow 1.15s linear infinite;
+}
+
+.mv-mermaid-flow-anim svg path.flowchart-link.edge-pattern-dotted {
+  stroke-dasharray: 6 5 !important;
+  animation: mv-mermaid-edge-flow 0.95s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-mermaid-flow-anim svg path.flowchart-link {
+    animation: none !important;
+  }
+}
+
 .mermaid-block svg {
   max-width: 100%;
   height: auto !important;

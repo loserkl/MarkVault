@@ -17,6 +17,8 @@ export interface IndependentRevealContext {
   focusedWindowFullscreen: boolean
   mainWindowVisible: boolean
   mainWindowFocused: boolean
+  /** True when mainWindow was left behind an external app (even if a plugin/widget later took focus). */
+  mainWindowBuriedBehindExternalApp?: boolean
 }
 
 export interface IndependentRevealPlan {
@@ -61,12 +63,19 @@ export function decideIndependentRevealAction(
     }
   }
 
-  const fromOutsideOrHidden = ctx.appHidden || ctx.openedFromBackground || ctx.externalAppForeground
+  const fromOutsideOrHidden =
+    ctx.appHidden ||
+    ctx.openedFromBackground ||
+    ctx.externalAppForeground ||
+    Boolean(ctx.mainWindowBuriedBehindExternalApp)
   const needsSpacePlacement = fromOutsideOrHidden || ctx.focusedWindowFullscreen
 
   return {
     captureExternalPid: ctx.openedFromBackground && ctx.externalAppForeground,
-    hideUnfocusedMainWindow: ctx.mainWindowVisible && !ctx.mainWindowFocused && fromOutsideOrHidden,
+    // When app.isHidden() is true on macOS, Electron reports mainWindowVisible=false even though
+    // AppKit still unhides mainWindow on app.show(); explicitly hide unfocused mainWindow in both cases.
+    hideUnfocusedMainWindow:
+      !ctx.mainWindowFocused && fromOutsideOrHidden && (ctx.mainWindowVisible || ctx.appHidden),
     tuckOtherUnpinnedPlugins: ctx.externalAppForeground || ctx.appHidden ? 'all' : 'buried',
     parkBuriedUnpinnedWidget:
       ctx.domain !== 'widget' && (ctx.externalAppForeground || ctx.appHidden),

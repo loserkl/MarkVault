@@ -51,6 +51,7 @@ import {
   WrapText,
   CornerDownLeft,
   Braces,
+  Activity,
   AlignLeft,
   AlignCenter,
   AlignRight,
@@ -1747,6 +1748,7 @@ function createMermaidBlockView(
   const code = String(node.attrs.code || '')
   const [editing, setEditing] = useState(!code.trim())
   const [canvasOpen, setCanvasOpen] = useState(false)
+  const [flowAnim, setFlowAnim] = useState(true)
   const [draft, setDraft] = useState(code)
   const [zoom, setZoom] = useState(1)
   const initialCached = getCachedMermaidSvg(code, isDark) ?? ''
@@ -2005,6 +2007,18 @@ function createMermaidBlockView(
                 : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
             }`}
           >
+            {parsedFlow && svgHtml && (
+              <IconButton
+                size="xs"
+                type="button"
+                active={flowAnim}
+                label={flowAnim ? '暂停节点流转动效' : '开启节点流转动效'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setFlowAnim((v) => !v)}
+              >
+                <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            )}
             {isEditable && parsedFlow && (
               <IconButton
                 size="xs"
@@ -2192,6 +2206,8 @@ function createMermaidBlockView(
                 : undefined
             }
             className={`mermaid-block mx-auto ${
+              parsedFlow && flowAnim ? 'mv-mermaid-flow-anim' : ''
+            } ${
               !editing && onOpenMermaidLightbox ? 'mv-mermaid-clickable' : ''
             } ${zoom !== 1 ? 'mv-mermaid-zoomed max-w-none' : 'w-full max-w-full'}`}
             style={

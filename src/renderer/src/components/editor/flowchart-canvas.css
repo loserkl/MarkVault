@@ -1,5 +1,5 @@
 /* ============================================================================
- * MarkVault Visual Workflow Flowchart Canvas — Lightweight, Smooth, Native Feel
+ * MarkVault Visual Workflow Flowchart Canvas — True Geometric Shapes + Flow Pulse
  * Loaded lazily ONLY when opening the visual workflow canvas designer.
  * ============================================================================ */
 
@@ -64,21 +64,39 @@
   color: #3b82f6;
 }
 
+.mv-wf-palette-item[data-palette-color='green'] .mv-wf-palette-icon {
+  color: #10b981;
+}
+
 .mv-wf-palette-item[data-palette-color='amber'] .mv-wf-palette-icon {
   color: #f59e0b;
+}
+
+.mv-wf-palette-item[data-palette-color='rose'] .mv-wf-palette-icon {
+  color: #f43f5e;
 }
 
 .mv-wf-palette-item[data-palette-color='purple'] .mv-wf-palette-icon {
   color: #8b5cf6;
 }
 
-/* Sculpted Workflow Node Card — zero transform transition so dragging stays locked at 60/120fps */
+/* ============================================================================
+ * Sculpted Workflow Nodes (CSS native rounded shapes + SVG true geometric shapes)
+ * Zero transform transitions so node dragging stays locked at 60/120fps.
+ * ============================================================================ */
 .mv-wf-node {
   position: relative;
-  min-width: 148px;
-  max-width: 248px;
+  width: 100%;
+  height: 100%;
+  min-width: 112px;
+  min-height: 44px;
   padding: 10px 14px;
-  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border-radius: 10px;
   border: 1.5px solid var(--mv-wf-stroke, var(--mv-separator-strong));
   background: var(--mv-wf-bg, var(--mv-bg-elevated));
   color: var(--mv-wf-fg, var(--mv-text-primary));
@@ -95,7 +113,6 @@
 .react-flow__node.dragging .mv-wf-node {
   transition: none !important;
   cursor: grabbing;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
 }
 
 .mv-wf-node.is-selected {
@@ -105,37 +122,168 @@
     0 4px 12px rgba(15, 23, 42, 0.1);
 }
 
-.mv-wf-node[data-shape='start'] {
-  border-radius: 999px;
-  padding: 9px 18px;
+/* Native CSS rounded shapes */
+.mv-wf-node[data-vshape='process'] {
+  border-radius: 8px;
 }
 
-.mv-wf-node[data-shape='note'] {
-  border-radius: 10px;
+.mv-wf-node[data-vshape='note'] {
+  border-radius: 16px;
+}
+
+.mv-wf-node[data-vshape='start'] {
+  border-radius: 999px;
+  padding: 9px 20px;
+}
+
+.mv-wf-node[data-vshape='circle'] {
+  border-radius: 999px;
+  padding: 12px;
+}
+
+.mv-wf-node[data-vshape='doubleCircle'] {
+  border-radius: 999px;
+  padding: 14px;
+}
+
+.mv-wf-node[data-vshape='doubleCircle']::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--mv-wf-stroke, var(--mv-separator-strong));
+  pointer-events: none;
+}
+
+.mv-wf-node[data-vshape='doubleCircle'].is-selected::before {
+  border-color: var(--mv-fill-accent);
+}
+
+/* Vector polygon / cylinder shapes: shell is transparent, SVG draws exact geometry */
+.mv-wf-node[data-vector='true'] {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.mv-wf-node[data-vector='true']:hover {
+  box-shadow: none;
+}
+
+.mv-wf-node[data-vector='true'].is-selected {
+  box-shadow: none;
+}
+
+.mv-wf-shape-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.08));
+}
+
+.mv-wf-node[data-vector='true']:hover .mv-wf-shape-svg {
+  filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.12));
+}
+
+.mv-wf-node[data-vector='true'].is-selected .mv-wf-shape-svg {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--mv-fill-accent) 45%, transparent));
+}
+
+.mv-wf-shape-path {
+  fill: var(--mv-wf-bg, var(--mv-bg-elevated));
+  stroke: var(--mv-wf-stroke, var(--mv-separator-strong));
+  stroke-width: 1.6px;
+  stroke-linejoin: round;
+  transition: stroke 110ms var(--mv-ease-out);
+}
+
+.mv-wf-shape-cap {
+  fill: color-mix(in srgb, var(--mv-wf-stroke, var(--mv-separator-strong)) 10%, var(--mv-wf-bg, var(--mv-bg-elevated)));
+}
+
+.mv-wf-shape-divider {
+  stroke: var(--mv-wf-stroke, var(--mv-separator-strong));
+  stroke-width: 1.4px;
+  opacity: 0.72;
+}
+
+.mv-wf-node[data-vector='true'].is-selected .mv-wf-shape-path,
+.mv-wf-node[data-vector='true'].is-selected .mv-wf-shape-divider {
+  stroke: var(--mv-fill-accent);
+  stroke-width: 2px;
+}
+
+/* Shape-specific text safe insets so labels sit comfortably inside sloped borders */
+.mv-wf-node[data-vshape='decision'] {
+  padding: 20px 30px;
+}
+
+.mv-wf-node[data-vshape='hexagon'] {
+  padding: 10px 26px;
+}
+
+.mv-wf-node[data-vshape='io'],
+.mv-wf-node[data-vshape='ioAlt'],
+.mv-wf-node[data-vshape='trap'],
+.mv-wf-node[data-vshape='trapAlt'] {
+  padding: 10px 24px;
+}
+
+.mv-wf-node[data-vshape='asymmetric'] {
+  padding: 10px 22px 10px 24px;
+}
+
+/* Custom node border styles (solid default, dashed, thick) */
+.mv-wf-node[data-border='dashed']:not([data-vector='true']) {
   border-style: dashed;
 }
 
-.mv-wf-node[data-shape='subroutine'] {
-  border-left-width: 4px;
-  border-right-width: 4px;
+.mv-wf-node[data-border='dashed'][data-vector='true'] .mv-wf-shape-path {
+  stroke-dasharray: 6 4;
 }
 
-.mv-wf-node[data-shape='decision'] {
-  border-radius: 14px;
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--mv-wf-accent, var(--mv-fill-warning)) 8%, transparent) 0%,
-    transparent 55%
-  );
+.mv-wf-node[data-border='thick']:not([data-vector='true']) {
+  border-width: 2.5px;
 }
 
-.mv-wf-node[data-shape='database'] {
-  border-top-width: 4px;
-  border-radius: 12px 12px 14px 14px;
+.mv-wf-node[data-border='thick'][data-vector='true'] .mv-wf-shape-path {
+  stroke-width: 2.6px;
 }
 
-.mv-wf-node[data-shape='io'] {
-  border-radius: 14px 6px 14px 6px;
+.mv-wf-node[data-vshape='database'] {
+  padding: 22px 14px 12px;
+}
+
+.mv-wf-node[data-vshape='subroutine'] {
+  padding: 10px 22px;
+}
+
+/* Step-by-step live traversal active node halo */
+@keyframes mv-wf-node-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px var(--mv-fill-accent), 0 0 0 6px color-mix(in srgb, var(--mv-fill-accent) 22%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 2.5px var(--mv-fill-accent), 0 0 0 11px color-mix(in srgb, var(--mv-fill-accent) 8%, transparent);
+  }
+}
+
+.mv-wf-node.is-flow-active:not([data-vector='true']) {
+  border-color: var(--mv-fill-accent);
+  animation: mv-wf-node-pulse 1.1s ease-in-out infinite;
+}
+
+.mv-wf-node[data-vector='true'].is-flow-active .mv-wf-shape-svg {
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--mv-fill-accent) 68%, transparent));
+}
+
+.mv-wf-node[data-vector='true'].is-flow-active .mv-wf-shape-path {
+  stroke: var(--mv-fill-accent);
+  stroke-width: 2.2px;
 }
 
 /* Color themes (Light & Dark adaptive) */
@@ -204,7 +352,20 @@
   --mv-wf-fg: #ede9fe;
 }
 
-/* Magnetic 4-direction handles: clean at rest, crisp ring on hover/connect */
+/* NodeResizer handles (clean subtle corner dots on selected node) */
+.mv-wf-resizer-line {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 45%, transparent) !important;
+}
+
+.mv-wf-resizer-handle {
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 2px !important;
+  background: var(--mv-bg-window) !important;
+  border: 1.5px solid var(--mv-fill-accent) !important;
+}
+
+/* Magnetic 4-direction handles */
 .mv-wf-node .mv-wf-handle {
   width: 9px;
   height: 9px;
@@ -213,6 +374,7 @@
   border: 2px solid var(--mv-fill-accent);
   opacity: 0;
   transition: opacity 110ms var(--mv-ease-out), background-color 110ms var(--mv-ease-out);
+  z-index: 6;
 }
 
 .mv-wf-node:hover .mv-wf-handle,
@@ -225,7 +387,7 @@
   background: var(--mv-fill-accent);
 }
 
-/* Quick downstream "+" add button placed with clear offset outside handle */
+/* Quick downstream "+" add button placed cleanly outside handle */
 .mv-wf-quick-add {
   position: absolute;
   width: 22px;
@@ -244,15 +406,232 @@
   cursor: pointer;
 }
 
-.mv-wf-node.is-selected .mv-wf-quick-add,
+.mv-wf-node.is-single-selected .mv-wf-quick-add,
 .mv-wf-node:hover .mv-wf-quick-add {
   opacity: 1;
   pointer-events: auto;
 }
 
+/* ============================================================================
+ * Visual Swimlane / Group Container Nodes (BPMN Horizontal & Vertical Lanes)
+ * ============================================================================ */
+.react-flow__node-swimlaneNode {
+  z-index: -1 !important;
+}
+
+.mv-wf-lane {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  border: 1.5px solid var(--mv-lane-stroke, var(--mv-separator-strong));
+  background: var(--mv-lane-bg, color-mix(in srgb, var(--mv-bg-subtle) 58%, transparent));
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  user-select: none;
+  transition: border-color 110ms var(--mv-ease-out);
+}
+
+.mv-wf-lane[data-orientation='horizontal'] {
+  flex-direction: row;
+}
+
+.mv-wf-lane.is-selected {
+  border-color: var(--mv-fill-accent);
+  box-shadow: 0 0 0 2px var(--mv-focus-ring);
+}
+
+.mv-wf-lane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--mv-lane-stroke, var(--mv-separator));
+  background: var(--mv-lane-header-bg, color-mix(in srgb, var(--mv-bg-elevated) 84%, transparent));
+  color: var(--mv-lane-fg, var(--mv-text-primary));
+  border-top-left-radius: 10.5px;
+  border-top-right-radius: 10.5px;
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.react-flow__node.dragging .mv-wf-lane-header {
+  cursor: grabbing;
+}
+
+.mv-wf-lane[data-orientation='horizontal'] .mv-wf-lane-header {
+  width: 38px;
+  min-width: 38px;
+  height: 100%;
+  padding: 12px 6px;
+  flex-direction: column;
+  justify-content: center;
+  border-bottom: none;
+  border-right: 1px solid var(--mv-lane-stroke, var(--mv-separator));
+  border-top-right-radius: 0;
+  border-bottom-left-radius: 10.5px;
+}
+
+.mv-wf-lane[data-orientation='horizontal'] .mv-wf-lane-title {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  letter-spacing: 0.06em;
+}
+
+.mv-wf-lane-count {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mv-lane-stroke, var(--mv-separator-strong)) 22%, transparent);
+  color: var(--mv-lane-fg, var(--mv-text-secondary));
+  font-variant-numeric: tabular-nums;
+}
+
+.mv-wf-lane[data-orientation='horizontal'] .mv-wf-lane-count {
+  padding: 2px 4px;
+}
+
+.mv-wf-lane[data-color='blue'] {
+  --mv-lane-bg: rgba(239, 246, 255, 0.56);
+  --mv-lane-header-bg: rgba(219, 234, 254, 0.72);
+  --mv-lane-stroke: rgba(96, 165, 250, 0.72);
+  --mv-lane-fg: #1e40af;
+}
+
+.mv-wf-lane[data-color='green'] {
+  --mv-lane-bg: rgba(236, 253, 245, 0.56);
+  --mv-lane-header-bg: rgba(209, 250, 229, 0.72);
+  --mv-lane-stroke: rgba(52, 211, 153, 0.72);
+  --mv-lane-fg: #065f46;
+}
+
+.mv-wf-lane[data-color='amber'] {
+  --mv-lane-bg: rgba(255, 251, 235, 0.62);
+  --mv-lane-header-bg: rgba(254, 243, 199, 0.76);
+  --mv-lane-stroke: rgba(251, 191, 36, 0.78);
+  --mv-lane-fg: #92400e;
+}
+
+.mv-wf-lane[data-color='rose'] {
+  --mv-lane-bg: rgba(255, 241, 242, 0.58);
+  --mv-lane-header-bg: rgba(255, 228, 230, 0.74);
+  --mv-lane-stroke: rgba(251, 113, 133, 0.72);
+  --mv-lane-fg: #9f1239;
+}
+
+.mv-wf-lane[data-color='purple'] {
+  --mv-lane-bg: rgba(245, 243, 255, 0.58);
+  --mv-lane-header-bg: rgba(237, 233, 254, 0.74);
+  --mv-lane-stroke: rgba(167, 139, 250, 0.74);
+  --mv-lane-fg: #5b21b6;
+}
+
+:root.dark .mv-wf-lane[data-color='blue'] {
+  --mv-lane-bg: color-mix(in srgb, #3b82f6 9%, var(--mv-bg-canvas));
+  --mv-lane-header-bg: color-mix(in srgb, #3b82f6 18%, var(--mv-bg-elevated));
+  --mv-lane-stroke: color-mix(in srgb, #60a5fa 48%, var(--mv-separator));
+  --mv-lane-fg: #bfdbfe;
+}
+
+:root.dark .mv-wf-lane[data-color='green'] {
+  --mv-lane-bg: color-mix(in srgb, #10b981 9%, var(--mv-bg-canvas));
+  --mv-lane-header-bg: color-mix(in srgb, #10b981 18%, var(--mv-bg-elevated));
+  --mv-lane-stroke: color-mix(in srgb, #34d399 48%, var(--mv-separator));
+  --mv-lane-fg: #a7f3d0;
+}
+
+:root.dark .mv-wf-lane[data-color='amber'] {
+  --mv-lane-bg: color-mix(in srgb, #f59e0b 9%, var(--mv-bg-canvas));
+  --mv-lane-header-bg: color-mix(in srgb, #f59e0b 18%, var(--mv-bg-elevated));
+  --mv-lane-stroke: color-mix(in srgb, #fbbf24 48%, var(--mv-separator));
+  --mv-lane-fg: #fde68a;
+}
+
+:root.dark .mv-wf-lane[data-color='rose'] {
+  --mv-lane-bg: color-mix(in srgb, #f43f5e 9%, var(--mv-bg-canvas));
+  --mv-lane-header-bg: color-mix(in srgb, #f43f5e 18%, var(--mv-bg-elevated));
+  --mv-lane-stroke: color-mix(in srgb, #fb7185 48%, var(--mv-separator));
+  --mv-lane-fg: #fecdd3;
+}
+
+:root.dark .mv-wf-lane[data-color='purple'] {
+  --mv-lane-bg: color-mix(in srgb, #8b5cf6 9%, var(--mv-bg-canvas));
+  --mv-lane-header-bg: color-mix(in srgb, #8b5cf6 18%, var(--mv-bg-elevated));
+  --mv-lane-stroke: color-mix(in srgb, #a78bfa 48%, var(--mv-separator));
+  --mv-lane-fg: #ddd6fe;
+}
+
 .react-flow__node.dragging .mv-wf-quick-add {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+/* ============================================================================
+ * GPU-friendly Pure CSS Live Edge Flow Animation (Zero JS ticks, auto-paused on drag)
+ * ============================================================================ */
+@keyframes mv-wf-edge-flow-forward {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mv-wf-edge-flow-reverse {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 24;
+  }
+}
+
+.mv-wf-edge-flow {
+  fill: none;
+  pointer-events: none;
+  stroke: color-mix(in srgb, var(--mv-fill-accent) 72%, transparent);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-dasharray: 5 19;
+  animation: mv-wf-edge-flow-forward 1.15s linear infinite;
+}
+
+.mv-wf-edge-flow.is-thick {
+  stroke-width: 2.8px;
+  stroke-dasharray: 7 17;
+}
+
+.mv-wf-edge-flow.is-dashed {
+  stroke-dasharray: 4 20;
+  opacity: 0.85;
+}
+
+.mv-wf-edge-flow.is-reverse {
+  stroke: color-mix(in srgb, var(--mv-fill-accent) 45%, transparent);
+  stroke-dasharray: 4 20;
+  animation: mv-wf-edge-flow-reverse 1.35s linear infinite;
+}
+
+.mv-wf-edge-flow.is-highlighted {
+  stroke: var(--mv-fill-accent);
+  stroke-width: 2.6px;
+  stroke-dasharray: 7 17;
+  animation-duration: 0.72s;
+}
+
+.mv-wf-canvas-root.is-interacting .mv-wf-edge-flow {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-wf-edge-flow,
+  .mv-wf-node.is-flow-active {
+    animation: none !important;
+  }
 }
 
 /* Edge label pill */

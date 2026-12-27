@@ -12,6 +12,8 @@ export type FlowNodeShape =
   | 'subroutine'
   | 'io'
 export type FlowNodeColor = 'default' | 'blue' | 'green' | 'amber' | 'rose' | 'purple'
+export type FlowNodeBorderStyle = 'solid' | 'dashed' | 'thick'
+export type FlowLaneOrientation = 'vertical' | 'horizontal'
 export type FlowEdgeStyle = 'solid' | 'dashed' | 'thick'
 export type FlowEdgeArrow = 'arrow' | 'open' | 'bi'
 export type FlowShapeVariant =
@@ -28,6 +30,8 @@ export interface FlowSubgraph {
   title: string
   parentId?: string
   direction?: FlowDirection
+  color?: FlowNodeColor
+  laneOrientation?: FlowLaneOrientation
 }
 
 export interface FlowNode {
@@ -35,6 +39,7 @@ export interface FlowNode {
   label: string
   shape: FlowNodeShape
   color: FlowNodeColor
+  borderStyle?: FlowNodeBorderStyle
   subgraphId?: string
   customStyle?: string
   className?: string
@@ -54,6 +59,81 @@ export interface FlowEdge {
 export interface FlowNodePosition {
   x: number
   y: number
+  w?: number
+  h?: number
+}
+
+export type FlowVisualShapeKey =
+  | 'process'
+  | 'note'
+  | 'start'
+  | 'decision'
+  | 'io'
+  | 'ioAlt'
+  | 'database'
+  | 'subroutine'
+  | 'hexagon'
+  | 'circle'
+  | 'doubleCircle'
+  | 'trap'
+  | 'trapAlt'
+  | 'asymmetric'
+
+export interface FlowVisualShapeSpec {
+  key: FlowVisualShapeKey
+  label: string
+  shape: FlowNodeShape
+  shapeVariant?: FlowShapeVariant
+  defaultLabel: string
+  defaultColor: FlowNodeColor
+  primary?: boolean
+}
+
+export const FLOW_VISUAL_SHAPES: ReadonlyArray<FlowVisualShapeSpec> = [
+  { key: 'process', label: '矩形步骤', shape: 'process', defaultLabel: '处理步骤', defaultColor: 'default', primary: true },
+  { key: 'note', label: '圆角卡片', shape: 'note', defaultLabel: '圆角步骤', defaultColor: 'default', primary: true },
+  { key: 'start', label: '胶囊起止', shape: 'start', defaultLabel: '开始 / 结束', defaultColor: 'blue', primary: true },
+  { key: 'decision', label: '菱形判断', shape: 'decision', defaultLabel: '条件判断？', defaultColor: 'amber', primary: true },
+  { key: 'io', label: '平行四边形', shape: 'io', defaultLabel: '输入 / 输出', defaultColor: 'default', primary: true },
+  { key: 'database', label: '圆柱数据库', shape: 'database', defaultLabel: '数据存储', defaultColor: 'purple', primary: true },
+  { key: 'subroutine', label: '子流程', shape: 'subroutine', defaultLabel: '子流程', defaultColor: 'default', primary: true },
+  { key: 'hexagon', label: '六边形准备', shape: 'decision', shapeVariant: 'hexagon', defaultLabel: '前置准备', defaultColor: 'amber' },
+  { key: 'circle', label: '圆形节点', shape: 'start', shapeVariant: 'circle', defaultLabel: '节点', defaultColor: 'blue' },
+  { key: 'doubleCircle', label: '双圆终点', shape: 'start', shapeVariant: 'doubleCircle', defaultLabel: '结束', defaultColor: 'green' },
+  { key: 'trap', label: '正梯形', shape: 'io', shapeVariant: 'trap', defaultLabel: '人工操作', defaultColor: 'default' },
+  { key: 'trapAlt', label: '倒梯形', shape: 'io', shapeVariant: 'trapAlt', defaultLabel: '收尾校验', defaultColor: 'default' },
+  { key: 'ioAlt', label: '左倾平行四边形', shape: 'io', shapeVariant: 'ioAlt', defaultLabel: '数据输出', defaultColor: 'default' },
+  { key: 'asymmetric', label: '旗帜标签', shape: 'note', shapeVariant: 'asymmetric', defaultLabel: '事件标记', defaultColor: 'rose' }
+]
+
+const VISUAL_SHAPE_MAP = new Map(FLOW_VISUAL_SHAPES.map((s) => [s.key, s]))
+
+export function getFlowVisualShapeKey(node: Pick<FlowNode, 'shape' | 'shapeVariant'>): FlowVisualShapeKey {
+  if (node.shapeVariant) {
+    if (
+      node.shapeVariant === 'hexagon' ||
+      node.shapeVariant === 'circle' ||
+      node.shapeVariant === 'doubleCircle' ||
+      node.shapeVariant === 'trap' ||
+      node.shapeVariant === 'trapAlt' ||
+      node.shapeVariant === 'ioAlt' ||
+      node.shapeVariant === 'asymmetric'
+    ) {
+      return node.shapeVariant
+    }
+  }
+  return node.shape
+}
+
+export function applyFlowVisualShape(node: FlowNode, key: FlowVisualShapeKey): void {
+  const spec = VISUAL_SHAPE_MAP.get(key)
+  if (!spec) return
+  node.shape = spec.shape
+  if (spec.shapeVariant) {
+    node.shapeVariant = spec.shapeVariant
+  } else {
+    delete node.shapeVariant
+  }
 }
 
 export interface FlowGraph {
@@ -174,6 +254,35 @@ export const NON_IT_FLOW_PRESETS: readonly FlowPreset[] = [
         { id: 'e3', from: 'N3', to: 'N4', label: '是' },
         { id: 'e4', from: 'N3', to: 'N5', label: '否' },
         { id: 'e5', from: 'N4', to: 'N6', label: '' },
+        { id: 'e6', from: 'N5', to: 'N6', label: '' }
+      ]
+    }
+  },
+  {
+    id: 'swimlane',
+    label: '跨部门泳道图',
+    description: '产品 / 研发 / 测试多泳道协同交付',
+    graph: {
+      direction: 'LR',
+      subgraphs: [
+        { id: 'SG1', title: '产品与需求方', color: 'blue', laneOrientation: 'horizontal' },
+        { id: 'SG2', title: '研发团队', color: 'purple', laneOrientation: 'horizontal' },
+        { id: 'SG3', title: '测试与发布', color: 'green', laneOrientation: 'horizontal' }
+      ],
+      nodes: [
+        { id: 'N1', label: '提交需求评审', shape: 'start', color: 'blue', subgraphId: 'SG1' },
+        { id: 'N6', label: '业务验收闭环', shape: 'note', color: 'blue', subgraphId: 'SG1' },
+        { id: 'N2', label: '方案设计与排期', shape: 'process', color: 'purple', subgraphId: 'SG2' },
+        { id: 'N3', label: '开发与自测', shape: 'process', color: 'purple', subgraphId: 'SG2' },
+        { id: 'N4', label: 'QA 验收通过？', shape: 'decision', color: 'amber', subgraphId: 'SG3' },
+        { id: 'N5', label: '灰度发布上线', shape: 'start', color: 'green', subgraphId: 'SG3' }
+      ],
+      edges: [
+        { id: 'e1', from: 'N1', to: 'N2', label: '' },
+        { id: 'e2', from: 'N2', to: 'N3', label: '' },
+        { id: 'e3', from: 'N3', to: 'N4', label: '提测' },
+        { id: 'e4', from: 'N4', to: 'N3', label: '缺陷修复', dashed: true },
+        { id: 'e5', from: 'N4', to: 'N5', label: '通过' },
         { id: 'e6', from: 'N5', to: 'N6', label: '' }
       ]
     }
@@ -421,10 +530,22 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
       lines.push(`  style ${node.id} ${node.customStyle}`)
       continue
     }
-    if (node.color === 'default') continue
-    const meta = getFlowColorMeta(node.color)
-    if (meta.fill) {
-      lines.push(`  style ${node.id} fill:${meta.fill},stroke:${meta.stroke},color:${meta.text}`)
+    const border = node.borderStyle && node.borderStyle !== 'solid' ? node.borderStyle : undefined
+    if (node.color === 'default' && !border) continue
+    const parts: string[] = []
+    if (node.color !== 'default') {
+      const meta = getFlowColorMeta(node.color)
+      if (meta.fill) {
+        parts.push(`fill:${meta.fill}`, `stroke:${meta.stroke}`, `color:${meta.text}`)
+      }
+    }
+    if (border === 'dashed') {
+      parts.push('stroke-dasharray:5 5')
+    } else if (border === 'thick') {
+      parts.push('stroke-width:2.5px')
+    }
+    if (parts.length > 0) {
+      lines.push(`  style ${node.id} ${parts.join(',')}`)
     }
   }
 
@@ -434,12 +555,43 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
     }
   }
 
+  if (subgraphs.length > 0) {
+    const laneTokens: string[] = []
+    for (const sg of subgraphs) {
+      if (!sg.color && !sg.laneOrientation) continue
+      const c = sg.color ?? 'default'
+      const o = sg.laneOrientation ?? 'vertical'
+      if (c === 'default' && o === 'vertical') continue
+      laneTokens.push(`${sg.id}:${c}:${o}`)
+    }
+    if (laneTokens.length > 0) {
+      lines.push(`  %% @mv-lane ${laneTokens.join(' ')}`)
+    }
+  }
+
   if (graph.positions) {
     const posTokens: string[] = []
-    for (const node of graph.nodes) {
-      const pos = graph.positions[node.id]
+    const validIds = [...graph.nodes.map((n) => n.id), ...subgraphs.map((sg) => sg.id)]
+    const seenPosIds = new Set<string>()
+    for (const id of validIds) {
+      if (seenPosIds.has(id)) continue
+      seenPosIds.add(id)
+      const pos = graph.positions[id]
       if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue
-      posTokens.push(`${node.id}:${Math.round(pos.x)},${Math.round(pos.y)}`)
+      const rx = Math.round(pos.x)
+      const ry = Math.round(pos.y)
+      if (
+        typeof pos.w === 'number' &&
+        typeof pos.h === 'number' &&
+        Number.isFinite(pos.w) &&
+        Number.isFinite(pos.h) &&
+        pos.w >= 64 &&
+        pos.h >= 36
+      ) {
+        posTokens.push(`${id}:${rx},${ry},${Math.round(pos.w)},${Math.round(pos.h)}`)
+      } else {
+        posTokens.push(`${id}:${rx},${ry}`)
+      }
     }
     if (posTokens.length > 0) {
       lines.push(`  %% @mv-pos ${posTokens.join(' ')}`)
@@ -855,27 +1007,43 @@ function parseSubgraphHeader(
   return { id, title: trimmed }
 }
 
-function matchesPresetStyle(props: string): FlowNodeColor | null {
-  const fillMatch = /fill:\s*(#[0-9A-Fa-f]{6})/i.exec(props)
-  if (!fillMatch) return null
-  const mapped = COLOR_BY_FILL.get(fillMatch[1].toUpperCase())
-  if (!mapped) return null
-  const meta = getFlowColorMeta(mapped)
-  // Only collapse into preset color if there are no extra custom CSS rules (like stroke-width / stroke-dasharray)
+function matchesPresetStyle(
+  props: string
+): { color: FlowNodeColor; borderStyle?: FlowNodeBorderStyle } | null {
   const parts = props
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean)
+  if (parts.length === 0) return null
+
+  const fillMatch = /fill:\s*(#[0-9A-Fa-f]{6})/i.exec(props)
+  const mapped: FlowNodeColor = fillMatch
+    ? (COLOR_BY_FILL.get(fillMatch[1].toUpperCase()) ?? (null as unknown as FlowNodeColor))
+    : 'default'
+  if (!mapped) return null
+  const meta = getFlowColorMeta(mapped)
+  let borderStyle: FlowNodeBorderStyle | undefined
+
   for (const part of parts) {
     const [kRaw, vRaw] = part.split(':').map((s) => s.trim())
     const k = (kRaw ?? '').toLowerCase()
     const v = (vRaw ?? '').toUpperCase()
-    if (k === 'fill' && v === meta.fill.toUpperCase()) continue
-    if (k === 'stroke' && v === meta.stroke.toUpperCase()) continue
-    if (k === 'color' && v === meta.text.toUpperCase()) continue
+    if (mapped !== 'default') {
+      if (k === 'fill' && v === meta.fill.toUpperCase()) continue
+      if (k === 'stroke' && v === meta.stroke.toUpperCase()) continue
+      if (k === 'color' && v === meta.text.toUpperCase()) continue
+    }
+    if (k === 'stroke-dasharray' && /^\d+\s+\d+$/.test(vRaw ?? '')) {
+      borderStyle = 'dashed'
+      continue
+    }
+    if (k === 'stroke-width' && /^2\.5px$/i.test(vRaw ?? '')) {
+      borderStyle = 'thick'
+      continue
+    }
     return null
   }
-  return mapped
+  return { color: mapped, ...(borderStyle ? { borderStyle } : {}) }
 }
 
 export function parseMermaidFlowchart(source: string): FlowGraph | null {
@@ -945,6 +1113,8 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
   // Join multi-line double-quoted node labels before statement parsing
   const logicalLines: string[] = []
   const rawPositions: Record<string, FlowNodePosition> = {}
+  const rawLaneMeta: Record<string, { color?: FlowNodeColor; laneOrientation?: FlowLaneOrientation }> = {}
+  const validColorSet = new Set<string>(FLOW_NODE_COLOR_META.map((c) => c.value))
   while (idx < rawLines.length) {
     const raw = rawLines[idx]
     const trimmed = raw.trim()
@@ -968,12 +1138,34 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
       const posLineMatch = /^%%\s*@mv-pos\s+(.+)$/i.exec(trimmed)
       if (posLineMatch) {
         for (const tok of posLineMatch[1].trim().split(/\s+/)) {
-          const m = /^([^:\s]+):(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(tok)
+          const m = /^([^:\s]+):(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:,(\d+),(\d+))?$/.exec(tok)
           if (!m) continue
           const x = Math.round(Number(m[2]))
           const y = Math.round(Number(m[3]))
-          if (Number.isFinite(x) && Number.isFinite(y)) {
-            rawPositions[m[1]] = { x, y }
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue
+          const pos: FlowNodePosition = { x, y }
+          if (m[4] && m[5]) {
+            const w = Math.max(64, Math.min(2400, Math.round(Number(m[4]))))
+            const h = Math.max(36, Math.min(1600, Math.round(Number(m[5]))))
+            if (Number.isFinite(w) && Number.isFinite(h)) {
+              pos.w = w
+              pos.h = h
+            }
+          }
+          rawPositions[m[1]] = pos
+        }
+      }
+      const laneLineMatch = /^%%\s*@mv-lane\s+(.+)$/i.exec(trimmed)
+      if (laneLineMatch) {
+        for (const tok of laneLineMatch[1].trim().split(/\s+/)) {
+          const m = /^([^:\s]+):([a-z]+):([a-z]+)$/i.exec(tok)
+          if (!m) continue
+          const color = validColorSet.has(m[2]) ? (m[2] as FlowNodeColor) : undefined
+          const orient: FlowLaneOrientation | undefined =
+            m[3] === 'horizontal' || m[3] === 'vertical' ? m[3] : undefined
+          rawLaneMeta[m[1]] = {
+            ...(color && color !== 'default' ? { color } : {}),
+            ...(orient ? { laneOrientation: orient } : {})
           }
         }
       }
@@ -1164,9 +1356,10 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
   for (const { targetId, props } of deferredStyles) {
     const node = nodeMap.get(targetId)
     if (node) {
-      const presetColor = matchesPresetStyle(props)
-      if (presetColor) {
-        node.color = presetColor
+      const preset = matchesPresetStyle(props)
+      if (preset) {
+        node.color = preset.color
+        if (preset.borderStyle) node.borderStyle = preset.borderStyle
       } else {
         node.customStyle = props
       }
@@ -1175,10 +1368,22 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
     }
   }
 
+  for (const sg of subgraphs) {
+    const meta = rawLaneMeta[sg.id]
+    if (!meta) continue
+    if (meta.color) sg.color = meta.color
+    if (meta.laneOrientation) sg.laneOrientation = meta.laneOrientation
+  }
+
   const positions: Record<string, FlowNodePosition> = {}
   for (const node of nodes) {
     if (rawPositions[node.id]) {
       positions[node.id] = rawPositions[node.id]
+    }
+  }
+  for (const sg of subgraphs) {
+    if (rawPositions[sg.id]) {
+      positions[sg.id] = rawPositions[sg.id]
     }
   }
 
@@ -1273,7 +1478,15 @@ export function cloneFlowGraph(graph: FlowGraph): FlowGraph {
     ...(graph.positions
       ? {
           positions: Object.fromEntries(
-            Object.entries(graph.positions).map(([k, v]) => [k, { x: v.x, y: v.y }])
+            Object.entries(graph.positions).map(([k, v]) => [
+              k,
+              {
+                x: v.x,
+                y: v.y,
+                ...(typeof v.w === 'number' ? { w: v.w } : {}),
+                ...(typeof v.h === 'number' ? { h: v.h } : {})
+              }
+            ])
           )
         }
       : {})
@@ -1374,6 +1587,104 @@ export function computeAutoFlowLayout(graph: FlowGraph): Record<string, FlowNode
   const originX = 64
   const originY = 64
 
+  const subgraphs = graph.subgraphs ?? []
+  if (subgraphs.length > 0) {
+    // Swimlane-aware layered layout: allocate clean non-overlapping bands per subgraph and compute enclosing lane bounds.
+    const sgIds = new Set(subgraphs.map((s) => s.id))
+    const ungrouped = graph.nodes.filter((n) => !n.subgraphId || !sgIds.has(n.subgraphId))
+    const groups: Array<{ sg?: FlowSubgraph; members: FlowNode[] }> = [
+      ...(ungrouped.length > 0 ? [{ members: ungrouped }] : []),
+      ...subgraphs.map((sg) => ({
+        sg,
+        members: graph.nodes.filter((n) => n.subgraphId === sg.id)
+      }))
+    ]
+    const anyHorizontalLane = subgraphs.some((s) => s.laneOrientation === 'horizontal')
+    const anyVerticalLane = subgraphs.some((s) => s.laneOrientation === 'vertical')
+    const horizontalBands = anyHorizontalLane
+      ? true
+      : anyVerticalLane
+        ? false
+        : horizontal
+    const laneHeaderSize = horizontalBands ? 44 : 42
+    const padX = 28
+    const padY = 26
+    const bandGap = 24
+    const nodeEstW = 176
+    const nodeEstH = 82
+    let bandCursor = originY
+    let colCursor = originX
+
+    // Precompute global span across ranks so all swimlanes align neatly to the same length
+    const globalSpanRanks = Math.max(1, maxRank + 1)
+    const minBandSpan = horizontalBands
+      ? Math.max(460, laneHeaderSize + padX * 2 + (globalSpanRanks - 1) * colGap + nodeEstW)
+      : Math.max(360, laneHeaderSize + padY * 2 + (globalSpanRanks - 1) * rowGap + nodeEstH)
+
+    for (const grp of groups) {
+      const rankBuckets = new Map<number, FlowNode[]>()
+      let maxPerRank = 1
+      for (const m of grp.members) {
+        const r = rank.get(m.id) ?? 0
+        const arr = rankBuckets.get(r) ?? []
+        arr.push(m)
+        rankBuckets.set(r, arr)
+        if (arr.length > maxPerRank) maxPerRank = arr.length
+      }
+
+      if (horizontalBands) {
+        const bandH = Math.max(156, padY * 2 + (maxPerRank - 1) * rowGap + nodeEstH)
+        const bandX = originX
+        const bandY = snapToGrid(bandCursor)
+        const innerX = bandX + (grp.sg ? laneHeaderSize : 0) + padX
+        for (const [r, bucket] of rankBuckets.entries()) {
+          const effR = reversed ? maxRank - r : r
+          const offsetY = ((maxPerRank - bucket.length) * rowGap) / 2
+          bucket.forEach((m, idx) => {
+            result[m.id] = {
+              x: snapToGrid(innerX + effR * colGap),
+              y: snapToGrid(bandY + padY + offsetY + idx * rowGap)
+            }
+          })
+        }
+        if (grp.sg) {
+          result[grp.sg.id] = {
+            x: snapToGrid(bandX),
+            y: bandY,
+            w: snapToGrid(minBandSpan),
+            h: snapToGrid(bandH)
+          }
+        }
+        bandCursor = bandY + bandH + bandGap
+      } else {
+        const bandW = Math.max(240, padX * 2 + (maxPerRank - 1) * colGap + nodeEstW)
+        const bandX = snapToGrid(colCursor)
+        const bandY = originY
+        const innerY = bandY + (grp.sg ? laneHeaderSize : 0) + padY
+        for (const [r, bucket] of rankBuckets.entries()) {
+          const effR = reversed ? maxRank - r : r
+          const offsetX = ((maxPerRank - bucket.length) * colGap) / 2
+          bucket.forEach((m, idx) => {
+            result[m.id] = {
+              x: snapToGrid(bandX + padX + offsetX + idx * colGap),
+              y: snapToGrid(innerY + effR * rowGap)
+            }
+          })
+        }
+        if (grp.sg) {
+          result[grp.sg.id] = {
+            x: bandX,
+            y: snapToGrid(bandY),
+            w: snapToGrid(bandW),
+            h: snapToGrid(minBandSpan)
+          }
+        }
+        colCursor = bandX + bandW + bandGap
+      }
+    }
+    return result
+  }
+
   // Find maximum lane count to vertically/horizontally center narrower layers
   let maxLaneSize = 1
   for (const bucket of layers.values()) {
@@ -1401,4 +1712,40 @@ export function computeAutoFlowLayout(graph: FlowGraph): Record<string, FlowNode
   }
 
   return result
+}
+
+/** Computes a clean enclosing container rect for a subgraph that does not yet have explicit saved bounds. */
+export function computeSubgraphEnclosingBounds(
+  sg: FlowSubgraph,
+  nodes: readonly FlowNode[],
+  positions: Readonly<Record<string, FlowNodePosition>>
+): { x: number; y: number; w: number; h: number } {
+  const members = nodes.filter((n) => n.subgraphId === sg.id && positions[n.id])
+  const isHoriz = sg.laneOrientation === 'horizontal'
+  if (members.length === 0) {
+    return isHoriz ? { x: 64, y: 64, w: 560, h: 176 } : { x: 64, y: 64, w: 320, h: 280 }
+  }
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const m of members) {
+    const p = positions[m.id]
+    const w = p.w ?? 172
+    const h = p.h ?? 72
+    minX = Math.min(minX, p.x)
+    minY = Math.min(minY, p.y)
+    maxX = Math.max(maxX, p.x + w)
+    maxY = Math.max(maxY, p.y + h)
+  }
+  const padLeft = isHoriz ? 64 : 28
+  const padTop = isHoriz ? 24 : 52
+  const padRight = 28
+  const padBottom = 24
+  return {
+    x: snapToGrid(minX - padLeft),
+    y: snapToGrid(minY - padTop),
+    w: snapToGrid(Math.max(240, maxX - minX + padLeft + padRight)),
+    h: snapToGrid(Math.max(148, maxY - minY + padTop + padBottom))
+  }
 }

@@ -9,6 +9,7 @@ import {
   Handle,
   MarkerType,
   MiniMap,
+  NodeResizer,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -30,6 +31,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import './flowchart-canvas.css'
 import {
+  Activity,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
@@ -45,11 +47,10 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   ClipboardPaste,
   Code2,
   Copy,
-  Database,
-  Diamond,
   FolderPlus,
   GitBranch,
   GitFork,
@@ -65,10 +66,10 @@ import {
   Plus,
   PlusCircle,
   Redo2,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Square,
-  StickyNote,
   Trash2,
   Undo2,
   Unlink,
@@ -85,11 +86,14 @@ import {
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import {
+  applyFlowVisualShape,
   cloneFlowGraph,
   computeAutoFlowLayout,
+  computeSubgraphEnclosingBounds,
   FLOW_NODE_COLOR_META,
-  FLOW_NODE_SHAPE_META,
+  FLOW_VISUAL_SHAPES,
   getFlowEdgeStyle,
+  getFlowVisualShapeKey,
   nextFlowEdgeId,
   nextFlowNodeId,
   nextFlowSubgraphId,
@@ -101,47 +105,66 @@ import {
   type FlowEdgeArrow,
   type FlowEdgeStyle,
   type FlowGraph,
+  type FlowLaneOrientation,
   type FlowNode,
+  type FlowNodeBorderStyle,
   type FlowNodeColor,
   type FlowNodePosition,
-  type FlowNodeShape
+  type FlowSubgraph,
+  type FlowVisualShapeKey
 } from '../../utils/flowchartCodec'
+import {
+  FlowNodeShapeBackdrop,
+  FlowShapeIcon,
+  FlowSwimlaneIcon,
+  getShapeDefaultDimensions,
+  getShapeMinDimensions,
+  isSvgVectorShape
+} from './FlowchartShapeSvg'
 
 const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
 const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
 const SNAP_GRID: [number, number] = [16, 16]
 const MAX_HISTORY = 50
-const DEFAULT_NODE_WIDTH = 164
-const DEFAULT_NODE_HEIGHT = 48
+const LANE_PREFIX = '__mv_lane__:'
+const isLaneRfId = (id: string) => id.startsWith(LANE_PREFIX)
+const toLaneRfId = (sgId: string) => `${LANE_PREFIX}${sgId}`
+const fromLaneRfId = (rfId: string) => rfId.slice(LANE_PREFIX.length)
 const QUICK_EDGE_LABELS = ['是', '否', '通过', '退回'] as const
-const DEFAULT_SHAPE_LABEL: Record<FlowNodeShape, string> = {
-  start: '开始 / 结束',
-  process: '处理步骤',
-  decision: '条件判断？',
-  note: '说明节点',
-  database: '数据存储',
-  subroutine: '子流程',
-  io: '输入 / 输出'
-}
-const DEFAULT_SHAPE_COLOR: Record<FlowNodeShape, FlowNodeColor> = {
-  start: 'blue',
-  process: 'default',
-  decision: 'amber',
-  note: 'default',
-  database: 'purple',
-  subroutine: 'default',
-  io: 'default'
-}
+const PRIMARY_SHAPES = FLOW_VISUAL_SHAPES.filter((s) => s.primary)
+const EXTRA_SHAPES = FLOW_VISUAL_SHAPES.filter((s) => !s.primary)
+const QUICK_MENU_SHAPES: readonly FlowVisualShapeKey[] = [
+  'process',
+  'note',
+  'start',
+  'decision',
+  'database',
+  'circle'
+]
+const VISUAL_SHAPE_SPEC_MAP = new Map(FLOW_VISUAL_SHAPES.map((s) => [s.key, s]))
 
 type EdgeCurveMode = 'smoothstep' | 'bezier' | 'straight'
 type InteractionMode = 'select' | 'pan'
+type EdgeAnimOverride = 'inherit' | 'on' | 'off'
 
 interface WorkflowNodeData extends Record<string, unknown> {
   label: string
-  shape: FlowNodeShape
+  visualShape: FlowVisualShapeKey
   color: FlowNodeColor
+  borderStyle: FlowNodeBorderStyle
   subgraphTitle?: string
   direction: FlowDirection
+  editToken: number
+  isFlowActive: boolean
+  singleSelected: boolean
+}
+
+interface SwimlaneNodeData extends Record<string, unknown> {
+  sgId: string
+  title: string
+  color: FlowNodeColor
+  laneOrientation: FlowLaneOrientation
+  memberCount: number
   editToken: number
 }
 
@@ -151,15 +174,22 @@ interface WorkflowEdgeData extends Record<string, unknown> {
   arrow: FlowEdgeArrow
   curveMode: EdgeCurveMode
   editToken: number
+  flowAnimated: boolean
+  highlighted: boolean
 }
 
 type WorkflowRFNode = Node<WorkflowNodeData, 'workflowNode'>
+type SwimlaneRFNode = Node<SwimlaneNodeData, 'swimlaneNode'>
+type CanvasRFNode = WorkflowRFNode | SwimlaneRFNode
 type WorkflowRFEdge = Edge<WorkflowEdgeData, 'workflowEdge'>
 
 interface CanvasActions {
   renameNode: (id: string, nextLabel: string) => void
   quickAddNext: (id: string) => void
+  resizeNode: (id: string, x: number, y: number, w: number, h: number) => void
   renameEdge: (id: string, nextLabel: string) => void
+  renameSubgraph: (sgId: string, nextTitle: string) => void
+  resizeSubgraph: (sgId: string, x: number, y: number, w: number, h: number) => void
 }
 
 const CanvasActionsContext = createContext<React.MutableRefObject<CanvasActions> | null>(null)
@@ -168,23 +198,13 @@ interface CanvasContextMenu {
   x: number
   y: number
   flowPos: FlowNodePosition
-  kind: 'pane' | 'node' | 'edge'
+  kind: 'pane' | 'node' | 'edge' | 'lane'
   targetId?: string
 }
 
 interface CopiedSelection {
   nodes: Array<{ node: FlowNode; pos: FlowNodePosition }>
   edges: FlowEdge[]
-}
-
-const SHAPE_ICONS: Record<FlowNodeShape, React.ReactNode> = {
-  start: <Play className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
-  process: <Square className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
-  decision: <Diamond className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
-  note: <StickyNote className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
-  database: <Database className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
-  subroutine: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
-  io: <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
 }
 
 const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({ id, data, selected }) => {
@@ -225,6 +245,8 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
     }
   }
 
+  const minDim = getShapeMinDimensions(data.visualShape)
+  const vector = isSvgVectorShape(data.visualShape)
   const quickAddStyle: React.CSSProperties =
     data.direction === 'TD'
       ? { left: '50%', bottom: -34, transform: 'translateX(-50%)' }
@@ -234,30 +256,51 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
           ? { top: '50%', left: -34, transform: 'translateY(-50%)' }
           : { top: '50%', right: -34, transform: 'translateY(-50%)' }
 
+  const singleSelected = Boolean(selected && data.singleSelected)
+
   return (
     <div
-      className={`mv-wf-node ${selected ? 'is-selected' : ''}`}
-      data-shape={data.shape}
+      className={`mv-wf-node ${selected ? 'is-selected' : ''} ${
+        singleSelected ? 'is-single-selected' : ''
+      } ${data.isFlowActive ? 'is-flow-active' : ''}`}
+      data-vshape={data.visualShape}
+      data-vector={vector ? 'true' : undefined}
       data-color={data.color}
+      data-border={data.borderStyle !== 'solid' ? data.borderStyle : undefined}
       onDoubleClick={(e) => {
         e.stopPropagation()
         setEditing(true)
       }}
     >
+      <NodeResizer
+        isVisible={Boolean(singleSelected && !editing)}
+        minWidth={minDim.w}
+        minHeight={minDim.h}
+        maxWidth={560}
+        maxHeight={380}
+        keepAspectRatio={data.visualShape === 'circle' || data.visualShape === 'doubleCircle'}
+        lineClassName="mv-wf-resizer-line"
+        handleClassName="mv-wf-resizer-handle"
+        onResizeEnd={(_event, params) => {
+          actionsRef?.current.resizeNode(id, params.x, params.y, params.width, params.height)
+        }}
+      />
+
+      <FlowNodeShapeBackdrop shapeKey={data.visualShape} />
+
       <Handle id="top" type="source" position={Position.Top} className="mv-wf-handle" />
       <Handle id="right" type="source" position={Position.Right} className="mv-wf-handle" />
       <Handle id="bottom" type="source" position={Position.Bottom} className="mv-wf-handle" />
       <Handle id="left" type="source" position={Position.Left} className="mv-wf-handle" />
 
-      {data.subgraphTitle && (
-        <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-subtle px-1.5 py-0.5 text-micro font-medium text-tertiary max-w-full truncate">
-          <Layers className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} />
-          <span className="truncate">{data.subgraphTitle}</span>
-        </div>
-      )}
+      <div className="relative flex flex-col items-center justify-center w-full min-w-0">
+        {data.subgraphTitle && (
+          <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-subtle/90 px-1.5 py-0.5 text-micro font-medium text-tertiary max-w-full truncate">
+            <Layers className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} />
+            <span className="truncate">{data.subgraphTitle}</span>
+          </div>
+        )}
 
-      <div className="flex items-start gap-2 min-w-0">
-        <span className="mt-0.5 opacity-75">{SHAPE_ICONS[data.shape]}</span>
         {editing ? (
           <textarea
             ref={inputRef}
@@ -278,10 +321,10 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
                 setEditing(false)
               }
             }}
-            className="nodrag nopan w-full min-w-[96px] resize-none rounded-sm bg-window/90 px-1.5 py-0.5 text-footnote leading-snug text-primary outline-none ring-1 ring-accent select-text"
+            className="nodrag nopan w-full min-w-[76px] resize-none rounded-sm bg-window/90 px-1.5 py-0.5 text-footnote text-center leading-snug text-primary outline-none ring-1 ring-accent select-text"
           />
         ) : (
-          <div className="text-footnote font-medium leading-snug break-words whitespace-pre-wrap">
+          <div className="text-footnote font-medium leading-snug break-words whitespace-pre-wrap max-w-full">
             {data.label || id}
           </div>
         )}
@@ -304,6 +347,101 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
           <Plus className="w-3.5 h-3.5" strokeWidth={2} />
         </button>
       )}
+    </div>
+  )
+})
+
+const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({ data, selected }) => {
+  const actionsRef = useContext(CanvasActionsContext)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(data.title)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const lastEditTokenRef = useRef(data.editToken)
+
+  useEffect(() => {
+    if (!editing) setDraft(data.title)
+  }, [data.title, editing])
+
+  useEffect(() => {
+    if (data.editToken > 0 && data.editToken !== lastEditTokenRef.current) {
+      lastEditTokenRef.current = data.editToken
+      setDraft(data.title)
+      setEditing(true)
+    }
+  }, [data.editToken, data.title])
+
+  useEffect(() => {
+    if (editing) {
+      requestAnimationFrame(() => {
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      })
+    }
+  }, [editing])
+
+  const commit = () => {
+    setEditing(false)
+    const trimmed = draft.trim()
+    if (trimmed && trimmed !== data.title) {
+      actionsRef?.current.renameSubgraph(data.sgId, trimmed)
+    } else {
+      setDraft(data.title)
+    }
+  }
+
+  return (
+    <div
+      className={`mv-wf-lane ${selected ? 'is-selected' : ''}`}
+      data-orientation={data.laneOrientation}
+      data-color={data.color}
+    >
+      <NodeResizer
+        isVisible={Boolean(selected && !editing)}
+        minWidth={220}
+        minHeight={140}
+        maxWidth={2400}
+        maxHeight={1600}
+        lineClassName="mv-wf-resizer-line"
+        handleClassName="mv-wf-resizer-handle"
+        onResizeEnd={(_event, params) => {
+          actionsRef?.current.resizeSubgraph(data.sgId, params.x, params.y, params.width, params.height)
+        }}
+      />
+
+      <div
+        className="mv-wf-lane-header"
+        onDoubleClick={(e) => {
+          e.stopPropagation()
+          setEditing(true)
+        }}
+      >
+        {editing ? (
+          <input
+            ref={inputRef}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onMouseDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                commit()
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                setDraft(data.title)
+                setEditing(false)
+              }
+            }}
+            className="nodrag nopan w-36 rounded-sm bg-window/95 px-2 py-0.5 text-caption font-semibold text-primary outline-none ring-1 ring-accent select-text"
+          />
+        ) : (
+          <span className="mv-wf-lane-title text-caption font-semibold truncate">{data.title}</span>
+        )}
+        {!editing && <span className="mv-wf-lane-count">{data.memberCount}</span>}
+      </div>
+      <div className="flex-1 min-w-0 min-h-0 pointer-events-none" />
     </div>
   )
 })
@@ -376,6 +514,13 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
     }
 
     const labelText = data?.label ?? ''
+    const arrow = data?.arrow ?? 'arrow'
+    const edgeStyle = data?.edgeStyle ?? 'solid'
+    const showFlow = Boolean(data?.flowAnimated && arrow !== 'open')
+    const highlighted = Boolean(selected || data?.highlighted)
+    const flowClass = `mv-wf-edge-flow ${edgeStyle === 'thick' ? 'is-thick' : ''} ${
+      edgeStyle === 'dashed' ? 'is-dashed' : ''
+    } ${highlighted ? 'is-highlighted' : ''}`
 
     return (
       <>
@@ -386,6 +531,8 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
           markerEnd={markerEnd}
           style={style}
         />
+        {showFlow && <path d={edgePath} className={flowClass} />}
+        {showFlow && arrow === 'bi' && <path d={edgePath} className={`${flowClass} is-reverse`} />}
         {(labelText || selected || editing) && (
           <EdgeLabelRenderer>
             <div
@@ -442,7 +589,10 @@ const WorkflowEdgeComponent: React.FC<EdgeProps<WorkflowRFEdge>> = React.memo(
   }
 )
 
-const NODE_TYPES = { workflowNode: WorkflowNodeComponent }
+const NODE_TYPES = {
+  workflowNode: WorkflowNodeComponent,
+  swimlaneNode: SwimlaneNodeComponent
+}
 const EDGE_TYPES = { workflowEdge: WorkflowEdgeComponent }
 const ARROW_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 } as const
 
@@ -486,10 +636,20 @@ function resolveSmartHandles(
 
 function hydrateGraphPositions(parsed: FlowGraph): FlowGraph {
   const cloned = cloneFlowGraph(parsed)
-  const missingAny = cloned.nodes.some((n) => !cloned.positions?.[n.id])
-  if (missingAny) {
+  const missingAnyNode = cloned.nodes.some((n) => !cloned.positions?.[n.id])
+  if (missingAnyNode) {
     const auto = computeAutoFlowLayout(cloned)
     cloned.positions = { ...auto, ...(cloned.positions ?? {}) }
+  }
+  const subgraphs = cloned.subgraphs ?? []
+  if (subgraphs.length > 0) {
+    const nextPositions = { ...(cloned.positions ?? {}) }
+    for (const sg of subgraphs) {
+      if (!nextPositions[sg.id] || !nextPositions[sg.id].w || !nextPositions[sg.id].h) {
+        nextPositions[sg.id] = computeSubgraphEnclosingBounds(sg, cloned.nodes, nextPositions)
+      }
+    }
+    cloned.positions = nextPositions
   }
   return cloned
 }
@@ -498,11 +658,49 @@ function snapCoord(value: number, snap: boolean): number {
   return snap ? Math.round(value / 16) * 16 : Math.round(value)
 }
 
+/** Computes topological traversal order for step-by-step live workflow demo playback. */
+function computeFlowPlaybackOrder(graph: FlowGraph): string[] {
+  if (graph.nodes.length === 0) return []
+  const inDegree = new Map<string, number>()
+  const adj = new Map<string, string[]>()
+  for (const n of graph.nodes) {
+    inDegree.set(n.id, 0)
+    adj.set(n.id, [])
+  }
+  for (const e of graph.edges) {
+    if (!adj.has(e.from) || !inDegree.has(e.to)) continue
+    adj.get(e.from)!.push(e.to)
+    inDegree.set(e.to, (inDegree.get(e.to) ?? 0) + 1)
+  }
+  const order: string[] = []
+  const visited = new Set<string>()
+  const queue: string[] = graph.nodes.filter((n) => (inDegree.get(n.id) ?? 0) === 0).map((n) => n.id)
+  if (queue.length === 0) queue.push(graph.nodes[0].id)
+  const drain = () => {
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      if (visited.has(cur)) continue
+      visited.add(cur)
+      order.push(cur)
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!visited.has(nxt)) queue.push(nxt)
+      }
+    }
+  }
+  drain()
+  for (const n of graph.nodes) {
+    if (!visited.has(n.id)) {
+      queue.push(n.id)
+      drain()
+    }
+  }
+  return order
+}
+
 export interface FlowchartCanvasEditorProps {
   code: string
   onChange: (nextCode: string) => void
   onSwitchToSource?: () => void
-  /** Optional extra buttons placed at the right end of the top toolbar. */
   toolbarExtra?: React.ReactNode
 }
 
@@ -532,28 +730,44 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     return parsed ? hydrateGraphPositions(parsed) : null
   })
 
-  // Undo / Redo history stacks
   const historyPastRef = useRef<FlowGraph[]>([])
   const historyFutureRef = useRef<FlowGraph[]>([])
   const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false })
 
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([])
   const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([])
+  const [selectedLaneId, setSelectedLaneId] = useState<string | null>(null)
   const selectedNodeIdsRef = useRef<string[]>([])
   const selectedEdgeIdsRef = useRef<string[]>([])
+  const selectedLaneIdRef = useRef<string | null>(null)
   selectedNodeIdsRef.current = selectedNodeIds
   selectedEdgeIdsRef.current = selectedEdgeIds
+  selectedLaneIdRef.current = selectedLaneId
 
-  const [interactionMode, setInteractionMode] = useState<InteractionMode>('select')
+  const laneDragRef = useRef<{
+    laneRfId: string
+    sgId: string
+    startX: number
+    startY: number
+    members: Map<string, { x: number; y: number }>
+  } | null>(null)
+
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>('pan')
   const [spacePanning, setSpacePanning] = useState(false)
+  const [interacting, setInteracting] = useState(false)
   const [snapEnabled, setSnapEnabled] = useState(false)
   const [edgeCurve, setEdgeCurve] = useState<EdgeCurveMode>('smoothstep')
+  const [flowAnimEnabled, setFlowAnimEnabled] = useState(true)
+  const [edgeAnimOverrides, setEdgeAnimOverrides] = useState<Record<string, EdgeAnimOverride>>({})
+  const [playingFlow, setPlayingFlow] = useState(false)
+  const [activeFlowNodeId, setActiveFlowNodeId] = useState<string | null>(null)
+  const [showMoreShapes, setShowMoreShapes] = useState(false)
   const [zoomPct, setZoomPct] = useState(100)
   const [showMinimap, setShowMinimap] = useState(false)
   const [copiedSource, setCopiedSource] = useState(false)
   const [hasClipboard, setHasClipboard] = useState(false)
   const [contextMenu, setContextMenu] = useState<CanvasContextMenu | null>(null)
-  const [editTarget, setEditTarget] = useState<{ kind: 'node' | 'edge'; id: string; token: number } | null>(null)
+  const [editTarget, setEditTarget] = useState<{ kind: 'node' | 'edge' | 'lane'; id: string; token: number } | null>(null)
 
   const [tplOpen, setTplOpen] = useState(false)
   const tplBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -605,7 +819,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
   useEffect(() => () => flushEmit(), [flushEmit])
 
-  // Sync only when parent supplies a genuinely external code update (e.g. template / source switch)
+  // Sync only when parent passes a genuinely external code change
   useEffect(() => {
     if (lastEmittedCodeRef.current !== null && code === lastEmittedCodeRef.current) {
       return
@@ -624,8 +838,33 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     historyPastRef.current = []
     historyFutureRef.current = []
     setHistoryMeta({ canUndo: false, canRedo: false })
+    setPlayingFlow(false)
+    setActiveFlowNodeId(null)
     setGraph(hydrateGraphPositions(parsed))
   }, [code])
+
+  // Step-by-step live node flow playback traversal
+  useEffect(() => {
+    if (!playingFlow || !graph || graph.nodes.length === 0) {
+      setActiveFlowNodeId(null)
+      return
+    }
+    const order = computeFlowPlaybackOrder(graph)
+    if (order.length === 0) {
+      setPlayingFlow(false)
+      return
+    }
+    let idx = 0
+    setActiveFlowNodeId(order[0])
+    const timer = window.setInterval(() => {
+      idx = (idx + 1) % order.length
+      setActiveFlowNodeId(order[idx])
+    }, 760)
+    return () => {
+      window.clearInterval(timer)
+      setActiveFlowNodeId(null)
+    }
+  }, [graph, playingFlow])
 
   const syncHistoryMeta = useCallback(() => {
     setHistoryMeta({
@@ -634,7 +873,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     })
   }, [])
 
-  const triggerInlineEdit = useCallback((kind: 'node' | 'edge', id: string) => {
+  const triggerInlineEdit = useCallback((kind: 'node' | 'edge' | 'lane', id: string) => {
     const token = ++editTokenCounterRef.current
     setEditTarget({ kind, id, token })
   }, [])
@@ -703,6 +942,22 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [commitGraph]
   )
 
+  const handleResizeNode = useCallback(
+    (nodeId: string, x: number, y: number, w: number, h: number) => {
+      commitGraph((draft) => {
+        const nextPositions = { ...(draft.positions ?? {}) }
+        nextPositions[nodeId] = {
+          x: snapCoord(x, snapEnabled),
+          y: snapCoord(y, snapEnabled),
+          w: Math.max(64, Math.min(560, Math.round(w))),
+          h: Math.max(36, Math.min(380, Math.round(h)))
+        }
+        draft.positions = nextPositions
+      })
+    },
+    [commitGraph, snapEnabled]
+  )
+
   const handleRenameEdge = useCallback(
     (edgeId: string, nextLabel: string) => {
       commitGraph((draft) => {
@@ -713,6 +968,32 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [commitGraph]
   )
 
+  const handleRenameSubgraph = useCallback(
+    (sgId: string, nextTitle: string) => {
+      commitGraph((draft) => {
+        const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+        if (target) target.title = nextTitle
+      })
+    },
+    [commitGraph]
+  )
+
+  const handleResizeSubgraph = useCallback(
+    (sgId: string, x: number, y: number, w: number, h: number) => {
+      commitGraph((draft) => {
+        const nextPositions = { ...(draft.positions ?? {}) }
+        nextPositions[sgId] = {
+          x: snapCoord(x, snapEnabled),
+          y: snapCoord(y, snapEnabled),
+          w: Math.max(220, Math.min(2400, Math.round(w))),
+          h: Math.max(140, Math.min(1600, Math.round(h)))
+        }
+        draft.positions = nextPositions
+      })
+    },
+    [commitGraph, snapEnabled]
+  )
+
   const handleQuickAddNext = useCallback(
     (fromId: string, startEditing = true) => {
       setContextMenu(null)
@@ -721,7 +1002,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const fromNode = draft.nodes.find((n) => n.id === fromId)
         const basePos = draft.positions?.[fromId] ?? { x: 128, y: 128 }
         const stepX = draft.direction === 'LR' ? 240 : draft.direction === 'RL' ? -240 : 0
-        const stepY = draft.direction === 'TD' ? 120 : draft.direction === 'BT' ? -120 : 0
+        const stepY = draft.direction === 'TD' ? 124 : draft.direction === 'BT' ? -124 : 0
         const existingOut = draft.edges.filter((e) => e.from === fromId).length
         const fanOffset = existingOut * 88
         const nextPos: FlowNodePosition = {
@@ -764,8 +1045,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const horizontal = draft.direction === 'LR' || draft.direction === 'RL'
         const dirSign = draft.direction === 'RL' || draft.direction === 'BT' ? -1 : 1
         const branches: Array<{ label: string; edgeLabel: string; color: FlowNodeColor; offset: number }> = [
-          { label: '执行分支', edgeLabel: '是', color: 'green', offset: -64 },
-          { label: '备选分支', edgeLabel: '否', color: 'rose', offset: 64 }
+          { label: '执行分支', edgeLabel: '是', color: 'green', offset: -68 },
+          { label: '备选分支', edgeLabel: '否', color: 'rose', offset: 68 }
         ]
         for (const b of branches) {
           const nid = nextFlowNodeId(draft.nodes)
@@ -785,8 +1066,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             ...(b.edgeLabel === '否' ? { dashed: true, style: 'dashed' as const } : {})
           })
           const pos: FlowNodePosition = horizontal
-            ? { x: snapCoord(basePos.x + 240 * dirSign, snapEnabled), y: snapCoord(basePos.y + b.offset, snapEnabled) }
-            : { x: snapCoord(basePos.x + b.offset * 2.2, snapEnabled), y: snapCoord(basePos.y + 128 * dirSign, snapEnabled) }
+            ? { x: snapCoord(basePos.x + 248 * dirSign, snapEnabled), y: snapCoord(basePos.y + b.offset, snapEnabled) }
+            : { x: snapCoord(basePos.x + b.offset * 2.2, snapEnabled), y: snapCoord(basePos.y + 132 * dirSign, snapEnabled) }
           draft.positions = { ...(draft.positions ?? {}), [nid]: pos }
         }
       })
@@ -819,11 +1100,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           color: 'default'
         })
         draft.positions = { ...(draft.positions ?? {}), [createdId]: midPos }
-        draft.edges.splice(idx, 1, {
-          ...orig,
-          id: orig.id,
-          to: createdId
-        })
+        draft.edges.splice(idx, 1, { ...orig, id: orig.id, to: createdId })
         draft.edges.push({
           id: nextFlowEdgeId(draft.edges),
           from: createdId,
@@ -844,33 +1121,60 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [commitGraph, snapEnabled, triggerInlineEdit]
   )
 
+  const handleChangeNodesShape = useCallback(
+    (nodeIds: string[], nextShapeKey: FlowVisualShapeKey) => {
+      const idSet = new Set(nodeIds)
+      if (idSet.size === 0) return
+      commitGraph((draft) => {
+        for (const node of draft.nodes) {
+          if (!idSet.has(node.id)) continue
+          applyFlowVisualShape(node, nextShapeKey)
+          // Clear mismatched custom w/h so switching e.g. Rectangle -> Circle/Diamond immediately gets ideal geometry
+          const pos = draft.positions?.[node.id]
+          if (pos && (pos.w !== undefined || pos.h !== undefined)) {
+            draft.positions![node.id] = { x: pos.x, y: pos.y }
+          }
+        }
+      })
+    },
+    [commitGraph]
+  )
+
   const actionsRef = useRef<CanvasActions>({
     renameNode: handleRenameNode,
     quickAddNext: handleQuickAddNext,
-    renameEdge: handleRenameEdge
+    resizeNode: handleResizeNode,
+    renameEdge: handleRenameEdge,
+    renameSubgraph: handleRenameSubgraph,
+    resizeSubgraph: handleResizeSubgraph
   })
   actionsRef.current = {
     renameNode: handleRenameNode,
     quickAddNext: handleQuickAddNext,
-    renameEdge: handleRenameEdge
+    resizeNode: handleResizeNode,
+    renameEdge: handleRenameEdge,
+    renameSubgraph: handleRenameSubgraph,
+    resizeSubgraph: handleResizeSubgraph
   }
 
-  // Structural reconciliation into React Flow state so unchanged nodes/edges keep reference equality
-  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<WorkflowRFNode>([])
+  const [rfNodes, setRfNodes, onNodesChange] = useNodesState<CanvasRFNode>([])
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<WorkflowRFEdge>([])
 
   const applySelection = useCallback(
-    (nodeIds: string[], edgeIds: string[]) => {
+    (nodeIds: string[], edgeIds: string[], laneId: string | null = null) => {
       const nodeSet = new Set(nodeIds)
+      const laneRfId = laneId ? toLaneRfId(laneId) : null
       const edgeSet = new Set(edgeIds)
       selectedNodeIdsRef.current = nodeIds
       selectedEdgeIdsRef.current = edgeIds
+      selectedLaneIdRef.current = laneId
       setSelectedNodeIds(nodeIds)
       setSelectedEdgeIds(edgeIds)
+      setSelectedLaneId(laneId)
       setRfNodes((prev) => {
         let changed = false
         const next = prev.map((n) => {
-          const sel = nodeSet.has(n.id)
+          const sel = isLaneRfId(n.id) ? n.id === laneRfId : nodeSet.has(n.id)
           if (Boolean(n.selected) === sel) return n
           changed = true
           return { ...n, selected: sel }
@@ -891,39 +1195,113 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [setRfEdges, setRfNodes]
   )
 
+  // Structural reconciliation into React Flow state so unchanged nodes/edges keep reference equality
   useEffect(() => {
     if (!graph) {
       setRfNodes([])
       setRfEdges([])
       return
     }
-    const sgTitleMap = new Map((graph.subgraphs ?? []).map((s) => [s.id, s.title || s.id]))
+    const subgraphs = graph.subgraphs ?? []
+    const sgTitleMap = new Map(subgraphs.map((s) => [s.id, s.title || s.id]))
+    const sgCountMap = new Map<string, number>()
+    for (const n of graph.nodes) {
+      if (n.subgraphId) sgCountMap.set(n.subgraphId, (sgCountMap.get(n.subgraphId) ?? 0) + 1)
+    }
     const missingAnyPos = graph.nodes.some((n) => !graph.positions?.[n.id])
     const fallbackPositions = missingAnyPos ? computeAutoFlowLayout(graph) : null
-    const selectedNodeSet = new Set(selectedNodeIdsRef.current)
-    const selectedEdgeSet = new Set(selectedEdgeIdsRef.current)
+    const selectedNodeSet = new Set(selectedNodeIds)
+    const selectedEdgeSet = new Set(selectedEdgeIds)
     const posMap = new Map<string, FlowNodePosition>()
+    const resolvedPosRecord: Record<string, FlowNodePosition> = {}
+
+    for (const node of graph.nodes) {
+      const p = graph.positions?.[node.id] ?? fallbackPositions?.[node.id] ?? { x: 64, y: 64 }
+      posMap.set(node.id, p)
+      resolvedPosRecord[node.id] = p
+    }
 
     setRfNodes((prevNodes) => {
       const prevMap = new Map(prevNodes.map((n) => [n.id, n]))
-      return graph.nodes.map((node) => {
-        const pos = graph.positions?.[node.id] ?? fallbackPositions?.[node.id] ?? { x: 64, y: 64 }
-        posMap.set(node.id, pos)
-        const subgraphTitle = node.subgraphId ? sgTitleMap.get(node.subgraphId) : undefined
-        const selected = selectedNodeSet.has(node.id)
-        const editToken = editTarget?.kind === 'node' && editTarget.id === node.id ? editTarget.token : 0
-        const prev = prevMap.get(node.id)
+      const laneNodes: SwimlaneRFNode[] = subgraphs.map((sg) => {
+        const rfId = toLaneRfId(sg.id)
+        const saved = graph.positions?.[sg.id] ?? fallbackPositions?.[sg.id]
+        const bounds =
+          saved && saved.w && saved.h
+            ? { x: saved.x, y: saved.y, w: saved.w, h: saved.h }
+            : computeSubgraphEnclosingBounds(sg, graph.nodes, resolvedPosRecord)
+        const selected = selectedLaneId === sg.id
+        const color: FlowNodeColor = sg.color ?? 'default'
+        const laneOrientation: FlowLaneOrientation = sg.laneOrientation ?? 'vertical'
+        const memberCount = sgCountMap.get(sg.id) ?? 0
+        const title = sg.title || sg.id
+        const editToken = editTarget?.kind === 'lane' && editTarget.id === sg.id ? editTarget.token : 0
+        const prev = prevMap.get(rfId) as SwimlaneRFNode | undefined
         if (
           prev &&
+          prev.type === 'swimlaneNode' &&
+          prev.position.x === bounds.x &&
+          prev.position.y === bounds.y &&
+          prev.style?.width === bounds.w &&
+          prev.style?.height === bounds.h &&
+          Boolean(prev.selected) === selected &&
+          prev.data.title === title &&
+          prev.data.color === color &&
+          prev.data.laneOrientation === laneOrientation &&
+          prev.data.memberCount === memberCount &&
+          prev.data.editToken === editToken
+        ) {
+          return prev
+        }
+        return {
+          ...(prev ?? {}),
+          id: rfId,
+          type: 'swimlaneNode' as const,
+          position: { x: bounds.x, y: bounds.y },
+          style: { width: bounds.w, height: bounds.h },
+          zIndex: -1,
+          selected,
+          data: {
+            sgId: sg.id,
+            title,
+            color,
+            laneOrientation,
+            memberCount,
+            editToken
+          }
+        }
+      })
+
+      const workflowNodes: WorkflowRFNode[] = graph.nodes.map((node) => {
+        const pos = posMap.get(node.id)!
+        const visualShape = getFlowVisualShapeKey(node)
+        const defDim = getShapeDefaultDimensions(visualShape)
+        const width = pos.w ?? defDim.w
+        const height = pos.h ?? defDim.h
+        const subgraphTitle = node.subgraphId ? sgTitleMap.get(node.subgraphId) : undefined
+        const selected = selectedNodeSet.has(node.id)
+        const singleSelected = selected && selectedNodeSet.size === 1
+        const borderStyle: FlowNodeBorderStyle = node.borderStyle ?? 'solid'
+        const isFlowActive = activeFlowNodeId === node.id
+        const editToken = editTarget?.kind === 'node' && editTarget.id === node.id ? editTarget.token : 0
+        const prev = prevMap.get(node.id) as WorkflowRFNode | undefined
+        if (
+          prev &&
+          prev.type === 'workflowNode' &&
           prev.position.x === pos.x &&
           prev.position.y === pos.y &&
+          prev.style?.width === width &&
+          prev.style?.height === height &&
           Boolean(prev.selected) === selected &&
           prev.data.label === node.label &&
-          prev.data.shape === node.shape &&
+          prev.data.visualShape === visualShape &&
           prev.data.color === node.color &&
+          prev.data.borderStyle === borderStyle &&
           prev.data.subgraphTitle === subgraphTitle &&
           prev.data.direction === graph.direction &&
-          prev.data.editToken === editToken
+          prev.data.editToken === editToken &&
+          prev.data.isFlowActive === isFlowActive &&
+          prev.data.singleSelected === singleSelected
         ) {
           return prev
         }
@@ -931,29 +1309,25 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           ...(prev ?? {}),
           id: node.id,
           type: 'workflowNode' as const,
-          position: pos,
+          position: { x: pos.x, y: pos.y },
+          style: { width, height },
           selected,
           data: {
             label: node.label,
-            shape: node.shape,
+            visualShape,
             color: node.color,
+            borderStyle,
             subgraphTitle,
             direction: graph.direction,
-            editToken
+            editToken,
+            isFlowActive,
+            singleSelected
           }
         }
       })
-    })
 
-    // Ensure posMap is always populated even if React defers the updater above
-    for (const node of graph.nodes) {
-      if (!posMap.has(node.id)) {
-        posMap.set(
-          node.id,
-          graph.positions?.[node.id] ?? fallbackPositions?.[node.id] ?? { x: 64, y: 64 }
-        )
-      }
-    }
+      return [...laneNodes, ...workflowNodes]
+    })
 
     setRfEdges((prevEdges) => {
       const prevMap = new Map(prevEdges.map((e) => [e.id, e]))
@@ -967,6 +1341,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           edgeHandlesRef.current.get(edge.id)
         )
         const selected = selectedEdgeSet.has(edge.id)
+        const override = edgeAnimOverrides[edge.id] ?? 'inherit'
+        const flowAnimated = override === 'on' ? true : override === 'off' ? false : flowAnimEnabled
+        const highlighted =
+          selected ||
+          (activeFlowNodeId !== null && edge.from === activeFlowNodeId) ||
+          (selectedNodeSet.size === 1 &&
+            (selectedNodeSet.has(edge.from) || selectedNodeSet.has(edge.to)))
         const editToken = editTarget?.kind === 'edge' && editTarget.id === edge.id ? editTarget.token : 0
         const prev = prevMap.get(edge.id)
         if (
@@ -980,7 +1361,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           prev.data?.edgeStyle === edgeStyle &&
           prev.data?.arrow === arrow &&
           prev.data?.curveMode === edgeCurve &&
-          prev.data?.editToken === editToken
+          prev.data?.editToken === editToken &&
+          prev.data?.flowAnimated === flowAnimated &&
+          prev.data?.highlighted === highlighted
         ) {
           return prev
         }
@@ -1004,16 +1387,40 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             edgeStyle,
             arrow,
             curveMode: edgeCurve,
-            editToken
+            editToken,
+            flowAnimated,
+            highlighted
           }
         }
       })
     })
-  }, [edgeCurve, editTarget, graph, setRfEdges, setRfNodes])
+  }, [
+    activeFlowNodeId,
+    edgeAnimOverrides,
+    edgeCurve,
+    editTarget,
+    flowAnimEnabled,
+    graph,
+    selectedEdgeIds,
+    selectedLaneId,
+    selectedNodeIds,
+    setRfEdges,
+    setRfNodes
+  ])
 
   const handleSelectionChange = useCallback((params: OnSelectionChangeParams) => {
-    setSelectedNodeIds(params.nodes.map((n) => n.id))
+    const wfIds: string[] = []
+    let laneId: string | null = null
+    for (const n of params.nodes) {
+      if (isLaneRfId(n.id)) {
+        if (!laneId) laneId = fromLaneRfId(n.id)
+      } else {
+        wfIds.push(n.id)
+      }
+    }
+    setSelectedNodeIds(wfIds)
     setSelectedEdgeIds(params.edges.map((e) => e.id))
+    setSelectedLaneId(wfIds.length === 0 ? laneId : null)
   }, [])
 
   const handleConnect = useCallback(
@@ -1064,28 +1471,142 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [commitGraph]
   )
 
-  const handleNodeDragStop: OnNodeDrag<WorkflowRFNode> = useCallback(
-    (_event, _node, draggedNodes) => {
-      if (draggedNodes.length === 0) return
+  const handleNodeDragStart: OnNodeDrag<CanvasRFNode> = useCallback(
+    (_event, node) => {
+      setInteracting(true)
       const current = graphRef.current
+      if (!current || !isLaneRfId(node.id)) {
+        laneDragRef.current = null
+        return
+      }
+      const sgId = fromLaneRfId(node.id)
+      const memberIds = new Set(current.nodes.filter((n) => n.subgraphId === sgId).map((n) => n.id))
+      const members = new Map<string, { x: number; y: number }>()
+      for (const rfNode of rf.getNodes()) {
+        if (memberIds.has(rfNode.id)) {
+          members.set(rfNode.id, { x: rfNode.position.x, y: rfNode.position.y })
+        }
+      }
+      laneDragRef.current = {
+        laneRfId: node.id,
+        sgId,
+        startX: node.position.x,
+        startY: node.position.y,
+        members
+      }
+    },
+    [rf]
+  )
+
+  const handleNodeDrag: OnNodeDrag<CanvasRFNode> = useCallback(
+    (_event, node) => {
+      const drag = laneDragRef.current
+      if (!drag || drag.laneRfId !== node.id || drag.members.size === 0) return
+      const dx = node.position.x - drag.startX
+      const dy = node.position.y - drag.startY
+      setRfNodes((prev) =>
+        prev.map((item) => {
+          const orig = drag.members.get(item.id)
+          if (!orig) return item
+          return {
+            ...item,
+            position: { x: orig.x + dx, y: orig.y + dy }
+          }
+        })
+      )
+    },
+    [setRfNodes]
+  )
+
+  const handleNodeDragStop: OnNodeDrag<CanvasRFNode> = useCallback(
+    (_event, draggedNode, draggedNodes) => {
+      setInteracting(false)
+      const current = graphRef.current
+      const laneDrag = laneDragRef.current
+      laneDragRef.current = null
       if (!current) return
-      let actuallyMoved = false
-      for (const n of draggedNodes) {
+
+      if (laneDrag && laneDrag.laneRfId === draggedNode.id) {
+        const dx = draggedNode.position.x - laneDrag.startX
+        const dy = draggedNode.position.y - laneDrag.startY
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return
+        commitGraph((draft) => {
+          const nextPositions = { ...(draft.positions ?? {}) }
+          const prevLane = nextPositions[laneDrag.sgId]
+          nextPositions[laneDrag.sgId] = {
+            x: snapCoord(draggedNode.position.x, snapEnabled),
+            y: snapCoord(draggedNode.position.y, snapEnabled),
+            w: prevLane?.w ?? (typeof draggedNode.style?.width === 'number' ? draggedNode.style.width : 420),
+            h: prevLane?.h ?? (typeof draggedNode.style?.height === 'number' ? draggedNode.style.height : 200)
+          }
+          for (const [mid, orig] of laneDrag.members.entries()) {
+            const prevM = nextPositions[mid]
+            nextPositions[mid] = {
+              ...(prevM?.w !== undefined ? { w: prevM.w } : {}),
+              ...(prevM?.h !== undefined ? { h: prevM.h } : {}),
+              x: snapCoord(orig.x + dx, snapEnabled),
+              y: snapCoord(orig.y + dy, snapEnabled)
+            }
+          }
+          draft.positions = nextPositions
+        })
+        return
+      }
+
+      const wfDragged = draggedNodes.filter((n) => !isLaneRfId(n.id))
+      if (wfDragged.length === 0) return
+
+      const subgraphs = current.subgraphs ?? []
+      const laneRects = subgraphs.map((sg) => {
+        const p = current.positions?.[sg.id]
+        const rect =
+          p && p.w && p.h ? { x: p.x, y: p.y, w: p.w, h: p.h } : computeSubgraphEnclosingBounds(sg, current.nodes, current.positions ?? {})
+        return { id: sg.id, ...rect, area: rect.w * rect.h }
+      })
+
+      let actuallyChanged = false
+      for (const n of wfDragged) {
         const prev = current.positions?.[n.id]
         const nx = snapCoord(n.position.x, snapEnabled)
         const ny = snapCoord(n.position.y, snapEnabled)
         if (!prev || Math.abs(prev.x - nx) >= 1 || Math.abs(prev.y - ny) >= 1) {
-          actuallyMoved = true
+          actuallyChanged = true
           break
         }
       }
-      if (!actuallyMoved) return
+      if (!actuallyChanged) return
+
       commitGraph((draft) => {
         const nextPositions = { ...(draft.positions ?? {}) }
-        for (const n of draggedNodes) {
+        for (const n of wfDragged) {
+          const prev = nextPositions[n.id]
+          const nx = snapCoord(n.position.x, snapEnabled)
+          const ny = snapCoord(n.position.y, snapEnabled)
+          const nodeModel = draft.nodes.find((item) => item.id === n.id)
+          const defDim = nodeModel ? getShapeDefaultDimensions(getFlowVisualShapeKey(nodeModel)) : { w: 164, h: 50 }
+          const w = prev?.w ?? defDim.w
+          const h = prev?.h ?? defDim.h
           nextPositions[n.id] = {
-            x: snapCoord(n.position.x, snapEnabled),
-            y: snapCoord(n.position.y, snapEnabled)
+            ...(prev?.w !== undefined ? { w: prev.w } : {}),
+            ...(prev?.h !== undefined ? { h: prev.h } : {}),
+            x: nx,
+            y: ny
+          }
+          // Spatial swimlane assignment: drop inside a lane to belong to it; drag outside all lanes to ungroup.
+          if (nodeModel && laneRects.length > 0) {
+            const cx = nx + w / 2
+            const cy = ny + h / 2
+            let matched: (typeof laneRects)[number] | null = null
+            for (const lr of laneRects) {
+              if (cx >= lr.x && cx <= lr.x + lr.w && cy >= lr.y && cy <= lr.y + lr.h) {
+                if (!matched || lr.area < matched.area) matched = lr
+              }
+            }
+            if (matched) {
+              nodeModel.subgraphId = matched.id
+            } else {
+              delete nodeModel.subgraphId
+            }
           }
         }
         draft.positions = nextPositions
@@ -1094,27 +1615,131 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [commitGraph, snapEnabled]
   )
 
-  const addNodeAt = useCallback(
-    (shape: FlowNodeShape, position?: FlowNodePosition, startEditing = false) => {
+  const addSwimlaneAt = useCallback(
+    (position?: FlowNodePosition, options?: { title?: string; orientation?: FlowLaneOrientation; color?: FlowNodeColor }) => {
       const current = graphRef.current
       if (!current) return
+      const orientation: FlowLaneOrientation =
+        options?.orientation ?? (current.direction === 'LR' || current.direction === 'RL' ? 'horizontal' : 'vertical')
+      const defaultW = orientation === 'horizontal' ? 560 : 300
+      const defaultH = orientation === 'horizontal' ? 184 : 360
+      const palette: FlowNodeColor[] = ['blue', 'purple', 'green', 'amber', 'rose']
+      let createdSgId = ''
+      commitGraph((draft) => {
+        const list = draft.subgraphs ?? []
+        createdSgId = nextFlowSubgraphId(list, draft.nodes)
+        const idx = list.length
+        const color = options?.color ?? palette[idx % palette.length]
+        const title = options?.title?.trim() || `泳道 ${idx + 1}`
+        list.push({ id: createdSgId, title, color, laneOrientation: orientation })
+        draft.subgraphs = list
+
+        let targetX = 64
+        let targetY = 64
+        if (position) {
+          targetX = snapCoord(position.x, snapEnabled)
+          targetY = snapCoord(position.y, snapEnabled)
+        } else {
+          // Place cleanly beside or below existing lanes when adding via button
+          const existingBounds = list
+            .slice(0, -1)
+            .map((s) => draft.positions?.[s.id])
+            .filter((p): p is FlowNodePosition & { w: number; h: number } => Boolean(p && p.w && p.h))
+          if (existingBounds.length > 0) {
+            const last = existingBounds[existingBounds.length - 1]
+            if (orientation === 'horizontal') {
+              targetX = last.x
+              targetY = snapCoord(last.y + last.h + 20, snapEnabled)
+            } else {
+              targetX = snapCoord(last.x + last.w + 20, snapEnabled)
+              targetY = last.y
+            }
+          } else if (canvasStageRef.current) {
+            const rect = canvasStageRef.current.getBoundingClientRect()
+            const center = rf.screenToFlowPosition({
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2
+            })
+            targetX = snapCoord(center.x - defaultW / 2, snapEnabled)
+            targetY = snapCoord(center.y - defaultH / 2, snapEnabled)
+          }
+        }
+        draft.positions = {
+          ...(draft.positions ?? {}),
+          [createdSgId]: { x: targetX, y: targetY, w: defaultW, h: defaultH }
+        }
+      })
+      if (createdSgId) {
+        applySelection([], [], createdSgId)
+        requestAnimationFrame(() => triggerInlineEdit('lane', createdSgId))
+      }
+    },
+    [applySelection, commitGraph, rf, snapEnabled, triggerInlineEdit]
+  )
+
+  const handleDeleteSubgraph = useCallback(
+    (sgId: string) => {
+      commitGraph((draft) => {
+        draft.subgraphs = (draft.subgraphs ?? []).filter((s) => s.id !== sgId)
+        for (const n of draft.nodes) {
+          if (n.subgraphId === sgId) delete n.subgraphId
+        }
+        if (draft.positions) delete draft.positions[sgId]
+      })
+      if (selectedLaneIdRef.current === sgId) {
+        setSelectedLaneId(null)
+      }
+    },
+    [commitGraph]
+  )
+
+  const addNodeAt = useCallback(
+    (
+      shapeKey: FlowVisualShapeKey,
+      position?: FlowNodePosition,
+      startEditing = false,
+      targetSubgraphId?: string
+    ) => {
+      const current = graphRef.current
+      if (!current) return
+      const spec = VISUAL_SHAPE_SPEC_MAP.get(shapeKey) ?? FLOW_VISUAL_SHAPES[0]
+      const dim = getShapeDefaultDimensions(shapeKey)
       let createdId = ''
-      const anchorId = !position && selectedNodeIdsRef.current.length === 1 ? selectedNodeIdsRef.current[0] : null
+      const anchorId =
+        !position && !targetSubgraphId && selectedNodeIdsRef.current.length === 1
+          ? selectedNodeIdsRef.current[0]
+          : null
       commitGraph((draft) => {
         createdId = nextFlowNodeId(draft.nodes)
         let targetPos: FlowNodePosition
+        let assignedSgId = targetSubgraphId
         if (position) {
           targetPos = { x: snapCoord(position.x, snapEnabled), y: snapCoord(position.y, snapEnabled) }
+        } else if (targetSubgraphId && draft.positions?.[targetSubgraphId]) {
+          const lane = draft.positions[targetSubgraphId]
+          const existingMembers = draft.nodes.filter((n) => n.subgraphId === targetSubgraphId).length
+          const sg = (draft.subgraphs ?? []).find((s) => s.id === targetSubgraphId)
+          const isHoriz = sg?.laneOrientation === 'horizontal'
+          targetPos = isHoriz
+            ? {
+                x: snapCoord(lane.x + 64 + (existingMembers % 4) * 204, snapEnabled),
+                y: snapCoord(lane.y + 44 + Math.floor(existingMembers / 4) * 86, snapEnabled)
+              }
+            : {
+                x: snapCoord(lane.x + 32 + (existingMembers % 2) * 188, snapEnabled),
+                y: snapCoord(lane.y + 56 + Math.floor(existingMembers / 2) * 88, snapEnabled)
+              }
         } else if (anchorId && draft.positions?.[anchorId]) {
           const base = draft.positions[anchorId]
-          const dx = draft.direction === 'LR' ? 240 : draft.direction === 'RL' ? -240 : 0
-          const dy = draft.direction === 'TD' ? 120 : draft.direction === 'BT' ? -120 : 0
+          const anchorNode = draft.nodes.find((n) => n.id === anchorId)
+          if (anchorNode?.subgraphId) assignedSgId = anchorNode.subgraphId
+          const dx = draft.direction === 'LR' ? 244 : draft.direction === 'RL' ? -244 : 0
+          const dy = draft.direction === 'TD' ? 128 : draft.direction === 'BT' ? -128 : 0
           targetPos = {
             x: snapCoord(base.x + dx, snapEnabled),
             y: snapCoord(base.y + dy, snapEnabled)
           }
         } else {
-          // Place cleanly near center of current viewport with slight cascade offset
           const stage = canvasStageRef.current
           if (stage) {
             const rect = stage.getBoundingClientRect()
@@ -1124,23 +1749,38 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             })
             const offset = (draft.nodes.length % 5) * 20 - 40
             targetPos = {
-              x: snapCoord(center.x - DEFAULT_NODE_WIDTH / 2 + offset, snapEnabled),
-              y: snapCoord(center.y - DEFAULT_NODE_HEIGHT / 2 + offset, snapEnabled)
+              x: snapCoord(center.x - dim.w / 2 + offset, snapEnabled),
+              y: snapCoord(center.y - dim.h / 2 + offset, snapEnabled)
             }
           } else {
             const idx = draft.nodes.length
             targetPos = {
               x: snapCoord(96 + (idx % 4) * 224, snapEnabled),
-              y: snapCoord(96 + Math.floor(idx / 4) * 112, snapEnabled)
+              y: snapCoord(96 + Math.floor(idx / 4) * 116, snapEnabled)
             }
           }
         }
-        draft.nodes.push({
+        // If dropped inside an existing swimlane's bounds, auto-assign to that swimlane
+        if (!assignedSgId && (draft.subgraphs?.length ?? 0) > 0) {
+          const cx = targetPos.x + dim.w / 2
+          const cy = targetPos.y + dim.h / 2
+          for (const sg of draft.subgraphs ?? []) {
+            const lb = draft.positions?.[sg.id]
+            if (lb && lb.w && lb.h && cx >= lb.x && cx <= lb.x + lb.w && cy >= lb.y && cy <= lb.y + lb.h) {
+              assignedSgId = sg.id
+              break
+            }
+          }
+        }
+        const nextNode: FlowNode = {
           id: createdId,
-          label: DEFAULT_SHAPE_LABEL[shape],
-          shape,
-          color: DEFAULT_SHAPE_COLOR[shape]
-        })
+          label: spec.defaultLabel,
+          shape: spec.shape,
+          color: spec.defaultColor,
+          ...(spec.shapeVariant ? { shapeVariant: spec.shapeVariant } : {}),
+          ...(assignedSgId ? { subgraphId: assignedSgId } : {})
+        }
+        draft.nodes.push(nextNode)
         if (anchorId) {
           draft.edges.push({
             id: nextFlowEdgeId(draft.edges),
@@ -1152,20 +1792,34 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         draft.positions = { ...(draft.positions ?? {}), [createdId]: targetPos }
       })
       if (createdId) {
-        setSelectedNodeIds([createdId])
-        setSelectedEdgeIds([])
+        applySelection([createdId], [], null)
         if (startEditing) {
           requestAnimationFrame(() => triggerInlineEdit('node', createdId))
         }
       }
     },
-    [commitGraph, rf, snapEnabled, triggerInlineEdit]
+    [applySelection, commitGraph, rf, snapEnabled, triggerInlineEdit]
   )
 
   const handleAutoLayout = useCallback(() => {
     edgeHandlesRef.current.clear()
     commitGraph((draft) => {
-      draft.positions = computeAutoFlowLayout(draft)
+      const auto = computeAutoFlowLayout(draft)
+      const merged: Record<string, FlowNodePosition> = {}
+      for (const n of draft.nodes) {
+        const prev = draft.positions?.[n.id]
+        const next = auto[n.id] ?? { x: 64, y: 64 }
+        merged[n.id] = {
+          x: next.x,
+          y: next.y,
+          ...(prev?.w !== undefined ? { w: prev.w } : {}),
+          ...(prev?.h !== undefined ? { h: prev.h } : {})
+        }
+      }
+      for (const sg of draft.subgraphs ?? []) {
+        merged[sg.id] = auto[sg.id] ?? computeSubgraphEnclosingBounds(sg, draft.nodes, merged)
+      }
+      draft.positions = merged
     })
     requestAnimationFrame(() => {
       void rf.fitView({ padding: 0.2, duration: 220 })
@@ -1177,7 +1831,26 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       edgeHandlesRef.current.clear()
       commitGraph((draft) => {
         draft.direction = nextDir
-        draft.positions = computeAutoFlowLayout(draft)
+        const horizontal = nextDir === 'LR' || nextDir === 'RL'
+        for (const sg of draft.subgraphs ?? []) {
+          sg.laneOrientation = horizontal ? 'horizontal' : 'vertical'
+        }
+        const auto = computeAutoFlowLayout(draft)
+        const merged: Record<string, FlowNodePosition> = {}
+        for (const n of draft.nodes) {
+          const prev = draft.positions?.[n.id]
+          const next = auto[n.id] ?? { x: 64, y: 64 }
+          merged[n.id] = {
+            x: next.x,
+            y: next.y,
+            ...(prev?.w !== undefined ? { w: prev.w } : {}),
+            ...(prev?.h !== undefined ? { h: prev.h } : {})
+          }
+        }
+        for (const sg of draft.subgraphs ?? []) {
+          merged[sg.id] = auto[sg.id] ?? computeSubgraphEnclosingBounds(sg, draft.nodes, merged)
+        }
+        draft.positions = merged
       })
       requestAnimationFrame(() => {
         void rf.fitView({ padding: 0.2, duration: 220 })
@@ -1189,7 +1862,11 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const handleDeleteSelection = useCallback(() => {
     const nodeIds = selectedNodeIdsRef.current
     const edgeIds = selectedEdgeIdsRef.current
-    if (nodeIds.length === 0 && edgeIds.length === 0) return
+    const laneId = selectedLaneIdRef.current
+    if (nodeIds.length === 0 && edgeIds.length === 0) {
+      if (laneId) handleDeleteSubgraph(laneId)
+      return
+    }
     const nodeSet = new Set(nodeIds)
     const edgeSet = new Set(edgeIds)
     commitGraph((draft) => {
@@ -1204,9 +1881,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         draft.edges = draft.edges.filter((e) => !edgeSet.has(e.id))
       }
     })
-    setSelectedNodeIds([])
-    setSelectedEdgeIds([])
-  }, [commitGraph])
+    applySelection([], [], null)
+  }, [applySelection, commitGraph, handleDeleteSubgraph])
 
   const handleCopySelection = useCallback(() => {
     const current = graphRef.current
@@ -1246,27 +1922,24 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           const nid = nextFlowNodeId(draft.nodes)
           idMap.set(item.node.id, nid)
           createdIds.push(nid)
-          draft.nodes.push({
-            ...item.node,
-            id: nid
-          })
+          draft.nodes.push({ ...item.node, id: nid })
           const nextX = atPos ? atPos.x + (item.pos.x - minX) : item.pos.x + step
           const nextY = atPos ? atPos.y + (item.pos.y - minY) : item.pos.y + step
           draft.positions = {
             ...(draft.positions ?? {}),
-            [nid]: { x: snapCoord(nextX, snapEnabled), y: snapCoord(nextY, snapEnabled) }
+            [nid]: {
+              x: snapCoord(nextX, snapEnabled),
+              y: snapCoord(nextY, snapEnabled),
+              ...(item.pos.w !== undefined ? { w: item.pos.w } : {}),
+              ...(item.pos.h !== undefined ? { h: item.pos.h } : {})
+            }
           }
         }
         for (const edge of clip.edges) {
           const from = idMap.get(edge.from)
           const to = idMap.get(edge.to)
           if (!from || !to) continue
-          draft.edges.push({
-            ...edge,
-            id: nextFlowEdgeId(draft.edges),
-            from,
-            to
-          })
+          draft.edges.push({ ...edge, id: nextFlowEdgeId(draft.edges), from, to })
         }
       })
       if (createdIds.length > 0) {
@@ -1298,19 +1971,19 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const base = draft.positions?.[src.id] ?? { x: 96, y: 96 }
         draft.positions = {
           ...(draft.positions ?? {}),
-          [nid]: { x: snapCoord(base.x + 32, snapEnabled), y: snapCoord(base.y + 44, snapEnabled) }
+          [nid]: {
+            x: snapCoord(base.x + 32, snapEnabled),
+            y: snapCoord(base.y + 44, snapEnabled),
+            ...(base.w !== undefined ? { w: base.w } : {}),
+            ...(base.h !== undefined ? { h: base.h } : {})
+          }
         }
       }
       for (const edge of current.edges) {
         const from = idMap.get(edge.from)
         const to = idMap.get(edge.to)
         if (!from || !to) continue
-        draft.edges.push({
-          ...edge,
-          id: nextFlowEdgeId(draft.edges),
-          from,
-          to
-        })
+        draft.edges.push({ ...edge, id: nextFlowEdgeId(draft.edges), from, to })
       }
     })
     if (createdIds.length > 0) {
@@ -1328,34 +2001,42 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const items = ids
           .map((id) => {
             const pos = draft.positions?.[id]
-            if (!pos) return null
+            const node = draft.nodes.find((n) => n.id === id)
+            if (!pos || !node) return null
             const rfNode = rfNodeMap.get(id)
-            const w = rfNode?.measured?.width ?? DEFAULT_NODE_WIDTH
-            const h = rfNode?.measured?.height ?? DEFAULT_NODE_HEIGHT
-            return { id, x: pos.x, y: pos.y, w, h }
+            const def = getShapeDefaultDimensions(getFlowVisualShapeKey(node))
+            const w = rfNode?.measured?.width ?? pos.w ?? def.w
+            const h = rfNode?.measured?.height ?? pos.h ?? def.h
+            return { id, pos, x: pos.x, y: pos.y, w, h }
           })
           .filter((item): item is NonNullable<typeof item> => item !== null)
         if (items.length < 2) return
 
         const nextPositions = { ...(draft.positions ?? {}) }
+        const withSize = (item: (typeof items)[number], x: number, y: number): FlowNodePosition => ({
+          x: Math.round(x),
+          y: Math.round(y),
+          ...(item.pos.w !== undefined ? { w: item.pos.w } : {}),
+          ...(item.pos.h !== undefined ? { h: item.pos.h } : {})
+        })
         if (mode === 'left') {
           const minX = Math.min(...items.map((i) => i.x))
-          for (const i of items) nextPositions[i.id] = { x: Math.round(minX), y: i.y }
+          for (const i of items) nextPositions[i.id] = withSize(i, minX, i.y)
         } else if (mode === 'right') {
           const maxR = Math.max(...items.map((i) => i.x + i.w))
-          for (const i of items) nextPositions[i.id] = { x: Math.round(maxR - i.w), y: i.y }
+          for (const i of items) nextPositions[i.id] = withSize(i, maxR - i.w, i.y)
         } else if (mode === 'centerX') {
           const avgCx = items.reduce((sum, i) => sum + i.x + i.w / 2, 0) / items.length
-          for (const i of items) nextPositions[i.id] = { x: Math.round(avgCx - i.w / 2), y: i.y }
+          for (const i of items) nextPositions[i.id] = withSize(i, avgCx - i.w / 2, i.y)
         } else if (mode === 'top') {
           const minY = Math.min(...items.map((i) => i.y))
-          for (const i of items) nextPositions[i.id] = { x: i.x, y: Math.round(minY) }
+          for (const i of items) nextPositions[i.id] = withSize(i, i.x, minY)
         } else if (mode === 'bottom') {
           const maxB = Math.max(...items.map((i) => i.y + i.h))
-          for (const i of items) nextPositions[i.id] = { x: i.x, y: Math.round(maxB - i.h) }
+          for (const i of items) nextPositions[i.id] = withSize(i, i.x, maxB - i.h)
         } else if (mode === 'centerY') {
           const avgCy = items.reduce((sum, i) => sum + i.y + i.h / 2, 0) / items.length
-          for (const i of items) nextPositions[i.id] = { x: i.x, y: Math.round(avgCy - i.h / 2) }
+          for (const i of items) nextPositions[i.id] = withSize(i, i.x, avgCy - i.h / 2)
         } else if (mode === 'distX' && items.length >= 3) {
           const sorted = [...items].sort((a, b) => a.x - b.x)
           const first = sorted[0]
@@ -1365,7 +2046,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           const gap = Math.max(24, (span - totalW) / (sorted.length - 1))
           let cursor = first.x
           for (const i of sorted) {
-            nextPositions[i.id] = { x: Math.round(cursor), y: i.y }
+            nextPositions[i.id] = withSize(i, cursor, i.y)
             cursor += i.w + gap
           }
         } else if (mode === 'distY' && items.length >= 3) {
@@ -1377,7 +2058,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           const gap = Math.max(20, (span - totalH) / (sorted.length - 1))
           let cursor = first.y
           for (const i of sorted) {
-            nextPositions[i.id] = { x: i.x, y: Math.round(cursor) }
+            nextPositions[i.id] = withSize(i, i.x, cursor)
             cursor += i.h + gap
           }
         }
@@ -1429,13 +2110,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   }, [applySelection])
 
   const openContextMenuAt = useCallback(
-    (event: MouseEvent | React.MouseEvent, kind: 'pane' | 'node' | 'edge', targetId?: string) => {
+    (event: MouseEvent | React.MouseEvent, kind: 'pane' | 'node' | 'edge' | 'lane', targetId?: string) => {
       event.preventDefault()
       const stage = canvasStageRef.current
       if (!stage) return
       const rect = stage.getBoundingClientRect()
-      const menuW = 204
-      const menuH = kind === 'pane' ? 300 : kind === 'node' ? 276 : 216
+      const menuW = 216
+      const menuH = kind === 'pane' ? 356 : kind === 'node' ? 320 : kind === 'lane' ? 248 : 216
       const relX = event.clientX - rect.left
       const relY = event.clientY - rect.top
       const x = Math.max(8, Math.min(relX, rect.width - menuW - 8))
@@ -1446,7 +2127,32 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     [rf]
   )
 
-  // Keyboard shortcuts scoped to canvas container (never intercept while typing in inputs)
+  // Support macOS Cmd + Wheel zoom smoothly toward cursor while normal two-finger swipe/scroll always pans.
+  useEffect(() => {
+    const stage = canvasStageRef.current
+    if (!stage) return
+    const onWheelCapture = (e: WheelEvent) => {
+      if (!e.metaKey || e.ctrlKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      const rect = stage.getBoundingClientRect()
+      const vp = rf.getViewport()
+      const scaleFactor = Math.pow(2, -e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025))
+      const nextZoom = Math.max(0.2, Math.min(2.5, vp.zoom * scaleFactor))
+      if (Math.abs(nextZoom - vp.zoom) < 0.0001) return
+      const px = e.clientX - rect.left
+      const py = e.clientY - rect.top
+      const ratio = nextZoom / vp.zoom
+      const nextX = px - (px - vp.x) * ratio
+      const nextY = py - (py - vp.y) * ratio
+      void rf.setViewport({ x: nextX, y: nextY, zoom: nextZoom })
+      setZoomPct(Math.round(nextZoom * 100))
+    }
+    stage.addEventListener('wheel', onWheelCapture, { capture: true, passive: false })
+    return () => stage.removeEventListener('wheel', onWheelCapture, { capture: true })
+  }, [rf])
+
+  // Keyboard shortcuts scoped to canvas container
   useEffect(() => {
     const el = canvasWrapRef.current
     if (!el) return
@@ -1472,14 +2178,22 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         return
       }
       if (e.key === 'Escape') {
-        if (contextMenu) {
+        if (playingFlow) {
+          e.preventDefault()
+          e.stopPropagation()
+          setPlayingFlow(false)
+        } else if (contextMenu) {
           e.preventDefault()
           e.stopPropagation()
           setContextMenu(null)
-        } else if (selectedNodeIdsRef.current.length > 0 || selectedEdgeIdsRef.current.length > 0) {
+        } else if (
+          selectedNodeIdsRef.current.length > 0 ||
+          selectedEdgeIdsRef.current.length > 0 ||
+          selectedLaneIdRef.current !== null
+        ) {
           e.preventDefault()
           e.stopPropagation()
-          applySelection([], [])
+          applySelection([], [], null)
         }
         return
       }
@@ -1554,7 +2268,11 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         return
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedNodeIdsRef.current.length > 0 || selectedEdgeIdsRef.current.length > 0) {
+        if (
+          selectedNodeIdsRef.current.length > 0 ||
+          selectedEdgeIdsRef.current.length > 0 ||
+          selectedLaneIdRef.current !== null
+        ) {
           e.preventDefault()
           handleDeleteSelection()
         }
@@ -1575,7 +2293,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             const nextPositions = { ...(draft.positions ?? {}) }
             for (const id of idSet) {
               const cur = nextPositions[id] ?? { x: 64, y: 64 }
-              nextPositions[id] = { x: cur.x + dx, y: cur.y + dy }
+              nextPositions[id] = { ...cur, x: cur.x + dx, y: cur.y + dy }
             }
             draft.positions = nextPositions
           },
@@ -1607,6 +2325,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     handleSelectAll,
     handleUndo,
     pasteCopiedNodes,
+    playingFlow,
     rf,
     triggerInlineEdit
   ])
@@ -1679,24 +2398,40 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     })
   }, [flushEmit])
 
-  const handlePaletteDragStart = (e: React.DragEvent, shape: FlowNodeShape) => {
-    e.dataTransfer.setData('application/x-mv-flow-shape', shape)
+  const handlePaletteDragStart = (e: React.DragEvent, shapeKey: FlowVisualShapeKey) => {
+    e.dataTransfer.setData('application/x-mv-flow-shape', shapeKey)
+    e.dataTransfer.effectAllowed = 'copy'
+  }
+
+  const handleLaneDragStart = (e: React.DragEvent) => {
+    e.dataTransfer.setData('application/x-mv-flow-lane', '1')
     e.dataTransfer.effectAllowed = 'copy'
   }
 
   const handleCanvasDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes('application/x-mv-flow-shape')) {
+    if (
+      e.dataTransfer.types.includes('application/x-mv-flow-shape') ||
+      e.dataTransfer.types.includes('application/x-mv-flow-lane')
+    ) {
       e.preventDefault()
       e.dataTransfer.dropEffect = 'copy'
     }
   }
 
   const handleCanvasDrop = (e: React.DragEvent) => {
-    const shape = e.dataTransfer.getData('application/x-mv-flow-shape') as FlowNodeShape
-    if (!shape || !DEFAULT_SHAPE_LABEL[shape]) return
+    if (e.dataTransfer.getData('application/x-mv-flow-lane')) {
+      e.preventDefault()
+      const pos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+      const isHoriz = graphRef.current?.direction === 'LR' || graphRef.current?.direction === 'RL'
+      addSwimlaneAt({ x: pos.x - (isHoriz ? 280 : 150), y: pos.y - (isHoriz ? 92 : 180) })
+      return
+    }
+    const shapeKey = e.dataTransfer.getData('application/x-mv-flow-shape') as FlowVisualShapeKey
+    if (!shapeKey || !VISUAL_SHAPE_SPEC_MAP.has(shapeKey)) return
     e.preventDefault()
+    const dim = getShapeDefaultDimensions(shapeKey)
     const pos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
-    addNodeAt(shape, { x: pos.x - DEFAULT_NODE_WIDTH / 2, y: pos.y - DEFAULT_NODE_HEIGHT / 2 }, false)
+    addNodeAt(shapeKey, { x: pos.x - dim.w / 2, y: pos.y - dim.h / 2 }, false)
   }
 
   const handlePaneClick = useCallback(
@@ -1711,8 +2446,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 12
       ) {
         lastPaneClickRef.current = null
+        const dim = getShapeDefaultDimensions('process')
         const pos = rf.screenToFlowPosition({ x: event.clientX, y: event.clientY })
-        addNodeAt('process', { x: pos.x - DEFAULT_NODE_WIDTH / 2, y: pos.y - DEFAULT_NODE_HEIGHT / 2 }, true)
+        addNodeAt('process', { x: pos.x - dim.w / 2, y: pos.y - dim.h / 2 }, true)
       } else {
         lastPaneClickRef.current = { at: now, x: event.clientX, y: event.clientY }
       }
@@ -1766,8 +2502,16 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
   const selectedNode: FlowNode | null =
     selectedNodeIds.length === 1 ? graph.nodes.find((n) => n.id === selectedNodeIds[0]) ?? null : null
+  const selectedNodePos = selectedNode ? graph.positions?.[selectedNode.id] : undefined
+  const selectedNodeShapeKey: FlowVisualShapeKey | null = selectedNode
+    ? getFlowVisualShapeKey(selectedNode)
+    : null
   const selectedEdge: FlowEdge | null =
     selectedEdgeIds.length === 1 ? graph.edges.find((e) => e.id === selectedEdgeIds[0]) ?? null : null
+  const selectedLane: FlowSubgraph | null =
+    !selectedNode && !selectedEdge && selectedLaneId
+      ? (graph.subgraphs ?? []).find((s) => s.id === selectedLaneId) ?? null
+      : null
   const multiSelected = selectedNodeIds.length >= 2
   const subgraphs = graph.subgraphs ?? []
   const effectivePanMode = spacePanning || interactionMode === 'pan'
@@ -1779,6 +2523,10 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const contextEdge =
     contextMenu?.kind === 'edge' && contextMenu.targetId
       ? graph.edges.find((e) => e.id === contextMenu.targetId) ?? null
+      : null
+  const contextLane =
+    contextMenu?.kind === 'lane' && contextMenu.targetId
+      ? subgraphs.find((s) => s.id === contextMenu.targetId) ?? null
       : null
 
   return (
@@ -1796,27 +2544,18 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         }}
         className={`mv-wf-canvas-root flex-1 min-h-0 flex flex-col overflow-hidden bg-window outline-none ${
           effectivePanMode ? 'is-pan-mode' : ''
-        }`}
+        } ${interacting ? 'is-interacting' : ''}`}
       >
         {/* Studio Toolbar */}
         <div className="shrink-0 min-h-[42px] px-3 py-1.5 border-b border-separator bg-sidebar flex flex-wrap items-center gap-1.5">
-          {/* Interaction mode: Select (box-select) vs Hand (pan) */}
           <SegmentedControl<InteractionMode>
             size="sm"
             label="画布操作模式"
             value={effectivePanMode ? 'pan' : 'select'}
             onChange={setInteractionMode}
             options={[
-              {
-                value: 'select',
-                label: '选择',
-                icon: <MousePointer2 className="w-3 h-3" strokeWidth={1.75} />
-              },
-              {
-                value: 'pan',
-                label: '抓手',
-                icon: <Hand className="w-3 h-3" strokeWidth={1.75} />
-              }
+              { value: 'pan', label: '抓手', icon: <Hand className="w-3 h-3" strokeWidth={1.75} /> },
+              { value: 'select', label: '框选', icon: <MousePointer2 className="w-3 h-3" strokeWidth={1.75} /> }
             ]}
           />
 
@@ -1852,12 +2591,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             <Redo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
 
-          <Button
-            size="xs"
-            variant="plain"
-            title="根据连接关系自动整理全部节点位置"
-            onClick={handleAutoLayout}
-          >
+          <Button size="xs" variant="plain" title="自动整理全部节点位置" onClick={handleAutoLayout}>
             <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>一键整理</span>
           </Button>
@@ -1882,6 +2616,36 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
               { value: 'straight', label: '直线' }
             ]}
           />
+
+          <Button
+            size="xs"
+            variant={flowAnimEnabled ? 'secondary' : 'plain'}
+            title={flowAnimEnabled ? '点击暂停连线流转动效' : '点击开启连线流转动效'}
+            onClick={() => setFlowAnimEnabled((v) => !v)}
+          >
+            <Activity
+              className={`w-3.5 h-3.5 ${flowAnimEnabled ? 'text-accent' : ''}`}
+              strokeWidth={1.75}
+            />
+            <span>流转动效</span>
+          </Button>
+
+          <Button
+            size="xs"
+            variant={playingFlow ? 'primary' : 'plain'}
+            title="按流程拓扑顺序逐步演示节点流转（按 Esc 停止）"
+            onClick={() => {
+              if (!playingFlow && !flowAnimEnabled) setFlowAnimEnabled(true)
+              setPlayingFlow((v) => !v)
+            }}
+          >
+            {playingFlow ? (
+              <Square className="w-3 h-3" strokeWidth={2} />
+            ) : (
+              <Play className="w-3 h-3" strokeWidth={2} />
+            )}
+            <span>{playingFlow ? '停止演示' : '演示'}</span>
+          </Button>
 
           <IconButton
             size="xs"
@@ -1912,13 +2676,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
           <span className="h-4 w-px bg-separator mx-0.5" aria-hidden="true" />
 
-          {/* Templates */}
-          <Button
-            ref={tplBtnRef}
-            size="xs"
-            variant="secondary"
-            onClick={() => setTplOpen((v) => !v)}
-          >
+          <Button ref={tplBtnRef} size="xs" variant="secondary" onClick={() => setTplOpen((v) => !v)}>
             <Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>模板</span>
             <ChevronDown className="w-3 h-3 opacity-60" strokeWidth={2} />
@@ -1947,7 +2705,6 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             </div>
           </Popover>
 
-          {/* AI Workflow Generator */}
           <Button
             ref={aiBtnRef}
             size="xs"
@@ -2034,60 +2791,101 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
 
         {/* Main 3-Zone Studio Body */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* Left Node Palette */}
-          <aside className="w-[152px] shrink-0 border-r border-separator bg-sidebar/80 p-2.5 flex flex-col gap-3 overflow-y-auto mv-thin-scroll select-none">
+          {/* Left Node Shape Palette */}
+          <aside className="w-[158px] shrink-0 border-r border-separator bg-sidebar/80 p-2.5 flex flex-col gap-3 overflow-y-auto mv-thin-scroll select-none">
             <div>
               <div className="px-1.5 mb-1.5 text-micro font-semibold text-tertiary tracking-wide">
                 拖拽或点击添加
               </div>
               <div className="space-y-1">
-                {FLOW_NODE_SHAPE_META.map((item) => (
+                {PRIMARY_SHAPES.map((item) => (
                   <button
-                    key={item.value}
+                    key={item.key}
                     type="button"
                     data-composite-row="true"
-                    data-palette-color={DEFAULT_SHAPE_COLOR[item.value]}
+                    data-palette-color={item.defaultColor}
                     draggable
-                    onDragStart={(e) => handlePaletteDragStart(e, item.value)}
-                    onClick={() => addNodeAt(item.value, undefined, false)}
+                    onDragStart={(e) => handlePaletteDragStart(e, item.key)}
+                    onClick={() => addNodeAt(item.key, undefined, false)}
                     className="mv-wf-palette-item w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-hairline bg-elevated hover:border-accent/60 hover:bg-subtle text-footnote text-primary transition-colors cursor-grab active:cursor-grabbing"
                   >
-                    <span className="mv-wf-palette-icon">{SHAPE_ICONS[item.value]}</span>
+                    <span className="mv-wf-palette-icon">
+                      <FlowShapeIcon shapeKey={item.key} />
+                    </span>
                     <span className="truncate">{item.label}</span>
                   </button>
                 ))}
               </div>
+
+              {/* Expandable Extra Shapes (5 additional native Mermaid geometries) */}
+              <button
+                type="button"
+                data-composite-row="true"
+                onClick={() => setShowMoreShapes((v) => !v)}
+                className="mt-2 w-full flex items-center justify-between px-1.5 py-1 rounded-md text-micro font-semibold text-tertiary hover:text-primary hover:bg-subtle/70 transition-colors cursor-pointer"
+              >
+                <span>更多形状 ({EXTRA_SHAPES.length})</span>
+                {showMoreShapes ? (
+                  <ChevronDown className="w-3 h-3" strokeWidth={2} />
+                ) : (
+                  <ChevronRight className="w-3 h-3" strokeWidth={2} />
+                )}
+              </button>
+              {showMoreShapes && (
+                <div className="mt-1 space-y-1">
+                  {EXTRA_SHAPES.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      data-composite-row="true"
+                      data-palette-color={item.defaultColor}
+                      draggable
+                      onDragStart={(e) => handlePaletteDragStart(e, item.key)}
+                      onClick={() => addNodeAt(item.key, undefined, false)}
+                      className="mv-wf-palette-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-hairline bg-elevated hover:border-accent/60 hover:bg-subtle text-caption text-primary transition-colors cursor-grab active:cursor-grabbing"
+                    >
+                      <span className="mv-wf-palette-icon">
+                        <FlowShapeIcon shapeKey={item.key} />
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="pt-2 border-t border-hairline">
               <div className="px-1.5 mb-1.5 flex items-center justify-between">
-                <span className="text-micro font-semibold text-tertiary tracking-wide">分组</span>
-                <IconButton
-                  size="xs"
-                  label="新增分组"
-                  onClick={() => setAddingGroup((v) => !v)}
-                >
+                <span className="text-micro font-semibold text-tertiary tracking-wide">泳道 / 分组</span>
+                <IconButton size="xs" label="新增泳道容器" onClick={() => setAddingGroup((v) => !v)}>
                   <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               </div>
+              <button
+                type="button"
+                data-composite-row="true"
+                data-palette-color="blue"
+                draggable
+                onDragStart={handleLaneDragStart}
+                onClick={() => addSwimlaneAt()}
+                className="mv-wf-palette-item mb-1.5 w-full flex items-center gap-2 px-2.5 py-2 rounded-lg border border-dashed border-separator-strong bg-elevated hover:border-accent/70 hover:bg-subtle text-footnote text-primary transition-colors cursor-grab active:cursor-grabbing"
+              >
+                <span className="mv-wf-palette-icon">
+                  <FlowSwimlaneIcon />
+                </span>
+                <span className="truncate">泳道容器</span>
+              </button>
               {addingGroup && (
                 <div className="mb-2 space-y-1.5">
                   <input
                     autoFocus
                     value={newGroupName}
                     onChange={(e) => setNewGroupName(e.target.value)}
-                    placeholder="分组名称，回车创建…"
+                    placeholder="泳道名称，回车创建…"
                     className="w-full rounded-md border border-separator-strong bg-window px-2 py-1 text-caption text-primary outline-none focus:border-accent select-text"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && newGroupName.trim()) {
-                        commitGraph((draft) => {
-                          const list = draft.subgraphs ?? []
-                          list.push({
-                            id: nextFlowSubgraphId(list, draft.nodes),
-                            title: newGroupName.trim()
-                          })
-                          draft.subgraphs = list
-                        })
+                        addSwimlaneAt(undefined, { title: newGroupName.trim() })
                         setNewGroupName('')
                         setAddingGroup(false)
                       } else if (e.key === 'Escape') {
@@ -2099,27 +2897,27 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
               )}
               {subgraphs.length === 0 ? (
                 <div className="px-1.5 text-caption text-tertiary leading-relaxed">
-                  新建分组后，可将单/多选节点归入分组
+                  拖拽或点击添加泳道框，节点拖入即自动归组
                 </div>
               ) : (
                 <div className="space-y-1">
                   {subgraphs.map((sg) => {
                     const count = subgraphCountMap.get(sg.id) ?? 0
+                    const isSelectedLane = selectedLaneId === sg.id
                     return (
                       <div
                         key={sg.id}
-                        className="flex items-center justify-between gap-1 px-2 py-1 rounded-md bg-subtle/70 hover:bg-subtle text-caption text-secondary"
+                        className={`flex items-center justify-between gap-1 px-2 py-1 rounded-md text-caption transition-colors ${
+                          isSelectedLane
+                            ? 'bg-accent-soft text-accent font-medium'
+                            : 'bg-subtle/70 hover:bg-subtle text-secondary'
+                        }`}
                       >
                         <button
                           type="button"
                           data-composite-row="true"
-                          title="点击选中该分组内的全部节点"
-                          onClick={() => {
-                            const memberIds = graph.nodes
-                              .filter((n) => n.subgraphId === sg.id)
-                              .map((n) => n.id)
-                            applySelection(memberIds, [])
-                          }}
+                          title="点击选中该泳道容器（双击标题可改名）"
+                          onClick={() => applySelection([], [], sg.id)}
                           className="flex-1 min-w-0 flex items-center justify-between gap-1 text-left cursor-pointer"
                         >
                           <span className="truncate">{sg.title || sg.id}</span>
@@ -2127,15 +2925,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                         </button>
                         <button
                           type="button"
-                          title="删除分组"
-                          onClick={() =>
-                            commitGraph((draft) => {
-                              draft.subgraphs = (draft.subgraphs ?? []).filter((s) => s.id !== sg.id)
-                              for (const n of draft.nodes) {
-                                if (n.subgraphId === sg.id) delete n.subgraphId
-                              }
-                            })
-                          }
+                          title="删除泳道（保留内部节点）"
+                          onClick={() => handleDeleteSubgraph(sg.id)}
                           className="text-tertiary hover:text-danger shrink-0 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" strokeWidth={1.75} />
@@ -2148,9 +2939,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             </div>
 
             <div className="mt-auto pt-2 border-t border-hairline px-1 text-micro text-tertiary leading-relaxed space-y-0.5">
-              <div>• 双击画布新建 · 右键更多</div>
-              <div>• Tab 加下一步 · Space 抓手</div>
-              <div>• {MOD_LABEL}C/V 复制 · {MOD_LABEL}Z 撤销</div>
+              <div>• 抓手 / 双指平移不误缩放</div>
+              <div>• {MOD_LABEL}滚轮或双指捏合缩放</div>
+              <div>• Shift+拖框选 · 拖入泳道归组</div>
             </div>
           </aside>
 
@@ -2164,7 +2955,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             {/* Multi-Selection Floating Alignment & Batch Action Bar */}
             {multiSelected && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">
-                <span className="text-caption font-medium text-primary px-1.5 tabular-nums">
+                <span className="text-caption font-medium text-primary px-1.5 tabular-nums whitespace-nowrap">
                   已选 {selectedNodeIds.length} 项
                 </span>
                 <span className="h-4 w-px bg-separator" aria-hidden="true" />
@@ -2198,6 +2989,18 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                   </>
                 )}
                 <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                <DropdownSelect
+                  size="sm"
+                  ariaLabel="批量切换形状"
+                  value=""
+                  onChange={(val) => {
+                    if (val) handleChangeNodesShape(selectedNodeIdsRef.current, val as FlowVisualShapeKey)
+                  }}
+                  options={[
+                    { value: '', label: '批量改形状' },
+                    ...FLOW_VISUAL_SHAPES.map((s) => ({ value: s.key, label: s.label }))
+                  ]}
+                />
                 <div className="flex items-center gap-1 px-1">
                   {FLOW_NODE_COLOR_META.map((c) => (
                     <button
@@ -2212,19 +3015,16 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                   ))}
                 </div>
                 {subgraphs.length > 0 && (
-                  <>
-                    <span className="h-4 w-px bg-separator" aria-hidden="true" />
-                    <DropdownSelect
-                      size="sm"
-                      ariaLabel="批量归入分组"
-                      value=""
-                      onChange={handleBatchGroup}
-                      options={[
-                        { value: '', label: '移出分组' },
-                        ...subgraphs.map((sg) => ({ value: sg.id, label: `归入：${sg.title || sg.id}` }))
-                      ]}
-                    />
-                  </>
+                  <DropdownSelect
+                    size="sm"
+                    ariaLabel="批量归入分组"
+                    value=""
+                    onChange={handleBatchGroup}
+                    options={[
+                      { value: '', label: '归入分组' },
+                      ...subgraphs.map((sg) => ({ value: sg.id, label: sg.title || sg.id }))
+                    ]}
+                  />
                 )}
                 <span className="h-4 w-px bg-separator" aria-hidden="true" />
                 <IconButton size="xs" label={`复制选中项 (${MOD_LABEL}D)`} onClick={handleDuplicateSelection}>
@@ -2245,6 +3045,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
               onEdgesChange={onEdgesChange}
               onConnect={handleConnect}
               onReconnect={handleReconnect}
+              onNodeDragStart={handleNodeDragStart}
+              onNodeDrag={handleNodeDrag}
               onNodeDragStop={handleNodeDragStop}
               onSelectionChange={handleSelectionChange}
               onPaneClick={handlePaneClick}
@@ -2258,22 +3060,34 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
               }}
               onPaneContextMenu={(e) => openContextMenuAt(e, 'pane')}
               onNodeContextMenu={(e, node) => {
+                if (isLaneRfId(node.id)) {
+                  const sgId = fromLaneRfId(node.id)
+                  applySelection([], [], sgId)
+                  openContextMenuAt(e, 'lane', sgId)
+                  return
+                }
                 if (!selectedNodeIdsRef.current.includes(node.id)) {
-                  applySelection([node.id], [])
+                  applySelection([node.id], [], null)
                 }
                 openContextMenuAt(e, 'node', node.id)
               }}
               onEdgeContextMenu={(e, edge) => {
-                applySelection([], [edge.id])
+                applySelection([], [edge.id], null)
                 openContextMenuAt(e, 'edge', edge.id)
               }}
+              onMoveStart={() => setInteracting(true)}
               onMoveEnd={(_e, vp) => {
+                setInteracting(false)
                 const nextPct = Math.round(vp.zoom * 100)
                 setZoomPct((prev) => (prev === nextPct ? prev : nextPct))
               }}
               connectionMode={ConnectionMode.Loose}
+              panOnScroll
+              zoomOnScroll={false}
+              zoomOnPinch
               panOnDrag={effectivePanMode ? true : [1]}
               selectionOnDrag={!effectivePanMode}
+              selectionKeyCode="Shift"
               selectionMode={SelectionMode.Partial}
               zoomOnDoubleClick={false}
               snapToGrid={snapEnabled}
@@ -2305,7 +3119,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                 role="menu"
                 style={{ left: contextMenu.x, top: contextMenu.y }}
                 onMouseDown={(e) => e.stopPropagation()}
-                className="absolute z-30 w-[204px] rounded-xl border border-separator-strong bg-elevated shadow-popover p-1.5 flex flex-col gap-0.5 select-none"
+                className="absolute z-30 w-[212px] rounded-xl border border-separator-strong bg-elevated shadow-popover p-1.5 flex flex-col gap-0.5 select-none"
               >
                 {contextMenu.kind === 'node' && contextNode && (
                   <>
@@ -2367,6 +3181,36 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                       <span className="text-micro text-tertiary">{MOD_LABEL}D</span>
                     </button>
                     <div className="my-1 border-t border-hairline" />
+                    <div className="px-1.5 pt-0.5 text-micro text-tertiary">切换形状</div>
+                    <div className="px-1 py-1 grid grid-cols-6 gap-1">
+                      {QUICK_MENU_SHAPES.map((sk) => {
+                        const active = getFlowVisualShapeKey(contextNode) === sk
+                        const label = VISUAL_SHAPE_SPEC_MAP.get(sk)?.label ?? sk
+                        return (
+                          <button
+                            key={sk}
+                            type="button"
+                            data-composite-row="true"
+                            title={label}
+                            onClick={() => {
+                              const ids =
+                                selectedNodeIdsRef.current.length > 0
+                                  ? selectedNodeIdsRef.current
+                                  : [contextNode.id]
+                              setContextMenu(null)
+                              handleChangeNodesShape(ids, sk)
+                            }}
+                            className={`h-7 rounded-md flex items-center justify-center border transition-colors cursor-pointer ${
+                              active
+                                ? 'border-accent bg-accent-soft text-accent'
+                                : 'border-transparent hover:bg-subtle text-secondary hover:text-primary'
+                            }`}
+                          >
+                            <FlowShapeIcon shapeKey={sk} className="w-4 h-3" />
+                          </button>
+                        )
+                      })}
+                    </div>
                     <div className="px-2 py-1 flex items-center justify-between">
                       {FLOW_NODE_COLOR_META.map((c) => (
                         <button
@@ -2463,9 +3307,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                       className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
-                      <span>
-                        切换为{getFlowEdgeStyle(contextEdge) === 'dashed' ? '实线' : '虚线'}
-                      </span>
+                      <span>切换为{getFlowEdgeStyle(contextEdge) === 'dashed' ? '实线' : '虚线'}</span>
                     </button>
                     <button
                       type="button"
@@ -2506,26 +3348,142 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                   </>
                 )}
 
+                {contextMenu.kind === 'lane' && contextLane && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        triggerInlineEdit('lane', contextLane.id)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>重命名泳道</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const sgId = contextLane.id
+                        setContextMenu(null)
+                        addNodeAt('process', undefined, true, sgId)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      <span>在泳道内添加步骤</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const sgId = contextLane.id
+                        const nextOrient: FlowLaneOrientation =
+                          contextLane.laneOrientation === 'horizontal' ? 'vertical' : 'horizontal'
+                        setContextMenu(null)
+                        commitGraph((draft) => {
+                          const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+                          if (target) target.laneOrientation = nextOrient
+                        })
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>
+                        切换为{contextLane.laneOrientation === 'horizontal' ? '纵向泳道' : '横向泳道'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const memberIds = graph.nodes
+                          .filter((n) => n.subgraphId === contextLane.id)
+                          .map((n) => n.id)
+                        setContextMenu(null)
+                        applySelection(memberIds, [], null)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <MousePointer2 className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
+                      <span>选中泳道内节点</span>
+                    </button>
+                    <div className="px-2 py-1 flex items-center justify-between">
+                      {FLOW_NODE_COLOR_META.map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          data-composite-row="true"
+                          title={c.label}
+                          onClick={() => {
+                            const sgId = contextLane.id
+                            setContextMenu(null)
+                            commitGraph((draft) => {
+                              const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+                              if (target) target.color = c.value
+                            })
+                          }}
+                          className={`w-4 h-4 rounded-full transition-transform cursor-pointer ${
+                            (contextLane.color ?? 'default') === c.value
+                              ? 'ring-2 ring-accent scale-110'
+                              : 'hover:scale-110'
+                          }`}
+                          style={{ backgroundColor: c.dot }}
+                        />
+                      ))}
+                    </div>
+                    <div className="my-1 border-t border-hairline" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const sgId = contextLane.id
+                        setContextMenu(null)
+                        handleDeleteSubgraph(sgId)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-danger hover:bg-danger-soft flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>删除泳道（保留节点）</span>
+                    </button>
+                  </>
+                )}
+
                 {contextMenu.kind === 'pane' && (
                   <>
-                    <div className="px-2 py-0.5 text-micro font-medium text-tertiary">在此处新建节点</div>
-                    {FLOW_NODE_SHAPE_META.map((sh) => (
+                    <div className="px-2 py-0.5 text-micro font-medium text-tertiary">在此处新建</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const pos = contextMenu.flowPos
+                        const isHoriz = graph.direction === 'LR' || graph.direction === 'RL'
+                        setContextMenu(null)
+                        addSwimlaneAt({ x: pos.x - (isHoriz ? 280 : 150), y: pos.y - (isHoriz ? 92 : 180) })
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-accent font-medium hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <FlowSwimlaneIcon className="w-4 h-3" />
+                      <span>新建泳道容器</span>
+                    </button>
+                    {PRIMARY_SHAPES.map((sh) => (
                       <button
-                        key={sh.value}
+                        key={sh.key}
                         type="button"
                         role="menuitem"
                         onClick={() => {
                           const pos = contextMenu.flowPos
+                          const dim = getShapeDefaultDimensions(sh.key)
                           setContextMenu(null)
-                          addNodeAt(
-                            sh.value,
-                            { x: pos.x - DEFAULT_NODE_WIDTH / 2, y: pos.y - DEFAULT_NODE_HEIGHT / 2 },
-                            true
-                          )
+                          addNodeAt(sh.key, { x: pos.x - dim.w / 2, y: pos.y - dim.h / 2 }, true)
                         }}
                         className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
                       >
-                        <span className="text-secondary">{SHAPE_ICONS[sh.value]}</span>
+                        <span className="text-secondary">
+                          <FlowShapeIcon shapeKey={sh.key} className="w-4 h-3" />
+                        </span>
                         <span>{sh.label}</span>
                       </button>
                     ))}
@@ -2581,10 +3539,117 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             )}
           </div>
 
-          {/* Right Contextual Inspector (appears when a single node or edge is selected) */}
-          {(selectedNode || selectedEdge) && !multiSelected && (
-            <aside className="w-[232px] shrink-0 border-l border-separator bg-sidebar/90 p-3 flex flex-col gap-3.5 overflow-y-auto mv-thin-scroll">
-              {selectedNode && (
+          {/* Right Contextual Inspector */}
+          {(selectedNode || selectedEdge || selectedLane) && !multiSelected && (
+            <aside className="w-[244px] shrink-0 border-l border-separator bg-sidebar/90 p-3 flex flex-col gap-3.5 overflow-y-auto mv-thin-scroll">
+              {selectedLane && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-footnote font-semibold text-primary flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      泳道 / 容器属性
+                    </span>
+                    <span className="text-caption text-tertiary font-mono">{selectedLane.id}</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-caption font-medium text-secondary">泳道标题</label>
+                    <input
+                      value={selectedLane.title}
+                      onChange={(e) =>
+                        commitGraph(
+                          (draft) => {
+                            const target = (draft.subgraphs ?? []).find((s) => s.id === selectedLane.id)
+                            if (target) target.title = e.target.value
+                          },
+                          { textBurst: true, debounceEmit: true }
+                        )
+                      }
+                      onBlur={() => flushEmit()}
+                      className="w-full rounded-lg border border-separator-strong bg-window px-2.5 py-1.5 text-footnote text-primary outline-none focus:border-accent select-text"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">泳道方向</div>
+                    <SegmentedControl<FlowLaneOrientation>
+                      size="sm"
+                      label="泳道方向"
+                      value={selectedLane.laneOrientation ?? 'vertical'}
+                      onChange={(nextOrient) =>
+                        commitGraph((draft) => {
+                          const target = (draft.subgraphs ?? []).find((s) => s.id === selectedLane.id)
+                          if (target) target.laneOrientation = nextOrient
+                        })
+                      }
+                      options={[
+                        { value: 'horizontal', label: '横向泳道' },
+                        { value: 'vertical', label: '纵向泳道' }
+                      ]}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">泳道主题色</div>
+                    <div className="flex flex-wrap gap-2">
+                      {FLOW_NODE_COLOR_META.map((c) => (
+                        <button
+                          key={c.value}
+                          type="button"
+                          data-composite-row="true"
+                          title={c.label}
+                          onClick={() =>
+                            commitGraph((draft) => {
+                              const target = (draft.subgraphs ?? []).find((s) => s.id === selectedLane.id)
+                              if (target) target.color = c.value
+                            })
+                          }
+                          className={`w-6 h-6 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                            (selectedLane.color ?? 'default') === c.value
+                              ? 'ring-2 ring-accent ring-offset-2 ring-offset-sidebar scale-110'
+                              : 'hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: c.dot }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-auto pt-3 border-t border-hairline flex flex-col gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => addNodeAt('process', undefined, true, selectedLane.id)}
+                    >
+                      <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>在泳道内添加步骤</span>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      onClick={() => {
+                        const memberIds = graph.nodes
+                          .filter((n) => n.subgraphId === selectedLane.id)
+                          .map((n) => n.id)
+                        applySelection(memberIds, [], null)
+                      }}
+                    >
+                      <MousePointer2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>选中泳道内节点 ({subgraphCountMap.get(selectedLane.id) ?? 0})</span>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="danger"
+                      onClick={() => handleDeleteSubgraph(selectedLane.id)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>删除泳道（保留节点）</span>
+                    </Button>
+                  </div>
+                </>
+              )}
+
+              {selectedNode && selectedNodeShapeKey && (
                 <>
                   <div className="flex items-center justify-between">
                     <span className="text-footnote font-semibold text-primary flex items-center gap-1.5">
@@ -2614,33 +3679,68 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="text-caption font-medium text-secondary">节点形状</div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {FLOW_NODE_SHAPE_META.map((sh) => (
+                    <div className="flex items-center justify-between">
+                      <span className="text-caption font-medium text-secondary">
+                        自定义形状 ({FLOW_VISUAL_SHAPES.length})
+                      </span>
+                      {selectedNodePos && (selectedNodePos.w !== undefined || selectedNodePos.h !== undefined) && (
                         <button
-                          key={sh.value}
                           type="button"
-                          data-composite-row="true"
                           onClick={() =>
                             commitGraph((draft) => {
-                              const target = draft.nodes.find((n) => n.id === selectedNode.id)
-                              if (target) {
-                                target.shape = sh.value
-                                delete target.shapeVariant
-                              }
+                              const p = draft.positions?.[selectedNode.id]
+                              if (p) draft.positions![selectedNode.id] = { x: p.x, y: p.y }
                             })
                           }
+                          className="inline-flex items-center gap-1 text-micro text-accent hover:underline cursor-pointer"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" strokeWidth={2} />
+                          <span>默认尺寸</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {FLOW_VISUAL_SHAPES.map((sh) => (
+                        <button
+                          key={sh.key}
+                          type="button"
+                          data-composite-row="true"
+                          onClick={() => handleChangeNodesShape([selectedNode.id], sh.key)}
                           className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-caption transition-colors cursor-pointer ${
-                            selectedNode.shape === sh.value
+                            selectedNodeShapeKey === sh.key
                               ? 'border-accent bg-accent-soft text-accent font-medium'
-                              : 'border-hairline bg-elevated text-secondary hover:text-primary'
+                              : 'border-hairline bg-elevated text-secondary hover:text-primary hover:bg-subtle'
                           }`}
                         >
-                          {SHAPE_ICONS[sh.value]}
+                          <FlowShapeIcon shapeKey={sh.key} className="w-4 h-3 shrink-0" />
                           <span className="truncate">{sh.label}</span>
                         </button>
                       ))}
                     </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">边框样式</div>
+                    <SegmentedControl<FlowNodeBorderStyle>
+                      size="sm"
+                      label="节点边框样式"
+                      value={selectedNode.borderStyle ?? 'solid'}
+                      onChange={(nextBorder) =>
+                        commitGraph((draft) => {
+                          const target = draft.nodes.find((n) => n.id === selectedNode.id)
+                          if (target) {
+                            if (nextBorder === 'solid') delete target.borderStyle
+                            else target.borderStyle = nextBorder
+                            delete target.customStyle
+                          }
+                        })
+                      }
+                      options={[
+                        { value: 'solid', label: '实线' },
+                        { value: 'dashed', label: '虚线' },
+                        { value: 'thick', label: '加粗' }
+                      ]}
+                    />
                   </div>
 
                   <div className="space-y-1.5">
@@ -2705,7 +3805,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                       <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                       <span>添加下游节点</span>
                     </Button>
-                    {selectedNode.shape === 'decision' && (
+                    {(selectedNodeShapeKey === 'decision' || selectedNodeShapeKey === 'hexagon') && (
                       <Button
                         size="xs"
                         variant="secondary"
@@ -2817,6 +3917,23 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                         { value: 'arrow', label: '单向' },
                         { value: 'bi', label: '双向' },
                         { value: 'open', label: '无箭头' }
+                      ]}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">节点流转动效</div>
+                    <SegmentedControl<EdgeAnimOverride>
+                      size="sm"
+                      label="单条连线流转动效"
+                      value={edgeAnimOverrides[selectedEdge.id] ?? 'inherit'}
+                      onChange={(val) =>
+                        setEdgeAnimOverrides((prev) => ({ ...prev, [selectedEdge.id]: val }))
+                      }
+                      options={[
+                        { value: 'inherit', label: '跟随画布' },
+                        { value: 'on', label: '开启' },
+                        { value: 'off', label: '关闭' }
                       ]}
                     />
                   </div>
