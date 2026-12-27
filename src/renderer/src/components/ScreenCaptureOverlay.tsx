@@ -667,25 +667,35 @@ export default function ScreenCaptureOverlay() {
       if (next.imageUrl) {
         const seq = ++decodeSeqRef.current
         const targetSessionId = next.id
-        const img = new Image()
-        img.crossOrigin = 'anonymous'
-        img.decoding = 'async'
-        img.src = next.imageUrl
-        decodingImgRef.current = img
-        void img
-          .decode()
-          .then(() => {
-            if (decodeSeqRef.current !== seq) {
-              img.src = ''
-              return
-            }
-            setImageEl(img)
-          })
-          .catch(() => {
-            if (decodeSeqRef.current === seq) {
+        const frameUrl = next.imageUrl
+        const sep = frameUrl.includes('?') ? '&' : '?'
+        const loadFrame = (attempt: number) => {
+          const img = new Image()
+          img.crossOrigin = 'anonymous'
+          img.decoding = 'async'
+          img.src = attempt === 0 ? frameUrl : `${frameUrl}${sep}retry=${attempt}`
+          decodingImgRef.current = img
+          void img
+            .decode()
+            .then(() => {
+              if (decodeSeqRef.current !== seq) {
+                img.src = ''
+                return
+              }
+              setImageEl(img)
+            })
+            .catch(() => {
+              if (decodeSeqRef.current !== seq) return
+              if (attempt < 1) {
+                window.setTimeout(() => {
+                  if (decodeSeqRef.current === seq) loadFrame(attempt + 1)
+                }, 60)
+                return
+              }
               void window.api.cancelInteractiveCapture(targetSessionId)
-            }
-          })
+            })
+        }
+        loadFrame(0)
       }
     },
     [resetInteractionState]

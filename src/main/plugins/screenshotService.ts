@@ -109,6 +109,7 @@ interface ActiveCaptureSession {
   rendererHydrated: boolean
   shown: boolean
   fallbackShowTimer: ReturnType<typeof setTimeout> | null
+  hydrationRetryTimer: ReturnType<typeof setTimeout> | null
   windowDetection: AbortController
   windows: CaptureDetectedWindow[]
   win: BrowserWindow
@@ -631,12 +632,52 @@ export class ScreenshotService {
     return Boolean(this.activeCapture && !this.activeCapture.win.isDestroyed())
   }
 
-  async triggerGlobalCapture(): Promise<void> {
-    if (this.isInteractiveCaptureActive()) {
-      this.cancelInteractiveCapture()
-      return
+  private isInteractiveCaptureVisiblyActive(): boolean {
+    const cur = this.activeCapture
+    if (!cur || cur.win.isDestroyed()) return false
+    return cur.shown && cur.win.isVisible() && cur.win.getOpacity() > 0.1
+  }
+
+  private clearSessionTimers(session: ActiveCaptureSession): void {
+    if (session.fallbackShowTimer) {
+      clearTimeout(session.fallbackShowTimer)
+      session.fallbackShowTimer = null
     }
-    const res = await this.startInteractiveCapture({ restoreMainAfter: false })
+    if (session.hydrationRetryTimer) {
+      clearTimeout(session.hydrationRetryTimer)
+      session.hydrationRetryTimer = null
+    }
+  }
+
+  async triggerGlobalCapture(options?: {
+    delayMs?: number
+    forceRestartStale?: boolean
+  }): Promise<void> {
+    if (this.isInteractiveCaptureActive()) {
+      const visiblyActive = this.isInteractiveCaptureVisiblyActive()
+      this.cancelInteractiveCapture()
+      if (visiblyActive && !options?.forceRestartStale) {
+        return
+      }
+    }
+    // If a prior capture invocation is still winding down, wait briefly instead of dropping the click.
+    if (this.capturing) {
+      const deadline = Date.now() + 500
+      while (this.capturing && !this.destroyed && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40))
+      }
+      if (this.destroyed) return
+      if (this.isInteractiveCaptureActive()) {
+        if (this.isInteractiveCaptureVisiblyActive() && !options?.forceRestartStale) {
+          return
+        }
+        this.cancelInteractiveCapture()
+      }
+    }
+    const res = await this.startInteractiveCapture({
+      restoreMainAfter: false,
+      delayMs: options?.delayMs
+    })
     if (!res.started && res.error) {
       this.deps.onNotify?.('MarkVault 截图提示', res.error)
     }
@@ -1357,10 +1398,7 @@ export class ScreenshotService {
       if (cur && cur.win === win) {
         cur.windowDetection.abort()
         this.unregisterCaptureEscShortcut()
-        if (cur.fallbackShowTimer) {
-          clearTimeout(cur.fallbackShowTimer)
-          cur.fallbackShowTimer = null
-        }
+        this.clearSessionTimers(cur)
         this.cleanupTempFile(cur.tmpFilePath)
         cur.tmpFilePath = null
         cur.memoryBuffer = null
@@ -1733,7 +1771,7 @@ export class ScreenshotService {
               return unhideProcessWithoutActivationMac(process.pid)
             })()
           : Promise.resolve(false)
-      const win = this.ensureWarmCaptureWindow(displayRect)
+      let win = this.ensureWarmCaptureWindow(displayRect)
       const windowsPromise = detectOnScreenWindows(displayRect, sf, windowDetection.signal)
 
       let tmpFilePath: string | null = null
@@ -1812,9 +1850,13 @@ export class ScreenshotService {
       }
 
       if (win.isDestroyed()) {
-        if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
-        if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
-        return { started: false, error: '截图窗口初始化中断，请重试' }
+        try {
+          win = this.ensureWarmCaptureWindow(displayRect)
+        } catch {
+          if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+          if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+          return { started: false, error: '截图窗口初始化中断，请重试' }
+        }
       }
 
       const id = `cap-${Date.now().toString(36)}-${++this.seq}`
@@ -1876,6 +1918,7 @@ export class ScreenshotService {
         rendererHydrated: false,
         shown: false,
         fallbackShowTimer: null,
+        hydrationRetryTimer: null,
         windowDetection,
         windows: [],
         win,
@@ -1897,17 +1940,48 @@ export class ScreenshotService {
         }
       })
 
-      const isWarmReady = this.warmCaptureReady && !win.webContents.isLoading()
+      const isWarmReady = this.warmCaptureReady
       session.fallbackShowTimer = setTimeout(() => {
         session.fallbackShowTimer = null
-        if (!session.shown && this.activeCapture?.id === id && !win.isDestroyed()) {
-          this.revealCaptureWindow(id)
+        if (session.shown || this.activeCapture?.id !== id || win.isDestroyed()) return
+        if (!session.rendererHydrated) {
+          if (this.warmCaptureReady && !win.webContents.isDestroyed()) {
+            session.rendererHydrated = true
+            win.webContents.send('capture:start-session', this.buildCaptureOverlayPayload(session))
+            session.fallbackShowTimer = setTimeout(() => {
+              session.fallbackShowTimer = null
+              if (!session.shown && this.activeCapture?.id === id && !win.isDestroyed()) {
+                this.revealCaptureWindow(id)
+              }
+            }, 600)
+            return
+          }
+          // Never reveal an unhydrated empty overlay that would invisibly eat clicks.
+          this.cancelInteractiveCapture(id)
+          this.deps.onNotify?.('MarkVault 截图提示', '截图界面响应超时，请重试')
+          return
         }
+        this.revealCaptureWindow(id)
       }, isWarmReady ? 900 : 1800)
 
       if (isWarmReady) {
         session.rendererHydrated = true
         win.webContents.send('capture:start-session', this.buildCaptureOverlayPayload(session))
+      } else {
+        // Guard against cold-boot race where renderer mounted and got null from getCaptureSession right before activeCapture was stored.
+        session.hydrationRetryTimer = setTimeout(() => {
+          session.hydrationRetryTimer = null
+          if (
+            this.activeCapture?.id === id &&
+            !session.rendererHydrated &&
+            !win.isDestroyed() &&
+            !win.webContents.isDestroyed() &&
+            this.warmCaptureReady
+          ) {
+            session.rendererHydrated = true
+            win.webContents.send('capture:start-session', this.buildCaptureOverlayPayload(session))
+          }
+        }, 160)
       }
 
       this.deps.onCaptureStarted?.()
@@ -1939,6 +2013,10 @@ export class ScreenshotService {
       return null
     }
     if (sessionId && cur.id !== sessionId) return null
+    if (cur.hydrationRetryTimer) {
+      clearTimeout(cur.hydrationRetryTimer)
+      cur.hydrationRetryTimer = null
+    }
     cur.rendererHydrated = true
     cur.windowBounds = cur.win.getBounds()
     return this.buildCaptureOverlayPayload(cur)
@@ -1948,10 +2026,7 @@ export class ScreenshotService {
     const cur = this.activeCapture
     if (!cur || cur.win.isDestroyed()) return null
     if (sessionId && cur.id !== sessionId) return null
-    if (cur.fallbackShowTimer) {
-      clearTimeout(cur.fallbackShowTimer)
-      cur.fallbackShowTimer = null
-    }
+    this.clearSessionTimers(cur)
     if (!cur.shown) {
       cur.shown = true
       // Window was already pre-settled at opacity: 0 — reveal in-place with ZERO bounds jump & ZERO shake!
@@ -1994,10 +2069,7 @@ export class ScreenshotService {
     if (!cur) return false
     if (sessionId && cur.id !== sessionId) return false
     this.unregisterCaptureEscShortcut()
-    if (cur.fallbackShowTimer) {
-      clearTimeout(cur.fallbackShowTimer)
-      cur.fallbackShowTimer = null
-    }
+    this.clearSessionTimers(cur)
     this.activeCapture = null
     cur.windowDetection.abort()
     this.cleanupTempFile(cur.tmpFilePath)
@@ -2035,10 +2107,7 @@ export class ScreenshotService {
     const sdkCallback = cur.sdkCallback
     const sdkCaller = cur.sdkCallerWebContents
     this.unregisterCaptureEscShortcut()
-    if (cur.fallbackShowTimer) {
-      clearTimeout(cur.fallbackShowTimer)
-      cur.fallbackShowTimer = null
-    }
+    this.clearSessionTimers(cur)
     this.activeCapture = null
     cur.windowDetection.abort()
     this.cleanupTempFile(cur.tmpFilePath)

@@ -12,9 +12,9 @@ import {
   type FloatingOrbStatus
 } from '@shared/floatingOrb'
 
-const DRAG_THRESHOLD_PX = 8
-const DRAG_FAST_THRESHOLD_PX = 20
-const DRAG_CONFIRM_MS = 16
+const DRAG_THRESHOLD_PX = 12
+const DRAG_FAST_THRESHOLD_PX = 26
+const DRAG_CONFIRM_MS = 36
 const DOUBLE_CLICK_WINDOW_MS = 260
 
 function formatCountdown(seconds: number): string {
@@ -119,6 +119,27 @@ export function FloatingOrbWindow() {
     [clearBlurFallbackTimer, triggerOrbClick]
   )
 
+  const preserveUnmovedClickBriefly = useCallback(
+    (pointerId: number | null) => {
+      const state = pointerDownRef.current
+      if (!state) return
+      if (pointerId !== null && state.id !== pointerId) return
+      if (state.moved) {
+        finishPointerGesture(pointerId, false)
+        return
+      }
+      // Keep unmoved click alive briefly across OS window handoff / pointercancel so fallback mouseup still delivers it.
+      clearBlurFallbackTimer()
+      blurClearTimerRef.current = setTimeout(() => {
+        blurClearTimerRef.current = null
+        if (pointerDownRef.current && !pointerDownRef.current.moved) {
+          pointerDownRef.current = null
+        }
+      }, 400)
+    },
+    [clearBlurFallbackTimer, finishPointerGesture]
+  )
+
   useEffect(() => {
     const onWindowPointerMove = (event: PointerEvent) => {
       const state = pointerDownRef.current
@@ -137,8 +158,8 @@ export function FloatingOrbWindow() {
       if (state.dragExceedAt === 0) {
         state.dragExceedAt = now
       }
-      // Require sustained movement (>= 16ms) or fast drag (>= 20px) so a 1-frame Windows DPI /
-      // untuck-slide `window.screenX` lag never swallows a click as a phantom drag.
+      // Require sustained movement (>= 36ms) or fast drag (>= 26px) so hand micro-drift, Windows DPI,
+      // or untuck-slide lag never swallows a click as a phantom drag.
       if (dist >= DRAG_FAST_THRESHOLD_PX || now - state.dragExceedAt >= DRAG_CONFIRM_MS) {
         state.moved = true
         lastClickAtRef.current = 0
@@ -151,7 +172,7 @@ export function FloatingOrbWindow() {
       finishPointerGesture(event.pointerId, true)
     }
     const onWindowPointerCancel = (event: PointerEvent) => {
-      finishPointerGesture(event.pointerId, false)
+      preserveUnmovedClickBriefly(event.pointerId)
     }
     const onWindowMouseUp = (event: MouseEvent) => {
       // Fallback if pointerup was dropped during an OS window focus/hide handoff while primary button released.
@@ -159,20 +180,7 @@ export function FloatingOrbWindow() {
       finishPointerGesture(null, true)
     }
     const onWindowBlur = () => {
-      const state = pointerDownRef.current
-      if (!state) return
-      if (state.moved) {
-        finishPointerGesture(null, false)
-        return
-      }
-      // Keep unmoved click alive briefly across macOS window handoff, then clear if no release arrives.
-      clearBlurFallbackTimer()
-      blurClearTimerRef.current = setTimeout(() => {
-        blurClearTimerRef.current = null
-        if (pointerDownRef.current && !pointerDownRef.current.moved) {
-          pointerDownRef.current = null
-        }
-      }, 400)
+      preserveUnmovedClickBriefly(null)
     }
     window.addEventListener('pointermove', onWindowPointerMove)
     window.addEventListener('pointerup', onWindowPointerUp)
@@ -187,7 +195,7 @@ export function FloatingOrbWindow() {
       window.removeEventListener('mouseup', onWindowMouseUp)
       window.removeEventListener('blur', onWindowBlur)
     }
-  }, [clearBlurFallbackTimer, finishPointerGesture])
+  }, [clearBlurFallbackTimer, finishPointerGesture, preserveUnmovedClickBriefly])
 
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -231,9 +239,9 @@ export function FloatingOrbWindow() {
       } catch {
         // ignore capture release error
       }
-      finishPointerGesture(event.pointerId, false)
+      preserveUnmovedClickBriefly(event.pointerId)
     },
-    [finishPointerGesture]
+    [preserveUnmovedClickBriefly]
   )
 
   const handleContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
@@ -306,6 +314,9 @@ export function FloatingOrbWindow() {
         }`}
         style={{ width: coreSize, height: coreSize, opacity: effectiveOpacity }}
       >
+        {/* Invisible expanded circular hit halo inside the 12px transparent window padding */}
+        <span aria-hidden="true" className="absolute -inset-2 rounded-full" />
+
         {/* Focus countdown ring */}
         {status?.focusActive && (
           <svg

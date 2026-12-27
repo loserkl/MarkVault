@@ -41,7 +41,10 @@ import { CloseButton, formatShortcut, IconButton, Kbd, SearchField } from '../..
 import { OrbMenuSettingsView } from './OrbMenuSettingsView'
 import { OrbShortcutModal, type OrbShortcutModalTarget } from './OrbShortcutModal'
 
-const DRAG_THRESHOLD_PX = 6
+const DRAG_THRESHOLD_PX = 11
+const DRAG_FAST_THRESHOLD_PX = 20
+const DRAG_CONFIRM_MS = 28
+const DRAG_CLICK_GUARD_MAX_PX = 18
 
 type CoreGridItem = {
   kind: 'core'
@@ -78,6 +81,8 @@ type DragState = {
   startY: number
   pointerId: number
   active: boolean
+  dragExceedAt: number
+  maxDist: number
   offsetX: number
   offsetY: number
   width: number
@@ -448,14 +453,18 @@ export function OrbPluginMenuWindow() {
     setDragUI(null)
     if (!st || !st.active) return
 
-    suppressClickRef.current = true
-    if (suppressClickTimerRef.current !== null) {
-      window.clearTimeout(suppressClickTimerRef.current)
+    const shouldSuppressClick =
+      !commit || Boolean(st.dropTargetKey && st.dropPosition) || st.maxDist >= DRAG_CLICK_GUARD_MAX_PX
+    if (shouldSuppressClick) {
+      suppressClickRef.current = true
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current)
+      }
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressClickTimerRef.current = null
+        suppressClickRef.current = false
+      }, 0)
     }
-    suppressClickTimerRef.current = window.setTimeout(() => {
-      suppressClickTimerRef.current = null
-      suppressClickRef.current = false
-    }, 0)
 
     if (!commit || !st.dropTargetKey || !st.dropPosition) return
     const prevOrder = fullOrderRef.current
@@ -569,8 +578,19 @@ export function OrbPluginMenuWindow() {
         return
       }
       const dist = Math.hypot(event.clientX - st.startX, event.clientY - st.startY)
+      if (dist > st.maxDist) st.maxDist = dist
       if (!st.active) {
-        if (dist < DRAG_THRESHOLD_PX) return
+        if (dist < DRAG_THRESHOLD_PX) {
+          st.dragExceedAt = 0
+          return
+        }
+        const now = performance.now()
+        if (st.dragExceedAt === 0) {
+          st.dragExceedAt = now
+        }
+        if (dist < DRAG_FAST_THRESHOLD_PX && now - st.dragExceedAt < DRAG_CONFIRM_MS) {
+          return
+        }
         st.active = true
         setContextMenu(null)
         snapshotTileRects()
@@ -763,6 +783,8 @@ export function OrbPluginMenuWindow() {
           startY: event.clientY,
           pointerId: event.pointerId,
           active: false,
+          dragExceedAt: 0,
+          maxDist: 0,
           offsetX: event.clientX - rect.left,
           offsetY: event.clientY - rect.top,
           width: rect.width,

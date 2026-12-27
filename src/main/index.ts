@@ -2790,7 +2790,11 @@ function openStandalonePluginWindow(
   const requiredId = normalizedId === 'builtin.screenshot-pin:manager' ? 'builtin.screenshot-pin' : normalizedId
   if (requiredId !== '__plugin-center__' && !pluginStore?.isPluginEnabled(requiredId)) return false
   if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
-    void screenshotService?.triggerGlobalCapture()
+    const fromRecentOrbMenu = Date.now() - orbMenuHandoffAt < 400
+    void screenshotService?.triggerGlobalCapture({
+      delayMs: fromRecentOrbMenu ? 60 : 0,
+      forceRestartStale: true
+    })
     return true
   }
 
@@ -5383,7 +5387,7 @@ function runOrbMenuAction(action: OrbMenuAction): void {
   } else if (action === 'quick-add') {
     openWidgetAndQuickAdd({ openedFromBackground: fromBackground })
   } else if (action === 'capture') {
-    void screenshotService?.startInteractiveCapture({ restoreMainAfter: false, delayMs: 60 })
+    void screenshotService?.triggerGlobalCapture({ delayMs: 60, forceRestartStale: true })
   } else if (action === 'plugin-center') {
     openStandalonePluginWindow('__plugin-center__', { openedFromBackground: fromBackground })
   }
@@ -5546,6 +5550,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     maximizable: false,
     fullscreenable: false,
     focusable: true,
+    acceptFirstMouse: true,
     skipTaskbar: true,
     alwaysOnTop: true,
     title: 'MarkVault 快捷工作台',
@@ -5620,16 +5625,21 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     if (Date.now() - orbMenuOpenedAt < blurGraceMs) return
     const focusedNow = BrowserWindow.getFocusedWindow()
     if (focusedNow === menuWin || menuWin.isFocused()) return
-    const cursor = getCursorScreenPointSafe()
-    const cursorOnOrb = Boolean(
-      orbWindow &&
-        !orbWindow.isDestroyed() &&
-        cursor &&
-        isPointInsideRect(cursor, orbWindow.getBounds())
-    )
-    if ((orbWindow && focusedNow === orbWindow) || cursorOnOrb) {
-      orbMenuDismissedByOrbFocus = true
-      orbMenuDismissedByOrbAt = Date.now()
+    // Only Windows has a focusable orbWindow that blurs orbMenuWindow before delivering its click;
+    // macOS orbWindow is focusable: false, so setting orbMenuDismissedByOrbFocus on blur would
+    // spuriously swallow a genuine follow-up click within 220ms.
+    if (process.platform === 'win32') {
+      const cursor = getCursorScreenPointSafe()
+      const cursorOnOrb = Boolean(
+        orbWindow &&
+          !orbWindow.isDestroyed() &&
+          cursor &&
+          isPointInsideRect(cursor, orbWindow.getBounds())
+      )
+      if ((orbWindow && focusedNow === orbWindow) || cursorOnOrb) {
+        orbMenuDismissedByOrbFocus = true
+        orbMenuDismissedByOrbAt = Date.now()
+      }
     }
     closeOrbMenuWindow({ fromBlur: true })
   })
