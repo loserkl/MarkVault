@@ -33,7 +33,8 @@
 /* Custom software-wide wallpaper layer (active only when the user uploads a background image) */
 html[data-custom-bg='on'],
 html[data-custom-bg='on'] body,
-html[data-custom-bg='on'] #root {
+html[data-custom-bg='on'] #root,
+html[data-custom-bg='on'] :is(.mv-home, .mv-document) {
   background-color: transparent;
 }
 

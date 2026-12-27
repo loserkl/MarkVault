@@ -128,7 +128,7 @@ export default defineConfig({
                 "default-src 'none'",
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
-                "img-src 'self' vault-asset: capture-frame: data: blob: http: https:",
+                "img-src 'self' vault-asset: app-bg: capture-frame: data: blob: http: https:",
                 "font-src 'self' data:",
                 "connect-src 'self' capture-frame:",
                 "frame-src mv-offline-app: https: http:",

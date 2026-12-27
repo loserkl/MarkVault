@@ -40,11 +40,11 @@ export function computeCustomBackgroundVars(
       : 0
 
   return {
-    homeAlphaPct: Math.round((1 - strength * 0.82) * 100),
-    windowAlphaPct: Math.round((1 - strength * 0.66) * 100),
-    paneAlphaPct: Math.round((1 - strength * 0.58) * 100),
-    chromeAlphaPct: Math.round((1 - strength * 0.52) * 100),
-    cardAlphaPct: Math.round((1 - strength * 0.34) * 100),
+    homeAlphaPct: Math.round((1 - strength * 0.9) * 100),
+    windowAlphaPct: Math.round((1 - strength * 0.78) * 100),
+    paneAlphaPct: Math.round((1 - strength * 0.72) * 100),
+    chromeAlphaPct: Math.round((1 - strength * 0.68) * 100),
+    cardAlphaPct: Math.round((1 - strength * 0.45) * 100),
     blurPx,
     blurScale: blurPx > 0 ? (1 + blurPx * 0.004).toFixed(3) : '1'
   }

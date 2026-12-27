@@ -78,6 +78,9 @@ import {
 const FlowchartVisualBuilder = lazy(() =>
   import('./FlowchartVisualBuilder').then((m) => ({ default: m.FlowchartVisualBuilder }))
 )
+const FlowchartCanvasModal = lazy(() =>
+  import('./FlowchartCanvasModal').then((m) => ({ default: m.FlowchartCanvasModal }))
+)
 import {
   CODE_LANGUAGES,
   detectCodeLanguage,
@@ -1746,6 +1749,7 @@ function createMermaidBlockView(
   const isDark = useContext(EditorThemeContext)
   const code = String(node.attrs.code || '')
   const [editing, setEditing] = useState(!code.trim())
+  const [canvasOpen, setCanvasOpen] = useState(false)
   const [draft, setDraft] = useState(code)
   const [editorMode, setEditorMode] = useState<'visual' | 'code'>(() =>
     parseMermaidFlowchart(code) ? 'visual' : 'code'
@@ -2104,8 +2108,27 @@ function createMermaidBlockView(
 
           {isEditable && (
             <>
+              {(parsedFlow || !activeCode.trim()) && (
+                <Button
+                  variant={canvasOpen ? 'primary' : 'secondary'}
+                  size="xs"
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (!activeCode.trim()) {
+                      setDraft(DEFAULT_STARTER_FLOWCHART_CODE)
+                      updateAttributes({ code: DEFAULT_STARTER_FLOWCHART_CODE })
+                    }
+                    setEditing(false)
+                    setCanvasOpen(true)
+                  }}
+                >
+                  <Workflow className="w-3 h-3 text-accent" strokeWidth={1.75} />
+                  <span>画布设计</span>
+                </Button>
+              )}
               <Button
-                variant={editing ? 'primary' : 'secondary'}
+                variant={editing ? 'primary' : 'plain'}
                 size="xs"
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -2123,7 +2146,7 @@ function createMermaidBlockView(
                 ) : (
                   <Pencil className="w-3 h-3" strokeWidth={1.75} />
                 )}
-                <span>{editing ? '完成编辑' : '编辑流程图'}</span>
+                <span>{editing ? '完成编辑' : '编辑源码/列表'}</span>
               </Button>
               <IconButton
                 size="xs"
@@ -2217,11 +2240,29 @@ function createMermaidBlockView(
                 { value: 'code', label: '高级源码' }
               ]}
             />
-            <span className="text-caption text-tertiary hidden sm:inline">
-              {editorMode === 'code'
-                ? `${formatShortcut('Mod+↵')} 完成 · Esc 取消`
-                : '修改即实时预览并保存'}
-            </span>
+            <div className="flex items-center gap-2">
+              {parsedFlow && (
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    if (draft !== code) updateAttributes({ code: draft })
+                    setEditing(false)
+                    setCanvasOpen(true)
+                  }}
+                >
+                  <Workflow className="w-3 h-3 text-accent" strokeWidth={1.75} />
+                  <span>打开拖拽画布</span>
+                </Button>
+              )}
+              <span className="text-caption text-tertiary hidden sm:inline">
+                {editorMode === 'code'
+                  ? `${formatShortcut('Mod+↵')} 完成 · Esc 取消`
+                  : '修改即实时预览并保存'}
+              </span>
+            </div>
           </div>
 
           {editorMode === 'visual' ? (
@@ -2269,6 +2310,24 @@ function createMermaidBlockView(
           )}
         </div>
       </SatinCollapse>
+
+      {canvasOpen && isEditable && (
+        <Suspense fallback={null}>
+          <FlowchartCanvasModal
+            open={canvasOpen}
+            code={activeCode.trim() ? activeCode : DEFAULT_STARTER_FLOWCHART_CODE}
+            onSave={(nextCode) => {
+              setDraft(nextCode)
+              updateAttributes({ code: nextCode })
+            }}
+            onClose={() => setCanvasOpen(false)}
+            onSwitchToSource={() => {
+              setEditorMode('code')
+              setEditing(true)
+            }}
+          />
+        </Suspense>
+      )}
     </NodeViewWrapper>
   )
   })

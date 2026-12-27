@@ -2511,7 +2511,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 <div
                                   className="w-16 rounded-lg border border-separator/80 p-1.5 flex flex-col gap-1.5"
                                   style={{
-                                    backgroundColor: `color-mix(in srgb, var(--mv-surface-sidebar, var(--mv-bg-sidebar)) ${Math.round((1 - effectiveBgOpacity * 0.52) * 100)}%, transparent)`
+                                    backgroundColor: `color-mix(in srgb, var(--mv-surface-sidebar, var(--mv-bg-sidebar)) ${Math.round((1 - effectiveBgOpacity * 0.68) * 100)}%, transparent)`
                                   }}
                                 >
                                   <span className="h-2 w-8 rounded-full bg-accent/40" />
@@ -2521,7 +2521,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 <div
                                   className="flex-1 rounded-lg border border-separator/80 p-2.5 flex flex-col justify-between"
                                   style={{
-                                    backgroundColor: `color-mix(in srgb, var(--mv-surface-window, var(--mv-bg-window)) ${Math.round((1 - effectiveBgOpacity * 0.66) * 100)}%, transparent)`
+                                    backgroundColor: `color-mix(in srgb, var(--mv-surface-window, var(--mv-bg-window)) ${Math.round((1 - effectiveBgOpacity * 0.78) * 100)}%, transparent)`
                                   }}
                                 >
                                   <div className="space-y-1.5">

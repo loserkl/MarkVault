@@ -632,6 +632,10 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     const blurred = computeCustomBackgroundVars({ opacity: 1, blur: 12 })
     expect(blurred.blurPx).toBe(12)
     expect(Number(blurred.blurScale)).toBeGreaterThan(1)
+
+    // Production renderer CSP must permit app-bg: images alongside vault-asset:
+    const viteCfgSrc = fs.readFileSync(path.resolve(process.cwd(), 'electron.vite.config.ts'), 'utf8')
+    expect(viteCfgSrc).toMatch(/img-src[^;\n]*\bapp-bg:/)
   })
 
   it('handles orb menu close across Esc, blur, return-to-window, and keepForeground transitions without app.hide() while orb is visible', () => {

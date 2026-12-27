@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 
 const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
 const MOD_WHEEL_LABEL = IS_MAC ? '⌘+' : 'Ctrl+'
@@ -34,6 +34,9 @@ import {
 import { renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
 import { hasSvgForeignObject, normalizeMermaidSvgForRaster } from '../../utils/mermaidExport'
 import { FlowchartVisualBuilder } from '../editor/FlowchartVisualBuilder'
+const FlowchartCanvasEditor = lazy(() =>
+  import('../editor/FlowchartCanvasEditor').then((m) => ({ default: m.FlowchartCanvasEditor }))
+)
 import { SplitPane } from './SplitPane'
 import {
   downloadLocalFile,
@@ -123,10 +126,10 @@ const SNIPPETS = [
 
 export default function DiagramTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(DIAGRAM_TEMPLATES[0].code)
-  const [leftMode, setLeftMode] = useState<'visual' | 'code'>('visual')
+  const [leftMode, setLeftMode] = useState<'canvas' | 'visual' | 'code'>('canvas')
   useInitialToolText(tool.initialText, (incoming) => {
     setSource(incoming)
-    setLeftMode(parseMermaidFlowchart(incoming) ? 'visual' : 'code')
+    setLeftMode(parseMermaidFlowchart(incoming) ? 'canvas' : 'code')
   })
   const [svg, setSvg] = useState('')
   const [renderedSource, setRenderedSource] = useState('')
@@ -399,15 +402,16 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   const leftEditorPane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
       <PaneHeader
-        title={leftMode === 'visual' ? '可视化编排' : 'Mermaid 源码'}
+        title={leftMode === 'visual' ? '表单编排' : 'Mermaid 源码'}
         badge={
-          <SegmentedControl<'visual' | 'code'>
+          <SegmentedControl<'canvas' | 'visual' | 'code'>
             size="sm"
             label="编辑模式"
             value={leftMode}
             onChange={setLeftMode}
             options={[
-              { value: 'visual', label: '可视化' },
+              { value: 'canvas', label: '画布' },
+              { value: 'visual', label: '表单' },
               { value: 'code', label: '源码' }
             ]}
           />
@@ -632,6 +636,17 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       toolbar={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 flex-wrap">
+            <SegmentedControl<'canvas' | 'visual' | 'code'>
+              size="sm"
+              label="流程图工作模式"
+              value={leftMode}
+              onChange={setLeftMode}
+              options={[
+                { value: 'canvas', label: '画布设计' },
+                { value: 'visual', label: '表单' },
+                { value: 'code', label: '源码' }
+              ]}
+            />
             <Button
               ref={tplBtnRef}
               size="sm"
@@ -655,7 +670,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
                   label={`${tpl.label}`}
                   onSelect={() => {
                     setSource(tpl.code)
-                    setLeftMode(parseMermaidFlowchart(tpl.code) ? 'visual' : 'code')
+                    setLeftMode(parseMermaidFlowchart(tpl.code) ? 'canvas' : 'code')
                     resetViewport()
                     setManualTick((n) => n + 1)
                   }}
@@ -781,13 +796,30 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           </div>
         </div>
       )}
-      <SplitPane
-        storageKey="mv:split:diagram"
-        defaultRatio={46}
-        mode={splitMode}
-        first={leftEditorPane}
-        second={rightCanvasPane}
-      />
+      {leftMode === 'canvas' ? (
+        <Suspense
+          fallback={
+            <div className="flex-1 min-h-0 flex items-center justify-center text-caption text-tertiary">
+              正在加载可视化工作流画布…
+            </div>
+          }
+        >
+          <FlowchartCanvasEditor
+            code={source}
+            onChange={setSource}
+            onSwitchToForm={() => setLeftMode('visual')}
+            onSwitchToSource={() => setLeftMode('code')}
+          />
+        </Suspense>
+      ) : (
+        <SplitPane
+          storageKey="mv:split:diagram"
+          defaultRatio={46}
+          mode={splitMode}
+          first={leftEditorPane}
+          second={rightCanvasPane}
+        />
+      )}
     </WorkbenchLayout>
   )
 }

@@ -51,6 +51,11 @@ export interface FlowEdge {
   arrow?: FlowEdgeArrow
 }
 
+export interface FlowNodePosition {
+  x: number
+  y: number
+}
+
 export interface FlowGraph {
   direction: FlowDirection
   nodes: FlowNode[]
@@ -58,6 +63,8 @@ export interface FlowGraph {
   subgraphs?: FlowSubgraph[]
   preservedHeader?: string[]
   preservedFooter?: string[]
+  /** Optional saved canvas coordinates (serialized as a standard `%% @mv-pos` Mermaid comment). */
+  positions?: Record<string, FlowNodePosition>
 }
 
 export const FLOW_NODE_SHAPE_META: ReadonlyArray<{ value: FlowNodeShape; label: string }> = [
@@ -424,6 +431,18 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
   if (graph.preservedFooter && graph.preservedFooter.length > 0) {
     for (const line of graph.preservedFooter) {
       lines.push(line.startsWith('  ') ? line : `  ${line}`)
+    }
+  }
+
+  if (graph.positions) {
+    const posTokens: string[] = []
+    for (const node of graph.nodes) {
+      const pos = graph.positions[node.id]
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue
+      posTokens.push(`${node.id}:${Math.round(pos.x)},${Math.round(pos.y)}`)
+    }
+    if (posTokens.length > 0) {
+      lines.push(`  %% @mv-pos ${posTokens.join(' ')}`)
     }
   }
 
@@ -925,6 +944,7 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
 
   // Join multi-line double-quoted node labels before statement parsing
   const logicalLines: string[] = []
+  const rawPositions: Record<string, FlowNodePosition> = {}
   while (idx < rawLines.length) {
     const raw = rawLines[idx]
     const trimmed = raw.trim()
@@ -945,6 +965,18 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
       continue
     }
     if (trimmed.startsWith('%%')) {
+      const posLineMatch = /^%%\s*@mv-pos\s+(.+)$/i.exec(trimmed)
+      if (posLineMatch) {
+        for (const tok of posLineMatch[1].trim().split(/\s+/)) {
+          const m = /^([^:\s]+):(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.exec(tok)
+          if (!m) continue
+          const x = Math.round(Number(m[2]))
+          const y = Math.round(Number(m[3]))
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            rawPositions[m[1]] = { x, y }
+          }
+        }
+      }
       idx++
       continue
     }
@@ -1143,13 +1175,21 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
     }
   }
 
+  const positions: Record<string, FlowNodePosition> = {}
+  for (const node of nodes) {
+    if (rawPositions[node.id]) {
+      positions[node.id] = rawPositions[node.id]
+    }
+  }
+
   const graph: FlowGraph = {
     direction,
     nodes,
     edges,
     ...(subgraphs.length > 0 ? { subgraphs } : {}),
     ...(preservedHeader.length > 0 ? { preservedHeader } : {}),
-    ...(preservedFooter.length > 0 ? { preservedFooter } : {})
+    ...(preservedFooter.length > 0 ? { preservedFooter } : {}),
+    ...(Object.keys(positions).length > 0 ? { positions } : {})
   }
   return graph
 }
@@ -1229,6 +1269,136 @@ export function cloneFlowGraph(graph: FlowGraph): FlowGraph {
     edges: graph.edges.map((e) => ({ ...e })),
     ...(graph.subgraphs ? { subgraphs: graph.subgraphs.map((s) => ({ ...s })) } : {}),
     ...(graph.preservedHeader ? { preservedHeader: [...graph.preservedHeader] } : {}),
-    ...(graph.preservedFooter ? { preservedFooter: [...graph.preservedFooter] } : {})
+    ...(graph.preservedFooter ? { preservedFooter: [...graph.preservedFooter] } : {}),
+    ...(graph.positions
+      ? {
+          positions: Object.fromEntries(
+            Object.entries(graph.positions).map(([k, v]) => [k, { x: v.x, y: v.y }])
+          )
+        }
+      : {})
   }
+}
+
+const LAYOUT_GRID = 16
+const snapToGrid = (n: number) => Math.round(n / LAYOUT_GRID) * LAYOUT_GRID
+
+/**
+ * Deterministic, zero-dependency layered auto-layout for FlowGraph.
+ * Handles branching, merges, cycles (e.g. approval retry loops), subgraphs, and all 4 directions.
+ */
+export function computeAutoFlowLayout(graph: FlowGraph): Record<string, FlowNodePosition> {
+  const result: Record<string, FlowNodePosition> = {}
+  if (graph.nodes.length === 0) return result
+
+  const nodeIds = new Set(graph.nodes.map((n) => n.id))
+  const outgoing = new Map<string, string[]>()
+  const inDegree = new Map<string, number>()
+  for (const n of graph.nodes) {
+    outgoing.set(n.id, [])
+    inDegree.set(n.id, 0)
+  }
+  for (const e of graph.edges) {
+    if (!nodeIds.has(e.from) || !nodeIds.has(e.to) || e.from === e.to) continue
+    outgoing.get(e.from)!.push(e.to)
+    inDegree.set(e.to, (inDegree.get(e.to) ?? 0) + 1)
+  }
+
+  // Compute DAG ranks using BFS starting from roots (and unvisited cycle entry nodes)
+  const rank = new Map<string, number>()
+  const visited = new Set<string>()
+  const queue: string[] = []
+  for (const n of graph.nodes) {
+    if ((inDegree.get(n.id) ?? 0) === 0) {
+      rank.set(n.id, 0)
+      visited.add(n.id)
+      queue.push(n.id)
+    }
+  }
+  const drainQueue = () => {
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      const curRank = rank.get(cur) ?? 0
+      for (const nxt of outgoing.get(cur) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt)
+          rank.set(nxt, curRank + 1)
+          queue.push(nxt)
+        } else {
+          // Relax non-back-edges gently (bounded to avoid infinite cycle loops)
+          const existing = rank.get(nxt) ?? 0
+          if (curRank + 1 > existing && curRank + 1 < graph.nodes.length) {
+            // Only push forward if nxt does not reach cur (avoid cycle drift)
+            const nxtTargets = outgoing.get(nxt) ?? []
+            if (!nxtTargets.includes(cur)) {
+              rank.set(nxt, curRank + 1)
+            }
+          }
+        }
+      }
+    }
+  }
+  drainQueue()
+  for (const n of graph.nodes) {
+    if (!visited.has(n.id)) {
+      rank.set(n.id, 0)
+      visited.add(n.id)
+      queue.push(n.id)
+      drainQueue()
+    }
+  }
+
+  // Group nodes by rank, clustering same-subgraph nodes together for visual clarity
+  const layers = new Map<number, FlowNode[]>()
+  let maxRank = 0
+  for (const n of graph.nodes) {
+    const r = rank.get(n.id) ?? 0
+    if (r > maxRank) maxRank = r
+    const bucket = layers.get(r) ?? []
+    bucket.push(n)
+    layers.set(r, bucket)
+  }
+  for (const bucket of layers.values()) {
+    bucket.sort((a, b) => {
+      const sgA = a.subgraphId ?? ''
+      const sgB = b.subgraphId ?? ''
+      if (sgA !== sgB) return sgA.localeCompare(sgB)
+      return 0
+    })
+  }
+
+  const horizontal = graph.direction === 'LR' || graph.direction === 'RL'
+  const reversed = graph.direction === 'RL' || graph.direction === 'BT'
+  const colGap = horizontal ? 256 : 224
+  const rowGap = horizontal ? 112 : 128
+  const originX = 64
+  const originY = 64
+
+  // Find maximum lane count to vertically/horizontally center narrower layers
+  let maxLaneSize = 1
+  for (const bucket of layers.values()) {
+    if (bucket.length > maxLaneSize) maxLaneSize = bucket.length
+  }
+
+  for (let r = 0; r <= maxRank; r++) {
+    const bucket = layers.get(r)
+    if (!bucket || bucket.length === 0) continue
+    const effectiveRank = reversed ? maxRank - r : r
+    const centerOffset = ((maxLaneSize - bucket.length) * (horizontal ? rowGap : colGap)) / 2
+    bucket.forEach((node, idx) => {
+      if (horizontal) {
+        result[node.id] = {
+          x: snapToGrid(originX + effectiveRank * colGap),
+          y: snapToGrid(originY + centerOffset + idx * rowGap)
+        }
+      } else {
+        result[node.id] = {
+          x: snapToGrid(originX + centerOffset + idx * colGap),
+          y: snapToGrid(originY + effectiveRank * rowGap)
+        }
+      }
+    })
+  }
+
+  return result
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  cloneFlowGraph,
+  computeAutoFlowLayout,
   DEFAULT_STARTER_FLOWCHART_CODE,
   NON_IT_FLOW_PRESETS,
   parseMermaidFlowchart,
@@ -142,5 +144,41 @@ describe('flowchartCodec (visual builder <-> Mermaid round-trip)', () => {
     const parsed = parseMermaidFlowchart(DEFAULT_STARTER_FLOWCHART_CODE)
     expect(parsed?.nodes).toHaveLength(3)
     expect(parsed?.edges).toHaveLength(2)
+  })
+
+  it('persists and restores canvas node positions cleanly via standard Mermaid %% @mv-pos comment', () => {
+    const graph = cloneFlowGraph(NON_IT_FLOW_PRESETS[0].graph)
+    // Without positions, no %% @mv-pos line is emitted (backwards compatible)
+    expect(serializeFlowchartToMermaid(graph)).not.toContain('@mv-pos')
+
+    graph.positions = {
+      N1: { x: 64, y: 128 },
+      N2: { x: 320, y: 128 },
+      GHOST: { x: 999, y: 999 } // deleted node must be pruned cleanly
+    }
+    const serialized = serializeFlowchartToMermaid(graph)
+    expect(serialized).toContain('  %% @mv-pos N1:64,128 N2:320,128')
+    expect(serialized).not.toContain('GHOST')
+
+    const parsed = parseMermaidFlowchart(serialized)
+    expect(parsed?.positions).toEqual({
+      N1: { x: 64, y: 128 },
+      N2: { x: 320, y: 128 }
+    })
+  })
+
+  it('computes deterministic layered auto-layout across directions and cyclic workflows', () => {
+    // Approval preset contains a cycle (N4 -> N2)
+    const lr = computeAutoFlowLayout(NON_IT_FLOW_PRESETS[0].graph)
+    expect(Object.keys(lr).sort()).toEqual(['N1', 'N2', 'N3', 'N4', 'N5'])
+    expect(lr.N1.x).toBeLessThan(lr.N2.x)
+    expect(lr.N2.x).toBeLessThan(lr.N3.x)
+
+    // Troubleshoot preset is TD (top-down)
+    const td = computeAutoFlowLayout(NON_IT_FLOW_PRESETS[2].graph)
+    expect(td.N1.y).toBeLessThan(td.N2.y)
+    expect(td.N2.y).toBeLessThan(td.N3.y)
+    expect(td.N3.y).toBeLessThan(td.N4.y)
+    expect(td.N4.x).not.toBe(td.N5.x)
   })
 })
