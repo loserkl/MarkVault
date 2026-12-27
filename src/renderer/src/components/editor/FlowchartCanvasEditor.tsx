@@ -52,6 +52,7 @@ import {
   ChevronUp,
   ClipboardPaste,
   Code2,
+  Columns3,
   Copy,
   CopyPlus,
   FolderPlus,
@@ -66,6 +67,7 @@ import {
   Magnet,
   Map as MapIcon,
   Maximize2,
+  Minus,
   MousePointer2,
   Paintbrush,
   Pencil,
@@ -98,6 +100,7 @@ import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { generateAiFlowchartFromText } from '../../utils/aiFlowchartGen'
 import {
   applyFlowVisualShape,
+  buildEqualLaneDividers,
   cloneFlowGraph,
   computeAutoFlowLayout,
   computeSubgraphEnclosingBounds,
@@ -109,6 +112,7 @@ import {
   nextFlowNodeId,
   nextFlowSubgraphId,
   NON_IT_FLOW_PRESETS,
+  normalizeLaneDividers,
   parseMermaidFlowchart,
   serializeFlowchartToMermaid,
   type FlowDirection,
@@ -185,6 +189,8 @@ interface SwimlaneNodeData extends Record<string, unknown> {
   borderStyle: FlowNodeBorderStyle
   locked: boolean
   dropTarget: boolean
+  dividers: number[]
+  sectionTitles: string[]
   memberCount: number
   editToken: number
 }
@@ -211,6 +217,7 @@ interface CanvasActions {
   renameEdge: (id: string, nextLabel: string) => void
   renameSubgraph: (sgId: string, nextTitle: string) => void
   resizeSubgraph: (sgId: string, x: number, y: number, w: number, h: number) => void
+  updateSubgraphDividers: (sgId: string, dividers: number[]) => void
 }
 
 const CanvasActionsContext = createContext<React.MutableRefObject<CanvasActions> | null>(null)
@@ -385,7 +392,9 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
   const actionsRef = useContext(CanvasActionsContext)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(data.title)
+  const [draggingDivider, setDraggingDivider] = useState<{ idx: number; ratio: number } | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
   const lastEditTokenRef = useRef(data.editToken)
 
   useEffect(() => {
@@ -418,6 +427,52 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
       setDraft(data.title)
     }
   }
+
+  const isHoriz = data.laneOrientation === 'horizontal'
+  const effectiveDividers = useMemo(() => {
+    if (!draggingDivider) return data.dividers
+    return data.dividers.map((val, idx) => (idx === draggingDivider.idx ? draggingDivider.ratio : val))
+  }, [data.dividers, draggingDivider])
+
+  const handleDividerPointerDown = (idx: number) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (data.locked || e.button !== 0) return
+    e.stopPropagation()
+    e.preventDefault()
+    const bodyEl = bodyRef.current
+    if (!bodyEl) return
+    const minRatio = idx === 0 ? 0.06 : data.dividers[idx - 1] + 0.06
+    const maxRatio = idx === data.dividers.length - 1 ? 0.94 : data.dividers[idx + 1] - 0.06
+    if (minRatio >= maxRatio) return
+    const computeRatio = (clientX: number, clientY: number) => {
+      const rect = bodyEl.getBoundingClientRect()
+      const raw = isHoriz
+        ? (clientX - rect.left) / Math.max(1, rect.width)
+        : (clientY - rect.top) / Math.max(1, rect.height)
+      return Math.round(Math.max(minRatio, Math.min(maxRatio, raw)) * 1000) / 1000
+    }
+    let latestRatio = data.dividers[idx]
+    setDraggingDivider({ idx, ratio: latestRatio })
+
+    const onMove = (ev: PointerEvent) => {
+      latestRatio = computeRatio(ev.clientX, ev.clientY)
+      setDraggingDivider({ idx, ratio: latestRatio })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      setDraggingDivider(null)
+      if (Math.abs(latestRatio - data.dividers[idx]) >= 0.002) {
+        const next = data.dividers.map((v, i) => (i === idx ? latestRatio : v))
+        actionsRef?.current.updateSubgraphDividers(data.sgId, next)
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const sectionStops = effectiveDividers.length > 0 ? [0, ...effectiveDividers, 1] : []
 
   return (
     <div
@@ -502,7 +557,55 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
         )}
         {!editing && <span className="mv-wf-lane-count">{data.memberCount}</span>}
       </div>
-      <div className="flex-1 min-w-0 min-h-0 pointer-events-none" />
+      <div ref={bodyRef} className="mv-wf-lane-body pointer-events-none">
+        {sectionStops.length > 1 &&
+          sectionStops.slice(0, -1).map((start, idx) => {
+            const label = (data.sectionTitles[idx] ?? '').trim()
+            if (!label) return null
+            const end = sectionStops[idx + 1]
+            return isHoriz ? (
+              <span
+                key={`sec-${idx}`}
+                className="mv-wf-lane-section-label text-center px-2"
+                style={{
+                  left: `${start * 100}%`,
+                  width: `${(end - start) * 100}%`,
+                  top: 6
+                }}
+              >
+                {label}
+              </span>
+            ) : (
+              <span
+                key={`sec-${idx}`}
+                className="mv-wf-lane-section-label px-3"
+                style={{
+                  top: `calc(${start * 100}% + 6px)`,
+                  left: 0,
+                  right: 0
+                }}
+              >
+                {label}
+              </span>
+            )
+          })}
+        {effectiveDividers.map((ratio, idx) => (
+          <div
+            key={`div-${idx}`}
+            title={data.locked ? '泳道已锁定' : '拖动调整分割线位置'}
+            onPointerDown={handleDividerPointerDown(idx)}
+            className={`mv-wf-lane-divider nodrag nopan ${
+              isHoriz ? 'is-vertical-line' : 'is-horizontal-line'
+            } ${draggingDivider?.idx === idx ? 'is-dragging' : ''} ${
+              data.locked ? 'is-locked' : ''
+            }`}
+            style={isHoriz ? { left: `${ratio * 100}%` } : { top: `${ratio * 100}%` }}
+          >
+            <span className="mv-wf-lane-divider-stroke" />
+            {!data.locked && <span className="mv-wf-lane-divider-grip" />}
+          </div>
+        ))}
+      </div>
     </div>
   )
 })
@@ -890,13 +993,15 @@ export interface FlowchartCanvasEditorProps {
   onChange: (nextCode: string) => void
   onSwitchToSource?: () => void
   toolbarExtra?: React.ReactNode
+  flushRef?: React.MutableRefObject<(() => void) | null>
 }
 
 const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   code,
   onChange,
   onSwitchToSource,
-  toolbarExtra
+  toolbarExtra,
+  flushRef
 }) => {
   const rf = useReactFlow()
   const canvasWrapRef = useRef<HTMLDivElement | null>(null)
@@ -1035,6 +1140,14 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   )
 
   useEffect(() => () => flushEmit(), [flushEmit])
+
+  useEffect(() => {
+    if (!flushRef) return
+    flushRef.current = () => flushEmit()
+    return () => {
+      flushRef.current = null
+    }
+  }, [flushEmit, flushRef])
 
   // Sync only when parent passes a genuinely external code change
   useEffect(() => {
@@ -1221,6 +1334,75 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       )
     },
     [commitGraph, snapEnabled]
+  )
+
+  const handleUpdateSwimlaneDividers = useCallback(
+    (sgId: string, nextDividers: number[]) => {
+      commitGraph((draft) => {
+        const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+        if (!target) return
+        const normalized = normalizeLaneDividers(nextDividers)
+        if (normalized.length === 0) {
+          delete target.dividers
+          delete target.sectionTitles
+        } else {
+          target.dividers = normalized
+          if (target.sectionTitles) {
+            target.sectionTitles = Array.from(
+              { length: normalized.length + 1 },
+              (_, idx) => target.sectionTitles?.[idx] ?? ''
+            )
+          }
+        }
+      })
+    },
+    [commitGraph]
+  )
+
+  const handleSetSwimlaneSectionCount = useCallback(
+    (sgId: string, sectionCount: number) => {
+      const clamped = Math.max(1, Math.min(8, Math.round(sectionCount)))
+      commitGraph((draft) => {
+        const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+        if (!target) return
+        const nextDivs = buildEqualLaneDividers(clamped)
+        if (nextDivs.length === 0) {
+          delete target.dividers
+          delete target.sectionTitles
+        } else {
+          target.dividers = nextDivs
+          if (target.sectionTitles && target.sectionTitles.length > 0) {
+            target.sectionTitles = Array.from(
+              { length: clamped },
+              (_, idx) => target.sectionTitles?.[idx] ?? ''
+            )
+          }
+        }
+      })
+    },
+    [commitGraph]
+  )
+
+  const handleUpdateSwimlaneSectionTitle = useCallback(
+    (sgId: string, sectionIdx: number, title: string) => {
+      commitGraph(
+        (draft) => {
+          const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+          if (!target || !target.dividers || target.dividers.length === 0) return
+          const count = target.dividers.length + 1
+          const nextTitles = Array.from({ length: count }, (_, idx) =>
+            idx === sectionIdx ? title : target.sectionTitles?.[idx] ?? ''
+          )
+          if (nextTitles.some((t) => Boolean(t.trim()))) {
+            target.sectionTitles = nextTitles
+          } else {
+            delete target.sectionTitles
+          }
+        },
+        { textBurst: true, debounceEmit: true }
+      )
+    },
+    [commitGraph]
   )
 
   const handleQuickAddNext = useCallback(
@@ -1458,7 +1640,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     resizeNode: handleResizeNode,
     renameEdge: handleRenameEdge,
     renameSubgraph: handleRenameSubgraph,
-    resizeSubgraph: handleResizeSubgraph
+    resizeSubgraph: handleResizeSubgraph,
+    updateSubgraphDividers: handleUpdateSwimlaneDividers
   })
   actionsRef.current = {
     renameNode: handleRenameNode,
@@ -1466,7 +1649,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     resizeNode: handleResizeNode,
     renameEdge: handleRenameEdge,
     renameSubgraph: handleRenameSubgraph,
-    resizeSubgraph: handleResizeSubgraph
+    resizeSubgraph: handleResizeSubgraph,
+    updateSubgraphDividers: handleUpdateSwimlaneDividers
   }
 
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<CanvasRFNode>([])
@@ -1547,10 +1731,23 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const borderStyle: FlowNodeBorderStyle = sg.borderStyle ?? 'solid'
         const locked = Boolean(sg.locked)
         const dropTarget = dropTargetLaneId === sg.id
+        const dividers = normalizeLaneDividers(sg.dividers)
+        const sectionTitles =
+          dividers.length > 0 && sg.sectionTitles
+            ? Array.from({ length: dividers.length + 1 }, (_, i) => sg.sectionTitles?.[i] ?? '')
+            : []
         const memberCount = sgCountMap.get(sg.id) ?? 0
         const title = sg.title || sg.id
         const editToken = editTarget?.kind === 'lane' && editTarget.id === sg.id ? editTarget.token : 0
         const prev = prevMap.get(rfId) as SwimlaneRFNode | undefined
+        const sameDividers =
+          Boolean(prev) &&
+          prev!.data.dividers.length === dividers.length &&
+          prev!.data.dividers.every((v, i) => v === dividers[i])
+        const sameSectionTitles =
+          Boolean(prev) &&
+          prev!.data.sectionTitles.length === sectionTitles.length &&
+          prev!.data.sectionTitles.every((v, i) => v === sectionTitles[i])
         if (
           prev &&
           prev.type === 'swimlaneNode' &&
@@ -1566,6 +1763,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           prev.data.borderStyle === borderStyle &&
           prev.data.locked === locked &&
           prev.data.dropTarget === dropTarget &&
+          sameDividers &&
+          sameSectionTitles &&
           prev.data.memberCount === memberCount &&
           prev.data.editToken === editToken
         ) {
@@ -1589,6 +1788,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             borderStyle,
             locked,
             dropTarget,
+            dividers,
+            sectionTitles,
             memberCount,
             editToken
           }
@@ -2284,7 +2485,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           ...src,
           id: createdSgId,
           title: `${src.title || src.id} 副本`,
-          locked: undefined
+          locked: undefined,
+          ...(src.dividers ? { dividers: [...src.dividers] } : {}),
+          ...(src.sectionTitles ? { sectionTitles: [...src.sectionTitles] } : {})
         }
         list.splice(srcIdx + 1, 0, clonedSg)
         draft.subgraphs = list
@@ -4129,6 +4332,45 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                     </>
                   )}
                   <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                  {(() => {
+                    const secCount = (selectedLane.dividers?.length ?? 0) + 1
+                    return (
+                      <div className="flex items-center gap-0.5 px-0.5">
+                        <IconButton
+                          size="xs"
+                          label="减少一条泳道分割线"
+                          disabled={secCount <= 1}
+                          onClick={() => handleSetSwimlaneSectionCount(selectedLane.id, secCount - 1)}
+                        >
+                          <Minus className="w-3 h-3" strokeWidth={2} />
+                        </IconButton>
+                        <button
+                          type="button"
+                          data-composite-row="true"
+                          title={secCount <= 1 ? '点击切割为 2 份' : `当前已切割为 ${secCount} 份，点击再加一份`}
+                          onClick={() =>
+                            handleSetSwimlaneSectionCount(
+                              selectedLane.id,
+                              secCount >= 6 ? 1 : secCount + 1
+                            )
+                          }
+                          className="h-6 px-1.5 rounded-md text-micro font-medium text-secondary hover:text-primary hover:bg-subtle flex items-center gap-1 cursor-pointer tabular-nums whitespace-nowrap"
+                        >
+                          <Columns3 className="w-3 h-3 text-accent" strokeWidth={1.75} />
+                          <span>{secCount > 1 ? `${secCount}份` : '分割'}</span>
+                        </button>
+                        <IconButton
+                          size="xs"
+                          label="增加一条泳道分割线（最多 8 份）"
+                          disabled={secCount >= 8}
+                          onClick={() => handleSetSwimlaneSectionCount(selectedLane.id, secCount + 1)}
+                        >
+                          <Plus className="w-3 h-3" strokeWidth={2} />
+                        </IconButton>
+                      </div>
+                    )
+                  })()}
+                  <span className="h-4 w-px bg-separator" aria-hidden="true" />
                   <IconButton
                     size="xs"
                     label="整理泳道内节点（自动避开标题栏）"
@@ -4636,6 +4878,39 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                       role="menuitem"
                       onClick={() => {
                         const sgId = contextLane.id
+                        const curCount = (contextLane.dividers?.length ?? 0) + 1
+                        setContextMenu(null)
+                        handleSetSwimlaneSectionCount(sgId, Math.min(8, curCount + 1))
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Columns3 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      <span>
+                        {(contextLane.dividers?.length ?? 0) === 0
+                          ? '添加分割线（切为 2 份）'
+                          : `增加分割线（切为 ${Math.min(8, (contextLane.dividers?.length ?? 0) + 2)} 份）`}
+                      </span>
+                    </button>
+                    {(contextLane.dividers?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          const sgId = contextLane.id
+                          setContextMenu(null)
+                          handleSetSwimlaneSectionCount(sgId, 1)
+                        }}
+                        className="h-7 px-2 rounded-md text-caption text-secondary hover:text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>清除泳道分割线</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const sgId = contextLane.id
                         setContextMenu(null)
                         handleTidySwimlaneMembers(sgId)
                       }}
@@ -4954,6 +5229,89 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                         />
                       ))}
                     </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-caption font-medium text-secondary">泳道分割（切割多份）</span>
+                      {(selectedLane.dividers?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSetSwimlaneSectionCount(
+                              selectedLane.id,
+                              (selectedLane.dividers?.length ?? 0) + 1
+                            )
+                          }
+                          className="text-micro text-accent hover:underline cursor-pointer"
+                        >
+                          均分对齐
+                        </button>
+                      )}
+                    </div>
+                    {(() => {
+                      const secCount = (selectedLane.dividers?.length ?? 0) + 1
+                      return (
+                        <>
+                          <div className="grid grid-cols-4 gap-1">
+                            {[1, 2, 3, 4].map((cnt) => (
+                              <button
+                                key={cnt}
+                                type="button"
+                                data-composite-row="true"
+                                onClick={() => handleSetSwimlaneSectionCount(selectedLane.id, cnt)}
+                                className={`h-7 rounded-md border text-caption transition-colors cursor-pointer ${
+                                  secCount === cnt
+                                    ? 'border-accent bg-accent-soft text-accent font-medium'
+                                    : 'border-hairline bg-elevated text-secondary hover:text-primary hover:bg-subtle'
+                                }`}
+                              >
+                                {cnt === 1 ? '不分割' : `${cnt} 份`}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                            <span className="text-micro text-tertiary">
+                              {secCount > 1 ? `当前 ${secCount} 份（可直接在画布拖动分割线）` : '可按阶段切割为 2–8 份'}
+                            </span>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <IconButton
+                                size="xs"
+                                label="减少一份"
+                                disabled={secCount <= 1}
+                                onClick={() => handleSetSwimlaneSectionCount(selectedLane.id, secCount - 1)}
+                              >
+                                <Minus className="w-3 h-3" strokeWidth={2} />
+                              </IconButton>
+                              <IconButton
+                                size="xs"
+                                label="增加一份（最多 8 份）"
+                                disabled={secCount >= 8}
+                                onClick={() => handleSetSwimlaneSectionCount(selectedLane.id, secCount + 1)}
+                              >
+                                <Plus className="w-3 h-3" strokeWidth={2} />
+                              </IconButton>
+                            </div>
+                          </div>
+                          {secCount >= 2 && (
+                            <div className="space-y-1 pt-1">
+                              {Array.from({ length: secCount }, (_, idx) => (
+                                <input
+                                  key={`sec-inp-${idx}`}
+                                  value={selectedLane.sectionTitles?.[idx] ?? ''}
+                                  placeholder={`第 ${idx + 1} 段标题（选填，如：阶段 ${idx + 1}）`}
+                                  onChange={(e) =>
+                                    handleUpdateSwimlaneSectionTitle(selectedLane.id, idx, e.target.value)
+                                  }
+                                  onBlur={() => flushEmit()}
+                                  className="w-full rounded-md border border-hairline bg-window px-2 py-1 text-caption text-primary outline-none focus:border-accent select-text"
+                                />
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )
+                    })()}
                   </div>
 
                   <div className="space-y-1.5">

@@ -585,6 +585,106 @@
   padding: 2px 4px;
 }
 
+/* Internal swimlane compartment divider lines (directly draggable on canvas) */
+.mv-wf-lane-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.mv-wf-lane-divider {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.mv-wf-lane-divider.is-vertical-line {
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+
+.mv-wf-lane-divider.is-horizontal-line {
+  left: 0;
+  right: 0;
+  height: 14px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.mv-wf-lane-divider.is-locked {
+  cursor: default;
+  pointer-events: none;
+}
+
+.mv-wf-lane-divider-stroke {
+  pointer-events: none;
+  transition: border-color 110ms var(--mv-ease-out), opacity 110ms var(--mv-ease-out);
+}
+
+.mv-wf-lane-divider.is-vertical-line .mv-wf-lane-divider-stroke {
+  height: 100%;
+  width: 0;
+  border-left: 1.5px dashed var(--mv-lane-stroke, var(--mv-separator-strong));
+  opacity: 0.9;
+}
+
+.mv-wf-lane-divider.is-horizontal-line .mv-wf-lane-divider-stroke {
+  width: 100%;
+  height: 0;
+  border-top: 1.5px dashed var(--mv-lane-stroke, var(--mv-separator-strong));
+  opacity: 0.9;
+}
+
+.mv-wf-lane-divider:hover .mv-wf-lane-divider-stroke,
+.mv-wf-lane-divider.is-dragging .mv-wf-lane-divider-stroke {
+  border-color: var(--mv-fill-accent);
+  opacity: 1;
+}
+
+.mv-wf-lane-divider-grip {
+  position: absolute;
+  border-radius: 999px;
+  background: var(--mv-fill-accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms var(--mv-ease-out);
+}
+
+.mv-wf-lane-divider.is-vertical-line .mv-wf-lane-divider-grip {
+  width: 4px;
+  height: 24px;
+}
+
+.mv-wf-lane-divider.is-horizontal-line .mv-wf-lane-divider-grip {
+  width: 24px;
+  height: 4px;
+}
+
+.mv-wf-lane-divider:hover .mv-wf-lane-divider-grip,
+.mv-wf-lane-divider.is-dragging .mv-wf-lane-divider-grip {
+  opacity: 0.85;
+}
+
+.mv-wf-lane-section-label {
+  position: absolute;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--mv-lane-fg, var(--mv-text-secondary));
+  opacity: 0.72;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .mv-wf-lane[data-color='blue'] {
   --mv-lane-bg: rgba(239, 246, 255, 0.56);
   --mv-lane-header-bg: rgba(219, 234, 254, 0.72);

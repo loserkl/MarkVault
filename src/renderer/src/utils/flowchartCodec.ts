@@ -35,6 +35,38 @@ export interface FlowSubgraph {
   laneOrientation?: FlowLaneOrientation
   borderStyle?: FlowNodeBorderStyle
   locked?: boolean
+  /** Sorted normalized divider positions in (0.06, 0.94) that split this lane into multiple compartments. */
+  dividers?: number[]
+  /** Optional compartment titles corresponding to dividers.length + 1 sections. */
+  sectionTitles?: string[]
+}
+
+/** Normalizes swimlane internal divider ratios (sorted ascending, clamped into [0.06, 0.94], >= 0.06 gap). */
+export function normalizeLaneDividers(raw: readonly number[] | undefined): number[] {
+  if (!raw || raw.length === 0) return []
+  const sorted = raw
+    .filter((v) => typeof v === 'number' && Number.isFinite(v))
+    .map((v) => Math.max(0.06, Math.min(0.94, Math.round(v * 1000) / 1000)))
+    .sort((a, b) => a - b)
+  const out: number[] = []
+  for (const val of sorted) {
+    if (out.length === 0 || val - out[out.length - 1] >= 0.06) {
+      out.push(val)
+    }
+    if (out.length >= 7) break
+  }
+  return out
+}
+
+/** Builds N-1 evenly spaced divider ratios to split a swimlane into `sectionCount` equal parts (1..8). */
+export function buildEqualLaneDividers(sectionCount: number): number[] {
+  const count = Math.max(1, Math.min(8, Math.round(sectionCount)))
+  if (count <= 1) return []
+  const out: number[] = []
+  for (let i = 1; i < count; i++) {
+    out.push(Math.round((i / count) * 1000) / 1000)
+  }
+  return out
 }
 
 export interface FlowNode {
@@ -614,6 +646,27 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
     if (laneTokens.length > 0) {
       lines.push(`  %% @mv-lane ${laneTokens.join(' ')}`)
     }
+    const divTokens: string[] = []
+    const secTokens: string[] = []
+    for (const sg of subgraphs) {
+      const divs = normalizeLaneDividers(sg.dividers)
+      if (divs.length > 0) {
+        divTokens.push(`${sg.id}:${divs.map((d) => String(Math.round(d * 1000) / 1000)).join(',')}`)
+        if (sg.sectionTitles && sg.sectionTitles.some((t) => Boolean(t && t.trim()))) {
+          const expected = divs.length + 1
+          const encoded = Array.from({ length: expected }, (_, idx) =>
+            encodeURIComponent((sg.sectionTitles?.[idx] ?? '').trim())
+          ).join('|')
+          secTokens.push(`${sg.id}:${encoded}`)
+        }
+      }
+    }
+    if (divTokens.length > 0) {
+      lines.push(`  %% @mv-lane-div ${divTokens.join(' ')}`)
+    }
+    if (secTokens.length > 0) {
+      lines.push(`  %% @mv-lane-sec ${secTokens.join(' ')}`)
+    }
   }
 
   if (graph.positions) {
@@ -1182,6 +1235,8 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
       laneOrientation?: FlowLaneOrientation
       borderStyle?: FlowNodeBorderStyle
       locked?: boolean
+      dividers?: number[]
+      sectionTitles?: string[]
     }
   > = {}
   let rawCurveMode: FlowEdgeCurveMode | undefined
@@ -1239,10 +1294,49 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
             borderRaw === 'dashed' || borderRaw === 'thick' ? borderRaw : undefined
           const locked = m[5]?.toLowerCase() === 'locked'
           rawLaneMeta[m[1]] = {
+            ...(rawLaneMeta[m[1]] ?? {}),
             ...(color && color !== 'default' ? { color } : {}),
             ...(orient ? { laneOrientation: orient } : {}),
             ...(borderStyle ? { borderStyle } : {}),
             ...(locked ? { locked: true } : {})
+          }
+        }
+      }
+      const laneDivMatch = /^%%\s*@mv-lane-div\s+(.+)$/i.exec(trimmed)
+      if (laneDivMatch) {
+        for (const tok of laneDivMatch[1].trim().split(/\s+/)) {
+          const colonIdx = tok.indexOf(':')
+          if (colonIdx <= 0) continue
+          const sgId = tok.slice(0, colonIdx)
+          const ratios = normalizeLaneDividers(
+            tok
+              .slice(colonIdx + 1)
+              .split(',')
+              .map((s) => Number(s))
+          )
+          if (ratios.length > 0) {
+            rawLaneMeta[sgId] = { ...(rawLaneMeta[sgId] ?? {}), dividers: ratios }
+          }
+        }
+      }
+      const laneSecMatch = /^%%\s*@mv-lane-sec\s+(.+)$/i.exec(trimmed)
+      if (laneSecMatch) {
+        for (const tok of laneSecMatch[1].trim().split(/\s+/)) {
+          const colonIdx = tok.indexOf(':')
+          if (colonIdx <= 0) continue
+          const sgId = tok.slice(0, colonIdx)
+          const titles = tok
+            .slice(colonIdx + 1)
+            .split('|')
+            .map((part) => {
+              try {
+                return decodeURIComponent(part)
+              } catch {
+                return part
+              }
+            })
+          if (titles.some((t) => Boolean(t.trim()))) {
+            rawLaneMeta[sgId] = { ...(rawLaneMeta[sgId] ?? {}), sectionTitles: titles }
           }
         }
       }
@@ -1467,6 +1561,15 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
     if (meta.laneOrientation) sg.laneOrientation = meta.laneOrientation
     if (meta.borderStyle) sg.borderStyle = meta.borderStyle
     if (meta.locked) sg.locked = true
+    if (meta.dividers && meta.dividers.length > 0) {
+      sg.dividers = meta.dividers
+      if (meta.sectionTitles && meta.sectionTitles.length > 0) {
+        sg.sectionTitles = Array.from(
+          { length: meta.dividers.length + 1 },
+          (_, idx) => meta.sectionTitles?.[idx] ?? ''
+        )
+      }
+    }
   }
 
   const positions: Record<string, FlowNodePosition> = {}
@@ -1567,7 +1670,15 @@ export function cloneFlowGraph(graph: FlowGraph): FlowGraph {
     direction: graph.direction,
     nodes: graph.nodes.map((n) => ({ ...n })),
     edges: graph.edges.map((e) => ({ ...e })),
-    ...(graph.subgraphs ? { subgraphs: graph.subgraphs.map((s) => ({ ...s })) } : {}),
+    ...(graph.subgraphs
+      ? {
+          subgraphs: graph.subgraphs.map((s) => ({
+            ...s,
+            ...(s.dividers ? { dividers: [...s.dividers] } : {}),
+            ...(s.sectionTitles ? { sectionTitles: [...s.sectionTitles] } : {})
+          }))
+        }
+      : {}),
     ...(graph.preservedHeader ? { preservedHeader: [...graph.preservedHeader] } : {}),
     ...(graph.preservedFooter ? { preservedFooter: [...graph.preservedFooter] } : {}),
     ...(graph.positions

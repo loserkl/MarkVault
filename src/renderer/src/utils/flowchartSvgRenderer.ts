@@ -176,7 +176,12 @@ export function shouldRenderFlowchartCanvasSvg(
   const hasPositions = Boolean(graph.positions && Object.keys(graph.positions).length > 0)
   const hasSwimlaneMeta = Boolean(
     graph.subgraphs?.some((sg) =>
-      Boolean(sg.laneOrientation || sg.borderStyle || (sg.color && sg.color !== 'default'))
+      Boolean(
+        sg.laneOrientation ||
+          sg.borderStyle ||
+          (sg.dividers && sg.dividers.length > 0) ||
+          (sg.color && sg.color !== 'default')
+      )
     )
   )
   const hasCurveMeta = Boolean(graph.curveMode)
@@ -509,6 +514,31 @@ function renderSwimlaneSvg(
     parts.push(
       `<text x="${fmt(hcx)}" y="${fmt(badgeCy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="10.5" font-weight="500" text-anchor="middle" dominant-baseline="central">${escapeXml(countText)}</text>`
     )
+    // Internal vertical phase dividers splitting this horizontal swimlane into multiple compartments
+    const divs = (sg.dividers ?? []).filter((d) => Number.isFinite(d) && d > 0.04 && d < 0.96)
+    if (divs.length > 0) {
+      const bodyX = x + headerW
+      const bodyW = Math.max(1, w - headerW)
+      for (const ratio of divs) {
+        const dx = bodyX + bodyW * ratio
+        parts.push(
+          `<line x1="${fmt(dx)}" y1="${fmt(y + 1)}" x2="${fmt(dx)}" y2="${fmt(y + h - 1)}" stroke="${palette.stroke}" stroke-width="1.25" stroke-dasharray="5 4" opacity="0.88"/>`
+        )
+      }
+      if (sg.sectionTitles && sg.sectionTitles.some((t) => Boolean(t?.trim()))) {
+        const stops = [0, ...divs, 1]
+        for (let i = 0; i < stops.length - 1; i++) {
+          const secTitle = (sg.sectionTitles[i] ?? '').trim()
+          if (!secTitle) continue
+          const sx = bodyX + bodyW * stops[i]
+          const sw = bodyW * (stops[i + 1] - stops[i])
+          const label = truncateText(secTitle, Math.max(24, sw - 16), 11)
+          parts.push(
+            `<text x="${fmt(sx + sw / 2)}" y="${fmt(y + 15)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="11" font-weight="500" opacity="0.72" text-anchor="middle" dominant-baseline="central">${escapeXml(label)}</text>`
+          )
+        }
+      }
+    }
   } else {
     const headerH = Math.min(34, Math.max(28, h * 0.25))
     const hr = Math.min(r - 0.75, w / 2, headerH / 2)
@@ -543,6 +573,30 @@ function renderSwimlaneSvg(
     parts.push(
       `<text x="${fmt(badgeX + badgeW / 2)}" y="${fmt(hcy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="10.5" font-weight="500" text-anchor="middle" dominant-baseline="central">${escapeXml(countText)}</text>`
     )
+    // Internal horizontal stage dividers splitting this vertical swimlane into multiple compartments
+    const divs = (sg.dividers ?? []).filter((d) => Number.isFinite(d) && d > 0.04 && d < 0.96)
+    if (divs.length > 0) {
+      const bodyY = y + headerH
+      const bodyH = Math.max(1, h - headerH)
+      for (const ratio of divs) {
+        const dy = bodyY + bodyH * ratio
+        parts.push(
+          `<line x1="${fmt(x + 1)}" y1="${fmt(dy)}" x2="${fmt(x + w - 1)}" y2="${fmt(dy)}" stroke="${palette.stroke}" stroke-width="1.25" stroke-dasharray="5 4" opacity="0.88"/>`
+        )
+      }
+      if (sg.sectionTitles && sg.sectionTitles.some((t) => Boolean(t?.trim()))) {
+        const stops = [0, ...divs, 1]
+        for (let i = 0; i < stops.length - 1; i++) {
+          const secTitle = (sg.sectionTitles[i] ?? '').trim()
+          if (!secTitle) continue
+          const sy = bodyY + bodyH * stops[i]
+          const label = truncateText(secTitle, Math.max(24, w - 24), 11)
+          parts.push(
+            `<text x="${fmt(x + 12)}" y="${fmt(sy + 14)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="11" font-weight="500" opacity="0.72" text-anchor="start" dominant-baseline="central">${escapeXml(label)}</text>`
+          )
+        }
+      }
+    }
   }
 
   parts.push('</g>')

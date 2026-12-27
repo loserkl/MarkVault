@@ -20,6 +20,7 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
 }) => {
   const [draft, setDraft] = useState(code)
   const draftRef = useRef(code)
+  const flushEditorRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     if (open) {
@@ -34,6 +35,7 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
   }
 
   const handleConfirm = () => {
+    flushEditorRef.current?.()
     const latest = draftRef.current
     if (latest !== code) {
       onSave(latest)
@@ -69,9 +71,11 @@ export const FlowchartCanvasModal: React.FC<FlowchartCanvasModalProps> = ({
           <FlowchartCanvasEditor
             code={draft}
             onChange={handleDraftChange}
+            flushRef={flushEditorRef}
             onSwitchToSource={
               onSwitchToSource
                 ? () => {
+                    flushEditorRef.current?.()
                     const latest = draftRef.current
                     if (latest !== code) onSave(latest)
                     onClose()

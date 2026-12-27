@@ -15,6 +15,7 @@ import {
 const DRAG_THRESHOLD_PX = 12
 const DRAG_FAST_THRESHOLD_PX = 26
 const DRAG_CONFIRM_MS = 36
+const CLICK_BOUNCE_GUARD_MS = 75
 const DOUBLE_CLICK_WINDOW_MS = 260
 
 function formatCountdown(seconds: number): string {
@@ -38,6 +39,7 @@ export function FloatingOrbWindow() {
   } | null>(null)
   const blurClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastClickAtRef = useRef(0)
+  const lastTriggerAtRef = useRef(0)
 
   const clearBlurFallbackTimer = useCallback(() => {
     if (blurClearTimerRef.current) {
@@ -92,6 +94,11 @@ export function FloatingOrbWindow() {
 
   const triggerOrbClick = useCallback(() => {
     const now = performance.now()
+    // Suppress Windows touch/pen/mouse compatibility double-pointer bursts (< 75ms) without blocking real double-clicks (100-260ms).
+    if (lastTriggerAtRef.current > 0 && now - lastTriggerAtRef.current < CLICK_BOUNCE_GUARD_MS) {
+      return
+    }
+    lastTriggerAtRef.current = now
     if (lastClickAtRef.current > 0 && now - lastClickAtRef.current <= DOUBLE_CLICK_WINDOW_MS) {
       lastClickAtRef.current = 0
       void window.api.orbDoubleClick()
@@ -199,6 +206,8 @@ export function FloatingOrbWindow() {
 
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    // Ignore overlapping compatibility pointer (e.g. Windows touch + emulated mouse pointerId) while a gesture is active.
+    if (pointerDownRef.current && pointerDownRef.current.id !== event.pointerId) return
     clearBlurFallbackTimer()
     try {
       event.currentTarget.setPointerCapture(event.pointerId)

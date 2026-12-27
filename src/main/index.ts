@@ -4554,7 +4554,8 @@ function applyOrbWindowPolicy(win: BrowserWindow): void {
     })
     win.setAlwaysOnTop(true, 'floating', 1)
   } else {
-    win.setSkipTaskbar(true)
+    // skipTaskbar is already configured at BrowserWindow creation; avoid re-calling setSkipTaskbar(true)
+    // on Win32 because it triggers ITaskbarList/WS_EX_TOOLWINDOW redraw churn.
     win.setAlwaysOnTop(true, 'floating')
   }
 }
@@ -4566,7 +4567,8 @@ function setBoundsAllowingResize(
 ): void {
   if (win.isDestroyed()) return
   const cur = win.getBounds()
-  const sizeChanged = cur.width !== bounds.width || cur.height !== bounds.height
+  // Ignore <= 2px fractional Windows DPI rounding jitter so Win32 never toggles WS_THICKFRAME on open.
+  const sizeChanged = Math.abs(cur.width - bounds.width) > 2 || Math.abs(cur.height - bounds.height) > 2
   if (process.platform === 'win32' && sizeChanged && !win.isResizable()) {
     win.setResizable(true)
     win.setBounds(bounds, false)
@@ -4913,7 +4915,9 @@ function closeOrbMenuWindow(options?: {
       suppressWindowOpacityForIsolation(menuWin)
       menuWin.hide()
       app.hide()
-    } else if (plan?.blurWindowBeforeHide) {
+    } else if (plan?.blurWindowBeforeHide && !(process.platform === 'win32' && options?.fromBlur)) {
+      // On Windows, fromBlur means menuWin already lost focus (e.g. clicking focusable orbWindow);
+      // calling menuWin.blur() again triggers redundant Win32 activation churn that blurs orbWindow.
       menuWin.blur()
       suppressWindowOpacityForIsolation(menuWin)
       menuWin.hide()
@@ -5126,7 +5130,11 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     }
   })
   win.on('blur', () => {
-    orbMenuDismissedByOrbFocus = false
+    // On Windows, hiding orbMenuWindow during mousedown can momentarily blur orbWindow before
+    // mouseup arrives; preserve orbMenuDismissedByOrbFocus across the click release window.
+    if (process.platform !== 'win32' || Date.now() - orbMenuDismissedByOrbAt >= 650) {
+      orbMenuDismissedByOrbFocus = false
+    }
   })
   let orbInitialShown = false
   let orbShowFallbackTimer: ReturnType<typeof setTimeout> | null = null
@@ -5467,10 +5475,10 @@ function revealOrbMenuWindow(): void {
   const pos = placeOrbMenuBesideOrb(ob, menuSize, display.workArea, prefs.size)
   const curB = menuWin.getBounds()
   if (
-    curB.x !== pos.x ||
-    curB.y !== pos.y ||
-    curB.width !== menuSize.width ||
-    curB.height !== menuSize.height
+    Math.abs(curB.x - pos.x) > 1 ||
+    Math.abs(curB.y - pos.y) > 1 ||
+    Math.abs(curB.width - menuSize.width) > 2 ||
+    Math.abs(curB.height - menuSize.height) > 2
   ) {
     setBoundsAllowingResize(menuWin, { x: pos.x, y: pos.y, width: menuSize.width, height: menuSize.height })
   }
@@ -5486,9 +5494,11 @@ function revealOrbMenuWindow(): void {
     })
     menuWin.setAlwaysOnTop(true, 'pop-up-menu')
   } else if (process.platform === 'win32') {
-    // Re-assert topmost z-order on every open so taskbar / newer topmost windows never occlude the panel.
-    menuWin.setSkipTaskbar(true)
-    menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+    // Skip redundant setSkipTaskbar(true) (already set at creation) because re-calling it on Win32
+    // forces ITaskbarList/WS_EX_TOOLWINDOW style updates that cause a double-show flash.
+    if (!menuWin.isAlwaysOnTop()) {
+      menuWin.setAlwaysOnTop(true, 'pop-up-menu')
+    }
     if (menuWin.isMinimized()) menuWin.restore()
   }
   const nextKey = getOrbMenuDataKey()
@@ -5518,8 +5528,14 @@ function revealOrbMenuWindow(): void {
   if (plan.stealAppFocus && process.platform === 'darwin') {
     app.focus({ steal: true })
   }
-  menuWin.moveTop()
-  menuWin.focus()
+  if (process.platform === 'darwin') {
+    menuWin.moveTop()
+    menuWin.focus()
+  } else if (!menuWin.isFocused()) {
+    // On Windows, show() already activates & raises the HWND in a single DWM transition;
+    // only focus if not yet active so Win32 never runs a second reveal pass.
+    menuWin.focus()
+  }
 }
 
 function ensureOrbMenuWindow(): BrowserWindow | null {
@@ -5685,17 +5701,25 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
 function toggleOrbPluginMenu(): void {
   const win = orbWindow
   if (!win || win.isDestroyed()) return
+  const now = Date.now()
   if (orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible()) {
+    // Ignore Win32 hardware/compatibility double-fire immediately after reveal so one click never opens/toggles twice.
+    if (process.platform === 'win32' && now - orbMenuOpenedAt < 180) {
+      return
+    }
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
     closeOrbMenuWindow()
     return
   }
+  if (orbMenuPendingShow) {
+    return
+  }
   const orbClickBlurGuardMs =
-    process.platform === 'win32' ? (win.isFocused() ? 1500 : 350) : 220
+    process.platform === 'win32' ? (win.isFocused() ? 1500 : 650) : 220
   if (
     orbMenuDismissedByOrbFocus &&
-    Date.now() - orbMenuDismissedByOrbAt < orbClickBlurGuardMs
+    now - orbMenuDismissedByOrbAt < orbClickBlurGuardMs
   ) {
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
@@ -5703,11 +5727,11 @@ function toggleOrbPluginMenu(): void {
     blurOrbWindowIfFocusedWin32()
     return
   }
-  // Never swallow a genuine orb click solely because the menu blurred elsewhere (e.g. clicking mainWindow).
+  // Never re-open on Win32 mouseup right after mousedown on focusable orbWindow already dismissed the menu.
   if (
     process.platform === 'win32' &&
     orbMenuClosedByBlurAt > 0 &&
-    Date.now() - orbMenuClosedByBlurAt < 180 &&
+    now - orbMenuClosedByBlurAt < 450 &&
     isCursorOnOrbWindow()
   ) {
     orbMenuDismissedByOrbFocus = false
@@ -9573,8 +9597,10 @@ function registerIpcHandlers(): void {
     if (orbHovered) {
       untuckOrbNow()
     } else {
-      orbMenuDismissedByOrbFocus = false
-      orbMenuDismissedByOrbAt = 0
+      if (process.platform !== 'win32' || Date.now() - orbMenuDismissedByOrbAt >= 650) {
+        orbMenuDismissedByOrbFocus = false
+        orbMenuDismissedByOrbAt = 0
+      }
       scheduleOrbTuck(450)
     }
   })
