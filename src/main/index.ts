@@ -559,6 +559,8 @@ let lastExternalPidMac: number | null = null
 let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
 let mainWindowHiddenByIsolation = false
 let mainWindowBuriedBehindExternalApp = false
+let mainWindowSpuriousOrbFocusAt = 0
+let mainWindowIntentionalRevealAt = 0
 let lastMainWindowFocusedAt = 0
 let macEventTapBridge: MacEventTapBridge | null = null
 
@@ -1057,7 +1059,7 @@ function beginOrbMenuTransitionGuard(): void {
   orbMenuTransitionTimer = setTimeout(() => {
     orbMenuTransitionTimer = null
     orbMenuTransitioning = false
-  }, 500)
+  }, 650)
 }
 
 function isWindowTransitioning(): boolean {
@@ -1166,11 +1168,18 @@ function isMainWindowVisibleUnminimized(): boolean {
   )
 }
 
-function hideMainWindowForIsolation(): void {
+function isCursorOnOrbWindow(): boolean {
+  if (!orbWindow || orbWindow.isDestroyed() || !orbWindow.isVisible()) return false
+  const cursor = getCursorScreenPointSafe()
+  if (!cursor) return false
+  return isPointInsideRect(cursor, orbWindow.getBounds(), { top: 4, right: 4, bottom: 4, left: 4 })
+}
+
+function hideMainWindowForIsolation(force = false): void {
   if (
     !mainWindow ||
     mainWindow.isDestroyed() ||
-    mainWindow.isFocused() ||
+    (!force && mainWindow.isFocused()) ||
     mainWindow.isMinimized()
   ) {
     return
@@ -1248,10 +1257,11 @@ function showHiddenAppIsolatedMac(
     options.hideUnfocusedMainWindow &&
     mainWindow &&
     !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    !mainWindow.isFocused()
+    mainWindow.isVisible()
   ) {
-    hideMainWindowForIsolation()
+    // Unconditionally re-hide mainWindow when isolation requested it before app.show(),
+    // even if AppKit transiently focused mainWindow during app unhide.
+    hideMainWindowForIsolation(true)
   }
   for (const entry of Array.from(standalonePluginWindows.values())) {
     if (entry.win === targetWin || entry.win.isDestroyed() || !entry.win.isVisible()) continue
@@ -2992,6 +3002,8 @@ function ensureMainWindow(
     }
     clearStandalonePluginBackgroundFlags()
     mainWindowBuriedBehindExternalApp = false
+    mainWindowSpuriousOrbFocusAt = 0
+    mainWindowIntentionalRevealAt = Date.now()
     const prevMainFocusedAt = lastMainWindowFocusedAt
     if (plan.needsFocusBringToFront) {
       if (process.platform === 'darwin') {
@@ -4868,7 +4880,9 @@ function openFloatingOrbWindow(options?: { hideWidget?: boolean }): FloatingOrbS
     transparent: true,
     hasShadow: false,
     resizable: false,
-    movable: true,
+    // Dragging is handled via main-process setBounds; keeping movable:false on macOS stops AppKit from
+    // treating clicks in the top 28px of this frameless panel as a titlebar drag that activates NSApp.
+    movable: !isMac,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -5297,6 +5311,15 @@ function revealOrbMenuWindow(): void {
   }
   // Show menuWin BEFORE activating NSApp so macOS always has a visible key panel on the active Space
   // and never raises background mainWindow.
+  if (
+    process.platform === 'darwin' &&
+    (plan.hideUnfocusedMainWindow || orbMenuOpenedFromBackground || mainWindowBuriedBehindExternalApp) &&
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    mainWindow.isVisible()
+  ) {
+    hideMainWindowForIsolation(true)
+  }
   menuWin.show()
   if (plan.stealAppFocus && process.platform === 'darwin') {
     app.focus({ steal: true })
@@ -5326,7 +5349,9 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     transparent: true,
     hasShadow: false,
     resizable: false,
-    movable: true,
+    // Dragging is handled via main-process setBounds; keeping movable:false on macOS stops AppKit from
+    // treating clicks in the top 28px of this frameless panel as a titlebar drag that activates NSApp.
+    movable: !isMac,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -5475,9 +5500,15 @@ function toggleOrbPluginMenu(): void {
     blurOrbWindowIfFocusedWin32()
     return
   }
+  const recentSpuriousMainFocus =
+    process.platform === 'darwin' && Date.now() - mainWindowSpuriousOrbFocusAt < 600
   const rawFocused = BrowserWindow.getFocusedWindow()
   const focusedBeforeOpen =
-    rawFocused && !rawFocused.isDestroyed() && rawFocused !== orbMenuWindow && rawFocused !== orbWindow
+    rawFocused &&
+    !rawFocused.isDestroyed() &&
+    rawFocused !== orbMenuWindow &&
+    rawFocused !== orbWindow &&
+    !(recentSpuriousMainFocus && rawFocused === mainWindow)
       ? rawFocused
       : rawFocused === orbWindow &&
           orbFocusPredecessor &&
@@ -5486,13 +5517,24 @@ function toggleOrbPluginMenu(): void {
         ? orbFocusPredecessor
         : null
   const fromMainOrWorkspaceWindow =
-    focusedBeforeOpen === mainWindow ||
-    (focusedBeforeOpen === widgetWindow && !widgetOpenedFromBackground) ||
-    Array.from(standalonePluginWindows.values()).some(
-      (entry) => entry.win === focusedBeforeOpen && !entry.openedFromBackground
-    )
-  orbMenuOpenedFromBackground = !fromMainOrWorkspaceWindow && !isMainWorkspaceForeground()
+    !recentSpuriousMainFocus &&
+    (focusedBeforeOpen === mainWindow ||
+      (focusedBeforeOpen === widgetWindow && !widgetOpenedFromBackground) ||
+      Array.from(standalonePluginWindows.values()).some(
+        (entry) => entry.win === focusedBeforeOpen && !entry.openedFromBackground
+      ))
+  orbMenuOpenedFromBackground =
+    recentSpuriousMainFocus || (!fromMainOrWorkspaceWindow && !isMainWorkspaceForeground())
   orbMenuReturnWindow = focusedBeforeOpen
+  if (
+    process.platform === 'darwin' &&
+    (orbMenuOpenedFromBackground || mainWindowBuriedBehindExternalApp)
+  ) {
+    // Guard & isolate mainWindow immediately — even before cold orbMenuWindow load completes —
+    // so left-clicking the floating orb NEVER pulls mainWindow forward.
+    beginOrbMenuTransitionGuard()
+    hideMainWindowForIsolation(recentSpuriousMainFocus)
+  }
   if (process.platform === 'darwin' && orbMenuOpenedFromBackground && !focusedBeforeOpen) {
     captureFrontmostExternalPidMacSync()
     orbMenuPidCapturedAt = Date.now()
@@ -7340,8 +7382,21 @@ function createWindow(): void {
   })
 
   mainWindow.on('focus', () => {
+    if (
+      process.platform === 'darwin' &&
+      mainWindowBuriedBehindExternalApp &&
+      Date.now() - mainWindowIntentionalRevealAt > 400 &&
+      isCursorOnOrbWindow()
+    ) {
+      // Spurious AppKit focus on buried mainWindow while user clicked the floating orb:
+      // immediately suppress it so single-clicking the orb never surfaces mainWindow.
+      mainWindowSpuriousOrbFocusAt = Date.now()
+      hideMainWindowForIsolation(true)
+      return
+    }
     cancelExternalAppSwitchCheck()
     mainWindowBuriedBehindExternalApp = false
+    mainWindowSpuriousOrbFocusAt = 0
     clearStandalonePluginBackgroundFlags()
     lastMainWindowFocusedAt = Date.now()
     lastExternalPidMac = null
@@ -13878,6 +13933,9 @@ app.whenReady().then(async () => {
       if (isQuitting) return
       setImmediate(ensureOrbAlwaysVisible)
       if (isWindowTransitioning()) return
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
+        mainWindowBuriedBehindExternalApp = true
+      }
       for (const entry of Array.from(standalonePluginWindows.values())) {
         if (entry.pinned || entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) {
           continue

@@ -16,6 +16,7 @@ export type FlowNodeBorderStyle = 'solid' | 'dashed' | 'thick'
 export type FlowLaneOrientation = 'vertical' | 'horizontal'
 export type FlowEdgeStyle = 'solid' | 'dashed' | 'thick'
 export type FlowEdgeArrow = 'arrow' | 'open' | 'bi'
+export type FlowEdgeCurveMode = 'smoothstep' | 'bezier' | 'straight'
 export type FlowShapeVariant =
   | 'circle'
   | 'doubleCircle'
@@ -136,6 +137,33 @@ export function applyFlowVisualShape(node: FlowNode, key: FlowVisualShapeKey): v
   }
 }
 
+export function getFlowShapeDefaultDimensions(shapeKey: FlowVisualShapeKey): { w: number; h: number } {
+  switch (shapeKey) {
+    case 'decision':
+      return { w: 168, h: 86 }
+    case 'circle':
+      return { w: 96, h: 96 }
+    case 'doubleCircle':
+      return { w: 104, h: 104 }
+    case 'database':
+      return { w: 160, h: 70 }
+    case 'hexagon':
+      return { w: 172, h: 58 }
+    case 'io':
+    case 'ioAlt':
+    case 'trap':
+    case 'trapAlt':
+    case 'asymmetric':
+      return { w: 172, h: 54 }
+    case 'subroutine':
+      return { w: 168, h: 52 }
+    case 'start':
+      return { w: 156, h: 48 }
+    default:
+      return { w: 164, h: 50 }
+  }
+}
+
 export interface FlowGraph {
   direction: FlowDirection
   nodes: FlowNode[]
@@ -145,6 +173,8 @@ export interface FlowGraph {
   preservedFooter?: string[]
   /** Optional saved canvas coordinates (serialized as a standard `%% @mv-pos` Mermaid comment). */
   positions?: Record<string, FlowNodePosition>
+  /** Optional saved canvas edge curve mode (serialized as `%% @mv-meta curve:...` when non-default). */
+  curveMode?: FlowEdgeCurveMode
 }
 
 export const FLOW_NODE_SHAPE_META: ReadonlyArray<{ value: FlowNodeShape; label: string }> = [
@@ -606,6 +636,10 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
     }
   }
 
+  if (graph.curveMode && graph.curveMode !== 'smoothstep') {
+    lines.push(`  %% @mv-meta curve:${graph.curveMode}`)
+  }
+
   return lines.join('\n')
 }
 
@@ -621,11 +655,18 @@ function unquoteLabel(raw: string): string {
   return t.replace(/<br\s*\/?>/gi, '\n').replace(/\\n/g, '\n').trim()
 }
 
+function isDoubleQuoteDelimiter(text: string, index: number, inQuote: boolean): boolean {
+  if (text[index] !== '"') return false
+  // Outside a string, `\"` in Mermaid `[\"..."]` (trapAlt / ioAlt) is a shape delimiter + opening quote, NOT an escaped quote.
+  if (!inQuote) return true
+  return text[index - 1] !== '\\'
+}
+
 function stripTrailingComment(line: string): string {
   let inQuote = false
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]
-    if (ch === '"' && line[i - 1] !== '\\') {
+    if (isDoubleQuoteDelimiter(line, i, inQuote)) {
       inQuote = !inQuote
       continue
     }
@@ -639,7 +680,7 @@ function stripTrailingComment(line: string): string {
 function hasUnclosedDoubleQuote(line: string): boolean {
   let inQuote = false
   for (let i = 0; i < line.length; i++) {
-    if (line[i] === '"' && line[i - 1] !== '\\') {
+    if (isDoubleQuoteDelimiter(line, i, inQuote)) {
       inQuote = !inQuote
     }
   }
@@ -654,7 +695,7 @@ function splitSemicolonStatements(line: string): string[] {
   let start = 0
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]
-    if (ch === '"' && line[i - 1] !== '\\') {
+    if (isDoubleQuoteDelimiter(line, i, inQuote)) {
       inQuote = !inQuote
       continue
     }
@@ -686,7 +727,7 @@ function splitAmpersandGroup(segment: string): string[] {
   let start = 0
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i]
-    if (ch === '"' && segment[i - 1] !== '\\') {
+    if (isDoubleQuoteDelimiter(segment, i, inQuote)) {
       inQuote = !inQuote
       continue
     }
@@ -756,7 +797,7 @@ function stripTrailingClassShorthand(raw: string): { core: string; className?: s
   let depth = 0
   for (let i = 0; i < idx; i++) {
     const ch = raw[i]
-    if (ch === '"' && raw[i - 1] !== '\\') {
+    if (isDoubleQuoteDelimiter(raw, i, inQuote)) {
       inQuote = !inQuote
       continue
     }
@@ -931,7 +972,7 @@ function scanStatementEdges(stmt: string): {
 
   for (let i = 0; i < stmt.length; ) {
     const ch = stmt[i]
-    if (ch === '"' && stmt[i - 1] !== '\\') {
+    if (isDoubleQuoteDelimiter(stmt, i, inQuote)) {
       inQuote = !inQuote
       i++
       continue
@@ -1122,6 +1163,7 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
   const logicalLines: string[] = []
   const rawPositions: Record<string, FlowNodePosition> = {}
   const rawLaneMeta: Record<string, { color?: FlowNodeColor; laneOrientation?: FlowLaneOrientation }> = {}
+  let rawCurveMode: FlowEdgeCurveMode | undefined
   const validColorSet = new Set<string>(FLOW_NODE_COLOR_META.map((c) => c.value))
   while (idx < rawLines.length) {
     const raw = rawLines[idx]
@@ -1175,6 +1217,13 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
             ...(color && color !== 'default' ? { color } : {}),
             ...(orient ? { laneOrientation: orient } : {})
           }
+        }
+      }
+      const metaLineMatch = /^%%\s*@mv-meta\s+(.+)$/i.exec(trimmed)
+      if (metaLineMatch) {
+        for (const tok of metaLineMatch[1].trim().split(/\s+/)) {
+          const cm = /^curve:(smoothstep|bezier|straight)$/i.exec(tok)
+          if (cm) rawCurveMode = cm[1].toLowerCase() as FlowEdgeCurveMode
         }
       }
       idx++
@@ -1410,7 +1459,8 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
     ...(subgraphs.length > 0 ? { subgraphs } : {}),
     ...(preservedHeader.length > 0 ? { preservedHeader } : {}),
     ...(preservedFooter.length > 0 ? { preservedFooter } : {}),
-    ...(Object.keys(positions).length > 0 ? { positions } : {})
+    ...(Object.keys(positions).length > 0 ? { positions } : {}),
+    ...(rawCurveMode && rawCurveMode !== 'smoothstep' ? { curveMode: rawCurveMode } : {})
   }
   return graph
 }
@@ -1505,7 +1555,8 @@ export function cloneFlowGraph(graph: FlowGraph): FlowGraph {
             ])
           )
         }
-      : {})
+      : {}),
+    ...(graph.curveMode ? { curveMode: graph.curveMode } : {})
   }
 }
 

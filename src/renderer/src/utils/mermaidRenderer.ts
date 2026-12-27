@@ -7,7 +7,15 @@
 
 import { BoundedCache } from './boundedCache'
 import { registerMemoryCache } from './cacheRegistry'
-import { preprocessMermaidSource, repairPastedFlowchartForRender } from './flowchartCodec'
+import {
+  parseMermaidFlowchart,
+  preprocessMermaidSource,
+  repairPastedFlowchartForRender
+} from './flowchartCodec'
+import {
+  renderFlowchartCanvasSvg,
+  shouldRenderFlowchartCanvasSvg
+} from './flowchartSvgRenderer'
 
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
@@ -134,6 +142,18 @@ export async function renderMermaidSvg(
   const cached = mermaidSvgCache.get(cacheKey)
   if (cached) return { svg: cached }
   const requestedGeneration = cacheGeneration
+
+  // Fast 1:1 WYSIWYG pure-SVG path for canvas-designed flowcharts & swimlanes
+  const parsedFlow = parseMermaidFlowchart(prepared)
+  if (parsedFlow && shouldRenderFlowchartCanvasSvg(parsedFlow, options)) {
+    const useDarkPalette = (themeChoice === 'auto' && isDark) || themeChoice === 'dark'
+    const renderId = `mv-mermaid-${++mermaidRenderSeq}`
+    const svg = renderFlowchartCanvasSvg(parsedFlow, useDarkPalette, renderId)
+    if (requestedGeneration === cacheGeneration && svg.length <= MAX_MERMAID_SVG_BYTES) {
+      mermaidSvgCache.set(cacheKey, svg, (cacheKey.length + svg.length) * 2)
+    }
+    return { svg }
+  }
 
   if (!mermaidLoader) {
     mermaidLoader = import('mermaid').then(

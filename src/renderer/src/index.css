@@ -830,6 +830,24 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   }
 }
 
+@keyframes mv-wf-svg-flow-fwd {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mv-wf-svg-flow-rev {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 24;
+  }
+}
+
 .mv-mermaid-flow-anim svg path.flowchart-link.edge-pattern-solid {
   stroke-dasharray: 18 4 !important;
   animation: mv-mermaid-edge-flow 1.15s linear infinite;
@@ -840,8 +858,18 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   animation: mv-mermaid-edge-flow 0.95s linear infinite;
 }
 
+.mv-mermaid-flow-anim svg path.mv-wf-svg-edge-flow {
+  display: block;
+  animation: mv-wf-svg-flow-fwd 1.15s linear infinite;
+}
+
+.mv-mermaid-flow-anim svg path.mv-wf-svg-edge-flow-rev {
+  animation: mv-wf-svg-flow-rev 1.35s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .mv-mermaid-flow-anim svg path.flowchart-link {
+  .mv-mermaid-flow-anim svg path.flowchart-link,
+  .mv-mermaid-flow-anim svg path.mv-wf-svg-edge-flow {
     animation: none !important;
   }
 }

@@ -1,5 +1,8 @@
 import React from 'react'
-import type { FlowVisualShapeKey } from '../../utils/flowchartCodec'
+import {
+  getFlowShapeDefaultDimensions,
+  type FlowVisualShapeKey
+} from '../../utils/flowchartCodec'
 
 export function isSvgVectorShape(shapeKey: FlowVisualShapeKey): boolean {
   return (
@@ -16,30 +19,7 @@ export function isSvgVectorShape(shapeKey: FlowVisualShapeKey): boolean {
 }
 
 export function getShapeDefaultDimensions(shapeKey: FlowVisualShapeKey): { w: number; h: number } {
-  switch (shapeKey) {
-    case 'decision':
-      return { w: 168, h: 86 }
-    case 'circle':
-      return { w: 96, h: 96 }
-    case 'doubleCircle':
-      return { w: 104, h: 104 }
-    case 'database':
-      return { w: 160, h: 70 }
-    case 'hexagon':
-      return { w: 172, h: 58 }
-    case 'io':
-    case 'ioAlt':
-    case 'trap':
-    case 'trapAlt':
-    case 'asymmetric':
-      return { w: 172, h: 54 }
-    case 'subroutine':
-      return { w: 168, h: 52 }
-    case 'start':
-      return { w: 156, h: 48 }
-    default:
-      return { w: 164, h: 50 }
-  }
+  return getFlowShapeDefaultDimensions(shapeKey)
 }
 
 export function getShapeMinDimensions(shapeKey: FlowVisualShapeKey): { w: number; h: number } {

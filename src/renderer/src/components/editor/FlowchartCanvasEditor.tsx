@@ -294,13 +294,6 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
       <Handle id="left" type="source" position={Position.Left} className="mv-wf-handle" />
 
       <div className="relative flex flex-col items-center justify-center w-full min-w-0">
-        {data.subgraphTitle && (
-          <div className="mb-0.5 inline-flex items-center gap-1 rounded-full bg-subtle/90 px-1.5 py-0.5 text-micro font-medium text-tertiary max-w-full truncate">
-            <Layers className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} />
-            <span className="truncate">{data.subgraphTitle}</span>
-          </div>
-        )}
-
         {editing ? (
           <textarea
             ref={inputRef}
@@ -833,7 +826,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const [spacePanning, setSpacePanning] = useState(false)
   const [interacting, setInteracting] = useState(false)
   const [snapEnabled, setSnapEnabled] = useState(false)
-  const [edgeCurve, setEdgeCurve] = useState<EdgeCurveMode>('smoothstep')
+  const [edgeCurve, setEdgeCurve] = useState<EdgeCurveMode>(() => graph?.curveMode ?? 'smoothstep')
   const [flowAnimEnabled, setFlowAnimEnabled] = useState(true)
   const [edgeAnimOverrides, setEdgeAnimOverrides] = useState<Record<string, EdgeAnimOverride>>({})
   const [playingFlow, setPlayingFlow] = useState(false)
@@ -917,6 +910,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     setHistoryMeta({ canUndo: false, canRedo: false })
     setPlayingFlow(false)
     setActiveFlowNodeId(null)
+    setEdgeCurve(parsed.curveMode ?? 'smoothstep')
     setGraph(hydrateGraphPositions(parsed))
   }, [code])
 
@@ -1281,7 +1275,6 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       return
     }
     const subgraphs = graph.subgraphs ?? []
-    const sgTitleMap = new Map(subgraphs.map((s) => [s.id, s.title || s.id]))
     const sgCountMap = new Map<string, number>()
     for (const n of graph.nodes) {
       if (n.subgraphId) sgCountMap.set(n.subgraphId, (sgCountMap.get(n.subgraphId) ?? 0) + 1)
@@ -1357,7 +1350,6 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const defDim = getShapeDefaultDimensions(visualShape)
         const width = pos.w ?? defDim.w
         const height = pos.h ?? defDim.h
-        const subgraphTitle = node.subgraphId ? sgTitleMap.get(node.subgraphId) : undefined
         const selected = selectedNodeSet.has(node.id)
         const singleSelected = selected && selectedNodeSet.size === 1
         const borderStyle: FlowNodeBorderStyle = node.borderStyle ?? 'solid'
@@ -1376,7 +1368,6 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           prev.data.visualShape === visualShape &&
           prev.data.color === node.color &&
           prev.data.borderStyle === borderStyle &&
-          prev.data.subgraphTitle === subgraphTitle &&
           prev.data.direction === graph.direction &&
           prev.data.editToken === editToken &&
           prev.data.isFlowActive === isFlowActive &&
@@ -1396,7 +1387,6 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             visualShape,
             color: node.color,
             borderStyle,
-            subgraphTitle,
             direction: graph.direction,
             editToken,
             isFlowActive,
@@ -2665,7 +2655,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             size="sm"
             label="连线形态"
             value={edgeCurve}
-            onChange={setEdgeCurve}
+            onChange={(nextMode) => {
+              setEdgeCurve(nextMode)
+              commitGraph((draft) => {
+                if (nextMode === 'smoothstep') delete draft.curveMode
+                else draft.curveMode = nextMode
+              })
+            }}
             options={[
               { value: 'smoothstep', label: '折线' },
               { value: 'bezier', label: '曲线' },

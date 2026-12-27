@@ -489,7 +489,9 @@ export const MermaidLightboxModal: React.FC<MermaidLightboxModalProps> = ({
             >
               <div className="w-max min-w-full min-h-full p-8 flex items-center justify-center">
                 <div
-                  className="mermaid-block mv-mermaid-zoomed mv-mermaid-lightbox-svg"
+                  className={`mermaid-block mv-mermaid-zoomed mv-mermaid-lightbox-svg ${
+                    parsedFlow ? 'mv-mermaid-flow-anim' : ''
+                  }`}
                   style={{ width: `${displayWidth}px` }}
                   dangerouslySetInnerHTML={{ __html: scopedSvgHtml }}
                 />
