@@ -74,11 +74,26 @@ export const DEFAULT_MCP_BRIDGE_CONFIG: McpBridgeConfig = {
 }
 
 export const MCP_ORGANIZER_PROMPT = `请把我今天这次对话的核心产出整理并写入 MarkVault 笔记：
-1. 先调用 list_folders 和 search_notes 查看最合适的归档目录与是否已有相关笔记，避免重复建文档；
+1. 若我在对话中指定了目录（例如「蜜氪/易仓」「蜜氪/金蝶」），一律优先写入该目录；未指定时先调用 list_folders 和 search_notes 选择最合适的目录；
 2. 提炼结构化 Markdown（包含背景与目标、核心方案/改动清单、关键避坑点；涉及流程时使用标准 Mermaid 流程图）；
-3. 如属于专项沉淀，调用 create_note 或 append_note 归档到对应目录；如属于当日工作收尾，调用 append_daily_note(mode: "section") 写入今日日记；
+3. 属于当日工作/项目对话汇总时，优先调用 append_daily_note(folderPath: "<目标目录>", heading: "<本次主题>", contentMd: "...")，同一天多次对话会自动合并到该目录当天的同一篇总结；属于独立专题文档时，调用 create_note 或 append_note；
 4. 若有需要后续跟进的事项，顺手调用 create_reminder 记入 MarkVault 待办提醒；
 5. 完成后简明告诉我写入的笔记标题、目录和待办数量。`
+
+export function buildProjectArchiveRule(folderPath?: string): string {
+  const clean = (folderPath || '').trim()
+  if (!clean) {
+    return `## MarkVault 笔记归档约定
+- 每次整理笔记时，优先写入我在对话中指定的目录；若未指定，先调用 \`list_folders\` 和 \`search_notes\` 选择最贴合的已有目录。
+- 当日对话汇总优先调用 \`append_daily_note(folderPath: "<目标目录>", heading: "<本次主题>", contentMd: "...")\`，同一天多次对话会自动合并到该目录当天的同一篇总结中；独立专题文档使用 \`create_note\` 或 \`append_note\`。
+- 若有需要后续跟进的事项，顺手调用 \`create_reminder\` 记入 MarkVault 待办提醒。`
+  }
+  return `## MarkVault 笔记归档约定
+- 默认目标目录：\`${clean}\`（如我在对话中临时指定了其他目录，一律以我当次指定的目录为准）。
+- 当我说「整理笔记 / 总结今天」时，调用 MarkVault MCP 的 \`append_daily_note(folderPath: "${clean}", heading: "<本次主题>", contentMd: "...")\`，将本次对话的核心方案、改动清单与关键避坑点汇总写入当天总结（同一天多次对话会自动合并追加到同一篇，避免产生零散重复文件）。
+- 若属于独立专题文档（如接口设计、排查手册），先调用 \`search_notes\` 查重，再调用 \`create_note\` 或 \`append_note\` 归档到目标目录。
+- 若有需要后续跟进的事项，顺手调用 \`create_reminder\` 记入 MarkVault 待办提醒。`
+}
 
 export function normalizeMcpBridgeConfig(raw?: Partial<McpBridgeConfig> | null): McpBridgeConfig {
   const mode = raw?.permissionMode

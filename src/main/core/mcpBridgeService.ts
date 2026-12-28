@@ -184,6 +184,21 @@ function applyTagsToNote(db: VaultDatabase, noteId: string, tags: string[]): voi
   }
 }
 
+function formatLocalDateKey(nowMs = Date.now()): string {
+  const d = new Date(nowMs)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function formatLocalTimeHm(nowMs = Date.now()): string {
+  const d = new Date(nowMs)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
 function insertSectionIntoDailyMarkdown(currentMd: string, sectionMd: string): string {
   const cleanSection = sectionMd.trim()
   if (!cleanSection) return currentMd
@@ -398,15 +413,29 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'append_daily_note',
     description:
-      'Write a daily work summary section or quick memo directly into today\'s (or a specified YYYY-MM-DD) MarkVault daily note ("日常日记").',
+      'Write a daily work summary section or quick memo into today\'s (or a specified YYYY-MM-DD) daily note. Pass optional "folderPath" (e.g. "蜜氪/易仓" or "蜜氪/金蝶") to consolidate same-day project conversations into one daily note inside that specific folder; omit "folderPath" to write into MarkVault\'s default "日常日记".',
     inputSchema: {
       type: 'object',
       properties: {
         contentMd: { type: 'string', description: 'Markdown summary or memo text.' },
+        folderPath: {
+          type: 'string',
+          description:
+            'Optional target folder path (e.g. "蜜氪/易仓" or "蜜氪/金蝶"). Creates the folder if missing, finds or creates "<YYYY-MM-DD> 每日总结" inside that folder, and appends cleanly so multiple conversations on the same day merge into one note.'
+        },
+        folderId: {
+          type: 'string',
+          description: 'Optional target folder ID (alternative to folderPath).'
+        },
+        title: {
+          type: 'string',
+          description:
+            'Optional note title when creating a new folder-scoped daily note (defaults to "<YYYY-MM-DD> 每日总结").'
+        },
         mode: {
           type: 'string',
           enum: ['section', 'memo'],
-          description: '"section" (default) appends a structured Markdown section under "## 日终小结"; "memo" appends a timestamped bullet under "## 闪念记录".'
+          description: '"section" (default) appends a structured Markdown section; "memo" appends a timestamped bullet.'
         },
         heading: {
           type: 'string',
@@ -415,6 +444,11 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
         date: {
           type: 'string',
           description: 'Optional local date in YYYY-MM-DD format (defaults to today).'
+        },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional tags to attach to the daily note.'
         }
       },
       required: ['contentMd']
@@ -1332,7 +1366,138 @@ export class McpBridgeService {
         typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.date.trim())
           ? args.date.trim()
           : undefined
+      const requestedTags = Array.isArray(args.tags)
+        ? args.tags.filter((t): t is string => typeof t === 'string')
+        : []
+      const rawFolderId = typeof args.folderId === 'string' ? args.folderId.trim() : ''
+      const rawFolderPath = typeof args.folderPath === 'string' ? args.folderPath.trim() : ''
+      const heading = typeof args.heading === 'string' ? args.heading.trim() : ''
 
+      // Folder-scoped daily note mode (e.g. "蜜氪/易仓", "蜜氪/金蝶"):
+      // Consolidates same-day conversations into one daily note inside the specified folder.
+      if (rawFolderId || rawFolderPath) {
+        let targetFolder: Folder | null = null
+        if (rawFolderId) {
+          targetFolder = db.listFolders().find((f) => f.id === rawFolderId) ?? null
+          if (!targetFolder) throw new Error(`未找到指定目录 folderId：${rawFolderId}`)
+        } else {
+          targetFolder = resolveOrCreateFolderByPath(db, rawFolderPath, true)
+          if (!targetFolder) throw new Error(`无法定位或创建目录：${rawFolderPath}`)
+        }
+
+        const targetDate = dateKey || formatLocalDateKey()
+        const customTitle = typeof args.title === 'string' ? args.title.trim() : ''
+        const defaultTitle = `${targetDate} 每日总结`
+        const preferredTitle = customTitle || defaultTitle
+        const { pathById } = buildFolderPathMap(db.listFolders())
+        const resolvedFolderPath = pathById.get(targetFolder.id) || rawFolderPath || targetFolder.name
+
+        const folderNotes = db.listNotes({
+          folderId: targetFolder.id,
+          sortBy: 'updated_at',
+          sortDir: 'desc'
+        })
+        const matchedSummary =
+          folderNotes.find((n) => n.title.trim() === preferredTitle) ||
+          folderNotes.find((n) => n.title.trim() === targetDate) ||
+          folderNotes.find((n) => n.title.trim() === defaultTitle) ||
+          folderNotes.find((n) => {
+            const t = n.title.trim()
+            return (
+              t.startsWith(`${targetDate} `) ||
+              t.startsWith(`${targetDate}-`) ||
+              t.startsWith(`${targetDate}_`)
+            )
+          })
+
+        const timeLabel = formatLocalTimeHm()
+        const entryBlock =
+          mode === 'memo'
+            ? `- **${timeLabel}** ${contentMd.replace(/\r\n?/g, '\n').replace(/\n/g, '\n  ')}`
+            : heading
+              ? `${/^#{1,6}\s/.test(heading) ? heading : `## ${heading}`}\n\n${contentMd}`
+              : contentMd
+
+        if (matchedSummary) {
+          if (isNotePrivateForMcp(matchedSummary)) {
+            throw new Error(`目录「${resolvedFolderPath}」当天的总结笔记处于隐私保护状态，禁止外部 AI 写入`)
+          }
+          const existingNote = db.getNote(matchedSummary.id)
+          if (!existingNote || existingNote.isDeleted) {
+            throw new Error('目标每日总结笔记不可用')
+          }
+          if (isNotePrivateForMcp(existingNote)) {
+            throw new Error(`目录「${resolvedFolderPath}」当天的总结笔记处于隐私保护状态，禁止外部 AI 写入`)
+          }
+          const base = existingNote.contentMd.replace(/\s*$/, '')
+          const nextContent =
+            mode === 'section' && /^##\s+日终小结\s*$/m.test(base)
+              ? insertSectionIntoDailyMarkdown(base, entryBlock)
+              : base
+                ? `${base}\n\n${entryBlock}\n`
+                : `${entryBlock}\n`
+          const updated = db.updateNote(existingNote.id, { contentMd: nextContent })
+          if (requestedTags.length > 0) {
+            applyTagsToNote(db, updated.id, requestedTags)
+          }
+          const fresh = db.getNote(updated.id) ?? updated
+          this.deps.onVaultMutated({
+            changedNoteIds: [fresh.id],
+            summary: `AI 追加每日总结至「${resolvedFolderPath}」《${fresh.title}》`
+          })
+          this.recordActivity(
+            'append_daily_note',
+            `追加至《${fresh.title}》(${resolvedFolderPath})`,
+            true
+          )
+          return {
+            id: fresh.id,
+            title: fresh.title,
+            folderId: fresh.folderId,
+            folderPath: resolvedFolderPath,
+            date: targetDate,
+            mode,
+            created: false,
+            revision: fresh.revision,
+            tags: fresh.tags.map((t) => t.name)
+          }
+        }
+
+        const initialContent = `# ${preferredTitle}\n\n${entryBlock}\n`
+        const created = db.createNote({
+          folderId: targetFolder.id,
+          title: preferredTitle,
+          contentMd: initialContent,
+          noteKind: 'standard'
+        })
+        const finalTags = cfg.autoTagAiNotes ? [...requestedTags, 'AI整理'] : requestedTags
+        if (finalTags.length > 0) {
+          applyTagsToNote(db, created.id, finalTags)
+        }
+        const fresh = db.getNote(created.id) ?? created
+        this.deps.onVaultMutated({
+          changedNoteIds: [fresh.id],
+          summary: `AI 新建每日总结「${resolvedFolderPath}」《${fresh.title}》`
+        })
+        this.recordActivity(
+          'append_daily_note',
+          `新建《${fresh.title}》(${resolvedFolderPath})`,
+          true
+        )
+        return {
+          id: fresh.id,
+          title: fresh.title,
+          folderId: fresh.folderId,
+          folderPath: resolvedFolderPath,
+          date: targetDate,
+          mode,
+          created: true,
+          revision: fresh.revision,
+          tags: fresh.tags.map((t) => t.name)
+        }
+      }
+
+      // Default built-in "日常日记" daily note mode
       const existingDailyId = db.findDailyNoteId(dateKey)
       if (existingDailyId) {
         const existingDaily = db.getNote(existingDailyId)
@@ -1343,6 +1508,9 @@ export class McpBridgeService {
 
       if (mode === 'memo') {
         const res = db.appendDailyMemo(contentMd, dateKey)
+        if (requestedTags.length > 0) {
+          applyTagsToNote(db, res.note.id, requestedTags)
+        }
         this.deps.onVaultMutated({
           changedNoteIds: [res.note.id],
           summary: `AI 记录今日闪念至《${res.note.title}》`
@@ -1360,12 +1528,14 @@ export class McpBridgeService {
       if (isNotePrivateForMcp(note)) {
         throw new Error('目标日记处于加锁保护状态，禁止外部 AI 写入')
       }
-      const heading = typeof args.heading === 'string' ? args.heading.trim() : ''
       const sectionMd = heading
         ? `${/^#{1,6}\s/.test(heading) ? heading : `### ${heading}`}\n\n${contentMd}`
         : contentMd
       const nextContent = insertSectionIntoDailyMarkdown(note.contentMd, sectionMd)
       const updated = db.updateNote(note.id, { contentMd: nextContent })
+      if (requestedTags.length > 0) {
+        applyTagsToNote(db, updated.id, requestedTags)
+      }
       this.deps.onVaultMutated({
         changedNoteIds: [updated.id],
         summary: `AI 整理总结写入《${updated.title}》`

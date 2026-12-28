@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   Copy,
+  FolderOpen,
   KeyRound,
   Plug,
   RefreshCw,
@@ -12,13 +13,15 @@ import {
   Terminal
 } from 'lucide-react'
 import {
+  buildProjectArchiveRule,
   DEFAULT_MCP_BRIDGE_PORT,
   type McpBridgeClientSnippets,
   type McpBridgePermissionMode,
   type McpBridgeStatus,
   type McpClientTargetId
 } from '@shared/mcpBridge'
-import { Button, SegmentedControl, Switch, TextField } from '../ui'
+import type { Folder } from '@shared/types'
+import { Button, DropdownSelect, SegmentedControl, Switch, TextField } from '../ui'
 import { copyTextToClipboard } from '../utils/clipboardWrite'
 
 interface McpBridgeSectionProps {
@@ -56,6 +59,24 @@ function shortenPath(rawPath: string): string {
     .replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')
 }
 
+function buildSortedFolderPaths(folders: Folder[]): string[] {
+  const byId = new Map<string, Folder>()
+  for (const f of folders) byId.set(f.id, f)
+  const paths: string[] = []
+  for (const f of folders) {
+    const segs: string[] = []
+    const seen = new Set<string>()
+    let cur: Folder | undefined = f
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id)
+      segs.unshift(cur.name)
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined
+    }
+    if (segs.length > 0) paths.push(segs.join('/'))
+  }
+  return paths.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+}
+
 export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) => {
   const [status, setStatus] = useState<McpBridgeStatus | null>(null)
   const [snippets, setSnippets] = useState<McpBridgeClientSnippets | null>(null)
@@ -64,16 +85,20 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
   const [installingId, setInstallingId] = useState<McpClientTargetId | null>(null)
   const [portDraft, setPortDraft] = useState(String(DEFAULT_MCP_BRIDGE_PORT))
   const [snippetTab, setSnippetTab] = useState<SnippetTab>('json')
+  const [selectedRuleFolder, setSelectedRuleFolder] = useState('')
+  const [folderPaths, setFolderPaths] = useState<string[]>([])
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
 
   const loadAll = useCallback(async () => {
     try {
-      const [nextStatus, nextSnippets] = await Promise.all([
+      const [nextStatus, nextSnippets, folders] = await Promise.all([
         window.api.getMcpBridgeStatus(),
-        window.api.getMcpBridgeSnippets()
+        window.api.getMcpBridgeSnippets(),
+        window.api.listFolders().catch(() => [] as Folder[])
       ])
       setStatus(nextStatus)
       setSnippets(nextSnippets)
+      setFolderPaths(buildSortedFolderPaths(folders))
       setPortDraft(String(nextStatus.preferredPort || DEFAULT_MCP_BRIDGE_PORT))
     } catch (err) {
       onToast(`加载 MCP 通道状态失败：${formatIpcError(err)}`, 'error')
@@ -81,6 +106,14 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       setLoading(false)
     }
   }, [onToast])
+
+  const folderDropdownOptions = useMemo(
+    () => [
+      { value: '', label: '自由沟通指定目录（通用对话指令）' },
+      ...folderPaths.map((p) => ({ value: p, label: p }))
+    ],
+    [folderPaths]
+  )
 
   useEffect(() => {
     let active = true
@@ -237,11 +270,17 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
           hint: '仅限本机客户端使用，需携带 Authorization Bearer 密钥；刷新密钥后 HTTP 客户端需同步更新。'
         }
       case 'prompt':
-        return {
-          text: snippets.organizerPrompt,
-          label: 'AI 每日笔记整理指令',
-          hint: '可直接发给外部 AI，或放进你的 Agent 规则里，让它对话结束后自动沉淀到 MarkVault。'
-        }
+        return selectedRuleFolder
+          ? {
+              text: buildProjectArchiveRule(selectedRuleFolder),
+              label: `「${selectedRuleFolder}」项目归档规则`,
+              hint: '粘贴到项目的 AGENTS.md / CLAUDE.md 后，对话说「总结今天」默认写入该目录；临时口头指定其他目录依然随时优先生效。'
+            }
+          : {
+              text: snippets.organizerPrompt,
+              label: 'AI 每日笔记整理指令',
+              hint: '可直接发给外部 AI；如需为某个代码项目固定默认目录，在下方选一个目录即可生成项目归档规则。'
+            }
     }
   })()
 
@@ -483,6 +522,25 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
             </Button>
           </div>
           <div className="p-4 space-y-2.5">
+            {snippetTab === 'prompt' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                <span className="text-caption font-medium text-secondary">
+                  按项目目录生成规则（仍可随时口头指定其他目录）
+                </span>
+                <div className="w-[260px] max-w-full">
+                  <DropdownSelect
+                    ariaLabel="选择目标归档目录"
+                    size="sm"
+                    searchable
+                    searchPlaceholder="搜索笔记目录…"
+                    leadingIcon={<FolderOpen className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />}
+                    value={selectedRuleFolder}
+                    options={folderDropdownOptions}
+                    onChange={setSelectedRuleFolder}
+                  />
+                </div>
+              </div>
+            )}
             <div className="text-caption text-secondary flex items-center gap-1.5">
               {snippetTab === 'prompt' ? (
                 <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
