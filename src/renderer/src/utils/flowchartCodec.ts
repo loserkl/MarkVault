@@ -14,6 +14,7 @@ export type FlowNodeShape =
 export type FlowNodeColor = 'default' | 'blue' | 'green' | 'amber' | 'rose' | 'purple'
 export type FlowNodeBorderStyle = 'solid' | 'dashed' | 'thick'
 export type FlowLaneOrientation = 'vertical' | 'horizontal'
+export type FlowTextAlign = 'left' | 'center' | 'right'
 export type FlowEdgeStyle = 'solid' | 'dashed' | 'thick'
 export type FlowEdgeArrow = 'arrow' | 'open' | 'bi'
 export type FlowEdgeCurveMode = 'smoothstep' | 'bezier' | 'straight'
@@ -35,6 +36,8 @@ export interface FlowSubgraph {
   laneOrientation?: FlowLaneOrientation
   borderStyle?: FlowNodeBorderStyle
   locked?: boolean
+  /** Header text horizontal alignment (defaults to 'center'). */
+  textAlign?: FlowTextAlign
   /** Sorted normalized divider positions in (0.06, 0.94) that split this lane into multiple compartments. */
   dividers?: number[]
   /** Optional compartment titles corresponding to dividers.length + 1 sections. */
@@ -75,6 +78,8 @@ export interface FlowNode {
   shape: FlowNodeShape
   color: FlowNodeColor
   borderStyle?: FlowNodeBorderStyle
+  /** Node text horizontal alignment (defaults to 'center'). */
+  textAlign?: FlowTextAlign
   subgraphId?: string
   customStyle?: string
   className?: string
@@ -669,6 +674,21 @@ export function serializeFlowchartToMermaid(graph: FlowGraph): string {
     }
   }
 
+  const alignTokens: string[] = []
+  for (const node of graph.nodes) {
+    if (node.textAlign && node.textAlign !== 'center') {
+      alignTokens.push(`${node.id}:${node.textAlign}`)
+    }
+  }
+  for (const sg of subgraphs) {
+    if (sg.textAlign && sg.textAlign !== 'center') {
+      alignTokens.push(`${sg.id}:${sg.textAlign}`)
+    }
+  }
+  if (alignTokens.length > 0) {
+    lines.push(`  %% @mv-align ${alignTokens.join(' ')}`)
+  }
+
   if (graph.positions) {
     const posTokens: string[] = []
     const validIds = [...graph.nodes.map((n) => n.id), ...subgraphs.map((sg) => sg.id)]
@@ -1239,6 +1259,7 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
       sectionTitles?: string[]
     }
   > = {}
+  const rawTextAlign: Record<string, FlowTextAlign> = {}
   let rawCurveMode: FlowEdgeCurveMode | undefined
   const validColorSet = new Set<string>(FLOW_NODE_COLOR_META.map((c) => c.value))
   while (idx < rawLines.length) {
@@ -1338,6 +1359,15 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
           if (titles.some((t) => Boolean(t.trim()))) {
             rawLaneMeta[sgId] = { ...(rawLaneMeta[sgId] ?? {}), sectionTitles: titles }
           }
+        }
+      }
+      const alignLineMatch = /^%%\s*@mv-align\s+(.+)$/i.exec(trimmed)
+      if (alignLineMatch) {
+        for (const tok of alignLineMatch[1].trim().split(/\s+/)) {
+          const m = /^([^:\s]+):(left|center|right)$/i.exec(tok)
+          if (!m) continue
+          const val = m[2].toLowerCase() as FlowTextAlign
+          if (val !== 'center') rawTextAlign[m[1]] = val
         }
       }
       const metaLineMatch = /^%%\s*@mv-meta\s+(.+)$/i.exec(trimmed)
@@ -1554,7 +1584,16 @@ export function parseMermaidFlowchart(source: string): FlowGraph | null {
     preservedFooter.push(`style ${targetId} ${props}`)
   }
 
+  for (const node of nodes) {
+    if (rawTextAlign[node.id]) {
+      node.textAlign = rawTextAlign[node.id]
+    }
+  }
+
   for (const sg of subgraphs) {
+    if (rawTextAlign[sg.id]) {
+      sg.textAlign = rawTextAlign[sg.id]
+    }
     const meta = rawLaneMeta[sg.id]
     if (!meta) continue
     if (meta.color) sg.color = meta.color

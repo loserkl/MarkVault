@@ -179,13 +179,15 @@ export function shouldRenderFlowchartCanvasSvg(
       Boolean(
         sg.laneOrientation ||
           sg.borderStyle ||
+          (sg.textAlign && sg.textAlign !== 'center') ||
           (sg.dividers && sg.dividers.length > 0) ||
           (sg.color && sg.color !== 'default')
       )
     )
   )
+  const hasNodeTextAlign = graph.nodes.some((n) => Boolean(n.textAlign && n.textAlign !== 'center'))
   const hasCurveMeta = Boolean(graph.curveMode)
-  return hasPositions || hasSwimlaneMeta || hasCurveMeta
+  return hasPositions || hasSwimlaneMeta || hasNodeTextAlign || hasCurveMeta
 }
 
 function escapeXml(str: string): string {
@@ -557,11 +559,17 @@ function renderSwimlaneSvg(
     const badgeH = 17
     const badgeW = Math.max(20, countText.length * 7 + 12)
     const badgeX = x + w - 12 - badgeW
-    const maxTitleW = Math.max(40, w - (badgeW + 24) * 2)
+    const laneAlign = sg.textAlign ?? 'center'
+    const maxTitleW =
+      laneAlign === 'center' ? Math.max(40, w - (badgeW + 24) * 2) : Math.max(40, w - badgeW - 36)
     const displayTitle = truncateText(title, maxTitleW, 12)
+    const titleX =
+      laneAlign === 'left' ? x + 14 : laneAlign === 'right' ? badgeX - 10 : x + w / 2
+    const titleAnchor =
+      laneAlign === 'left' ? 'start' : laneAlign === 'right' ? 'end' : 'middle'
 
     parts.push(
-      `<text x="${fmt(x + w / 2)}" y="${fmt(hcy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="12" font-weight="600" text-anchor="middle" dominant-baseline="central">${escapeXml(displayTitle)}</text>`
+      `<text x="${fmt(titleX)}" y="${fmt(hcy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="12" font-weight="600" text-anchor="${titleAnchor}" dominant-baseline="central">${escapeXml(displayTitle)}</text>`
     )
     parts.push(
       `<rect x="${fmt(badgeX)}" y="${fmt(hcy - badgeH / 2)}" width="${fmt(badgeW)}" height="${fmt(badgeH)}" rx="8.5" ry="8.5" fill="${palette.badgeBg}"/>`
@@ -1089,13 +1097,21 @@ export function renderFlowchartCanvasSvg(
     const safeBox = getSafeTextBox(visualShape, rect)
     const lines = wrapTextLines(node.label || node.id, safeBox.maxW, nodeFontSize)
     const startY = safeBox.cy - ((lines.length - 1) * nodeLineH) / 2
+    const align = node.textAlign ?? 'center'
+    const textX =
+      align === 'left'
+        ? safeBox.cx - safeBox.maxW / 2
+        : align === 'right'
+          ? safeBox.cx + safeBox.maxW / 2
+          : safeBox.cx
+    const textAnchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle'
     const tspans = lines
       .map(
         (line, idx) =>
-          `<tspan x="${fmt(safeBox.cx)}" y="${fmt(startY + idx * nodeLineH)}">${escapeXml(line)}</tspan>`
+          `<tspan x="${fmt(textX)}" y="${fmt(startY + idx * nodeLineH)}">${escapeXml(line)}</tspan>`
       )
       .join('')
-    const textMarkup = `<text fill="${escapeXml(style.text)}" font-family="${escapeXml(FONT_FAMILY)}" font-size="${nodeFontSize}" font-weight="500" text-anchor="middle" dominant-baseline="central">${tspans}</text>`
+    const textMarkup = `<text fill="${escapeXml(style.text)}" font-family="${escapeXml(FONT_FAMILY)}" font-size="${nodeFontSize}" font-weight="500" text-anchor="${textAnchor}" dominant-baseline="central">${tspans}</text>`
     nodeParts.push(`<g class="mv-wf-svg-node" data-node-id="${escapeXml(node.id)}">${shapeMarkup}${textMarkup}</g>`)
   }
 

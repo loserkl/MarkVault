@@ -106,6 +106,14 @@
   user-select: none;
 }
 
+.mv-wf-node[data-align='left'] {
+  text-align: left;
+}
+
+.mv-wf-node[data-align='right'] {
+  text-align: right;
+}
+
 .mv-wf-node:hover {
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
 }
@@ -594,6 +602,24 @@
   line-height: 1.3;
 }
 
+.mv-wf-lane:not([data-orientation='horizontal'])[data-align='left'] .mv-wf-lane-header {
+  justify-content: flex-start;
+  padding-left: 28px;
+}
+
+.mv-wf-lane:not([data-orientation='horizontal'])[data-align='left'] .mv-wf-lane-title {
+  text-align: left;
+}
+
+.mv-wf-lane:not([data-orientation='horizontal'])[data-align='right'] .mv-wf-lane-header {
+  justify-content: flex-end;
+  padding-right: 40px;
+}
+
+.mv-wf-lane:not([data-orientation='horizontal'])[data-align='right'] .mv-wf-lane-title {
+  text-align: right;
+}
+
 .mv-wf-lane[data-orientation='horizontal'] .mv-wf-lane-header {
   width: 38px;
   min-width: 38px;
@@ -783,17 +809,70 @@
   opacity: 0.85;
 }
 
+.mv-wf-lane-divider-del {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 1px solid var(--mv-separator-strong);
+  background: var(--mv-bg-elevated);
+  color: var(--mv-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  box-shadow: var(--mv-shadow-xs);
+  transition: opacity 110ms var(--mv-ease-out), color 110ms var(--mv-ease-out), border-color 110ms var(--mv-ease-out);
+}
+
+.mv-wf-lane-divider.is-vertical-line .mv-wf-lane-divider-del {
+  top: 6px;
+}
+
+.mv-wf-lane-divider.is-horizontal-line .mv-wf-lane-divider-del {
+  right: 8px;
+}
+
+.mv-wf-lane-divider:hover .mv-wf-lane-divider-del {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mv-wf-lane-divider-del:hover {
+  color: var(--mv-fill-danger);
+  border-color: var(--mv-fill-danger);
+}
+
 .mv-wf-lane-section-label {
   position: absolute;
+  display: flex;
+  justify-content: center;
   font-size: 11px;
   line-height: 16px;
   font-weight: 500;
   color: var(--mv-lane-fg, var(--mv-text-secondary));
-  opacity: 0.72;
+  opacity: 0.78;
   pointer-events: none;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mv-wf-lane-section-chip {
+  pointer-events: auto;
+  cursor: text;
+  padding: 0 6px;
+  border-radius: 4px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 110ms var(--mv-ease-out), opacity 110ms var(--mv-ease-out);
+}
+
+.mv-wf-lane-section-chip:hover {
+  background: color-mix(in srgb, var(--mv-bg-elevated) 75%, transparent);
 }
 
 .mv-wf-lane[data-color='blue'] {

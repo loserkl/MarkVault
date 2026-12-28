@@ -32,11 +32,14 @@ import '@xyflow/react/dist/style.css'
 import './flowchart-canvas.css'
 import {
   Activity,
+  AlignCenter,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
   AlignHorizontalSpaceAround,
+  AlignLeft,
+  AlignRight,
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceAround,
@@ -128,6 +131,7 @@ import {
   type FlowNodePosition,
   type FlowNodeSizeMap,
   type FlowSubgraph,
+  type FlowTextAlign,
   type FlowVisualShapeKey
 } from '../../utils/flowchartCodec'
 import {
@@ -169,6 +173,7 @@ interface CopiedNodeStyle {
   visualShape: FlowVisualShapeKey
   color: FlowNodeColor
   borderStyle: FlowNodeBorderStyle
+  textAlign?: FlowTextAlign
 }
 
 interface WorkflowNodeData extends Record<string, unknown> {
@@ -176,6 +181,7 @@ interface WorkflowNodeData extends Record<string, unknown> {
   visualShape: FlowVisualShapeKey
   color: FlowNodeColor
   borderStyle: FlowNodeBorderStyle
+  textAlign: FlowTextAlign
   subgraphTitle?: string
   direction: FlowDirection
   editToken: number
@@ -189,6 +195,7 @@ interface SwimlaneNodeData extends Record<string, unknown> {
   color: FlowNodeColor
   laneOrientation: FlowLaneOrientation
   borderStyle: FlowNodeBorderStyle
+  textAlign: FlowTextAlign
   locked: boolean
   dropTarget: boolean
   dividers: number[]
@@ -220,6 +227,8 @@ interface CanvasActions {
   renameSubgraph: (sgId: string, nextTitle: string) => void
   resizeSubgraph: (sgId: string, x: number, y: number, w: number, h: number) => void
   updateSubgraphDividers: (sgId: string, dividers: number[]) => void
+  removeSubgraphDivider: (sgId: string, dividerIdx: number) => void
+  renameSubgraphSection: (sgId: string, sectionIdx: number, title: string) => void
   addNodeInSwimlane: (sgId: string, clientX: number, clientY: number) => void
 }
 
@@ -298,6 +307,12 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
   ]
 
   const singleSelected = Boolean(selected && data.singleSelected)
+  const alignClass =
+    data.textAlign === 'left'
+      ? 'text-left'
+      : data.textAlign === 'right'
+        ? 'text-right'
+        : 'text-center'
 
   return (
     <div
@@ -308,6 +323,7 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
       data-vector={vector ? 'true' : undefined}
       data-color={data.color}
       data-border={data.borderStyle !== 'solid' ? data.borderStyle : undefined}
+      data-align={data.textAlign !== 'center' ? data.textAlign : undefined}
       onDoubleClick={(e) => {
         e.stopPropagation()
         setEditing(true)
@@ -355,10 +371,10 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
                 setEditing(false)
               }
             }}
-            className="nodrag nopan w-full min-w-[76px] resize-none rounded-sm bg-window/90 px-1.5 py-0.5 text-footnote text-center leading-snug text-primary outline-none ring-1 ring-accent select-text"
+            className={`nodrag nopan w-full min-w-[76px] resize-none rounded-sm bg-window/90 px-1.5 py-0.5 text-footnote ${alignClass} leading-snug text-primary outline-none ring-1 ring-accent select-text`}
           />
         ) : (
-          <div className="text-footnote font-medium leading-snug text-center break-words whitespace-pre-wrap max-w-full">
+          <div className={`text-footnote font-medium leading-snug ${alignClass} break-words whitespace-pre-wrap w-full max-w-full`}>
             {data.label || id}
           </div>
         )}
@@ -395,8 +411,11 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
   const actionsRef = useContext(CanvasActionsContext)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(data.title)
+  const [editingSectionIdx, setEditingSectionIdx] = useState<number | null>(null)
+  const [sectionDraft, setSectionDraft] = useState('')
   const [draggingDivider, setDraggingDivider] = useState<{ idx: number; ratio: number } | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const sectionInputRef = useRef<HTMLInputElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const lastEditTokenRef = useRef(data.editToken)
 
@@ -475,6 +494,13 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
     window.addEventListener('pointercancel', onUp)
   }
 
+  const commitSection = () => {
+    const idx = editingSectionIdx
+    setEditingSectionIdx(null)
+    if (idx === null) return
+    actionsRef?.current.renameSubgraphSection(data.sgId, idx, sectionDraft.trim())
+  }
+
   const sectionStops = effectiveDividers.length > 0 ? [0, ...effectiveDividers, 1] : []
 
   return (
@@ -485,6 +511,7 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
       data-orientation={data.laneOrientation}
       data-color={data.color}
       data-border={data.borderStyle !== 'solid' ? data.borderStyle : undefined}
+      data-align={data.textAlign !== 'center' ? data.textAlign : undefined}
     >
       <NodeResizer
         isVisible={Boolean(selected && !editing && !data.locked)}
@@ -564,7 +591,10 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
         ref={bodyRef}
         className={`mv-wf-lane-body ${data.locked ? '' : 'mv-wf-lane-drag'}`}
         onDoubleClick={(e) => {
-          if ((e.target as HTMLElement | null)?.closest('.mv-wf-lane-divider')) return
+          const targetEl = e.target as HTMLElement | null
+          if (targetEl?.closest('.mv-wf-lane-divider') || targetEl?.closest('.mv-wf-lane-section-chip')) {
+            return
+          }
           e.stopPropagation()
           actionsRef?.current.addNodeInSwimlane(data.sgId, e.clientX, e.clientY)
         }}
@@ -572,32 +602,50 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
         {sectionStops.length > 1 &&
           sectionStops.slice(0, -1).map((start, idx) => {
             const label = (data.sectionTitles[idx] ?? '').trim()
-            if (!label) return null
+            const isEditingSec = editingSectionIdx === idx
+            if (!label && !isEditingSec) return null
             const end = sectionStops[idx + 1]
-            return isHoriz ? (
-              <span
-                key={`sec-${idx}`}
-                className="mv-wf-lane-section-label text-center px-2"
-                style={{
-                  left: `${start * 100}%`,
-                  width: `${(end - start) * 100}%`,
-                  top: 6
-                }}
-              >
-                {label}
-              </span>
-            ) : (
-              <span
-                key={`sec-${idx}`}
-                className="mv-wf-lane-section-label text-center px-3"
-                style={{
-                  top: `calc(${start * 100}% + 6px)`,
-                  left: 0,
-                  right: 0
-                }}
-              >
-                {label}
-              </span>
+            const style: React.CSSProperties = isHoriz
+              ? { left: `${start * 100}%`, width: `${(end - start) * 100}%`, top: 6 }
+              : { top: `calc(${start * 100}% + 6px)`, left: 0, right: 0 }
+            return (
+              <div key={`sec-${idx}`} className="mv-wf-lane-section-label px-2" style={style}>
+                {isEditingSec ? (
+                  <input
+                    ref={sectionInputRef}
+                    autoFocus
+                    value={sectionDraft}
+                    onChange={(e) => setSectionDraft(e.target.value)}
+                    onBlur={commitSection}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation()
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        commitSection()
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        setEditingSectionIdx(null)
+                      }
+                    }}
+                    className="nodrag nopan pointer-events-auto w-28 rounded-sm bg-window/95 px-1.5 py-0.5 text-micro font-medium text-center text-primary outline-none ring-1 ring-accent select-text"
+                  />
+                ) : (
+                  <span
+                    className="mv-wf-lane-section-chip nodrag nopan"
+                    title="双击直接修改分段标题"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      setSectionDraft(label)
+                      setEditingSectionIdx(idx)
+                      requestAnimationFrame(() => sectionInputRef.current?.select())
+                    }}
+                  >
+                    {label}
+                  </span>
+                )}
+              </div>
             )
           })}
         {effectiveDividers.map((ratio, idx) => (
@@ -614,6 +662,21 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
           >
             <span className="mv-wf-lane-divider-stroke" />
             {!data.locked && <span className="mv-wf-lane-divider-grip" />}
+            {!data.locked && (
+              <button
+                type="button"
+                aria-label="删除此分割线"
+                title="删除此分割线"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  actionsRef?.current.removeSubgraphDivider(data.sgId, idx)
+                }}
+                className="mv-wf-lane-divider-del nodrag nopan"
+              >
+                <X className="w-2.5 h-2.5" strokeWidth={2} />
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -1024,6 +1087,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null)
   const canvasStageRef = useRef<HTMLDivElement | null>(null)
   const lastEmittedCodeRef = useRef<string | null>(null)
+  const recentEmittedCodesRef = useRef<Set<string>>(new Set())
   const emitTimerRef = useRef<number | null>(null)
   const pendingEmitGraphRef = useRef<FlowGraph | null>(null)
   const lastTextBurstAtRef = useRef(0)
@@ -1068,6 +1132,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   const alignGuideVRef = useRef<HTMLDivElement | null>(null)
   const alignGuideHRef = useRef<HTMLDivElement | null>(null)
   const magneticSnapRef = useRef<{ nodeId: string; x?: number; y?: number } | null>(null)
+  const altCloneSourceRef = useRef<{ nodeId: string; origPos: FlowNodePosition } | null>(null)
 
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('pan')
   const [spacePanning, setSpacePanning] = useState(false)
@@ -1137,6 +1202,13 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       const serialized = serializeFlowchartToMermaid(target)
       if (serialized === lastEmittedCodeRef.current) return
       lastEmittedCodeRef.current = serialized
+      const recent = recentEmittedCodesRef.current
+      recent.delete(serialized)
+      recent.add(serialized)
+      if (recent.size > 16) {
+        const oldest = recent.values().next().value
+        if (oldest !== undefined) recent.delete(oldest)
+      }
       onChange(serialized)
     },
     [onChange]
@@ -1170,11 +1242,15 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     }
   }, [flushEmit, flushRef])
 
-  // Sync only when parent passes a genuinely external code change
+  // Sync only when parent passes a genuinely external code change (ignore stale echoes of our own rapid emits)
   useEffect(() => {
-    if (lastEmittedCodeRef.current !== null && code === lastEmittedCodeRef.current) {
+    if (
+      (lastEmittedCodeRef.current !== null && code === lastEmittedCodeRef.current) ||
+      recentEmittedCodesRef.current.has(code)
+    ) {
       return
     }
+    recentEmittedCodesRef.current.clear()
     if (emitTimerRef.current !== null) {
       window.clearTimeout(emitTimerRef.current)
       emitTimerRef.current = null
@@ -1422,6 +1498,63 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         },
         { textBurst: true, debounceEmit: true }
       )
+    },
+    [commitGraph]
+  )
+
+  const handleRemoveSwimlaneDivider = useCallback(
+    (sgId: string, dividerIdx: number) => {
+      commitGraph((draft) => {
+        const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+        if (!target || !target.dividers || dividerIdx < 0 || dividerIdx >= target.dividers.length) return
+        const nextDivs = target.dividers.filter((_, i) => i !== dividerIdx)
+        if (nextDivs.length === 0) {
+          delete target.dividers
+          delete target.sectionTitles
+        } else {
+          target.dividers = nextDivs
+          if (target.sectionTitles) {
+            const nextTitles = [...target.sectionTitles]
+            // Drop the trailing section title of the merged pair cleanly
+            nextTitles.splice(dividerIdx + 1, 1)
+            const trimmed = Array.from({ length: nextDivs.length + 1 }, (_, i) => nextTitles[i] ?? '')
+            if (trimmed.some((t) => Boolean(t.trim()))) target.sectionTitles = trimmed
+            else delete target.sectionTitles
+          }
+        }
+      })
+    },
+    [commitGraph]
+  )
+
+  const handleInsertSwimlaneDividerAt = useCallback(
+    (sgId: string, flowPos: FlowNodePosition) => {
+      commitGraph((draft) => {
+        const target = (draft.subgraphs ?? []).find((s) => s.id === sgId)
+        if (!target) return
+        const positions = draft.positions ?? {}
+        const rect =
+          positions[sgId] && positions[sgId].w && positions[sgId].h
+            ? positions[sgId]
+            : computeSubgraphEnclosingBounds(target, draft.nodes, positions)
+        const isHoriz = target.laneOrientation === 'horizontal'
+        const headerSpan = isHoriz ? 38 : 34
+        const bodyOrigin = isHoriz ? rect.x + headerSpan : rect.y + headerSpan
+        const bodySpan = Math.max(1, (isHoriz ? rect.w ?? 560 : rect.h ?? 360) - headerSpan)
+        const rawRatio = ((isHoriz ? flowPos.x : flowPos.y) - bodyOrigin) / bodySpan
+        const clampedRatio = Math.max(0.08, Math.min(0.92, Math.round(rawRatio * 1000) / 1000))
+        const existing = normalizeLaneDividers(target.dividers)
+        if (existing.length >= 7) return
+        const merged = normalizeLaneDividers([...existing, clampedRatio])
+        if (merged.length <= existing.length) return
+        target.dividers = merged
+        if (target.sectionTitles && target.sectionTitles.length > 0) {
+          const insertedIdx = merged.findIndex((v) => Math.abs(v - clampedRatio) < 0.002)
+          const nextTitles = [...target.sectionTitles]
+          if (insertedIdx >= 0) nextTitles.splice(insertedIdx + 1, 0, '')
+          target.sectionTitles = Array.from({ length: merged.length + 1 }, (_, i) => nextTitles[i] ?? '')
+        }
+      })
     },
     [commitGraph]
   )
@@ -1682,6 +1815,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     renameSubgraph: handleRenameSubgraph,
     resizeSubgraph: handleResizeSubgraph,
     updateSubgraphDividers: handleUpdateSwimlaneDividers,
+    removeSubgraphDivider: handleRemoveSwimlaneDivider,
+    renameSubgraphSection: handleUpdateSwimlaneSectionTitle,
     addNodeInSwimlane: () => undefined
   })
   actionsRef.current = {
@@ -1692,6 +1827,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     renameSubgraph: handleRenameSubgraph,
     resizeSubgraph: handleResizeSubgraph,
     updateSubgraphDividers: handleUpdateSwimlaneDividers,
+    removeSubgraphDivider: handleRemoveSwimlaneDivider,
+    renameSubgraphSection: handleUpdateSwimlaneSectionTitle,
     addNodeInSwimlane: (sgId: string, clientX: number, clientY: number) => {
       const dim = getShapeDefaultDimensions('process')
       const pos = rf.screenToFlowPosition({ x: clientX, y: clientY })
@@ -1775,6 +1912,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const color: FlowNodeColor = sg.color ?? 'default'
         const laneOrientation: FlowLaneOrientation = sg.laneOrientation ?? 'vertical'
         const borderStyle: FlowNodeBorderStyle = sg.borderStyle ?? 'solid'
+        const textAlign: FlowTextAlign = sg.textAlign ?? 'center'
         const locked = Boolean(sg.locked)
         const dropTarget = dropTargetLaneId === sg.id
         const dividers = normalizeLaneDividers(sg.dividers)
@@ -1807,6 +1945,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           prev.data.color === color &&
           prev.data.laneOrientation === laneOrientation &&
           prev.data.borderStyle === borderStyle &&
+          prev.data.textAlign === textAlign &&
           prev.data.locked === locked &&
           prev.data.dropTarget === dropTarget &&
           sameDividers &&
@@ -1832,6 +1971,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             color,
             laneOrientation,
             borderStyle,
+            textAlign,
             locked,
             dropTarget,
             dividers,
@@ -1851,6 +1991,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         const selected = selectedNodeSet.has(node.id)
         const singleSelected = selected && selectedNodeSet.size === 1
         const borderStyle: FlowNodeBorderStyle = node.borderStyle ?? 'solid'
+        const textAlign: FlowTextAlign = node.textAlign ?? 'center'
         const isFlowActive = activeFlowNodeId === node.id
         const editToken = editTarget?.kind === 'node' && editTarget.id === node.id ? editTarget.token : 0
         const prev = prevMap.get(node.id) as WorkflowRFNode | undefined
@@ -1866,6 +2007,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           prev.data.visualShape === visualShape &&
           prev.data.color === node.color &&
           prev.data.borderStyle === borderStyle &&
+          prev.data.textAlign === textAlign &&
           prev.data.direction === graph.direction &&
           prev.data.editToken === editToken &&
           prev.data.isFlowActive === isFlowActive &&
@@ -1885,6 +2027,7 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
             visualShape,
             color: node.color,
             borderStyle,
+            textAlign,
             direction: graph.direction,
             editToken,
             isFlowActive,
@@ -2049,13 +2192,24 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
   )
 
   const handleNodeDragStart: OnNodeDrag<CanvasRFNode> = useCallback(
-    (_event, node) => {
+    (event, node) => {
       setCanvasInteracting(true)
       const current = graphRef.current
       if (!current || !isLaneRfId(node.id)) {
         laneDragRef.current = null
+        // Alt/Option + drag a workflow node leaves a clone at its original position on drop
+        if (current && !isLaneRfId(node.id) && (event as MouseEvent | PointerEvent)?.altKey) {
+          const orig = current.positions?.[node.id]
+          altCloneSourceRef.current = {
+            nodeId: node.id,
+            origPos: orig ? { ...orig } : { x: Math.round(node.position.x), y: Math.round(node.position.y) }
+          }
+        } else {
+          altCloneSourceRef.current = null
+        }
         return
       }
+      altCloneSourceRef.current = null
       const sgId = fromLaneRfId(node.id)
       // Recursively collect descendant subgraphs so nested swimlanes move together with their parent container
       const descendantSgIds = new Set<string>([sgId])
@@ -2234,7 +2388,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
       }
       const current = graphRef.current
       const laneDrag = laneDragRef.current
+      const altClone = altCloneSourceRef.current
       laneDragRef.current = null
+      altCloneSourceRef.current = null
       if (!current) return
 
       if (laneDrag && laneDrag.laneRfId === draggedNode.id) {
@@ -2308,6 +2464,22 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
         (draft) => {
           const nextPositions = { ...(draft.positions ?? {}) }
           const movedIds = new Set<string>()
+          // If user held Alt/Option while dragging a single node, leave a clone at the starting spot
+          if (
+            altClone &&
+            wfDragged.length === 1 &&
+            wfDragged[0].id === altClone.nodeId
+          ) {
+            const { nx, ny } = resolveDroppedPos(wfDragged[0])
+            if (Math.hypot(nx - altClone.origPos.x, ny - altClone.origPos.y) >= 8) {
+              const srcNode = draft.nodes.find((item) => item.id === altClone.nodeId)
+              if (srcNode) {
+                const cloneId = nextFlowNodeId(draft.nodes)
+                draft.nodes.push({ ...srcNode, id: cloneId })
+                nextPositions[cloneId] = { ...altClone.origPos }
+              }
+            }
+          }
           for (const n of wfDragged) {
             const prev = nextPositions[n.id]
             const { nx, ny } = resolveDroppedPos(n)
@@ -2807,7 +2979,8 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
     setCopiedStyle({
       visualShape: getFlowVisualShapeKey(node),
       color: node.color,
-      borderStyle: node.borderStyle ?? 'solid'
+      borderStyle: node.borderStyle ?? 'solid',
+      ...(node.textAlign ? { textAlign: node.textAlign } : {})
     })
   }, [])
 
@@ -2822,12 +2995,51 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
           n.color = copiedStyle.color
           if (copiedStyle.borderStyle === 'solid') delete n.borderStyle
           else n.borderStyle = copiedStyle.borderStyle
+          if (copiedStyle.textAlign && copiedStyle.textAlign !== 'center') {
+            n.textAlign = copiedStyle.textAlign
+          } else {
+            delete n.textAlign
+          }
           delete n.customStyle
         }
       })
     },
     [commitGraph, copiedStyle]
   )
+
+  const handleWrapSelectionInSwimlane = useCallback(() => {
+    const ids = selectedNodeIdsRef.current
+    if (ids.length < 2) return
+    const idSet = new Set(ids)
+    const palette: FlowNodeColor[] = ['blue', 'purple', 'green', 'amber', 'rose']
+    let createdSgId = ''
+    commitGraph((draft) => {
+      const list = draft.subgraphs ?? []
+      createdSgId = nextFlowSubgraphId(list, draft.nodes)
+      const orient: FlowLaneOrientation =
+        draft.direction === 'LR' || draft.direction === 'RL' ? 'horizontal' : 'vertical'
+      const usedColors = new Set(list.map((s) => s.color))
+      const color = palette.find((c) => !usedColors.has(c)) ?? palette[list.length % palette.length]
+      const newSg: FlowSubgraph = {
+        id: createdSgId,
+        title: `泳道 ${list.length + 1}`,
+        color,
+        laneOrientation: orient
+      }
+      list.push(newSg)
+      draft.subgraphs = list
+      for (const n of draft.nodes) {
+        if (idSet.has(n.id)) n.subgraphId = createdSgId
+      }
+      const positions = { ...(draft.positions ?? {}) }
+      positions[createdSgId] = computeSubgraphEnclosingBounds(newSg, draft.nodes, positions)
+      draft.positions = positions
+    })
+    if (createdSgId) {
+      applySelection([], [], createdSgId)
+      requestAnimationFrame(() => triggerInlineEdit('lane', createdSgId))
+    }
+  }, [applySelection, commitGraph, triggerInlineEdit])
 
   const handleMatchSelectedSize = useCallback(() => {
     const ids = selectedNodeIdsRef.current
@@ -4411,6 +4623,9 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                 <IconButton size="xs" label="按顺序一键串联选中节点" onClick={handleChainConnectSelected}>
                   <Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
+                <IconButton size="xs" label="将选中节点框入新泳道" onClick={handleWrapSelectionInSwimlane}>
+                  <FolderPlus className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                </IconButton>
                 {copiedStyle && (
                   <IconButton
                     size="xs"
@@ -4570,6 +4785,93 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                     label="删除泳道（保留内部节点）"
                     onClick={() => handleDeleteSubgraph(selectedLane.id, false)}
                   >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+              )
+            })()}
+
+            {/* Selected Single-Edge Floating Quick Action Pill */}
+            {selectedEdge && !selectedNode && !selectedLane && !multiSelected && (() => {
+              const curStyle = getFlowEdgeStyle(selectedEdge)
+              const curArrow = selectedEdge.arrow ?? 'arrow'
+              return (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2 py-1 rounded-xl border border-separator-strong bg-elevated/95 shadow-popover backdrop-blur-sm">
+                  <IconButton
+                    size="xs"
+                    label="编辑连线文字"
+                    onClick={() => triggerInlineEdit('edge', selectedEdge.id)}
+                  >
+                    <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="在线上插入步骤节点"
+                    onClick={() => handleInsertNodeOnEdge(selectedEdge.id)}
+                  >
+                    <PlusCircle className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="反转连线方向"
+                    onClick={() => {
+                      edgeHandlesRef.current.delete(selectedEdge.id)
+                      commitGraph((draft) => {
+                        const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
+                        if (!target) return
+                        const tmp = target.from
+                        target.from = target.to
+                        target.to = tmp
+                      })
+                    }}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                  <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                  {(['solid', 'dashed', 'thick'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      data-composite-row="true"
+                      onClick={() =>
+                        commitGraph((draft) => {
+                          const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
+                          if (!target) return
+                          target.style = st
+                          target.dashed = st === 'dashed'
+                        })
+                      }
+                      className={`h-6 px-1.5 rounded-md text-micro font-medium cursor-pointer transition-colors ${
+                        curStyle === st
+                          ? 'bg-accent-soft text-accent'
+                          : 'text-secondary hover:text-primary hover:bg-subtle'
+                      }`}
+                    >
+                      {st === 'solid' ? '实线' : st === 'dashed' ? '虚线' : '粗线'}
+                    </button>
+                  ))}
+                  <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                  <button
+                    type="button"
+                    data-composite-row="true"
+                    title="切换单向 / 双向箭头"
+                    onClick={() =>
+                      commitGraph((draft) => {
+                        const target = draft.edges.find((ed) => ed.id === selectedEdge.id)
+                        if (!target) return
+                        target.arrow = curArrow === 'bi' ? 'arrow' : 'bi'
+                      })
+                    }
+                    className={`h-6 px-1.5 rounded-md text-micro font-medium cursor-pointer transition-colors ${
+                      curArrow === 'bi'
+                        ? 'bg-accent-soft text-accent'
+                        : 'text-secondary hover:text-primary hover:bg-subtle'
+                    }`}
+                  >
+                    双向
+                  </button>
+                  <span className="h-4 w-px bg-separator" aria-hidden="true" />
+                  <IconButton size="xs" danger label="删除连线 (Del)" onClick={handleDeleteSelection}>
                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
                 </div>
@@ -5037,17 +5339,31 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                       role="menuitem"
                       onClick={() => {
                         const sgId = contextLane.id
+                        const pos = contextMenu.flowPos
+                        setContextMenu(null)
+                        handleInsertSwimlaneDividerAt(sgId, pos)
+                      }}
+                      className="h-7 px-2 rounded-md text-caption text-accent font-medium hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Columns3 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      <span>在此处插入分割线</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const sgId = contextLane.id
                         const curCount = (contextLane.dividers?.length ?? 0) + 1
                         setContextMenu(null)
                         handleSetSwimlaneSectionCount(sgId, Math.min(8, curCount + 1))
                       }}
                       className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
                     >
-                      <Columns3 className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      <Columns3 className="w-3.5 h-3.5 text-secondary" strokeWidth={1.75} />
                       <span>
                         {(contextLane.dividers?.length ?? 0) === 0
-                          ? '添加分割线（切为 2 份）'
-                          : `增加分割线（切为 ${Math.min(8, (contextLane.dividers?.length ?? 0) + 2)} 份）`}
+                          ? '均分切割为 2 份'
+                          : `均分切割为 ${Math.min(8, (contextLane.dividers?.length ?? 0) + 2)} 份`}
                       </span>
                     </button>
                     {(contextLane.dividers?.length ?? 0) > 0 && (
@@ -5341,6 +5657,30 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                       ]}
                     />
                   </div>
+
+                  {selectedLane.laneOrientation !== 'horizontal' && (
+                    <div className="space-y-1.5">
+                      <div className="text-caption font-medium text-secondary">标题对齐</div>
+                      <SegmentedControl<FlowTextAlign>
+                        size="sm"
+                        label="泳道标题对齐"
+                        value={selectedLane.textAlign ?? 'center'}
+                        onChange={(nextAlign) =>
+                          commitGraph((draft) => {
+                            const target = (draft.subgraphs ?? []).find((s) => s.id === selectedLane.id)
+                            if (!target) return
+                            if (nextAlign === 'center') delete target.textAlign
+                            else target.textAlign = nextAlign
+                          })
+                        }
+                        options={[
+                          { value: 'left', label: '左', icon: <AlignLeft className="w-3 h-3" strokeWidth={1.75} /> },
+                          { value: 'center', label: '居中', icon: <AlignCenter className="w-3 h-3" strokeWidth={1.75} /> },
+                          { value: 'right', label: '右', icon: <AlignRight className="w-3 h-3" strokeWidth={1.75} /> }
+                        ]}
+                      />
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
                     <div className="text-caption font-medium text-secondary">边框样式</div>
@@ -5651,6 +5991,29 @@ const FlowchartCanvasInner: React.FC<FlowchartCanvasEditorProps> = ({
                         </button>
                       ))}
                     </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-caption font-medium text-secondary">文字对齐</div>
+                    <SegmentedControl<FlowTextAlign>
+                      size="sm"
+                      label="节点文字对齐"
+                      value={selectedNode.textAlign ?? 'center'}
+                      onChange={(nextAlign) =>
+                        commitGraph((draft) => {
+                          const target = draft.nodes.find((n) => n.id === selectedNode.id)
+                          if (target) {
+                            if (nextAlign === 'center') delete target.textAlign
+                            else target.textAlign = nextAlign
+                          }
+                        })
+                      }
+                      options={[
+                        { value: 'left', label: '左', icon: <AlignLeft className="w-3 h-3" strokeWidth={1.75} /> },
+                        { value: 'center', label: '居中', icon: <AlignCenter className="w-3 h-3" strokeWidth={1.75} /> },
+                        { value: 'right', label: '右', icon: <AlignRight className="w-3 h-3" strokeWidth={1.75} /> }
+                      ]}
+                    />
                   </div>
 
                   <div className="space-y-1.5">
