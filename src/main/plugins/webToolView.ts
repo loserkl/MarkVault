@@ -18,7 +18,11 @@ import {
   resolveWebToolAddressInput,
   stepWebToolZoom
 } from '../../shared/webToolEnhancements'
-import { compileWebToolFindPlan, normalizeSelectionForFind } from '../../shared/webToolFind'
+import {
+  compileWebToolFindPlan,
+  normalizeSelectionForFind,
+  WEB_TOOL_FIND_MAX_LIST_ITEMS
+} from '../../shared/webToolFind'
 import type {
   WebToolContextAction,
   WebToolCredentialPrompt,
@@ -52,6 +56,14 @@ import {
   buildReadSelectionForFindScript,
   WEB_TOOL_FIND_HIGHLIGHT_CSS
 } from './webToolFindScripts'
+import {
+  buildClearVirtualEditorFindScript,
+  buildConsumeFindKeyOutcomeScript,
+  buildExecuteVirtualEditorFindScript,
+  buildInstallFindKeyDelegationHookScript,
+  buildJumpVirtualEditorFindScript,
+  type VirtualEditorFindResult
+} from './webToolVirtualEditorFind'
 
 export interface WebToolCredentialBridge {
   findAutoFill(pluginId: string, origin: string): { username: string; password: string } | null
@@ -160,6 +172,12 @@ export class WebToolView {
     timer: ReturnType<typeof setTimeout>
   } | null = null
   private findPageNotifyTimer: ReturnType<typeof setTimeout> | null = null
+  private findKeyFallbackTimer: ReturnType<typeof setTimeout> | null = null
+  private findDomTotal = 0
+  private findVeTotal = 0
+  private findDomTermIndices: number[] = []
+  private findVeTermIndices: number[] = []
+  private findUnifiedActiveIndex = -1
 
   constructor(
     private readonly owner: BrowserWindow,
@@ -284,6 +302,7 @@ export class WebToolView {
         if (this.findQueryActive) {
           this.scheduleFindPageChangedNotify(220)
         }
+        this.installFindKeyDelegationHook()
       }
     })
     contents.on('page-title-updated', (_event, title) => {
@@ -318,6 +337,7 @@ export class WebToolView {
       if (this.findQueryActive) {
         this.scheduleFindPageChangedNotify(180)
       }
+      this.installFindKeyDelegationHook()
     })
     contents.on('did-finish-load', () => {
       this.applyZoomFactor()
@@ -340,6 +360,10 @@ export class WebToolView {
       if (this.findQueryActive) {
         this.scheduleFindPageChangedNotify(200)
       }
+      this.installFindKeyDelegationHook()
+    })
+    contents.on('did-frame-finish-load', () => {
+      this.installFindKeyDelegationHook()
     })
     contents.on('context-menu', (_event, params) => {
       this.showContextMenu(params)
@@ -361,8 +385,10 @@ export class WebToolView {
       const isMac = process.platform === 'darwin'
       const mod = isMac ? input.meta && !input.control : input.control && !input.meta
       if (mod && !input.alt && !input.shift && input.code === 'KeyF') {
-        event.preventDefault()
-        void this.triggerFindOpenFromPage()
+        // Browser-native Cmd/Ctrl+F delegation: do NOT preventDefault before the page sees KeyF,
+        // so in-page editors (Nacos Monaco, CodeMirror, Ace, Notion, Feishu) keep their native Ctrl+F.
+        // If the page does not consume KeyF, fall back cleanly to MarkVault's enhanced Find bar.
+        this.scheduleFindKeyFallback()
         return
       }
       if (mod && !input.alt) {
@@ -1502,6 +1528,48 @@ export class WebToolView {
     }
   }
 
+  private installFindKeyDelegationHook(): void {
+    if (!this.hasLiveWebContents()) return
+    void this.webContents!
+      .executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
+        { code: buildInstallFindKeyDelegationHookScript() }
+      ])
+      .catch(() => undefined)
+  }
+
+  private scheduleFindKeyFallback(): void {
+    if (this.findKeyFallbackTimer) {
+      clearTimeout(this.findKeyFallbackTimer)
+      this.findKeyFallbackTimer = null
+    }
+    this.findKeyFallbackTimer = setTimeout(() => {
+      this.findKeyFallbackTimer = null
+      if (this.destroyed || this.owner.isDestroyed() || !this.hasLiveWebContents()) return
+      void this.webContents!
+        .executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
+          { code: buildConsumeFindKeyOutcomeScript(320) }
+        ])
+        .then((res) => {
+          if (this.destroyed || this.owner.isDestroyed()) return
+          const outcome = res as {
+            seen?: boolean
+            prevented?: boolean
+            widgetOpened?: boolean
+          } | null
+          if (outcome?.seen && (outcome.prevented || outcome.widgetOpened)) {
+            // The webpage itself handled Cmd/Ctrl+F (e.g. Nacos Monaco Editor Find widget).
+            return
+          }
+          void this.triggerFindOpenFromPage()
+        })
+        .catch(() => {
+          if (!this.destroyed && !this.owner.isDestroyed()) {
+            void this.triggerFindOpenFromPage()
+          }
+        })
+    }, 38)
+  }
+
   private async triggerFindOpenFromPage(): Promise<void> {
     if (this.destroyed || this.owner.isDestroyed()) return
     const initialQuery = await this.readSelectionForFind()
@@ -1590,7 +1658,36 @@ export class WebToolView {
     }
 
     const isSilent = Boolean(internal?.silent || options?.silent)
-    let domResult: (WebToolFindResult & { hasNativeFallbackSurface?: boolean }) | null = null
+    const prevUnifiedActive = this.findUnifiedActiveIndex
+
+    // Phase 1: Scan full in-memory text models of virtualized code editors (Monaco / CodeMirror / Ace)
+    // in Main World before the DOM scan so off-screen virtualized lines are indexed without duplicates.
+    let veResult: VirtualEditorFindResult | null = null
+    try {
+      const veScript = buildExecuteVirtualEditorFindScript({
+        query: rawQuery,
+        patterns: plan.patterns
+      })
+      const rawVe = (await wc.executeJavaScript(veScript, false)) as VirtualEditorFindResult | null
+      if (rawVe && typeof rawVe.total === 'number') {
+        veResult = rawVe
+      }
+    } catch {
+      veResult = null
+    }
+    if (this.destroyed || gen !== this.findGeneration) {
+      return {
+        query: rawQuery,
+        total: 0,
+        activeIndex: -1,
+        engine: 'dom',
+        termStats: [],
+        items: []
+      }
+    }
+
+    // Phase 2: Scan regular visible DOM & form controls in Isolated World (skips ve-indexed editors).
+    let domResult: (WebToolFindResult & { hasNativeFallbackSurface?: boolean; termIndices?: number[] }) | null = null
     try {
       const script = buildExecuteFindScript({
         query: rawQuery,
@@ -1601,7 +1698,7 @@ export class WebToolView {
       })
       domResult = (await wc.executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
         { code: script }
-      ])) as (WebToolFindResult & { hasNativeFallbackSurface?: boolean }) | null
+      ])) as (WebToolFindResult & { hasNativeFallbackSurface?: boolean; termIndices?: number[] }) | null
     } catch {
       domResult = null
     }
@@ -1616,28 +1713,90 @@ export class WebToolView {
       }
     }
 
-    const cleanDomResult: WebToolFindResult | null = domResult
-      ? {
-          query: domResult.query,
-          total: domResult.total,
-          activeIndex: domResult.activeIndex,
-          engine: domResult.engine,
-          truncated: domResult.truncated,
-          error: domResult.error,
-          termStats: domResult.termStats,
-          items: domResult.items
+    const domTotal = domResult?.total ?? 0
+    const veTotal = veResult?.total ?? 0
+    const combinedTotal = domTotal + veTotal
+    const mergedTermStats = plan.patterns.map((p, idx) => ({
+      term: p.term,
+      termIndex: p.termIndex,
+      count:
+        (domResult?.termStats?.[idx]?.count ?? 0) +
+        (veResult?.termStats?.[idx]?.count ?? 0)
+    }))
+    const domItems = domResult?.items ?? []
+    const remainingListCap = Math.max(0, WEB_TOOL_FIND_MAX_LIST_ITEMS - domItems.length)
+    const veItems = (veResult?.items ?? []).slice(0, remainingListCap).map((item) => ({
+      index: domTotal + item.localIndex,
+      termIndex: item.termIndex,
+      matchedText: item.matchedText,
+      beforeText: item.beforeText,
+      afterText: item.afterText,
+      lineText: item.lineText,
+      heading: item.heading,
+      yRatio: item.yRatio
+    }))
+    const mergedItems = [...domItems, ...veItems]
+
+    let unifiedActive = -1
+    if (combinedTotal > 0) {
+      if (isSilent && prevUnifiedActive >= domTotal && prevUnifiedActive < combinedTotal) {
+        unifiedActive = prevUnifiedActive
+      } else if (domTotal > 0 && domResult && domResult.activeIndex >= 0) {
+        unifiedActive = domResult.activeIndex
+      } else if (veTotal > 0) {
+        unifiedActive = domTotal
+      }
+    }
+
+    if (unifiedActive >= domTotal && veTotal > 0) {
+      if (domTotal > 0) {
+        try {
+          await wc.executeJavaScriptInIsolatedWorld(WEB_TOOL_ISOLATED_WORLD_ID, [
+            { code: buildJumpFindScript({ mode: 'clear-active' }) }
+          ])
+        } catch {
+          // ignore
         }
-      : null
+      }
+      try {
+        await wc.executeJavaScript(
+          buildJumpVirtualEditorFindScript(unifiedActive - domTotal, !isSilent),
+          false
+        )
+      } catch {
+        // ignore
+      }
+    }
+
+    const cleanDomResult: WebToolFindResult | null =
+      domResult || veResult
+        ? {
+            query: rawQuery,
+            total: combinedTotal,
+            activeIndex: unifiedActive,
+            engine: 'dom',
+            truncated: Boolean(domResult?.truncated || veResult?.truncated),
+            error: domResult?.error,
+            termStats: mergedTermStats,
+            items: mergedItems
+          }
+        : null
     const canTryNative = Boolean(
       plan.canFallbackNative &&
         plan.nativeQuery &&
         !isSilent &&
+        veTotal === 0 &&
         (!domResult || domResult.hasNativeFallbackSurface)
     )
 
     if (cleanDomResult && (cleanDomResult.total > 0 || !canTryNative)) {
       this.findQueryActive = true
       this.findActiveEngine = cleanDomResult.total > 0 ? 'dom' : 'none'
+      this.findDomTotal = domTotal
+      this.findVeTotal = veTotal
+      this.findDomTermIndices = domResult?.termIndices ?? []
+      this.findVeTermIndices = veResult?.termIndices ?? []
+      this.findUnifiedActiveIndex = unifiedActive
       this.lastFindOptions = { ...options, query: rawQuery, silent: undefined }
       this.ensureFindDomWatcher()
       return cleanDomResult
@@ -1736,6 +1895,82 @@ export class WebToolView {
       }
     }
 
+    if (this.findVeTotal > 0) {
+      const combinedTotal = this.findDomTotal + this.findVeTotal
+      if (combinedTotal <= 0) {
+        return { activeIndex: -1, total: 0, engine: 'dom' }
+      }
+      const termFilter = typeof params.termFilter === 'number' ? params.termFilter : null
+      let targetIndex = this.findUnifiedActiveIndex
+      if (params.mode === 'index' && typeof params.index === 'number') {
+        targetIndex = Math.max(0, Math.min(combinedTotal - 1, Math.floor(params.index)))
+      } else {
+        const step = (params.delta ?? 1) < 0 ? -1 : 1
+        if (termFilter !== null) {
+          const allTerms = [...this.findDomTermIndices, ...this.findVeTermIndices]
+          const allowed: number[] = []
+          for (let i = 0; i < combinedTotal; i++) {
+            if (allTerms[i] === termFilter) allowed.push(i)
+          }
+          if (allowed.length === 0) {
+            return { activeIndex: this.findUnifiedActiveIndex, total: combinedTotal, engine: 'dom' }
+          }
+          const pos = allowed.indexOf(this.findUnifiedActiveIndex)
+          if (pos === -1) {
+            const after = allowed.find((idx) => idx > this.findUnifiedActiveIndex)
+            targetIndex = step > 0 ? (after ?? allowed[0]) : allowed[allowed.length - 1]
+          } else {
+            targetIndex = allowed[(pos + step + allowed.length) % allowed.length]
+          }
+        } else {
+          const base = this.findUnifiedActiveIndex < 0 ? (step > 0 ? -1 : 0) : this.findUnifiedActiveIndex
+          targetIndex = (base + step + combinedTotal) % combinedTotal
+        }
+      }
+
+      const wc = this.webContents!
+      if (targetIndex < this.findDomTotal) {
+        try {
+          await wc.executeJavaScript(buildJumpVirtualEditorFindScript(-1, false), false)
+        } catch {
+          // ignore
+        }
+        try {
+          const domRes = (await wc.executeJavaScriptInIsolatedWorld(
+            WEB_TOOL_ISOLATED_WORLD_ID,
+            [{ code: buildJumpFindScript({ mode: 'index', index: targetIndex }) }]
+          )) as { ok?: boolean; stale?: boolean; activeIndex?: number } | null
+          if (domRes?.stale && this.lastFindOptions) {
+            const fresh = await this.findInPageSmart(this.lastFindOptions)
+            return { activeIndex: fresh.activeIndex, total: fresh.total, engine: fresh.engine, rescanned: fresh }
+          }
+        } catch {
+          // ignore
+        }
+      } else {
+        if (this.findDomTotal > 0) {
+          try {
+            await wc.executeJavaScriptInIsolatedWorld(
+              WEB_TOOL_ISOLATED_WORLD_ID,
+              [{ code: buildJumpFindScript({ mode: 'clear-active' }) }]
+            )
+          } catch {
+            // ignore
+          }
+        }
+        try {
+          await wc.executeJavaScript(
+            buildJumpVirtualEditorFindScript(targetIndex - this.findDomTotal, true),
+            false
+          )
+        } catch {
+          // ignore
+        }
+      }
+      this.findUnifiedActiveIndex = targetIndex
+      return { activeIndex: targetIndex, total: combinedTotal, engine: 'dom' }
+    }
+
     try {
       const script = buildJumpFindScript(params)
       const res = (await this.webContents!.executeJavaScriptInIsolatedWorld(
@@ -1782,6 +2017,11 @@ export class WebToolView {
     this.findGeneration += 1
     this.findQueryActive = false
     this.findActiveEngine = 'none'
+    this.findDomTotal = 0
+    this.findVeTotal = 0
+    this.findDomTermIndices = []
+    this.findVeTermIndices = []
+    this.findUnifiedActiveIndex = -1
     this.lastFindOptions = null
     this.stopFindDomWatcher()
     this.cancelPendingNativeFind()
@@ -1793,6 +2033,11 @@ export class WebToolView {
     const wc = this.webContents!
     try {
       wc.stopFindInPage('clearSelection')
+    } catch {
+      // ignore
+    }
+    try {
+      await wc.executeJavaScript(buildClearVirtualEditorFindScript(), false)
     } catch {
       // ignore
     }
@@ -1825,8 +2070,17 @@ export class WebToolView {
       clearTimeout(this.findPageNotifyTimer)
       this.findPageNotifyTimer = null
     }
+    if (this.findKeyFallbackTimer) {
+      clearTimeout(this.findKeyFallbackTimer)
+      this.findKeyFallbackTimer = null
+    }
     this.findQueryActive = false
     this.findActiveEngine = 'none'
+    this.findDomTotal = 0
+    this.findVeTotal = 0
+    this.findDomTermIndices = []
+    this.findVeTermIndices = []
+    this.findUnifiedActiveIndex = -1
     this.lastFindOptions = null
     this.findCssKey = null
     this.pendingCredential = null

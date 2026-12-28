@@ -14,6 +14,8 @@ export const WEB_TOOL_FIND_HIGHLIGHT_CSS = `
 ::highlight(mv-find-term-3) { background-color: rgba(192, 132, 252, 0.44); color: inherit; }
 ::highlight(mv-find-term-4) { background-color: rgba(251, 113, 133, 0.44); color: inherit; }
 ::highlight(mv-find-active) { background-color: #ff9500; color: #111827; }
+.mv-ve-find-match { background-color: rgba(250, 204, 21, 0.38) !important; border-radius: 2px; }
+.mv-ve-find-active { background-color: rgba(255, 149, 0, 0.68) !important; outline: 1.5px solid #ff9500 !important; border-radius: 2px; }
 `
 
 export function buildReadSelectionForFindScript(): string {
@@ -648,7 +650,10 @@ function __mvInstallDomWatchers(state, docs) {
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
       const t = m.target;
-      if (t && t.nodeType === 1 && (t.hasAttribute?.('data-mv-find-overlay') || t.closest?.('[data-mv-find-overlay="1"]'))) {
+      if (t && t.nodeType === 1 && (t.hasAttribute?.('data-mv-find-overlay') || t.closest?.('[data-mv-find-overlay="1"]') || t.closest?.('[data-mv-find-ve-indexed="1"]'))) {
+        continue;
+      }
+      if (t && t.nodeType === 3 && t.parentElement && t.parentElement.closest?.('[data-mv-find-ve-indexed="1"]')) {
         continue;
       }
       if (m.type === 'characterData') {
@@ -1043,6 +1048,7 @@ export function buildExecuteFindScript(params: {
         if (node.nodeType === 1) {
           const tag = node.tagName;
           if (__MV_SKIP_TAGS.has(tag)) return;
+          if (node.hasAttribute && node.hasAttribute('data-mv-find-ve-indexed')) return;
           if (!__mvIsElementVisible(node, win)) return;
 
           if (tag === 'IFRAME') {
@@ -1238,6 +1244,7 @@ export function buildExecuteFindScript(params: {
       truncated,
       hasNativeFallbackSurface: hasCrossOriginFrame || isEmbedOrPdf,
       termStats: termCounts,
+      termIndices: matches.map((m) => m.termIndex),
       items
     };
   })();`
@@ -1257,7 +1264,7 @@ export function buildCheckFindDirtyScript(): string {
 }
 
 export function buildJumpFindScript(params: {
-  mode: 'index' | 'step'
+  mode: 'index' | 'step' | 'clear-active'
   index?: number
   delta?: number
   termFilter?: number | null
@@ -1267,6 +1274,10 @@ export function buildJumpFindScript(params: {
     ${FIND_ENGINE_RUNTIME}
     const cfg = ${payload};
     const state = globalThis.__mvFindState;
+    if (cfg.mode === 'clear-active') {
+      if (state) __mvApplyActiveHighlight(-1, false);
+      return { ok: true, stale: false, activeIndex: -1, total: state && state.matches ? state.matches.length : 0 };
+    }
     if (!state || !Array.isArray(state.matches) || state.matches.length === 0 || state.domDirty) {
       return { ok: false, stale: true, dirty: Boolean(state && state.domDirty), activeIndex: state ? state.activeIndex : -1, total: state && state.matches ? state.matches.length : 0 };
     }
