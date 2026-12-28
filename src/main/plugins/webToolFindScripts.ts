@@ -14,9 +14,52 @@ export const WEB_TOOL_FIND_HIGHLIGHT_CSS = `
 ::highlight(mv-find-term-3) { background-color: rgba(192, 132, 252, 0.44); color: inherit; }
 ::highlight(mv-find-term-4) { background-color: rgba(251, 113, 133, 0.44); color: inherit; }
 ::highlight(mv-find-active) { background-color: #ff9500; color: #111827; }
-.mv-ve-find-match { background-color: rgba(250, 204, 21, 0.38) !important; border-radius: 2px; }
-.mv-ve-find-active { background-color: rgba(255, 149, 0, 0.68) !important; outline: 1.5px solid #ff9500 !important; border-radius: 2px; }
 `
+
+// 浏览器原生 Cmd/Ctrl+F 透传检测：捕获阶段监听并在微任务中读取 defaultPrevented，
+// 网页自身消费快捷键时（如内嵌编辑器/在线文档）不抢占，未消费时回退打开 MarkVault DOM 搜索栏。
+export function buildInstallFindKeyDelegationHookScript(): string {
+  return `(() => {
+    function attach(win) {
+      try {
+        if (!win || win.__mvFindKeyHookInstalled) return;
+        win.__mvFindKeyHookInstalled = true;
+        win.addEventListener('keydown', (e) => {
+          const isMac = /mac/i.test((win.navigator && win.navigator.platform) || '');
+          const mod = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
+          if (!mod || e.altKey || e.shiftKey || e.code !== 'KeyF') return;
+          const record = { ts: Date.now(), prevented: Boolean(e.defaultPrevented), consumed: false };
+          globalThis.__mvLastFindKey = record;
+          queueMicrotask(() => {
+            record.prevented = Boolean(e.defaultPrevented);
+          });
+        }, true);
+      } catch {}
+    }
+    attach(window);
+    try {
+      const frames = document.querySelectorAll('iframe');
+      for (let i = 0; i < frames.length; i++) {
+        try {
+          if (frames[i].contentWindow) attach(frames[i].contentWindow);
+        } catch {}
+      }
+    } catch {}
+    return true;
+  })();`
+}
+
+export function buildConsumeFindKeyOutcomeScript(sinceMs: number): string {
+  const cutoff = Math.max(0, Math.floor(sinceMs))
+  return `(() => {
+    const rec = globalThis.__mvLastFindKey;
+    if (!rec || rec.consumed || typeof rec.ts !== 'number' || (Date.now() - rec.ts) > ${cutoff}) {
+      return { seen: false, prevented: false };
+    }
+    rec.consumed = true;
+    return { seen: true, prevented: Boolean(rec.prevented) };
+  })();`
+}
 
 export function buildReadSelectionForFindScript(): string {
   return `(() => {
@@ -650,10 +693,7 @@ function __mvInstallDomWatchers(state, docs) {
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
       const t = m.target;
-      if (t && t.nodeType === 1 && (t.hasAttribute?.('data-mv-find-overlay') || t.closest?.('[data-mv-find-overlay="1"]') || t.closest?.('[data-mv-find-ve-indexed="1"]'))) {
-        continue;
-      }
-      if (t && t.nodeType === 3 && t.parentElement && t.parentElement.closest?.('[data-mv-find-ve-indexed="1"]')) {
+      if (t && t.nodeType === 1 && (t.hasAttribute?.('data-mv-find-overlay') || t.closest?.('[data-mv-find-overlay="1"]'))) {
         continue;
       }
       if (m.type === 'characterData') {
@@ -1048,7 +1088,6 @@ export function buildExecuteFindScript(params: {
         if (node.nodeType === 1) {
           const tag = node.tagName;
           if (__MV_SKIP_TAGS.has(tag)) return;
-          if (node.hasAttribute && node.hasAttribute('data-mv-find-ve-indexed')) return;
           if (!__mvIsElementVisible(node, win)) return;
 
           if (tag === 'IFRAME') {
@@ -1244,7 +1283,6 @@ export function buildExecuteFindScript(params: {
       truncated,
       hasNativeFallbackSurface: hasCrossOriginFrame || isEmbedOrPdf,
       termStats: termCounts,
-      termIndices: matches.map((m) => m.termIndex),
       items
     };
   })();`
@@ -1264,7 +1302,7 @@ export function buildCheckFindDirtyScript(): string {
 }
 
 export function buildJumpFindScript(params: {
-  mode: 'index' | 'step' | 'clear-active'
+  mode: 'index' | 'step'
   index?: number
   delta?: number
   termFilter?: number | null
@@ -1274,10 +1312,6 @@ export function buildJumpFindScript(params: {
     ${FIND_ENGINE_RUNTIME}
     const cfg = ${payload};
     const state = globalThis.__mvFindState;
-    if (cfg.mode === 'clear-active') {
-      if (state) __mvApplyActiveHighlight(-1, false);
-      return { ok: true, stale: false, activeIndex: -1, total: state && state.matches ? state.matches.length : 0 };
-    }
     if (!state || !Array.isArray(state.matches) || state.matches.length === 0 || state.domDirty) {
       return { ok: false, stale: true, dirty: Boolean(state && state.domDirty), activeIndex: state ? state.activeIndex : -1, total: state && state.matches ? state.matches.length : 0 };
     }
