@@ -585,9 +585,10 @@ export const api = {
     ipcRenderer.invoke('import:dropped-paths', filePaths, targetFolderId),
   exportNote: (
     noteId: string,
-    format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv'
+    format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv',
+    options?: { mermaidImages?: Record<string, string> }
   ): Promise<{ filePath: string; assetCount?: number; missingAssets?: string[] } | null> =>
-    ipcRenderer.invoke('export:note', noteId, format),
+    ipcRenderer.invoke('export:note', noteId, format, options),
   exportVaultZip: (
     folderId: string | null
   ): Promise<{ filePath: string; noteCount: number; assetCount: number } | null> =>

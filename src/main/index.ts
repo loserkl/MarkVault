@@ -7229,7 +7229,7 @@ async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> 
     await fs.promises.writeFile(tmpHtml, html, { encoding: 'utf8', mode: 0o600 })
     await pdfWin.loadFile(tmpHtml)
     // Allow Blink a brief settle tick to finish decoding large inlined Base64 images before snapshotting PDF.
-    await new Promise<void>((resolve) => setTimeout(resolve, 80))
+    await new Promise<void>((resolve) => setTimeout(resolve, 120))
     const pdfBuffer = await pdfWin.webContents.printToPDF({
       printBackground: true,
       pageSize: 'A4',
@@ -7241,6 +7241,174 @@ async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> 
     pdfWin.destroy()
     void fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
   }
+}
+
+/**
+ * Batch-rasterizes pure-SVG strings (e.g. 1:1 flowchart SVGs) into crisp 2x Retina PNG buffers
+ * inside a single isolated offscreen Chromium window (used as main-process fallback when export
+ * or file-copy is triggered without renderer pre-rendered PNGs).
+ */
+async function rasterizeSvgsToPngBuffers(
+  entries: ReadonlyArray<{ key: string; svg: string }>,
+  scale = 2
+): Promise<Map<string, Buffer>> {
+  const result = new Map<string, Buffer>()
+  if (entries.length === 0) return result
+
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'markvault-svg2png-'))
+  const tmpHtml = path.join(tmpDir, 'raster.html')
+  const win = new BrowserWindow({
+    show: false,
+    width: 800,
+    height: 600,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+
+  try {
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'"></head><body></body></html>`
+    await fs.promises.writeFile(tmpHtml, html, { encoding: 'utf8', mode: 0o600 })
+    await win.loadFile(tmpHtml)
+
+    const payloadJson = JSON.stringify(entries)
+    const script = `(async () => {
+      const items = ${payloadJson};
+      const reqScale = ${Number.isFinite(scale) ? Math.max(1, Math.min(3, scale)) : 2};
+      const MAX_EDGE = 4096;
+      const MAX_PIXELS = 16000000;
+      const PAD = 24;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      const out = [];
+      if (!ctx) return out;
+      for (const item of items) {
+        try {
+          const dataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(item.svg);
+          const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('load failed'));
+            el.src = dataUrl;
+          });
+          const w = Math.max(1, Math.ceil(img.naturalWidth || img.width || 720));
+          const h = Math.max(1, Math.ceil(img.naturalHeight || img.height || 360));
+          const totalW = w + PAD * 2;
+          const totalH = h + PAD * 2;
+          const maxEdge = Math.max(totalW, totalH, 1);
+          const s = Math.max(0.5, Math.min(reqScale, MAX_EDGE / maxEdge, Math.sqrt(MAX_PIXELS / Math.max(totalW * totalH, 1))));
+          canvas.width = Math.max(1, Math.round(totalW * s));
+          canvas.height = Math.max(1, Math.round(totalH * s));
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.scale(s, s);
+          ctx.drawImage(img, PAD, PAD, w, h);
+          const png = canvas.toDataURL('image/png');
+          out.push({ key: item.key, png: png && png.startsWith('data:image/png;base64,') ? png : null });
+        } catch {
+          out.push({ key: item.key, png: null });
+        }
+      }
+      canvas.width = 0;
+      canvas.height = 0;
+      return out;
+    })()`
+
+    const rendered = await Promise.race([
+      win.webContents.executeJavaScript(script, true) as Promise<
+        Array<{ key: string; png: string | null }>
+      >,
+      new Promise<Array<{ key: string; png: string | null }>>((resolve) =>
+        setTimeout(() => resolve([]), 15000)
+      )
+    ])
+
+    for (const item of rendered || []) {
+      if (!item?.key || typeof item.png !== 'string') continue
+      const prefix = 'data:image/png;base64,'
+      if (!item.png.startsWith(prefix)) continue
+      const buf = Buffer.from(item.png.slice(prefix.length), 'base64')
+      if (buf.length > 0 && buf.length <= 20 * 1024 * 1024) {
+        result.set(item.key, buf)
+      }
+    }
+  } catch (err) {
+    console.warn('[export] Failed to rasterize flowchart SVGs to PNG:', err)
+  } finally {
+    if (!win.isDestroyed()) win.destroy()
+    void fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+  return result
+}
+
+async function resolveExportMermaidPngMap(
+  markdowns: readonly string[],
+  supplied?: Record<string, string>
+): Promise<Map<string, Buffer>> {
+  const pngMap = new Map<string, Buffer>()
+  const MAX_DIAGRAMS = 50
+  const MAX_PNG_BYTES = 20 * 1024 * 1024
+
+  if (supplied && typeof supplied === 'object') {
+    const prefix = 'data:image/png;base64,'
+    let count = 0
+    for (const [rawKey, rawVal] of Object.entries(supplied)) {
+      if (count >= MAX_DIAGRAMS) break
+      if (typeof rawKey !== 'string' || typeof rawVal !== 'string') continue
+      if (!rawVal.startsWith(prefix)) continue
+      const b64 = rawVal.slice(prefix.length).replace(/\s+/g, '')
+      const estBytes = Math.ceil((b64.length * 3) / 4)
+      if (estBytes <= 0 || estBytes > MAX_PNG_BYTES) continue
+      const buf = Buffer.from(b64, 'base64')
+      if (buf.length > 0 && buf.length <= MAX_PNG_BYTES) {
+        pngMap.set(rawKey, buf)
+        count++
+      }
+    }
+  }
+
+  const hasMermaidCandidate = markdowns.some((md) => /\bmermaid\b/i.test(md))
+  if (!hasMermaidCandidate) return pngMap
+
+  const [{ extractMermaidCodeBlocks }, { parseMermaidFlowchart, preprocessMermaidSource }, { renderFlowchartCanvasSvg }] =
+    await Promise.all([
+      import('../shared/mermaidExportMap'),
+      import('../shared/flowchartCodec'),
+      import('../shared/flowchartSvgRenderer')
+    ])
+
+  const pendingSvgs: Array<{ key: string; svg: string }> = []
+  const seenKeys = new Set<string>(pngMap.keys())
+  let seq = 0
+  for (const md of markdowns) {
+    for (const block of extractMermaidCodeBlocks(md)) {
+      if (seenKeys.has(block.key) || pendingSvgs.length >= MAX_DIAGRAMS) continue
+      seenKeys.add(block.key)
+      try {
+        const prepared = preprocessMermaidSource(block.code)
+        const parsed = prepared ? parseMermaidFlowchart(prepared) : null
+        if (parsed && (parsed.nodes.length > 0 || (parsed.subgraphs?.length ?? 0) > 0)) {
+          const svg = renderFlowchartCanvasSvg(parsed, false, `mv-export-png-${++seq}`)
+          if (svg) pendingSvgs.push({ key: block.key, svg })
+        }
+      } catch {
+        // skip unparseable block cleanly
+      }
+    }
+  }
+
+  if (pendingSvgs.length > 0) {
+    const rasterized = await rasterizeSvgsToPngBuffers(pendingSvgs, 2)
+    for (const [k, v] of rasterized.entries()) {
+      pngMap.set(k, v)
+    }
+  }
+
+  return pngMap
 }
 
 function formatAcceleratorHint(accel: string): string {
@@ -8267,18 +8435,19 @@ function registerIpcHandlers(): void {
     const { exportNoteToMarkdownFile } = await loadConverter()
     const db = requireSameDb(initialDb)
 
-    const notes: Array<{ id: string; title: string }> = []
+    const notes: Array<{ id: string; title: string; contentMd: string }> = []
     for (const id of uniqueIds) {
       if (!lockSessionUnlocked && db.getNoteLockFlag(id)) {
         throw new Error(uniqueIds.length > 1 ? '所选笔记包含已加锁笔记，请先解锁后再复制' : '此笔记已加锁，请先解锁')
       }
       const note = db.getNote(id)
       if (note && !note.isDeleted) {
-        notes.push({ id: note.id, title: note.title })
+        notes.push({ id: note.id, title: note.title, contentMd: note.contentMd })
       }
     }
     if (notes.length === 0) throw new Error(uniqueIds.length > 1 ? emptyError : '笔记不存在')
 
+    const mermaidImages = await resolveExportMermaidPngMap(notes.map((n) => n.contentMd))
     const fileNames = buildUniqueMarkdownFileNames(
       notes.map((n) => n.title),
       sanitizeFileName
@@ -8291,7 +8460,8 @@ function registerIpcHandlers(): void {
         writeFile: (filePath) => {
           const stats = exportNoteToMarkdownFile(db, note.id, filePath, {
             includeAssets: false,
-            inlineAssets: true
+            inlineAssets: true,
+            mermaidImages
           })
           assetCount += stats.assetCount
           missingAssets += stats.missingAssets.length
@@ -9038,7 +9208,12 @@ function registerIpcHandlers(): void {
 
   handle(
     'export:note',
-    async (e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
+    async (
+      e,
+      noteId: string,
+      format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv',
+      options?: { mermaidImages?: Record<string, string> }
+    ) => {
       const initialDb = requireDb()
       assertNoteUnlocked(initialDb, noteId)
       const note = initialDb.getNote(noteId)
@@ -9066,6 +9241,12 @@ function registerIpcHandlers(): void {
       const converter = await loadConverter()
       const db = requireSameDb(initialDb)
       assertNoteUnlocked(db, noteId)
+      const freshNote = db.getNote(noteId)
+      if (!freshNote) throw new Error('笔记不存在')
+      const mermaidImages =
+        format === 'md' || format === 'md_zip' || format === 'docx' || format === 'html' || format === 'pdf'
+          ? await resolveExportMermaidPngMap([freshNote.contentMd], options?.mermaidImages)
+          : undefined
       const rasterizeImageToPng = (buf: Buffer): Buffer | null => {
         try {
           const img = nativeImage.createFromBuffer(buf)
@@ -9079,22 +9260,34 @@ function registerIpcHandlers(): void {
       let assetCount: number | undefined
       let missingAssets: string[] | undefined
       if (format === 'md') {
-        const mdStats = converter.exportNoteToMarkdownFile(db, noteId, res.filePath, true)
+        const mdStats = converter.exportNoteToMarkdownFile(db, noteId, res.filePath, {
+          includeAssets: true,
+          inlineAssets: false,
+          mermaidImages
+        })
         assetCount = mdStats.assetCount
         missingAssets = mdStats.missingAssets
       } else if (format === 'md_zip') {
-        const zipStats = await converter.exportToMarkdownZip(db, res.filePath, { noteId })
+        const zipStats = await converter.exportToMarkdownZip(db, res.filePath, {
+          noteId,
+          mermaidImages
+        })
         assetCount = zipStats.assetCount
       } else if (format === 'docx') {
         const docxStats = await converter.exportNoteToDocxFile(db, noteId, res.filePath, {
-          rasterizeImageToPng
+          rasterizeImageToPng,
+          mermaidImages
         })
         assetCount = docxStats.assetCount
       } else if (format === 'html') {
-        const htmlStats = converter.exportNoteToHtmlFile(db, noteId, res.filePath)
+        const htmlStats = converter.exportNoteToHtmlFile(db, noteId, res.filePath, {
+          mermaidImages
+        })
         assetCount = htmlStats.assetCount
       } else if (format === 'pdf') {
-        const { html, assetCount: pdfAssets } = converter.renderNoteToStandaloneHtml(db, noteId)
+        const { html, assetCount: pdfAssets } = converter.renderNoteToStandaloneHtml(db, noteId, {
+          mermaidImages
+        })
         await exportHtmlToPdf(html, res.filePath)
         assetCount = pdfAssets
       } else if (format === 'txt') {

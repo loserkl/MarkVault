@@ -1360,7 +1360,23 @@ export default function App() {
       }
       if (!(await flushPendingSave())) return
       try {
-        const res = await window.api.exportNote(curr.id, format)
+        const latest = activeNoteRef.current ?? curr
+        let mermaidImages: Record<string, string> | undefined
+        if (
+          (format === 'md' || format === 'md_zip' || format === 'docx' || format === 'html' || format === 'pdf') &&
+          /\bmermaid\b/i.test(latest.contentMd)
+        ) {
+          const { renderNoteMermaidImagesToPngMap } = await import('./utils/mermaidExport')
+          const rendered = await renderNoteMermaidImagesToPngMap(latest.contentMd, { scale: 2 })
+          if (Object.keys(rendered).length > 0) {
+            mermaidImages = rendered
+          }
+        }
+        const res = await window.api.exportNote(
+          latest.id,
+          format,
+          mermaidImages ? { mermaidImages } : undefined
+        )
         if (res) {
           const assetCount = res.assetCount ?? 0
           const message =

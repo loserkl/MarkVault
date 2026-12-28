@@ -22,7 +22,15 @@ import katex from 'katex'
 import hljs from '../../shared/hljsCore'
 import { cjkFriendlyEmphasisPlugin } from '../../shared/markdownCjk'
 import { unwrapMarkdownFencePlugin } from '../../shared/markdownFence'
-import { sanitizeNoteHtml } from '../../shared/noteHtml'
+import { parseMermaidFlowchart, preprocessMermaidSource } from '../../shared/flowchartCodec'
+import { renderFlowchartCanvasSvg } from '../../shared/flowchartSvgRenderer'
+import {
+  buildMermaidPngAssetRelPath,
+  inferMermaidDiagramLabel,
+  normalizeMermaidBlockKey,
+  replaceMermaidFencesWithMarkdownImages
+} from '../../shared/mermaidExportMap'
+import { sanitizeNoteHtml, svgMarkupToSafeDataUrl } from '../../shared/noteHtml'
 import { stripTableLayoutComments, tableLayoutPlugin } from '../../shared/tableLayout'
 import { formatWikiLinkDisplay, parseWikiLinkRaw } from '../../shared/wikiLinks'
 import {
@@ -915,7 +923,25 @@ function transformExportCallouts(html: string): string {
   return cursor === 0 ? html : out + html.slice(cursor)
 }
 
-function createMarkdownRenderer(): MarkdownIt {
+function renderMermaidExportFallbackSvg(code: string, seq: number): string | null {
+  try {
+    const prepared = preprocessMermaidSource(code)
+    if (!prepared) return null
+    const parsed = parseMermaidFlowchart(prepared)
+    if (!parsed || (parsed.nodes.length === 0 && (parsed.subgraphs?.length ?? 0) === 0)) {
+      return null
+    }
+    return renderFlowchartCanvasSvg(parsed, false, `mv-export-flow-${seq}`)
+  } catch {
+    return null
+  }
+}
+
+function createMarkdownRenderer(options?: {
+  mermaidImages?: ReadonlyMap<string, Buffer>
+  onMermaidRendered?: (key: string) => void
+}): MarkdownIt {
+  let mermaidFallbackSeq = 0
   const md: MarkdownIt = new MarkdownIt({
     html: true,
     linkify: true,
@@ -936,6 +962,32 @@ function createMarkdownRenderer(): MarkdownIt {
   md.use(tableLayoutPlugin)
   md.use(unwrapMarkdownFencePlugin)
   registerMarkVaultMarkdownPlugins(md, { renderMathToHtml: true })
+
+  const defaultFence = md.renderer.rules.fence
+  md.renderer.rules.fence = (tokens, idx, mdOptions, env, self) => {
+    const token = tokens[idx]
+    const lang = (token.info || '').trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+    if (lang === 'mermaid') {
+      const code = token.content
+      const key = normalizeMermaidBlockKey(code)
+      const alt = md.utils.escapeHtml(inferMermaidDiagramLabel(code))
+      const pngBuf = key ? options?.mermaidImages?.get(key) : undefined
+      if (pngBuf && pngBuf.length > 0) {
+        options?.onMermaidRendered?.(`mermaid:${key}`)
+        return `<div class="mv-mermaid-diagram"><img src="data:image/png;base64,${pngBuf.toString('base64')}" alt="${alt}" /></div>\n`
+      }
+      const fallbackSvg = renderMermaidExportFallbackSvg(code, ++mermaidFallbackSeq)
+      const svgDataUrl = fallbackSvg ? svgMarkupToSafeDataUrl(fallbackSvg) : null
+      if (svgDataUrl) {
+        options?.onMermaidRendered?.(`mermaid:${key || mermaidFallbackSeq}`)
+        return `<div class="mv-mermaid-diagram"><img src="${svgDataUrl}" alt="${alt}" /></div>\n`
+      }
+    }
+    return defaultFence
+      ? defaultFence(tokens, idx, mdOptions, env, self)
+      : self.renderToken(tokens, idx, mdOptions)
+  }
+
   return md
 }
 
@@ -2074,6 +2126,8 @@ function computeScaledDocxDimensions(
 export interface MarkdownExportOptions {
   includeAssets?: boolean
   inlineAssets?: boolean
+  /** Optional rendered PNG buffers keyed by `normalizeMermaidBlockKey(code)` to turn ```mermaid blocks into 1:1 images on export */
+  mermaidImages?: ReadonlyMap<string, Buffer>
 }
 
 export interface MarkdownExportResult {
@@ -2099,7 +2153,8 @@ export function exportNoteToMarkdownFile(
       ? { includeAssets: includeAssetsOrOptions, inlineAssets: false }
       : {
           includeAssets: includeAssetsOrOptions.includeAssets ?? !includeAssetsOrOptions.inlineAssets,
-          inlineAssets: Boolean(includeAssetsOrOptions.inlineAssets)
+          inlineAssets: Boolean(includeAssetsOrOptions.inlineAssets),
+          mermaidImages: includeAssetsOrOptions.mermaidImages
         }
 
   const exportedAssets = new Set<string>()
@@ -2128,6 +2183,25 @@ export function exportNoteToMarkdownFile(
       const rel = normalizeVaultAssetRef(img.src)
       if (!rel) return null
       return img.isWikiEmbed || img.src !== rel ? rel : null
+    })
+  }
+
+  const mermaidAssetFiles = new Map<string, Buffer>()
+  if (opts.mermaidImages && opts.mermaidImages.size > 0 && (opts.inlineAssets || opts.includeAssets)) {
+    contentOut = replaceMermaidFencesWithMarkdownImages(contentOut, (block, index) => {
+      const pngBuf = opts.mermaidImages?.get(block.key)
+      if (!pngBuf || pngBuf.length === 0) return null
+      const alt = inferMermaidDiagramLabel(block.code)
+      if (opts.inlineAssets) {
+        exportedAssets.add(`mermaid:${block.key}`)
+        return { src: `data:image/png;base64,${pngBuf.toString('base64')}`, alt }
+      }
+      const relPath = buildMermaidPngAssetRelPath(block.key, index)
+      if (!mermaidAssetFiles.has(relPath)) {
+        mermaidAssetFiles.set(relPath, pngBuf)
+      }
+      exportedAssets.add(relPath)
+      return { src: relPath, alt }
     })
   }
 
@@ -2160,6 +2234,22 @@ export function exportNoteToMarkdownFile(
         missingAssets.push(rel)
       }
     }
+    for (const [rel, pngBuf] of mermaidAssetFiles.entries()) {
+      try {
+        const dest = resolveVaultAssetPath(outDir, rel)
+        fs.mkdirSync(path.dirname(dest), { recursive: true })
+        const tmpDir = fs.mkdtempSync(path.join(path.dirname(dest), '.markvault-'))
+        try {
+          const temp = path.join(tmpDir, 'asset')
+          fs.writeFileSync(temp, pngBuf)
+          fs.renameSync(temp, dest)
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+      } catch {
+        missingAssets.push(rel)
+      }
+    }
   }
 
   return { assetCount: exportedAssets.size, missingAssets }
@@ -2171,7 +2261,12 @@ export function exportNoteToMarkdownFile(
 export async function exportToMarkdownZip(
   db: VaultDatabase,
   outputZipPath: string,
-  scope: { noteId?: string; folderId?: string | null; skipLocked?: boolean }
+  scope: {
+    noteId?: string
+    folderId?: string | null
+    skipLocked?: boolean
+    mermaidImages?: ReadonlyMap<string, Buffer>
+  }
 ): Promise<{ noteCount: number; assetCount: number }> {
   const noteIds: string[] = []
   if (scope.noteId) {
@@ -2222,11 +2317,24 @@ export async function exportToMarkdownZip(
     usedNames.add(relMd.toLowerCase())
 
     const relPrefix = '../'.repeat(segs.length)
-    const rewrittenContent = rewriteMarkdownImages(note.contentMd, (img) => {
+    let rewrittenContent = rewriteMarkdownImages(note.contentMd, (img) => {
       const assetRel = normalizeVaultAssetRef(img.src)
       if (!assetRel) return null
       return `${relPrefix}${assetRel}`
     })
+
+    if (scope.mermaidImages && scope.mermaidImages.size > 0) {
+      rewrittenContent = replaceMermaidFencesWithMarkdownImages(rewrittenContent, (block, index) => {
+        const pngBuf = scope.mermaidImages?.get(block.key)
+        if (!pngBuf || pngBuf.length === 0) return null
+        const relPath = buildMermaidPngAssetRelPath(block.key, index)
+        if (!addedAssets.has(relPath)) {
+          zip.file(relPath, pngBuf, { compression: 'STORE' })
+          addedAssets.add(relPath)
+        }
+        return { src: `${relPrefix}${relPath}`, alt: inferMermaidDiagramLabel(block.code) }
+      })
+    }
 
     zip.file(relMd, buildNoteMarkdownWithFrontmatter(note, rewrittenContent))
 
@@ -2315,17 +2423,26 @@ function createLazyFileReadStream(filePath: string): Readable {
  * Render a note to a self-contained styled HTML string (with local images inlined as Base64).
  * Used both for Export HTML and for Electron printToPDF!
  */
+export interface HtmlExportOptions {
+  /** Optional rendered PNG buffers keyed by `normalizeMermaidBlockKey(code)` for 1:1 diagram export */
+  mermaidImages?: ReadonlyMap<string, Buffer>
+}
+
 export function renderNoteToStandaloneHtml(
   db: VaultDatabase,
-  noteId: string
+  noteId: string,
+  options?: HtmlExportOptions
 ): { html: string; title: string; assetCount: number } {
   const note = db.getNote(noteId)
   if (!note) throw new Error('笔记不存在')
 
-  const md = createMarkdownRenderer()
+  const inlinedAssets = new Set<string>()
+  const md = createMarkdownRenderer({
+    mermaidImages: options?.mermaidImages,
+    onMermaidRendered: (key) => inlinedAssets.add(key)
+  })
   const preparedMd = preprocessMarkdownImagesForRender(note.contentMd)
   const rawHtml = transformExportCallouts(md.render(preparedMd))
-  const inlinedAssets = new Set<string>()
   const renderedBody = sanitizeNoteHtml(rawHtml, {
     resolveImageSrc(src) {
       if (/^https?:\/\//i.test(src)) return src
@@ -2491,6 +2608,22 @@ export function renderNoteToStandaloneHtml(
     img[data-align="center"] { margin-left: auto; margin-right: auto; }
     img[data-align="right"] { margin-left: auto; margin-right: 0; }
     img[data-align="left"] { margin-left: 0; margin-right: auto; }
+    .mv-mermaid-diagram {
+      margin: 1.1em 0;
+      padding: 12px;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      background: #ffffff;
+      text-align: center;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .mv-mermaid-diagram img {
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+      border-radius: 0;
+    }
     ul.contains-task-list { list-style: none; padding-left: 0.2em; }
     li.task-list-item input[type="checkbox"] { margin-right: 0.45em; vertical-align: middle; }
     hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.5em 0; }
@@ -2504,7 +2637,7 @@ export function renderNoteToStandaloneHtml(
     @media print {
       body { padding: 0; max-width: none; }
       pre.hljs { white-space: pre-wrap; word-break: break-word; }
-      img, pre, table, blockquote, .md-callout, details { break-inside: avoid; }
+      img, pre, table, blockquote, .md-callout, .mv-mermaid-diagram, details { break-inside: avoid; }
       h1, h2, h3, h4, h5, h6 { break-after: avoid; }
     }
   </style>
@@ -2523,9 +2656,10 @@ export function renderNoteToStandaloneHtml(
 export function exportNoteToHtmlFile(
   db: VaultDatabase,
   noteId: string,
-  outputPath: string
+  outputPath: string,
+  options?: HtmlExportOptions
 ): { assetCount: number } {
-  const { html, assetCount } = renderNoteToStandaloneHtml(db, noteId)
+  const { html, assetCount } = renderNoteToStandaloneHtml(db, noteId, options)
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   fs.writeFileSync(outputPath, html, 'utf8')
   return { assetCount }
@@ -2534,6 +2668,8 @@ export function exportNoteToHtmlFile(
 export interface DocxExportOptions {
   /** Optional rasterizer (e.g. Electron nativeImage) to convert WebP/AVIF/TIFF/SVG-fallback to PNG */
   rasterizeImageToPng?: (buf: Buffer, mime: string) => Buffer | null
+  /** Optional rendered PNG buffers keyed by `normalizeMermaidBlockKey(code)` for 1:1 diagram export */
+  mermaidImages?: ReadonlyMap<string, Buffer>
 }
 
 function extractHtmlAttr(tag: string, name: string): string {
@@ -3037,6 +3173,58 @@ export async function exportNoteToDocxFile(
         })
       )
     } else if (tok.type === 'fence' || tok.type === 'code_block') {
+      const lang = tok.type === 'fence' ? (tok.info || '').trim().split(/\s+/)[0]?.toLowerCase() ?? '' : ''
+      if (lang === 'mermaid') {
+        const key = normalizeMermaidBlockKey(tok.content)
+        const alt = inferMermaidDiagramLabel(tok.content)
+        const pngBuf = key ? options.mermaidImages?.get(key) : undefined
+        if (pngBuf && pngBuf.length > 0) {
+          const natural = parseImageDimensions(pngBuf, 'image/png')
+          const dims = computeScaledDocxDimensions(natural, undefined, undefined, 560, 680)
+          embeddedAssetKeys.add(`mermaid:${key}`)
+          children.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 120, after: 120 },
+              children: [
+                new ImageRun({
+                  data: pngBuf,
+                  type: 'png',
+                  transformation: dims,
+                  altText: { name: alt, description: alt, title: alt }
+                })
+              ]
+            })
+          )
+          i++
+          continue
+        }
+        const fallbackSvg = renderMermaidExportFallbackSvg(tok.content, i + 1)
+        if (fallbackSvg) {
+          const svgBuf = Buffer.from(fallbackSvg, 'utf8')
+          const natural = parseImageDimensions(svgBuf, 'image/svg+xml')
+          const dims = computeScaledDocxDimensions(natural, undefined, undefined, 560, 680)
+          const fallbackPng = options.rasterizeImageToPng?.(svgBuf, 'image/svg+xml') || TRANSPARENT_1X1_PNG
+          embeddedAssetKeys.add(`mermaid:${key || i}`)
+          children.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 120, after: 120 },
+              children: [
+                new ImageRun({
+                  type: 'svg',
+                  data: svgBuf,
+                  fallback: { type: 'png', data: fallbackPng },
+                  transformation: dims,
+                  altText: { name: alt, description: alt, title: alt }
+                })
+              ]
+            })
+          )
+          i++
+          continue
+        }
+      }
       const lines = tok.content.replace(/\n$/, '').split('\n')
       children.push(
         new Paragraph({

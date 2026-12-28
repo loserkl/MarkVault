@@ -8,6 +8,11 @@
  * `<canvas>`, with automatic `htmlLabels: false` pure-SVG fallback if rasterization ever fails.
  */
 
+import {
+  extractMermaidCodeBlocks,
+  inferMermaidDiagramLabel,
+  normalizeMermaidBlockKey
+} from '@shared/mermaidExportMap'
 import { renderMermaidSvg } from './mermaidRenderer'
 
 export interface MermaidSvgDimensions {
@@ -428,4 +433,69 @@ export async function downloadMermaidDiagramPng(
       error: err instanceof Error ? err.message : '导出 PNG 失败'
     }
   }
+}
+
+/**
+ * Renders every unique ```mermaid block in a Markdown note to a high-DPI (2x Retina)
+ * light-background PNG data URL, keyed by `normalizeMermaidBlockKey(code)`.
+ * Uses the 1:1 WYSIWYG pure-SVG renderer for canvas flowcharts/swimlanes and Mermaid v12
+ * for sequence/gantt/ER/pie/class/state/mindmap diagrams.
+ */
+export async function renderNoteMermaidImagesToPngMap(
+  markdown: string,
+  options?: { scale?: number }
+): Promise<Record<string, string>> {
+  const blocks = extractMermaidCodeBlocks(markdown)
+  if (blocks.length === 0) return {}
+
+  const scale = options?.scale ?? 2
+  const out: Record<string, string> = {}
+  for (const block of blocks) {
+    try {
+      const rendered = await renderMermaidSvg(block.code, false)
+      if (!rendered.svg) continue
+      const png = await renderMermaidDiagramToPng({
+        rawSvg: rendered.svg,
+        code: block.code,
+        isDark: false,
+        scale,
+        transparent: false
+      })
+      if (png.dataUrl.startsWith('data:image/png;base64,')) {
+        out[block.key] = png.dataUrl
+      }
+    } catch {
+      // Skip malformed diagrams cleanly so remaining diagrams and export still succeed.
+    }
+  }
+  return out
+}
+
+/**
+ * Replaces `<div class="mermaid-block" ... data-mermaid="...">...</div>` placeholders in
+ * rendered preview HTML with inline PNG `<img>` elements (for WeChat/Feishu/Word rich copy).
+ */
+export function replaceMermaidBlocksInHtmlWithPngs(
+  html: string,
+  pngMap: Readonly<Record<string, string>>
+): string {
+  if (!html || Object.keys(pngMap).length === 0) return html
+  return html.replace(
+    /<div\b[^>]*class="[^"]*\bmermaid-block\b[^"]*"[^>]*\bdata-mermaid="([^"]+)"[^>]*>[\s\S]*?<\/div>\s*<\/div>|<div\b[^>]*class="[^"]*\bmermaid-block\b[^"]*"[^>]*\bdata-mermaid="([^"]+)"[^>]*>[\s\S]*?<\/div>/gi,
+    (match, enc1?: string, enc2?: string) => {
+      const encoded = enc1 ?? enc2 ?? ''
+      if (!encoded) return match
+      let decoded = ''
+      try {
+        decoded = decodeURIComponent(encoded)
+      } catch {
+        return match
+      }
+      const key = normalizeMermaidBlockKey(decoded)
+      const dataUrl = pngMap[key]
+      if (!dataUrl) return match
+      const alt = inferMermaidDiagramLabel(decoded).replace(/"/g, '&quot;')
+      return `<p><img src="${dataUrl}" alt="${alt}" /></p>`
+    }
+  )
 }

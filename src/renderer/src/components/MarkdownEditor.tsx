@@ -1522,7 +1522,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         await loadKatex()
         compiled = renderMarkdownWithToc(liveMd)
       }
-      await window.api.writeStyledClipboard(compiled.html, liveMd, theme, cur.title)
+      let htmlForPublish = compiled.html
+      if (compiled.hasMermaid || /class="mermaid-block"/i.test(htmlForPublish)) {
+        const { renderNoteMermaidImagesToPngMap, replaceMermaidBlocksInHtmlWithPngs } = await import(
+          '../utils/mermaidExport'
+        )
+        const pngMap = await renderNoteMermaidImagesToPngMap(liveMd, { scale: 2 })
+        if (Object.keys(pngMap).length > 0) {
+          htmlForPublish = replaceMermaidBlocksInHtmlWithPngs(htmlForPublish, pngMap)
+        }
+      }
+      await window.api.writeStyledClipboard(htmlForPublish, liveMd, theme, cur.title)
       const labelMap: Record<PublishTheme, string> = {
         apple: '已复制为富文本（Apple 极简排版）',
         wechat: '已复制到剪贴板（可直接粘贴到公众号 / 飞书）',
