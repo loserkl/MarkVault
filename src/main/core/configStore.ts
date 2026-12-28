@@ -13,6 +13,11 @@ import {
   DEFAULT_SNOOZE_MINUTES,
   normalizeWindowBounds
 } from '../../shared/reminderSchedule'
+import {
+  DEFAULT_MCP_BRIDGE_CONFIG,
+  normalizeMcpBridgeConfig,
+  type McpBridgeConfig
+} from '../../shared/mcpBridge'
 import type {
   AiConfig,
   AiConfigUpdate,
@@ -258,6 +263,7 @@ interface PersistedAppConfig {
   aiRouting?: AiRoutingConfig
   aiFeatures?: Partial<AiFeatureFlags>
   aiCustomPrompts?: AiCustomPromptConfig[]
+  mcpBridge?: McpBridgeConfig
 }
 
 interface PersistedAiProfile {
@@ -2085,5 +2091,19 @@ export class ConfigStore {
     return (this.data.webhookChannels ?? [])
       .filter((c) => c.enabled && c.forwardReminders)
       .map((entry) => this.decryptWebhookTarget(entry))
+  }
+
+  public getMcpBridgeConfig(): McpBridgeConfig {
+    return normalizeMcpBridgeConfig(this.data.mcpBridge ?? DEFAULT_MCP_BRIDGE_CONFIG)
+  }
+
+  public updateMcpBridgeConfig(patch: Partial<McpBridgeConfig>): McpBridgeConfig {
+    const next = normalizeMcpBridgeConfig({
+      ...this.getMcpBridgeConfig(),
+      ...patch
+    })
+    this.data.mcpBridge = next
+    this.save()
+    return next
   }
 }

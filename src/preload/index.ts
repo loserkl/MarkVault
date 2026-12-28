@@ -30,6 +30,12 @@ import type {
   WebhookChannelUpsertInput,
   WebhookSendResult
 } from '../shared/webhook'
+import type {
+  McpBridgeClientSnippets,
+  McpBridgeConfig,
+  McpBridgeStatus,
+  McpClientTargetId
+} from '../shared/mcpBridge'
 import type { ClipboardPrivacyConfig, CurrentWifiInfo, WifiPage, WifiPasswordResult } from '../shared/workbenchTypes'
 import type {
   DiskDeleteMode,
@@ -1668,6 +1674,23 @@ export const api = {
       callback(snapshot)
     ipcRenderer.on('privacy:network-audit-changed', handler)
     return () => ipcRenderer.removeListener('privacy:network-audit-changed', handler)
+  },
+
+  // Local Loopback MCP Bridge (External AI Harnesses)
+  getMcpBridgeStatus: (): Promise<McpBridgeStatus> => ipcRenderer.invoke('mcp:get-status'),
+  updateMcpBridgeConfig: (patch: Partial<McpBridgeConfig>): Promise<McpBridgeStatus> =>
+    ipcRenderer.invoke('mcp:update-config', patch),
+  rotateMcpBridgeToken: (): Promise<McpBridgeStatus> => ipcRenderer.invoke('mcp:rotate-token'),
+  getMcpBridgeSnippets: (): Promise<McpBridgeClientSnippets> =>
+    ipcRenderer.invoke('mcp:get-snippets'),
+  installMcpBridgeClient: (
+    targetId: McpClientTargetId
+  ): Promise<{ ok: boolean; configPath: string; status: McpBridgeStatus }> =>
+    ipcRenderer.invoke('mcp:install-client', targetId),
+  onMcpBridgeStatusChanged: (callback: (status: McpBridgeStatus) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: McpBridgeStatus) => callback(status)
+    ipcRenderer.on('mcp:status-changed', handler)
+    return () => ipcRenderer.removeListener('mcp:status-changed', handler)
   }
 }
 

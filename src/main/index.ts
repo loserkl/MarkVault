@@ -211,6 +211,8 @@ import {
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
 import { dispatchWebhookBroadcast, sendWebhookToTarget } from './core/webhookService'
+import { McpBridgeService } from './core/mcpBridgeService'
+import type { McpBridgeConfig, McpClientTargetId } from '../shared/mcpBridge'
 import type { WebhookChannelUpsertInput, WebhookPushMessage } from '../shared/webhook'
 import {
   ORB_DEFAULT_SIZE,
@@ -452,7 +454,36 @@ function endShortcutRecording(sender: Electron.WebContents): void {
 }
 let memoryManager: MemoryManager | null = null
 let aiRuntime: AiRuntimeController | null = null
+let mcpBridgeService: McpBridgeService | null = null
 let activeDb: VaultDatabase | null = null
+
+function ensureMcpBridgeService(): McpBridgeService {
+  if (!mcpBridgeService) {
+    mcpBridgeService = new McpBridgeService({
+      appVersion: app.getVersion(),
+      getConfig: () => configStore.getMcpBridgeConfig(),
+      updateConfig: (patch) => configStore.updateMcpBridgeConfig(patch),
+      getDatabase: () => (activeDb && !activeDb.isClosed() ? activeDb : null),
+      onVaultMutated: (event) => {
+        if (event.reminderChanged) {
+          notifyRemindersMutated(true)
+        } else {
+          activeSync?.notifyLocalChange()
+        }
+        if (event.changedNoteIds.length > 0 || !event.reminderChanged) {
+          sendToAllWindows('vault:reloaded', {
+            changedNoteIds: event.changedNoteIds,
+            localSource: true
+          })
+        }
+      },
+      onStatusChanged: (status) => {
+        sendToAllWindows('mcp:status-changed', status)
+      }
+    })
+  }
+  return mcpBridgeService
+}
 let activeSync: GitSyncService | null = null
 let activeReminderScheduler: ReminderScheduler | null = null
 let activeWriteGate: WriteGate = new WriteGate()
@@ -10182,6 +10213,17 @@ function registerIpcHandlers(): void {
     }
   )
 
+  // ==================== Local Loopback MCP Bridge (External AI Harnesses) ====================
+  handle('mcp:get-status', () => ensureMcpBridgeService().getStatus())
+  handle('mcp:update-config', (_e, patch: Partial<McpBridgeConfig>) =>
+    ensureMcpBridgeService().updateConfig(patch)
+  )
+  handle('mcp:rotate-token', () => ensureMcpBridgeService().rotateToken())
+  handle('mcp:get-snippets', () => ensureMcpBridgeService().getClientSnippets())
+  handle('mcp:install-client', (_e, targetId: McpClientTargetId) =>
+    ensureMcpBridgeService().installToClient(targetId)
+  )
+
   handle('alerts:list', () => floatingAlertQueue)
   handle('alerts:dismiss', (_e, alertId?: string) => dismissFloatingAlert(alertId))
 
@@ -14323,6 +14365,13 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers()
 
+  // Initialize local loopback MCP Bridge if enabled in user settings (auto-deploys hot-updateable shim)
+  void ensureMcpBridgeService()
+    .initializeFromConfig()
+    .catch((err) => {
+      console.warn('[MarkVault] Failed to initialize MCP bridge:', err)
+    })
+
   // Auto-open last used vault if it still exists on disk
   const lastVault = configStore.getAppConfig().currentVaultPath
   if (lastVault && fs.existsSync(lastVault)) {
@@ -14607,6 +14656,7 @@ app.on('before-quit', (event) => {
       closeFloatingAlertWindow()
       closeFloatingOrbWindow(false)
       closeAllStandalonePluginWindows()
+      await mcpBridgeService?.stop().catch(() => undefined)
       aiRuntime?.onVaultChanged()
       closeAllAiHistoryDbs()
       memoryManager?.stop()

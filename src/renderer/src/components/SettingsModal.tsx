@@ -87,6 +87,7 @@ import {
 } from '@shared/theme'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { WebhookChannelsSection } from './WebhookChannelsSection'
+import { McpBridgeSection } from './McpBridgeSection'
 import { FloatingOrbSettingsRows } from './orb/FloatingOrbSettingsRows'
 import { SensitiveScanRow } from './SensitiveScanRow'
 import { useGlobalShortcuts } from './GlobalShortcutsPanel'
@@ -1606,7 +1607,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       title: '连接',
       items: [
         { id: 'sync', label: '同步', subtitle: 'Git 远程仓库、同步策略与日志', group: '连接', icon: GitBranch },
-        { id: 'ai', label: 'AI 模型', subtitle: '模型档案、接口密钥与提示词', group: '连接', icon: Sparkles }
+        { id: 'ai', label: 'AI 模型', subtitle: '模型档案、接口密钥与提示词', group: '连接', icon: Sparkles },
+        { id: 'mcp', label: 'AI 外部通道', subtitle: 'MCP 接入 Claude / Cursor / Antigravity', group: '连接', icon: PlugZap }
       ]
     },
     {
@@ -3224,6 +3226,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </SettingsGroup>
               ))}
+
+              {/* 2.6 Local Loopback MCP Bridge (External AI Harnesses) */}
+              {tab === 'mcp' && (
+                <div data-guide-section="本地 MCP 通道">
+                  <McpBridgeSection onToast={onToast} />
+                </div>
+              )}
 
               {/* 2.5 AI Assistant — Clean 3-Tab Layout */}
               {tab === 'ai' && aiCfg && (
