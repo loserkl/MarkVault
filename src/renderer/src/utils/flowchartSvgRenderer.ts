@@ -496,14 +496,10 @@ function renderSwimlaneSvg(
     const hcx = x + headerW / 2
     const badgeH = 18
     const badgeW = Math.max(18, countText.length * 7 + 8)
-    const maxTitleH = Math.max(24, h - badgeH - 28)
+    const badgeCy = y + h - badgeH / 2 - 10
+    const maxTitleH = Math.max(24, h - (badgeH + 20) * 2)
     const displayTitle = truncateText(title, maxTitleH, 12)
-    const estTitleSpan = Math.min(maxTitleH, estimateTextWidth(displayTitle, 12.5))
-    const gap = 8
-    const groupH = estTitleSpan + gap + badgeH
-    const groupTop = y + Math.max(10, (h - groupH) / 2)
-    const titleCy = groupTop + estTitleSpan / 2
-    const badgeCy = Math.min(y + h - badgeH / 2 - 8, groupTop + estTitleSpan + gap + badgeH / 2)
+    const titleCy = y + h / 2
 
     parts.push(
       `<text x="${fmt(hcx)}" y="${fmt(titleCy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="12" font-weight="600" text-anchor="middle" dominant-baseline="central" style="writing-mode:vertical-rl;text-orientation:mixed;letter-spacing:0.06em">${escapeXml(displayTitle)}</text>`
@@ -561,11 +557,11 @@ function renderSwimlaneSvg(
     const badgeH = 17
     const badgeW = Math.max(20, countText.length * 7 + 12)
     const badgeX = x + w - 12 - badgeW
-    const maxTitleW = Math.max(40, w - 34 - badgeW)
+    const maxTitleW = Math.max(40, w - (badgeW + 24) * 2)
     const displayTitle = truncateText(title, maxTitleW, 12)
 
     parts.push(
-      `<text x="${fmt(x + 12)}" y="${fmt(hcy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="12" font-weight="600" text-anchor="start" dominant-baseline="central">${escapeXml(displayTitle)}</text>`
+      `<text x="${fmt(x + w / 2)}" y="${fmt(hcy)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="12" font-weight="600" text-anchor="middle" dominant-baseline="central">${escapeXml(displayTitle)}</text>`
     )
     parts.push(
       `<rect x="${fmt(badgeX)}" y="${fmt(hcy - badgeH / 2)}" width="${fmt(badgeW)}" height="${fmt(badgeH)}" rx="8.5" ry="8.5" fill="${palette.badgeBg}"/>`
@@ -592,7 +588,7 @@ function renderSwimlaneSvg(
           const sy = bodyY + bodyH * stops[i]
           const label = truncateText(secTitle, Math.max(24, w - 24), 11)
           parts.push(
-            `<text x="${fmt(x + 12)}" y="${fmt(sy + 14)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="11" font-weight="500" opacity="0.72" text-anchor="start" dominant-baseline="central">${escapeXml(label)}</text>`
+            `<text x="${fmt(x + w / 2)}" y="${fmt(sy + 14)}" fill="${palette.fg}" font-family="${escapeXml(FONT_FAMILY)}" font-size="11" font-weight="500" opacity="0.72" text-anchor="middle" dominant-baseline="central">${escapeXml(label)}</text>`
           )
         }
       }

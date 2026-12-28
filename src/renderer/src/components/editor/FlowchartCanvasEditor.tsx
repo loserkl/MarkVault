@@ -358,7 +358,7 @@ const WorkflowNodeComponent: React.FC<NodeProps<WorkflowRFNode>> = React.memo(({
             className="nodrag nopan w-full min-w-[76px] resize-none rounded-sm bg-window/90 px-1.5 py-0.5 text-footnote text-center leading-snug text-primary outline-none ring-1 ring-accent select-text"
           />
         ) : (
-          <div className="text-footnote font-medium leading-snug break-words whitespace-pre-wrap max-w-full">
+          <div className="text-footnote font-medium leading-snug text-center break-words whitespace-pre-wrap max-w-full">
             {data.label || id}
           </div>
         )}
@@ -519,14 +519,14 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
         {!editing && !data.locked && (
           <GripVertical
             aria-hidden="true"
-            className="w-3 h-3 opacity-45 shrink-0"
+            className="mv-wf-lane-header-icon w-3 h-3 opacity-45 shrink-0"
             strokeWidth={2}
           />
         )}
         {!editing && data.locked && (
           <Lock
             aria-hidden="true"
-            className="w-3 h-3 opacity-70 shrink-0"
+            className="mv-wf-lane-header-icon w-3 h-3 opacity-70 shrink-0"
             strokeWidth={2}
           />
         )}
@@ -549,12 +549,12 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
                 setEditing(false)
               }
             }}
-            className={`nodrag nopan w-36 rounded-sm bg-window/95 px-2 py-0.5 text-caption font-semibold text-primary outline-none ring-1 ring-accent select-text ${
+            className={`nodrag nopan w-36 rounded-sm bg-window/95 px-2 py-0.5 text-caption font-semibold text-center text-primary outline-none ring-1 ring-accent select-text ${
               data.laneOrientation === 'horizontal' ? 'mv-wf-lane-edit-float' : ''
             }`}
           />
         ) : (
-          <span className="mv-wf-lane-title text-caption font-semibold truncate flex-1 min-w-0">
+          <span className="mv-wf-lane-title text-caption font-semibold truncate text-center">
             {data.title}
           </span>
         )}
@@ -589,7 +589,7 @@ const SwimlaneNodeComponent: React.FC<NodeProps<SwimlaneRFNode>> = React.memo(({
             ) : (
               <span
                 key={`sec-${idx}`}
-                className="mv-wf-lane-section-label px-3"
+                className="mv-wf-lane-section-label text-center px-3"
                 style={{
                   top: `calc(${start * 100}% + 6px)`,
                   left: 0,
