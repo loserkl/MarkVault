@@ -16,8 +16,9 @@ export const WEB_TOOL_FIND_HIGHLIGHT_CSS = `
 ::highlight(mv-find-active) { background-color: #ff9500; color: #111827; }
 `
 
-// 浏览器原生 Cmd/Ctrl+F 透传检测：捕获阶段监听并在微任务中读取 defaultPrevented，
-// 网页自身消费快捷键时（如内嵌编辑器/在线文档）不抢占，未消费时回退打开 MarkVault DOM 搜索栏。
+// 浏览器原生 Cmd/Ctrl+F 透传检测：捕获阶段保存事件引用，在整轮 dispatch 结束后由主进程直接读取
+// event.defaultPrevented（避免 Blink 在单个监听器后立即刷新微任务导致误判）；
+// 网页自身消费快捷键时不抢占，未消费时回退打开 MarkVault DOM 搜索栏。
 export function buildInstallFindKeyDelegationHookScript(): string {
   return `(() => {
     function attach(win) {
@@ -28,11 +29,7 @@ export function buildInstallFindKeyDelegationHookScript(): string {
           const isMac = /mac/i.test((win.navigator && win.navigator.platform) || '');
           const mod = isMac ? (e.metaKey && !e.ctrlKey) : (e.ctrlKey && !e.metaKey);
           if (!mod || e.altKey || e.shiftKey || e.code !== 'KeyF') return;
-          const record = { ts: Date.now(), prevented: Boolean(e.defaultPrevented), consumed: false };
-          globalThis.__mvLastFindKey = record;
-          queueMicrotask(() => {
-            record.prevented = Boolean(e.defaultPrevented);
-          });
+          globalThis.__mvLastFindKey = { ts: Date.now(), event: e, consumed: false };
         }, true);
       } catch {}
     }
@@ -54,10 +51,13 @@ export function buildConsumeFindKeyOutcomeScript(sinceMs: number): string {
   return `(() => {
     const rec = globalThis.__mvLastFindKey;
     if (!rec || rec.consumed || typeof rec.ts !== 'number' || (Date.now() - rec.ts) > ${cutoff}) {
+      if (rec) rec.event = null;
       return { seen: false, prevented: false };
     }
     rec.consumed = true;
-    return { seen: true, prevented: Boolean(rec.prevented) };
+    const prevented = Boolean(rec.event && rec.event.defaultPrevented);
+    rec.event = null;
+    return { seen: true, prevented };
   })();`
 }
 
@@ -201,6 +201,36 @@ function __mvGetMatchViewportRect(entry) {
   if (!r) return null;
   const offset = __mvGetFrameOffset(entry.frameEl);
   return { left: r.left + offset.x, top: r.top + offset.y, width: r.width, height: r.height };
+}
+
+function __mvIsClippedByNonScrollableAncestor(targetNode, rawRect, doc) {
+  if (!targetNode || !rawRect || !doc) return false;
+  try {
+    const targetWin = doc.defaultView || window;
+    let parent = targetNode.nodeType === 1 ? targetNode.parentElement : (targetNode.parentElement || null);
+    while (parent && parent !== doc.body && parent !== doc.documentElement) {
+      const style = targetWin.getComputedStyle(parent);
+      if (style) {
+        const oy = style.overflowY;
+        const ox = style.overflowX;
+        const hardClipY = oy === 'hidden' || oy === 'clip';
+        const hardClipX = ox === 'hidden' || ox === 'clip';
+        if (hardClipY || hardClipX) {
+          const pr = parent.getBoundingClientRect();
+          if (hardClipY && (pr.height <= 2 || rawRect.bottom <= pr.top + 1 || rawRect.top >= pr.bottom - 1)) {
+            return true;
+          }
+          if (hardClipX && (pr.width <= 2 || rawRect.right <= pr.left + 1 || rawRect.left >= pr.right - 1)) {
+            return true;
+          }
+        }
+      }
+      parent = parent.parentElement;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
 }
 
 function __mvIsMatchClippedByScrollAncestor(entry, rawRect) {
@@ -571,20 +601,26 @@ function __mvScrollMatchIntoView(entry) {
     }
 
     // Step 1: Synchronously scroll ONLY explicitly scrollable inner containers (never overflow:hidden/clip!).
+    // Also include <body> when <html> is overflow:hidden and <body> is the actual scrollable container.
     const topVh = targetWin.innerHeight || 0;
     const topVw = targetWin.innerWidth || 0;
     let handledByInnerY = false;
     let handledByInnerX = false;
     let lockedAppShellY = false;
+    const htmlStyleRoot = targetDoc.documentElement ? targetWin.getComputedStyle(targetDoc.documentElement) : null;
+    const htmlLockedY = Boolean(htmlStyleRoot && (htmlStyleRoot.overflowY === 'hidden' || htmlStyleRoot.overflowY === 'clip'));
     let parent = targetNode.parentElement;
-    while (parent && parent !== targetDoc.body && parent !== targetDoc.documentElement) {
+    while (parent && parent !== targetDoc.documentElement) {
+      const isBody = parent === targetDoc.body;
+      if (isBody && !htmlLockedY) break;
       try {
         const style = targetWin.getComputedStyle(parent);
         const canY = style && __mvIsScrollableOverflow(style.overflowY) && parent.scrollHeight > parent.clientHeight + 2;
         const canX = style && __mvIsScrollableOverflow(style.overflowX) && parent.scrollWidth > parent.clientWidth + 2;
-        if (style && (style.overflowY === 'hidden' || style.overflowY === 'clip') && topVh > 0) {
+        if (!isBody && style && (style.overflowY === 'hidden' || style.overflowY === 'clip') && topVh > 0) {
           const prLock = parent.getBoundingClientRect();
-          if (prLock.height >= topVh * 0.8 && prLock.top <= 16) {
+          // Only treat as a viewport-locked app shell when bounded to the viewport height (not a tall wrapper).
+          if (prLock.height >= topVh * 0.8 && prLock.height <= topVh + 32 && prLock.top >= -16 && prLock.top <= 32) {
             lockedAppShellY = true;
           }
         }
@@ -632,6 +668,22 @@ function __mvScrollMatchIntoView(entry) {
         // ignore
       }
       parent = parent.parentElement;
+    }
+
+    // Scroll inside a multi-line <textarea> to bring the matched line into view without stealing Find focus
+    if (entry.kind === 'input' && entry.element && entry.element.tagName === 'TEXTAREA' && typeof entry.start === 'number') {
+      try {
+        const ta = entry.element;
+        if (ta.scrollHeight > ta.clientHeight + 4) {
+          const val = String(ta.value || '');
+          const totalLines = Math.max(1, val.split('\\n').length);
+          const matchLine = val.slice(0, entry.start).split('\\n').length - 1;
+          const approxY = (matchLine / totalLines) * ta.scrollHeight;
+          ta.scrollTop = __mvClamp(approxY - ta.clientHeight * 0.35, 0, ta.scrollHeight - ta.clientHeight);
+        }
+      } catch {
+        // ignore
+      }
     }
 
     // If match lives inside an iframe, adjust only explicitly scrollable ancestors (never native scrollIntoView,
@@ -946,8 +998,10 @@ export function buildExecuteFindScript(params: {
         if (hasRealLayout) {
           const offset = __mvGetFrameOffset(frameEl);
           const rects = range.getClientRects();
+          let rawFirst = null;
           for (let rIdx = 0; rIdx < rects.length; rIdx++) {
             if (rects[rIdx].width >= 0.5 || rects[rIdx].height >= 0.5) {
+              rawFirst = rects[rIdx];
               rect = {
                 left: rects[rIdx].left + offset.x,
                 top: rects[rIdx].top + offset.y,
@@ -957,7 +1011,8 @@ export function buildExecuteFindScript(params: {
               break;
             }
           }
-          if (!rect) continue; // Collapsed / sr-only / hidden off-layout match
+          if (!rect || !rawFirst) continue; // Collapsed / sr-only / hidden off-layout match
+          if (__mvIsClippedByNonScrollableAncestor(startSeg.node, rawFirst, doc)) continue;
         }
 
         const idx = matches.length;
@@ -1010,7 +1065,8 @@ export function buildExecuteFindScript(params: {
       let rect = null;
       if (hasRealLayout) {
         const r = el.getBoundingClientRect();
-        if (r.width < 1 && r.height < 1) return;
+        if (r.width < 12 || r.height < 12) return;
+        if (__mvIsClippedByNonScrollableAncestor(el, r, doc)) return;
         rect = { left: r.left + offset.x, top: r.top + offset.y, width: r.width, height: r.height };
       }
       const yRatio = computeYRatio(rect);

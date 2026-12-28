@@ -370,6 +370,7 @@ export class WebToolView {
       const isMac = process.platform === 'darwin'
       const mod = isMac ? input.meta && !input.control : input.control && !input.meta
       if (mod && !input.alt && !input.shift && input.code === 'KeyF') {
+        if (input.isAutoRepeat) return
         // Browser-native Cmd/Ctrl+F delegation: do NOT preventDefault before the page sees KeyF,
         // so in-page editors (Nacos Monaco, CodeMirror, Ace, Notion, Feishu) keep their native Ctrl+F.
         // If the page does not consume KeyF, fall back cleanly to MarkVault's enhanced Find bar.
