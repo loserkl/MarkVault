@@ -719,6 +719,11 @@ export const api = {
     ipcRenderer.invoke('orb:move-plugin', move),
   orbTogglePluginPin: (pluginId: string): Promise<OrbMenuData> =>
     ipcRenderer.invoke('orb:toggle-plugin-pin', pluginId),
+  orbRenameWebPlugin: (
+    pluginId: string,
+    name: string,
+    shortName?: string
+  ): Promise<OrbMenuData> => ipcRenderer.invoke('orb:rename-web-plugin', pluginId, name, shortName),
   orbListSystemApps: (forceRefresh?: boolean): Promise<OrbSystemAppCandidate[]> =>
     ipcRenderer.invoke('orb:list-system-apps', forceRefresh),
   orbGetAppIcon: (appPath: string): Promise<string | null> =>
@@ -1117,6 +1122,12 @@ export const api = {
     manifest: PluginManifest
   ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
     ipcRenderer.invoke('plugins:install-manifest', manifest),
+  renameWebPlugin: (
+    pluginId: string,
+    name: string,
+    shortName?: string
+  ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
+    ipcRenderer.invoke('plugins:rename-web', pluginId, name, shortName),
   installAiHtmlAppPlugin: (params: {
     manifest: PluginManifest
     htmlSource: string

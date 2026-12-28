@@ -390,6 +390,7 @@ export function validateExternalManifest(
     outputLanguage:
       typeof obj.outputLanguage === 'string' ? obj.outputLanguage.trim().slice(0, 24) : 'text',
     aiAppGenerated: obj.aiAppGenerated === true ? true : undefined,
+    customNamed: obj.customNamed === true ? true : undefined,
     sourceUrl: typeof obj.sourceUrl === 'string' ? obj.sourceUrl.trim().slice(0, 500) : undefined
   }
 
@@ -1232,6 +1233,45 @@ export class PluginStore {
     const plugins = this.listPlugins()
     const installed = plugins.find((p) => p.manifest.id === manifest.id)!
     return { installed, plugins }
+  }
+
+  /**
+   * Renames an installed online/local web-tool plugin while preserving its ID, URL,
+   * enabled/pinned state, sort order, categories, bookmarks, and shortcuts.
+   */
+  renameWebPlugin(
+    id: string,
+    rawName: string,
+    rawShortName?: string
+  ): {
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+  } {
+    const cleanId = typeof id === 'string' ? id.trim() : ''
+    const existing = cleanId ? this.ensureExternalsCache().get(cleanId) : undefined
+    if (!existing) {
+      throw new Error('未找到对应的插件')
+    }
+    if (existing.manifest.kind !== 'web-tool' || existing.manifest.aiAppGenerated) {
+      throw new Error('仅支持修改网页插件的名称')
+    }
+    const cleanName = typeof rawName === 'string' ? rawName.trim().slice(0, 48) : ''
+    if (!cleanName) {
+      throw new Error('请输入插件名称')
+    }
+    const cleanShortName =
+      typeof rawShortName === 'string' && rawShortName.trim()
+        ? rawShortName.trim().slice(0, 12)
+        : cleanName.slice(0, 8)
+    return this.installManifest(
+      {
+        ...existing.manifest,
+        name: cleanName,
+        shortName: cleanShortName,
+        customNamed: true
+      },
+      { skipSnapshot: true }
+    )
   }
 
   private aiHtmlAppDir(id: string): string {

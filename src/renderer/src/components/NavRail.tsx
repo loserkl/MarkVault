@@ -1,6 +1,6 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  House, AlertTriangle, Bell, CalendarDays, Check, FolderOpen, FolderTree, Search,
+  House, AlertTriangle, ArrowUpRight, Bell, CalendarDays, Check, FolderOpen, FolderTree, Search,
   NotebookPen, PanelLeftClose, PanelLeftOpen, Pencil, Puzzle, Settings, Sparkles, Star, Tags, Trash2, X, ArrowLeftRight
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginUsageSnapshot } from '@shared/types'
@@ -8,9 +8,12 @@ import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
 import { resolveTagColor } from '../utils/tagColor'
 import { useToast } from '../ui'
+import { FeatureBoundary } from '../ui/FeatureBoundary'
 import { PluginIcon } from './PluginIcon'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
+
+const PluginRenameDialog = lazy(() => import('./PluginRenameDialog'))
 
 type NavRailProps = Pick<UnifiedSidebarProps,
   'isMac' | 'tags' | 'stats' | 'selection' | 'onSelectNav' |
@@ -71,6 +74,8 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
   const [renamingTagId, setRenamingTagId] = useState<string | null>(null)
   const [renameTagText, setRenameTagText] = useState('')
   const [tagFilterQuery, setTagFilterQuery] = useState('')
+  const [pluginMenu, setPluginMenu] = useState<{ id: string; anchor: HTMLElement; point: { x: number; y: number } } | null>(null)
+  const [renamePluginId, setRenamePluginId] = useState<string | null>(null)
   const tagBtnRef = useRef<HTMLButtonElement | null>(null)
   const vaultBtnRef = useRef<HTMLButtonElement | null>(null)
   const railRef = useRef<HTMLElement | null>(null)
@@ -233,20 +238,37 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
             <RailButton icon={<Sparkles />} label="AI 中心" active={aiHubActive} onClick={onOpenAiHub} />
           )}
           <RailButton icon={<Puzzle />} label="插件中心" shortcut={shortcut('plugins')} onClick={onOpenPluginCenter} />
-          {frequentPlugins.map(({ manifest }) => (
-            <RailButton
-              key={manifest.id}
-              pluginId={manifest.id}
-              icon={<PluginIcon icon={manifest.icon} colored={false} />}
-              label={manifest.name}
-              shortcut={manifest.id === 'builtin.screenshot-pin' ? shortcut('screenshotPin') : manifest.shortcut}
-              onClick={() => onOpenPlugin(manifest.id)}
-              onContextMenu={manifest.id === 'builtin.screenshot-pin' ? (event) => {
-                event.preventDefault()
-                onOpenPlugin('builtin.screenshot-pin:manager')
-              } : undefined}
-            />
-          ))}
+          {frequentPlugins.map((record) => {
+            const { manifest, builtin } = record
+            const canRenameWeb = !builtin && manifest.kind === 'web-tool' && !manifest.aiAppGenerated
+            return (
+              <RailButton
+                key={manifest.id}
+                pluginId={manifest.id}
+                icon={<PluginIcon icon={manifest.icon} colored={false} />}
+                label={manifest.name}
+                shortcut={manifest.id === 'builtin.screenshot-pin' ? shortcut('screenshotPin') : manifest.shortcut}
+                onClick={() => onOpenPlugin(manifest.id)}
+                onContextMenu={
+                  manifest.id === 'builtin.screenshot-pin'
+                    ? (event) => {
+                        event.preventDefault()
+                        onOpenPlugin('builtin.screenshot-pin:manager')
+                      }
+                    : canRenameWeb
+                      ? (event) => {
+                          event.preventDefault()
+                          setPluginMenu({
+                            id: manifest.id,
+                            anchor: event.currentTarget,
+                            point: { x: event.clientX, y: event.clientY }
+                          })
+                        }
+                      : undefined
+                }
+              />
+            )
+          })}
         </div>
       </div>
       <div className="mv-rail-spacer" />
@@ -510,6 +532,61 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
             onSelect={onSwitchVault}
           />
         </PortalMenu>
+
+        {/* Portal: Frequent Web Plugin Context Menu */}
+        {(() => {
+          const menuPlugin = pluginMenu
+            ? plugins.find(
+                (p) => !p.builtin && p.manifest.kind === 'web-tool' && !p.manifest.aiAppGenerated && p.manifest.id === pluginMenu.id
+              )
+            : undefined
+          const renamePlugin = renamePluginId
+            ? plugins.find(
+                (p) => !p.builtin && p.manifest.kind === 'web-tool' && !p.manifest.aiAppGenerated && p.manifest.id === renamePluginId
+              )
+            : undefined
+          return (
+            <>
+              <PortalMenu
+                open={Boolean(menuPlugin)}
+                anchorEl={pluginMenu?.anchor}
+                point={pluginMenu?.point}
+                onClose={() => setPluginMenu(null)}
+              >
+                {menuPlugin && (
+                  <>
+                    <MenuSection title={menuPlugin.manifest.name} />
+                    <MenuItem
+                      icon={<ArrowUpRight size={14} strokeWidth={1.75} />}
+                      label="打开插件"
+                      onSelect={() => {
+                        setPluginMenu(null)
+                        onOpenPlugin(menuPlugin.manifest.id)
+                      }}
+                    />
+                    <MenuItem
+                      icon={<Pencil size={14} strokeWidth={1.75} />}
+                      label="修改名称…"
+                      onSelect={() => {
+                        setPluginMenu(null)
+                        setRenamePluginId(menuPlugin.manifest.id)
+                      }}
+                    />
+                  </>
+                )}
+              </PortalMenu>
+              {renamePlugin && (
+                <FeatureBoundary>
+                  <PluginRenameDialog
+                    key={renamePlugin.manifest.id}
+                    plugin={renamePlugin.manifest}
+                    onClose={() => setRenamePluginId(null)}
+                  />
+                </FeatureBoundary>
+              )}
+            </>
+          )
+        })()}
 
     </nav>
   )

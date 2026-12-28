@@ -1158,6 +1158,8 @@ export interface PluginManifest {
   aiConfig?: AiPluginDefinition
   /** Marks a local HTML web-tool generated inside MarkVault's AI Extension Studio */
   aiAppGenerated?: boolean
+  /** Marks a user-customized display name so official copy normalization never reverts it */
+  customNamed?: boolean
   /** Original remote URL when installed from online source */
   sourceUrl?: string
   /** Transient embedded HTML source used during .mvext.json bundle export or remote catalog distribution */

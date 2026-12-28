@@ -44,6 +44,7 @@ export interface OrbMenuPluginItem {
   icon: PluginIconName
   category: PluginCategory
   pinned: boolean
+  isWebTool?: boolean
   shortcut?: string
 }
 

@@ -1180,6 +1180,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         ...manifest,
         name: nextName,
         shortName: nextShortName,
+        customNamed: true,
         webUrl: nextUrl,
         description: nextDesc
       })

@@ -15,6 +15,7 @@ import {
   ListPlus,
   Magnet,
   Pause,
+  Pencil,
   Pin,
   PinOff,
   Play,
@@ -39,6 +40,7 @@ import {
 import { PluginIcon } from '../PluginIcon'
 import { CloseButton, formatShortcut, IconButton, Kbd, SearchField } from '../../ui'
 import { OrbMenuSettingsView } from './OrbMenuSettingsView'
+import { OrbRenameModal, type OrbRenameModalTarget } from './OrbRenameModal'
 import { OrbShortcutModal, type OrbShortcutModalTarget } from './OrbShortcutModal'
 
 const DRAG_THRESHOLD_PX = 11
@@ -135,6 +137,7 @@ export function OrbPluginMenuWindow() {
   const [appIcons, setAppIcons] = useState<Record<string, string>>({})
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [shortcutTarget, setShortcutTarget] = useState<OrbShortcutModalTarget | null>(null)
+  const [renameTarget, setRenameTarget] = useState<OrbRenameModalTarget | null>(null)
   const [dragUI, setDragUI] = useState<{
     item: GridItem
     x: number
@@ -162,6 +165,8 @@ export function OrbPluginMenuWindow() {
   const fullOrderRef = useRef<string[]>([])
   const shortcutTargetRef = useRef<OrbShortcutModalTarget | null>(null)
   shortcutTargetRef.current = shortcutTarget
+  const renameTargetRef = useRef<OrbRenameModalTarget | null>(null)
+  renameTargetRef.current = renameTarget
   const viewRef = useRef<'grid' | 'settings'>(view)
   viewRef.current = view
 
@@ -189,6 +194,7 @@ export function OrbPluginMenuWindow() {
     setHoveredKey((prev) => (prev === null ? prev : null))
     setContextMenu((prev) => (prev === null ? prev : null))
     setShortcutTarget((prev) => (prev === null ? prev : null))
+    setRenameTarget((prev) => (prev === null ? prev : null))
     if (listRef.current && listRef.current.scrollTop !== 0) listRef.current.scrollTop = 0
     window.requestAnimationFrame(() => searchRef.current?.focus())
   }, [])
@@ -259,7 +265,7 @@ export function OrbPluginMenuWindow() {
       resetTransientView()
     })
     const onFocus = () => {
-      if (viewRef.current === 'grid' && !shortcutTargetRef.current) {
+      if (viewRef.current === 'grid' && !shortcutTargetRef.current && !renameTargetRef.current) {
         searchRef.current?.focus()
       }
     }
@@ -484,7 +490,7 @@ export function OrbPluginMenuWindow() {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || shortcutTarget) return
+      if (event.isComposing || shortcutTarget || renameTarget) return
       if (dragRef.current?.active) {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -564,6 +570,7 @@ export function OrbPluginMenuWindow() {
     handleActivateItem,
     handleClose,
     query.length,
+    renameTarget,
     shortcutTarget,
     view
   ])
@@ -803,7 +810,12 @@ export function OrbPluginMenuWindow() {
       const cardRect = cardRef.current?.getBoundingClientRect()
       if (!cardRect) return
       const menuWidth = 184
-      const menuHeight = item.kind === 'core' ? 76 : 112
+      const menuHeight =
+        item.kind === 'core'
+          ? 76
+          : item.kind === 'plugin' && item.plugin.isWebTool
+            ? 142
+            : 112
       const rawX = event.clientX - cardRect.left
       const rawY = event.clientY - cardRect.top
       const x = Math.max(6, Math.min(rawX, cardRect.width - menuWidth - 6))
@@ -1159,7 +1171,7 @@ export function OrbPluginMenuWindow() {
                       dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'before'
                     const isDropAfter =
                       dragUI?.dropTargetKey === entry.key && dragUI.dropPosition === 'after'
-                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${formatShortcut(item.shortcut, isMac)}` : ''}\n拖动可自由排序 · 右键可设置快捷键或置顶`
+                    const tip = `${item.fullName}${item.description ? `\n${item.description}` : ''}${item.shortcut ? `\n快捷键：${formatShortcut(item.shortcut, isMac)}` : ''}\n拖动可自由排序 · 右键可${item.isWebTool ? '修改名称、' : ''}设置快捷键或置顶`
 
                     return (
                       <button
@@ -1324,6 +1336,27 @@ export function OrbPluginMenuWindow() {
               <Play className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
               <span>打开</span>
             </button>
+            {contextMenu.item.kind === 'plugin' && contextMenu.item.plugin.isWebTool && (
+              <button
+                type="button"
+                data-composite-row="true"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.item.kind === 'plugin' ? contextMenu.item.plugin : null
+                  setContextMenu(null)
+                  if (!target) return
+                  setRenameTarget({
+                    id: target.id,
+                    fullName: target.fullName,
+                    shortName: target.name
+                  })
+                }}
+                className="h-7 px-2 rounded-md text-caption text-primary hover:bg-subtle flex items-center gap-2 text-left cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                <span>修改名称…</span>
+              </button>
+            )}
             <button
               type="button"
               data-composite-row="true"
@@ -1409,6 +1442,15 @@ export function OrbPluginMenuWindow() {
             isMac={isMac}
             onSaved={(fresh) => applySnapshot(fresh, false)}
             onClose={() => setShortcutTarget(null)}
+          />
+        )}
+
+        {/* Inline web plugin rename modal */}
+        {renameTarget && (
+          <OrbRenameModal
+            target={renameTarget}
+            onSaved={(fresh) => applySnapshot(fresh, false)}
+            onClose={() => setRenameTarget(null)}
           />
         )}
 

@@ -5287,6 +5287,7 @@ function getOrbMenuDataSnapshot(): OrbMenuData {
       icon: p.manifest.icon,
       category: p.manifest.category,
       pinned: p.pinned,
+      isWebTool: p.manifest.kind === 'web-tool' && !p.manifest.aiAppGenerated && !p.builtin,
       shortcut: shortcutEntry(pluginShortcutId(p.manifest.id))
     })),
     externalApps,
@@ -5408,7 +5409,7 @@ function getOrbMenuDataKey(): string {
     return entry?.enabled && entry.accelerator ? entry.accelerator : ''
   }
   const pluginPart = enabledPlugins
-    .map((p) => `${p.manifest.id}:${p.pinned ? 1 : 0}:${p.manifest.shortName || p.manifest.name}:${shortcutKey(pluginShortcutId(p.manifest.id))}`)
+    .map((p) => `${p.manifest.id}:${p.pinned ? 1 : 0}:${p.manifest.name}:${p.manifest.shortName || ''}:${shortcutKey(pluginShortcutId(p.manifest.id))}`)
     .join(',')
   const appPart = configStore
     .getOrbExternalApps()
@@ -7928,6 +7929,7 @@ function registerIpcHandlers(): void {
           'orb:launch-plugin',
           'orb:move-plugin',
           'orb:toggle-plugin-pin',
+          'orb:rename-web-plugin',
           'orb:list-system-apps',
           'orb:get-app-icon',
           'orb:add-external-app',
@@ -9645,6 +9647,22 @@ function registerIpcHandlers(): void {
     }
     return getOrbMenuDataSnapshot()
   })
+  handle('orb:rename-web-plugin', (_e, pluginId: unknown, name: unknown, shortName?: unknown) => {
+    if (typeof pluginId !== 'string' || typeof name !== 'string') {
+      throw new Error('无效的重命名参数')
+    }
+    const res = pluginStore.renameWebPlugin(
+      pluginId,
+      name,
+      typeof shortName === 'string' ? shortName : undefined
+    )
+    const openWin = standalonePluginWindows.get(res.installed.manifest.id)
+    if (openWin && !openWin.win.isDestroyed()) {
+      openWin.win.setTitle(res.installed.manifest.name)
+    }
+    publishPluginCatalogChange()
+    return getOrbMenuDataSnapshot()
+  })
   handle('orb:list-system-apps', (_e, forceRefresh?: unknown) =>
     scanInstalledSystemApps(Boolean(forceRefresh))
   )
@@ -10470,9 +10488,22 @@ function registerIpcHandlers(): void {
   handle('plugins:install-manifest', (_e, manifest: PluginManifest) => {
     const wasEnabled = pluginStore.isPluginEnabled(manifest.id)
     const installed = pluginStore.installManifest(manifest)
+    const openWin = standalonePluginWindows.get(installed.installed.manifest.id)
+    if (openWin && !openWin.win.isDestroyed()) {
+      openWin.win.setTitle(installed.installed.manifest.name)
+    }
     syncPluginRuntime(installed.installed.manifest.id, wasEnabled)
     publishPluginCatalogChange()
     return installed
+  })
+  handle('plugins:rename-web', (_e, pluginId: string, name: string, shortName?: string) => {
+    const res = pluginStore.renameWebPlugin(pluginId, name, shortName)
+    const openWin = standalonePluginWindows.get(res.installed.manifest.id)
+    if (openWin && !openWin.win.isDestroyed()) {
+      openWin.win.setTitle(res.installed.manifest.name)
+    }
+    publishPluginCatalogChange()
+    return res
   })
   handle(
     'plugins:install-ai-html-app',

@@ -257,8 +257,9 @@ export function normalizeOfficialPluginCopy(manifest: PluginManifest): PluginMan
     return manifest
   }
   const author = manifest.author === LEGACY_EXTENSION_AUTHOR ? MARKVAULT_AUTHOR : manifest.author
-  if (manifest.name === copy.name && manifest.description === copy.description && manifest.author === author) {
+  const nextName = manifest.customNamed ? manifest.name : copy.name
+  if (manifest.name === nextName && manifest.description === copy.description && manifest.author === author) {
     return manifest
   }
-  return { ...manifest, author, name: copy.name, description: copy.description }
+  return { ...manifest, author, name: nextName, description: copy.description }
 }

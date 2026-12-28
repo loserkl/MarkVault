@@ -10,6 +10,7 @@ import {
   FolderCog,
   Keyboard,
   Minus,
+  Pencil,
   Pin,
   PinOff,
   Power,
@@ -57,6 +58,7 @@ interface DropTarget {
 export const PLUGIN_DRAG_TYPE = 'application/x-markvault-plugin'
 const DRAG_TYPE = PLUGIN_DRAG_TYPE
 const PluginShortcutDialog = lazy(() => import('./PluginShortcutDialog'))
+const PluginRenameDialog = lazy(() => import('./PluginRenameDialog'))
 
 export function usePluginPrewarm(active: boolean) {
   const timer = useRef<number | undefined>(undefined)
@@ -110,6 +112,7 @@ export function usePluginCardInteractions<T extends HTMLElement>({
 }) {
   const [context, setContext] = useState<CardMenu | null>(null)
   const [shortcutPluginId, setShortcutPluginId] = useState<string | null>(null)
+  const [renamePluginId, setRenamePluginId] = useState<string | null>(null)
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const dragSource = useRef<string | null>(null)
@@ -125,6 +128,7 @@ export function usePluginCardInteractions<T extends HTMLElement>({
     if (active) return
     setContext(null)
     setShortcutPluginId(null)
+    setRenamePluginId(null)
     dragSource.current = null
     setDraggedId(null)
     setDropTarget(null)
@@ -211,6 +215,15 @@ export function usePluginCardInteractions<T extends HTMLElement>({
   const shortcutPlugin = active && shortcutPluginId
     ? plugins.find(({ manifest, enabled }) => enabled && manifest.id === shortcutPluginId)
     : undefined
+  const renamePlugin = active && renamePluginId
+    ? plugins.find(
+        ({ builtin, manifest }) =>
+          !builtin && manifest.kind === 'web-tool' && !manifest.aiAppGenerated && manifest.id === renamePluginId
+      )
+    : undefined
+  const canRenamePlugin = Boolean(
+    plugin && !plugin.builtin && plugin.manifest.kind === 'web-tool' && !plugin.manifest.aiAppGenerated
+  )
   const after = index + 1 < plugins.length
   const select = (action: () => void) => () => {
     context?.anchor.focus({ preventScroll: true })
@@ -245,6 +258,10 @@ export function usePluginCardInteractions<T extends HTMLElement>({
         <MenuSection title={plugin.manifest.name} />
         <MenuItem icon={<ArrowUpRight size={14} />} label="打开插件" disabled={!plugin.enabled}
           onSelect={select(() => onOpenPlugin(plugin.manifest.id))} />
+        {canRenamePlugin && (
+          <MenuItem icon={<Pencil size={14} />} label="修改名称…"
+            onSelect={select(() => setRenamePluginId(plugin.manifest.id))} />
+        )}
         <MenuItem icon={<Keyboard size={14} />} label="设置快捷键" disabled={!plugin.enabled}
           onSelect={select(() => setShortcutPluginId(plugin.manifest.id))} />
         <MenuItem icon={plugin.pinned ? <PinOff size={14} /> : <Pin size={14} />}
@@ -336,6 +353,12 @@ export function usePluginCardInteractions<T extends HTMLElement>({
       <FeatureBoundary>
         <PluginShortcutDialog key={shortcutPlugin.manifest.id} plugin={shortcutPlugin.manifest}
           onClose={() => setShortcutPluginId(null)} />
+      </FeatureBoundary>
+    )}
+    {renamePlugin && (
+      <FeatureBoundary>
+        <PluginRenameDialog key={renamePlugin.manifest.id} plugin={renamePlugin.manifest}
+          onClose={() => setRenamePluginId(null)} />
       </FeatureBoundary>
     )}
   </>
