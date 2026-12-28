@@ -17,8 +17,8 @@ interface TableBuilderModalProps {
 const INITIAL_DRAFT: TableDraft = {
   position: null,
   columns: [
-    { label: '项目名称', align: 'left', width: '' },
-    { label: '负责人', align: 'left', width: '' },
+    { label: '项目名称', align: 'center', width: '' },
+    { label: '负责人', align: 'center', width: '' },
     { label: '状态', align: 'center', width: '' }
   ],
   rows: [['需求评审', '张三', '已完成'], ['客户端开发', '李四', '进行中']]
@@ -79,7 +79,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
   const addColumn = () => {
     setDraft((current) => ({
       ...current,
-      columns: [...current.columns, { label: '', align: null, width: '' }],
+      columns: [...current.columns, { label: '', align: 'center', width: '' }],
       rows: current.rows.map((row) => [...row, ''])
     }))
   }
@@ -215,6 +215,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
                           controlSize="sm"
                           value={column.label}
                           placeholder={`列 ${index + 1}`}
+                          style={{ textAlign: column.align ?? 'center' }}
                           className="min-w-0 font-semibold"
                           onChange={(event) => changeColumn(index, { label: event.target.value })}
                         />
@@ -284,7 +285,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
                             }))
                           }}
                           placeholder="输入内容…"
-                          style={{ textAlign: columns[colIndex].align ?? 'left' }}
+                          style={{ textAlign: columns[colIndex].align ?? 'center' }}
                           className="h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-2.5 text-footnote text-primary placeholder:text-tertiary hover:border-separator focus:border-accent focus:bg-window focus:outline-none select-text"
                         />
                       </td>

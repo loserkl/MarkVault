@@ -651,6 +651,42 @@ export function setTableColumnAlignment(
   return true
 }
 
+/**
+ * Sets GFM text alignment across every header & body cell of the active table in one atomic transaction.
+ */
+export function setAllTableCellsAlignment(
+  editor: Editor,
+  align: 'left' | 'center' | 'right' | null
+): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
+  const tableDepth = findAncestorDepth(state, ['table'])
+  if (tableDepth < 0) return false
+  const tableNode = state.selection.$from.node(tableDepth)
+  const tableStart = state.selection.$from.start(tableDepth)
+  const tr = state.tr
+  let changed = false
+  let rowOffset = 0
+  for (let r = 0; r < tableNode.childCount; r++) {
+    const rowNode = tableNode.child(r)
+    let cellOffset = 1
+    for (let c = 0; c < rowNode.childCount; c++) {
+      const cellNode = rowNode.child(c)
+      const cellPos = tableStart + rowOffset + cellOffset
+      if ((cellNode.attrs.textAlign || null) !== align) {
+        tr.setNodeMarkup(cellPos, undefined, { ...cellNode.attrs, textAlign: align })
+        changed = true
+      }
+      cellOffset += cellNode.nodeSize
+    }
+    rowOffset += rowNode.nodeSize
+  }
+  if (changed) view.dispatch(tr)
+  return true
+}
+
 export function getActiveTableColumnAlignment(editor: Editor): 'left' | 'center' | 'right' | null {
   if (editor.isDestroyed) return null
   const { state } = editor

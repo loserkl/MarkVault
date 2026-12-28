@@ -164,12 +164,12 @@ export function buildStyledPublishHtml(
   out = styleTag(
     out,
     'th',
-    `padding:8px 12px;background:${p.tableHeaderBg};border:1px solid ${p.borderColor};font-weight:600;color:${p.textColor};text-align:left`
+    `padding:8px 12px;background:${p.tableHeaderBg};border:1px solid ${p.borderColor};font-weight:600;color:${p.textColor};text-align:center;vertical-align:middle`
   )
   out = styleTag(
     out,
     'td',
-    `padding:8px 12px;border:1px solid ${p.borderColor};color:${p.textColor};vertical-align:top`
+    `padding:8px 12px;border:1px solid ${p.borderColor};color:${p.textColor};text-align:center;vertical-align:middle`
   )
   out = styleTag(
     out,

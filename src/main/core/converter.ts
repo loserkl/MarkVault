@@ -40,6 +40,7 @@ import {
   TableCell,
   TableRow,
   TextRun,
+  VerticalAlign,
   WidthType,
   convertInchesToTwip
 } from 'docx'
@@ -2476,7 +2477,8 @@ export function renderNoteToStandaloneHtml(
     th, td {
       border: 1px solid #d1d5db;
       padding: 8px 12px;
-      text-align: left;
+      text-align: center;
+      vertical-align: middle;
     }
     th { background: #f9fafb; font-weight: 600; }
     img {
@@ -3064,10 +3066,11 @@ export async function exportNoteToDocxFile(
           const inline = tokens[i + 1]
           const styleAttr = cur.attrGet('style') || ''
           const alignMatch = /text-align\s*:\s*(left|center|right)/i.exec(styleAttr)
-          const cellAlign = alignMatch ? alignmentFromAttr(alignMatch[1]) : undefined
+          const cellAlign = alignMatch ? alignmentFromAttr(alignMatch[1]) : AlignmentType.CENTER
           const { runs, alignHint } = inline ? buildInlineRuns(inline, 360) : { runs: [], alignHint: undefined }
           currentCells.push(
             new TableCell({
+              verticalAlign: VerticalAlign.CENTER,
               shading: isHeader ? { type: ShadingType.CLEAR, fill: 'F3F4F6' } : undefined,
               children: [
                 new Paragraph({

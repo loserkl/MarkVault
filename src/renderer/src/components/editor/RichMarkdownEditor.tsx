@@ -136,6 +136,7 @@ import {
   getMountedEditorView,
   handleContainerModEnter,
   insertContainerCard,
+  setAllTableCellsAlignment,
   setTableColumnAlignment
 } from './blockKeymap'
 import type { TocHeading } from '../../utils/markdownLight'
@@ -2717,11 +2718,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     .setTextSelection($from.after(d))
                     .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
                     .run()
+                  setAllTableCellsAlignment(editor, 'center')
                   return
                 }
               }
             }
             editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+            setAllTableCellsAlignment(editor, 'center')
           }
         },
         {

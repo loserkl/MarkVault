@@ -1026,8 +1026,8 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
 .markdown-preview td {
   min-width: 72px;
   padding: 8px 12px;
-  text-align: left;
-  vertical-align: top;
+  text-align: center;
+  vertical-align: middle;
   border-bottom: 1px solid var(--mv-separator);
   border-right: 1px solid var(--mv-separator);
 }
@@ -1623,7 +1623,8 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   padding: 8px 12px;
   border-right: 1px solid var(--mv-separator);
   border-bottom: 1px solid var(--mv-separator);
-  vertical-align: top;
+  text-align: center;
+  vertical-align: middle;
   position: relative;
 }
 
@@ -1641,7 +1642,6 @@ html[data-custom-bg='on'] :is([role='dialog'][aria-modal='true'], [role='alertdi
   font-size: 0.9em;
   font-weight: 600;
   color: var(--mv-text-primary);
-  text-align: left;
 }
 
 .dark .mv-rich-prosemirror th {
