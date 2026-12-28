@@ -1504,7 +1504,9 @@ export const HomeDashboard = memo(function HomeDashboard({
                         <dl className="mv-home-metrics">
                           <div className="mv-home-metric-tile">
                             <dt>本周字数</dt>
-                            <dd>{insights?.wordsThisWeek.toLocaleString() ?? '0'}</dd>
+                            <dd title={insights?.wordsThisWeek.toLocaleString() ?? '0'}>
+                              {insights?.wordsThisWeek.toLocaleString() ?? '0'}
+                            </dd>
                           </div>
                           <div className="mv-home-metric-tile">
                             <dt>本周笔记</dt>

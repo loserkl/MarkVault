@@ -29,6 +29,8 @@
 
 .mv-home-content {
   --mv-home-gap: 18px;
+  --mv-home-card-gap: 16px;
+  --mv-home-split-cols: minmax(0, 60fr) minmax(0, 40fr);
   container: home-content / inline-size;
   zoom: var(--mv-home-zoom, 1);
   width: 100%;
@@ -133,11 +135,11 @@
   border-left: 1px solid color-mix(in srgb, var(--mv-text-on-ink) 22%, transparent);
 }
 
-/* ==================== 3. Lower Two-Column Split (58% Recent | 42% Reminders) ==================== */
+/* ==================== 3. Lower Two-Column Split (60% Recent | 40% Reminders) ==================== */
 .mv-home-lower-split {
   display: grid;
-  grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
-  gap: 16px;
+  grid-template-columns: var(--mv-home-split-cols);
+  gap: var(--mv-home-card-gap);
   margin-top: 18px;
   align-items: stretch;
 }
@@ -353,26 +355,26 @@
   background: var(--mv-hairline);
 }
 
-/* ==================== 5. Compact 2-Row Balanced Overview Grid ==================== */
+/* ==================== 5. Compact 2-Row Aligned Overview Grid ==================== */
 .mv-home-studio {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--mv-home-card-gap);
   margin-top: 14px;
 }
 
 .mv-home-overview-top {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: var(--mv-home-split-cols);
   align-items: stretch;
-  gap: 14px;
+  gap: var(--mv-home-card-gap);
 }
 
 .mv-home-overview-bottom {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-columns: var(--mv-home-split-cols);
   align-items: stretch;
-  gap: 14px;
+  gap: var(--mv-home-card-gap);
 }
 
 .mv-home-overview-bottom:not(:has(.mv-home-index-card)) {
@@ -420,7 +422,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 15px 18px;
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-xl);
   background: var(--mv-bg-elevated);
@@ -513,12 +515,12 @@
 
 .mv-home-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
 }
 
 .mv-home-metric-tile {
-  padding: 10px 12px;
+  padding: 10px 10px;
   border-radius: 10px;
   border: 1px solid var(--mv-hairline);
   background: var(--mv-bg-chrome);
@@ -534,7 +536,7 @@
 }
 
 .mv-home-metrics dd {
-  font-size: clamp(16px, 1.7vw, 20px);
+  font-size: clamp(15px, 2.8cqw, 19px);
   line-height: 26px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -707,14 +709,7 @@
 
 /* ==================== Container Query Responsiveness ==================== */
 @container home-content (max-width: 960px) {
-  .mv-home-overview-top {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .mv-home-overview-top > :last-child {
-    grid-column: 1 / -1;
-  }
-
+  .mv-home-overview-top,
   .mv-home-overview-bottom {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -728,14 +723,6 @@
 }
 
 @container home-content (max-width: 640px) {
-  .mv-home-overview-top {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .mv-home-overview-top > :last-child {
-    grid-column: auto;
-  }
-
   .mv-home-search-pill {
     max-width: none;
     order: 3;
