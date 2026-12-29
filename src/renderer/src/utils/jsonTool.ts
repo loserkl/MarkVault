@@ -188,6 +188,7 @@ type IndexedSourceEntry = {
   id: string
   range: JsonSourceRange
   subtreeEnd: number
+  keyName?: string
   discarded?: boolean
 }
 
@@ -230,12 +231,12 @@ export function getJsonSourceRanges(raw: string, maxDepth = Infinity): Map<strin
     entries[entryIndex].range.to = cursor
     entries[entryIndex].subtreeEnd = entries.length
   }
-  const readValue = (id: string, parentId?: string, keyFrom?: number, keyTo?: number) => {
+  const readValue = (id: string, parentId?: string, keyFrom?: number, keyTo?: number, keyName?: string) => {
     if (stack.length > maxDepth) throw new Error('JSON nesting limit exceeded')
     skipWhitespace()
     const entryIndex = entries.length
     const range: JsonSourceRange = { from: cursor, to: cursor, parentId, keyFrom, keyTo }
-    entries.push({ id, range, subtreeEnd: entryIndex + 1 })
+    entries.push({ id, range, subtreeEnd: entryIndex + 1, keyName })
     const character = raw[cursor]
     if (character === '{' || character === '[') {
       cursor++
@@ -288,7 +289,7 @@ export function getJsonSourceRanges(raw: string, maxDepth = Infinity): Map<strin
         const previous = frame.keys.get(key)
         if (previous !== undefined) entries[previous].discarded = true
         frame.keys.set(key, entries.length)
-        readValue(appendJsonPathSegment(parentId, key), parentId, keyFrom, keyTo)
+        readValue(appendJsonPathSegment(parentId, key), parentId, keyFrom, keyTo, key)
       } else {
         readValue(appendJsonPathSegment(parentId, frame.nextIndex++), parentId)
       }
@@ -302,18 +303,39 @@ export function getJsonSourceRanges(raw: string, maxDepth = Infinity): Map<strin
   // Entries are in source order. Skip each overwritten object's entire old subtree, even
   // if the replacement is a scalar, so every indexed path agrees with JSON.parse.
   const result = new Map<string, JsonSourceRange>()
+  const keyOrderByParent = new Map<string, string[]>()
   for (let index = 0; index < entries.length;) {
     const entry = entries[index]
     if (entry.discarded) index = entry.subtreeEnd
     else {
       result.set(entry.id, entry.range)
+      if (entry.keyName !== undefined && entry.range.parentId !== undefined) {
+        let list = keyOrderByParent.get(entry.range.parentId)
+        if (!list) {
+          list = []
+          keyOrderByParent.set(entry.range.parentId, list)
+        }
+        list.push(entry.keyName)
+      }
       index++
     }
   }
+  sourceKeyOrderCache.set(result, keyOrderByParent)
   return result
 }
 
 const sourceRangeOrder = new WeakMap<ReadonlyMap<string, JsonSourceRange>, string[]>()
+const sourceKeyOrderCache = new WeakMap<
+  ReadonlyMap<string, JsonSourceRange>,
+  ReadonlyMap<string, readonly string[]>
+>()
+
+/** Return per-object child key order as written in the original JSON source (immune to JS numeric-key hoisting). */
+export function getJsonSourceKeyOrder(
+  ranges: ReadonlyMap<string, JsonSourceRange> | null | undefined
+): ReadonlyMap<string, readonly string[]> | undefined {
+  return ranges ? sourceKeyOrderCache.get(ranges) : undefined
+}
 
 /** Locate the most specific surviving JSON path containing an offset, including its key. */
 export function findJsonPathAtOffset(ranges: ReadonlyMap<string, JsonSourceRange>, offset: number): string | null {
@@ -980,14 +1002,40 @@ interface JsonTreeNode {
 type TreeVisitDecision = 'descend' | 'skip' | 'stop'
 
 /** Depth-first traversal holding only the current branch, even for very large arrays. */
+function orderedObjectKeys(
+  obj: Record<string, unknown>,
+  nodeId: string,
+  sourceKeyOrder?: ReadonlyMap<string, readonly string[]>
+): string[] {
+  const actualKeys = Object.keys(obj)
+  const preferred = sourceKeyOrder?.get(nodeId)
+  if (!preferred || preferred.length === 0) return actualKeys
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const k of preferred) {
+    if (!seen.has(k) && Object.prototype.hasOwnProperty.call(obj, k)) {
+      seen.add(k)
+      out.push(k)
+    }
+  }
+  if (out.length < actualKeys.length) {
+    for (const k of actualKeys) {
+      if (!seen.has(k)) out.push(k)
+    }
+  }
+  return out
+}
+
 function walkJsonTree(
   root: unknown,
-  visit: (node: JsonTreeNode, path: readonly JsonPathSegment[], ancestors: readonly string[]) => TreeVisitDecision
+  visit: (node: JsonTreeNode, path: readonly JsonPathSegment[], ancestors: readonly string[]) => TreeVisitDecision,
+  sourceKeyOrder?: ReadonlyMap<string, readonly string[]>
 ): void {
   type Frame = { node: JsonTreeNode; nextChild: number }
   const frameFor = (value: unknown, key: JsonPathSegment | null, id: string): Frame => {
     const type = getJsonValueType(value)
-    const objectKeys = type === 'object' ? Object.keys(value as Record<string, unknown>) : null
+    const objectKeys =
+      type === 'object' ? orderedObjectKeys(value as Record<string, unknown>, id, sourceKeyOrder) : null
     const childCount = type === 'array' ? (value as unknown[]).length : objectKeys?.length ?? 0
     return { node: { id, key, value, type, childCount, objectKeys }, nextChild: -1 }
   }
@@ -1066,7 +1114,11 @@ function normalizeExplicitJsonPath(query: string): string | null {
 }
 
 /** Search results use preorder so navigation is stable even when matches fall on later pages. */
-export function getJsonTreeMatches(root: unknown, searchQuery: string): JsonTreeMatches {
+export function getJsonTreeMatches(
+  root: unknown,
+  searchQuery: string,
+  sourceKeyOrder?: ReadonlyMap<string, readonly string[]>
+): JsonTreeMatches {
   const query = searchQuery.trim()
   const matchIds = new Set<string>()
   const ancestorIds = new Set<string>()
@@ -1109,7 +1161,7 @@ export function getJsonTreeMatches(root: unknown, searchQuery: string): JsonTree
       markAncestors(ancestorIds, ancestors)
     }
     return 'descend'
-  })
+  }, sourceKeyOrder)
   return { query, matchIds, ancestorIds }
 }
 
@@ -1131,10 +1183,12 @@ export function buildVisibleTreeRows(
   targetId?: string,
   pageStart = 0,
   searchIndex?: JsonTreeMatches,
-  searchCollapsedIds?: ReadonlySet<string>
+  searchCollapsedIds?: ReadonlySet<string>,
+  sourceKeyOrder?: ReadonlyMap<string, readonly string[]>
 ): VisibleJsonTreePage {
   const query = searchQuery.trim()
-  const matches = searchIndex?.query === query ? searchIndex : getJsonTreeMatches(root, query)
+  const matches =
+    searchIndex?.query === query ? searchIndex : getJsonTreeMatches(root, query, sourceKeyOrder)
   const { matchIds, ancestorIds } = matches
   const pageSize = Number.isFinite(maxRows) ? Math.max(0, Math.floor(maxRows)) : Infinity
   let startIndex = Number.isFinite(pageStart) ? Math.max(0, Math.floor(pageStart)) : 0
@@ -1150,7 +1204,7 @@ export function buildVisibleTreeRows(
           : !collapsedIds.has(node.id))
       if (!visit(node, path, expanded)) return 'stop'
       return expanded ? 'descend' : 'skip'
-    })
+    }, sourceKeyOrder)
   }
 
   // Count visible rows to the target without creating earlier rendered row objects. Only
@@ -1201,7 +1255,7 @@ export function buildVisibleTreeRows(
   // Edits or folding can shorten the tree while the user is on a later page.
   if (!rows.length && pageSize > 0 && visibleIndex > 0 && startIndex >= visibleIndex) {
     return buildVisibleTreeRows(root, collapsedIds, query, filterMatchesOnly, pageSize,
-      undefined, Math.max(0, visibleIndex - pageSize), matches, searchCollapsedIds)
+      undefined, Math.max(0, visibleIndex - pageSize), matches, searchCollapsedIds, sourceKeyOrder)
   }
   return { rows, matchIds, totalMatches: matchIds.size, hasMore, hasPrevious: startIndex > 0, startIndex }
 }
@@ -1681,21 +1735,64 @@ export interface JsonScrollAnchor {
   right: number
 }
 
+/**
+ * Select the longest non-decreasing subsequence on `left` from right-ordered anchor pairs
+ * (O(N log N)), ensuring a single out-of-order point can never wipe out subsequent valid anchors.
+ */
+function selectLongestNonDecreasingAnchors(points: readonly JsonScrollAnchor[]): JsonScrollAnchor[] {
+  const valid: JsonScrollAnchor[] = []
+  for (const pt of points) {
+    if (!Number.isFinite(pt.left) || !Number.isFinite(pt.right)) continue
+    const left = Math.max(0, pt.left)
+    const right = Math.max(0, pt.right)
+    if (valid.length > 0 && right < valid[valid.length - 1].right) continue
+    valid.push({ left, right })
+  }
+  const n = valid.length
+  if (n <= 1) return valid
+
+  const tailIdx: number[] = []
+  const prevIdx = new Int32Array(n).fill(-1)
+  for (let i = 0; i < n; i++) {
+    const x = valid[i].left
+    let lo = 0
+    let hi = tailIdx.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (valid[tailIdx[mid]].left <= x) lo = mid + 1
+      else hi = mid
+    }
+    if (lo > 0) prevIdx[i] = tailIdx[lo - 1]
+    tailIdx[lo] = i
+  }
+
+  const out: JsonScrollAnchor[] = new Array(tailIdx.length)
+  let k = tailIdx[tailIdx.length - 1]
+  for (let i = out.length - 1; i >= 0; i--) {
+    out[i] = valid[k]
+    k = prevIdx[k]
+  }
+  return out
+}
+
 export function buildMonotonicScrollAnchors(
   points: readonly JsonScrollAnchor[],
   opts: {
     includeStart: boolean
     includeEnd: boolean
-    leftTotal: number
-    rightTotal: number
+    leftMax: number
+    rightMax: number
   }
 ): JsonScrollAnchor[] {
-  const { includeStart, includeEnd, leftTotal, rightTotal } = opts
+  const { includeStart, includeEnd, leftMax, rightMax } = opts
+  const safeLeftMax = Math.max(0, leftMax)
+  const safeRightMax = Math.max(0, rightMax)
+  const ordered = selectLongestNonDecreasingAnchors(points)
+
   const out: JsonScrollAnchor[] = []
   const pushPoint = (left: number, right: number) => {
-    if (!Number.isFinite(left) || !Number.isFinite(right)) return
-    const l = Math.max(0, Math.min(leftTotal, left))
-    const r = Math.max(0, Math.min(rightTotal, right))
+    const l = Math.max(0, left)
+    const r = Math.max(0, right)
     if (out.length === 0) {
       out.push({ left: l, right: r })
       return
@@ -1707,8 +1804,25 @@ export function buildMonotonicScrollAnchors(
   }
 
   if (includeStart) pushPoint(0, 0)
-  for (const pt of points) pushPoint(pt.left, pt.right)
-  if (includeEnd && leftTotal > 0 && rightTotal > 0) pushPoint(leftTotal, rightTotal)
+
+  // Keep direct top-edge scroll anchors inside [0, leftMax] x [0, rightMax] for 0px horizontal alignment.
+  for (const pt of ordered) {
+    if (includeEnd && (pt.left > safeLeftMax || pt.right > safeRightMax)) continue
+    pushPoint(pt.left, pt.right)
+  }
+
+  if (includeEnd && safeLeftMax > 0 && safeRightMax > 0) {
+    // Drop only boundary-pinned points on either max edge so the final segment smoothly connects
+    // the last interior exact anchor to (leftMax, rightMax) without discarding any earlier anchors.
+    while (
+      out.length > 1 &&
+      (out[out.length - 1].left >= safeLeftMax - 1 || out[out.length - 1].right >= safeRightMax - 1)
+    ) {
+      out.pop()
+    }
+    pushPoint(safeLeftMax, safeRightMax)
+  }
+
   return out
 }
 
@@ -1743,18 +1857,4 @@ export function mapScrollAnchorPosition(
   if (span <= 0) return a[targetAxis]
   const ratio = (sourcePos - a[sourceAxis]) / span
   return a[targetAxis] + ratio * (b[targetAxis] - a[targetAxis])
-}
-
-export function scrollTopToFocalY(scrollTop: number, scrollHeight: number, clientHeight: number): number | null {
-  const maxScroll = scrollHeight - clientHeight
-  if (maxScroll <= 0 || scrollHeight <= 0) return null
-  const clamped = Math.max(0, Math.min(maxScroll, scrollTop))
-  return clamped * (scrollHeight / maxScroll)
-}
-
-export function focalYToScrollTop(focalY: number, scrollHeight: number, clientHeight: number): number | null {
-  const maxScroll = scrollHeight - clientHeight
-  if (maxScroll <= 0 || scrollHeight <= 0) return null
-  const clamped = Math.max(0, Math.min(scrollHeight, focalY))
-  return clamped * (maxScroll / scrollHeight)
 }

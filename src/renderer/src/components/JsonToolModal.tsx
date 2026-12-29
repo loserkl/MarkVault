@@ -56,18 +56,17 @@ import {
   escapeJsonString,
   findJsonPathAtOffset,
   findJsonTextMatches,
-  focalYToScrollTop,
   formatByteSize,
   formatJson,
   getIndentString,
   getQuickJsonStatus,
+  getJsonSourceKeyOrder,
   getJsonSourceRanges,
   getJsonTreeMatches,
   JsonTextMatchIndex,
   hydrateJsonTabs,
   mapScrollAnchorPosition,
   MAX_JSON_WORKBENCH_TABS,
-  scrollTopToFocalY,
   type JsonScrollAnchor,
   minifyJson,
   nextJsonTabTitle,
@@ -825,8 +824,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     lastRightWritten: null
   })
   const scrollAnchorCacheRef = useRef<{
-    leftTotal: number
-    rightTotal: number
+    leftMax: number
+    rightMax: number
     anchors: JsonScrollAnchor[]
   } | null>(null)
 
@@ -855,7 +854,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   }, [parsed.ok, isParseCurrent, rawText])
 
   useEffect(() => {
-    sourceRangeIndex.current = null
+    if (sourceRangeIndex.current?.text !== rawText) {
+      sourceRangeIndex.current = null
+    }
     scrollAnchorCacheRef.current = null
     suppressScrollSync(180)
     setLinkedSource(null)
@@ -1141,9 +1142,15 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
   const deferredTreeSearch = useDeferredValue(treeSearch)
   const treeSearchReady = isParseCurrent && deferredTreeSearch === treeSearch
+  // Preserve exact JSON source key order in the right tree (preventing JS Object.keys numeric-key hoisting
+  // from breaking both visual correspondence and scroll alignment).
+  const treeKeyOrder = useMemo(() => {
+    if (layout === 'code' || !parsed.ok || !isParseCurrent || rawText.length > 512_000) return undefined
+    return getJsonSourceKeyOrder(readSourceRanges())
+  }, [layout, parsed.ok, isParseCurrent, rawText, readSourceRanges])
   const treeMatchIndex = useMemo(() => treeParsed && layout !== 'code'
-    ? getJsonTreeMatches(treeParsed.value, deferredTreeSearch)
-    : undefined, [treeParsed, deferredTreeSearch, layout])
+    ? getJsonTreeMatches(treeParsed.value, deferredTreeSearch, treeKeyOrder)
+    : undefined, [treeParsed, deferredTreeSearch, layout, treeKeyOrder])
   const treeMatchIds = useMemo(() => [...(treeMatchIndex?.matchIds ?? [])], [treeMatchIndex])
   const activeTreeMatchIndex = treeMatchIds.indexOf(selectedNodeId)
   const treeData = useMemo(() => {
@@ -1151,8 +1158,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       return { rows: [] as VisibleJsonTreeRow[], totalMatches: 0, hasMore: false, hasPrevious: false, startIndex: 0 }
     }
     return buildVisibleTreeRows(treeParsed.value, collapsedIds, deferredTreeSearch, filterMatchesOnly,
-      TREE_RENDER_PAGE_SIZE, treePageTarget ?? undefined, treePageStart, treeMatchIndex, searchCollapsedIds)
-  }, [treeParsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex, searchCollapsedIds])
+      TREE_RENDER_PAGE_SIZE, treePageTarget ?? undefined, treePageStart, treeMatchIndex, searchCollapsedIds, treeKeyOrder)
+  }, [treeParsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex, searchCollapsedIds, treeKeyOrder])
 
   const selectedRow = useMemo(() => {
     if (treeData.rows.length === 0) return null
@@ -1237,9 +1244,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   }, [treeData.rows, wrapLines, layout, splitRatio, activeTabId])
 
   const getScrollAnchors = useCallback(
-    (leftTotal: number, rightTotal: number): JsonScrollAnchor[] => {
+    (leftMax: number, rightMax: number): JsonScrollAnchor[] => {
       const cached = scrollAnchorCacheRef.current
-      if (cached && cached.leftTotal === leftTotal && cached.rightTotal === rightTotal) {
+      if (cached && cached.leftMax === leftMax && cached.rightMax === rightMax) {
         return cached.anchors
       }
       const editor = sourceEditorRef.current
@@ -1249,6 +1256,22 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       if (editor && scroller && ranges && treeData.rows.length > 0) {
         const scrollerRect = scroller.getBoundingClientRect()
         const scrollTop = scroller.scrollTop
+        const rightPadTop = parseFloat(window.getComputedStyle(scroller).paddingTop) || 0
+        const hasCr = rawText.includes('\r')
+        let crCount = 0
+        let crCursor = 0
+        const toEditorOffset = (rawOffset: number): number => {
+          if (!hasCr) return rawOffset
+          if (rawOffset < crCursor) {
+            crCount = 0
+            crCursor = 0
+          }
+          while (crCursor < rawOffset && crCursor < rawText.length) {
+            if (rawText.charCodeAt(crCursor) === 13) crCount++
+            crCursor++
+          }
+          return rawOffset - crCount
+        }
         const rowEls = scroller.querySelectorAll<HTMLElement>('[data-json-node-id]')
         for (let i = 0; i < rowEls.length; i++) {
           const el = rowEls[i]
@@ -1256,22 +1279,22 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           if (!nodeId) continue
           const src = ranges.get(nodeId)
           if (!src) continue
-          const leftY = editor.getOffsetTop(src.keyFrom ?? src.from)
-          if (leftY === null) continue
-          const rightY = el.getBoundingClientRect().top - scrollerRect.top + scrollTop
-          points.push({ left: leftY, right: rightY })
+          const leftTop = editor.getOffsetTop(toEditorOffset(src.keyFrom ?? src.from))
+          if (leftTop === null) continue
+          const rightTop = Math.max(0, el.getBoundingClientRect().top - scrollerRect.top + scrollTop - rightPadTop)
+          points.push({ left: leftTop, right: rightTop })
         }
       }
       const anchors = buildMonotonicScrollAnchors(points, {
         includeStart: !treeData.hasPrevious,
         includeEnd: !treeData.hasMore,
-        leftTotal,
-        rightTotal
+        leftMax,
+        rightMax
       })
-      scrollAnchorCacheRef.current = { leftTotal, rightTotal, anchors }
+      scrollAnchorCacheRef.current = { leftMax, rightMax, anchors }
       return anchors
     },
-    [readSourceRanges, treeData.rows, treeData.hasPrevious, treeData.hasMore]
+    [rawText, readSourceRanges, treeData.rows, treeData.hasPrevious, treeData.hasMore]
   )
 
   const runScrollSync = useCallback(
@@ -1283,47 +1306,26 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       const leftMetrics = editor.getScrollMetrics()
       if (!leftMetrics) return
 
-      const rightMetrics = {
-        scrollTop: rightEl.scrollTop,
-        scrollHeight: rightEl.scrollHeight,
-        clientHeight: rightEl.clientHeight
-      }
-      const anchors = getScrollAnchors(leftMetrics.scrollHeight, rightMetrics.scrollHeight)
+      const leftMax = Math.max(0, leftMetrics.scrollHeight - leftMetrics.clientHeight)
+      const rightMax = Math.max(0, rightEl.scrollHeight - rightEl.clientHeight)
+      if (leftMax <= 0 || rightMax <= 0) return
+
+      const anchors = getScrollAnchors(leftMax, rightMax)
       if (anchors.length === 0) return
 
       const sync = scrollSyncRef.current
       if (driver === 'left') {
-        const leftFocal = scrollTopToFocalY(
-          leftMetrics.scrollTop,
-          leftMetrics.scrollHeight,
-          leftMetrics.clientHeight
-        )
-        if (leftFocal === null) return
-        const targetFocal = mapScrollAnchorPosition(anchors, 'left', leftFocal)
-        if (targetFocal === null) return
-        const targetTop = focalYToScrollTop(
-          targetFocal,
-          rightMetrics.scrollHeight,
-          rightMetrics.clientHeight
-        )
-        if (targetTop === null || Math.abs(targetTop - rightEl.scrollTop) < 0.75) return
+        const mapped = mapScrollAnchorPosition(anchors, 'left', leftMetrics.scrollTop)
+        if (mapped === null) return
+        const targetTop = Math.max(0, Math.min(rightMax, mapped))
+        if (Math.abs(targetTop - rightEl.scrollTop) < 0.75) return
         rightEl.scrollTop = targetTop
         sync.lastRightWritten = rightEl.scrollTop
       } else {
-        const rightFocal = scrollTopToFocalY(
-          rightMetrics.scrollTop,
-          rightMetrics.scrollHeight,
-          rightMetrics.clientHeight
-        )
-        if (rightFocal === null) return
-        const targetFocal = mapScrollAnchorPosition(anchors, 'right', rightFocal)
-        if (targetFocal === null) return
-        const targetTop = focalYToScrollTop(
-          targetFocal,
-          leftMetrics.scrollHeight,
-          leftMetrics.clientHeight
-        )
-        if (targetTop === null || Math.abs(targetTop - leftMetrics.scrollTop) < 0.75) return
+        const mapped = mapScrollAnchorPosition(anchors, 'right', rightEl.scrollTop)
+        if (mapped === null) return
+        const targetTop = Math.max(0, Math.min(leftMax, mapped))
+        if (Math.abs(targetTop - leftMetrics.scrollTop) < 0.75) return
         editor.setScrollTop(targetTop)
         const after = editor.getScrollMetrics()
         sync.lastLeftWritten = after ? after.scrollTop : targetTop
@@ -1372,6 +1374,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       sync.releaseTimer = window.setTimeout(() => {
         sync.driver = null
         sync.releaseTimer = null
+        sync.lastLeftWritten = null
+        sync.lastRightWritten = null
       }, 150)
 
       sync.pendingDriver = side

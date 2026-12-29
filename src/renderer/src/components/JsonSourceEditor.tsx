@@ -245,7 +245,7 @@ export function JsonSourceEditor(props: JsonSourceEditorProps) {
       const view = viewRef.current
       if (!view) return null
       const clamped = Math.max(0, Math.min(offset, view.state.doc.length))
-      return view.lineBlockAt(clamped).top + view.documentPadding.top
+      return view.lineBlockAt(clamped).top
     },
     setScrollTop: (top: number) => {
       const view = viewRef.current
