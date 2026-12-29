@@ -1608,7 +1608,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       items: [
         { id: 'sync', label: '同步', subtitle: 'Git 远程仓库、同步策略与日志', group: '连接', icon: GitBranch },
         { id: 'ai', label: 'AI 模型', subtitle: '模型档案、接口密钥与提示词', group: '连接', icon: Sparkles },
-        { id: 'mcp', label: 'AI 外部通道', subtitle: 'MCP 接入 Claude / Cursor / Antigravity', group: '连接', icon: PlugZap }
+        { id: 'mcp', label: 'AI 外部通道', subtitle: 'MCP 一键接入 Antigravity / CodeBuddy / WorkBuddy / Cursor 等', group: '连接', icon: PlugZap }
       ]
     },
     {

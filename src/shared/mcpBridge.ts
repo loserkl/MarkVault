@@ -23,11 +23,15 @@ export interface McpBridgeActivityItem {
 
 export type McpClientTargetId =
   | 'antigravity'
+  | 'codebuddy'
+  | 'workbuddy'
   | 'cursor'
   | 'claude-code'
-  | 'claude-desktop'
   | 'codex'
+  | 'trae'
   | 'windsurf'
+  | 'vscode'
+  | 'claude-desktop'
 
 export interface McpClientTargetStatus {
   id: McpClientTargetId

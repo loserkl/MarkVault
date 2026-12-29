@@ -570,78 +570,166 @@ export class McpBridgeService {
     }
   }
 
-  private listClientTargets(): McpClientTargetStatus[] {
+  private getClientDefinitions(): Array<{
+    id: McpClientTargetId
+    name: string
+    configPath: string
+    probePaths: string[]
+    kind: 'json' | 'toml'
+    jsonKey: 'mcpServers' | 'servers'
+    includeStdioType?: boolean
+    note?: string
+  }> {
     const home = os.homedir()
     const isMac = process.platform === 'darwin'
     const isWin = process.platform === 'win32'
-    const claudeDesktopPath = isMac
-      ? path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
+    const appDataDir = isMac
+      ? path.join(home, 'Library', 'Application Support')
       : isWin
-        ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
-        : path.join(home, '.config', 'Claude', 'claude_desktop_config.json')
+        ? process.env.APPDATA || path.join(home, 'AppData', 'Roaming')
+        : path.join(home, '.config')
 
-    const definitions: Array<{
-      id: McpClientTargetId
-      name: string
-      configPath: string
-      probeDir: string
-      kind: 'json' | 'toml'
-      note?: string
-    }> = [
+    const claudeDesktopPath = path.join(appDataDir, 'Claude', 'claude_desktop_config.json')
+    const vscodePath = path.join(appDataDir, 'Code', 'User', 'mcp.json')
+
+    const traeCnDir = path.join(appDataDir, 'Trae CN')
+    const traeIntlDir = path.join(appDataDir, 'Trae')
+    const traeCnConfig = path.join(traeCnDir, 'User', 'mcp.json')
+    const traeIntlConfig = path.join(traeIntlDir, 'User', 'mcp.json')
+    const useTraeIntl =
+      !fs.existsSync(traeCnConfig) &&
+      !fs.existsSync(traeCnDir) &&
+      (fs.existsSync(traeIntlConfig) || fs.existsSync(traeIntlDir))
+    const traePath = useTraeIntl ? traeIntlConfig : traeCnConfig
+
+    const workbuddyDefaultDir = path.join(home, '.workbuddy')
+    const workbuddyAltDir = path.join(home, '.workbuddy-ai')
+    const workbuddyPath =
+      !fs.existsSync(workbuddyDefaultDir) && fs.existsSync(workbuddyAltDir)
+        ? path.join(workbuddyAltDir, 'mcp.json')
+        : path.join(workbuddyDefaultDir, 'mcp.json')
+
+    return [
       {
         id: 'antigravity',
         name: 'Antigravity',
         configPath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
-        probeDir: path.join(home, '.gemini', 'antigravity'),
-        kind: 'json'
+        probePaths: [
+          path.join(home, '.gemini', 'antigravity'),
+          path.join(appDataDir, 'Antigravity')
+        ],
+        kind: 'json',
+        jsonKey: 'mcpServers'
+      },
+      {
+        id: 'codebuddy',
+        name: 'CodeBuddy',
+        configPath: path.join(home, '.codebuddy', 'mcp.json'),
+        probePaths: [
+          path.join(home, '.codebuddy'),
+          path.join(home, '.codebuddycn'),
+          path.join(appDataDir, 'CodeBuddy CN'),
+          path.join(appDataDir, 'CodeBuddy')
+        ],
+        kind: 'json',
+        jsonKey: 'mcpServers',
+        includeStdioType: true
+      },
+      {
+        id: 'workbuddy',
+        name: 'WorkBuddy',
+        configPath: workbuddyPath,
+        probePaths: [
+          workbuddyDefaultDir,
+          workbuddyAltDir,
+          path.join(appDataDir, 'WorkBuddy')
+        ],
+        kind: 'json',
+        jsonKey: 'mcpServers',
+        includeStdioType: true
       },
       {
         id: 'cursor',
         name: 'Cursor',
         configPath: path.join(home, '.cursor', 'mcp.json'),
-        probeDir: path.join(home, '.cursor'),
-        kind: 'json'
+        probePaths: [path.join(home, '.cursor'), path.join(appDataDir, 'Cursor')],
+        kind: 'json',
+        jsonKey: 'mcpServers'
       },
       {
         id: 'claude-code',
         name: 'Claude Code',
         configPath: path.join(home, '.claude.json'),
-        probeDir: path.join(home, '.claude'),
-        kind: 'json'
-      },
-      {
-        id: 'claude-desktop',
-        name: 'Claude Desktop',
-        configPath: claudeDesktopPath,
-        probeDir: path.dirname(claudeDesktopPath),
-        kind: 'json'
+        probePaths: [path.join(home, '.claude'), path.join(home, '.claude.json')],
+        kind: 'json',
+        jsonKey: 'mcpServers'
       },
       {
         id: 'codex',
         name: 'Codex CLI',
         configPath: path.join(home, '.codex', 'config.toml'),
-        probeDir: path.join(home, '.codex'),
-        kind: 'toml'
+        probePaths: [path.join(home, '.codex'), path.join(appDataDir, 'Codex')],
+        kind: 'toml',
+        jsonKey: 'mcpServers'
+      },
+      {
+        id: 'trae',
+        name: 'Trae',
+        configPath: traePath,
+        probePaths: [traeCnDir, traeIntlDir, path.join(home, '.trae-cn'), path.join(home, '.trae')],
+        kind: 'json',
+        jsonKey: 'mcpServers'
       },
       {
         id: 'windsurf',
         name: 'Windsurf',
         configPath: path.join(home, '.codeium', 'windsurf', 'mcp_config.json'),
-        probeDir: path.join(home, '.codeium', 'windsurf'),
-        kind: 'json'
+        probePaths: [
+          path.join(home, '.codeium', 'windsurf'),
+          path.join(home, '.windsurf'),
+          path.join(appDataDir, 'Windsurf')
+        ],
+        kind: 'json',
+        jsonKey: 'mcpServers'
+      },
+      {
+        id: 'vscode',
+        name: 'VS Code',
+        configPath: vscodePath,
+        probePaths: [path.join(appDataDir, 'Code'), path.join(home, '.vscode')],
+        kind: 'json',
+        jsonKey: 'servers',
+        includeStdioType: true
+      },
+      {
+        id: 'claude-desktop',
+        name: 'Claude Desktop',
+        configPath: claudeDesktopPath,
+        probePaths: [path.dirname(claudeDesktopPath)],
+        kind: 'json',
+        jsonKey: 'mcpServers'
       }
     ]
+  }
 
+  private listClientTargets(): McpClientTargetStatus[] {
+    const definitions = this.getClientDefinitions()
     return definitions.map((def) => {
       const configExists = fs.existsSync(def.configPath)
-      const detected = configExists || fs.existsSync(def.probeDir)
+      const detected = configExists || def.probePaths.some((p) => fs.existsSync(p))
       let installed = false
       if (configExists) {
         try {
           const raw = fs.readFileSync(def.configPath, 'utf8')
           if (def.kind === 'json') {
-            const parsed = JSON.parse(raw) as { mcpServers?: Record<string, unknown> }
-            installed = Boolean(parsed?.mcpServers && Object.prototype.hasOwnProperty.call(parsed.mcpServers, 'markvault'))
+            const parsed = JSON.parse(raw) as Record<string, unknown>
+            const section = parsed?.[def.jsonKey]
+            installed = Boolean(
+              section &&
+                typeof section === 'object' &&
+                !Array.isArray(section) &&
+                Object.prototype.hasOwnProperty.call(section, 'markvault')
+            )
           } else {
             installed = /^\s*\[mcp_servers\.markvault\]\s*$/m.test(raw)
           }
@@ -721,50 +809,57 @@ export class McpBridgeService {
     status: McpBridgeStatus
   } {
     this.ensureShimScriptDeployed()
-    const targets = this.listClientTargets()
-    const target = targets.find((t) => t.id === targetId)
-    if (!target) {
+    const def = this.getClientDefinitions().find((t) => t.id === targetId)
+    if (!def) {
       throw new Error(`不支持的客户端目标：${targetId}`)
     }
 
-    const entry = {
-      command: this.runtimeCommand,
-      args: [this.scriptPath],
-      env: { ELECTRON_RUN_AS_NODE: '1' }
-    }
+    const entry = def.includeStdioType
+      ? {
+          type: 'stdio',
+          command: this.runtimeCommand,
+          args: [this.scriptPath],
+          env: { ELECTRON_RUN_AS_NODE: '1' }
+        }
+      : {
+          command: this.runtimeCommand,
+          args: [this.scriptPath],
+          env: { ELECTRON_RUN_AS_NODE: '1' }
+        }
 
-    if (targetId === 'codex') {
-      const existing = fs.existsSync(target.configPath)
-        ? fs.readFileSync(target.configPath, 'utf8')
+    if (def.kind === 'toml') {
+      const existing = fs.existsSync(def.configPath)
+        ? fs.readFileSync(def.configPath, 'utf8')
         : ''
       const updated = upsertTomlMcpServerBlock(existing, this.runtimeCommand, this.scriptPath)
-      atomicWriteFile(target.configPath, updated, 0o600)
+      atomicWriteFile(def.configPath, updated, 0o600)
     } else {
       let parsed: Record<string, unknown> = {}
-      if (fs.existsSync(target.configPath)) {
-        const raw = fs.readFileSync(target.configPath, 'utf8').trim()
+      if (fs.existsSync(def.configPath)) {
+        const raw = fs.readFileSync(def.configPath, 'utf8').trim()
         if (raw) {
           const obj = JSON.parse(raw)
           if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-            throw new Error(`配置文件格式异常，无法安全合并：${target.configPath}`)
+            throw new Error(`配置文件格式异常，无法安全合并：${def.configPath}`)
           }
           parsed = obj as Record<string, unknown>
         }
       }
+      const key = def.jsonKey
       const prevServers =
-        parsed.mcpServers && typeof parsed.mcpServers === 'object' && !Array.isArray(parsed.mcpServers)
-          ? (parsed.mcpServers as Record<string, unknown>)
+        parsed[key] && typeof parsed[key] === 'object' && !Array.isArray(parsed[key])
+          ? (parsed[key] as Record<string, unknown>)
           : {}
-      parsed.mcpServers = {
+      parsed[key] = {
         ...prevServers,
         markvault: entry
       }
-      atomicWriteFile(target.configPath, JSON.stringify(parsed, null, 2) + '\n', 0o600)
+      atomicWriteFile(def.configPath, JSON.stringify(parsed, null, 2) + '\n', 0o600)
     }
 
     const status = this.getStatus()
     this.emitStatusChanged()
-    return { ok: true, configPath: target.configPath, status }
+    return { ok: true, configPath: def.configPath, status }
   }
 
   public async initializeFromConfig(): Promise<McpBridgeStatus> {

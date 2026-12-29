@@ -326,7 +326,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tabLabel: 'AI 外部通道',
     sectionTitle: '本地 MCP 通道',
     label: '启用本地 MCP 通道、权限控制与端口密钥',
-    aliases: ['mcp', 'ai', '外部通道', 'claude', 'claude code', 'cursor', 'antigravity', 'codex', 'windsurf', '整理笔记', 'agent', 'harness'],
+    aliases: ['mcp', 'ai', '外部通道', 'claude', 'claude code', 'cursor', 'antigravity', 'codex', 'windsurf', 'workbuddy', 'codebuddy', 'trae', 'vscode', '整理笔记', 'agent', 'harness'],
     controlSelector: 'button[aria-label="启用本地 AI MCP 通道"]'
   },
   {
@@ -334,8 +334,8 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'mcp',
     tabLabel: 'AI 外部通道',
     sectionTitle: '本地 MCP 通道',
-    label: '一键写入 Antigravity / Cursor / Claude Code / Codex 配置',
-    aliases: ['一键接入', 'mcp', 'claude', 'cursor', 'antigravity', 'codex', 'windsurf', '自动配置'],
+    label: '一键接入 Antigravity / CodeBuddy / WorkBuddy / Cursor / Trae / Codex',
+    aliases: ['一键接入', 'mcp', 'claude', 'cursor', 'antigravity', 'codex', 'windsurf', 'workbuddy', 'codebuddy', 'trae', 'vscode', '自动配置'],
     controlSelector: '[data-guide-target="mcp-clients-grid"] button'
   },
 
