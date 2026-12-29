@@ -19,6 +19,7 @@ import {
   FileText,
   Filter,
   Languages,
+  Link2,
   Minimize2,
   Pencil,
   Plus,
@@ -42,6 +43,7 @@ import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { JsonSourceEditor, type JsonSourceEditorHandle } from './JsonSourceEditor'
 import {
   addChildAtPath,
+  buildMonotonicScrollAnchors,
   buildVisibleTreeRows,
   closeJsonTab,
   closeOtherJsonTabs,
@@ -54,6 +56,7 @@ import {
   escapeJsonString,
   findJsonPathAtOffset,
   findJsonTextMatches,
+  focalYToScrollTop,
   formatByteSize,
   formatJson,
   getIndentString,
@@ -62,7 +65,10 @@ import {
   getJsonTreeMatches,
   JsonTextMatchIndex,
   hydrateJsonTabs,
+  mapScrollAnchorPosition,
   MAX_JSON_WORKBENCH_TABS,
+  scrollTopToFocalY,
+  type JsonScrollAnchor,
   minifyJson,
   nextJsonTabTitle,
   openTextInJsonTabs,
@@ -108,6 +114,7 @@ const INDENT_STORAGE_KEY = 'mv:jsonTool:indent'
 const LAYOUT_STORAGE_KEY = 'mv:jsonTool:layout'
 const SPLIT_RATIO_STORAGE_KEY = 'mv:jsonTool:splitRatio'
 const WRAP_STORAGE_KEY = 'mv:jsonTool:wrapLines'
+const SYNC_SCROLL_STORAGE_KEY = 'mv:jsonTool:syncScroll'
 const MAX_PERSIST_CHARS = 512 * 1024
 const DISK_DRAFT_KEY = 'mv:jsonTool:diskDraft'
 const TREE_RENDER_PAGE_SIZE = 400
@@ -335,6 +342,14 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       return localStorage.getItem(WRAP_STORAGE_KEY) === '1'
     } catch {
       return false
+    }
+  })
+  const [syncScroll, setSyncScroll] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(SYNC_SCROLL_STORAGE_KEY)
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
     }
   })
   const [splitRatio, setSplitRatio] = useState<number>(() => {
@@ -626,10 +641,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       localStorage.setItem(INDENT_STORAGE_KEY, String(indent))
       localStorage.setItem(LAYOUT_STORAGE_KEY, layout)
       localStorage.setItem(WRAP_STORAGE_KEY, wrapLines ? '1' : '0')
+      localStorage.setItem(SYNC_SCROLL_STORAGE_KEY, syncScroll ? '1' : '0')
     } catch {
       // ignore
     }
-  }, [indent, layout, wrapLines])
+  }, [indent, layout, wrapLines, syncScroll])
 
   // Smooth rAF-throttled draggable split divider; persist splitRatio once on mouseup (zero 120 Hz localStorage writes!)
   useEffect(() => {
@@ -791,6 +807,44 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   const previousSourceSearch = useRef('')
   const sourceRangeIndex = useRef<{ text: string; ranges: ReturnType<typeof getJsonSourceRanges> } | null>(null)
 
+  const scrollSyncRef = useRef<{
+    driver: 'left' | 'right' | null
+    releaseTimer: number | null
+    rafId: number | null
+    pendingDriver: 'left' | 'right' | null
+    suppressUntil: number
+    lastLeftWritten: number | null
+    lastRightWritten: number | null
+  }>({
+    driver: null,
+    releaseTimer: null,
+    rafId: null,
+    pendingDriver: null,
+    suppressUntil: 0,
+    lastLeftWritten: null,
+    lastRightWritten: null
+  })
+  const scrollAnchorCacheRef = useRef<{
+    leftTotal: number
+    rightTotal: number
+    anchors: JsonScrollAnchor[]
+  } | null>(null)
+
+  const suppressScrollSync = useCallback((durationMs = 260) => {
+    const sync = scrollSyncRef.current
+    sync.suppressUntil = Math.max(sync.suppressUntil, performance.now() + durationMs)
+    sync.driver = null
+    sync.pendingDriver = null
+    if (sync.rafId !== null) {
+      cancelAnimationFrame(sync.rafId)
+      sync.rafId = null
+    }
+    if (sync.releaseTimer !== null) {
+      window.clearTimeout(sync.releaseTimer)
+      sync.releaseTimer = null
+    }
+  }, [])
+
   // Build the source position index only when the user navigates between the two panes.
   const readSourceRanges = useCallback(() => {
     if (!parsed.ok || !isParseCurrent) return null
@@ -802,8 +856,10 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
   useEffect(() => {
     sourceRangeIndex.current = null
+    scrollAnchorCacheRef.current = null
+    suppressScrollSync(180)
     setLinkedSource(null)
-  }, [activeTabId, rawText])
+  }, [activeTabId, rawText, suppressScrollSync])
 
   const showTreeNode = useCallback((id: string) => {
     const ranges = readSourceRanges()
@@ -874,9 +930,10 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
   useEffect(() => {
     if (!sourceReveal || layout === 'tree') return
+    suppressScrollSync(260)
     sourceEditorRef.current?.reveal(sourceReveal.range, sourceReveal.focus)
     setSourceReveal(null)
-  }, [sourceReveal, layout])
+  }, [sourceReveal, layout, suppressScrollSync])
 
   useEffect(() => {
     if (sourceFindOpen && layout !== 'tree') sourceFindInputRef.current?.focus()
@@ -1167,11 +1224,188 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       const view = scroller.getBoundingClientRect()
       const bounds = row.getBoundingClientRect()
       if (bounds.top < view.top || bounds.bottom > view.bottom) {
+        suppressScrollSync(260)
         scroller.scrollTop += bounds.top - view.top - (scroller.clientHeight - bounds.height) / 2
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [treeTargetId, treeData.rows])
+  }, [treeTargetId, treeData.rows, suppressScrollSync])
+
+  // Invalidate cached scroll anchors whenever tree layout, wrapping, or pane width changes.
+  useEffect(() => {
+    scrollAnchorCacheRef.current = null
+  }, [treeData.rows, wrapLines, layout, splitRatio, activeTabId])
+
+  const getScrollAnchors = useCallback(
+    (leftTotal: number, rightTotal: number): JsonScrollAnchor[] => {
+      const cached = scrollAnchorCacheRef.current
+      if (cached && cached.leftTotal === leftTotal && cached.rightTotal === rightTotal) {
+        return cached.anchors
+      }
+      const editor = sourceEditorRef.current
+      const scroller = treeScrollRef.current
+      const ranges = readSourceRanges()
+      const points: JsonScrollAnchor[] = []
+      if (editor && scroller && ranges && treeData.rows.length > 0) {
+        const scrollerRect = scroller.getBoundingClientRect()
+        const scrollTop = scroller.scrollTop
+        const rowEls = scroller.querySelectorAll<HTMLElement>('[data-json-node-id]')
+        for (let i = 0; i < rowEls.length; i++) {
+          const el = rowEls[i]
+          const nodeId = el.dataset.jsonNodeId
+          if (!nodeId) continue
+          const src = ranges.get(nodeId)
+          if (!src) continue
+          const leftY = editor.getOffsetTop(src.keyFrom ?? src.from)
+          if (leftY === null) continue
+          const rightY = el.getBoundingClientRect().top - scrollerRect.top + scrollTop
+          points.push({ left: leftY, right: rightY })
+        }
+      }
+      const anchors = buildMonotonicScrollAnchors(points, {
+        includeStart: !treeData.hasPrevious,
+        includeEnd: !treeData.hasMore,
+        leftTotal,
+        rightTotal
+      })
+      scrollAnchorCacheRef.current = { leftTotal, rightTotal, anchors }
+      return anchors
+    },
+    [readSourceRanges, treeData.rows, treeData.hasPrevious, treeData.hasMore]
+  )
+
+  const runScrollSync = useCallback(
+    (driver: 'left' | 'right') => {
+      if (!syncScroll || layout !== 'split' || !parsed.ok || !isParseCurrent || treeSearch.trim()) return
+      const editor = sourceEditorRef.current
+      const rightEl = treeScrollRef.current
+      if (!editor || !rightEl) return
+      const leftMetrics = editor.getScrollMetrics()
+      if (!leftMetrics) return
+
+      const rightMetrics = {
+        scrollTop: rightEl.scrollTop,
+        scrollHeight: rightEl.scrollHeight,
+        clientHeight: rightEl.clientHeight
+      }
+      const anchors = getScrollAnchors(leftMetrics.scrollHeight, rightMetrics.scrollHeight)
+      if (anchors.length === 0) return
+
+      const sync = scrollSyncRef.current
+      if (driver === 'left') {
+        const leftFocal = scrollTopToFocalY(
+          leftMetrics.scrollTop,
+          leftMetrics.scrollHeight,
+          leftMetrics.clientHeight
+        )
+        if (leftFocal === null) return
+        const targetFocal = mapScrollAnchorPosition(anchors, 'left', leftFocal)
+        if (targetFocal === null) return
+        const targetTop = focalYToScrollTop(
+          targetFocal,
+          rightMetrics.scrollHeight,
+          rightMetrics.clientHeight
+        )
+        if (targetTop === null || Math.abs(targetTop - rightEl.scrollTop) < 0.75) return
+        rightEl.scrollTop = targetTop
+        sync.lastRightWritten = rightEl.scrollTop
+      } else {
+        const rightFocal = scrollTopToFocalY(
+          rightMetrics.scrollTop,
+          rightMetrics.scrollHeight,
+          rightMetrics.clientHeight
+        )
+        if (rightFocal === null) return
+        const targetFocal = mapScrollAnchorPosition(anchors, 'right', rightFocal)
+        if (targetFocal === null) return
+        const targetTop = focalYToScrollTop(
+          targetFocal,
+          leftMetrics.scrollHeight,
+          leftMetrics.clientHeight
+        )
+        if (targetTop === null || Math.abs(targetTop - leftMetrics.scrollTop) < 0.75) return
+        editor.setScrollTop(targetTop)
+        const after = editor.getScrollMetrics()
+        sync.lastLeftWritten = after ? after.scrollTop : targetTop
+      }
+    },
+    [syncScroll, layout, parsed.ok, isParseCurrent, treeSearch, getScrollAnchors]
+  )
+
+  const markScrollDriverIntent = useCallback((side: 'left' | 'right', kind: 'wheel' | 'pointer') => {
+    const sync = scrollSyncRef.current
+    if (kind === 'wheel') sync.suppressUntil = 0
+    if (sync.driver && sync.driver !== side) {
+      sync.driver = null
+      sync.pendingDriver = null
+      if (sync.rafId !== null) {
+        cancelAnimationFrame(sync.rafId)
+        sync.rafId = null
+      }
+    }
+    if (side === 'left') sync.lastLeftWritten = null
+    else sync.lastRightWritten = null
+  }, [])
+
+  const scheduleScrollSync = useCallback(
+    (side: 'left' | 'right') => {
+      if (!syncScroll || layout !== 'split' || !parsed.ok || !isParseCurrent || treeSearch.trim()) return
+      const sync = scrollSyncRef.current
+      if (performance.now() < sync.suppressUntil) return
+      if (sync.driver && sync.driver !== side) return
+
+      if (side === 'left' && sync.lastLeftWritten !== null) {
+        const cur = sourceEditorRef.current?.getScrollMetrics()?.scrollTop
+        const written = sync.lastLeftWritten
+        sync.lastLeftWritten = null
+        if (cur !== undefined && Math.abs(cur - written) <= 1.5) return
+      }
+      if (side === 'right' && sync.lastRightWritten !== null) {
+        const cur = treeScrollRef.current?.scrollTop
+        const written = sync.lastRightWritten
+        sync.lastRightWritten = null
+        if (cur !== undefined && Math.abs(cur - written) <= 1.5) return
+      }
+
+      sync.driver = side
+      if (sync.releaseTimer !== null) window.clearTimeout(sync.releaseTimer)
+      sync.releaseTimer = window.setTimeout(() => {
+        sync.driver = null
+        sync.releaseTimer = null
+      }, 150)
+
+      sync.pendingDriver = side
+      if (sync.rafId !== null) return
+      sync.rafId = requestAnimationFrame(() => {
+        sync.rafId = null
+        const activeDriver = sync.pendingDriver
+        sync.pendingDriver = null
+        if (activeDriver) runScrollSync(activeDriver)
+      })
+    },
+    [syncScroll, layout, parsed.ok, isParseCurrent, treeSearch, runScrollSync]
+  )
+
+  const handleLeftScroll = useCallback(() => scheduleScrollSync('left'), [scheduleScrollSync])
+  const handleLeftScrollIntent = useCallback(
+    (kind: 'wheel' | 'pointer') => markScrollDriverIntent('left', kind),
+    [markScrollDriverIntent]
+  )
+  const handleRightScroll = useCallback(() => scheduleScrollSync('right'), [scheduleScrollSync])
+  const handleRightWheelIntent = useCallback(
+    () => markScrollDriverIntent('right', 'wheel'),
+    [markScrollDriverIntent]
+  )
+  const handleRightPointerIntent = useCallback(
+    () => markScrollDriverIntent('right', 'pointer'),
+    [markScrollDriverIntent]
+  )
+
+  useEffect(() => () => {
+    const sync = scrollSyncRef.current
+    if (sync.rafId !== null) cancelAnimationFrame(sync.rafId)
+    if (sync.releaseTimer !== null) window.clearTimeout(sync.releaseTimer)
+  }, [])
 
   const updateTreeSearch = useCallback((query: string) => {
     setTreePageStart(0)
@@ -1182,6 +1416,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   }, [treeSearch, setFilterMatchesOnly, setTreeSearch])
 
   const changeTreePage = (direction: -1 | 1) => {
+    suppressScrollSync(220)
     setTreePageTarget(null)
     setTreeTargetId(null)
     setTreePageStart(Math.max(0, treeData.startIndex + direction * TREE_RENDER_PAGE_SIZE))
@@ -1978,6 +2213,23 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     <WrapText className="w-3 h-3" strokeWidth={2} />
                     <span className="mv-json-source-action-label">换行</span>
                   </Button>
+                  {layout === 'split' && (
+                    <Button variant="plain" size="xs"
+                      type="button"
+                      onClick={() => setSyncScroll((v) => !v)}
+                      title={syncScroll ? '关闭左右联动滚动' : '开启左右联动滚动'}
+                      aria-label={syncScroll ? '关闭左右联动滚动' : '开启左右联动滚动'}
+                      aria-pressed={syncScroll}
+                      className={`px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
+                        syncScroll
+                          ? 'bg-accent-soft text-accent font-medium'
+                          : 'text-secondary hover:text-primary hover:bg-subtle'
+                      }`}
+                    >
+                      <Link2 className="w-3 h-3" strokeWidth={2} />
+                      <span className="mv-json-source-action-label">联动</span>
+                    </Button>
+                  )}
                   <label className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 cursor-pointer text-caption text-secondary hover:text-primary">
                     <Checkbox
 
@@ -2100,6 +2352,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                       return false
                     }}
                     onFormat={handleFormat}
+                    onScroll={handleLeftScroll}
+                    onUserScrollIntent={handleLeftScrollIntent}
                   />
                 </div>
                 {showErrorDiagnostics && !parsed.ok && (
@@ -2359,7 +2613,15 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
               )}
 
               {/* Scrollable Interactive Node Tree Canvas */}
-              <div ref={treeScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-body" aria-label="JSON 节点列表">
+              <div
+                ref={treeScrollRef}
+                onScroll={handleRightScroll}
+                onWheel={handleRightWheelIntent}
+                onPointerDown={handleRightPointerIntent}
+                onTouchStart={handleRightWheelIntent}
+                className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-body"
+                aria-label="JSON 节点列表"
+              >
                 {!rawText.trim() ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-3 font-sans">
                     <div className="w-11 h-11 rounded-xl bg-subtle flex items-center justify-center text-tertiary">

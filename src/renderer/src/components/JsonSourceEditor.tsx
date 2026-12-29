@@ -8,10 +8,19 @@ import { getIndentString, JsonTextMatchIndex, type JsonIndent } from '../utils/j
 
 type TextRange = { from: number; to: number }
 
+export interface JsonSourceScrollMetrics {
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
+}
+
 export interface JsonSourceEditorHandle {
   focus(): void
   selection(): TextRange & { text: string }
   reveal(range: TextRange, focus?: boolean): void
+  getScrollMetrics(): JsonSourceScrollMetrics | null
+  getOffsetTop(offset: number): number | null
+  setScrollTop(top: number): void
 }
 
 interface JsonSourceEditorProps {
@@ -28,6 +37,8 @@ interface JsonSourceEditorProps {
   onChange: (value: string) => void
   onPasteAll: (value: string) => boolean
   onFormat: () => void
+  onScroll?: () => void
+  onUserScrollIntent?: (kind: 'wheel' | 'pointer') => void
 }
 
 const jsonLanguage = StreamLanguage.define({
@@ -219,6 +230,27 @@ export function JsonSourceEditor(props: JsonSourceEditorProps) {
         effects: EditorView.scrollIntoView(from, { y: 'center', x: 'center' })
       })
       if (focus) view.focus()
+    },
+    getScrollMetrics: () => {
+      const view = viewRef.current
+      if (!view) return null
+      const el = view.scrollDOM
+      return {
+        scrollTop: el.scrollTop,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight
+      }
+    },
+    getOffsetTop: (offset: number) => {
+      const view = viewRef.current
+      if (!view) return null
+      const clamped = Math.max(0, Math.min(offset, view.state.doc.length))
+      return view.lineBlockAt(clamped).top + view.documentPadding.top
+    },
+    setScrollTop: (top: number) => {
+      const view = viewRef.current
+      if (!view) return
+      view.scrollDOM.scrollTop = top
     }
   }), [])
 
@@ -243,7 +275,19 @@ export function JsonSourceEditor(props: JsonSourceEditorProps) {
       )
     })
     viewRef.current = view
+    const scrollEl = view.scrollDOM
+    const handleScroll = () => currentProps.current.onScroll?.()
+    const handleWheelIntent = () => currentProps.current.onUserScrollIntent?.('wheel')
+    const handlePointerIntent = () => currentProps.current.onUserScrollIntent?.('pointer')
+    scrollEl.addEventListener('scroll', handleScroll, { passive: true })
+    scrollEl.addEventListener('wheel', handleWheelIntent, { passive: true })
+    scrollEl.addEventListener('pointerdown', handlePointerIntent, { passive: true })
+    scrollEl.addEventListener('touchstart', handleWheelIntent, { passive: true })
     return () => {
+      scrollEl.removeEventListener('scroll', handleScroll)
+      scrollEl.removeEventListener('wheel', handleWheelIntent)
+      scrollEl.removeEventListener('pointerdown', handlePointerIntent)
+      scrollEl.removeEventListener('touchstart', handleWheelIntent)
       viewRef.current = null
       tabCacheRef.current.clear()
       view.destroy()

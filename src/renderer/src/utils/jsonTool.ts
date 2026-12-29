@@ -1675,3 +1675,86 @@ export function dedupeJsonArrays(
     removedCount
   }
 }
+
+export interface JsonScrollAnchor {
+  left: number
+  right: number
+}
+
+export function buildMonotonicScrollAnchors(
+  points: readonly JsonScrollAnchor[],
+  opts: {
+    includeStart: boolean
+    includeEnd: boolean
+    leftTotal: number
+    rightTotal: number
+  }
+): JsonScrollAnchor[] {
+  const { includeStart, includeEnd, leftTotal, rightTotal } = opts
+  const out: JsonScrollAnchor[] = []
+  const pushPoint = (left: number, right: number) => {
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return
+    const l = Math.max(0, Math.min(leftTotal, left))
+    const r = Math.max(0, Math.min(rightTotal, right))
+    if (out.length === 0) {
+      out.push({ left: l, right: r })
+      return
+    }
+    const prev = out[out.length - 1]
+    if (l < prev.left || r < prev.right) return
+    if (l === prev.left && r === prev.right) return
+    out.push({ left: l, right: r })
+  }
+
+  if (includeStart) pushPoint(0, 0)
+  for (const pt of points) pushPoint(pt.left, pt.right)
+  if (includeEnd && leftTotal > 0 && rightTotal > 0) pushPoint(leftTotal, rightTotal)
+  return out
+}
+
+export function mapScrollAnchorPosition(
+  anchors: readonly JsonScrollAnchor[],
+  sourceAxis: 'left' | 'right',
+  sourcePos: number
+): number | null {
+  if (anchors.length === 0 || !Number.isFinite(sourcePos)) return null
+  const targetAxis = sourceAxis === 'left' ? 'right' : 'left'
+  if (sourcePos <= anchors[0][sourceAxis]) return anchors[0][targetAxis]
+  const last = anchors[anchors.length - 1]
+  if (sourcePos >= last[sourceAxis]) return last[targetAxis]
+
+  let lo = 0
+  let hi = anchors.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1
+    if (anchors[mid][sourceAxis] <= sourcePos) lo = mid
+    else hi = mid - 1
+  }
+
+  // Collapse flat plateaus on the source axis to their first entry so mapping stays C0 continuous.
+  let startIdx = lo
+  while (startIdx > 0 && anchors[startIdx - 1][sourceAxis] === anchors[lo][sourceAxis]) {
+    startIdx -= 1
+  }
+  const a = anchors[startIdx]
+  if (sourcePos === a[sourceAxis]) return a[targetAxis]
+  const b = anchors[lo + 1]
+  const span = b[sourceAxis] - a[sourceAxis]
+  if (span <= 0) return a[targetAxis]
+  const ratio = (sourcePos - a[sourceAxis]) / span
+  return a[targetAxis] + ratio * (b[targetAxis] - a[targetAxis])
+}
+
+export function scrollTopToFocalY(scrollTop: number, scrollHeight: number, clientHeight: number): number | null {
+  const maxScroll = scrollHeight - clientHeight
+  if (maxScroll <= 0 || scrollHeight <= 0) return null
+  const clamped = Math.max(0, Math.min(maxScroll, scrollTop))
+  return clamped * (scrollHeight / maxScroll)
+}
+
+export function focalYToScrollTop(focalY: number, scrollHeight: number, clientHeight: number): number | null {
+  const maxScroll = scrollHeight - clientHeight
+  if (maxScroll <= 0 || scrollHeight <= 0) return null
+  const clamped = Math.max(0, Math.min(scrollHeight, focalY))
+  return clamped * (maxScroll / scrollHeight)
+}
