@@ -574,6 +574,7 @@ export class McpBridgeService {
     id: McpClientTargetId
     name: string
     configPath: string
+    extraSyncPaths?: string[]
     probePaths: string[]
     kind: 'json' | 'toml'
     jsonKey: 'mcpServers' | 'servers'
@@ -591,6 +592,20 @@ export class McpBridgeService {
 
     const claudeDesktopPath = path.join(appDataDir, 'Claude', 'claude_desktop_config.json')
     const vscodePath = path.join(appDataDir, 'Code', 'User', 'mcp.json')
+
+    const agyModernDir = path.join(home, '.gemini', 'config')
+    const agyLegacyDir = path.join(home, '.gemini', 'antigravity')
+    const agyModernConfig = path.join(agyModernDir, 'mcp_config.json')
+    const agyLegacyConfig = path.join(agyLegacyDir, 'mcp_config.json')
+    const useAgyLegacyPrimary =
+      !fs.existsSync(agyModernConfig) &&
+      !fs.existsSync(agyModernDir) &&
+      (fs.existsSync(agyLegacyConfig) || fs.existsSync(agyLegacyDir))
+    const agyConfigPath = useAgyLegacyPrimary ? agyLegacyConfig : agyModernConfig
+    const agyExtraSyncPaths: string[] = []
+    if (!useAgyLegacyPrimary && (fs.existsSync(agyLegacyConfig) || fs.existsSync(agyLegacyDir))) {
+      agyExtraSyncPaths.push(agyLegacyConfig)
+    }
 
     const traeCnDir = path.join(appDataDir, 'Trae CN')
     const traeIntlDir = path.join(appDataDir, 'Trae')
@@ -613,9 +628,11 @@ export class McpBridgeService {
       {
         id: 'antigravity',
         name: 'Antigravity',
-        configPath: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+        configPath: agyConfigPath,
+        extraSyncPaths: agyExtraSyncPaths,
         probePaths: [
-          path.join(home, '.gemini', 'antigravity'),
+          agyModernDir,
+          agyLegacyDir,
           path.join(appDataDir, 'Antigravity')
         ],
         kind: 'json',
@@ -834,27 +851,39 @@ export class McpBridgeService {
       const updated = upsertTomlMcpServerBlock(existing, this.runtimeCommand, this.scriptPath)
       atomicWriteFile(def.configPath, updated, 0o600)
     } else {
-      let parsed: Record<string, unknown> = {}
-      if (fs.existsSync(def.configPath)) {
-        const raw = fs.readFileSync(def.configPath, 'utf8').trim()
-        if (raw) {
-          const obj = JSON.parse(raw)
-          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-            throw new Error(`配置文件格式异常，无法安全合并：${def.configPath}`)
+      const mergeJsonConfig = (targetPath: string) => {
+        let parsed: Record<string, unknown> = {}
+        if (fs.existsSync(targetPath)) {
+          const raw = fs.readFileSync(targetPath, 'utf8').trim()
+          if (raw) {
+            const obj = JSON.parse(raw)
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+              throw new Error(`配置文件格式异常，无法安全合并：${targetPath}`)
+            }
+            parsed = obj as Record<string, unknown>
           }
-          parsed = obj as Record<string, unknown>
+        }
+        const key = def.jsonKey
+        const prevServers =
+          parsed[key] && typeof parsed[key] === 'object' && !Array.isArray(parsed[key])
+            ? (parsed[key] as Record<string, unknown>)
+            : {}
+        parsed[key] = {
+          ...prevServers,
+          markvault: entry
+        }
+        atomicWriteFile(targetPath, JSON.stringify(parsed, null, 2) + '\n', 0o600)
+      }
+
+      mergeJsonConfig(def.configPath)
+      for (const extraPath of def.extraSyncPaths ?? []) {
+        if (extraPath === def.configPath) continue
+        try {
+          mergeJsonConfig(extraPath)
+        } catch {
+          // Secondary legacy path sync is best-effort
         }
       }
-      const key = def.jsonKey
-      const prevServers =
-        parsed[key] && typeof parsed[key] === 'object' && !Array.isArray(parsed[key])
-          ? (parsed[key] as Record<string, unknown>)
-          : {}
-      parsed[key] = {
-        ...prevServers,
-        markvault: entry
-      }
-      atomicWriteFile(def.configPath, JSON.stringify(parsed, null, 2) + '\n', 0o600)
     }
 
     const status = this.getStatus()
