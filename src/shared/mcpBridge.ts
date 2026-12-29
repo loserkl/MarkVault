@@ -8,6 +8,7 @@ export type McpBridgePermissionMode = 'read-only' | 'safe-write' | 'read-write'
 export interface McpBridgeConfig {
   enabled: boolean
   permissionMode: McpBridgePermissionMode
+  allowDelete: boolean
   autoTagAiNotes: boolean
   preferredPort: number
 }
@@ -60,6 +61,7 @@ export interface McpBridgeStatus {
   bridgeFilePath: string
   runtimeCommand: string
   permissionMode: McpBridgePermissionMode
+  allowDelete: boolean
   autoTagAiNotes: boolean
   preferredPort: number
   tokenPreview: string
@@ -73,6 +75,7 @@ export const DEFAULT_MCP_BRIDGE_PORT = 27124
 export const DEFAULT_MCP_BRIDGE_CONFIG: McpBridgeConfig = {
   enabled: false,
   permissionMode: 'safe-write',
+  allowDelete: false,
   autoTagAiNotes: true,
   preferredPort: DEFAULT_MCP_BRIDGE_PORT
 }
@@ -115,6 +118,7 @@ export function normalizeMcpBridgeConfig(raw?: Partial<McpBridgeConfig> | null):
   return {
     enabled: Boolean(raw?.enabled),
     permissionMode,
+    allowDelete: permissionMode === 'read-write' && Boolean(raw?.allowDelete),
     autoTagAiNotes: raw?.autoTagAiNotes !== false,
     preferredPort
   }

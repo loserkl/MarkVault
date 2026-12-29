@@ -1969,6 +1969,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <NoteMenuItems note={targetNote} context={{
                 open: () => onSelectNote(targetNote.id, true),
                 openInTab: () => onSelectNote(targetNote.id),
+                createNote: () => {
+                  if (targetNote.folderId) expandFolder(targetNote.folderId)
+                  onCreateNote(targetNote.folderId ?? null)
+                },
                 locateInTree: !isTreeView && onLocateNoteInTree ? () => onLocateNoteInTree(targetNote.id) : undefined,
                 rename: onRenameNote && !targetNote.isLocked ? () => beginRenameNote(targetNote) : undefined,
                 pin: () => onTogglePin(targetNote),
@@ -1978,6 +1982,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 copyLink: onCopyWikiLink ? () => onCopyWikiLink(targetNote) : undefined,
                 copyFile: () => void onCopyNoteFile(targetNote.id),
                 copyFileShortcut: 'Mod+C',
+                pasteImport: onPasteFilesToFolder
+                  ? () => void triggerPasteImport(null, undefined, targetNote.folderId ?? null)
+                  : undefined,
                 duplicate: () => onDuplicateNote(targetNote.id),
                 saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(targetNote.id) : undefined,
                 moveUp: siblings && bounds && onReorderNotes ? () => {

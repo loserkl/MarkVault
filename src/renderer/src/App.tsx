@@ -3743,6 +3743,7 @@ export default function App() {
         note,
         context: {
           open: () => void selectNote(id),
+          createNote: () => void handleCreateNote(note.folderId ?? null),
           pin: () => handleTogglePin(note),
           favorite: () => handleToggleFavorite(note),
           toggleLock: () => handleToggleLockCb(note),
@@ -3751,6 +3752,7 @@ export default function App() {
           copyLink: () => void handleCopyWikiLink(note.title),
           copyFile: () => void handleCopyNoteFile(id),
           copyFileShortcut: 'Mod+C',
+          pasteImport: () => void handlePasteFilesToFolder(note.folderId ?? null, undefined, { explicit: true }),
           locateInTree: () => handleLocateNoteInTree(id),
           duplicate: () => void handleDuplicateNote(id),
           saveTemplate: () => void handleSaveAsTemplate(id),
@@ -3762,6 +3764,7 @@ export default function App() {
     },
     [
       selectNote,
+      handleCreateNote,
       handleTogglePin,
       handleToggleFavorite,
       handleToggleLockCb,
@@ -3769,6 +3772,7 @@ export default function App() {
       handleRelockSessionCb,
       handleCopyWikiLink,
       handleCopyNoteFile,
+      handlePasteFilesToFolder,
       handleLocateNoteInTree,
       handleDuplicateNote,
       handleSaveAsTemplate,

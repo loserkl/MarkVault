@@ -14,3 +14,7 @@ When designing or modifying global shortcuts, floating windows, overlays, or foc
 - For standalone plugins and floating desktop widgets invoked outside MarkVault, only close on repeat shortcut when the window is visibly on top (focused or pinned) AND the cursor is within the window (accounting for intentional spawn offsets like Clipboard History's 18px cursor clearance); otherwise refocus or reposition to the user's current screen/cursor.
 - For collapsible floating windows (like the mini desktop widget), expand before hiding.
 
+## Keep `markValut设计约束` Synced via MarkVault MCP
+Whenever a meaningful new feature, UI/UX convention, architecture boundary, or macOS/Windows compatibility rule is added or updated in MarkVault (excluding trivial one-line fixes), automatically sync the distilled constraint into the MarkVault note `markValut设计约束` (folder `软件设计/设计约束`) via the `markvault` MCP server (`search_notes` → `read_note` → `append_note` / `update_note`), keeping it concise, deduplicated, and aligned with the note's style.
+
+

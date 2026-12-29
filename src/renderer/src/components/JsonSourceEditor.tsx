@@ -3,7 +3,7 @@ import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/s
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
-import { Decoration, EditorView, ViewPlugin, drawSelection, keymap, lineNumbers, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, EditorView, ViewPlugin, keymap, lineNumbers, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { getIndentString, JsonTextMatchIndex, type JsonIndent } from '../utils/jsonTool'
 
 type TextRange = { from: number; to: number }
@@ -123,12 +123,17 @@ const editorTheme = EditorView.theme({
   '&': { height: '100%', minWidth: '0', color: 'var(--mv-code-card-text)', fontSize: 'var(--mv-ui-font)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { overflow: 'auto', fontFamily: 'inherit', lineHeight: '22px' },
-  '.cm-content': { padding: '12px 0', caretColor: 'var(--mv-fill-accent)', minWidth: '0' },
+  '.cm-content': { padding: '12px 0', caretColor: 'var(--mv-fill-accent) !important', minWidth: '0' },
   '.cm-line': { padding: '0 14px' },
   '.cm-gutters': { backgroundColor: 'var(--mv-code-card-gutter-bg)', color: 'var(--mv-code-card-gutter-text)', borderRight: '1px solid var(--mv-separator)' },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 10px 0 8px', minWidth: '38px' },
   '.cm-cursor': { borderLeftColor: 'var(--mv-fill-accent)' },
-  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { background: 'var(--mv-cm-selection)' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
+    background: 'var(--mv-cm-selection) !important'
+  },
+  '.cm-content ::selection, .cm-content::selection, .cm-line ::selection, .cm-line::selection': {
+    backgroundColor: 'var(--mv-cm-selection) !important'
+  },
   '.cm-placeholder': { color: 'var(--mv-text-tertiary)' }
 })
 
@@ -163,7 +168,6 @@ export function JsonSourceEditor(props: JsonSourceEditorProps) {
           autocorrect: 'off'
         }),
         lineNumbers(),
-        drawSelection(),
         history(),
         wrapCompartment.current.of(curWrap ? EditorView.lineWrapping : []),
         indentCompartment.current.of(indentUnit.of(getIndentString(curIndent))),

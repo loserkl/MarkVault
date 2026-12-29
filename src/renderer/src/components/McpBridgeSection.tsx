@@ -10,11 +10,13 @@ import {
   KeyRound,
   Plug,
   RefreshCw,
-  ShieldCheck
+  ShieldCheck,
+  Trash2
 } from 'lucide-react'
 import {
   buildProjectArchiveRule,
   DEFAULT_MCP_BRIDGE_PORT,
+  type McpBridgeActivityItem,
   type McpBridgeClientSnippets,
   type McpBridgePermissionMode,
   type McpBridgeStatus,
@@ -29,11 +31,49 @@ interface McpBridgeSectionProps {
 }
 
 type SnippetTab = 'json' | 'claude' | 'codex' | 'http' | 'prompt'
+type ActivityFilter = 'all' | 'write' | 'read' | 'error'
+type ActivityCategory = 'read' | 'write' | 'delete'
+
+interface ActivityToolMeta {
+  label: string
+  category: ActivityCategory
+  badgeClass: string
+}
+
+const ACTIVITY_TOOL_META: Record<string, ActivityToolMeta> = {
+  list_folders: { label: '查目录', category: 'read', badgeClass: 'bg-subtle text-secondary' },
+  list_notes: { label: '查笔记', category: 'read', badgeClass: 'bg-subtle text-secondary' },
+  search_notes: { label: '搜索', category: 'read', badgeClass: 'bg-subtle text-secondary' },
+  read_note: { label: '读取', category: 'read', badgeClass: 'bg-subtle text-secondary' },
+  create_folder: { label: '建目录', category: 'write', badgeClass: 'bg-success/10 text-success' },
+  create_note: { label: '新建', category: 'write', badgeClass: 'bg-success/10 text-success' },
+  create_reminder: { label: '待办', category: 'write', badgeClass: 'bg-success/10 text-success' },
+  append_note: { label: '追加', category: 'write', badgeClass: 'bg-accent-soft text-accent' },
+  append_daily_note: { label: '日记', category: 'write', badgeClass: 'bg-accent-soft text-accent' },
+  update_note: { label: '改写', category: 'write', badgeClass: 'bg-accent-soft text-accent' },
+  delete_note: { label: '删笔记', category: 'delete', badgeClass: 'bg-danger/10 text-danger' },
+  delete_folder: { label: '删目录', category: 'delete', badgeClass: 'bg-danger/10 text-danger' }
+}
+
+function getActivityToolMeta(tool: string): ActivityToolMeta {
+  return (
+    ACTIVITY_TOOL_META[tool] ?? {
+      label: tool.slice(0, 6) || '调用',
+      category: 'read',
+      badgeClass: 'bg-subtle text-secondary'
+    }
+  )
+}
+
+function isActivityMutation(item: McpBridgeActivityItem): boolean {
+  const cat = getActivityToolMeta(item.tool).category
+  return cat === 'write' || cat === 'delete'
+}
 
 const PERMISSION_HINTS: Record<McpBridgePermissionMode, string> = {
   'read-only': '仅查看目录、搜索与读取非加锁笔记',
   'safe-write': '可读取、新建、追加、写每日总结与待办（不可覆盖旧文）',
-  'read-write': '允许完整读写与覆写非加锁笔记（仍禁止删除）'
+  'read-write': '允许完整读写与覆写非加锁笔记（删除需开启下方开关）'
 }
 
 const QUICK_DIALOG_EXAMPLES: ReadonlyArray<{ id: string; label: string; prompt: string }> = [
@@ -108,6 +148,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
   const [folderPaths, setFolderPaths] = useState<string[]>([])
   const [showAllClients, setShowAllClients] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all')
 
   const loadAll = useCallback(async () => {
     try {
@@ -135,6 +176,32 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
     [folderPaths]
   )
 
+  const recentActivity = status?.recentActivity ?? []
+
+  const activityStats = useMemo(() => {
+    let writeCount = 0
+    let readCount = 0
+    let errorCount = 0
+    for (const item of recentActivity) {
+      if (!item.ok) errorCount += 1
+      if (isActivityMutation(item)) writeCount += 1
+      else readCount += 1
+    }
+    return {
+      total: recentActivity.length,
+      writeCount,
+      readCount,
+      errorCount
+    }
+  }, [recentActivity])
+
+  const filteredActivity = useMemo(() => {
+    if (activityFilter === 'all') return recentActivity
+    if (activityFilter === 'error') return recentActivity.filter((item) => !item.ok)
+    if (activityFilter === 'write') return recentActivity.filter((item) => isActivityMutation(item))
+    return recentActivity.filter((item) => !isActivityMutation(item))
+  }, [activityFilter, recentActivity])
+
   useEffect(() => {
     let active = true
     void loadAll()
@@ -160,6 +227,7 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       patch: Partial<{
         enabled: boolean
         permissionMode: McpBridgePermissionMode
+        allowDelete: boolean
         autoTagAiNotes: boolean
         preferredPort: number
       }>,
@@ -193,6 +261,20 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
       const nextSnippets = await window.api.getMcpBridgeSnippets()
       setSnippets(nextSnippets)
       onToast('已刷新密钥（已接入的 stdio 客户端自动无感续期）', 'success')
+    } catch (err) {
+      onToast(formatIpcError(err), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }, [onToast])
+
+  const handleClearActivity = useCallback(async () => {
+    setBusy(true)
+    try {
+      const next = await window.api.clearMcpBridgeActivity()
+      setStatus(next)
+      setActivityFilter('all')
+      onToast('已清空调用日志', 'success')
     } catch (err) {
       onToast(formatIpcError(err), 'error')
     } finally {
@@ -393,7 +475,10 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
               </div>
               <div className="text-caption text-tertiary mt-1 flex items-center gap-1.5">
                 <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
-                <span>仅本机回环访问 · 密码文档与加锁笔记硬隔离 · 禁止删除</span>
+                <span>
+                  仅本机回环访问 · 密码文档与加锁笔记硬隔离 ·{' '}
+                  {status.allowDelete ? '软删除可从废纸篓恢复' : '默认禁止删除'}
+                </span>
               </div>
             </div>
             <Switch
@@ -420,7 +505,9 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
             <div className="min-w-0 flex-1 basis-[200px]">
               <div className="text-body font-medium text-primary">写入权限</div>
               <div className="text-caption text-tertiary mt-0.5">
-                {PERMISSION_HINTS[status.permissionMode]}
+                {status.permissionMode === 'read-write' && status.allowDelete
+                  ? '允许完整读写、覆写及移入废纸篓（密码文档与加锁笔记仍不可删）'
+                  : PERMISSION_HINTS[status.permissionMode]}
               </div>
             </div>
             <SegmentedControl<McpBridgePermissionMode>
@@ -435,6 +522,41 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
                 { value: 'safe-write', label: '安全写入' },
                 { value: 'read-write', label: '完整读写' }
               ]}
+            />
+          </div>
+
+          <div className="px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-body font-medium text-primary">允许外部 AI 删除笔记与目录</span>
+                <span
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-micro font-medium ${
+                    status.allowDelete ? 'bg-danger/10 text-danger' : 'bg-subtle text-tertiary'
+                  }`}
+                >
+                  移入废纸篓可恢复
+                </span>
+              </div>
+              <div className="text-caption text-tertiary mt-0.5">
+                {status.permissionMode !== 'read-write'
+                  ? '需先将上方「写入权限」切至「完整读写」才可开启；密码文档与已加锁笔记始终不可删'
+                  : status.allowDelete
+                    ? '已开启：外部 AI 可将普通笔记/目录移入废纸篓（100% 可恢复），密码文档与加锁笔记始终硬隔离'
+                    : '默认关闭；开启后允许外部 AI 整理清理旧笔记（仅移入废纸篓，密码文档与加锁笔记始终不可删）'}
+              </div>
+            </div>
+            <Switch
+              ariaLabel="允许外部 AI 删除笔记与目录"
+              checked={status.allowDelete}
+              disabled={busy || status.permissionMode !== 'read-write'}
+              onChange={(allowDelete) =>
+                void handleUpdateConfig(
+                  { allowDelete },
+                  allowDelete
+                    ? '已允许外部 AI 移入废纸篓（若 AI 工具未立即显示删除工具，重连 MCP 即可）'
+                    : '已关闭外部 AI 删除权限'
+                )
+              }
             />
           </div>
 
@@ -640,34 +762,102 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
 
       {/* 5. Recent External AI Activity */}
       <div className="space-y-2">
-        <div className="px-1 text-caption font-semibold text-secondary tracking-wide">
-          最近调用
+        <div className="px-1 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-caption font-semibold text-secondary tracking-wide">
+            最近调用
+          </span>
+          {activityStats.total > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-micro text-tertiary tabular-nums">
+              <span>共 {activityStats.total} 条</span>
+              <span aria-hidden="true" className="text-separator">·</span>
+              <span>变更 {activityStats.writeCount}</span>
+              <span aria-hidden="true" className="text-separator">·</span>
+              <span>读取 {activityStats.readCount}</span>
+              {activityStats.errorCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="text-separator">·</span>
+                  <span className="text-danger font-medium">异常 {activityStats.errorCount}</span>
+                </>
+              )}
+            </div>
+          )}
         </div>
         <div className="mv-settings-group overflow-hidden">
-          {status.recentActivity.length === 0 ? (
+          {activityStats.total === 0 ? (
             <div className="px-4 py-3 text-caption text-tertiary">
               本次运行暂无外部 AI 调用记录。
             </div>
           ) : (
-            <div className="divide-y divide-separator/70">
-              {status.recentActivity.map((item) => (
-                <div key={item.id} className="px-4 py-2 flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1 flex items-center gap-2">
-                    <span
-                      className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-micro font-mono font-medium shrink-0 ${
-                        item.ok ? 'bg-accent-soft text-accent' : 'bg-danger/10 text-danger'
-                      }`}
-                    >
-                      {item.tool}
-                    </span>
-                    <span className="text-footnote text-primary truncate">{item.summary}</span>
-                  </div>
-                  <span className="text-micro font-mono text-tertiary tabular-nums shrink-0">
-                    {formatShortTime(item.at)}
-                  </span>
+            <>
+              <div className="px-3.5 py-2 border-b border-separator/70 flex flex-wrap items-center justify-between gap-2">
+                <SegmentedControl<ActivityFilter>
+                  label="筛选调用日志"
+                  size="sm"
+                  value={activityFilter}
+                  onChange={setActivityFilter}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    { value: 'write', label: '变更' },
+                    { value: 'read', label: '读取' },
+                    { value: 'error', label: '异常' }
+                  ]}
+                />
+                <Button
+                  size="xs"
+                  variant="plain"
+                  disabled={busy}
+                  icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => void handleClearActivity()}
+                >
+                  清空
+                </Button>
+              </div>
+              {filteredActivity.length === 0 ? (
+                <div className="px-4 py-4 text-center text-caption text-tertiary">
+                  当前筛选下暂无调用记录
                 </div>
-              ))}
-            </div>
+              ) : (
+                <div className="max-h-[260px] overflow-y-auto mv-thin-scroll divide-y divide-separator/70">
+                  {filteredActivity.map((item) => {
+                    const meta = getActivityToolMeta(item.tool)
+                    const badgeClass = item.ok ? meta.badgeClass : 'bg-danger/10 text-danger'
+                    const badgeLabel = item.ok ? meta.label : '失败'
+                    const showErrorDetail = Boolean(!item.ok && item.error && item.error !== item.summary)
+                    return (
+                      <div
+                        key={item.id}
+                        className="px-3.5 py-2 flex items-start justify-between gap-3 hover:bg-subtle/40 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1 flex items-start gap-2.5">
+                          <span
+                            title={item.tool}
+                            className={`w-[52px] inline-flex items-center justify-center py-0.5 rounded-md text-micro font-medium shrink-0 mt-0.5 ${badgeClass}`}
+                          >
+                            {badgeLabel}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              title={item.summary}
+                              className="text-footnote text-primary truncate leading-snug"
+                            >
+                              {item.summary}
+                            </div>
+                            {showErrorDetail && (
+                              <div className="text-micro text-danger mt-0.5 break-words leading-snug">
+                                {item.error}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-micro font-mono text-tertiary tabular-nums shrink-0 mt-0.5">
+                          {formatShortTime(item.at)}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

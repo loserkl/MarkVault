@@ -30,7 +30,7 @@ import type { VaultDatabase } from './database'
 import { MCP_STDIO_SHIM_SOURCE } from './mcpStdioShimSource'
 
 const MAX_REQUEST_BYTES = 2 * 1024 * 1024
-const MAX_ACTIVITY_ITEMS = 16
+const MAX_ACTIVITY_ITEMS = 50
 const MCP_PROTOCOL_VERSION = '2024-11-05'
 
 interface JsonRpcRequest {
@@ -48,6 +48,7 @@ interface McpToolDefinition {
 
 export interface McpBridgeVaultMutationEvent {
   changedNoteIds: string[]
+  deletedNoteIds?: string[]
   reminderChanged?: boolean
   summary: string
 }
@@ -478,6 +479,39 @@ const TOOL_DEFINITIONS: McpToolDefinition[] = [
       },
       required: ['title']
     }
+  },
+  {
+    name: 'delete_note',
+    description:
+      'Move an existing unlocked non-secret note to Trash (soft-delete, 100% recoverable in MarkVault Trash). Requires "read-write" mode with "allowDelete" enabled in MarkVault Settings. Secret password documents and locked notes can never be deleted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        noteId: {
+          type: 'string',
+          description: 'Target note ID to move to Trash.'
+        }
+      },
+      required: ['noteId']
+    }
+  },
+  {
+    name: 'delete_folder',
+    description:
+      'Move a folder (and all its non-private sub-folders and notes) to Trash (soft-delete, 100% recoverable in MarkVault Trash). Requires "read-write" mode with "allowDelete" enabled in MarkVault Settings. Refuses if the folder or any sub-folder contains secret password documents or locked notes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        folderId: {
+          type: 'string',
+          description: 'Target folder ID to move to Trash.'
+        },
+        folderPath: {
+          type: 'string',
+          description: 'Target folder path (e.g. "蜜氪/临时草稿") as an alternative to folderId.'
+        }
+      }
+    }
   }
 ]
 
@@ -765,6 +799,13 @@ export class McpBridgeService {
     })
   }
 
+  public clearActivity(): McpBridgeStatus {
+    this.recentActivity = []
+    const status = this.getStatus()
+    this.emitStatusChanged()
+    return status
+  }
+
   public getStatus(): McpBridgeStatus {
     const cfg = this.deps.getConfig()
     const running = Boolean(this.server && this.port !== null)
@@ -777,6 +818,7 @@ export class McpBridgeService {
       bridgeFilePath: this.bridgeFilePath,
       runtimeCommand: this.runtimeCommand,
       permissionMode: cfg.permissionMode,
+      allowDelete: cfg.permissionMode === 'read-write' && cfg.allowDelete,
       autoTagAiNotes: cfg.autoTagAiNotes,
       preferredPort: cfg.preferredPort,
       tokenPreview: maskMcpToken(this.token),
@@ -1058,7 +1100,8 @@ export class McpBridgeService {
         ok: true,
         name: 'markvault',
         version: this.deps.appVersion,
-        permissionMode: cfg.permissionMode
+        permissionMode: cfg.permissionMode,
+        allowDelete: cfg.permissionMode === 'read-write' && cfg.allowDelete
       })
       return
     }
@@ -1152,12 +1195,16 @@ export class McpBridgeService {
 
     if (method === 'tools/list') {
       const cfg = this.deps.getConfig()
+      const canDelete = cfg.permissionMode === 'read-write' && cfg.allowDelete
       const allowedTools = TOOL_DEFINITIONS.filter((tool) => {
         if (cfg.permissionMode === 'read-only') {
           return ['list_folders', 'list_notes', 'search_notes', 'read_note'].includes(tool.name)
         }
         if (cfg.permissionMode === 'safe-write') {
-          return tool.name !== 'update_note'
+          return !['update_note', 'delete_note', 'delete_folder'].includes(tool.name)
+        }
+        if (!canDelete && (tool.name === 'delete_note' || tool.name === 'delete_folder')) {
+          return false
         }
         return true
       })
@@ -1191,7 +1238,7 @@ export class McpBridgeService {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        this.recordActivity(toolName || 'unknown', msg, false, msg)
+        this.recordActivity(toolName || 'unknown', `调用 ${toolName || 'unknown'} 失败`, false, msg)
         return {
           jsonrpc: '2.0',
           id: rpc.id,
@@ -1217,6 +1264,15 @@ export class McpBridgeService {
     }
     if (required === 'read-write' && mode !== 'read-write') {
       throw new Error('修改已有笔记需要「完整读写」权限，请在 MarkVault「设置 → 连接 → AI 外部通道 (MCP)」中切换，或改用 append_note 追加内容')
+    }
+  }
+
+  private assertDeletePermission(): void {
+    const cfg = this.deps.getConfig()
+    if (cfg.permissionMode !== 'read-write' || !cfg.allowDelete) {
+      throw new Error(
+        '删除笔记或目录需要「完整读写」权限并开启「允许外部 AI 删除笔记与目录」，请在 MarkVault「设置 → 连接 → AI 外部通道」中开启'
+      )
     }
   }
 
@@ -1704,6 +1760,102 @@ export class McpBridgeService {
         mode: created.mode,
         remindAt: created.remindAt ? new Date(created.remindAt).toISOString() : null,
         priority: created.priority === 1 ? 'high' : 'normal'
+      }
+    }
+
+    if (name === 'delete_note') {
+      this.assertDeletePermission()
+      const noteId = typeof args.noteId === 'string' ? args.noteId.trim() : ''
+      if (!noteId) throw new Error('请提供要删除的笔记 noteId')
+      const existing = db.getNote(noteId)
+      if (!existing || existing.isDeleted) {
+        throw new Error('未找到对应笔记或该笔记已在废纸篓中')
+      }
+      if (isNotePrivateForMcp(existing)) {
+        throw new Error('该笔记为密码文档或已加锁笔记，受隐私保护禁止外部 AI 删除')
+      }
+      const { pathById } = buildFolderPathMap(db.listFolders())
+      const folderPath = existing.folderId ? pathById.get(existing.folderId) || null : null
+      db.softDeleteNote(existing.id)
+      this.deps.onVaultMutated({
+        changedNoteIds: [existing.id],
+        deletedNoteIds: [existing.id],
+        summary: `AI 移入废纸篓《${existing.title}》`
+      })
+      this.recordActivity(
+        'delete_note',
+        `移入废纸篓《${existing.title}》${folderPath ? ` (${folderPath})` : ''}`,
+        true
+      )
+      return {
+        id: existing.id,
+        title: existing.title,
+        folderId: existing.folderId,
+        folderPath,
+        movedToTrash: true,
+        recoverableInTrash: true
+      }
+    }
+
+    if (name === 'delete_folder') {
+      this.assertDeletePermission()
+      const rawFolderId = typeof args.folderId === 'string' ? args.folderId.trim() : ''
+      const rawFolderPath = typeof args.folderPath === 'string' ? args.folderPath.trim() : ''
+      if (!rawFolderId && !rawFolderPath) {
+        throw new Error('请提供要删除的目录 folderId 或 folderPath')
+      }
+      const allFolders = db.listFolders()
+      const { pathById } = buildFolderPathMap(allFolders)
+      let targetFolder: Folder | null = null
+      if (rawFolderId) {
+        targetFolder = allFolders.find((f) => f.id === rawFolderId) ?? null
+        if (!targetFolder) throw new Error(`未找到指定目录 folderId：${rawFolderId}`)
+      } else {
+        targetFolder = resolveOrCreateFolderByPath(db, rawFolderPath, false)
+        if (!targetFolder) throw new Error(`未找到指定目录：${rawFolderPath}`)
+      }
+      const resolvedFolderPath = pathById.get(targetFolder.id) || rawFolderPath || targetFolder.name
+      const subtreeNotes = db.listNotes({ folderId: targetFolder.id })
+      if (
+        db.folderHasLockedNotes(targetFolder.id) ||
+        subtreeNotes.some((n) => isNotePrivateForMcp(n))
+      ) {
+        throw new Error(
+          `目录「${resolvedFolderPath}」或其子目录内包含密码文档或已加锁笔记，受隐私保护禁止外部 AI 删除`
+        )
+      }
+      const subtreeFolderIds = new Set<string>([targetFolder.id])
+      let added = true
+      while (added) {
+        added = false
+        for (const f of allFolders) {
+          if (f.parentId && subtreeFolderIds.has(f.parentId) && !subtreeFolderIds.has(f.id)) {
+            subtreeFolderIds.add(f.id)
+            added = true
+          }
+        }
+      }
+      const affectedNoteIds = subtreeNotes.map((n) => n.id)
+      const movedSubfoldersCount = Math.max(0, subtreeFolderIds.size - 1)
+      db.deleteFolder(targetFolder.id)
+      this.deps.onVaultMutated({
+        changedNoteIds: affectedNoteIds,
+        deletedNoteIds: affectedNoteIds,
+        summary: `AI 将目录「${resolvedFolderPath}」移入废纸篓`
+      })
+      this.recordActivity(
+        'delete_folder',
+        `移入废纸篓目录「${resolvedFolderPath}」(${affectedNoteIds.length} 篇笔记)`,
+        true
+      )
+      return {
+        id: targetFolder.id,
+        name: targetFolder.name,
+        path: resolvedFolderPath,
+        movedNotesCount: affectedNoteIds.length,
+        movedSubfoldersCount,
+        movedToTrash: true,
+        recoverableInTrash: true
       }
     }
 

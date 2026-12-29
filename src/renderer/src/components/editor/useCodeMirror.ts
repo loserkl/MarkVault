@@ -100,8 +100,8 @@ const tokenHighlightStyle = HighlightStyle.define([
 const tokenEditorTheme = EditorView.theme({
   '&': { color: 'var(--mv-cm-text)' },
   '.cm-cursor': { borderLeftColor: 'var(--mv-fill-accent)', borderLeftWidth: '2px' },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
-    backgroundColor: 'var(--mv-cm-selection)'
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': {
+    background: 'var(--mv-cm-selection) !important'
   }
 })
 

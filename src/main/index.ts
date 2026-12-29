@@ -469,6 +469,15 @@ function ensureMcpBridgeService(): McpBridgeService {
       updateConfig: (patch) => configStore.updateMcpBridgeConfig(patch),
       getDatabase: () => (activeDb && !activeDb.isClosed() ? activeDb : null),
       onVaultMutated: (event) => {
+        if (event.deletedNoteIds?.length) {
+          for (const deletedId of event.deletedNoteIds) {
+            try {
+              aiRuntime?.indexManager.purgeNote(deletedId)
+            } catch (err) {
+              console.warn('[MarkVault] Failed to purge AI index for MCP deleted note:', deletedId, err)
+            }
+          }
+        }
         if (event.reminderChanged) {
           notifyRemindersMutated(true)
         } else {
@@ -10271,6 +10280,7 @@ function registerIpcHandlers(): void {
   handle('mcp:install-client', (_e, targetId: McpClientTargetId) =>
     ensureMcpBridgeService().installToClient(targetId)
   )
+  handle('mcp:clear-activity', () => ensureMcpBridgeService().clearActivity())
 
   handle('alerts:list', () => floatingAlertQueue)
   handle('alerts:dismiss', (_e, alertId?: string) => dismissFloatingAlert(alertId))

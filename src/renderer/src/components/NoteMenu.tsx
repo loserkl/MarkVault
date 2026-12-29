@@ -1,5 +1,5 @@
 // 侧栏、标签页和首页共用笔记菜单，各入口按可用操作传入回调。
-import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, Copy, Crosshair, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, ShieldCheck, ShieldOff, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BellPlus, BookmarkPlus, ClipboardCopy, ClipboardPaste, Copy, Crosshair, FilePlus2, FileText, Folder, Link2, Lock, LockOpen, Pencil, Pin, ShieldCheck, ShieldOff, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -8,6 +8,7 @@ import { Icon, MenuItem, MenuSeparator } from '../ui'
 export interface NoteMenuContext {
   open?: () => void
   openInTab?: () => void
+  createNote?: () => void
   locateInTree?: () => void
   rename?: () => void
   pin: () => void
@@ -18,6 +19,7 @@ export interface NoteMenuContext {
   copyLink?: () => void
   copyFile?: () => void
   copyFileShortcut?: string
+  pasteImport?: () => void
   duplicate: () => void
   saveTemplate?: () => void
   moveUp?: () => void
@@ -37,6 +39,7 @@ export function buildNoteMenu(
     [
       { label: '打开', glyph: FileText, run: context.open },
       { label: '在新标签页打开', glyph: FileText, shortcut: shortcut('openInTab'), run: context.openInTab },
+      { label: '新建笔记', glyph: FilePlus2, run: context.createNote },
       { label: '在目录中定位', glyph: Crosshair, run: context.locateInTree }
     ],
     [
@@ -50,6 +53,7 @@ export function buildNoteMenu(
     [
       { label: '复制双链', glyph: Link2, run: context.copyLink },
       { label: '复制 MD 文件', glyph: ClipboardCopy, shortcut: context.copyFileShortcut, run: context.copyFile },
+      { label: '粘贴导入文件', glyph: ClipboardPaste, run: context.pasteImport },
       { label: '创建副本', glyph: Copy, run: context.duplicate },
       { label: '存为模板', glyph: BookmarkPlus, run: context.saveTemplate }
     ],

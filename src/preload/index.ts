@@ -1693,6 +1693,8 @@ export const api = {
     targetId: McpClientTargetId
   ): Promise<{ ok: boolean; configPath: string; status: McpBridgeStatus }> =>
     ipcRenderer.invoke('mcp:install-client', targetId),
+  clearMcpBridgeActivity: (): Promise<McpBridgeStatus> =>
+    ipcRenderer.invoke('mcp:clear-activity'),
   onMcpBridgeStatusChanged: (callback: (status: McpBridgeStatus) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, status: McpBridgeStatus) => callback(status)
     ipcRenderer.on('mcp:status-changed', handler)
