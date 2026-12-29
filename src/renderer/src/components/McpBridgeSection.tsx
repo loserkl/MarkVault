@@ -36,6 +36,25 @@ const PERMISSION_DESCRIPTIONS: Record<McpBridgePermissionMode, string> = {
   'read-write': '允许完整读写与覆写已有非加锁笔记（仍禁止删除笔记，密码文档与加锁笔记始终硬隔离）。'
 }
 
+const QUICK_DIALOG_EXAMPLES: ReadonlyArray<{ id: string; label: string; prompt: string }> = [
+  {
+    id: 'ex-folder',
+    label: '总结到指定目录',
+    prompt:
+      '把我们这次对话的核心结论与改动总结一下，写入 MarkVault 的「目标目录」目录（当天已有总结就直接追加）。'
+  },
+  {
+    id: 'ex-search',
+    label: '先查历史笔记',
+    prompt: '先去 MarkVault 搜一下我之前记的相关规范和排查记录，参考里面的约定继续处理。'
+  },
+  {
+    id: 'ex-daily',
+    label: '写今日日记 + 待办',
+    prompt: '把这次的收尾总结写入 MarkVault 今日日记，顺手把后续要跟进的事项记成待办提醒。'
+  }
+]
+
 function formatIpcError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err)
   return raw
@@ -284,8 +303,100 @@ export const McpBridgeSection: React.FC<McpBridgeSectionProps> = ({ onToast }) =
     }
   })()
 
+  const installedClientCount = status.clients.filter((c) => c.installed).length
+  const onboardingSteps = [
+    {
+      num: '1',
+      title: '开启通道',
+      done: status.running,
+      badge: status.running ? '已开启' : '待开启',
+      desc: '打开下方总开关，仅监听本机回环，隐私与密码文档自动隔离。'
+    },
+    {
+      num: '2',
+      title: '一键接入 AI',
+      done: installedClientCount > 0,
+      badge: installedClientCount > 0 ? `已接入 ${installedClientCount} 个` : '待接入',
+      desc: '点下方对应工具的「一键接入」，只追加 MarkVault，不覆盖原有配置。'
+    },
+    {
+      num: '3',
+      title: '重启客户端开用',
+      done: false,
+      badge: '随时对话',
+      desc: '重启 AI 工具并保持 MarkVault 运行，对话直接指定目录读写笔记。'
+    }
+  ]
+
   return (
     <div className="space-y-6">
+      {/* 0. Quick 3-Step Onboarding Guide */}
+      <div className="space-y-2">
+        <div className="px-1 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-caption font-semibold text-secondary tracking-wide">
+            3 步快速接入
+          </span>
+          <span className="text-micro text-tertiary">
+            macOS / Windows 通用 · 无需安装 Node.js · 热更新与刷新密钥自动生效
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {onboardingSteps.map((step) => (
+            <div
+              key={step.num}
+              className="p-3 rounded-xl border border-separator bg-chrome flex flex-col gap-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-micro font-semibold shrink-0 ${
+                      step.done
+                        ? 'bg-success/15 text-success'
+                        : 'bg-accent-soft text-accent'
+                    }`}
+                  >
+                    {step.done ? <Check className="w-3 h-3" strokeWidth={2} /> : step.num}
+                  </span>
+                  <span className="text-body font-medium text-primary truncate">{step.title}</span>
+                </div>
+                <span
+                  className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-micro font-medium shrink-0 ${
+                    step.done
+                      ? 'bg-success/10 text-success'
+                      : 'bg-subtle text-tertiary'
+                  }`}
+                >
+                  {step.badge}
+                </span>
+              </div>
+              <p className="text-caption text-secondary leading-relaxed">{step.desc}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mv-settings-group px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+          <span className="text-caption font-medium text-secondary shrink-0">
+            常用对话示例（点击复制）：
+          </span>
+          {QUICK_DIALOG_EXAMPLES.map((ex) => (
+            <Button
+              key={ex.id}
+              size="xs"
+              variant="secondary"
+              icon={
+                copiedKey === ex.id ? (
+                  <Check className="w-3 h-3 text-success" strokeWidth={1.75} />
+                ) : (
+                  <Copy className="w-3 h-3" strokeWidth={1.75} />
+                )
+              }
+              onClick={() => void handleCopy(ex.id, ex.prompt, `示例「${ex.label}」`)}
+            >
+              {ex.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
       {/* 1. Bridge Status & Security Policy */}
       <div className="space-y-2">
         <div className="px-1 text-caption font-semibold text-secondary tracking-wide">
