@@ -35,6 +35,7 @@ import {
   ShieldCheck,
   Upload,
   ClipboardCopy,
+  ClipboardPaste,
   FileArchive
 } from 'lucide-react'
 import type {
@@ -42,6 +43,7 @@ import type {
   NoteSummary,
 } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
+import { isWorkspaceOverlayOpen } from '../hooks/useHotkeys'
 import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
 import { formatRelativeTime } from '../utils/format'
@@ -139,6 +141,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onMoveNotePicker,
     onSetNoteReminder,
     onDropFilesToFolder,
+    onPasteFilesToFolder,
     onDeleteNote,
     onRestoreNote,
     onEmptyTrash,
@@ -708,6 +711,111 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }
 
+    const pasteImportLockRef = useRef(false)
+    const lastPasteTriggerAtRef = useRef(0)
+
+    const resolvePasteTargetFolderId = useCallback(
+      (targetEl: Element | null): string | null => {
+        const explicitFolderId = targetEl?.closest('[data-folder-id]')?.getAttribute('data-folder-id')
+        if (explicitFolderId) return explicitFolderId
+        if (targetEl?.closest('[data-root-section]')) return null
+        if (keyboardFolderId) return keyboardFolderId
+        if (displaySelection.type === 'folder') return displaySelection.folderId
+        const focusedNoteId = targetEl?.closest('[data-note-id]')?.getAttribute('data-note-id') ?? null
+        const refNoteId = focusedNoteId ?? keyboardNoteId ?? selectedNoteId
+        if (refNoteId) {
+          const matched = notes.find((n) => n.id === refNoteId)
+          if (matched) return matched.folderId ?? null
+        }
+        return null
+      },
+      [displaySelection, keyboardFolderId, keyboardNoteId, notes, selectedNoteId]
+    )
+
+    const triggerPasteImport = useCallback(
+      async (
+        targetEl: Element | null,
+        hintedPaths?: string[],
+        explicitFolderId?: string | null
+      ): Promise<boolean> => {
+        if (!onPasteFilesToFolder || isTrashView || displaySelection.type === 'conflicts') {
+          return false
+        }
+        const now = Date.now()
+        if (pasteImportLockRef.current) return false
+        if (explicitFolderId === undefined && now - lastPasteTriggerAtRef.current < 400) {
+          return false
+        }
+        pasteImportLockRef.current = true
+        lastPasteTriggerAtRef.current = now
+        try {
+          const folderId =
+            explicitFolderId !== undefined ? explicitFolderId : resolvePasteTargetFolderId(targetEl)
+          const handled = await onPasteFilesToFolder(folderId, hintedPaths, {
+            explicit: explicitFolderId !== undefined
+          })
+          if (handled && folderId) {
+            expandFolder(folderId)
+          }
+          return handled
+        } finally {
+          pasteImportLockRef.current = false
+        }
+      },
+      [displaySelection.type, expandFolder, isTrashView, onPasteFilesToFolder, resolvePasteTargetFolderId]
+    )
+
+    const extractClipboardFilePaths = useCallback((clipboardData: DataTransfer | null | undefined): string[] => {
+      if (!clipboardData?.files?.length) return []
+      return Array.from(clipboardData.files)
+        .map((f) => window.api.getPathForFile(f))
+        .filter((p): p is string => Boolean(p))
+    }, [])
+
+    const handleListPaste = useCallback(
+      (event: React.ClipboardEvent<HTMLElement>) => {
+        if (event.defaultPrevented || isTrashView || displaySelection.type === 'conflicts') return
+        const targetEl = event.target instanceof Element ? event.target : null
+        if (targetEl?.closest('input, textarea, [contenteditable="true"], .cm-editor, .ProseMirror')) {
+          return
+        }
+        const hintedPaths = extractClipboardFilePaths(event.clipboardData)
+        event.preventDefault()
+        void triggerPasteImport(targetEl, hintedPaths)
+      },
+      [displaySelection.type, extractClipboardFilePaths, isTrashView, triggerPasteImport]
+    )
+
+    // Allow Cmd/Ctrl+V when user selected a folder, switched to Finder/Explorer to copy .md,
+    // and returned to MarkVault with document.body focused (never interferes with editors/inputs/modals).
+    useEffect(() => {
+      if (!visible || !onPasteFilesToFolder || isTrashView || displaySelection.type === 'conflicts') {
+        return
+      }
+      if (!keyboardFolderId && displaySelection.type !== 'folder') return
+      const onWindowPaste = (event: ClipboardEvent) => {
+        if (event.defaultPrevented) return
+        const activeEl = document.activeElement
+        if (activeEl && activeEl !== document.body && activeEl !== document.documentElement) {
+          return
+        }
+        if (isWorkspaceOverlayOpen()) return
+        const hintedPaths = extractClipboardFilePaths(event.clipboardData)
+        event.preventDefault()
+        void triggerPasteImport(null, hintedPaths)
+      }
+      window.addEventListener('paste', onWindowPaste)
+      return () => window.removeEventListener('paste', onWindowPaste)
+    }, [
+      displaySelection.type,
+      extractClipboardFilePaths,
+      isTrashView,
+      keyboardFolderId,
+      onPasteFilesToFolder,
+      triggerPasteImport,
+      visible
+    ])
+
     const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return
       const arrowKey =
@@ -720,12 +828,29 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       const mod = event.metaKey || event.ctrlKey
       const key = event.key.toLowerCase()
       const isCopyShortcut = !isTrashView && mod && !event.shiftKey && !event.altKey && key === 'c'
+      const isPasteShortcut =
+        !isTrashView &&
+        displaySelection.type !== 'conflicts' &&
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        key === 'v'
       const targetEl = event.target instanceof Element ? event.target : null
       if (targetEl) {
-        if (targetEl.closest('input, textarea')) return
+        if (targetEl.closest('input, textarea, [contenteditable="true"]')) return
         const btn = targetEl.closest('button, [role=button]')
         const allowBtnCopy = Boolean(isCopyShortcut && btn?.closest('[data-note-id], [data-folder-id]'))
-        if (btn && !allowBtnCopy && !(arrowKey && btn.hasAttribute('data-folder-toggle'))) return
+        const allowBtnPaste = Boolean(
+          isPasteShortcut && btn?.closest('[data-note-id], [data-folder-id], [data-root-section]')
+        )
+        if (btn && !allowBtnCopy && !allowBtnPaste && !(arrowKey && btn.hasAttribute('data-folder-toggle'))) {
+          return
+        }
+      }
+      if (isPasteShortcut && onPasteFilesToFolder) {
+        event.preventDefault()
+        void triggerPasteImport(targetEl)
+        return
       }
       if (!isTrashView && mod && key === 'a') {
         event.preventDefault()
@@ -1093,7 +1218,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     className={`group relative grid min-h-[var(--mv-row-h)] grid-cols-[minmax(0,1fr)_auto] rounded-md text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
-                        : 'text-primary/90 hover:bg-subtle'
+                        : keyboardFolderId === folder.id
+                          ? 'bg-accent-soft/60 text-primary'
+                          : 'text-primary/90 hover:bg-subtle'
                     }`}
                   >
                     <button data-composite-row data-folder-toggle
@@ -1250,6 +1377,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     return (
         <section
           ref={browserRef}
+          onPaste={handleListPaste}
           data-narrow={isNarrowList ? 'true' : 'false'}
           data-compact={isCompactList ? 'true' : 'false'}
           className="mv-library-browser min-w-0 flex-1 h-full flex flex-col"
@@ -1510,6 +1638,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
                   {/* Root Notes Section (also drop target to move notes out of folders back to root) */}
                   <div
+                    data-root-section
                     onDragOver={(e) => {
                       e.preventDefault()
                       setDragOverFolderId(null)
@@ -1526,7 +1655,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     } ${dragOverRoot ? 'bg-accent-soft/70 ring-1 ring-accent/50' : ''}`}
                   >
                     {rootFolders.length > 0 && (
-                      <div className="mv-sidebar-section group flex items-center justify-between px-2 pb-1 text-caption">
+                      <div
+                        onClick={() => {
+                          setKeyboardFolderId(null)
+                          setKeyboardNoteId(null)
+                          scrollAreaRef.current?.focus({ preventScroll: true })
+                        }}
+                        className="mv-sidebar-section group flex items-center justify-between px-2 pb-1 text-caption cursor-pointer"
+                      >
                         <span className="font-medium">
                           根目录{rootNotes.length > 0 ? ` · ${rootNotes.length}` : ''}
                         </span>
@@ -1954,6 +2090,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 </>
               )}
               <MenuSeparator />
+              {onPasteFilesToFolder && (
+                <MenuItem
+                  icon={<ClipboardPaste className="w-4 h-4" strokeWidth={1.75} />}
+                  label="粘贴导入文件"
+                  onSelect={() => void triggerPasteImport(null, undefined, targetFolder.id)}
+                />
+              )}
               <MenuItem
                 icon={<Upload size={16} strokeWidth={1.75} />}
                 label="导入文件"
@@ -2032,6 +2175,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 }}
               />
               <MenuSeparator />
+              {onPasteFilesToFolder && (
+                <MenuItem
+                  icon={<ClipboardPaste className="w-4 h-4" strokeWidth={1.75} />}
+                  label="粘贴导入到根目录"
+                  onSelect={() => void triggerPasteImport(null, undefined, null)}
+                />
+              )}
               <MenuItem
                 icon={<Upload size={16} strokeWidth={1.75} />}
                 label="导入文件到根目录"

@@ -2011,12 +2011,67 @@ export default function App() {
       setGlobalDragOver(false)
       try {
         const res = await window.api.importDroppedPaths(paths, folderId)
-        await handleImportResult(res)
+        await handleImportResult(res, folderId ?? undefined)
       } catch {
         // ImportProgressCard displays the error state from main process
       }
     },
     [handleImportResult]
+  )
+  const handlePasteFilesToFolder = useCallback(
+    async (
+      folderId: string | null,
+      hintedPaths?: string[],
+      options?: { explicit?: boolean }
+    ): Promise<boolean> => {
+      try {
+        const res = await window.api.importClipboardFiles(folderId, hintedPaths)
+        if (res.status === 'no-files') {
+          if (options?.explicit) {
+            toast({ kind: 'info', message: '剪贴板中没有可导入的文件（请先复制 .md 等文件）' })
+          }
+          return false
+        }
+        if (res.status === 'unsupported') {
+          toast({
+            kind: 'info',
+            message: '剪贴板中的文件格式暂不支持导入（支持 .md、.txt、.docx、.pdf、.html、.zip 或文件夹）'
+          })
+          return true
+        }
+        await handleImportResult(res.result, folderId ?? undefined)
+        const folderName = folderId
+          ? foldersRef.current.find((f) => f.id === folderId)?.name || '所选文件夹'
+          : '根目录'
+        const noteCount = res.result.importedNotes.length
+        if (noteCount === 1) {
+          toast({
+            kind: 'success',
+            message: `已粘贴导入「${res.result.importedNotes[0].title || '无标题笔记'}」到「${folderName}」`
+          })
+        } else if (noteCount > 1) {
+          toast({
+            kind: 'success',
+            message: `已粘贴导入 ${noteCount} 篇笔记到「${folderName}」`
+          })
+        } else if (res.result.importedFolders > 0) {
+          toast({
+            kind: 'success',
+            message: `已粘贴导入 ${res.result.importedFolders} 个文件夹到「${folderName}」`
+          })
+        } else if (res.result.skippedDuplicates > 0) {
+          toast({ kind: 'info', message: `「${folderName}」内已存在相同文件，已跳过重复导入` })
+        }
+        return true
+      } catch (err) {
+        toast({
+          kind: 'error',
+          message: `粘贴导入失败：${err instanceof Error ? err.message : String(err)}`
+        })
+        return true
+      }
+    },
+    [handleImportResult, toast]
   )
   const handleDeleteNoteFromSidebar = useCallback(
     (note: NoteSummary) => void handleDeleteNoteWithUndo(note.id),
@@ -4220,6 +4275,7 @@ export default function App() {
           onMoveNotePicker={openMovePicker}
           onSetNoteReminder={handleSetNoteReminder}
           onDropFilesToFolder={handleDropFilesToFolder}
+          onPasteFilesToFolder={handlePasteFilesToFolder}
           onDeleteNote={handleDeleteNoteFromSidebar}
           onRestoreNote={handleRestoreNote}
           onEmptyTrash={handleEmptyTrash}

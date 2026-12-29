@@ -206,7 +206,11 @@ import {
 import {
   buildUniqueMarkdownFileNames,
   copyFilePathsToClipboard,
-  copyFilesToClipboard
+  copyFilesToClipboard,
+  hasClipboardFileCandidate,
+  isImportableClipboardPath,
+  isLocalClipboardPath,
+  readFilePathsFromClipboard
 } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
@@ -9234,6 +9238,50 @@ function registerIpcHandlers(): void {
       return runTrackedImport('准备导入…', ({ importAnySupportedPaths }, onProgress) =>
         importAnySupportedPaths(requireSameDb(initialDb), filePaths, targetFolderId, onProgress)
       )
+    }
+  )
+
+  handle(
+    'import:clipboard-files',
+    async (
+      _e,
+      targetFolderId: string | null,
+      hintedPaths?: string[]
+    ): Promise<import('../shared/types').ClipboardFileImportResult> => {
+      const initialDb = requireDb()
+      const validHinted = Array.isArray(hintedPaths)
+        ? [...new Set(hintedPaths.filter((p) => isLocalClipboardPath(p) && fs.existsSync(p)))].slice(0, 50)
+        : []
+
+      let candidatePaths = validHinted
+      if (candidatePaths.length === 0) {
+        if (!(await hasClipboardFileCandidate(clipboard))) {
+          return { status: 'no-files' }
+        }
+        const readPaths = await readFilePathsFromClipboard()
+        candidatePaths = readPaths.filter((p) => isLocalClipboardPath(p) && fs.existsSync(p))
+      }
+
+      if (candidatePaths.length === 0) {
+        return { status: 'no-files' }
+      }
+
+      const importablePaths = candidatePaths.filter(isImportableClipboardPath)
+      if (importablePaths.length === 0) {
+        return {
+          status: 'unsupported',
+          fileNames: candidatePaths.map((p) => path.basename(p))
+        }
+      }
+
+      const result = await runTrackedImport('正在导入剪贴板文件…', ({ importAnySupportedPaths }, onProgress) =>
+        importAnySupportedPaths(requireSameDb(initialDb), importablePaths, targetFolderId, onProgress)
+      )
+      return {
+        status: 'imported',
+        result,
+        fileCount: importablePaths.length
+      }
     }
   )
 

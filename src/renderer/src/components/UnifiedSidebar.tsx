@@ -80,6 +80,11 @@ export interface UnifiedSidebarProps {
   onSaveAsTemplate?: (noteId: string) => void
   onMoveNoteToFolder: (noteId: string, folderId: string | null) => Promise<void>
   onDropFilesToFolder: (paths: string[], folderId: string | null) => Promise<void>
+  onPasteFilesToFolder?: (
+    folderId: string | null,
+    hintedPaths?: string[],
+    options?: { explicit?: boolean }
+  ) => Promise<boolean>
   onDeleteNote: (note: NoteSummary) => void
   onRestoreNote: (id: string) => void
   onEmptyTrash: () => void

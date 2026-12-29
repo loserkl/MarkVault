@@ -78,6 +78,7 @@ import type {
   CaptureCompleteResult,
   CaptureDetectedWindow,
   CaptureOverlaySession,
+  ClipboardFileImportResult,
   CloneVaultParams,
   ConflictPair,
   ConflictResolution,
@@ -589,6 +590,11 @@ export const api = {
     targetFolderId: string | null
   ): Promise<ImportResult> =>
     ipcRenderer.invoke('import:dropped-paths', filePaths, targetFolderId),
+  importClipboardFiles: (
+    targetFolderId: string | null,
+    hintedPaths?: string[]
+  ): Promise<ClipboardFileImportResult> =>
+    ipcRenderer.invoke('import:clipboard-files', targetFolderId, hintedPaths),
   exportNote: (
     noteId: string,
     format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv',

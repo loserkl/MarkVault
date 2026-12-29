@@ -320,6 +320,11 @@ export interface ImportResult {
   warnings: string[]
 }
 
+export type ClipboardFileImportResult =
+  | { status: 'imported'; result: ImportResult; fileCount: number }
+  | { status: 'no-files' }
+  | { status: 'unsupported'; fileNames: string[] }
+
 export type ImportProgressPhase = 'preparing' | 'extracting' | 'importing' | 'done' | 'error'
 
 export interface ImportProgress {

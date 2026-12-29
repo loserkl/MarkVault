@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { fileClipboardFormat } from '../../shared/clipboardEnhanced'
 
 const run = promisify(execFile)
 const stagingRoot = path.join(os.tmpdir(), 'markvault-file-clipboard')
@@ -43,6 +44,13 @@ foreach ($file in ($env:MARKVAULT_CLIPBOARD_FILES | ConvertFrom-Json)) {
 
 const macReadScript = `
 ObjC.import('AppKit')
+function resolveUrlPath(url) {
+  if (!url || url.isNil() || !url.isFileURL) return null
+  const filePathUrl = url.filePathURL
+  const target = filePathUrl && !filePathUrl.isNil() ? filePathUrl : url
+  const p = target.path
+  return p && !p.isNil() ? ObjC.unwrap(p) : null
+}
 function run() {
   const board = $.NSPasteboard.generalPasteboard
   const items = board.pasteboardItems
@@ -51,14 +59,14 @@ function run() {
     const item = items.objectAtIndex(i)
     const value = item.stringForType('public.file-url')
     if (value.isNil()) continue
-    const url = $.NSURL.URLWithString(value)
-    if (!url.isNil() && url.isFileURL) paths.push(ObjC.unwrap(url.path))
+    const resolved = resolveUrlPath($.NSURL.URLWithString(value))
+    if (resolved) paths.push(resolved)
   }
   if (!paths.length) {
     const legacy = board.propertyListForType('NSFilenamesPboardType')
     if (!legacy.isNil()) return JSON.stringify(ObjC.deepUnwrap(legacy).slice(0, 50))
-    const url = $.NSURL.URLFromPasteboard(board)
-    if (!url.isNil() && url.isFileURL) paths.push(ObjC.unwrap(url.path))
+    const resolved = resolveUrlPath($.NSURL.URLFromPasteboard(board))
+    if (resolved) paths.push(resolved)
   }
   return JSON.stringify(paths)
 }
@@ -72,9 +80,108 @@ $files = @([System.Windows.Forms.Clipboard]::GetFileDropList() | Select-Object -
 ConvertTo-Json -Compress -InputObject $files
 `
 
-function isLocalPath(value: unknown): value is string {
+const IMPORTABLE_CLIPBOARD_EXTS = new Set([
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  '.sql',
+  '.docx',
+  '.doc',
+  '.xlsx',
+  '.xls',
+  '.csv',
+  '.tsv',
+  '.pdf',
+  '.html',
+  '.htm',
+  '.rtf',
+  '.zip'
+])
+
+export function isLocalClipboardPath(value: unknown): value is string {
   return typeof value === 'string' && path.isAbsolute(value) &&
     !value.includes('\0') && !/^[\\/]{2}/.test(value)
+}
+
+export function isImportableClipboardPath(filePath: string): boolean {
+  if (!isLocalClipboardPath(filePath)) return false
+  if (/\.(?:mvext|mvplugin)\.json$/i.test(filePath)) return false
+  try {
+    const stat = fs.statSync(filePath)
+    if (stat.isDirectory()) return true
+    if (!stat.isFile()) return false
+    return IMPORTABLE_CLIPBOARD_EXTS.has(path.extname(filePath).toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+export async function hasClipboardFileCandidate(clipboardApi: {
+  availableFormats?: () => string[]
+  read?: () => Promise<Array<{ types: string[] }>>
+  has?: (format: string) => boolean | Promise<boolean>
+  readText?: () => string | Promise<string>
+}): Promise<boolean> {
+  try {
+    const legacyFormats =
+      typeof clipboardApi.availableFormats === 'function' ? clipboardApi.availableFormats() : []
+    if (Array.isArray(legacyFormats) && legacyFormats.some(fileClipboardFormat)) {
+      return true
+    }
+
+    let itemTypes: string[] = []
+    if (typeof clipboardApi.read === 'function') {
+      try {
+        const items = await clipboardApi.read()
+        if (Array.isArray(items)) {
+          itemTypes = items.flatMap((it) => (Array.isArray(it?.types) ? it.types : []))
+          if (itemTypes.some(fileClipboardFormat)) return true
+        }
+      } catch {
+        // fallback to has() checks below
+      }
+    }
+
+    const hasOsFormat = async (rawFormat: string): Promise<boolean> => {
+      if (typeof clipboardApi.has !== 'function') return false
+      try {
+        if (await clipboardApi.has(`electron application/osclipboard;format="${rawFormat}"`)) {
+          return true
+        }
+      } catch {
+        // ignore format probe errors
+      }
+      try {
+        return Boolean(await clipboardApi.has(rawFormat))
+      } catch {
+        return false
+      }
+    }
+
+    if (process.platform === 'darwin') {
+      return (await hasOsFormat('public.file-url')) || (await hasOsFormat('NSFilenamesPboardType'))
+    }
+    if (process.platform === 'win32') {
+      if (
+        (await hasOsFormat('FileNameW')) ||
+        (await hasOsFormat('FileName')) ||
+        (await hasOsFormat('Shell IDList Array')) ||
+        (await hasOsFormat('CF_HDROP'))
+      ) {
+        return true
+      }
+      // Some legacy Win32 tools place CF_HDROP without exposing standard types in clipboard.read()
+      if (legacyFormats.length === 0 && itemTypes.length === 0) {
+        const text =
+          typeof clipboardApi.readText === 'function' ? await clipboardApi.readText() : ''
+        if (!text) return true
+      }
+    }
+    return false
+  } catch {
+    return false
+  }
 }
 
 /** Only request file references after detecting a changed file clipboard. */
@@ -97,7 +204,7 @@ export async function readFilePathsFromClipboard(signal?: AbortSignal): Promise<
         Buffer.from(windowsReadScript, 'utf16le').toString('base64')
       ], options)
     const values: unknown = JSON.parse(stdout.trim())
-    return Array.isArray(values) ? [...new Set(values.filter(isLocalPath))].slice(0, 50) : []
+    return Array.isArray(values) ? [...new Set(values.filter(isLocalClipboardPath))].slice(0, 50) : []
   } catch {
     return []
   }
@@ -230,7 +337,7 @@ async function writeFileReferences(paths: readonly string[]): Promise<void> {
   if (process.platform !== 'darwin' && process.platform !== 'win32') {
     throw new Error('当前系统不支持复制文件')
   }
-  if (!paths.length || paths.some((p) => !isLocalPath(p) || !fs.existsSync(p))) {
+  if (!paths.length || paths.some((p) => !isLocalClipboardPath(p) || !fs.existsSync(p))) {
     throw new Error('本地文件不存在或路径无效')
   }
   try {
