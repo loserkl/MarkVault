@@ -502,10 +502,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: center;
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   margin-left: -2px;
   border-radius: var(--mv-radius-sm);
   cursor: pointer;
@@ -515,8 +518,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  padding: 0;
   border-radius: var(--mv-radius-sm);
   border: 1.5px solid color-mix(in srgb, var(--mv-separator-strong) 88%, transparent);
   background: var(--mv-bg-window);
@@ -551,10 +556,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  align-self: center;
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  margin-top: 3px;
   margin-left: -2px;
 }
 
