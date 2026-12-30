@@ -480,6 +480,15 @@
   background: var(--mv-btn-ink);
 }
 
+.mv-clip-card[data-checked='true'] {
+  border-color: color-mix(in srgb, var(--mv-accent) 52%, var(--mv-separator));
+  background: color-mix(in srgb, var(--mv-accent-soft) 38%, var(--mv-bg-elevated));
+}
+
+.mv-clip-card[data-checked='true']::before {
+  background: var(--mv-accent);
+}
+
 .mv-clip-card[data-copied='true'] {
   border-color: color-mix(in srgb, var(--mv-fill-success) 48%, var(--mv-separator));
   background: color-mix(in srgb, var(--mv-fill-success-soft) 60%, var(--mv-bg-elevated));
@@ -487,6 +496,66 @@
 
 .mv-clip-card[data-copied='true']::before {
   background: var(--mv-fill-success);
+}
+
+.mv-clip-check-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 3px;
+  margin-left: -2px;
+  border-radius: var(--mv-radius-sm);
+  cursor: pointer;
+}
+
+.mv-clip-check-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--mv-radius-sm);
+  border: 1.5px solid color-mix(in srgb, var(--mv-separator-strong) 88%, transparent);
+  background: var(--mv-bg-window);
+  color: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    color var(--mv-dur-fast) var(--mv-ease-out),
+    transform var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-clip-check-slot:hover .mv-clip-check-box {
+  border-color: var(--mv-accent);
+  background: color-mix(in srgb, var(--mv-accent-soft) 65%, var(--mv-bg-window));
+}
+
+.mv-clip-check-slot[data-checked='true'] .mv-clip-check-box {
+  border-color: var(--mv-accent);
+  background: var(--mv-accent);
+  color: var(--mv-text-on-accent);
+}
+
+.mv-clip-check-slot:active .mv-clip-check-box {
+  transform: scale(0.92);
+}
+
+.mv-clip-check-spacer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-top: 3px;
+  margin-left: -2px;
 }
 
 /* Subtle checkerboard backdrop for transparent PNGs */
@@ -510,11 +579,13 @@
 @media (prefers-reduced-motion: reduce) {
   .mv-plugin-card,
   .mv-plugin-badge,
-  .mv-clip-card {
+  .mv-clip-card,
+  .mv-clip-check-box {
     transition: none !important;
   }
   .mv-plugin-card:hover,
-  .mv-plugin-card:active {
+  .mv-plugin-card:active,
+  .mv-clip-check-slot:active .mv-clip-check-box {
     transform: none !important;
   }
 }

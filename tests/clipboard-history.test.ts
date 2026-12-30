@@ -321,7 +321,7 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     svc.stop()
   })
 
-  it('promotes a copied/pasted unpinned entry to the very front right below pinned items', async () => {
+  it('keeps copied/pasted entry in its original order without bumping to front or re-recording', async () => {
     const dir = makeTempDir()
     const updates: string[][] = []
     const svc = new ClipboardHistoryService(dir, (state) => {
@@ -331,7 +331,7 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     // Capture 4 text entries: oldest -> newest
     mockClipboardState.text = 'pinned-alpha'
     const pinnedItem = await svc.captureNow()
-    mockClipboardState.text = 'old-beta'
+    mockClipboardState.text = 'old-beta\nline-2'
     const oldItem = await svc.captureNow()
     mockClipboardState.text = 'mid-gamma'
     await svc.captureNow()
@@ -340,46 +340,49 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
 
     // Pin pinned-alpha so it stays first
     svc.togglePin(pinnedItem!.id)
-    expect(svc.getState().items.map((i) => i.value)).toEqual([
-      'pinned-alpha',
-      'new-delta',
-      'mid-gamma',
-      'old-beta'
-    ])
+    const expectedOrder = ['pinned-alpha', 'new-delta', 'mid-gamma', 'old-beta\nline-2']
+    const savedAtBefore = svc.getState().items.map((i) => i.savedAt)
+    expect(svc.getState().items.map((i) => i.value)).toEqual(expectedOrder)
+    const updateCountBeforeCopy = updates.length
 
-    // Copy/paste old-beta -> moves to #1 right below pinned items and broadcasts update
+    // Copy/paste old-beta -> writes to OS clipboard (CV) WITHOUT reordering or emitting spurious list updates
     const ok = await svc.copyItem(oldItem!.id)
     expect(ok).toBe(true)
-    expect(svc.getState().items.map((i) => i.value)).toEqual([
-      'pinned-alpha',
-      'old-beta',
-      'new-delta',
-      'mid-gamma'
-    ])
-    expect(updates[updates.length - 1]).toEqual([
-      'pinned-alpha',
-      'old-beta',
-      'new-delta',
-      'mid-gamma'
-    ])
+    expect(mockClipboardState.writtenText).toBe('old-beta\nline-2')
+    expect(svc.getState().items.map((i) => i.value)).toEqual(expectedOrder)
+    expect(svc.getState().items.map((i) => i.savedAt)).toEqual(savedAtBefore)
+    expect(updates.length).toBe(updateCountBeforeCopy)
 
-    // Copying a pinned item keeps pinned items at top without disturbing unpinned order
+    // Subsequent syncNow (including Windows CRLF read-back normalization) must NOT re-record or bump order
+    mockClipboardState.text = 'old-beta\r\nline-2'
+    expect(await svc.syncNow()).toBeNull()
+    expect(svc.getState().items.map((i) => i.value)).toEqual(expectedOrder)
+    expect(svc.getState().items.map((i) => i.savedAt)).toEqual(savedAtBefore)
+
+    // Copying a pinned item also keeps list order untouched
     expect(await svc.copyItem(pinnedItem!.id)).toBe(true)
+    expect(svc.getState().items.map((i) => i.value)).toEqual(expectedOrder)
+
+    // Genuinely new external copies still prepend right below pinned items
+    mockClipboardState.text = 'fresh-epsilon'
+    expect(await svc.syncNow()).toMatchObject({ value: 'fresh-epsilon' })
     expect(svc.getState().items.map((i) => i.value)).toEqual([
       'pinned-alpha',
-      'old-beta',
+      'fresh-epsilon',
       'new-delta',
-      'mid-gamma'
+      'mid-gamma',
+      'old-beta\nline-2'
     ])
 
-    // Persists promoted order across restart
+    // Persists stable order across restart
     svc.stop()
     const svc2 = new ClipboardHistoryService(dir, () => {})
     expect(svc2.getState().items.map((i) => i.value)).toEqual([
       'pinned-alpha',
-      'old-beta',
+      'fresh-epsilon',
       'new-delta',
-      'mid-gamma'
+      'mid-gamma',
+      'old-beta\nline-2'
     ])
     svc2.stop()
   })

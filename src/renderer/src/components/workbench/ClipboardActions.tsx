@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react'
-import { ArrowLeft, ChevronRight, X } from 'lucide-react'
-import { clipboardTransforms, mergeClipboardText, privacySuggestions } from '@shared/clipboardEnhanced'
+import { ArrowLeft, ChevronRight, Copy, FileText, X } from 'lucide-react'
+import {
+  CLIPBOARD_MERGE_SEPARATOR_OPTIONS,
+  clipboardTransforms,
+  getClipboardMergeSeparatorOption,
+  mergeClipboardText,
+  privacySuggestions,
+  resolveClipboardMergeSeparator,
+  type ClipboardMergeSeparatorKey
+} from '@shared/clipboardEnhanced'
 import type { BackgroundClipboardEntry, ClipboardPrivacyConfig, PluginHandoffPayload } from '@shared/workbenchTypes'
 import { Button, DropdownSelect, IconButton, MenuItem, MenuSeparator, Popover, Switch, TextField } from '../../ui'
 import { formatWorkbenchError, type WorkbenchToolProps } from './WorkbenchLayout'
@@ -52,45 +60,159 @@ export function ClipboardPrivacyPanel({ privacy, change }: {
   </div>
 }
 
-export function ClipboardMergeBar({ items, ids, tool, finish }: {
-  items: Item[]; ids: string[]; tool: WorkbenchToolProps; finish: () => void
+export function ClipboardMergeBar({
+  items,
+  ids,
+  visibleTextIds,
+  separator,
+  onSeparatorChange,
+  customSeparator,
+  onCustomSeparatorChange,
+  dedupe,
+  onDedupeChange,
+  isStandalone,
+  onPasteMerged,
+  onToggleSelectAllVisible,
+  tool,
+  finish
+}: {
+  items: Item[]
+  ids: string[]
+  visibleTextIds: string[]
+  separator: ClipboardMergeSeparatorKey
+  onSeparatorChange: (next: ClipboardMergeSeparatorKey) => void
+  customSeparator: string
+  onCustomSeparatorChange: (next: string) => void
+  dedupe: boolean
+  onDedupeChange: (next: boolean) => void
+  isStandalone: boolean
+  onPasteMerged?: (anchorId: string, mergedText: string) => Promise<boolean>
+  onToggleSelectAllVisible: () => void
+  tool: WorkbenchToolProps
+  finish: () => void
 }) {
-  const [separator, setSeparator] = useState('\n')
-  const [custom, setCustom] = useState('')
-  const [dedupe, setDedupe] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const text = useMemo(() => mergeClipboardText(items, ids, separator === 'custom' ? custom : separator, dedupe),
-    [items, ids, separator, custom, dedupe])
-  async function send(toNote: boolean) {
-    if (busy || !text) return
-    setBusy(true)
+  const [busyAction, setBusyAction] = useState<'copy' | 'note' | 'paste' | null>(null)
+  const resolvedSeparator = useMemo(
+    () => resolveClipboardMergeSeparator(separator, customSeparator),
+    [separator, customSeparator]
+  )
+  const separatorOption = getClipboardMergeSeparatorOption(separator)
+  const text = useMemo(
+    () => mergeClipboardText(items, ids, resolvedSeparator, dedupe),
+    [items, ids, resolvedSeparator, dedupe]
+  )
+  const anchorId = useMemo(
+    () => ids.find((id) => items.some((item) => item.id === id && item.kind === 'text')) ?? null,
+    [ids, items]
+  )
+  const allVisibleSelected =
+    visibleTextIds.length > 0 && visibleTextIds.every((id) => ids.includes(id))
+  const previewText = useMemo(() => {
+    if (!text) return '点击左侧勾选框按顺序选择文本，图片和文件不参与合并'
+    return text.slice(0, 180).replace(/\n\n/g, ' ↵↵ ').replace(/\n/g, ' ↵ ').replace(/\t/g, ' ⇥ ')
+  }, [text])
+
+  async function send(action: 'copy' | 'note' | 'paste') {
+    if (busyAction || !text) return
+    setBusyAction(action)
     try {
-      if (toNote) {
-        if (await tool.onInsertToNote(text) === false) return
+      if (action === 'note') {
+        if ((await tool.onInsertToNote(text)) === false) return
+      } else if (action === 'paste') {
+        if (!anchorId || !onPasteMerged) return
+        const ok = await onPasteMerged(anchorId, text)
+        if (!ok) return
       } else {
-        if (!await window.api.copyClipboardSelection(text)) throw new Error('合并复制失败')
-        tool.onToast('已合并复制', 'success')
+        if (!(await window.api.copyClipboardSelection(text))) throw new Error('合并复制失败')
+        tool.onToast(`已合并复制 ${ids.length} 条（${separatorOption.shortLabel}）`, 'success')
       }
       finish()
-    } catch (err) { tool.onToast(formatWorkbenchError(err), 'error') }
-    finally { setBusy(false) }
+    } catch (err) {
+      tool.onToast(formatWorkbenchError(err), 'error')
+    } finally {
+      setBusyAction(null)
+    }
   }
-  return <div className="shrink-0 space-y-2 border-t border-separator bg-elevated p-2.5 text-caption">
-    <div className="flex items-center gap-2">
-      <DropdownSelect size="sm" className="w-24" menuWidthClass="w-32" ariaLabel="分隔符" value={separator} onChange={setSeparator}
-        options={['换行', '空行', '逗号', 'Tab', '自定义'].map((label, i) => ({ label, value: ['\n', '\n\n', ',', '\t', 'custom'][i] }))} />
-      {separator === 'custom' && <TextField aria-label="自定义分隔符" className="w-16" controlSize="sm" value={custom} maxLength={50}
-        onChange={e => setCustom(e.target.value)} />}
-      <span className="ml-auto">去重</span><Switch ariaLabel="去重" checked={dedupe} onChange={setDedupe} />
-      <IconButton label="退出多选" onClick={finish} size="xs"><X size={13} strokeWidth={1.75} /></IconButton>
+
+  return (
+    <div className="shrink-0 space-y-2 border-t border-separator bg-elevated px-2.5 py-2 text-caption">
+      <div className="flex items-center gap-1.5">
+        <DropdownSelect
+          size="xs"
+          className="w-24 shrink-0"
+          menuWidthClass="w-40"
+          ariaLabel="勾选拼接分隔符"
+          value={separator}
+          onChange={(next) => onSeparatorChange(next as ClipboardMergeSeparatorKey)}
+          options={CLIPBOARD_MERGE_SEPARATOR_OPTIONS.map((opt) => ({
+            label: opt.shortLabel,
+            value: opt.value
+          }))}
+        />
+        {separator === 'custom' && (
+          <TextField
+            aria-label="自定义分隔符"
+            className="w-24 h-6 px-2 text-caption shrink-0"
+            controlSize="sm"
+            placeholder="如 \n---\n"
+            value={customSeparator}
+            maxLength={50}
+            onChange={(e) => onCustomSeparatorChange(e.target.value)}
+          />
+        )}
+        <span className="ml-auto text-secondary">去重</span>
+        <Switch ariaLabel="合并去重" checked={dedupe} onChange={onDedupeChange} />
+        <IconButton label="清空并退出勾选" onClick={finish} size="xs">
+          <X size={13} strokeWidth={1.75} />
+        </IconButton>
+      </div>
+      <div className="truncate text-secondary" title={text ? text.slice(0, 500) : undefined}>
+        {previewText}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="mr-auto flex items-center gap-1">
+          <span className="tabular-nums font-medium text-primary">已选 {ids.length} 条</span>
+          {visibleTextIds.length > 0 && (
+            <Button size="xs" variant="plain" onClick={onToggleSelectAllVisible}>
+              {allVisibleSelected ? '取消全选' : '全选当前'}
+            </Button>
+          )}
+        </div>
+        {tool.hasActiveNote && (
+          <Button
+            size="xs"
+            variant="secondary"
+            disabled={Boolean(busyAction) || !text}
+            icon={<FileText className="w-3 h-3" strokeWidth={1.75} />}
+            onClick={() => void send('note')}
+          >
+            插入笔记
+          </Button>
+        )}
+        <Button
+          size="xs"
+          variant={isStandalone ? 'secondary' : 'primary'}
+          loading={busyAction === 'copy'}
+          disabled={Boolean(busyAction) || !text}
+          icon={<Copy className="w-3 h-3" strokeWidth={1.75} />}
+          onClick={() => void send('copy')}
+        >
+          合并复制
+        </Button>
+        {isStandalone && onPasteMerged && (
+          <Button
+            size="xs"
+            variant="primary"
+            loading={busyAction === 'paste'}
+            disabled={Boolean(busyAction) || !text || !anchorId}
+            onClick={() => void send('paste')}
+          >
+            粘贴回原应用
+          </Button>
+        )}
+      </div>
     </div>
-    <div className="truncate text-secondary">{text ? text.slice(0, 160).replace(/\n/g, ' ↵ ').replace(/\t/g, ' ⇥ ') : '按顺序选择文本，图片和文件不参与合并'}</div>
-    <div className="flex items-center gap-2">
-      <span className="mr-auto tabular-nums">已选 {ids.length} 条</span>
-      <Button size="sm" disabled={busy || !text || !tool.hasActiveNote} onClick={() => void send(true)}>插入笔记</Button>
-      <Button size="sm" variant="primary" loading={busy} disabled={!text} onClick={() => void send(false)}>合并复制</Button>
-    </div>
-  </div>
+  )
 }
 
 export function ClipboardItemActions({ item, point, tool, close, startQueue }: {

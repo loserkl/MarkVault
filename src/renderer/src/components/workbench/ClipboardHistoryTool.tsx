@@ -8,6 +8,7 @@ import {
   Clipboard,
   Code2,
   Copy,
+  CornerDownLeft,
   Download,
   Ellipsis,
   Files,
@@ -28,17 +29,26 @@ import {
   ZoomOut
 } from 'lucide-react'
 import type { BackgroundClipboardEntry, BackgroundClipboardState, ClipboardPrivacyConfig } from '@shared/workbenchTypes'
-import { defaultClipboardPrivacy, searchClipboard } from '@shared/clipboardEnhanced'
+import {
+  CLIPBOARD_MERGE_SEPARATOR_OPTIONS,
+  defaultClipboardPrivacy,
+  getClipboardMergeSeparatorOption,
+  normalizeClipboardMergeSeparator,
+  searchClipboard,
+  type ClipboardMergeSeparatorKey
+} from '@shared/clipboardEnhanced'
 import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { ClipboardItemActions, ClipboardMergeBar, ClipboardPrivacyPanel } from './ClipboardActions'
 import {
   Button,
+  DropdownSelect,
   FilterChip,
   hasOpenPortalMenu,
   IconButton,
   isPageGuideTourOpen,
   Kbd,
   MenuItem,
+  MenuSection,
   MenuSeparator,
   Popover,
   PortalMenu,
@@ -46,6 +56,7 @@ import {
   SegmentedControl,
   StandalonePluginContext,
   Switch,
+  TextField,
   triggerPageGuide
 } from '../../ui'
 import { imageUrlToBlob } from './imageUtils'
@@ -69,6 +80,9 @@ type ViewStyle = 'winv' | 'split'
 const AUTO_CLOSE_KEY = 'mv:clipboard:autoCloseOnCopy'
 const AUTO_PASTE_KEY = 'mv:clipboard:autoPasteOnCopy'
 const VIEW_STYLE_KEY = 'mv:clipboard:viewStyle'
+const MERGE_SEPARATOR_KEY = 'mv:clipboard:mergeSeparator'
+const MERGE_CUSTOM_SEPARATOR_KEY = 'mv:clipboard:mergeCustomSeparator'
+const MERGE_DEDUPE_KEY = 'mv:clipboard:mergeDedupe'
 const COMPACT_HEADER_BREAKPOINT_PX = 380
 const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
 const PASTE_HOTKEY_LABEL = IS_MAC ? '⌘V' : 'Ctrl+V'
@@ -187,6 +201,28 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       return true
     }
   })
+  const [mergeSeparator, setMergeSeparator] = useState<ClipboardMergeSeparatorKey>(() => {
+    try {
+      return normalizeClipboardMergeSeparator(localStorage.getItem(MERGE_SEPARATOR_KEY))
+    } catch {
+      return '\n\n'
+    }
+  })
+  const [mergeCustomSeparator, setMergeCustomSeparator] = useState<string>(() => {
+    try {
+      return localStorage.getItem(MERGE_CUSTOM_SEPARATOR_KEY) ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const [mergeDedupe, setMergeDedupe] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(MERGE_DEDUPE_KEY)
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
   const [needsAccessibilityHint, setNeedsAccessibilityHint] = useState(false)
   const [clipboardShortcut, setClipboardShortcut] = useState<string>(IS_MAC ? 'Alt+Shift+C' : 'Alt+Shift+C')
 
@@ -267,6 +303,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   )
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [mergeConfigOpen, setMergeConfigOpen] = useState(false)
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [containerWidth, setContainerWidth] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth : 400
@@ -275,10 +312,12 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const bodyContainerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const settingsBtnRef = useRef<HTMLButtonElement>(null)
+  const mergeConfigBtnRef = useRef<HTMLButtonElement>(null)
   const viewMenuBtnRef = useRef<HTMLButtonElement>(null)
   const listContainerRef = useRef<HTMLDivElement>(null)
   const copyFlashTimerRef = useRef<number | null>(null)
   const pastingRef = useRef(false)
+  const batchEnteredViaCheckboxRef = useRef(false)
   const pendingRevealSelectFirstRef = useRef(false)
   const pendingRevealFocusRef = useRef(true)
   const fullImagesRef = useRef(fullImages)
@@ -350,8 +389,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     pendingRevealSelectFirstRef.current = true
     pendingRevealFocusRef.current = true
     setSettingsOpen(false)
+    setMergeConfigOpen(false)
     setContext(null)
     setQueue(null)
+    batchEnteredViaCheckboxRef.current = false
     setViewMenuOpen(false)
     setError('')
     setQuery('')
@@ -418,7 +459,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [isWindowVisible, revealSeq, viewStyle, filterMode, focusSearchInput])
 
-  const persistedPrefsRef = useRef({ viewStyle, autoCloseOnCopy, autoPasteOnCopy })
+  const persistedPrefsRef = useRef({
+    viewStyle,
+    autoCloseOnCopy,
+    autoPasteOnCopy,
+    mergeSeparator,
+    mergeCustomSeparator,
+    mergeDedupe
+  })
   useEffect(() => {
     const prev = persistedPrefsRef.current
     try {
@@ -434,10 +482,22 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         localStorage.setItem(AUTO_PASTE_KEY, autoPasteOnCopy ? '1' : '0')
         prev.autoPasteOnCopy = autoPasteOnCopy
       }
+      if (prev.mergeSeparator !== mergeSeparator) {
+        localStorage.setItem(MERGE_SEPARATOR_KEY, mergeSeparator)
+        prev.mergeSeparator = mergeSeparator
+      }
+      if (prev.mergeCustomSeparator !== mergeCustomSeparator) {
+        localStorage.setItem(MERGE_CUSTOM_SEPARATOR_KEY, mergeCustomSeparator)
+        prev.mergeCustomSeparator = mergeCustomSeparator
+      }
+      if (prev.mergeDedupe !== mergeDedupe) {
+        localStorage.setItem(MERGE_DEDUPE_KEY, mergeDedupe ? '1' : '0')
+        prev.mergeDedupe = mergeDedupe
+      }
     } catch {
       // ignore
     }
-  }, [viewStyle, autoCloseOnCopy, autoPasteOnCopy])
+  }, [viewStyle, autoCloseOnCopy, autoPasteOnCopy, mergeSeparator, mergeCustomSeparator, mergeDedupe])
 
   const lastShortcutSyncAtRef = useRef(0)
   useEffect(() => {
@@ -482,7 +542,15 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       if (!live) return
       setMonitoring(state.monitoring)
       setPrivacy(state.privacy ?? defaultClipboardPrivacy)
-      setQueue(current => current?.filter(id => state.items.some(i => i.id === id)) ?? null)
+      setQueue((current) => {
+        if (!current) return null
+        const next = current.filter((id) => state.items.some((i) => i.id === id))
+        if (next.length === 0 && batchEnteredViaCheckboxRef.current) {
+          batchEnteredViaCheckboxRef.current = false
+          return null
+        }
+        return next
+      })
       setItems(state.items)
       const selectFirst = pendingRevealSelectFirstRef.current
       pendingRevealSelectFirstRef.current = false
@@ -845,13 +913,91 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     ...privacy, pauseUntil: minutes ? Date.now() + minutes * 60000 : null
   })
   const finishQueue = useCallback(() => {
+    batchEnteredViaCheckboxRef.current = false
     setQueue(null)
     searchRef.current?.focus()
   }, [])
-  const choose = useCallback((item: BackgroundClipboardEntry) => {
-    if (item.kind !== 'text') return
-    setQueue(prev => prev?.includes(item.id) ? prev.filter(id => id !== item.id) : [...(prev ?? []), item.id])
+  const startExplicitQueue = useCallback((initialIds: string[] = []) => {
+    batchEnteredViaCheckboxRef.current = false
+    setQueue(initialIds)
   }, [])
+  const choose = useCallback((item: BackgroundClipboardEntry, viaCheckbox = false) => {
+    if (item.kind !== 'text') return
+    setQueue((prev) => {
+      if (prev === null) {
+        batchEnteredViaCheckboxRef.current = viaCheckbox
+        return [item.id]
+      }
+      if (prev.includes(item.id)) {
+        const next = prev.filter((id) => id !== item.id)
+        if (next.length === 0 && batchEnteredViaCheckboxRef.current) {
+          batchEnteredViaCheckboxRef.current = false
+          return null
+        }
+        return next
+      }
+      return [...prev, item.id]
+    })
+  }, [])
+  const visibleTextIds = useMemo(
+    () => visible.filter((entry) => entry.item.kind === 'text').map((entry) => entry.item.id),
+    [visible]
+  )
+  const toggleSelectAllVisible = useCallback(() => {
+    if (!visibleTextIds.length) return
+    setQueue((prev) => {
+      const current = prev ?? []
+      const allSelected = visibleTextIds.every((id) => current.includes(id))
+      if (allSelected) {
+        const remaining = current.filter((id) => !visibleTextIds.includes(id))
+        if (remaining.length === 0) {
+          batchEnteredViaCheckboxRef.current = false
+          return null
+        }
+        return remaining
+      }
+      if (prev === null) {
+        batchEnteredViaCheckboxRef.current = true
+      }
+      const next = [...current]
+      for (const id of visibleTextIds) {
+        if (!next.includes(id)) next.push(id)
+      }
+      return next
+    })
+  }, [visibleTextIds])
+  const pasteMergedText = useCallback(
+    async (anchorId: string, mergedText: string): Promise<boolean> => {
+      if (pastingRef.current) return false
+      if (!isStandalone || typeof window.api.pasteClipboardHistoryItem !== 'function') {
+        const ok = await window.api.copyClipboardSelection(mergedText)
+        if (!ok) throw new Error('合并复制失败')
+        tool.onToast('已合并复制', 'success')
+        return true
+      }
+      pastingRef.current = true
+      try {
+        const res = await window.api.pasteClipboardHistoryItem(anchorId, mergedText, {
+          closeWindow: true,
+          autoPaste: true
+        })
+        if (!res.ok) {
+          setError('写入剪贴板失败')
+          return false
+        }
+        if (res.needsAccessibility) {
+          setNeedsAccessibilityHint(true)
+          tool.onToast(`已合并复制到剪贴板；授予「辅助功能」权限后即可自动 ${PASTE_HOTKEY_LABEL} 上屏`, 'info')
+          return false
+        }
+        setNeedsAccessibilityHint(false)
+        return true
+      } finally {
+        pastingRef.current = false
+      }
+    },
+    [isStandalone, tool]
+  )
 
   const toggleMonitoring = async () => {
     try {
@@ -928,10 +1074,15 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault()
         if (queue) finishQueue()
-        else setQueue([])
+        else startExplicitQueue([])
         return
       }
       if (queue && !inTextarea) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          finishQueue()
+          return
+        }
         if (e.key === 'Enter' && selected && !target?.closest('button, a')) {
           e.preventDefault()
           choose(selected)
@@ -988,7 +1139,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [visible, effectiveChosenId, selected, draft, selectEntry, copyEntry, tool, queue, choose, finishQueue])
+  }, [visible, effectiveChosenId, selected, draft, selectEntry, copyEntry, tool, queue, choose, finishQueue, startExplicitQueue])
 
   const applyTransform = (fn: (text: string) => string, label: string) => {
     if (!selected || selected.kind !== 'text') return
@@ -1041,6 +1192,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }, [isCompactHeader])
 
   const useCompactWinvFooter = isStandalone && viewStyle === 'winv' && !queue
+  const activeSeparatorOption = getClipboardMergeSeparatorOption(mergeSeparator)
+  const activeSeparatorLabel =
+    mergeSeparator === 'custom' && mergeCustomSeparator.trim().length > 0 && mergeCustomSeparator.trim().length <= 4
+      ? mergeCustomSeparator.trim()
+      : activeSeparatorOption.shortLabel
+  const checkedCount = queue?.length ?? 0
+  const allVisibleTextChecked =
+    visibleTextIds.length > 0 && Boolean(queue?.length) && visibleTextIds.every((id) => queue!.includes(id))
 
   const filterBar = (
     <div className="shrink-0 px-2.5 pt-2 pb-1.5 border-b border-hairline bg-window space-y-1.5">
@@ -1055,6 +1214,106 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           value={query}
           onValueChange={setQuery}
         />
+        <Button
+          ref={mergeConfigBtnRef}
+          size="sm"
+          variant="secondary"
+          data-clipboard-merge-config=""
+          aria-label={`批量勾选拼接分隔符：${activeSeparatorOption.label}，点击配置`}
+          aria-haspopup="dialog"
+          aria-expanded={mergeConfigOpen}
+          title={`勾选结果拼接分隔符：${activeSeparatorOption.label}（点击配置）`}
+          className={`shrink-0 px-2 gap-1 ${
+            checkedCount > 0 ? 'border-accent/50 text-accent bg-accent-soft/50' : ''
+          }`}
+          onMouseDown={(e) => {
+            if (e.button === 0) e.preventDefault()
+          }}
+          onClick={() => setMergeConfigOpen((v) => !v)}
+        >
+          <CornerDownLeft className="w-3 h-3 opacity-80 shrink-0" strokeWidth={1.75} />
+          {!isCompactHeader && <span className="text-caption whitespace-nowrap">{activeSeparatorLabel}</span>}
+          {checkedCount > 0 && (
+            <span className="inline-flex min-w-[16px] h-4 px-1 items-center justify-center rounded-full bg-accent text-on-accent text-micro font-semibold tabular-nums leading-none">
+              {checkedCount}
+            </span>
+          )}
+          <ChevronDown
+            className={`w-3 h-3 opacity-75 shrink-0 transition-transform duration-[var(--mv-dur-fast)] ${mergeConfigOpen ? 'rotate-180' : ''}`}
+            strokeWidth={1.75}
+          />
+        </Button>
+        <Popover
+          open={mergeConfigOpen}
+          anchorEl={mergeConfigBtnRef.current}
+          align="right"
+          widthClass="w-56"
+          label="批量勾选拼接配置"
+          onClose={() => setMergeConfigOpen(false)}
+        >
+          <div className="w-full space-y-1">
+            <MenuSection title="勾选拼接分隔符" />
+            <div className="space-y-0.5">
+              {CLIPBOARD_MERGE_SEPARATOR_OPTIONS.map((opt) => {
+                const isSelected = mergeSeparator === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    data-composite-row
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setMergeSeparator(opt.value)
+                      if (opt.value !== 'custom') setMergeConfigOpen(false)
+                    }}
+                    className={`mv-menu-row w-full text-left flex items-center justify-between gap-2 select-none ${
+                      isSelected
+                        ? 'text-accent font-medium bg-accent-soft/40 hover:bg-accent-soft/60'
+                        : 'text-primary hover:bg-subtle'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{opt.label}</span>
+                      <span className="block truncate text-micro text-tertiary font-normal">{opt.description}</span>
+                    </span>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0 text-accent" strokeWidth={2} />}
+                  </button>
+                )
+              })}
+            </div>
+            {mergeSeparator === 'custom' && (
+              <div className="px-2 pt-1 pb-0.5">
+                <TextField
+                  autoFocus
+                  controlSize="sm"
+                  aria-label="自定义拼接分隔符"
+                  placeholder="支持 \n 换行、\t 制表符"
+                  value={mergeCustomSeparator}
+                  maxLength={50}
+                  onChange={(e) => setMergeCustomSeparator(e.target.value)}
+                />
+              </div>
+            )}
+            <MenuSeparator />
+            <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
+              <span>合并时自动去重</span>
+              <Switch checked={mergeDedupe} onChange={setMergeDedupe} ariaLabel="合并时自动去重" />
+            </label>
+            <MenuSeparator />
+            <MenuItem
+              disabled={visibleTextIds.length === 0}
+              label={allVisibleTextChecked ? '取消全选当前文本' : `全选当前文本（${visibleTextIds.length}）`}
+              onSelect={toggleSelectAllVisible}
+            />
+            {checkedCount > 0 && (
+              <MenuItem
+                danger
+                label={`清空已勾选（${checkedCount} 条）`}
+                onSelect={finishQueue}
+              />
+            )}
+          </div>
+        </Popover>
         {isCompactHeader && (
           <>
             <Button
@@ -1140,6 +1399,8 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         visible.map(({ item, smartKind }, index) => {
           const active = effectiveChosenId === item.id
           const justCopied = copiedId === item.id
+          const checkedIndex = queue ? queue.indexOf(item.id) : -1
+          const isChecked = checkedIndex >= 0
           return (
             <div
               key={item.id}
@@ -1147,15 +1408,19 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               data-kind={item.kind}
               data-composite-row
               data-active={active ? 'true' : undefined}
+              data-checked={isChecked ? 'true' : undefined}
               data-copied={justCopied ? 'true' : undefined}
               onContextMenu={e => {
                 e.preventDefault()
                 if (!queue) setContext({ item, x: e.clientX, y: e.clientY })
               }}
-              aria-disabled={!!queue && item.kind !== 'text'}
+              aria-disabled={!!queue && clickCopiesImmediately && item.kind !== 'text'}
               title={queue && item.kind !== 'text' ? '仅支持合并文本' : undefined}
               onClick={() => {
-                if (queue) return choose(item)
+                if (queue && clickCopiesImmediately) {
+                  choose(item, true)
+                  return
+                }
                 if (clickCopiesImmediately) {
                   if (!(autoCloseOnCopy && isStandalone)) {
                     selectEntry(item)
@@ -1170,11 +1435,38 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               }}
               className={`mv-clip-card group flex flex-col cursor-pointer overflow-hidden ${queue && item.kind !== 'text' ? 'opacity-50' : ''}`}
             >
-              <div className="mv-clip-body flex items-start gap-2.5 pl-3 pr-2.5 pt-2.5 pb-2">
-                {queue && item.kind === 'text' && (
-                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-accent/40 bg-accent-soft text-caption font-semibold text-accent">
-                    {queue.includes(item.id) && queue.indexOf(item.id) + 1}
-                  </span>
+              <div className="mv-clip-body flex items-start gap-2 pl-2 pr-2.5 pt-2.5 pb-2">
+                {item.kind === 'text' ? (
+                  <button
+                    type="button"
+                    data-composite-row
+                    data-clip-checkbox=""
+                    data-checked={isChecked ? 'true' : undefined}
+                    role="checkbox"
+                    aria-checked={isChecked}
+                    aria-label={isChecked ? `取消勾选第 ${checkedIndex + 1} 项` : '勾选以批量合并'}
+                    title={isChecked ? `已勾选（第 ${checkedIndex + 1} 条），点击取消` : '勾选以批量合并'}
+                    onMouseDown={(e) => {
+                      e.stopPropagation()
+                      if (e.button === 0) e.preventDefault()
+                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      choose(item, true)
+                    }}
+                    className="mv-clip-check-slot mv-keyboard-focus"
+                  >
+                    <span className="mv-clip-check-box" aria-hidden="true">
+                      {isChecked ? checkedIndex + 1 : null}
+                    </span>
+                  </button>
+                ) : (
+                  <span
+                    className="mv-clip-check-spacer"
+                    aria-hidden="true"
+                    title="图片和文件暂不参与文本合并"
+                  />
                 )}
                 {item.kind === 'image' ? (
                   <div className="mv-clip-thumb mv-thumb-checker relative h-16 w-24 rounded-lg border border-separator/70 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
@@ -1641,6 +1933,34 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   )}
                 </>
               )}
+              <div className="px-2 py-1.5 rounded-md space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-footnote text-primary">
+                  <span className="shrink-0">勾选拼接分隔符</span>
+                  <DropdownSelect
+                    size="xs"
+                    className="w-24 shrink-0"
+                    menuWidthClass="w-40"
+                    ariaLabel="勾选拼接分隔符"
+                    value={mergeSeparator}
+                    onChange={(next) => setMergeSeparator(next as ClipboardMergeSeparatorKey)}
+                    options={CLIPBOARD_MERGE_SEPARATOR_OPTIONS.map((opt) => ({
+                      label: opt.shortLabel,
+                      value: opt.value
+                    }))}
+                  />
+                </div>
+                {mergeSeparator === 'custom' && (
+                  <TextField
+                    controlSize="sm"
+                    className="h-6 px-2 text-caption"
+                    aria-label="自定义拼接分隔符"
+                    placeholder="支持 \n 换行、\t 制表符"
+                    value={mergeCustomSeparator}
+                    maxLength={50}
+                    onChange={(e) => setMergeCustomSeparator(e.target.value)}
+                  />
+                )}
+              </div>
               <ClipboardPrivacyPanel privacy={privacy} change={changePrivacy} />
               <MenuSeparator />
               {paused ? <MenuItem label="结束隐私暂停" onSelect={() => pause(0)} /> : <>
@@ -1648,7 +1968,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 <MenuItem label="隐私暂停 15 分钟" onSelect={() => pause(15)} />
               </>}
               <MenuItem label={queue ? '退出多选' : '多选合并'} shortcut="CommandOrControl+Shift+M"
-                onSelect={() => queue ? finishQueue() : setQueue([])} />
+                onSelect={() => queue ? finishQueue() : startExplicitQueue([])} />
               <MenuItem
                 disabled={paused}
                 icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
@@ -1777,10 +2097,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         )}
 
         {context && <ClipboardItemActions item={context.item} point={context} tool={tool} close={() => setContext(null)}
-          startQueue={() => setQueue([context.item.id])} />}
+          startQueue={() => startExplicitQueue([context.item.id])} />}
         <SplitPane
           storageKey="mv:split:clipboard"
-          mode={viewStyle === 'winv' || queue ? 'first' : 'split'}
+          mode={viewStyle === 'winv' ? 'first' : 'split'}
           defaultRatio={isStackedSplit ? 54 : 45}
           minFirstPx={220}
           minSecondPx={220}
@@ -1788,12 +2108,29 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           first={
             <div
               className={`flex-1 min-h-0 flex flex-col overflow-hidden transition-colors duration-[var(--mv-dur-fast)] ${
-                viewStyle === 'winv' || queue ? 'bg-window' : 'bg-sidebar/50'
+                viewStyle === 'winv' ? 'bg-window' : 'bg-sidebar/50'
               }`}
             >
               {filterBar}
-              {renderCardList(Boolean(viewStyle === 'winv' || queue))}
-              {queue && <ClipboardMergeBar ids={queue} items={items} tool={tool} finish={finishQueue} />}
+              {renderCardList(viewStyle === 'winv')}
+              {queue && (
+                <ClipboardMergeBar
+                  ids={queue}
+                  items={items}
+                  visibleTextIds={visibleTextIds}
+                  separator={mergeSeparator}
+                  onSeparatorChange={setMergeSeparator}
+                  customSeparator={mergeCustomSeparator}
+                  onCustomSeparatorChange={setMergeCustomSeparator}
+                  dedupe={mergeDedupe}
+                  onDedupeChange={setMergeDedupe}
+                  isStandalone={isStandalone}
+                  onPasteMerged={pasteMergedText}
+                  onToggleSelectAllVisible={toggleSelectAllVisible}
+                  tool={tool}
+                  finish={finishQueue}
+                />
+              )}
               {useCompactWinvFooter && (
                 <div className="mv-plugin-statusbar mv-clip-footer shrink-0 h-10 px-2.5 flex items-center justify-between gap-2">
                   <Button

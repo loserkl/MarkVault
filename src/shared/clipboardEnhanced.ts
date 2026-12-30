@@ -52,7 +52,51 @@ export function searchClipboard(item: BackgroundClipboardEntry, keyword: string)
     (item.kind === 'image' ? '图片 image png'.includes(kw) : item.value.toLowerCase().includes(kw))
 }
 
-export function mergeClipboardText(items: BackgroundClipboardEntry[], ids: string[], separator: string, dedupe: boolean) {
+export type ClipboardMergeSeparatorKey = '\n\n' | '\n' | ' ' | ',' | '\t' | 'custom'
+
+export const DEFAULT_CLIPBOARD_MERGE_SEPARATOR: ClipboardMergeSeparatorKey = '\n\n'
+
+export const CLIPBOARD_MERGE_SEPARATOR_OPTIONS: ReadonlyArray<{
+  value: ClipboardMergeSeparatorKey
+  label: string
+  shortLabel: string
+  description: string
+}> = [
+  { value: '\n\n', label: '换两行（空一行）', shortLabel: '换两行', description: '默认 · 两条之间空一行' },
+  { value: '\n', label: '换一行', shortLabel: '换一行', description: '每条占一行' },
+  { value: ' ', label: '空格', shortLabel: '空格', description: '以单个空格拼接' },
+  { value: ',', label: '逗号', shortLabel: '逗号', description: '以英文逗号拼接' },
+  { value: '\t', label: 'Tab 制表符', shortLabel: 'Tab', description: '适合粘贴到表格列' },
+  { value: 'custom', label: '自定义', shortLabel: '自定义', description: '支持 \\n 换行与 \\t 制表符' }
+]
+
+export function normalizeClipboardMergeSeparator(value: unknown): ClipboardMergeSeparatorKey {
+  if (value === '\n\n' || value === '\n' || value === ' ' || value === ',' || value === '\t' || value === 'custom') {
+    return value
+  }
+  return DEFAULT_CLIPBOARD_MERGE_SEPARATOR
+}
+
+export function resolveClipboardMergeSeparator(
+  preset: ClipboardMergeSeparatorKey,
+  customSeparator: string
+): string {
+  if (preset !== 'custom') return preset
+  return customSeparator.replace(/\\([nt\\])/g, (_match, ch: string) =>
+    ch === 'n' ? '\n' : ch === 't' ? '\t' : '\\'
+  )
+}
+
+export function getClipboardMergeSeparatorOption(preset: ClipboardMergeSeparatorKey) {
+  return CLIPBOARD_MERGE_SEPARATOR_OPTIONS.find((opt) => opt.value === preset) ?? CLIPBOARD_MERGE_SEPARATOR_OPTIONS[0]
+}
+
+export function mergeClipboardText(
+  items: BackgroundClipboardEntry[],
+  ids: string[],
+  separator: string = DEFAULT_CLIPBOARD_MERGE_SEPARATOR,
+  dedupe = false
+) {
   const byId = new Map(items.map(i => [i.id, i]))
   const values = ids.map(id => byId.get(id)).flatMap(i => i?.kind === 'text' ? [i.value] : [])
   return (dedupe ? [...new Set(values)] : values).join(separator)

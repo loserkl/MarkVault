@@ -3,7 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  clipboardTransforms, defaultClipboardPrivacy, mergeClipboardText, searchClipboard
+  DEFAULT_CLIPBOARD_MERGE_SEPARATOR,
+  clipboardTransforms,
+  defaultClipboardPrivacy,
+  mergeClipboardText,
+  normalizeClipboardMergeSeparator,
+  resolveClipboardMergeSeparator,
+  searchClipboard
 } from '../src/shared/clipboardEnhanced'
 import { ClipboardHistoryService } from '../src/main/plugins/clipboardHistoryService'
 import type { ClipboardHooks } from '../src/main/plugins/clipboardPrivacy'
@@ -209,6 +215,11 @@ describe('optional clipboard metadata and privacy', () => {
     mock.text = 'second'
     const b = (await service.captureNow())!
     const ids = [b.id, a.id, b.id]
+    expect(DEFAULT_CLIPBOARD_MERGE_SEPARATOR).toBe('\n\n')
+    expect(normalizeClipboardMergeSeparator('invalid')).toBe('\n\n')
+    expect(normalizeClipboardMergeSeparator('\n')).toBe('\n')
+    expect(resolveClipboardMergeSeparator('custom', '\\n---\\n\\t')).toBe('\n---\n\t')
+    expect(mergeClipboardText([a, b], [a.id, b.id])).toBe('first\n\nsecond')
     expect(mergeClipboardText([a, b], ids, '\t', false)).toBe('second\tfirst\tsecond')
     const merged = mergeClipboardText([a, b], ids, ' + ', true)
     expect(merged).toBe('second + first')

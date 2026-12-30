@@ -498,9 +498,12 @@ export class ClipboardHistoryService {
       const ok = await writeSystemClipboardText(text, { platform: this.platform })
       if (ok && !this.stopped) {
         const fp = this.hashText(text)
-        this.suppressFingerprints = new Set([fp, this.hashText(text.replace(/\r?\n/g, '\r\n'))])
+        const crlfFp = this.hashText(text.replace(/\r?\n/g, '\r\n'))
+        const lfFp = this.hashText(text.replace(/\r\n/g, '\n'))
+        this.suppressFingerprints = new Set([fp, crlfFp, lfFp])
         this.suppressUntil = Date.now() + 5000
         this.lastTextSnapshot = text.length <= MAX_TEXT_CHARS ? text : ''
+        this.lastOversizedTextSignature = text.length > MAX_TEXT_CHARS ? this.oversizedTextSignature(text) : ''
         this.lastFingerprint = fp
         this.lastQuickImageSignature = this.lastFilesSignature = ''
         this.lastClipboardEmpty = false
@@ -570,12 +573,11 @@ export class ClipboardHistoryService {
       return this.runWithClipboardWriteLock(async () => {
         await hooks.writeFiles(paths)
         if (this.stopped) return false
-        this.lastTextSnapshot = this.lastQuickImageSignature = ''
+        this.lastTextSnapshot = this.lastQuickImageSignature = this.lastOversizedTextSignature = ''
         this.suppressFingerprints = new Set([target.fingerprint])
         this.suppressUntil = Date.now() + 5000
         this.lastFingerprint = target.fingerprint
         this.lastClipboardEmpty = false
-        this.promoteUsedItem(id)
         return true
       })
     }
@@ -603,53 +605,37 @@ export class ClipboardHistoryService {
         }
         this.lastFingerprint = pngFp
         this.lastQuickImageSignature = ''
+        this.lastFilesSignature = ''
         this.lastTextSnapshot = ''
+        this.lastOversizedTextSignature = ''
         this.lastClipboardEmpty = false
-        this.promoteUsedItem(id)
         return true
       })
+    }
+    if (typeof overrideText === 'string' && overrideText.length > 8_000_000) {
+      return false
     }
     const hasOverride = typeof overrideText === 'string' && overrideText.length > 0 && overrideText !== target.value
     const value = hasOverride ? overrideText : target.value
     const fp = hasOverride ? this.hashText(value) : target.fingerprint
+    const crlfFp = this.hashText(value.replace(/\r?\n/g, '\r\n'))
+    const lfFp = this.hashText(value.replace(/\r\n/g, '\n'))
     return this.runWithClipboardWriteLock(async () => {
-      this.suppressFingerprints = new Set([fp, target.fingerprint])
+      this.suppressFingerprints = new Set([fp, crlfFp, lfFp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
       const ok = await writeSystemClipboardText(value, { platform: this.platform })
       if (!ok) {
         this.suppressUntil = 0
         return false
       }
-      this.lastTextSnapshot = value
+      this.lastTextSnapshot = value.length <= MAX_TEXT_CHARS ? value : ''
+      this.lastOversizedTextSignature = value.length > MAX_TEXT_CHARS ? this.oversizedTextSignature(value) : ''
       this.lastFingerprint = fp
       this.lastQuickImageSignature = ''
+      this.lastFilesSignature = ''
       this.lastClipboardEmpty = false
-      this.promoteUsedItem(id)
       return true
     })
-  }
-
-  /**
-   * Moves an unpinned entry to the top of the unpinned list (immediately after pinned items)
-   * whenever the user copies or pastes it, so recently used entries stay right at hand.
-   */
-  private promoteUsedItem(id: string): void {
-    const idx = this.items.findIndex((i) => i.id === id)
-    if (idx < 0) return
-    const target = this.items[idx]
-    if (target.pinned) return
-    let maxUnpinnedSavedAt = 0
-    for (const item of this.items) {
-      if (!item.pinned && item.savedAt > maxUnpinnedSavedAt) {
-        maxUnpinnedSavedAt = item.savedAt
-      }
-    }
-    const nextSavedAt = Math.max(Date.now(), maxUnpinnedSavedAt + 1)
-    const next = [...this.items]
-    next[idx] = { ...target, savedAt: nextSavedAt }
-    this.items = this.sortAndTrim(next)
-    this.scheduleSave()
-    this.onChanged(this.getState())
   }
 
   /** Lightweight incremental sync when opening Clipboard History (coalesces concurrent calls). */
@@ -1374,15 +1360,18 @@ export class ClipboardHistoryService {
         const fp = this.hashText(text)
         if (signal.aborted || (!force && fp === this.lastFingerprint)) return null
         this.lastFingerprint = fp
+        if (!force && this.isSuppressed(fp)) {
+          this.lastTextSnapshot = text
+          return null
+        }
         this.lastTextSnapshot = ''
         this.skippedTextFingerprint = fp
         const sourceApp = await sourceForChange()
         if (sourceApp === null || signal.aborted) return null
         this.skippedTextFingerprint = ''
-        if (!force && this.isSuppressed(fp)) {
-          return null
-        }
         this.lastTextSnapshot = text
+        this.suppressFingerprints.clear()
+        this.suppressUntil = 0
         return this.recordEntry({
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           kind: 'text', sourceApp,
