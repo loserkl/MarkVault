@@ -5273,6 +5273,24 @@ function toggleDesktopWidgetBesideOrb(options?: { openedFromBackground?: boolean
   }
 }
 
+function handleOrbPointerDown(): void {
+  if (process.platform !== 'darwin' || isQuitting) return
+  // Pre-isolate an already-buried unfocused mainWindow on mousedown BEFORE AppKit can
+  // transiently surface it on pointer release or NSApp activation.
+  const focused = BrowserWindow.getFocusedWindow()
+  const externalForeground = !focused || focused === orbWindow
+  if (
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    mainWindow.isVisible() &&
+    !mainWindow.isFocused() &&
+    (mainWindowBuriedBehindExternalApp || externalForeground)
+  ) {
+    beginOrbMenuTransitionGuard()
+    hideMainWindowForIsolation(false)
+  }
+}
+
 function handleOrbPrimaryClick(): void {
   toggleOrbPluginMenu()
 }
@@ -8122,6 +8140,7 @@ function registerIpcHandlers(): void {
           'orb:drag-move',
           'orb:drag-end',
           'orb:hover-change',
+          'orb:pointer-down',
           'orb:primary-click',
           'orb:double-click',
           'orb:context-menu'
@@ -9887,6 +9906,7 @@ function registerIpcHandlers(): void {
       scheduleOrbTuck(450)
     }
   })
+  handle('orb:pointer-down', () => handleOrbPointerDown())
   handle('orb:primary-click', () => handleOrbPrimaryClick())
   handle('orb:double-click', () => handleOrbDoubleClick())
   handle('orb:context-menu', () => showOrbContextMenu())
@@ -14611,9 +14631,9 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', () => {
-    // Guard against internal programmatic transitions (e.g. orb menu, plugin, or widget).
-    // Clicking the MarkVault Dock/app icon brings up ONLY mainWindow — standalone plugins are decoupled.
-    if (isWindowTransitioning()) return
+    // Guard against internal programmatic transitions (e.g. orb menu, plugin, or widget)
+    // and spurious macOS AppKit activations triggered while clicking the floating orb.
+    if (isWindowTransitioning() || (process.platform === 'darwin' && isCursorOnOrbWindow())) return
     ensureMainWindow(true, { explicitAppActivate: true })
   })
 })

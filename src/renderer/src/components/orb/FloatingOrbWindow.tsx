@@ -209,6 +209,7 @@ export function FloatingOrbWindow() {
     // Ignore overlapping compatibility pointer (e.g. Windows touch + emulated mouse pointerId) while a gesture is active.
     if (pointerDownRef.current && pointerDownRef.current.id !== event.pointerId) return
     clearBlurFallbackTimer()
+    void window.api.orbPointerDown?.()
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {

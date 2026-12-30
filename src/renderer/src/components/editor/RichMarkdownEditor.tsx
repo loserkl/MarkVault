@@ -1984,6 +1984,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
     }, [editor, updateUiOverlays])
 
+    const noteSwitchRevealCleanupRef = useRef<(() => void) | null>(null)
+
+    useEffect(() => () => {
+      noteSwitchRevealCleanupRef.current?.()
+      noteSwitchRevealCleanupRef.current = null
+    }, [])
+
     // Sync note switch or external content changes BEFORE paint (zero stale-body frame, single ProseMirror update!)
     useLayoutEffect(() => {
       if (!editor || editor.isDestroyed) {
@@ -2057,6 +2064,89 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             }
             if (editorWrapRef.current) {
               editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0
+            }
+            // Hold the switched canvas for 1 frame while React NodeViews (Mermaid/Code cards) commit
+            // their real/cached heights, re-lock remembered scrollTop, then fade in cleanly (0 jump).
+            noteSwitchRevealCleanupRef.current?.()
+            noteSwitchRevealCleanupRef.current = null
+            const canvasEl = canvasRef.current
+            const wrapEl = editorWrapRef.current
+            const targetScrollTop = remembered?.scrollTop ?? 0
+            if (canvasEl && wrapEl) {
+              let revealed = false
+              let userScrolled = false
+              let raf1Id: number | null = null
+              let raf2Id: number | null = null
+              let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+              let clearTransitionTimer: ReturnType<typeof setTimeout> | null = null
+              const onUserInteract = () => {
+                userScrolled = true
+              }
+              const reducedMotion =
+                typeof window !== 'undefined' &&
+                window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+              canvasEl.style.transition = 'none'
+              canvasEl.style.opacity = '0'
+              wrapEl.addEventListener('wheel', onUserInteract, { passive: true, once: true })
+              wrapEl.addEventListener('pointerdown', onUserInteract, { passive: true, once: true })
+
+              const recalibrateScroll = () => {
+                if (!userScrolled && Math.abs(wrapEl.scrollTop - targetScrollTop) > 1) {
+                  wrapEl.scrollTop = targetScrollTop
+                }
+              }
+
+              const finishReveal = () => {
+                if (revealed) return
+                revealed = true
+                if (raf1Id !== null) {
+                  cancelAnimationFrame(raf1Id)
+                  raf1Id = null
+                }
+                if (raf2Id !== null) {
+                  cancelAnimationFrame(raf2Id)
+                  raf2Id = null
+                }
+                if (fallbackTimer !== null) {
+                  clearTimeout(fallbackTimer)
+                  fallbackTimer = null
+                }
+                wrapEl.removeEventListener('wheel', onUserInteract)
+                wrapEl.removeEventListener('pointerdown', onUserInteract)
+                recalibrateScroll()
+                if (reducedMotion) {
+                  canvasEl.style.transition = ''
+                  canvasEl.style.opacity = ''
+                } else {
+                  canvasEl.style.transition = 'opacity 110ms var(--mv-ease-out)'
+                  canvasEl.style.opacity = '1'
+                  clearTransitionTimer = setTimeout(() => {
+                    clearTransitionTimer = null
+                    canvasEl.style.transition = ''
+                    canvasEl.style.opacity = ''
+                  }, 140)
+                }
+              }
+
+              raf1Id = requestAnimationFrame(() => {
+                raf1Id = null
+                recalibrateScroll()
+                raf2Id = requestAnimationFrame(finishReveal)
+              })
+              fallbackTimer = setTimeout(finishReveal, 90)
+
+              noteSwitchRevealCleanupRef.current = () => {
+                revealed = true
+                if (raf1Id !== null) cancelAnimationFrame(raf1Id)
+                if (raf2Id !== null) cancelAnimationFrame(raf2Id)
+                if (fallbackTimer !== null) clearTimeout(fallbackTimer)
+                if (clearTransitionTimer !== null) clearTimeout(clearTransitionTimer)
+                wrapEl.removeEventListener('wheel', onUserInteract)
+                wrapEl.removeEventListener('pointerdown', onUserInteract)
+                canvasEl.style.transition = ''
+                canvasEl.style.opacity = ''
+              }
             }
           } else {
             editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })

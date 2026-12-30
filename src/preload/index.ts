@@ -722,6 +722,7 @@ export const api = {
   orbDragEnd: (): Promise<FloatingOrbStatus> => ipcRenderer.invoke('orb:drag-end'),
   orbHoverChange: (hovered: boolean): Promise<void> =>
     ipcRenderer.invoke('orb:hover-change', hovered),
+  orbPointerDown: (): Promise<void> => ipcRenderer.invoke('orb:pointer-down'),
   orbPrimaryClick: (): Promise<void> => ipcRenderer.invoke('orb:primary-click'),
   orbDoubleClick: (): Promise<void> => ipcRenderer.invoke('orb:double-click'),
   orbContextMenu: (): Promise<void> => ipcRenderer.invoke('orb:context-menu'),

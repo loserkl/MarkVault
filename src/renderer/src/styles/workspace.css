@@ -1163,6 +1163,7 @@ textarea.mv-document-title {
 }
 
 .mv-dialog-surface {
+  isolation: isolate;
   background: var(--mv-bg-window);
   border: 1px solid var(--mv-separator-strong);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-modal);
@@ -1243,8 +1244,12 @@ textarea.mv-document-title {
   pointer-events: none;
 }
 
-.mv-settings-scroll[data-scrolling='true'] :is(button, .mv-card, .mv-surface-card, .mv-settings-group, .mv-settings-quick-card, .mv-pref-input) {
+.mv-settings-scroll[data-scrolling='true'] :is(button, label, .mv-card, .mv-surface-card, .mv-settings-group, .mv-settings-quick-card, .mv-pref-input) {
   transition: none;
+}
+
+.mv-settings-scroll[data-scrolling='true'] .mv-settings-group > label:hover {
+  background-color: transparent;
 }
 
 .mv-palette-field {

@@ -58,6 +58,7 @@ import {
   ArrowLeftRight,
   FolderOpen,
   Image as ImageIcon,
+  Loader2,
   Sparkles,
   Workflow,
   ZoomIn,
@@ -1737,6 +1738,20 @@ export const MathInlineExtension = Node.create({
 
 // ==================== 4. Interactive Visual Flowchart Card (Workflow Canvas + Mermaid Source) ====================
 
+const MERMAID_HEIGHT_CACHE_MAX = 60
+const mermaidRenderedHeightCache = new Map<string, number>()
+
+function rememberMermaidHeight(key: string, height: number): void {
+  const px = Math.round(height)
+  if (!Number.isFinite(px) || px < 64) return
+  if (mermaidRenderedHeightCache.has(key)) mermaidRenderedHeightCache.delete(key)
+  mermaidRenderedHeightCache.set(key, px)
+  if (mermaidRenderedHeightCache.size > MERMAID_HEIGHT_CACHE_MAX) {
+    const oldest = mermaidRenderedHeightCache.keys().next().value
+    if (oldest !== undefined) mermaidRenderedHeightCache.delete(oldest)
+  }
+}
+
 function createMermaidBlockView(
   onOpenMermaidLightbox?: (payload: MermaidLightboxPayload) => void,
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -1775,6 +1790,8 @@ function createMermaidBlockView(
 
   const isEditable = useContext(EditorEditableContext)
   const activeCode = editing ? draft : code
+  const heightCacheKey = `${isDark ? 'd' : 'l'}\0${activeCode.trim()}`
+  const cachedHeight = mermaidRenderedHeightCache.get(heightCacheKey)
   const parsedFlow = useMemo(() => parseMermaidFlowchart(activeCode), [activeCode])
   const svgDims = useMemo(
     () => (svgHtml ? parseMermaidSvgDimensions(svgHtml) : null),
@@ -1793,13 +1810,17 @@ function createMermaidBlockView(
     const measure = () => {
       const next = Math.max(0, el.clientWidth - 40)
       setCanvasInnerWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev))
+      if (svgHtml) {
+        const h = el.getBoundingClientRect().height
+        if (h >= 64) rememberMermaidHeight(heightCacheKey, h)
+      }
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [svgHtml])
+  }, [svgHtml, heightCacheKey])
 
   const baseDisplayWidth = useMemo(() => {
     if (!svgDims) return null
@@ -2203,10 +2224,14 @@ function createMermaidBlockView(
       <div
         ref={canvasRef}
         onMouseDown={(e) => e.preventDefault()}
+        style={!svgHtml && cachedHeight ? { minHeight: `${cachedHeight}px` } : undefined}
         className="mv-flow-canvas px-5 py-6 overflow-x-auto mv-thin-scroll"
       >
         {loading && !svgHtml ? (
-          <div className="mermaid-loading text-center py-6">正在绘制流程图…</div>
+          <div className="mermaid-loading min-h-[140px] flex items-center justify-center gap-2 text-footnote text-tertiary">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-accent shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span>正在绘制流程图…</span>
+          </div>
         ) : svgHtml ? (
           <div
             title={!editing && onOpenMermaidLightbox ? '点击放大查看流程图' : undefined}
