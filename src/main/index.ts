@@ -438,6 +438,13 @@ let orbDragging = false
 let orbMenuOpen = false
 let orbContextMenuOpen = false
 let orbDragOffset = { x: 0, y: 0 }
+let orbPointerDownAnchor: {
+  cursorX: number
+  cursorY: number
+  winX: number
+  winY: number
+  at: number
+} | null = null
 let orbTuckTimer: ReturnType<typeof setTimeout> | null = null
 let orbAnimTimer: ReturnType<typeof setInterval> | null = null
 let orbDragTimer: ReturnType<typeof setInterval> | null = null
@@ -5021,6 +5028,7 @@ function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
     orbTucked = false
     orbHovered = false
     orbDragging = false
+    orbPointerDownAnchor = null
     orbMenuOpen = false
     if (persistDisabled) {
       configStore.updateFloatingOrbPrefs({ enabled: false })
@@ -5274,7 +5282,17 @@ function toggleDesktopWidgetBesideOrb(options?: { openedFromBackground?: boolean
 }
 
 function handleOrbPointerDown(): void {
-  if (process.platform !== 'darwin' || isQuitting) return
+  if (isQuitting) return
+  // Capture the exact press anchor immediately (both macOS & Windows) so drag-start snaps
+  // onto the original grab point instead of trailing behind the threshold offset.
+  if (orbWindow && !orbWindow.isDestroyed()) {
+    const p = getCursorScreenPointSafe()
+    if (p) {
+      const b = orbWindow.getBounds()
+      orbPointerDownAnchor = { cursorX: p.x, cursorY: p.y, winX: b.x, winY: b.y, at: Date.now() }
+    }
+  }
+  if (process.platform !== 'darwin') return
   // Pre-isolate an already-buried unfocused mainWindow on mousedown BEFORE AppKit can
   // transiently surface it on pointer release or NSApp activation.
   const focused = BrowserWindow.getFocusedWindow()
@@ -5292,10 +5310,12 @@ function handleOrbPointerDown(): void {
 }
 
 function handleOrbPrimaryClick(): void {
+  orbPointerDownAnchor = null
   toggleOrbPluginMenu()
 }
 
 function handleOrbDoubleClick(): void {
+  orbPointerDownAnchor = null
   orbMenuDismissedByOrbFocus = false
   orbMenuDismissedByOrbAt = 0
   orbMenuClosedByBlurAt = 0
@@ -9830,8 +9850,22 @@ function registerIpcHandlers(): void {
     const cursor = screen.getCursorScreenPoint()
     const b = orbWindow.getBounds()
     const dragSize = getOrbWindowSize(configStore.getFloatingOrbPrefs().size)
-    orbDragOffset = { x: cursor.x - b.x, y: cursor.y - b.y }
-    let lastKey = `${b.x},${b.y}`
+    const anchor = orbPointerDownAnchor
+    orbPointerDownAnchor = null
+    const useAnchor = Boolean(anchor && Date.now() - anchor.at < 1500)
+    const rawOffX = useAnchor ? anchor!.cursorX - anchor!.winX : cursor.x - b.x
+    const rawOffY = useAnchor ? anchor!.cursorY - anchor!.winY : cursor.y - b.y
+    orbDragOffset = {
+      x: Math.max(0, Math.min(dragSize, rawOffX)),
+      y: Math.max(0, Math.min(dragSize, rawOffY))
+    }
+    // Frame-0 catch-up: immediately position the orb onto the grab offset before the first timer tick.
+    const initX = Math.round(cursor.x - orbDragOffset.x)
+    const initY = Math.round(cursor.y - orbDragOffset.y)
+    let lastKey = `${initX},${initY}`
+    if (initX !== b.x || initY !== b.y) {
+      orbWindow.setBounds({ x: initX, y: initY, width: dragSize, height: dragSize }, false)
+    }
     orbDragTimer = setInterval(() => {
       if (!orbDragging || !orbWindow || orbWindow.isDestroyed()) {
         if (orbDragTimer) {
@@ -9848,7 +9882,7 @@ function registerIpcHandlers(): void {
       lastKey = key
       // Explicit width/height prevents 1px size drift on Windows 125%/150% DPI scaling.
       orbWindow.setBounds({ x: nx, y: ny, width: dragSize, height: dragSize }, false)
-    }, 12)
+    }, 8)
   })
   handle('orb:drag-move', () => {
     if (!orbDragging || orbDragTimer || !orbWindow || orbWindow.isDestroyed()) return
@@ -9865,6 +9899,7 @@ function registerIpcHandlers(): void {
     )
   })
   handle('orb:drag-end', () => {
+    orbPointerDownAnchor = null
     if (orbDragTimer) {
       clearInterval(orbDragTimer)
       orbDragTimer = null

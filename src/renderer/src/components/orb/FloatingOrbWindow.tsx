@@ -12,9 +12,9 @@ import {
   type FloatingOrbStatus
 } from '@shared/floatingOrb'
 
-const DRAG_THRESHOLD_PX = 12
-const DRAG_FAST_THRESHOLD_PX = 26
-const DRAG_CONFIRM_MS = 36
+const DRAG_THRESHOLD_PX = 6
+const DRAG_FAST_THRESHOLD_PX = 10
+const DRAG_CONFIRM_MS = 16
 const CLICK_BOUNCE_GUARD_MS = 75
 const DOUBLE_CLICK_WINDOW_MS = 260
 
@@ -165,8 +165,8 @@ export function FloatingOrbWindow() {
       if (state.dragExceedAt === 0) {
         state.dragExceedAt = now
       }
-      // Require sustained movement (>= 36ms) or fast drag (>= 26px) so hand micro-drift, Windows DPI,
-      // or untuck-slide lag never swallows a click as a phantom drag.
+      // Require 16ms sustained movement (>= 6px) or >= 10px fast drag so click micro-jitter is
+      // absorbed while real dragging engages immediately before the cursor leaves the orb.
       if (dist >= DRAG_FAST_THRESHOLD_PX || now - state.dragExceedAt >= DRAG_CONFIRM_MS) {
         state.moved = true
         lastClickAtRef.current = 0
@@ -295,7 +295,20 @@ export function FloatingOrbWindow() {
         setHovered(true)
         void window.api.orbHoverChange(true)
       }}
-      onMouseLeave={() => {
+      onMouseLeave={(event) => {
+        if ((event.buttons & 1) === 1 && pointerDownRef.current && !pointerDownRef.current.moved) {
+          const dist = Math.hypot(
+            event.screenX - pointerDownRef.current.startX,
+            event.screenY - pointerDownRef.current.startY
+          )
+          if (dist >= DRAG_THRESHOLD_PX) {
+            pointerDownRef.current.moved = true
+            lastClickAtRef.current = 0
+            setDragging(true)
+            void window.api.orbDragStart()
+            return
+          }
+        }
         setHovered(false)
         lastClickAtRef.current = 0
         void window.api.orbHoverChange(false)
