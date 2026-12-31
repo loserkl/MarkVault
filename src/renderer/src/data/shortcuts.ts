@@ -48,6 +48,7 @@ export const SHORTCUTS = [
   { id: 'link', label: '插入 / 编辑超链接', keys: 'Mod+Shift+K', group: '编辑器' },
   { id: 'highlight', label: '高亮文字', keys: 'Mod+Shift+H', group: '编辑器' },
   { id: 'strike', label: '删除线', keys: 'Mod+Shift+X', group: '编辑器' },
+  { id: 'clearFormat', label: '清除选中格式', keys: 'Mod+Shift+\\', group: '编辑器' },
   { id: 'task', label: '插入待办清单', keys: 'Mod+L', group: '编辑器' },
   { id: 'moveBlockUp', label: '上移当前块', keys: 'Mod+Shift+↑', group: '编辑器' },
   { id: 'moveBlockDown', label: '下移当前块', keys: 'Mod+Shift+↓', group: '编辑器' },

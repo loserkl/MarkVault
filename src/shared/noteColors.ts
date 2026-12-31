@@ -300,3 +300,31 @@ export function parseCellBgMap(raw: unknown): Record<string, string> | undefined
   }
   return count > 0 ? out : undefined
 }
+
+/**
+ * Strips inline Markdown & HTML formatting wrappers from a raw Markdown snippet
+ * (used by "清除格式" in Source/Split CodeMirror mode) while preserving plain text,
+ * Markdown images `![alt](url)`, `[[WikiLinks]]`, and line breaks.
+ */
+export function stripInlineFormattingFromMarkdown(rawText: string): string {
+  if (!rawText) return rawText
+  let out = rawText
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = out
+    out = out
+      .replace(/<span\b[^>]*>([\s\S]*?)<\/span>/gi, '$1')
+      .replace(
+        /<(u|ins|mark|b|strong|i|em|s|del)\b[^>]*>([\s\S]*?)<\/\1>/gi,
+        '$2'
+      )
+      .replace(/(^|[^!])\[([^\]\n]+)\]\((?:[^()\s]+|\([^()\s]*\))+(?:\s+["'][^"']*["'])?\)/g, '$1$2')
+      .replace(/\*\*([^\n*][\s\S]*?[^\n*]|[^\s*])\*\*/g, '$1')
+      .replace(/__([^\n_][\s\S]*?[^\n_]|[^\s_])__/g, '$1')
+      .replace(/~~([^\n~][\s\S]*?[^\n~]|[^\s~])~~/g, '$1')
+      .replace(/==([^\n=][\s\S]*?[^\n=]|[^\s=])==/g, '$1')
+      .replace(/(^|[^*])\*([^\s*](?:[^\n*]*?[^\s*])?)\*(?!\*)/g, '$1$2')
+      .replace(/`([^`\n]+)`/g, '$1')
+    if (out === prev) break
+  }
+  return out
+}

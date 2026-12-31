@@ -40,6 +40,7 @@ import {
 } from '@tiptap/react'
 import {
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   FileSymlink,
@@ -811,6 +812,7 @@ const createCodeBlockCardView = (
     const [formattedState, setFormattedState] = useState(false)
     const [wordWrap, setWordWrap] = useState(false)
     const [expanded, setExpanded] = useState(false)
+    const [collapsed, setCollapsed] = useState(false)
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const formatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -845,9 +847,37 @@ const createCodeBlockCardView = (
     useEffect(() => {
       setWordWrap(false)
       setExpanded(false)
+      setCollapsed(false)
       setCopied(false)
       setDetectedLang(null)
     }, [noteId])
+
+    // Auto-unfold if an in-page search (`Mod+F`) or selection jump places the caret inside this folded code block.
+    useEffect(() => {
+      if (!collapsed || !editor || editor.isDestroyed) return
+      const checkSelectionInside = () => {
+        const pos = typeof getPos === 'function' ? getPos() : undefined
+        if (typeof pos !== 'number') return
+        const { from, to } = editor.state.selection
+        if (from > pos && to < pos + node.nodeSize) {
+          setCollapsed(false)
+        }
+      }
+      editor.on('selectionUpdate', checkSelectionInside)
+      return () => {
+        editor.off('selectionUpdate', checkSelectionInside)
+      }
+    }, [collapsed, editor, getPos, node.nodeSize])
+
+    const collapsedPreview = useMemo(() => {
+      if (!collapsed) return ''
+      const first =
+        codeText
+          .split('\n')
+          .find((line) => line.trim().length > 0)
+          ?.trim() ?? ''
+      return first.length > 56 ? `${first.slice(0, 56)}…` : first
+    }, [collapsed, codeText])
     useEffect(() => {
       if (normalizedLang !== 'auto' || !codeText.trim()) {
         setDetectedLang(null)
@@ -932,6 +962,7 @@ const createCodeBlockCardView = (
       const view = getMountedEditorView(editor)
       if (!view) return
       view.dispatch(tr)
+      if (collapsed) setCollapsed(false)
       setFormattedState(true)
       if (formatTimerRef.current) clearTimeout(formatTimerRef.current)
       formatTimerRef.current = setTimeout(() => setFormattedState(false), 1500)
@@ -949,9 +980,28 @@ const createCodeBlockCardView = (
         <div
           contentEditable={false}
           onMouseDown={(e) => e.preventDefault()}
-          className="mv-rich-code-header h-8 flex items-center justify-between gap-2 px-3 border-b select-none"
+          className={`mv-rich-code-header h-8 flex items-center justify-between gap-2 px-2.5 select-none ${
+            collapsed ? '' : 'border-b'
+          }`}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <IconButton
+              size="xs"
+              type="button"
+              label={collapsed ? '展开代码块' : '折叠代码块'}
+              aria-expanded={!collapsed}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation()
+                setCollapsed((v) => !v)
+              }}
+            >
+              {collapsed ? (
+                <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </IconButton>
             <DropdownSelect
               ariaLabel="选择代码语言"
               disabled={!isEditable}
@@ -968,24 +1018,37 @@ const createCodeBlockCardView = (
             />
 
             <span
-              className={`px-1.5 py-[1px] rounded-sm bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline transition-opacity duration-[var(--mv-dur-fast)] ${
-                copied || formattedState || isLargeBlock
+              className={`px-1.5 py-[1px] rounded-sm bg-subtle/80 text-caption font-mono text-tertiary tabular-nums shrink-0 transition-opacity duration-[var(--mv-dur-fast)] ${
+                collapsed || copied || formattedState || isLargeBlock
                   ? 'opacity-100'
-                  : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                  : 'hidden sm:inline opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
               }`}
             >
               {lineCount.toLocaleString('zh-CN')} 行
             </span>
+
+            {collapsed && collapsedPreview && (
+              <span
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setCollapsed(false)
+                }}
+                title="点击展开代码块"
+                className="text-caption font-mono text-tertiary truncate cursor-pointer hover:text-secondary"
+              >
+                {collapsedPreview}
+              </span>
+            )}
           </div>
 
           <div
             className={`flex items-center gap-1 shrink-0 transition-opacity duration-[var(--mv-dur-fast)] ${
-              copied || formattedState || isLargeBlock
+              collapsed || copied || formattedState || isLargeBlock
                 ? 'opacity-100'
                 : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
             }`}
           >
-            {canExpand && (
+            {!collapsed && canExpand && (
               <Button
                 variant="plain"
                 size="xs"
@@ -1032,7 +1095,7 @@ const createCodeBlockCardView = (
               </Button>
             )}
 
-            {isEditable && (
+            {!collapsed && isEditable && (
               <Button
                 variant="plain"
                 size="xs"
@@ -1056,19 +1119,21 @@ const createCodeBlockCardView = (
               </Button>
             )}
 
-            <IconButton
-              size="xs"
-              type="button"
-              active={wordWrap}
-              label={wordWrap ? '关闭自动换行' : '开启自动换行'}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                e.stopPropagation()
-                setWordWrap((v) => !v)
-              }}
-            >
-              <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
+            {!collapsed && (
+              <IconButton
+                size="xs"
+                type="button"
+                active={wordWrap}
+                label={wordWrap ? '关闭自动换行' : '开启自动换行'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setWordWrap((v) => !v)
+                }}
+              >
+                <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            )}
 
             <Button
               variant={copied ? 'primary' : 'plain'}
@@ -1111,11 +1176,15 @@ const createCodeBlockCardView = (
 
         {/* Code Body: Single scroll surface on <pre> for compact blocks, or unified bounded scroll viewport for large (120+ lines) blocks */}
         <div
-          className={`mv-rich-code-body flex items-stretch ${
-            isClamped
-              ? `mv-rich-code-body-clamped mv-thin-scroll ${wordWrap ? 'mv-rich-code-body-wrap' : ''}`
-              : 'overflow-hidden'
-          }`}
+          className={
+            collapsed
+              ? 'hidden'
+              : `mv-rich-code-body flex items-stretch ${
+                  isClamped
+                    ? `mv-rich-code-body-clamped mv-thin-scroll ${wordWrap ? 'mv-rich-code-body-wrap' : ''}`
+                    : 'overflow-hidden'
+                }`
+          }
         >
           {showLineGutter && (
             <div
@@ -1145,7 +1214,7 @@ const createCodeBlockCardView = (
         </div>
 
         {/* Whisper-thin Hover-Only Exit Pill (opaque on hover/focus-visible so it never obscures typed code) */}
-        {isEditable && (
+        {isEditable && !collapsed && (
           <Button variant="secondary" size="xs"
             type="button"
             contentEditable={false}
@@ -2975,6 +3044,14 @@ const createVaultImageView = (
 
     const [editingCaption, setEditingCaption] = useState(false)
     const [captionDraft, setCaptionDraft] = useState(rawAlt)
+    const [dragWidthPct, setDragWidthPct] = useState<number | null>(null)
+    const resizeCleanupRef = useRef<(() => void) | null>(null)
+
+    useEffect(() => {
+      return () => {
+        resizeCleanupRef.current?.()
+      }
+    }, [])
 
     const commitCaption = () => {
       const next = captionDraft.trim()
@@ -2985,6 +3062,8 @@ const createVaultImageView = (
 
     useEffect(() => {
       setEditingCaption(false)
+      setDragWidthPct(null)
+      resizeCleanupRef.current?.()
     }, [noteId])
 
     useEffect(() => {
@@ -3000,31 +3079,106 @@ const createVaultImageView = (
     }, [editingCaption, isEditable, captionInputRef])
 
     const showCaption = editingCaption || (rawAlt.trim().length > 0 && !isAutoImageFilename(rawAlt))
+    const effectiveWidth = dragWidthPct !== null ? `${dragWidthPct}%` : widthAttr
+
+    const handleResizeStart = (e: React.PointerEvent<HTMLSpanElement>) => {
+      if (!isEditable || e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      resizeCleanupRef.current?.()
+      const wrapEl = e.currentTarget.closest('.mv-rich-image-wrap') as HTMLElement | null
+      if (!wrapEl) return
+      const hostEl = (wrapEl.closest('.mv-rich-prosemirror') ?? wrapEl.parentElement) as HTMLElement | null
+      let containerWidth = hostEl?.clientWidth ?? 680
+      if (hostEl) {
+        const cs = window.getComputedStyle(hostEl)
+        const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+        if (hostEl.clientWidth - pad > 120) containerWidth = hostEl.clientWidth - pad
+      }
+      const startWidthPx = wrapEl.getBoundingClientRect().width
+      const startX = e.clientX
+      let latestPct = Math.round(Math.max(20, Math.min(100, (startWidthPx / containerWidth) * 100)))
+      setDragWidthPct(latestPct)
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX
+        const deltaPx = alignment === 'center' ? dx * 2 : alignment === 'right' ? -dx : dx
+        latestPct = Math.round(
+          Math.max(20, Math.min(100, ((startWidthPx + deltaPx) / containerWidth) * 100))
+        )
+        setDragWidthPct(latestPct)
+      }
+      const onUp = () => {
+        cleanup()
+        setDragWidthPct(null)
+        updateAttributes({ width: `${latestPct}%` })
+      }
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+        window.removeEventListener('pointercancel', onUp)
+        resizeCleanupRef.current = null
+      }
+      resizeCleanupRef.current = cleanup
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+      window.addEventListener('pointercancel', onUp)
+    }
 
     return (
       <NodeViewWrapper
         as="span"
         contentEditable={false}
-        style={widthAttr ? { width: widthAttr } : undefined}
+        style={effectiveWidth ? { width: effectiveWidth } : undefined}
         data-align={alignment || undefined}
         className={`mv-rich-image-wrap group relative inline-block max-w-full my-2 align-middle ${
-          selected ? 'ring-2 ring-accent rounded-xl' : ''
+          selected || dragWidthPct !== null ? 'ring-2 ring-accent rounded-xl' : ''
         }`}
       >
-        <img
-          src={resolvedSrc}
-          alt={rawAlt || '图片'}
-          loading="lazy"
-          decoding="async"
-          onClick={(e) => {
-            if (hasActiveDomTextSelection()) return
-            e.preventDefault()
-            onOpenImageLightbox(resolvedSrc)
-          }}
-          className={`${
-            widthAttr ? 'w-full' : 'max-w-full'
-          } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-control transition-colors duration-[var(--mv-dur-base)]`}
-        />
+        <span className="relative block w-full">
+          <img
+            src={resolvedSrc}
+            alt={rawAlt || '图片'}
+            loading="lazy"
+            decoding="async"
+            onClick={(e) => {
+              if (hasActiveDomTextSelection()) return
+              e.preventDefault()
+              onOpenImageLightbox(resolvedSrc)
+            }}
+            className={`${
+              effectiveWidth ? 'w-full' : 'max-w-full'
+            } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-control transition-colors duration-[var(--mv-dur-base)]`}
+          />
+          {isEditable && (
+            <span
+              role="separator"
+              aria-label="拖拽缩放图片（双击恢复原始大小）"
+              title="拖拽自由缩放图片宽度 · 双击恢复原始大小"
+              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={handleResizeStart}
+              onDoubleClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                resizeCleanupRef.current?.()
+                setDragWidthPct(null)
+                updateAttributes({ width: null })
+              }}
+              className={`absolute bottom-1.5 right-1.5 w-4 h-4 rounded-md bg-elevated/90 border border-separator-strong shadow-xs flex items-center justify-center cursor-nwse-resize transition-opacity ${
+                selected || dragWidthPct !== null
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100'
+              }`}
+            >
+              <span className="w-1.5 h-1.5 border-r-2 border-b-2 border-secondary" />
+            </span>
+          )}
+          {dragWidthPct !== null && (
+            <span className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-elevated/95 border border-separator text-micro font-mono font-semibold text-accent tabular-nums shadow-xs">
+              {dragWidthPct}%
+            </span>
+          )}
+        </span>
         <span
           onMouseDown={(e) => e.preventDefault()}
           className={`${

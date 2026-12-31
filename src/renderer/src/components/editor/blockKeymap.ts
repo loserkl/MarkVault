@@ -855,6 +855,377 @@ export function applyTextBackground(
   return true
 }
 
+/**
+ * Clears all inline marks across the active TextSelection (or clears all inline marks + `cellBg`
+ * across selected table cells when a Table CellSelection is active) in one undoable transaction.
+ */
+export function clearInlineFormatting(editor: Editor): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
+  const { selection } = state
+  const tr = state.tr
+
+  if (isTableCellSelection(selection)) {
+    const cells = collectSelectedTableCells(state)
+    if (cells.length === 0) return false
+    for (const { node, pos } of cells) {
+      const from = pos + 1
+      const to = pos + node.nodeSize - 1
+      if (to > from) {
+        tr.removeMark(from, to)
+      }
+      if (normalizeNoteColorValue(node.attrs.cellBg, 'bg') !== null) {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, cellBg: null })
+      }
+    }
+    tr.setStoredMarks([])
+    view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  if (selection.empty) {
+    tr.setStoredMarks([])
+    view.dispatch(tr)
+    focusViewWithoutScroll(view)
+    return true
+  }
+
+  tr.removeMark(selection.from, selection.to)
+  tr.setStoredMarks([])
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return true
+}
+
+// ==================== Table Productivity (Cell Summary, Row/Col Move, Column Sort) ====================
+
+const SINGLE_CELL_NUMBER_RE =
+  /^[+-]?\s*(?:[¥￥$€£]\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:%|元|万|人天|天|h|hr|hrs|小时|个|件|单|次|条|项|kg|g|ms|s))?$/i
+
+const ADDITIVE_CELL_EXPR_RE =
+  /^\s*(?:[+-]\s*)?(?:[¥￥$€£]\s*)?\d[\d,]*(?:\.\d+)?(?:\s*(?:\+\s*|\s-\s)\s*(?:[¥￥$€£]\s*)?\d[\d,]*(?:\.\d+)?)+(?:\s*(?:元|人天|天|h|小时|个|件|单))?\s*$/i
+
+const SUMMARY_ROW_HEAD_RE = /^(?:总计|合计|总合|汇总|total|sum)$/i
+const TABLE_CELL_COLLATOR = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+
+/**
+ * Parses a table cell's display text into a numeric value when the cell represents a number
+ * or an explicit additive expression (e.g. `3,700`, `¥ 29,250`, `122 人天`, `900 + 2,400 + 2,400`),
+ * while safely rejecting ISO dates (`2026-12-07`), IDs (`702-8353114`), placeholders (`—`), and prose.
+ */
+export function parseTableCellNumericValue(raw: string): number | null {
+  const trimmed = raw.replace(/\u00a0/g, ' ').trim()
+  if (!trimmed || trimmed === '-' || trimmed === '—' || trimmed === '--') return null
+
+  if (SINGLE_CELL_NUMBER_RE.test(trimmed)) {
+    const isWan = /万\s*$/.test(trimmed)
+    const numStr = trimmed
+      .replace(/[¥￥$€£,\s]/g, '')
+      .replace(/(?:%|元|万|人天|天|hrs?|小时|个|件|单|次|条|项|kg|g|ms|s)$/i, '')
+    const val = Number(numStr)
+    if (!Number.isFinite(val)) return null
+    return isWan ? val * 10_000 : val
+  }
+
+  if (ADDITIVE_CELL_EXPR_RE.test(trimmed)) {
+    // Reject hyphenated dates/codes where `-` has no surrounding whitespace
+    if (/\d-\d/.test(trimmed)) return null
+    const cleaned = trimmed
+      .replace(/[¥￥$€£,]/g, '')
+      .replace(/(?:元|人天|天|h|小时|个|件|单)\s*$/i, '')
+      .trim()
+    const tokens = cleaned.match(/[+-]?\s*\d+(?:\.\d+)?/g)
+    if (!tokens || tokens.length < 2) return null
+    let sum = 0
+    for (const tok of tokens) {
+      const n = Number(tok.replace(/\s+/g, ''))
+      if (!Number.isFinite(n)) return null
+      sum += n
+    }
+    return Number(sum.toFixed(6))
+  }
+
+  return null
+}
+
+function formatTableStatNumber(val: number): string {
+  const rounded = Math.round(val * 100) / 100
+  return rounded.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2
+  })
+}
+
+export interface TableSelectionSummary {
+  cellCount: number
+  numericCount: number
+  sum: number
+  avg: number
+  formattedSum: string
+  formattedAvg: string
+}
+
+/**
+ * Computes live sum / average / count when 2 or more table cells are selected via CellSelection.
+ * Returns null for single-cell editing or selections with zero numeric cells so text tables stay uncluttered.
+ */
+export function computeSelectedTableCellsSummary(
+  state: EditorState
+): TableSelectionSummary | null {
+  if (!isTableCellSelection(state.selection)) return null
+  const cells = collectSelectedTableCells(state)
+  if (cells.length < 2) return null
+  let sum = 0
+  let numericCount = 0
+  for (const { node } of cells) {
+    const num = parseTableCellNumericValue(node.textContent)
+    if (num !== null) {
+      sum += num
+      numericCount++
+    }
+  }
+  if (numericCount === 0) return null
+  const cleanSum = Number(sum.toFixed(6))
+  const avg = Number((cleanSum / numericCount).toFixed(6))
+  return {
+    cellCount: cells.length,
+    numericCount,
+    sum: cleanSum,
+    avg,
+    formattedSum: formatTableStatNumber(cleanSum),
+    formattedAvg: formatTableStatNumber(avg)
+  }
+}
+
+function isUniformRectangularTable(tableNode: PMNode): boolean {
+  if (tableNode.childCount < 1) return false
+  const cols = tableNode.child(0).childCount
+  if (cols < 1) return false
+  for (let r = 0; r < tableNode.childCount; r++) {
+    const row = tableNode.child(r)
+    if (row.childCount !== cols) return false
+    for (let c = 0; c < cols; c++) {
+      const cell = row.child(c)
+      if ((Number(cell.attrs.colspan) || 1) !== 1 || (Number(cell.attrs.rowspan) || 1) !== 1) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function resolveActiveTableCoords(state: EditorState): {
+  tableNode: PMNode
+  tablePos: number
+  rowIdx: number
+  colIdx: number
+  relCellOffset: number
+} | null {
+  const { selection } = state
+  const $probe =
+    isTableCellSelection(selection) && '$anchorCell' in selection
+      ? ((selection as unknown as { $anchorCell: typeof selection.$from }).$anchorCell ??
+        selection.$from)
+      : selection.$from
+  let tableDepth = -1
+  for (let d = $probe.depth; d > 0; d--) {
+    if ($probe.node(d).type.name === 'table') {
+      tableDepth = d
+      break
+    }
+  }
+  if (tableDepth < 0 || $probe.depth < tableDepth + 1) return null
+  const tableNode = $probe.node(tableDepth)
+  const tablePos = $probe.before(tableDepth)
+  const rowIdx = $probe.index(tableDepth)
+  const colIdx = $probe.index(tableDepth + 1)
+  if (
+    rowIdx < 0 ||
+    rowIdx >= tableNode.childCount ||
+    colIdx < 0 ||
+    colIdx >= tableNode.child(rowIdx).childCount
+  ) {
+    return null
+  }
+  const cellNode = tableNode.child(rowIdx).child(colIdx)
+  let relCellOffset = Math.min(2, Math.max(1, cellNode.nodeSize - 1))
+  if (!isTableCellSelection(selection) && selection.$from.depth >= tableDepth + 2) {
+    const cellPos = selection.$from.before(tableDepth + 2)
+    relCellOffset = Math.max(1, Math.min(cellNode.nodeSize - 1, selection.from - cellPos))
+  }
+  return { tableNode, tablePos, rowIdx, colIdx, relCellOffset }
+}
+
+function computeTableCellStartPos(
+  tablePos: number,
+  tableNode: PMNode,
+  targetRow: number,
+  targetCol: number
+): number {
+  let pos = tablePos + 1
+  for (let r = 0; r < targetRow; r++) {
+    pos += tableNode.child(r).nodeSize
+  }
+  pos += 1
+  const rowNode = tableNode.child(targetRow)
+  for (let c = 0; c < targetCol; c++) {
+    pos += rowNode.child(c).nodeSize
+  }
+  return pos
+}
+
+/** Moves the active data row up or down (keeping GFM header row 0 fixed) in one undoable transaction. */
+export function moveTableRow(editor: Editor, dir: 'up' | 'down'): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const coords = resolveActiveTableCoords(editor.state)
+  if (!coords || !isUniformRectangularTable(coords.tableNode)) return false
+  const { tableNode, tablePos, rowIdx, colIdx, relCellOffset } = coords
+  if (rowIdx < 1) return false
+  const targetRow = dir === 'up' ? rowIdx - 1 : rowIdx + 1
+  if (targetRow < 1 || targetRow >= tableNode.childCount) return false
+
+  const rows: PMNode[] = []
+  for (let r = 0; r < tableNode.childCount; r++) rows.push(tableNode.child(r))
+  const tmp = rows[rowIdx]
+  rows[rowIdx] = rows[targetRow]
+  rows[targetRow] = tmp
+
+  const nextTable = tableNode.type.create(tableNode.attrs, rows, tableNode.marks)
+  const tr = editor.state.tr.replaceWith(tablePos, tablePos + tableNode.nodeSize, nextTable)
+  const nextCellStart = computeTableCellStartPos(tablePos, nextTable, targetRow, colIdx)
+  const nextCell = nextTable.child(targetRow).child(colIdx)
+  const caretPos = Math.min(
+    tr.doc.content.size,
+    nextCellStart + Math.max(1, Math.min(nextCell.nodeSize - 1, relCellOffset))
+  )
+  tr.setSelection(Selection.near(tr.doc.resolve(caretPos), 1))
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return true
+}
+
+/** Moves the active table column left or right across header & all body rows in one undoable transaction. */
+export function moveTableColumn(editor: Editor, dir: 'left' | 'right'): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const coords = resolveActiveTableCoords(editor.state)
+  if (!coords || !isUniformRectangularTable(coords.tableNode)) return false
+  const { tableNode, tablePos, rowIdx, colIdx, relCellOffset } = coords
+  const colCount = tableNode.child(0).childCount
+  const targetCol = dir === 'left' ? colIdx - 1 : colIdx + 1
+  if (targetCol < 0 || targetCol >= colCount) return false
+
+  const rows: PMNode[] = []
+  for (let r = 0; r < tableNode.childCount; r++) {
+    const row = tableNode.child(r)
+    const cells: PMNode[] = []
+    for (let c = 0; c < colCount; c++) cells.push(row.child(c))
+    const tmp = cells[colIdx]
+    cells[colIdx] = cells[targetCol]
+    cells[targetCol] = tmp
+    rows.push(row.type.create(row.attrs, cells, row.marks))
+  }
+
+  const nextTable = tableNode.type.create(tableNode.attrs, rows, tableNode.marks)
+  const tr = editor.state.tr.replaceWith(tablePos, tablePos + tableNode.nodeSize, nextTable)
+  const nextCellStart = computeTableCellStartPos(tablePos, nextTable, rowIdx, targetCol)
+  const nextCell = nextTable.child(rowIdx).child(targetCol)
+  const caretPos = Math.min(
+    tr.doc.content.size,
+    nextCellStart + Math.max(1, Math.min(nextCell.nodeSize - 1, relCellOffset))
+  )
+  tr.setSelection(Selection.near(tr.doc.resolve(caretPos), 1))
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return true
+}
+
+function isEmptyTableSortCell(text: string): boolean {
+  return !text || text === '-' || text === '—' || text === '--'
+}
+
+function compareTableSortTexts(a: string, b: string, dir: 1 | -1): number {
+  const aEmpty = isEmptyTableSortCell(a)
+  const bEmpty = isEmptyTableSortCell(b)
+  if (aEmpty && bEmpty) return 0
+  // Keep empty / placeholder cells pinned at the bottom regardless of asc/desc
+  if (aEmpty) return 1
+  if (bEmpty) return -1
+
+  const aNum = parseTableCellNumericValue(a)
+  const bNum = parseTableCellNumericValue(b)
+  if (aNum !== null && bNum !== null) {
+    return (aNum - bNum) * dir
+  }
+  return TABLE_CELL_COLLATOR.compare(a, b) * dir
+}
+
+/**
+ * Sorts data rows by the active column (numeric-aware + `zh-CN` natural order), automatically
+ * toggling ascending ↔ descending when already sorted ascending, and keeping trailing `总计/合计`
+ * summary rows pinned at the bottom.
+ */
+export function sortTableByActiveColumn(editor: Editor): 'asc' | 'desc' | false {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const coords = resolveActiveTableCoords(editor.state)
+  if (!coords || !isUniformRectangularTable(coords.tableNode)) return false
+  const { tableNode, tablePos, rowIdx, colIdx, relCellOffset } = coords
+  if (tableNode.childCount < 3) return false
+
+  const headerRow = tableNode.child(0)
+  const lastIdx = tableNode.childCount - 1
+  const lastRowFirstText = tableNode.child(lastIdx).child(0).textContent.trim()
+  const pinSummaryTail = tableNode.childCount >= 4 && SUMMARY_ROW_HEAD_RE.test(lastRowFirstText)
+  const sortableEnd = pinSummaryTail ? lastIdx - 1 : lastIdx
+  if (sortableEnd < 2) return false
+
+  const items: Array<{ row: PMNode; origRowIdx: number; text: string }> = []
+  for (let r = 1; r <= sortableEnd; r++) {
+    const row = tableNode.child(r)
+    items.push({ row, origRowIdx: r, text: row.child(colIdx).textContent.trim() })
+  }
+
+  const ascSorted = [...items].sort((x, y) => compareTableSortTexts(x.text, y.text, 1))
+  const alreadyAsc = ascSorted.every((item, i) => item.origRowIdx === items[i].origRowIdx)
+  const chosenDir: 'asc' | 'desc' = alreadyAsc ? 'desc' : 'asc'
+  const finalItems =
+    chosenDir === 'asc'
+      ? ascSorted
+      : [...items].sort((x, y) => compareTableSortTexts(x.text, y.text, -1))
+
+  const rows: PMNode[] = [headerRow, ...finalItems.map((it) => it.row)]
+  if (pinSummaryTail) {
+    rows.push(tableNode.child(lastIdx))
+  }
+
+  let nextActiveRow = rowIdx
+  if (rowIdx >= 1 && rowIdx <= sortableEnd) {
+    const movedIdx = finalItems.findIndex((it) => it.origRowIdx === rowIdx)
+    if (movedIdx >= 0) nextActiveRow = movedIdx + 1
+  }
+
+  const nextTable = tableNode.type.create(tableNode.attrs, rows, tableNode.marks)
+  const tr = editor.state.tr.replaceWith(tablePos, tablePos + tableNode.nodeSize, nextTable)
+  const nextCellStart = computeTableCellStartPos(tablePos, nextTable, nextActiveRow, colIdx)
+  const nextCell = nextTable.child(nextActiveRow).child(colIdx)
+  const caretPos = Math.min(
+    tr.doc.content.size,
+    nextCellStart + Math.max(1, Math.min(nextCell.nodeSize - 1, relCellOffset))
+  )
+  tr.setSelection(Selection.near(tr.doc.resolve(caretPos), 1))
+  view.dispatch(tr)
+  focusViewWithoutScroll(view)
+  return chosenDir
+}
+
 // ==================== Scoped Partial-Selection Block Formatting ====================
 
 const SPLITTABLE_TEXTBLOCKS = new Set(['paragraph', 'heading'])
@@ -1147,6 +1518,7 @@ export const UnifiedBlockKeymapExtension = Extension.create({
         return false
       },
       'Mod-Enter': () => handleContainerModEnter(this.editor),
+      'Mod-Shift-\\': () => clearInlineFormatting(this.editor),
       'Mod-Shift-ArrowUp': () => moveCurrentBlock(this.editor, 'up'),
       'Mod-Shift-ArrowDown': () => moveCurrentBlock(this.editor, 'down'),
       'Alt-ArrowUp': () => moveCurrentBlock(this.editor, 'up'),

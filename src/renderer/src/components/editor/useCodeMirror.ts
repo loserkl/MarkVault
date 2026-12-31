@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Compartment, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
+import { stripInlineFormattingFromMarkdown } from '@shared/noteColors'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { isMarkdownFenceLanguage } from '@shared/markdownFence'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
@@ -466,6 +467,21 @@ export function useCodeMirror(params: {
       { key: 'Mod-Shift-c', run: (v) => insertCodeBlockAtCursor(v, 'ts') },
       { key: 'Mod-Shift-h', run: (v) => wrapSelection(v, '==', '==', '高亮内容') },
       { key: 'Mod-Shift-x', run: (v) => wrapSelection(v, '~~', '~~', '删除线') },
+      {
+        key: 'Mod-Shift-\\',
+        run: (v) => {
+          const { from, to } = v.state.selection.main
+          if (from === to) return false
+          const selected = v.state.sliceDoc(from, to)
+          const next = stripInlineFormattingFromMarkdown(selected)
+          if (next === selected) return true
+          v.dispatch({
+            changes: { from, to, insert: next },
+            selection: { anchor: from, head: from + next.length }
+          })
+          return true
+        }
+      },
       {
         key: 'Mod-l',
         run: (v) => {

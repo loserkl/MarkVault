@@ -59,6 +59,11 @@ import {
   BookmarkPlus,
   RefreshCw,
   ArrowDownRight,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpDown,
   Sparkles,
   Scale,
   BookMarked,
@@ -131,6 +136,8 @@ import {
   applyScopedBlockFormat,
   applyTextBackground,
   applyTextColor,
+  clearInlineFormatting,
+  computeSelectedTableCellsSummary,
   focusEditorWithoutScroll,
   focusOrAppendTrailingParagraph,
   focusViewWithoutScroll,
@@ -141,9 +148,14 @@ import {
   handleContainerModEnter,
   insertContainerCard,
   isTableCellSelection,
+  moveTableColumn,
+  moveTableRow,
   setAllTableCellsAlignment,
-  setTableColumnAlignment
+  setTableColumnAlignment,
+  sortTableByActiveColumn,
+  type TableSelectionSummary
 } from './blockKeymap'
+import { copyTextToClipboard } from '../../utils/clipboardWrite'
 import { normalizeNoteColorValue } from '@shared/noteColors'
 import { TextColorPopover } from './TextColorPopover'
 import type { TocHeading } from '../../utils/markdownLight'
@@ -208,7 +220,7 @@ registerMemoryCache({
   }
 })
 
-const TABLE_TOOLBAR_MAX_WIDTH = 620
+const TABLE_TOOLBAR_MAX_WIDTH = 760
 const TABLE_ALIGNMENTS = [
   { value: 'left', label: '当前列左对齐', Icon: AlignLeft },
   { value: 'center', label: '当前列居中对齐', Icon: AlignCenter },
@@ -297,6 +309,7 @@ export interface RichEditorHandle {
   setTextBg: (bg: string | null) => void
   toggleStrike: () => void
   toggleCode: () => void
+  clearFormatting: () => void
   toggleBlockquote: () => void
   toggleBulletList: () => void
   toggleOrderedList: () => void
@@ -905,6 +918,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const [tableAlign, setTableAlign] = useState<'left' | 'center' | 'right' | null>(null)
     const tableAlignRef = useRef(tableAlign)
     tableAlignRef.current = tableAlign
+    const [tableSummary, setTableSummary] = useState<TableSelectionSummary | null>(null)
+    const tableSummaryRef = useRef<TableSelectionSummary | null>(null)
+    tableSummaryRef.current = tableSummary
 
     const [linkPopover, setLinkPopover] = useState<{
       x: number
@@ -1774,6 +1790,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         activeTableElRef.current = null
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
         if (tableAlignRef.current !== null) setTableAlign(null)
+        if (tableSummaryRef.current !== null) setTableSummary(null)
       } else {
         const domAt = view.domAtPos(from)
         const el = domAt.node.nodeType === 1 ? (domAt.node as HTMLElement) : domAt.node.parentElement
@@ -1789,6 +1806,18 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const nextAlign = getActiveTableColumnAlignment(editor)
         if (tableAlignRef.current !== nextAlign) {
           setTableAlign(nextAlign)
+        }
+        const nextSummary = hasCellSelection ? computeSelectedTableCellsSummary(state) : null
+        const prevSummary = tableSummaryRef.current
+        if (
+          (prevSummary === null) !== (nextSummary === null) ||
+          (prevSummary &&
+            nextSummary &&
+            (prevSummary.cellCount !== nextSummary.cellCount ||
+              prevSummary.numericCount !== nextSummary.numericCount ||
+              prevSummary.sum !== nextSummary.sum))
+        ) {
+          setTableSummary(nextSummary)
         }
       }
 
@@ -3537,6 +3566,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           setTextBg: (bg) => { if (editor) applyTextBackground(editor, bg) },
           toggleStrike: () => focusChain()?.toggleStrike().run(),
           toggleCode: () => focusChain()?.toggleCode().run(),
+          clearFormatting: () => { if (editor) clearInlineFormatting(editor) },
           toggleBlockquote: () => applyScopedBlockFormat(editor, 'blockquote'),
           toggleBulletList: () => applyScopedBlockFormat(editor, 'bulletList'),
           toggleOrderedList: () => applyScopedBlockFormat(editor, 'orderedList'),
@@ -4299,6 +4329,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             onSetTextColor={(color) => { if (editor) applyTextColor(editor, color) }}
             onSetTextBg={(bg) => { if (editor) applyTextBackground(editor, bg) }}
             onToggleCode={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleCode().run() }}
+            onClearFormatting={() => { if (editor) clearInlineFormatting(editor) }}
             onOpenLink={openLinkEditor}
             onSaveSnippet={
               onSaveSelectionAsSnippet && !note.isDeleted && !note.isLocked
@@ -4383,6 +4414,69 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <Button variant="plain" size="xs" title="在右侧插入一列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnAfter().run() }}>右列</Button>
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
+                  <IconButton
+                    size="xs"
+                    label="当前行上移"
+                    onClick={() => {
+                      if (!moveTableRow(editor, 'up')) {
+                        onToastRef.current?.('当前行已在顶部或不支持移动（表头行固定在首行）', 'info')
+                      }
+                    }}
+                  >
+                    <ArrowUp strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="当前行下移"
+                    onClick={() => {
+                      if (!moveTableRow(editor, 'down')) {
+                        onToastRef.current?.('当前行已在底部或表头行不可下移', 'info')
+                      }
+                    }}
+                  >
+                    <ArrowDown strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="当前列左移"
+                    onClick={() => {
+                      if (!moveTableColumn(editor, 'left')) {
+                        onToastRef.current?.('当前列已在最左侧', 'info')
+                      }
+                    }}
+                  >
+                    <ArrowLeft strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="当前列右移"
+                    onClick={() => {
+                      if (!moveTableColumn(editor, 'right')) {
+                        onToastRef.current?.('当前列已在最右侧', 'info')
+                      }
+                    }}
+                  >
+                    <ArrowRight strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="按当前列排序（自动识别数字/中文，总计行固定在底部）"
+                    onClick={() => {
+                      const dir = sortTableByActiveColumn(editor)
+                      if (dir) {
+                        onToastRef.current?.(
+                          dir === 'asc' ? '已按当前列升序排列' : '已按当前列降序排列',
+                          'success'
+                        )
+                      } else {
+                        onToastRef.current?.('至少需要 2 行数据才可排序', 'info')
+                      }
+                    }}
+                  >
+                    <ArrowUpDown strokeWidth={1.75} />
+                  </IconButton>
+                </ToolbarGroup>
+                <ToolbarGroup className="border-l border-separator pl-1.5">
                   {TABLE_ALIGNMENTS.map(({ value, label, Icon }) => (
                     <IconButton key={value} size="xs" label={label} active={tableAlign === value} onClick={() => {
                       const next = tableAlign === value ? null : value
@@ -4416,6 +4510,29 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     <Plus strokeWidth={1.75} />
                   </IconButton>
                 </ToolbarGroup>
+                {tableSummary && (
+                  <ToolbarGroup className="border-l border-separator pl-1.5">
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      type="button"
+                      title={`已选 ${tableSummary.cellCount} 格（含 ${tableSummary.numericCount} 项数值）\n合计：${tableSummary.formattedSum} · 均值：${tableSummary.formattedAvg}\n点击复制合计`}
+                      onClick={() => {
+                        void copyTextToClipboard(tableSummary.formattedSum).then((ok) => {
+                          if (ok) {
+                            onToastRef.current?.(
+                              `已复制合计：${tableSummary.formattedSum}（均值 ${tableSummary.formattedAvg} · ${tableSummary.numericCount} 项）`,
+                              'success'
+                            )
+                          }
+                        })
+                      }}
+                      className="font-mono text-accent tabular-nums"
+                    >
+                      <span>Σ {tableSummary.formattedSum}</span>
+                    </Button>
+                  </ToolbarGroup>
+                )}
               </div>,
               document.body
             )}

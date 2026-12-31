@@ -1846,6 +1846,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (isRichModeRef.current) richRef.current?.toggleCode()
         else splitRef.current?.wrap('`', '`', 'code')
       },
+      onClearFormatting: () => {
+        if (isRichModeRef.current) richRef.current?.clearFormatting()
+        else splitRef.current?.clearFormatting()
+      },
       onToggleBlockquote: () => {
         if (isRichModeRef.current) richRef.current?.toggleBlockquote()
         else splitRef.current?.linePrefix('> ')

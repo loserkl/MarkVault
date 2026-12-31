@@ -10,6 +10,7 @@ import {
   Link as LinkIcon,
   BookmarkPlus,
   Puzzle,
+  RemoveFormatting,
   Sparkles,
   X
 } from 'lucide-react'
@@ -42,6 +43,7 @@ interface SelectionBubbleProps {
   onSetTextColor?: (color: string | null) => void
   onSetTextBg?: (bg: string | null) => void
   onToggleCode?: () => void
+  onClearFormatting?: () => void
   onOpenLink?: () => void
   onSaveSnippet?: () => void
   onAiAction?: (action: SelectionAiAction) => void
@@ -94,6 +96,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   onSetTextColor,
   onSetTextBg,
   onToggleCode,
+  onClearFormatting,
   onOpenLink,
   onSaveSnippet,
   onAiAction,
@@ -310,6 +313,15 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           >
             <LinkIcon className="w-4 h-4" strokeWidth={1.75} />
           </BubbleBtn>
+          {onClearFormatting && (
+            <BubbleBtn
+              label="清除格式"
+              shortcutKeys={shortcut('clearFormat')}
+              onClick={onClearFormatting}
+            >
+              <RemoveFormatting className="w-4 h-4" strokeWidth={1.75} />
+            </BubbleBtn>
+          )}
           {onSaveSnippet && (
             <>
               <ToolbarGroup separated />

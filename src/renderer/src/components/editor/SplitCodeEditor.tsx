@@ -7,7 +7,7 @@ import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
-import { applyColorToMarkdownSnippet } from '@shared/noteColors'
+import { applyColorToMarkdownSnippet, stripInlineFormattingFromMarkdown } from '@shared/noteColors'
 import { findSectionAtOffset, type EditorCursorContextSnapshot } from '../../utils/aiContext'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 import type {
@@ -39,6 +39,7 @@ export interface SplitCodeEditorHandle {
   openFind: () => void
   wrap: (before: string, after?: string, placeholderText?: string) => void
   applyColor: (patch: { fg?: string | null; bg?: string | null }) => void
+  clearFormatting: () => void
   linePrefix: (prefix: string) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
@@ -326,6 +327,24 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
           })
           view.focus()
         },
+        clearFormatting: () => {
+          const view = viewRef.current
+          if (!view) return
+          const { from, to } = view.state.selection.main
+          if (from === to) {
+            view.focus()
+            return
+          }
+          const selected = view.state.sliceDoc(from, to)
+          const next = stripInlineFormattingFromMarkdown(selected)
+          if (next !== selected) {
+            view.dispatch({
+              changes: { from, to, insert: next },
+              selection: { anchor: from, head: from + next.length }
+            })
+          }
+          view.focus()
+        },
         linePrefix: (prefix) => cmLinePrefix(prefix),
         insertCodeBlock: (lang = 'ts') => {
           if (viewRef.current) insertCodeBlockAtCursor(viewRef.current, lang)
@@ -508,6 +527,21 @@ export const SplitCodeEditor = memo(forwardRef<SplitCodeEditorHandle, SplitCodeE
               changes: { from, to, insert: next },
               selection: { anchor: from, head: from + next.length }
             })
+            view.focus()
+          }}
+          onClearFormatting={() => {
+            const view = viewRef.current
+            if (!view) return
+            const { from, to } = view.state.selection.main
+            if (from === to) return
+            const selected = view.state.sliceDoc(from, to)
+            const next = stripInlineFormattingFromMarkdown(selected)
+            if (next !== selected) {
+              view.dispatch({
+                changes: { from, to, insert: next },
+                selection: { anchor: from, head: from + next.length }
+              })
+            }
             view.focus()
           }}
           onSaveSnippet={

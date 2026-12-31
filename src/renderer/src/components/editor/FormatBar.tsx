@@ -29,7 +29,8 @@ import {
   Link as LinkIcon,
   FileSymlink,
   Calendar,
-  RefreshCw
+  RefreshCw,
+  RemoveFormatting
 } from 'lucide-react'
 import { shortcut } from '../../data/shortcuts'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
@@ -49,6 +50,7 @@ interface FormatBarProps {
   onSetTextBg?: (bg: string | null) => void
   onToggleStrike: () => void
   onToggleCode: () => void
+  onClearFormatting?: () => void
   onToggleBlockquote: () => void
   onToggleBulletList: () => void
   onToggleOrderedList: () => void
@@ -81,6 +83,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   onSetTextBg,
   onToggleStrike,
   onToggleCode,
+  onClearFormatting,
   onToggleBlockquote,
   onToggleBulletList,
   onToggleOrderedList,
@@ -239,6 +242,16 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           <IconButton size="xs" label="行内代码" shortcut={shortcut('inlineCode')} active={active?.code} onClick={onToggleCode}>
             <Code className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
+          {onClearFormatting && (
+            <IconButton
+              size="xs"
+              label="清除格式"
+              shortcut={shortcut('clearFormat')}
+              onClick={onClearFormatting}
+            >
+              <RemoveFormatting className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          )}
 
           <ToolbarGroup separated />
 
