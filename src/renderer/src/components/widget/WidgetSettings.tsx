@@ -9,6 +9,7 @@ import type { WidgetNoteTaskScope } from '@shared/types'
 import type { WidgetController } from './useWidget'
 
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
+const DEFAULT_WIDGET_SHORTCUT = IS_MAC ? 'Alt+Shift+Space' : 'Control+Alt+Space'
 
 export function WidgetSettings({
   controller,
@@ -19,9 +20,9 @@ export function WidgetSettings({
 }) {
   const { state, prefs, updatePrefs, updateWidget, run, noteTaskScope, setNoteTaskScope, mutedTaskNoteIds, clearMutedTaskNotes, toast } = controller
   const [defaultTab, setDefaultTab] = usePref('widgetDefaultTab')
-  const [shortcut, setShortcut] = useState(state?.shortcut ?? 'Alt+Shift+Space')
+  const [shortcut, setShortcut] = useState(state?.shortcut ?? DEFAULT_WIDGET_SHORTCUT)
   const [recording, setRecording] = useState(false)
-  useEffect(() => setShortcut(state?.shortcut ?? 'Alt+Shift+Space'), [state?.shortcut])
+  useEffect(() => setShortcut(state?.shortcut ?? DEFAULT_WIDGET_SHORTCUT), [state?.shortcut])
   useEffect(() => {
     if (!recording) return
     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)

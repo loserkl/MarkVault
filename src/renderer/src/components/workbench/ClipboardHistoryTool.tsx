@@ -224,7 +224,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   })
   const [needsAccessibilityHint, setNeedsAccessibilityHint] = useState(false)
-  const [clipboardShortcut, setClipboardShortcut] = useState<string>(IS_MAC ? 'Alt+Shift+C' : 'Alt+Shift+C')
+  const [clipboardShortcut, setClipboardShortcut] = useState<string>(
+    IS_MAC ? 'Alt+Shift+C' : 'Control+Alt+C'
+  )
 
   const [query, setQuery] = useState('')
   const [filterMode, setFilterMode] = useState<FilterMode>('all')

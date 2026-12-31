@@ -57,7 +57,7 @@ interface PersistedScreenshotConfig {
 }
 
 const DEFAULT_CONFIG: PersistedScreenshotConfig = {
-  capturePinShortcut: 'Alt+Shift+A',
+  capturePinShortcut: process.platform === 'win32' ? 'Control+Alt+A' : 'Alt+Shift+A',
   hideMainWindow: true,
   keepInTrayOnClose: true
 }

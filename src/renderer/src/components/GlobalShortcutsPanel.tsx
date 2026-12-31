@@ -36,12 +36,13 @@ const PREFIX_OPTIONS: Array<{
   macLabel: string
   winLabel: string
   hint: string
+  winHint?: string
   macOnly?: boolean
 }> = [
-  { prefix: 'Control+Alt', macLabel: '⌃⌥', winLabel: 'Ctrl+Alt', hint: '推荐零冲突' },
+  { prefix: 'Control+Alt', macLabel: '⌃⌥', winLabel: 'Ctrl+Alt', hint: '推荐零冲突', winHint: '默认推荐' },
   { prefix: 'Command+Control', macLabel: '⌃⌘', winLabel: 'Ctrl+Win', hint: 'macOS 高优先级', macOnly: true },
   { prefix: 'Control+Shift', macLabel: '⌃⇧', winLabel: 'Ctrl+Shift', hint: '单手组合' },
-  { prefix: 'Alt+Shift', macLabel: '⌥⇧', winLabel: 'Alt+Shift', hint: '默认组合' },
+  { prefix: 'Alt+Shift', macLabel: '⌥⇧', winLabel: 'Alt+Shift', hint: '默认组合', winHint: '经典组合' },
   { prefix: 'Command+Shift', macLabel: '⌘⇧', winLabel: 'Ctrl+Shift', hint: '同菜单键(抢前台)', macOnly: true }
 ]
 
@@ -156,13 +157,16 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       event.stopPropagation()
       commitAccel(accel)
     }
+    const onBlur = () => setRecordingId(null)
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('mousedown', onMouseCapture, true)
     window.addEventListener('auxclick', onMouseCapture, true)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('mousedown', onMouseCapture, true)
       window.removeEventListener('auxclick', onMouseCapture, true)
+      window.removeEventListener('blur', onBlur)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [recordingId, state.platform, onStateChange, onToast])
@@ -198,13 +202,16 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       event.stopPropagation()
       setDiagText(`已收到鼠标按键：${formatShortcut(accel, isMacEnv)} (${accel})`)
     }
+    const onBlur = () => setDiagActive(false)
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('mousedown', onMouseDiag, true)
     window.addEventListener('auxclick', onMouseDiag, true)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('mousedown', onMouseDiag, true)
       window.removeEventListener('auxclick', onMouseDiag, true)
+      window.removeEventListener('blur', onBlur)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [diagActive, state.platform])
@@ -517,8 +524,9 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
               {visiblePrefixes.map((opt) => {
                 const active = activeSharedPrefix === opt.prefix
                 const shortLabel = isMac ? opt.macLabel : opt.winLabel
+                const hintLabel = isMac ? opt.hint : (opt.winHint ?? opt.hint)
                 return (
-                  <Tooltip key={opt.prefix} label={`${shortLabel} · ${opt.hint}`}>
+                  <Tooltip key={opt.prefix} label={`${shortLabel} · ${hintLabel}`}>
                     <button
                       type="button"
                       data-composite-row

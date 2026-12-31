@@ -2,6 +2,9 @@
 export const SHORTCUT_GROUPS = ['工作区', '编辑器', '列表', '标签页', '插件', '小工具'] as const
 type ShortcutGroup = typeof SHORTCUT_GROUPS[number]
 
+const IS_WIN_RENDERER =
+  typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent || '')
+
 export const SHORTCUTS = [
   { id: 'home', label: '首页', keys: 'Mod+0', group: '工作区' },
   { id: 'search', label: '命令面板', keys: 'Mod+K', group: '工作区' },
@@ -12,8 +15,18 @@ export const SHORTCUTS = [
   { id: 'sync', label: '立即同步', keys: 'Mod+Shift+S', group: '工作区' },
   { id: 'reminders', label: '日程提醒', keys: 'Mod+Alt+D', group: '工作区' },
   { id: 'templates', label: '模板库', keys: 'Mod+Alt+T', group: '工作区' },
-  { id: 'widget', label: '桌面小工具', keys: 'Alt+Shift+Space', group: '工作区' },
-  { id: 'screenshotPin', label: '区域截图（标注 / 贴屏）', keys: 'Alt+Shift+A', group: '工作区' },
+  {
+    id: 'widget',
+    label: '桌面小工具',
+    keys: IS_WIN_RENDERER ? 'Control+Alt+Space' : 'Alt+Shift+Space',
+    group: '工作区'
+  },
+  {
+    id: 'screenshotPin',
+    label: '区域截图（标注 / 贴屏）',
+    keys: IS_WIN_RENDERER ? 'Control+Alt+A' : 'Alt+Shift+A',
+    group: '工作区'
+  },
   { id: 'plugins', label: '插件中心', keys: 'Mod+Shift+P', group: '工作区' },
   { id: 'shortcuts', label: '快捷键速查', keys: 'Mod+/', group: '工作区' },
   { id: 'ai', label: 'AI 行内写作 / 助手', keys: 'Mod+J', group: '编辑器' },

@@ -168,6 +168,24 @@ const VALID_PREFIXES = new Set<GlobalShortcutPrefix>([
 ])
 
 /**
+ * Fresh Windows installs default to Control+Alt to avoid Win32 Alt+Shift IME switching
+ * and WeChat/Snipaste/QQ collisions; macOS keeps Alt+Shift (backed by CGEventTap).
+ */
+export function defaultGlobalShortcutPrefix(
+  platform: NodeJS.Platform = process.platform
+): GlobalShortcutPrefix {
+  return platform === 'win32' ? 'Control+Alt' : 'Alt+Shift'
+}
+
+export function defaultAcceleratorForDefinition(
+  def: Pick<GlobalShortcutDefinition, 'defaultKey' | 'defaultAccelerator'>,
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (!def.defaultKey) return def.defaultAccelerator
+  return `${defaultGlobalShortcutPrefix(platform)}+${def.defaultKey}`
+}
+
+/**
  * Validates and normalizes an Electron globalShortcut accelerator string.
  * Throws a user-friendly Chinese Error if invalid.
  */
@@ -293,6 +311,12 @@ export class GlobalShortcutManager {
     this.loadFromDisk(deps.initialOverrides)
   }
 
+  private defaultAcceleratorFor(def: GlobalShortcutDefinition): string {
+    return DEFINITION_MAP.has(def.id)
+      ? defaultAcceleratorForDefinition(def, this.platform)
+      : def.defaultAccelerator
+  }
+
   private loadFromDisk(initialOverrides?: Partial<Record<GlobalShortcutId, string>>): void {
     let parsed: PersistedShortcutsFile | null = null
     try {
@@ -310,20 +334,21 @@ export class GlobalShortcutManager {
     // 以当前定义为准，升级后忽略配置文件里已移除的快捷键。
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
       const saved = parsed?.items?.[def.id]
-      let accelerator = def.defaultAccelerator
+      const fallbackAccel = this.defaultAcceleratorFor(def)
+      let accelerator = fallbackAccel
       let enabled = true
       if (saved && typeof saved.accelerator === 'string') {
         try {
           accelerator = normalizeGlobalAccelerator(saved.accelerator)
         } catch {
-          accelerator = def.defaultAccelerator
+          accelerator = fallbackAccel
         }
         enabled = typeof saved.enabled === 'boolean' ? saved.enabled : true
       } else if (initialOverrides?.[def.id]) {
         try {
           accelerator = normalizeGlobalAccelerator(initialOverrides[def.id]!)
         } catch {
-          accelerator = def.defaultAccelerator
+          accelerator = fallbackAccel
         }
       }
       this.items.set(def.id, { accelerator, enabled })
@@ -505,7 +530,7 @@ export class GlobalShortcutManager {
   }
 
   private isTapActive(): boolean {
-    if (!this.highPriorityEnabled || !this.deps.highPriorityTap) return false
+    if (this.platform !== 'darwin' || !this.highPriorityEnabled || !this.deps.highPriorityTap) return false
     const st = this.deps.highPriorityTap.getStatus()
     return st.available && st.trusted && st.active && !this.isPaused()
   }
@@ -742,6 +767,37 @@ export class GlobalShortcutManager {
     return this.pauseOwners.size > 0
   }
 
+  /** Returns true if any enabled global shortcut is bound to the given accelerator on this platform. */
+  hasActiveAccelerator(accelerator: string): boolean {
+    if (this.isPaused()) return false
+    let targetKey: string
+    try {
+      targetKey = acceleratorKeyForPlatform(normalizeGlobalAccelerator(accelerator), this.platform)
+    } catch {
+      return false
+    }
+    for (const def of this.configuredDefinitions()) {
+      const item = this.items.get(def.id)
+      if (!item?.enabled || !item.accelerator) continue
+      if (acceleratorKeyForPlatform(item.accelerator, this.platform) === targetKey) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /** Returns true when at least one enabled shortcut failed OS registration (excluding internal duplicates). */
+  hasFailedEnabledRegistrations(): boolean {
+    if (this.isPaused()) return false
+    for (const def of this.configuredDefinitions()) {
+      const item = this.items.get(def.id)
+      if (!item?.enabled || !item.accelerator) continue
+      const st = this.statusMap.get(def.id)
+      if (!st?.registered && !st?.conflictWith) return true
+    }
+    return false
+  }
+
   setHighPriorityEnabled(enabled: boolean): GlobalShortcutsState {
     this.highPriorityEnabled = Boolean(enabled)
     this.saveToDisk()
@@ -786,9 +842,10 @@ export class GlobalShortcutManager {
   }
 
   private createEntry(def: GlobalShortcutDefinition): GlobalShortcutEntry {
+    const defaultAccel = this.defaultAcceleratorFor(def)
     const item = this.items.get(def.id) ?? {
-      accelerator: def.defaultAccelerator,
-      enabled: Boolean(def.defaultAccelerator)
+      accelerator: defaultAccel,
+      enabled: Boolean(defaultAccel)
     }
     const st = this.statusMap.get(def.id) ?? {
       registered: false,
@@ -800,7 +857,7 @@ export class GlobalShortcutManager {
       label: def.label,
       description: def.description,
       accelerator: item.accelerator,
-      defaultAccelerator: def.defaultAccelerator,
+      defaultAccelerator: defaultAccel,
       enabled: item.enabled,
       registered: st.registered,
       conflictWith: st.conflictWith,
@@ -885,7 +942,7 @@ export class GlobalShortcutManager {
     }
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
       this.items.set(def.id, {
-        accelerator: def.defaultAccelerator,
+        accelerator: this.defaultAcceleratorFor(def),
         enabled: true
       })
     }

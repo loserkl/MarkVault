@@ -2,6 +2,7 @@ import { spawn, type ChildProcessByStdio } from 'child_process'
 import type { Readable, Writable } from 'stream'
 import fs from 'fs'
 import path from 'path'
+import embeddedWinMouseHookScript from '../../../native/windows/markvault-mouse-hook.ps1?raw'
 import type { GlobalShortcutId } from '../../shared/types'
 import type { MacEventTapBinding, MacEventTapStatus } from './macEventTapBridge'
 
@@ -40,21 +41,59 @@ export class WinMouseHookBridge {
   private stopped = false
   private crashLoopHalted = false
   private recentCrashTimestamps: number[] = []
+  private readonly platform: NodeJS.Platform
   private status: MacEventTapStatus
 
   constructor(
     private readonly deps: {
       scriptPath: string | null
+      /** Fallback userData bin dir used to materialize the embedded .ps1 on hot-updated older Windows installs. */
+      fallbackDir?: string
+      platform?: NodeJS.Platform
       onTriggered: (id: GlobalShortcutId) => void
       onStatusChanged: (status: MacEventTapStatus) => void
     }
   ) {
+    this.platform = deps.platform ?? process.platform
     this.status = {
-      available: Boolean(process.platform === 'win32' && deps.scriptPath && fs.existsSync(deps.scriptPath)),
+      available: this.platform === 'win32' && (this.hasDiskScript() || this.canMaterializeFallback()),
       trusted: true,
       active: false,
       paused: false,
       count: 0
+    }
+  }
+
+  private hasDiskScript(): boolean {
+    return Boolean(this.deps.scriptPath && fs.existsSync(this.deps.scriptPath))
+  }
+
+  private canMaterializeFallback(): boolean {
+    return Boolean(this.deps.fallbackDir && embeddedWinMouseHookScript.trim().length > 0)
+  }
+
+  /**
+   * Returns an executable path to markvault-mouse-hook.ps1.
+   * Prefers the packaged resources/bin copy; lazily materializes the hot-bundled script into
+   * userData/bin only when an older Windows base installer upgraded via hot update lacks it.
+   */
+  resolveExecutableScriptPath(): string | null {
+    if (this.hasDiskScript()) return this.deps.scriptPath!
+    if (!this.canMaterializeFallback()) return null
+    const dir = this.deps.fallbackDir!
+    const targetPath = path.join(dir, 'markvault-mouse-hook.ps1')
+    try {
+      if (fs.existsSync(targetPath)) {
+        const existing = fs.readFileSync(targetPath, 'utf8')
+        if (existing === embeddedWinMouseHookScript) return targetPath
+      }
+      fs.mkdirSync(dir, { recursive: true })
+      const tmpPath = `${targetPath}.${process.pid}.tmp`
+      fs.writeFileSync(tmpPath, embeddedWinMouseHookScript, 'utf8')
+      fs.renameSync(tmpPath, targetPath)
+      return targetPath
+    } catch {
+      return fs.existsSync(targetPath) ? targetPath : null
     }
   }
 
@@ -84,8 +123,9 @@ export class WinMouseHookBridge {
   }
 
   private ensureRunning(): boolean {
-    if (this.stopped || this.crashLoopHalted || process.platform !== 'win32') return false
-    if (!this.deps.scriptPath || !fs.existsSync(this.deps.scriptPath)) {
+    if (this.stopped || this.crashLoopHalted || this.platform !== 'win32') return false
+    const scriptPath = this.resolveExecutableScriptPath()
+    if (!scriptPath) {
       this.updateStatus({ available: false, active: false, count: 0 })
       return false
     }
@@ -101,7 +141,7 @@ export class WinMouseHookBridge {
       )
       const child = spawn(
         powershell,
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', this.deps.scriptPath],
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
         { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
       )
       this.proc = child
@@ -189,6 +229,14 @@ export class WinMouseHookBridge {
   }
 
   reclaim(): void {
+    // Manual reclaim resets any prior crash-loop halt (mirroring MacEventTapBridge) so user/wake
+    // recovery can retry cleanly after whitelisting AV/EDR or waking from sleep.
+    this.crashLoopHalted = false
+    this.recentCrashTimestamps = []
+    if (this.platform === 'win32' && (this.hasDiskScript() || this.canMaterializeFallback())) {
+      // Update availability directly without re-entrant onStatusChanged while syncRegistrations runs.
+      this.status = { ...this.status, available: true }
+    }
     if (this.lastMouseBindings.length > 0) this.configure(this.lastMouseBindings)
   }
 

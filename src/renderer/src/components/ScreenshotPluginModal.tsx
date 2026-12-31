@@ -945,13 +945,16 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
         .catch(() => undefined)
         .then(() => applyCaptureShortcut(accel))
     }
+    const onBlur = () => setRecordingShortcut(false)
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('mousedown', onMouseCapture, true)
     window.addEventListener('auxclick', onMouseCapture, true)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('mousedown', onMouseCapture, true)
       window.removeEventListener('auxclick', onMouseCapture, true)
+      window.removeEventListener('blur', onBlur)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [activeImage, applyCaptureShortcut, open, recordingShortcut, shortcutEditorOpen])

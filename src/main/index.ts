@@ -463,6 +463,42 @@ const shortcutRecordingCleanup = new Map<Electron.WebContents, () => void>()
 function endShortcutRecording(sender: Electron.WebContents): void {
   shortcutRecordingCleanup.get(sender)?.()
 }
+
+function clearAllShortcutRecordingLocks(): void {
+  for (const cleanup of Array.from(shortcutRecordingCleanup.values())) {
+    cleanup()
+  }
+}
+
+/**
+ * Reliably raises and focuses a window on Windows even when Win32 Foreground Lock
+ * (e.g. after async first-paint reveal or out-of-process mouse hook triggers) would
+ * otherwise leave the window buried behind the foreground app flashing in the taskbar.
+ * Never drops alwaysOnTop on pinned windows.
+ */
+function focusWindowReliablyWin32(
+  win: BrowserWindow,
+  shouldStayAlwaysOnTop: () => boolean
+): void {
+  if (process.platform !== 'win32' || win.isDestroyed()) return
+  if (win.isMinimized()) {
+    win.restore()
+  }
+  const alreadyTop = shouldStayAlwaysOnTop() || win.isAlwaysOnTop()
+  if (!alreadyTop) {
+    win.setAlwaysOnTop(true)
+  }
+  win.show()
+  win.moveTop()
+  win.focus()
+  if (!alreadyTop) {
+    setTimeout(() => {
+      if (!win.isDestroyed() && !shouldStayAlwaysOnTop()) {
+        win.setAlwaysOnTop(false)
+      }
+    }, 40).unref()
+  }
+}
 let memoryManager: MemoryManager | null = null
 let aiRuntime: AiRuntimeController | null = null
 let mcpBridgeService: McpBridgeService | null = null
@@ -544,6 +580,7 @@ let relaunchOnQuit = false
 let updateService: HotUpdateService | null = null
 let hotBootMarkedHealthy = false
 let startupUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null
+let startupShortcutRetryTimer: ReturnType<typeof setTimeout> | null = null
 let hotHealthFallbackTimer: ReturnType<typeof setTimeout> | null = null
 let networkAuditBroadcastTimer: ReturnType<typeof setTimeout> | null = null
 let pendingNetworkAuditSnapshot: NetworkAuditSnapshot | null = null
@@ -1671,18 +1708,22 @@ function showStandalonePluginWindowOnActiveSpace(
     entry.win.setAlwaysOnTop(true, 'floating')
   }
 
-  if (entry.win.isMinimized()) {
-    entry.win.restore()
-  }
   restoreWindowOpacityForReveal(entry.win)
-  // Show the target window BEFORE activating NSApp so macOS always has a visible keyable window
-  // on the current Space and never raises mainWindow or switches Spaces.
-  entry.win.show()
-  if (plan.stealAppFocus && process.platform === 'darwin') {
-    app.focus({ steal: true })
+  if (process.platform === 'win32') {
+    focusWindowReliablyWin32(entry.win, () => entry.pinned)
+  } else {
+    if (entry.win.isMinimized()) {
+      entry.win.restore()
+    }
+    // Show the target window BEFORE activating NSApp so macOS always has a visible keyable window
+    // on the current Space and never raises mainWindow or switches Spaces.
+    entry.win.show()
+    if (plan.stealAppFocus && process.platform === 'darwin') {
+      app.focus({ steal: true })
+    }
+    entry.win.moveTop()
+    entry.win.focus()
   }
-  entry.win.moveTop()
-  entry.win.focus()
   if (entry.pluginId === 'builtin.clipboard-history' && !entry.win.webContents.isDestroyed()) {
     entry.win.webContents.focus()
   }
@@ -3202,14 +3243,18 @@ function ensureMainWindow(
         }
         app.focus({ steal: true })
       }
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore()
-      }
-      mainWindow.show()
-      mainWindow.moveTop()
-      mainWindow.focus()
-      if (process.platform === 'darwin') {
-        app.focus({ steal: true })
+      if (process.platform === 'win32') {
+        focusWindowReliablyWin32(mainWindow, () => false)
+      } else {
+        if (mainWindow.isMinimized()) {
+          mainWindow.restore()
+        }
+        mainWindow.show()
+        mainWindow.moveTop()
+        mainWindow.focus()
+        if (process.platform === 'darwin') {
+          app.focus({ steal: true })
+        }
       }
     }
     restoreWorkspacePluginsOnMainReveal(plan.restoreSuspendedWorkspacePlugins, prevMainFocusedAt)
@@ -4282,7 +4327,9 @@ function buildTrayContextMenu(): Menu {
     {
       visible: pluginStore?.isPluginEnabled('builtin.screenshot-pin') ?? false,
       label: '立即区域截图（标注 / 复制 / 贴屏）',
-      accelerator: screenshotService?.getConfig().capturePinShortcut || 'Alt+Shift+A',
+      accelerator:
+        screenshotService?.getConfig().capturePinShortcut ||
+        (process.platform === 'win32' ? 'Control+Alt+A' : 'Alt+Shift+A'),
       click: () => void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
     },
     ...(pluginStore?.isPluginEnabled(wmId) ? [{
@@ -6426,16 +6473,20 @@ function revealWidgetWindowIfReady(): void {
     win.setAlwaysOnTop(true, 'floating')
   }
 
-  if (win.isMinimized()) {
-    win.restore()
-  }
   restoreWindowOpacityForReveal(win)
-  win.show()
-  if (plan.stealAppFocus && process.platform === 'darwin') {
-    app.focus({ steal: true })
+  if (process.platform === 'win32') {
+    focusWindowReliablyWin32(win, () => Boolean(configStore.getWidgetBounds().alwaysOnTop))
+  } else {
+    if (win.isMinimized()) {
+      win.restore()
+    }
+    win.show()
+    if (plan.stealAppFocus && process.platform === 'darwin') {
+      app.focus({ steal: true })
+    }
+    win.moveTop()
+    win.focus()
   }
-  win.moveTop()
-  win.focus()
 }
 
 function beginWidgetTransitionGuard(): void {
@@ -10147,6 +10198,7 @@ function registerIpcHandlers(): void {
     }
     const id = sender.id
     if (!shortcutRecordingCleanup.has(sender)) {
+      const ownerWin = BrowserWindow.fromWebContents(sender)
       const finish = () => endShortcutRecording(sender)
       const onNavigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
         if (event.isMainFrame && !event.isSameDocument) finish()
@@ -10155,11 +10207,21 @@ function registerIpcHandlers(): void {
         shortcutRecordingCleanup.delete(sender)
         sender.removeListener('destroyed', finish)
         sender.removeListener('did-start-navigation', onNavigation)
+        if (ownerWin && !ownerWin.isDestroyed()) {
+          ownerWin.removeListener('blur', finish)
+          ownerWin.removeListener('hide', finish)
+          ownerWin.removeListener('minimize', finish)
+        }
         if (!sender.isDestroyed()) sender.setIgnoreMenuShortcuts(false)
         if (!isQuitting) manager.setPaused(false, id)
       })
       sender.once('destroyed', finish)
       sender.on('did-start-navigation', onNavigation)
+      if (ownerWin && !ownerWin.isDestroyed()) {
+        ownerWin.on('blur', finish)
+        ownerWin.on('hide', finish)
+        ownerWin.on('minimize', finish)
+      }
       sender.setIgnoreMenuShortcuts(true)
     }
     return manager.setPaused(true, id)
@@ -12592,8 +12654,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           return { ok: true, pasted: false }
         }
         if (process.platform === 'darwin') {
-          // Fast zero-overhead native path: Swift helper suppresses its own Cmd+V inline (~8-20ms),
-          // avoiding expensive globalShortcutManager.setPaused(true/false) unregister/re-register & IPC storms!
+          // Native Swift helper suppresses Cmd+V inline (~8-20ms) without pausing shortcuts.
           if (macEventTapBridge) {
             const nativePasted = await macEventTapBridge.synthesizePaste(targetExternalPid, 80, true)
             if (nativePasted) {
@@ -12602,8 +12663,9 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
             }
           }
         }
-        // Fallback path (Windows or macOS helper unavailable): pause Electron shortcuts while simulating paste
-        globalShortcutManager?.setPaused(true)
+        // Pause shortcuts on fallback only if Cmd/Ctrl+V itself is bound.
+        const pause = Boolean(globalShortcutManager?.hasActiveAccelerator('CommandOrControl+V'))
+        if (pause) globalShortcutManager?.setPaused(true)
         try {
           if (process.platform === 'darwin' && targetExternalPid) {
             await activatePidMac(targetExternalPid)
@@ -12613,7 +12675,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
           return { ok: true, pasted }
         } finally {
           suppressClipboardReopenUntil = Date.now() + 140
-          globalShortcutManager?.setPaused(false)
+          if (pause) globalShortcutManager?.setPaused(false)
         }
       } finally {
         clipboardPasteInFlight = false
@@ -13647,7 +13709,10 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('shortcuts:set-high-priority', (_e, enabled: boolean) =>
     requireGlobalShortcuts().setHighPriorityEnabled(enabled)
   )
-  handle('shortcuts:reclaim-global', () => requireGlobalShortcuts().reclaimAll())
+  handle('shortcuts:reclaim-global', () => {
+    clearAllShortcutRecordingLocks()
+    return requireGlobalShortcuts().reclaimAll()
+  })
   handle('shortcuts:request-accessibility', async () => {
     if (process.platform === 'darwin') {
       try {
@@ -13878,6 +13943,7 @@ app.whenReady().then(async () => {
               resourcesPath: process.resourcesPath,
               appPath: app.getAppPath()
             }),
+            fallbackDir: path.join(app.getPath('userData'), 'bin'),
             onTriggered: (id) => globalShortcutManager?.handleTapTriggered(id),
             onStatusChanged: () => {
               globalShortcutManager?.handleTapStatusChanged()
@@ -14549,6 +14615,16 @@ app.whenReady().then(async () => {
 
   globalShortcutManager.refreshPluginBindings(pluginStore.listPlugins())
   restoreWindowShortcuts()
+  if (process.platform === 'win32' && globalShortcutManager.hasFailedEnabledRegistrations()) {
+    startupShortcutRetryTimer = setTimeout(() => {
+      startupShortcutRetryTimer = null
+      if (isQuitting || !globalShortcutManager) return
+      if (globalShortcutManager.hasFailedEnabledRegistrations()) {
+        globalShortcutManager.reclaimAll()
+      }
+    }, 1_500)
+    startupShortcutRetryTimer.unref()
+  }
   setTimeout(startStandalonePluginPrewarm, 1_600).unref()
   hotHealthFallbackTimer = setTimeout(() => {
     confirmHotBundleBootHealthy()
@@ -14822,6 +14898,10 @@ app.on('before-quit', (event) => {
       if (startupUpdateCheckTimer) {
         clearTimeout(startupUpdateCheckTimer)
         startupUpdateCheckTimer = null
+      }
+      if (startupShortcutRetryTimer) {
+        clearTimeout(startupShortcutRetryTimer)
+        startupShortcutRetryTimer = null
       }
       if (hotHealthFallbackTimer) {
         clearTimeout(hotHealthFallbackTimer)
