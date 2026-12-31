@@ -63,6 +63,34 @@ export function decideIndependentRevealAction(
     }
   }
 
+  // On macOS, orbMenuWindow is an ElectronNSPanel (`type: 'panel'`) carrying
+  // NSWindowStyleMaskNonactivatingPanel: `menuWin.show()` makes it key via
+  // `makeKeyAndOrderFront:` WITHOUT activating NSApp, raising mainWindow, or
+  // deactivating the user's current foreground app. Isolation is only needed
+  // when NSApp itself was explicitly hidden (e.g. Cmd+H) and must be unhidden.
+  if (ctx.domain === 'orb-menu') {
+    if (!ctx.appHidden) {
+      return {
+        captureExternalPid: false,
+        hideUnfocusedMainWindow: false,
+        tuckOtherUnpinnedPlugins: 'none',
+        parkBuriedUnpinnedWidget: false,
+        showHiddenApp: false,
+        needsSpacePlacement: false,
+        stealAppFocus: false
+      }
+    }
+    return {
+      captureExternalPid: false,
+      hideUnfocusedMainWindow: !ctx.mainWindowFocused,
+      tuckOtherUnpinnedPlugins: 'all',
+      parkBuriedUnpinnedWidget: true,
+      showHiddenApp: true,
+      needsSpacePlacement: false,
+      stealAppFocus: false
+    }
+  }
+
   const fromOutsideOrHidden =
     ctx.appHidden ||
     ctx.openedFromBackground ||
@@ -217,6 +245,12 @@ export function decideOrbMenuCloseAction(ctx: OrbMenuCloseContext): OrbMenuClose
       ...noop,
       refocusReturnWindow: true
     }
+  }
+  // macOS orbMenuWindow is a non-activating NSPanel: hiding it via `orderOut:` cleanly yields
+  // key routing back to the still-active foreground app without `blur()` (`orderOut`+`orderBack`),
+  // `app.hide()`, `mainWindow` hiding, or external PID reactivation churn.
+  if (ctx.platform === 'darwin') {
+    return noop
   }
   return {
     ...decideAuxWindowCloseAction(ctx),

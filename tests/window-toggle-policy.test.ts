@@ -402,7 +402,7 @@ describe('Aux/Plugin/Reminder close policy (never pop up another plugin)', () =>
 })
 
 describe('Window Isolation Coordinator (strict domain independence)', () => {
-  it('hides unfocused background mainWindow and tucks buried plugins/widget before revealing orb menu over external apps on macOS', () => {
+  it('keeps orb menu completely non-activating and leaves background mainWindow/plugins untouched on macOS unless NSApp is hidden', () => {
     expect(
       decideIndependentRevealAction({
         platform: 'darwin',
@@ -415,13 +415,35 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
         mainWindowFocused: false
       })
     ).toEqual({
-      captureExternalPid: true,
+      captureExternalPid: false,
+      hideUnfocusedMainWindow: false,
+      tuckOtherUnpinnedPlugins: 'none',
+      parkBuriedUnpinnedWidget: false,
+      showHiddenApp: false,
+      needsSpacePlacement: false,
+      stealAppFocus: false
+    })
+
+    // Only when NSApp itself was explicitly hidden (Cmd+H) does revealing orb-menu isolate before app.show()
+    expect(
+      decideIndependentRevealAction({
+        platform: 'darwin',
+        domain: 'orb-menu',
+        openedFromBackground: true,
+        appHidden: true,
+        externalAppForeground: true,
+        focusedWindowFullscreen: false,
+        mainWindowVisible: true,
+        mainWindowFocused: false
+      })
+    ).toEqual({
+      captureExternalPid: false,
       hideUnfocusedMainWindow: true,
       tuckOtherUnpinnedPlugins: 'all',
       parkBuriedUnpinnedWidget: true,
-      showHiddenApp: false,
-      needsSpacePlacement: true,
-      stealAppFocus: true
+      showHiddenApp: true,
+      needsSpacePlacement: false,
+      stealAppFocus: false
     })
   })
 
@@ -440,7 +462,7 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     ).toEqual({
       captureExternalPid: false,
       hideUnfocusedMainWindow: false,
-      tuckOtherUnpinnedPlugins: 'buried',
+      tuckOtherUnpinnedPlugins: 'none',
       parkBuriedUnpinnedWidget: false,
       showHiddenApp: false,
       needsSpacePlacement: false,
@@ -639,8 +661,8 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
     expect(viteCfgSrc).toMatch(/img-src[^;\n]*\bapp-bg:/)
   })
 
-  it('handles orb menu close across Esc, blur, return-to-window, and keepForeground transitions without app.hide() while orb is visible', () => {
-    // Opened from external app, dismissed via Esc/toggle while orbWindow stays visible -> blur + reactivate external PID (never app.hide())
+  it('handles orb menu close across Esc, blur, return-to-window, and keepForeground transitions with zero NSApp activation churn on macOS', () => {
+    // Opened from external app, dismissed via Esc/toggle on macOS non-activating NSPanel -> silent orderOut (no blur/hide/PID churn)
     expect(
       decideOrbMenuCloseAction({
         platform: 'darwin',
@@ -658,16 +680,16 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
         hasVisibleReturnWindow: false
       })
     ).toEqual({
-      tuckBuriedUnpinnedPlugins: true,
+      tuckBuriedUnpinnedPlugins: false,
       hideMainWindowFirst: false,
       hideAppBeforeWindowHide: false,
-      blurWindowBeforeHide: true,
-      reactivateExternalApp: true,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false,
       focusMainWindowFirst: false,
       refocusReturnWindow: false
     })
 
-    // Opened from external app, user clicked outside onto external app (blur) -> silent hide without reactivating
+    // Opened from external app, user clicked outside onto external app (blur) -> silent hide leaving background mainWindow untouched
     expect(
       decideOrbMenuCloseAction({
         platform: 'darwin',
@@ -685,8 +707,8 @@ describe('Window Isolation Coordinator (strict domain independence)', () => {
         hasVisibleReturnWindow: false
       })
     ).toEqual({
-      tuckBuriedUnpinnedPlugins: true,
-      hideMainWindowFirst: true,
+      tuckBuriedUnpinnedPlugins: false,
+      hideMainWindowFirst: false,
       hideAppBeforeWindowHide: false,
       blurWindowBeforeHide: false,
       reactivateExternalApp: false,

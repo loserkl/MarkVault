@@ -75,6 +75,7 @@ export interface FloatingOrbPrefs {
 
 export interface FloatingOrbStatus {
   open: boolean
+  menuOpen?: boolean
   alwaysOnTop: boolean
   autoDockEdge: boolean
   dockEdge: OrbDockEdge
@@ -347,7 +348,7 @@ export function placeOrbMenuBesideOrb(
   coreSize: number = ORB_DEFAULT_SIZE
 ): { x: number; y: number } {
   const safeCore = clampOrbSize(coreSize)
-  const gap = 8
+  const gap = 10
   const orbCenterX = orbBounds.x + orbBounds.width / 2
   const workCenterX = workArea.x + workArea.width / 2
   const preferLeft = orbCenterX >= workCenterX

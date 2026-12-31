@@ -134,6 +134,7 @@ export function OrbPluginMenuWindow() {
   const [columnCount, setColumnCount] = useState(6)
   const [resizing, setResizing] = useState(false)
   const [windowDragging, setWindowDragging] = useState(false)
+  const [suppressMotion, setSuppressMotion] = useState(true)
   const [appIcons, setAppIcons] = useState<Record<string, string>>({})
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [shortcutTarget, setShortcutTarget] = useState<OrbShortcutModalTarget | null>(null)
@@ -158,6 +159,7 @@ export function OrbPluginMenuWindow() {
   const ghostRef = useRef<HTMLDivElement | null>(null)
   const suppressClickRef = useRef(false)
   const suppressClickTimerRef = useRef<number | null>(null)
+  const releaseMotionRafRef = useRef<number | null>(null)
   const scrollOnActiveRef = useRef(false)
   const resizingRef = useRef(false)
   const windowDraggingRef = useRef(false)
@@ -186,18 +188,38 @@ export function OrbPluginMenuWindow() {
       })
   }, [])
 
-  const resetTransientView = useCallback(() => {
-    setView((prev) => (prev === 'grid' ? prev : 'grid'))
-    setQuery((prev) => (prev === '' ? prev : ''))
-    setActiveIndex((prev) => (prev === 0 ? prev : 0))
-    setKbNavActive((prev) => (prev ? false : prev))
-    setHoveredKey((prev) => (prev === null ? prev : null))
-    setContextMenu((prev) => (prev === null ? prev : null))
-    setShortcutTarget((prev) => (prev === null ? prev : null))
-    setRenameTarget((prev) => (prev === null ? prev : null))
-    if (listRef.current && listRef.current.scrollTop !== 0) listRef.current.scrollTop = 0
-    window.requestAnimationFrame(() => searchRef.current?.focus())
+  const lockMotionBriefly = useCallback(() => {
+    if (releaseMotionRafRef.current !== null) {
+      window.cancelAnimationFrame(releaseMotionRafRef.current)
+      releaseMotionRafRef.current = null
+    }
+    setSuppressMotion((prev) => (prev ? prev : true))
+    releaseMotionRafRef.current = window.requestAnimationFrame(() => {
+      releaseMotionRafRef.current = window.requestAnimationFrame(() => {
+        releaseMotionRafRef.current = null
+        setSuppressMotion(false)
+      })
+    })
   }, [])
+
+  const resetTransientView = useCallback(
+    (focusSearch = true) => {
+      lockMotionBriefly()
+      setView((prev) => (prev === 'grid' ? prev : 'grid'))
+      setQuery((prev) => (prev === '' ? prev : ''))
+      setActiveIndex((prev) => (prev === 0 ? prev : 0))
+      setKbNavActive((prev) => (prev ? false : prev))
+      setHoveredKey((prev) => (prev === null ? prev : null))
+      setContextMenu((prev) => (prev === null ? prev : null))
+      setShortcutTarget((prev) => (prev === null ? prev : null))
+      setRenameTarget((prev) => (prev === null ? prev : null))
+      if (listRef.current && listRef.current.scrollTop !== 0) listRef.current.scrollTop = 0
+      if (focusSearch) {
+        searchRef.current?.focus({ preventScroll: true })
+      }
+    },
+    [lockMotionBriefly]
+  )
 
   const applySnapshot = useCallback(
     (data: OrbMenuData, resetView: boolean) => {
@@ -262,27 +284,33 @@ export function OrbPluginMenuWindow() {
       applySnapshot(data, true)
     })
     const unsubReset = window.api.onOrbMenuReset(() => {
-      resetTransientView()
-    })
-    // Ack after the fresh snapshot/reset has been committed and painted (double rAF),
-    // so the main process reveals the panel without flashing the previous frame.
-    const unsubReveal = window.api.onOrbMenuReveal((token) => {
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          void window.api.orbMenuPainted(token).catch(() => undefined)
-        })
-      })
+      resetTransientView(true)
     })
     const onFocus = () => {
+      lockMotionBriefly()
       if (viewRef.current === 'grid' && !shortcutTargetRef.current && !renameTargetRef.current) {
-        searchRef.current?.focus()
+        searchRef.current?.focus({ preventScroll: true })
       }
     }
+    const onBlur = () => {
+      lockMotionBriefly()
+      setHoveredKey((prev) => (prev === null ? prev : null))
+      setContextMenu((prev) => (prev === null ? prev : null))
+    }
     window.addEventListener('focus', onFocus)
-    const raf = window.requestAnimationFrame(() => searchRef.current?.focus())
+    window.addEventListener('blur', onBlur)
+    const raf = window.requestAnimationFrame(() => {
+      searchRef.current?.focus({ preventScroll: true })
+      lockMotionBriefly()
+    })
     return () => {
       window.cancelAnimationFrame(raf)
+      if (releaseMotionRafRef.current !== null) {
+        window.cancelAnimationFrame(releaseMotionRafRef.current)
+        releaseMotionRafRef.current = null
+      }
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
       if (suppressClickTimerRef.current !== null) {
         window.clearTimeout(suppressClickTimerRef.current)
         suppressClickTimerRef.current = null
@@ -290,9 +318,8 @@ export function OrbPluginMenuWindow() {
       unsubStatus()
       unsubData()
       unsubReset()
-      unsubReveal()
     }
-  }, [applySnapshot, refreshData, resetTransientView])
+  }, [applySnapshot, lockMotionBriefly, refreshData, resetTransientView])
 
   // Lazily populate missing icons for added system apps without blocking popup reveal.
   useEffect(() => {
@@ -426,13 +453,24 @@ export function OrbPluginMenuWindow() {
     }
   }, [activeIndex])
 
-  const handleAction = useCallback((action: OrbMenuAction) => {
-    void window.api.orbMenuAction(action)
-  }, [])
+  const handleAction = useCallback(
+    (action: OrbMenuAction) => {
+      if (
+        action !== 'toggle-dock' &&
+        action !== 'toggle-pin' &&
+        action !== 'cycle-size' &&
+        action !== 'cycle-opacity'
+      ) {
+        resetTransientView(false)
+      }
+      void window.api.orbMenuAction(action)
+    },
+    [resetTransientView]
+  )
 
   const handleActivateItem = useCallback(
     (item: GridItem) => {
-      setContextMenu(null)
+      resetTransientView(false)
       if (item.kind === 'core') {
         handleAction(item.action)
       } else if (item.kind === 'plugin') {
@@ -441,12 +479,13 @@ export function OrbPluginMenuWindow() {
         void window.api.orbLaunchExternalApp(item.app.id)
       }
     },
-    [handleAction]
+    [handleAction, resetTransientView]
   )
 
   const handleClose = useCallback(() => {
+    resetTransientView(false)
     void window.api.closeOrbMenu()
-  }, [])
+  }, [resetTransientView])
 
   const snapshotTileRects = useCallback(() => {
     const gridEl = gridRef.current
@@ -862,7 +901,7 @@ export function OrbPluginMenuWindow() {
   }, [])
 
   const focusRunning = Boolean(status?.focusActive && !status?.focusPaused)
-  const isBusy = Boolean(dragUI || resizing || windowDragging)
+  const isBusy = Boolean(dragUI || resizing || windowDragging || suppressMotion)
   const totalCount = plugins.length + externalApps.length
   const countTooltip =
     externalApps.length > 0

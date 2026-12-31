@@ -401,8 +401,6 @@ let orbMenuWindow: BrowserWindow | null = null
 let orbMenuReady = false
 let orbMenuPendingShow = false
 let orbMenuPendingShowTimer: ReturnType<typeof setTimeout> | null = null
-let orbMenuRevealToken = 0
-let orbMenuRevealTimer: ReturnType<typeof setTimeout> | null = null
 let lastOrbMenuDataKey = ''
 let orbMenuPrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let orbMenuResizing = false
@@ -420,6 +418,7 @@ let orbMenuResizeState: {
 } | null = null
 let orbMenuOpenedAt = 0
 let orbMenuClosedByBlurAt = 0
+let orbMenuClosedByBlurOnOrbAt = 0
 let orbMenuDismissedByOrbFocus = false
 let orbMenuDismissedByOrbAt = 0
 let orbMenuOpenedFromBackground = false
@@ -429,7 +428,6 @@ let lastNonOrbFocusedWindow: BrowserWindow | null = null
 let lastNonOrbBlurAt = 0
 let orbFocusPredecessor: BrowserWindow | null = null
 let orbFocusPredecessorAt = 0
-let orbMenuPidCapturedAt = 0
 let orbMenuHandoffAt = 0
 let orbMenuHandoffHadForegroundMarkVaultWindow = false
 let orbMenuTransitioning = false
@@ -656,7 +654,6 @@ let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
 let mainWindowHiddenByIsolation = false
 let mainWindowHiddenByIsolationTimer: ReturnType<typeof setTimeout> | null = null
 let mainWindowBuriedBehindExternalApp = false
-let mainWindowSpuriousOrbFocusAt = 0
 let mainWindowIntentionalRevealAt = 0
 let lastMainWindowFocusedAt = 0
 let externalActivateGen = 0
@@ -3216,8 +3213,8 @@ function ensureMainWindow(
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
     orbMenuClosedByBlurAt = 0
+    orbMenuClosedByBlurOnOrbAt = 0
     mainWindowBuriedBehindExternalApp = false
-    mainWindowSpuriousOrbFocusAt = 0
     mainWindowIntentionalRevealAt = Date.now()
     const prevMainFocusedAt = lastMainWindowFocusedAt
     if (plan.needsFocusBringToFront) {
@@ -4471,6 +4468,7 @@ function getOrbStatusSnapshot(): FloatingOrbStatus {
   const focusActive = focus.running || (focus.remainingSeconds > 0 && focus.remainingSeconds < focus.presetMinutes * 60)
   return {
     open,
+    menuOpen: orbMenuOpen,
     alwaysOnTop: true,
     autoDockEdge: prefs.autoDockEdge,
     dockEdge: prefs.dockEdge,
@@ -4649,13 +4647,40 @@ function scheduleOrbTuck(delayMs = 520): void {
   }, delayMs)
 }
 
-function untuckOrbNow(): void {
+function notifyOrbWindowStatus(): void {
+  if (orbWindow && !orbWindow.isDestroyed() && !orbWindow.webContents.isDestroyed()) {
+    orbWindow.webContents.send('orb:status-changed', getOrbStatusSnapshot())
+  }
+}
+
+function untuckOrbNow(immediate = false): void {
   if (orbTuckTimer) {
     clearTimeout(orbTuckTimer)
     orbTuckTimer = null
   }
   if (!orbWindow || orbWindow.isDestroyed()) return
   const prefs = configStore.getFloatingOrbPrefs()
+  if (immediate && (orbTucked || orbAnimTimer !== null)) {
+    if (orbAnimTimer) {
+      clearInterval(orbAnimTimer)
+      orbAnimTimer = null
+    }
+    const wasTucked = orbTucked
+    orbTucked = false
+    if (prefs.dockEdge !== 'none') {
+      const curBounds = orbWindow.getBounds()
+      const display = getOrbDisplayForBounds(curBounds)
+      const openX = resolveOrbWindowX(prefs.dockEdge, false, display.workArea, prefs.x, prefs.size)
+      const winSize = getOrbWindowSize(prefs.size)
+      if (Math.abs(curBounds.x - openX) > 1) {
+        orbWindow.setBounds({ x: openX, y: curBounds.y, width: winSize, height: winSize }, false)
+      }
+    }
+    if (wasTucked) {
+      broadcastOrbStatus()
+    }
+    return
+  }
   if (!orbTucked && prefs.dockEdge === 'none') return
   if (orbTucked) {
     orbTucked = false
@@ -4924,14 +4949,16 @@ function closeOrbMenuWindow(options?: {
 }): void {
   stopOrbMenuResizeLoop()
   stopOrbMenuDragLoop()
-  cancelOrbMenuPaintReveal()
   if (orbMenuPendingShowTimer) {
     clearTimeout(orbMenuPendingShowTimer)
     orbMenuPendingShowTimer = null
   }
   if (options?.fromBlur) {
     orbMenuClosedByBlurAt = Date.now()
+  } else {
+    orbMenuClosedByBlurOnOrbAt = 0
   }
+  const wasMenuOpen = orbMenuOpen
   const menuWin = orbMenuWindow
   const wasVisible = Boolean(menuWin && !menuWin.isDestroyed() && menuWin.isVisible())
   const wasFromBackground = orbMenuOpenedFromBackground
@@ -4943,6 +4970,9 @@ function closeOrbMenuWindow(options?: {
   orbMenuPendingShow = false
   orbMenuOpenedFromBackground = false
   orbMenuReturnWindow = null
+  if (wasMenuOpen) {
+    notifyOrbWindowStatus()
+  }
 
   if (menuWin && !menuWin.isDestroyed()) {
     endShortcutRecording(menuWin.webContents)
@@ -5032,6 +5062,9 @@ function closeOrbMenuWindow(options?: {
       menuWin.destroy()
     }
   } else if (wasVisible && menuWin && !menuWin.isDestroyed()) {
+    if (!menuWin.webContents.isDestroyed()) {
+      menuWin.webContents.send('orb:menu-reset')
+    }
     if (plan?.hideAppBeforeWindowHide) {
       suppressWindowOpacityForIsolation(menuWin)
       menuWin.hide()
@@ -5044,9 +5077,6 @@ function closeOrbMenuWindow(options?: {
       menuWin.hide()
     } else {
       menuWin.hide()
-    }
-    if (!menuWin.webContents.isDestroyed()) {
-      menuWin.webContents.send('orb:menu-reset')
     }
   }
 
@@ -5073,10 +5103,6 @@ function closeOrbMenuWindow(options?: {
 function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
   orbClosingIntentionally = true
   try {
-    const shouldYieldToExternal =
-      !isQuitting &&
-      orbMenuOpenedFromBackground &&
-      Boolean(orbMenuWindow && !orbMenuWindow.isDestroyed() && orbMenuWindow.isVisible() && orbMenuWindow.isFocused())
     closeOrbMenuWindow({ scheduleTuck: false, destroy: true, keepForeground: true })
     clearOrbTimers()
     if (orbTickTimer) {
@@ -5090,6 +5116,8 @@ function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
     orbMenuTransitioning = false
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
+    orbMenuClosedByBlurAt = 0
+    orbMenuClosedByBlurOnOrbAt = 0
     orbMenuHandoffAt = 0
     orbMenuHandoffHadForegroundMarkVaultWindow = false
     orbLastReturnWindow = null
@@ -5107,13 +5135,6 @@ function closeFloatingOrbWindow(persistDisabled = true): FloatingOrbStatus {
     orbWindow = null
     if (win && !win.isDestroyed()) {
       win.destroy()
-    }
-    if (shouldYieldToExternal && process.platform === 'darwin' && !BrowserWindow.getFocusedWindow()) {
-      if (!hasVisibleNonBuriedAuxOverlay()) {
-        app.hide()
-      } else if (lastExternalPidMac) {
-        void activatePidMac(lastExternalPidMac)
-      }
     }
     return broadcastOrbStatus()
   } finally {
@@ -5340,7 +5361,7 @@ function toggleDesktopWidgetBesideOrb(options?: { openedFromBackground?: boolean
   const fromBackground =
     options?.openedFromBackground ?? (orbMenuOpen ? orbMenuOpenedFromBackground : !isMainWorkspaceForeground())
   closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
-  untuckOrbNow()
+  untuckOrbNow(true)
   const widgetOpen = widgetRequestedVisible && Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible())
   const widgetPrefs = configStore.getWidgetBounds()
   if (widgetOpen && !widgetCompact && widgetWindow) {
@@ -5377,21 +5398,6 @@ function handleOrbPointerDown(): void {
       orbPointerDownAnchor = { cursorX: p.x, cursorY: p.y, winX: b.x, winY: b.y, at: Date.now() }
     }
   }
-  if (process.platform !== 'darwin') return
-  // Pre-isolate an already-buried unfocused mainWindow on mousedown BEFORE AppKit can
-  // transiently surface it on pointer release or NSApp activation.
-  const focused = BrowserWindow.getFocusedWindow()
-  const externalForeground = !focused || focused === orbWindow
-  if (
-    mainWindow &&
-    !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    !mainWindow.isFocused() &&
-    (mainWindowBuriedBehindExternalApp || externalForeground)
-  ) {
-    beginOrbMenuTransitionGuard()
-    hideMainWindowForIsolation(false)
-  }
 }
 
 function handleOrbPrimaryClick(): void {
@@ -5404,6 +5410,7 @@ function handleOrbDoubleClick(): void {
   orbMenuDismissedByOrbFocus = false
   orbMenuDismissedByOrbAt = 0
   orbMenuClosedByBlurAt = 0
+  orbMenuClosedByBlurOnOrbAt = 0
   const mainWasFocused = Boolean(
     mainWindow &&
       !mainWindow.isDestroyed() &&
@@ -5414,7 +5421,7 @@ function handleOrbDoubleClick(): void {
           Date.now() - orbMenuOpenedAt < 600))
   )
   closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
-  untuckOrbNow()
+  untuckOrbNow(true)
   if (mainWasFocused && mainWindow && !mainWindow.isDestroyed()) {
     if (process.platform === 'darwin' || Boolean(screenshotService?.getConfig().keepInTrayOnClose)) {
       mainWindow.hide()
@@ -5548,6 +5555,7 @@ function runOrbMenuAction(action: OrbMenuAction): void {
   orbMenuDismissedByOrbFocus = false
   orbMenuDismissedByOrbAt = 0
   orbMenuClosedByBlurAt = 0
+  orbMenuClosedByBlurOnOrbAt = 0
   orbMenuHandoffAt = Date.now()
   orbMenuHandoffHadForegroundMarkVaultWindow = Boolean(
     orbMenuReturnWindow &&
@@ -5611,9 +5619,8 @@ function revealOrbMenuWindow(): void {
 
   cancelPendingExternalActivateMac()
   beginOrbMenuTransitionGuard()
-  if (plan.captureExternalPid && Date.now() - orbMenuPidCapturedAt > 500) {
+  if (plan.captureExternalPid) {
     captureFrontmostExternalPidMacSync()
-    orbMenuPidCapturedAt = Date.now()
   }
   if (plan.hideUnfocusedMainWindow) {
     hideMainWindowForIsolation()
@@ -5655,19 +5662,12 @@ function revealOrbMenuWindow(): void {
   orbMenuDismissedByOrbFocus = false
   orbMenuDismissedByOrbAt = 0
   orbMenuOpenedAt = Date.now()
-  if (process.platform === 'darwin') {
-    menuWin.setVisibleOnAllWorkspaces(true, {
-      visibleOnFullScreen: true,
-      skipTransformProcessType: true
-    })
+  notifyOrbWindowStatus()
+  if (!menuWin.isAlwaysOnTop()) {
     menuWin.setAlwaysOnTop(true, 'pop-up-menu')
-  } else if (process.platform === 'win32') {
-    // Skip redundant setSkipTaskbar(true) (already set at creation) because re-calling it on Win32
-    // forces ITaskbarList/WS_EX_TOOLWINDOW style updates that cause a double-show flash.
-    if (!menuWin.isAlwaysOnTop()) {
-      menuWin.setAlwaysOnTop(true, 'pop-up-menu')
-    }
-    if (menuWin.isMinimized()) menuWin.restore()
+  }
+  if (process.platform === 'win32' && menuWin.isMinimized()) {
+    menuWin.restore()
   }
   const nextKey = getOrbMenuDataKey()
   if (nextKey !== lastOrbMenuDataKey) {
@@ -5676,58 +5676,16 @@ function revealOrbMenuWindow(): void {
   } else {
     menuWin.webContents.send('orb:menu-reset')
   }
-  // Show menuWin BEFORE activating NSApp so macOS always has a visible key panel on the active Space
-  // and never raises background mainWindow.
-  const recentSpuriousMainFocus =
-    process.platform === 'darwin' && Date.now() - mainWindowSpuriousOrbFocusAt < 600
-  if (
-    process.platform === 'darwin' &&
-    (plan.hideUnfocusedMainWindow || orbMenuOpenedFromBackground || mainWindowBuriedBehindExternalApp) &&
-    mainWindow &&
-    !mainWindow.isDestroyed() &&
-    mainWindow.isVisible() &&
-    (!mainWindow.isFocused() || recentSpuriousMainFocus)
-  ) {
-    hideMainWindowForIsolation(true)
-  }
   cancelExternalAppSwitchCheck()
-  // macOS keeps the panel transparent until the renderer paints the fresh snapshot, so the
-  // previous session's frame (search text, hover highlight, stale badges) never flashes on show.
-  const revealToken = ++orbMenuRevealToken
-  suppressWindowOpacityForIsolation(menuWin)
-  if (orbMenuRevealTimer) clearTimeout(orbMenuRevealTimer)
-  orbMenuRevealTimer = setTimeout(() => finishOrbMenuPaintReveal(revealToken), 120)
-  menuWin.webContents.send('orb:menu-reveal', revealToken)
+  restoreWindowOpacityForReveal(menuWin)
   menuWin.show()
   if (plan.stealAppFocus && process.platform === 'darwin') {
     app.focus({ steal: true })
   }
-  if (process.platform === 'darwin') {
-    menuWin.moveTop()
+  if (!menuWin.isFocused()) {
+    // On both macOS (ElectronNSPanel makeKeyAndOrderFront:) and Windows (DWM activation),
+    // show() already focuses the panel in one pass; only invoke focus() if not yet active.
     menuWin.focus()
-  } else if (!menuWin.isFocused()) {
-    // On Windows, show() already activates & raises the HWND in a single DWM transition;
-    // only focus if not yet active so Win32 never runs a second reveal pass.
-    menuWin.focus()
-  }
-}
-
-function finishOrbMenuPaintReveal(token: number): void {
-  if (token !== orbMenuRevealToken) return
-  if (orbMenuRevealTimer) {
-    clearTimeout(orbMenuRevealTimer)
-    orbMenuRevealTimer = null
-  }
-  if (orbMenuOpen && orbMenuWindow && !orbMenuWindow.isDestroyed()) {
-    restoreWindowOpacityForReveal(orbMenuWindow)
-  }
-}
-
-function cancelOrbMenuPaintReveal(): void {
-  orbMenuRevealToken++
-  if (orbMenuRevealTimer) {
-    clearTimeout(orbMenuRevealTimer)
-    orbMenuRevealTimer = null
   }
 }
 
@@ -5830,25 +5788,18 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
     ) {
       return
     }
-    const blurGraceMs = 320
+    const blurGraceMs = process.platform === 'darwin' ? 120 : 320
     if (Date.now() - orbMenuOpenedAt < blurGraceMs) return
     const focusedNow = BrowserWindow.getFocusedWindow()
     if (focusedNow === menuWin || menuWin.isFocused()) return
+    const cursorOnOrb = isCursorOnOrbWindow()
+    orbMenuClosedByBlurOnOrbAt = cursorOnOrb ? Date.now() : 0
     // Only Windows has a focusable orbWindow that blurs orbMenuWindow before delivering its click;
     // macOS orbWindow is focusable: false, so setting orbMenuDismissedByOrbFocus on blur would
     // spuriously swallow a genuine follow-up click within 220ms.
-    if (process.platform === 'win32') {
-      const cursor = getCursorScreenPointSafe()
-      const cursorOnOrb = Boolean(
-        orbWindow &&
-          !orbWindow.isDestroyed() &&
-          cursor &&
-          isPointInsideRect(cursor, orbWindow.getBounds())
-      )
-      if ((orbWindow && focusedNow === orbWindow) || cursorOnOrb) {
-        orbMenuDismissedByOrbFocus = true
-        orbMenuDismissedByOrbAt = Date.now()
-      }
+    if (process.platform === 'win32' && ((orbWindow && focusedNow === orbWindow) || cursorOnOrb)) {
+      orbMenuDismissedByOrbFocus = true
+      orbMenuDismissedByOrbAt = Date.now()
     }
     closeOrbMenuWindow({ fromBlur: true })
   })
@@ -5869,7 +5820,6 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
       orbMenuPendingShowTimer = null
     }
     if (orbMenuWindow === menuWin) {
-      cancelOrbMenuPaintReveal()
       orbMenuWindow = null
       orbMenuReady = false
       lastOrbMenuDataKey = ''
@@ -5877,6 +5827,7 @@ function ensureOrbMenuWindow(): BrowserWindow | null {
       orbMenuOpen = false
       orbMenuOpenedFromBackground = false
       orbMenuReturnWindow = null
+      notifyOrbWindowStatus()
       scheduleOrbTuck(600)
     }
   })
@@ -5918,34 +5869,36 @@ function toggleOrbPluginMenu(): void {
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
     orbMenuClosedByBlurAt = 0
+    orbMenuClosedByBlurOnOrbAt = 0
     blurOrbWindowIfFocusedWin32()
     return
   }
-  // Never re-open on Win32 mouseup right after mousedown on focusable orbWindow already dismissed the menu.
+  // Never re-open on pointerup right after mousedown on/over orbWindow already dismissed the menu via blur.
+  const blurOnOrbGuardMs = process.platform === 'win32' ? 450 : 320
   if (
-    process.platform === 'win32' &&
-    orbMenuClosedByBlurAt > 0 &&
-    now - orbMenuClosedByBlurAt < 450 &&
+    ((orbMenuClosedByBlurOnOrbAt > 0 && now - orbMenuClosedByBlurOnOrbAt < blurOnOrbGuardMs) ||
+      (process.platform === 'win32' &&
+        orbMenuClosedByBlurAt > 0 &&
+        now - orbMenuClosedByBlurAt < 450)) &&
     isCursorOnOrbWindow()
   ) {
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
     orbMenuClosedByBlurAt = 0
+    orbMenuClosedByBlurOnOrbAt = 0
     blurOrbWindowIfFocusedWin32()
     return
   }
   orbMenuDismissedByOrbFocus = false
   orbMenuDismissedByOrbAt = 0
   orbMenuClosedByBlurAt = 0
-  const recentSpuriousMainFocus =
-    process.platform === 'darwin' && Date.now() - mainWindowSpuriousOrbFocusAt < 600
+  orbMenuClosedByBlurOnOrbAt = 0
   const rawFocused = BrowserWindow.getFocusedWindow()
   const focusedBeforeOpen =
     rawFocused &&
     !rawFocused.isDestroyed() &&
     rawFocused !== orbMenuWindow &&
-    rawFocused !== orbWindow &&
-    !(recentSpuriousMainFocus && rawFocused === mainWindow)
+    rawFocused !== orbWindow
       ? rawFocused
       : rawFocused === orbWindow &&
           orbFocusPredecessor &&
@@ -5954,32 +5907,14 @@ function toggleOrbPluginMenu(): void {
         ? orbFocusPredecessor
         : null
   const fromMainOrWorkspaceWindow =
-    !recentSpuriousMainFocus &&
-    (focusedBeforeOpen === mainWindow ||
-      (focusedBeforeOpen === widgetWindow && !widgetOpenedFromBackground) ||
-      Array.from(standalonePluginWindows.values()).some(
-        (entry) => entry.win === focusedBeforeOpen && !entry.openedFromBackground
-      ))
-  orbMenuOpenedFromBackground =
-    recentSpuriousMainFocus || (!fromMainOrWorkspaceWindow && !isMainWorkspaceForeground())
+    focusedBeforeOpen === mainWindow ||
+    (focusedBeforeOpen === widgetWindow && !widgetOpenedFromBackground) ||
+    Array.from(standalonePluginWindows.values()).some(
+      (entry) => entry.win === focusedBeforeOpen && !entry.openedFromBackground
+    )
+  orbMenuOpenedFromBackground = !fromMainOrWorkspaceWindow && !isMainWorkspaceForeground()
   orbMenuReturnWindow = focusedBeforeOpen
-  if (
-    process.platform === 'darwin' &&
-    (orbMenuOpenedFromBackground || mainWindowBuriedBehindExternalApp)
-  ) {
-    // Guard & isolate mainWindow + buried unpinned plugins immediately — even before cold
-    // orbMenuWindow load completes — so left-clicking the floating orb NEVER surfaces or flashes them.
-    beginOrbMenuTransitionGuard()
-    hideMainWindowForIsolation(recentSpuriousMainFocus)
-    isolateOtherUnpinnedPlugins(orbMenuOpenedFromBackground ? 'all' : 'buried', orbMenuWindow ?? undefined)
-  }
-  if (process.platform === 'darwin' && orbMenuOpenedFromBackground && !focusedBeforeOpen) {
-    captureFrontmostExternalPidMacSync()
-    orbMenuPidCapturedAt = Date.now()
-  } else {
-    orbMenuPidCapturedAt = 0
-  }
-  untuckOrbNow()
+  untuckOrbNow(true)
   const menuWin = ensureOrbMenuWindow()
   if (!menuWin || menuWin.isDestroyed()) return
   if (orbMenuReady) {
@@ -6005,7 +5940,7 @@ function showOrbContextMenu(): void {
   orbMenuDismissedByOrbFocus = false
   orbMenuDismissedByOrbAt = 0
   closeOrbMenuWindow({ scheduleTuck: false, keepForeground: true })
-  untuckOrbNow()
+  untuckOrbNow(true)
   orbContextMenuOpen = true
   const prefs = configStore.getFloatingOrbPrefs()
   const focus = getFocusTimerState()
@@ -8015,21 +7950,8 @@ function createWindow(): void {
   })
 
   mainWindow.on('focus', () => {
-    if (
-      process.platform === 'darwin' &&
-      (mainWindowBuriedBehindExternalApp || (orbMenuTransitioning && orbMenuOpenedFromBackground)) &&
-      Date.now() - mainWindowIntentionalRevealAt > 400 &&
-      isCursorOnOrbWindow()
-    ) {
-      // Spurious AppKit focus on buried mainWindow while user clicked the floating orb:
-      // immediately suppress it so single-clicking the orb never surfaces mainWindow.
-      mainWindowSpuriousOrbFocusAt = Date.now()
-      hideMainWindowForIsolation(true)
-      return
-    }
     cancelExternalAppSwitchCheck()
     mainWindowBuriedBehindExternalApp = false
-    mainWindowSpuriousOrbFocusAt = 0
     clearStandalonePluginBackgroundFlags()
     lastMainWindowFocusedAt = Date.now()
     lastExternalPidMac = null
@@ -8292,7 +8214,6 @@ function registerIpcHandlers(): void {
           'orb:get-status',
           'orb:update-prefs',
           'orb:get-menu-data',
-          'orb:menu-painted',
           'orb:launch-plugin',
           'orb:move-plugin',
           'orb:toggle-plugin-pin',
@@ -10062,14 +9983,12 @@ function registerIpcHandlers(): void {
   handle('orb:double-click', () => handleOrbDoubleClick())
   handle('orb:context-menu', () => showOrbContextMenu())
   handle('orb:get-menu-data', () => getOrbMenuDataSnapshot())
-  handle('orb:menu-painted', (_e, token: unknown) => {
-    if (typeof token === 'number') finishOrbMenuPaintReveal(token)
-  })
   handle('orb:launch-plugin', (_e, pluginId: unknown) => {
     const fromBackground = orbMenuOpenedFromBackground
     orbMenuDismissedByOrbFocus = false
     orbMenuDismissedByOrbAt = 0
     orbMenuClosedByBlurAt = 0
+    orbMenuClosedByBlurOnOrbAt = 0
     orbMenuHandoffAt = Date.now()
     orbMenuHandoffHadForegroundMarkVaultWindow = Boolean(
       orbMenuReturnWindow &&
@@ -14763,11 +14682,10 @@ app.whenReady().then(async () => {
     app.on('did-resign-active', () => {
       if (isQuitting) return
       setImmediate(ensureOrbAlwaysVisible)
-      // Record a buried mainWindow even mid-transition so the next orb click always pre-isolates it.
+      if (isWindowTransitioning()) return
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
         mainWindowBuriedBehindExternalApp = true
       }
-      if (isWindowTransitioning()) return
       for (const entry of Array.from(standalonePluginWindows.values())) {
         if (entry.pinned || entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) {
           continue

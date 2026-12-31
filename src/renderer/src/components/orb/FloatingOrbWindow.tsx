@@ -269,11 +269,12 @@ export function FloatingOrbWindow() {
 
   const dueCount = status?.dueCount ?? 0
   const badgeText = dueCount > 99 ? '99+' : String(dueCount)
-  const tucked = Boolean(status?.tucked) && !hovered && !dragging
+  const menuOpen = Boolean(status?.menuOpen)
+  const tucked = Boolean(status?.tucked) && !hovered && !dragging && !menuOpen
   const dockEdge = status?.dockEdge ?? 'none'
   const baseOpacity = clampOrbOpacity(status?.opacity)
   const effectiveOpacity =
-    dragging || hovered
+    dragging || hovered || menuOpen
       ? Math.min(1, Number((baseOpacity + 0.18).toFixed(2)))
       : tucked
         ? Math.max(0.18, Number((baseOpacity * 0.85).toFixed(2)))
@@ -333,7 +334,11 @@ export function FloatingOrbWindow() {
           }
         }}
         className={`mv-floating-orb relative flex items-center justify-center rounded-full cursor-pointer outline-none transition-[transform,opacity,box-shadow,border-color] duration-100 ${
-          dragging ? 'scale-95 cursor-grabbing' : hovered ? 'scale-[1.03] active:scale-[0.98]' : 'active:scale-[0.98]'
+          dragging
+            ? 'scale-95 cursor-grabbing'
+            : hovered || menuOpen
+              ? 'scale-[1.03] active:scale-[0.98]'
+              : 'active:scale-[0.98]'
         }`}
         style={{ width: coreSize, height: coreSize, opacity: effectiveOpacity }}
       >
